@@ -70,6 +70,10 @@ pub(super) struct SpeakerState {
     pub(super) done: Vec<PlaybackDone>,
     pub(super) stopped: usize,
     pub(super) position: f64,
+    pub(super) fail_to_play: Option<AudioError>,
+    /// Simulated time spent opening the device inside `play()`, in milliseconds.
+    pub(super) play_delay_ms: i64,
+    pub(super) clock: Option<Arc<ManualClock>>,
 }
 
 pub(super) struct FakeSpeaker(pub(super) Arc<Mutex<SpeakerState>>);
@@ -81,6 +85,14 @@ impl Speaker for FakeSpeaker {
         done: PlaybackDone,
     ) -> Result<(), AudioError> {
         let mut state = self.0.lock().unwrap();
+        if state.play_delay_ms > 0
+            && let Some(clock) = &state.clock
+        {
+            clock.0.fetch_add(state.play_delay_ms, Ordering::Relaxed);
+        }
+        if let Some(error) = state.fail_to_play {
+            return Err(error);
+        }
         state.played.push(speech);
         state.done.push(done);
         Ok(())
@@ -161,6 +173,8 @@ pub(super) struct FakeVoice {
     pub(super) fail_on: Mutex<Option<String>>,
     /// The sentence this voice panics on.
     pub(super) panic_on: Mutex<Option<String>>,
+    /// Samples per synthesized sentence; 0 uses one second at 16 kHz.
+    pub(super) sample_count: AtomicUsize,
 }
 
 impl SpeechSynthesizing for FakeVoice {
@@ -176,8 +190,10 @@ impl SpeechSynthesizing for FakeVoice {
         if self.fail_on.lock().unwrap().as_deref() == Some(sentence) {
             return Err(SpeechError("scripted".to_owned()));
         }
+        let count = self.sample_count.load(Ordering::Relaxed);
+        let samples = vec![0.1; if count == 0 { 16_000 } else { count }];
         Ok(SynthesizedSpeech {
-            samples: vec![0.1; 16_000],
+            samples,
             sample_rate: 16_000,
             timings: Vec::new(),
         })
@@ -260,7 +276,8 @@ impl Rig {
         first_buffer_ms: i64,
     ) -> Self {
         let (mailbox, events) = Mailbox::new();
-        let (mic, speaker) = (Arc::default(), Arc::default());
+        let mic: Arc<Mutex<MicState>> = Arc::default();
+        let speaker: Arc<Mutex<SpeakerState>> = Arc::default();
         let recognizers: Arc<Mutex<Recognizers>> = Arc::default();
         let voice = Arc::new(FakeVoice::default());
         let level = Arc::new(AtomicU32::new(0));
@@ -271,6 +288,7 @@ impl Rig {
         let sink_changes = changes.clone();
         let status = Arc::new(Mutex::new(LoopStatus::default()));
         let clock = Arc::new(ManualClock(AtomicI64::new(0)));
+        speaker.lock().unwrap().clock = Some(clock.clone());
         let workers = Arc::new(Workers::default());
         let mut options = VoiceLoopOptions::half_duplex();
         options.turn = turn;

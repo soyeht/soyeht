@@ -8,7 +8,7 @@
 
 use super::{artifacts::TRANSCRIPT_VERSION, status};
 use crate::{
-    agents::{mode_ceiling::ModeCeiling, state::State, transcript},
+    agents::{mode_ceiling::ModeCeiling, registry::PreparedHarness, state::State, transcript},
     core::Core,
     errors::{self, Result},
     model::{self, StoredPane},
@@ -22,7 +22,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use soyeht_protocol::{
     MoveManifest, MoveWarning, MoveWarningKind, PaneCreateParams, PaneState, ProjectTrust,
-    ProjectTrustChangedDraft, PromptItem, TranscriptKind, TranscriptMessage, TranscriptRole,
+    ProjectTrustChangedDraft, PromptAttachment, PromptItem, TranscriptKind, TranscriptMessage,
+    TranscriptRole, limits,
 };
 use soyeht_store::moves::{self, MoveRow};
 use soyeht_vcs::carry::{BranchKind, BranchPlan, LfsLeft};
@@ -60,6 +61,8 @@ pub(super) struct Landing {
     pub(super) document: Document,
     /// The large files the worktree holds as pointers, when it does.
     pub(super) lfs: Option<LfsLeft>,
+    /// The harness of the pane, whose program was read off the lock.
+    pub(super) harness: PreparedHarness,
 }
 
 /// The messages the arrival opens with: the source's, in the order of this pane's own sequence
@@ -100,13 +103,33 @@ fn hold_queue(state: &mut State, document: &mut Document, at: &str) -> Result<()
     for prompt in std::mem::take(&mut document.queue) {
         state.enqueue_identified(
             Uuid::new_v4().to_string(),
-            prompt.text,
+            with_what_stayed(prompt.text, &prompt.attachments.unwrap_or_default()),
             prompt.origin,
             at.to_owned(),
         )?;
     }
     state.queue_paused = !state.queue.is_empty();
     Ok(())
+}
+
+/// The text of a prompt that waited, with the names of its files: they stay on the source, and
+/// neither the person nor the agent would know. A text with no room for the note goes without it.
+fn with_what_stayed(text: String, attachments: &[PromptAttachment]) -> String {
+    if attachments.is_empty() {
+        return text;
+    }
+    let names: Vec<String> = attachments
+        .iter()
+        .map(|file| file.name.replace(char::is_control, " "))
+        .collect();
+    let noted = format!(
+        "{text}\n\n(Attached files that did not move: {})",
+        names.join(", ")
+    );
+    if noted.len() > limits::PROMPT_BYTES {
+        return text;
+    }
+    noted
 }
 
 fn create_params(row: &MoveRow, manifest: &MoveManifest, cwd: &str) -> Result<PaneCreateParams> {
@@ -158,7 +181,7 @@ fn warnings(landing: &Landing, trust_kept: bool) -> Vec<MoveWarning> {
 pub(super) fn store(core: &mut Core, row: MoveRow, landing: Landing, trust: bool) -> Result<()> {
     let manifest = errors::required(row.manifest.clone(), "The move has no manifest")?;
     let create = create_params(&row, &manifest, &landing.cwd)?;
-    let (saved, agent, screen) = core.unstarted_agent_pane(&create)?;
+    let (saved, agent, screen) = core.unstarted_agent_pane(&create, landing.harness.clone())?;
     let session = core.directory.join("sessions").join(&saved.pane.pane_id);
     let stored = arrive(core, row, landing, trust, (saved, agent, screen));
     if stored.is_err() {
@@ -300,3 +323,6 @@ pub(super) fn close(
     core.commit_agent(saved, state, changes, user, result)?;
     core.finish_close(pane)
 }
+
+#[cfg(test)]
+mod tests;

@@ -6,6 +6,7 @@ use crate::{
     hooks::Hooks,
     offload::Background,
     supervisor_link::tests::call_ended,
+    terminal_foreground::tests::stuck_disk::{Disk, apply_until, installed},
     test_panes::{Answering, Featured},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -13,12 +14,9 @@ use soyeht_ptyd::{
     wire::{FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT, Request, Response},
     wire_kind,
 };
-use std::{
-    sync::{
-        Mutex,
-        atomic::{AtomicI64, Ordering},
-    },
-    time::Instant,
+use std::sync::{
+    Mutex,
+    atomic::{AtomicI64, Ordering},
 };
 
 const BY_BELL: &[u8] = b"\x1b]7501;?\x07";
@@ -265,16 +263,6 @@ fn a_question_that_waited_is_not_answered_through_a_new_link_that_cannot_guard_i
     asking.finish();
 }
 
-/// Applies the work that ends on the workers until `done`.
-fn apply_until(core: &mut Core, done: impl Fn(&Core) -> bool) {
-    let began = Instant::now();
-    while !done(core) {
-        assert!(began.elapsed() < Duration::from_secs(30), "it never came");
-        std::thread::sleep(Duration::from_millis(1));
-        core.apply_background();
-    }
-}
-
 #[test]
 fn a_try_that_ends_after_its_process_left_the_pane_changes_nothing_of_the_next_one() {
     let after_the_try = |change: fn(&mut Scene)| {
@@ -335,5 +323,40 @@ fn a_question_the_engine_catches_up_on_is_not_answered_and_a_lost_link_forgets_n
     asking.scene.print(b"text");
     asking.ask_later();
     assert_eq!((asking.asked(), asking.written().len()), (2, 1));
+    asking.finish();
+}
+
+#[test]
+fn the_answer_is_written_and_its_place_in_the_line_given_up_before_the_manifest_is_read() {
+    let folder = crate::test_paths::scratch_folder("npm-asking");
+    let programs = installed(&folder, "@anthropic-ai/claude-code", "2.1.354", 40);
+    let mut asking = Asking::running(programs);
+    let disk = Disk::stuck_in(&mut asking.scene.rig.core);
+    let (pane, instance) = (asking.scene.pane.clone(), asking.scene.instance.clone());
+    // The first read of the output may be the pane's own job, so it is applied until the try runs.
+    asking.scene.print(BY_BELL);
+    let job = format!("terminal.status-answer:{pane}");
+    apply_until(&mut asking.scene.rig.core, |core| {
+        let tracker = &core.terminal_status().trackers[&pane];
+        tracker.questions.was_tried(40) || disk.begun() > 0
+    });
+    disk.wait_for_a_read();
+    assert_eq!(asking.written(), [(40, BY_BELL.to_vec())]);
+    // What the person types next waits for nobody.
+    let turn = asking.scene.rig.core.turn(&[&instance]);
+    assert!(turn.is_next(), "the pane's input waits for the disk");
+    drop(turn);
+    apply_until(&mut asking.scene.rig.core, |core| {
+        !core.background.is_active(&job)
+    });
+    disk.assert_still_stuck();
+
+    disk.let_go();
+    apply_until(&mut asking.scene.rig.core, |core| {
+        let harness = &core.panes[&pane].stored.pane.terminal_harness;
+        harness
+            .as_ref()
+            .is_some_and(|harness| harness.version.is_some())
+    });
     asking.finish();
 }

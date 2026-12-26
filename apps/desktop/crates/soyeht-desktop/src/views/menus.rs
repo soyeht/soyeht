@@ -7,12 +7,12 @@ use crate::{
     assets::Icon,
     neo::{self, Float},
     popup_fit::{self, Extent, Side, Want},
-    theme::{Palette, layout, menu, pane_interior, radius, space, type_scale},
+    theme::{Palette, desktop, layout, menu, pane_interior, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
     Anchor, Anchored, AnyElement, App, ClickEvent, Context, Div, FontWeight, Global, Pixels, Point,
-    SharedString, Stateful, anchored, deferred, div, point, prelude::*, px, rgb,
+    ScrollHandle, SharedString, Stateful, Svg, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
 /// What the popups of a frame know of the window: how tall it is, and where the control of the
@@ -66,6 +66,43 @@ pub fn popup_up_to(
     body: Div,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
+    popup_anchored(anchor, offset, max_height, cx, |max_height, cx| {
+        card(palette, max_height, body, cx)
+    })
+}
+
+/// As [`popup`], for a scrollable list of rows whose `scroll` handle can bring a
+/// keyboard-highlighted row into view.
+pub fn popup_list(
+    palette: &Palette,
+    anchor: Anchor,
+    offset: (f32, f32),
+    items: Vec<AnyElement>,
+    scroll: &ScrollHandle,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    popup_anchored(
+        anchor,
+        offset,
+        layout::WORKSPACE_OVERFLOW_POPOVER_MAXIMUM_HEIGHT,
+        cx,
+        |max_height, cx| {
+            card_frame(palette, max_height, cx)
+                .gap(px(space::X2))
+                .max_w(px(menu::MAX_WIDTH))
+                .track_scroll(scroll)
+                .children(items)
+        },
+    )
+}
+
+fn popup_anchored(
+    anchor: Anchor,
+    offset: (f32, f32),
+    max_height: f32,
+    cx: &mut Context<Workbench>,
+    build_card: impl FnOnce(f32, &mut Context<Workbench>) -> Stateful<Div>,
+) -> AnyElement {
     let prefer = if matches!(anchor, Anchor::BottomLeft | Anchor::BottomRight) {
         Side::Above
     } else {
@@ -99,13 +136,11 @@ pub fn popup_up_to(
     });
     // The overlay is as large as the element, so that the probe measures it; the card is
     // placed from the element's top left corner.
-    float(
-        palette,
+    float_card(
         anchored()
             .anchor(anchor)
             .offset(point(px(offset.0), px(fit.offset))),
-        (fit.max_height, body),
-        cx,
+        build_card(fit.max_height, cx),
     )
     .size_full()
     .child(probe)
@@ -121,10 +156,14 @@ fn float(
     (max_height, body): (f32, Div),
     cx: &mut Context<Workbench>,
 ) -> Div {
+    float_card(place, card(palette, max_height, body, cx))
+}
+
+fn float_card(place: Anchored, card: Stateful<Div>) -> Div {
     div().absolute().top_0().left_0().child(deferred(
         place
             .snap_to_window_with_margin(px(popup_fit::MARGIN))
-            .child(card(palette, max_height, body, cx)),
+            .child(card),
     ))
 }
 
@@ -174,12 +213,7 @@ pub fn popup_at(
 
 /// The card of a menu: a flat floating surface of radius 12, padded so that its rows reach the
 /// padding from its edge, as wide as its content from the least a menu is.
-fn card(
-    palette: &Palette,
-    max_height: f32,
-    body: Div,
-    cx: &mut Context<Workbench>,
-) -> Stateful<Div> {
+fn card_frame(palette: &Palette, max_height: f32, cx: &mut Context<Workbench>) -> Stateful<Div> {
     neo::floating(palette, Float::Menu, radius::CONTROL)
         .flex()
         .flex_col()
@@ -195,7 +229,15 @@ fn card(
         .overflow_y_scroll()
         .occlude()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu(cx)))
-        .child(body)
+}
+
+fn card(
+    palette: &Palette,
+    max_height: f32,
+    body: Div,
+    cx: &mut Context<Workbench>,
+) -> Stateful<Div> {
+    card_frame(palette, max_height, cx).child(body)
 }
 
 /// The frame of a row of a menu: `height` tall, rounded, filled with the hover color under the
@@ -251,9 +293,40 @@ pub(super) fn check_slot(palette: &Palette, checked: bool) -> Div {
     }
 }
 
+/// The mark at the trailing edge of a row of a list that opens what it names.
+pub(super) fn row_chevron(palette: &Palette) -> Svg {
+    icon(
+        Icon::ChevronRight,
+        desktop::CHEVRON_GLYPH,
+        palette.secondary,
+    )
+}
+
 /// The label of a row: it takes the room that is left and is cut short when it does not fit.
-fn label_cell(label: SharedString) -> Div {
+pub(super) fn label_cell(label: SharedString) -> Div {
     div().flex_1().min_w_0().truncate().child(label)
+}
+
+/// The column the mark before a row's label is centered in.
+fn mark_slot() -> Div {
+    div()
+        .w(px(menu::ICON_SIZE))
+        .flex_none()
+        .flex()
+        .justify_center()
+}
+
+/// A row of one line with a mark before its label, when there is one; rows without keep the room.
+/// One that is not `enabled` is drawn as off.
+pub fn marked_item(
+    palette: &Palette,
+    key: &str,
+    mark: Option<AnyElement>,
+    (label, enabled): (impl Into<SharedString>, bool),
+) -> Stateful<Div> {
+    row_frame(palette, key, (menu::ROW_HEIGHT, false, enabled))
+        .child(mark_slot().children(mark))
+        .child(label_cell(label.into()))
 }
 
 /// A row of a menu that does something when it is pressed.
@@ -307,14 +380,7 @@ pub fn detail_item(
     (checked, enabled): (bool, bool),
 ) -> Stateful<Div> {
     row_frame(palette, key, (menu::ROW_HEIGHT_DETAIL, checked, enabled))
-        .child(
-            div()
-                .w(px(menu::ICON_SIZE))
-                .flex_none()
-                .flex()
-                .justify_center()
-                .child(mark),
-        )
+        .child(mark_slot().child(mark))
         .child(
             column()
                 .flex_1()
@@ -389,8 +455,17 @@ pub fn on_pick(
     cx: &mut Context<Workbench>,
     handler: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
+    on_click(item, cx, move |this, _, cx| handler(this, cx))
+}
+
+/// [`on_pick`] for a row that has to know which click of a double click it got.
+pub fn on_click(
+    item: Stateful<Div>,
+    cx: &mut Context<Workbench>,
+    handler: impl Fn(&mut Workbench, &ClickEvent, &mut Context<Workbench>) + 'static,
+) -> AnyElement {
     item.own_press()
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| handler(this, cx)))
+        .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| handler(this, click, cx)))
         .into_any_element()
 }
 

@@ -165,7 +165,7 @@ fn no_hook_filter_monitor_or_signing_program_runs_during_a_move() {
     let arrival = carry_over(&pair, &rules);
     assert!(arrival.capture.unchanged(&pair.source, &rules).unwrap());
     assert!(arrival.capture.confirm(&pair.source, &rules).unwrap());
-    carry::expire(&pair.source, &rules, std::time::Duration::from_secs(3600)).unwrap();
+    carry::delete_references(&pair.source, &rules, &[MOVE_ID.to_owned()].into()).unwrap();
     assert!(arrival.worktree.join("new.txt").exists());
     assert_eq!(
         marks(&markers),

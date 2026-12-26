@@ -27,13 +27,13 @@ use std::{
 };
 
 /// How long ending a child waits for it to be gone while the caller holds its lock.
-const REAP_LIMIT: Duration = Duration::from_secs(2);
+pub(crate) const REAP_LIMIT: Duration = Duration::from_secs(2);
 
 /// The first pause between two looks at children that were killed and are not yet gone. A killed
 /// child is usually gone within a millisecond or two, so the pause starts short and doubles up to
 /// [`LAST_PAUSE`] for one that is slow to go.
-const FIRST_PAUSE: Duration = Duration::from_micros(500);
-const LAST_PAUSE: Duration = Duration::from_millis(5);
+pub(crate) const FIRST_PAUSE: Duration = Duration::from_micros(500);
+pub(crate) const LAST_PAUSE: Duration = Duration::from_millis(5);
 
 impl Child {
     /// Ends the child as far as `reach` says and collects its exit; true when it was collected.

@@ -57,7 +57,7 @@ pub use pane::{Face, Mode, PaneReply, ReplyDiff, SpeechGate, caption, face, mode
 pub use reply_feed::{ReplyFeed, ReplyUpdate};
 pub use speech_text::speakable;
 pub use voice_loop::{
-    AudioError, Authorization, CancelToken, LoopSession, LoopStatus, MicSink, Microphone,
+    AudioError, Authorization, CancelToken, Cutoff, LoopSession, LoopStatus, MicSink, Microphone,
     PlaybackDone, RecognitionSink, RefusedSession, SetupFailure, Speaker, SpeechError, SpeechEvent,
     SpeechRecognizer, SpeechRecognizing, SpeechSession, SpeechSynthesizing, SynthesizedSpeech,
     VoiceHooks, VoiceLoop, VoiceLoopError, VoiceLoopOptions, VoicePorts, VoiceTurn,

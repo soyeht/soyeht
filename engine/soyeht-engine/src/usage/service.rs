@@ -20,6 +20,12 @@ use soyeht_usage::{
 use std::sync::Arc;
 use tokio::sync::Notify;
 
+/// What the rings showed before a refresh, and what the OpenCode meter followed then.
+pub struct Before {
+    readings: Vec<Reading>,
+    opencode_followed: Option<Option<String>>,
+}
+
 pub struct Service {
     planner: Arc<Planner>,
     policy: RefreshPolicy,
@@ -305,6 +311,23 @@ impl Service {
         if providers.contains(&UsageProvider::Opencode) {
             self.opencode_pending = None;
         }
+    }
+
+    /// What the rings show, to put back when the store does not take what a refresh found.
+    pub fn before(&self) -> Before {
+        Before {
+            readings: self.readings.clone(),
+            opencode_followed: self.opencode_followed.clone(),
+        }
+    }
+
+    /// Shows what the rings showed `before`: the store refused the readings that replaced it, and
+    /// no client heard of them, so the next refresh that finds the same must still count as a
+    /// change, and one that fails must not show the numbers of a provider the pane has left. That
+    /// the sources were asked stays: they are not asked again before their time.
+    pub fn put_back(&mut self, before: Before) {
+        self.readings = before.readings;
+        self.opencode_followed = before.opencode_followed;
     }
 
     pub fn commit(&mut self, batch: RefreshBatch) -> Vec<Committed> {

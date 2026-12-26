@@ -94,8 +94,15 @@ pub(crate) fn begin(wb: &mut Workbench, cx: &mut Context<Workbench>) {
 
 /// Closes what is open; a key that was typed goes with its field.
 pub(crate) fn cancel(wb: &mut Workbench, cx: &mut Context<Workbench>) {
-    wb.prefs.cloud = CloudUi::default();
+    close(wb);
     cx.notify();
+}
+
+fn close(wb: &mut Workbench) {
+    wb.prefs.cloud = CloudUi::default();
+    if wb.prefs_open() {
+        wb.field_request = Some(wb.focus.clone());
+    }
 }
 
 /// Whether the provider needs a key is a switch of the form: with no key the field goes away.
@@ -157,7 +164,7 @@ fn settle(
 ) {
     match result {
         Ok(()) => {
-            wb.prefs.cloud = CloudUi::default();
+            close(wb);
             models.refresh();
         }
         Err(problem) => failed(&mut wb.prefs.cloud, problem),

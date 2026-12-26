@@ -47,10 +47,34 @@ private func clock(_ text: String) throws -> Date {
   }
 }
 
+/// The holds of a store's chips, which end when the test says and in the order they began.
+@MainActor private final class Holds {
+  private(set) var asked: [Duration] = []
+  private(set) var ended = 0
+  private var waiting: [CheckedContinuation<Void, Never>] = []
+
+  func wait(_ duration: Duration) async {
+    asked.append(duration)
+    await withCheckedContinuation { waiting.append($0) }
+    // The store's own step after its wait runs in this same turn of the main actor.
+    ended += 1
+  }
+
+  /// Ends the oldest `count` holds, and returns once the store has acted on them.
+  /// This relies on the store's step after its wait running with no suspension after `ended += 1`:
+  /// with a hop there, what a test expects right after `end` would race.
+  func end(_ count: Int) async throws {
+    let target = ended + count
+    for _ in 0..<count { waiting.removeFirst().resume() }
+    try await waitUntil { self.ended == target }
+  }
+}
+
 @MainActor
 @Test func aMessageLightsBothPanesAndEachFlowEndsOnItsOwn() async throws {
+  let holds = Holds()
   let store = AgentMessageFlowStore(
-    hold: .milliseconds(40), now: { (try? clock("2026-12-14T10:00:00Z")) ?? .now })
+    now: { (try? clock("2026-12-14T10:00:00Z")) ?? .now }, wait: { await holds.wait($0) })
   let vector = try ContractVector.load("agent-message-flow")
   let first = try queuedEvent(ContractVector.cases(vector, "ends")[0]["event"])
   store.note(first)
@@ -61,13 +85,18 @@ private func clock(_ text: String) throws -> Date {
   #expect(store.flow(for: "pane-c") == nil)
 
   // A second message before the first ends: the first one's end does not clear the newer chip.
-  try await Task.sleep(for: .milliseconds(25))
+  try await waitUntil { holds.asked.count == 2 }
   store.note(first)
-  try await Task.sleep(for: .milliseconds(25))
+  try #require(await settle { holds.asked.count == 4 })
+  try await holds.end(2)
   #expect(store.flow(for: "pane-a") != nil)
-  try await Task.sleep(for: .milliseconds(60))
+  #expect(store.flow(for: "pane-b") != nil)
+  try await holds.end(2)
   #expect(store.flow(for: "pane-a") == nil)
   #expect(store.flow(for: "pane-b") == nil)
+  // Every chip asked for the hold of the contract.
+  let hold = Duration.seconds(ClientPolicy.messageFlowSeconds)
+  #expect(holds.asked == Array(repeating: hold, count: 4))
 }
 
 @MainActor

@@ -52,6 +52,11 @@ fn asked(view: &AgentView) -> impl Iterator<Item = (&String, u32)> {
     .flatten()
 }
 
+/// Whether the agent of `view` waits for the person's answer.
+pub fn waits(view: &AgentView) -> bool {
+    asked(view).next().is_some()
+}
+
 /// The requests the agent panes of `panes` wait on, ordered by identity. `view` gives the state
 /// the window holds for an agent pane.
 pub fn requests<'a>(

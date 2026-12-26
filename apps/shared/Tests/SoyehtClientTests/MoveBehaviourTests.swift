@@ -167,6 +167,53 @@ struct MoveBehaviourTests {
     #expect(rig.target.state.withLock { $0.state } != .started)
     #expect(rig.source.state.withLock { $0.state } == .released)
   }
+
+  @Test("a target that regresses from starting to arrived retries once with a new key then pauses")
+  func startRegressionRetriesOnceWithNewKey() async throws {
+    final class RegressingTarget: MoveMachine {
+      let keys = OSAllocatedUnfairLock(initialState: [String]())
+      var capabilities: [String]? { ["session-move"] }
+      func call(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
+        switch method {
+        case .moveStart:
+          if let key = params["idempotencyKey"].string { keys.withLock { $0.append(key) } }
+          return json("{\"state\": \"starting\"}")
+        case .moveStatus:
+          return json(
+            "{\"moves\": [{\"moveId\": \"move-1\", \"side\": \"target\", \"state\": \"arrived\"}]}"
+          )
+        default: throw MoveMachineFailure.invalid("unexpected \(method)")
+        }
+      }
+      func upload(_ method: RequestMethod, _ params: JsonValue, bytes: Data) async throws
+        -> JsonValue
+      { throw MoveMachineFailure.invalid("unexpected") }
+      func download(_ method: RequestMethod, _ params: JsonValue) async throws
+        -> (JsonValue, Data)
+      { throw MoveMachineFailure.invalid("unexpected") }
+      func nextUpdate(moveId: String, within: Duration) async -> MoveUpdatedEvent? { nil }
+      func preparedManifest(moveId: String) -> MoveManifest? { nil }
+    }
+
+    let (rig, scenario) = try makeRig("{\"start\": {\"source\": \"committed\"}}")
+    let target = RegressingTarget()
+    let carrier = MoveCarrier(
+      source: MoveParty(
+        machine: rig.source, peer: MovePeer(engineId: "e-source", name: "laptop")),
+      target: MoveParty(
+        machine: target, peer: MovePeer(engineId: "e-target", name: "server")),
+      time: MoveClock(world: rig.world)
+    ) { _ in }
+    let outcome = await carrier.finish(
+      MoveControl(), moveId: "move-1", choice: moveChoice(scenario), decision: .finish)
+    guard case .paused(.nowhere) = outcome else {
+      Issue.record("expected paused(.nowhere), got \(outcome)")
+      return
+    }
+    let keys = target.keys.withLock { $0 }
+    #expect(keys.count == 2, "expected one retry of move.start: \(keys)")
+    #expect(keys[0] != keys[1], "second start must use a new key")
+  }
 }
 
 private func update(_ moveId: String, _ state: String, _ id: Int = 1) -> JsonValue {

@@ -24,6 +24,8 @@ public enum PaneInteriorFont {
   }
 
   extension EnvironmentValues {
+    /// Whether the window lets its panes have the keyboard. Which of them has it is
+    /// `paneKeyboard`.
     public var terminalKeyboardInputEnabled: Bool {
       get { self[TerminalKeyboardInputEnabledKey.self] }
       set { self[TerminalKeyboardInputEnabledKey.self] = newValue }
@@ -41,13 +43,29 @@ public enum PaneInteriorFont {
       }
       return font
     }
+
+    /// The cell the terminal view draws with this font: as wide as a "W", as tall as a line, and
+    /// snapped to the pixels of a display. It is the main display, the one with the window the
+    /// person works in, whatever display that window's own is: the terminal view measures its cell
+    /// once, when it is made, and has no window then (`computeFontDimensions` of SwiftTerm).
+    @MainActor public static func cell() -> PaneLayoutFontMetric {
+      let font = active()
+      let scale = NSScreen.main?.backingScaleFactor ?? 1
+      let width = font.advancement(forGlyph: font.glyph(withName: "W")).width
+      let face = font as CTFont
+      let line = ceil(CTFontGetAscent(face) + CTFontGetDescent(face) + CTFontGetLeading(face))
+      return PaneLayoutFontMetric(
+        characterWidth: Double((width * scale).rounded() / scale),
+        lineHeight: Double(ceil(line * scale) / scale), pointSize: Double(font.pointSize))
+    }
   }
 
   @MainActor
-  final class TerminalSurface: TerminalView {
-    private var keyboardInputEnabled = true
-    private var claimedInitialFocus = false
-    private(set) var isReceivingOutput = false
+  final class TerminalSurface: TerminalView, PaneKeyboardView {
+    let keyboard = PaneKeyboard(PaneKeyboard.State(selected: true))
+    private var isFed = false
+    /// The surface is being fed: what it reports meanwhile is the program's, not the person's.
+    var isReceivingOutput: Bool { isFed || history.isDrawing }
     private var appliedTheme: [SwiftUI.Color] = []
 
     private lazy var scrollerFade = TerminalScrollerFade(terminal: self)
@@ -71,8 +89,9 @@ public enum PaneInteriorFont {
 
     override func viewDidMoveToWindow() {
       super.viewDidMoveToWindow()
+      showHistory()
       scrollerFade.attach()
-      claimInitialFocusIfNeeded()
+      keyboard.moved(self)
     }
 
     /// The display moved: show the scroller while the view is away from the live bottom.
@@ -86,7 +105,23 @@ public enum PaneInteriorFont {
       self?.feed(batch)
     }
 
-    func receive(_ bytes: Data, reset: Bool) { output.enqueue(bytes, reset: reset) }
+    func receive(_ bytes: Data, reset: Bool) {
+      if !history.keeps(bytes, reset: reset) { output.enqueue(bytes, reset: reset) }
+    }
+
+    /// A replay with output that was written at another size than the view has.
+    private(set) lazy var history = TerminalHistoryDrawing(self) { [weak self] in
+      self?.flushOutput()
+    }
+
+    /// Whether the grid shows this surface's pane. A tab of a group that is not open keeps its
+    /// surface in the window, unseen, so having a window says nothing; a surface that left the
+    /// window is not seen, whatever it was told last.
+    var isShownByGrid = false {
+      didSet { showHistory() }
+    }
+
+    private func showHistory() { history.isShown = isShownByGrid && window != nil }
 
     /// Feeds what waits, before something that must see the screen as it is: a new grid.
     func flushOutput() { output.flush() }
@@ -95,31 +130,17 @@ public enum PaneInteriorFont {
     func noteUserInput() { output.noteInput() }
 
     private func feed(_ batch: TerminalOutputBatch) {
-      isReceivingOutput = true
-      defer { isReceivingOutput = false }
+      isFed = true
+      defer { isFed = false }
       if batch.reset { getTerminal().resetToInitialState() }
       feed(byteArray: batch.bytes[...])
     }
 
-    func updateKeyboardInputEnabled(_ enabled: Bool) {
-      guard keyboardInputEnabled != enabled else { return }
-      keyboardInputEnabled = enabled
-      guard let window else { return }
-      if enabled {
-        claimedInitialFocus = window.makeFirstResponder(self)
-      } else if window.firstResponder === self {
-        window.makeFirstResponder(nil)
-      }
-    }
+    func updateKeyboard(_ state: PaneKeyboard.State) { keyboard.update(self, state) }
 
-    private func claimInitialFocusIfNeeded() {
-      guard let window else {
-        claimedInitialFocus = false
-        return
-      }
-      guard keyboardInputEnabled, !claimedInitialFocus else { return }
-      claimedInitialFocus = window.makeFirstResponder(self)
-    }
+    /// Whether what is typed goes to the shell.
+    var takesKeys: Bool { keyboard.state.takes }
+
     override func mouseDown(with event: NSEvent) {
       window?.makeFirstResponder(self)
       super.mouseDown(with: event)
@@ -159,16 +180,25 @@ public enum PaneInteriorFont {
   public struct MacTerminal: NSViewRepresentable {
     private let client: EngineClient
     private let paneId: String
-    @Environment(\.terminalKeyboardInputEnabled) private var keyboardInputEnabled
+    private let isShown: Bool
+    @Environment(\.paneKeyboard) private var keyboard
     @Environment(\.filePathOpenAction) private var openFile
     @Environment(\.webLinkOpenAction) private var openWeb
-    public init(client: EngineClient, paneId: String) {
+    /// What the surface keeps for its scroller, whose style is the overlay one: its columns are
+    /// what fits in the rest.
+    public static var scrollerWidth: Double {
+      Double(NSScroller.scrollerWidth(for: .regular, scrollerStyle: .overlay))
+    }
+    /// `isShown` is false for a pane that stays mounted while a person cannot see it, in a tab
+    /// that is not open.
+    public init(client: EngineClient, paneId: String, isShown: Bool) {
       self.client = client
       self.paneId = paneId
+      self.isShown = isShown
     }
     public func makeCoordinator() -> TerminalHost {
       TerminalHost(
-        client: client, paneId: paneId, acceptsInput: keyboardInputEnabled,
+        client: client, paneId: paneId, acceptsInput: keyboard.takes,
         ringBell: { NSSound.beep() },
         openFile: { workspaceId, reference in
           openFile(workspaceId: workspaceId, reference: reference)
@@ -186,18 +216,19 @@ public enum PaneInteriorFont {
       view.linkReporting = .implicit
       view.linkHighlightMode = .hover
       view.setAccessibilityLabel("Terminal pane")
-      view.updateKeyboardInputEnabled(keyboardInputEnabled)
-      client.claimTerminalOutput(paneId: paneId, owner: view) { [weak view] bytes, reset in
-        view?.receive(bytes, reset: reset)
-      }
+      view.updateKeyboard(keyboard)
+      client.claimTerminalOutput(
+        paneId: paneId, owner: view, sizes: { [weak view] in view?.history.written($0) },
+        sink: { [weak view] bytes, reset in view?.receive(bytes, reset: reset) })
       context.coordinator.attach(view, refresh: registered.isNew)
       return view
     }
     public func updateNSView(_ view: TerminalView, context: Context) {
       applyTheme(to: view)
-      context.coordinator.updateAcceptsInput(keyboardInputEnabled)
+      context.coordinator.updateAcceptsInput(keyboard.takes)
       if let surface = view as? TerminalSurface {
-        surface.updateKeyboardInputEnabled(keyboardInputEnabled)
+        surface.updateKeyboard(keyboard)
+        surface.isShownByGrid = isShown
       }
       context.coordinator.updateOpenFile { workspaceId, reference in
         openFile(workspaceId: workspaceId, reference: reference)

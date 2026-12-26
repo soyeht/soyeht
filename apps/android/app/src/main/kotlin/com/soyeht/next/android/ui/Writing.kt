@@ -49,6 +49,8 @@ class Writing(
     private val session = InkSession(unit)
     private var live = mutableListOf<InkPoint>()
     private var timer: Job? = null
+    private var reading: Job? = null
+    private var wrote = false
 
     /** The ink area is open. */
     var active by mutableStateOf(false)
@@ -93,17 +95,39 @@ class Writing(
 
     fun up(point: InkPoint) {
         live.add(point)
+        finishLive()
+    }
+
+    /** The system took the stroke away (a palm, an edge gesture): it is kept like a lifted one, but it is no tap on the field. */
+    fun cancel() = finishLive(lifted = false)
+
+    private fun finishLive(lifted: Boolean = true) {
         val stroke = InkStroke(live.toList())
         live = mutableListOf()
         drawn += 1
         when (session.finish(stroke)) {
-            InkOutcome.Written -> waitThenRecognize()
-            is InkOutcome.Erased -> waitThenRecognize()
+            InkOutcome.Written -> {
+                wrote = true
+                waitThenRecognize()
+            }
+            is InkOutcome.Erased -> {
+                wrote = true
+                waitThenRecognize()
+            }
             InkOutcome.DeleteWord -> {
+                wrote = true
                 write(TextEdits.deleteWordBefore(read()))
                 waitThenRecognize()
             }
-            InkOutcome.Tapped -> scope.launch { recognizeNow(); end(tapped = true) }
+            InkOutcome.Tapped -> {
+                timer?.cancel()
+                val work = readStrokes()
+                val openKeyboard = lifted && !wrote
+                timer = scope.launch {
+                    work?.join()
+                    end(openKeyboard)
+                }
+            }
         }
     }
 
@@ -112,31 +136,52 @@ class Writing(
         timer?.cancel()
         timer = scope.launch {
             delay(PAUSE_MILLIS)
-            recognizeNow()
+            readStrokes()?.join()
             delay(IDLE_MILLIS)
-            end(tapped = false)
+            end(openKeyboard = false)
         }
     }
 
-    private suspend fun recognizeNow() {
+    /** Takes the strokes written so far out of the session and reads them after those that came before. The last reading is returned. */
+    private fun readStrokes(): Job? {
         val strokes = session.strokes.toList()
-        if (strokes.isEmpty()) return
-        val field = read()
-        val text = handwriting.recognize(strokes, field.text.substring(0, field.selection.min), area.width.toFloat(), area.height.toFloat())
+        if (strokes.isEmpty()) return reading
         session.clear()
-        if (text != null) write(TextEdits.insert(read(), text))
         drawn += 1
+        reading = scope.launch {
+            handwriting.inTurn {
+                val field = read()
+                val before = field.text.substring(0, field.selection.min)
+                val text = handwriting.recognize(strokes, before, area.width.toFloat(), area.height.toFloat())
+                if (text != null) write(TextEdits.insert(read(), text))
+            }
+        }
+        return reading
     }
 
-    private fun end(tapped: Boolean) {
+    private fun end(openKeyboard: Boolean) {
         timer?.cancel()
         session.clear()
+        wrote = false
         active = false
         drawn += 1
         refresh.textMode()
         refresh.fullRefresh()
         // A tap on an empty ink area is a tap on the field: it takes the keyboard.
-        if (tapped) focus()
+        if (openKeyboard) focus()
+    }
+
+    /** The composer leaves the screen: the e-ink panel goes back to its text mode, and what was written is still read. */
+    fun close() {
+        if (!active) return
+        timer?.cancel()
+        // The pen may still be down.
+        if (live.size > 1) session.finish(InkStroke(live.toList()))
+        live = mutableListOf()
+        readStrokes()
+        wrote = false
+        active = false
+        refresh.textMode()
     }
 }
 
@@ -152,7 +197,12 @@ fun Modifier.stylusWriting(writing: Writing): Modifier = pointerInput(writing) {
             writing.down(writing.point(down.position, down.uptimeMillis))
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
-                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                val change = event.changes.firstOrNull { it.id == down.id }
+                // The system takes a touch away as a lift that is already consumed.
+                if (change == null || change.isConsumed) {
+                    writing.cancel()
+                    break
+                }
                 change.consume()
                 for (past in change.historical) writing.move(writing.point(past.position, past.uptimeMillis))
                 if (change.pressed) {

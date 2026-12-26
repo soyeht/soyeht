@@ -8,9 +8,6 @@ import SwiftUI
 struct SkillsPreferencesPanel: View {
   @Bindable var client: EngineClient
   @State private var drafting = false
-  @State private var name = ""
-  @State private var summary = ""
-  @State private var instructions = ""
   @State private var failure: String?
   @State private var pendingDelete: Skill?
 
@@ -34,9 +31,8 @@ struct SkillsPreferencesPanel: View {
             .buttonStyle(.floatingSecondary).disabled(listing == nil)
         }
         Button("New Skill") { drafting = true }
-          .buttonStyle(.floatingSecondary).disabled(drafting)
+          .buttonStyle(.floatingSecondary)
       }
-      if drafting { draft }
       if let failure {
         Text(failure).font(MacTheme.ui(MacTheme.TypeScale.small))
           .foregroundStyle(MacTheme.danger)
@@ -48,13 +44,14 @@ struct SkillsPreferencesPanel: View {
       }
     }
     .task { await run { try await client.loadSkills(workspaceId: nil) } }
-    .confirmationDialog(
-      "Delete the skill \u{201C}\(pendingDelete?.name ?? "")\u{201D} and its folder?",
-      isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } })
-    ) {
-      Button("Delete", role: .destructive) {
-        if let skill = pendingDelete { Task { await run { try await client.deleteSkill(skill) } } }
+    .appSheet(isPresented: $drafting) { SkillDraftSheet(client: client, isPresented: $drafting) }
+    .questionSheet(
+      pendingDelete.map { .deletingSkill(name: $0.name, about: $0.path) }
+    ) { answer in
+      if answer == .confirm, let skill = pendingDelete {
+        Task { await run { try await client.deleteSkill(skill) } }
       }
+      pendingDelete = nil
     }
   }
 
@@ -84,44 +81,6 @@ struct SkillsPreferencesPanel: View {
     .accessibilityIdentifier("skill-\(skill.name)")
   }
 
-  private var draft: some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
-      TextField("name (lowercase-with-hyphens)", text: $name).floatingField()
-        .keepsHostPathsOut(of: $name, for: client)
-      TextField("When to use it: what it does and when an agent should load it", text: $summary)
-        .floatingField().keepsHostPathsOut(of: $summary, for: client)
-      TextEditor(text: $instructions)
-        .scrollContentBackground(.hidden)
-        .floatingField(textArea: true)
-        .frame(minHeight: PreferenceMetrics.rowHeight)
-        .keepsHostPathsOut(of: $instructions, for: client)
-      HStack {
-        Spacer()
-        Button("Cancel") { reset() }.buttonStyle(.floatingSecondary)
-        Button("Create") {
-          Task {
-            await run {
-              _ = try await client.createSkill(
-                name: name, description: summary, instructions: instructions)
-              reset()
-            }
-          }
-        }
-        .buttonStyle(.floatingPrimary)
-        .keyboardShortcut(.defaultAction)
-        .disabled(name.isEmpty || summary.isEmpty)
-      }
-    }
-    .textFieldStyle(.plain)
-  }
-
-  private func reset() {
-    drafting = false
-    name = ""
-    summary = ""
-    instructions = ""
-  }
-
   private func run(_ action: () async throws -> Void) async {
     do {
       try await action()
@@ -134,5 +93,58 @@ struct SkillsPreferencesPanel: View {
   private func open(_ path: String?) {
     guard let path, let file = client.hostFile(path) else { return }
     NSWorkspace.shared.open(file)
+  }
+}
+
+/// A new skill. A sheet, as the custom agent's editor is, and not a part of the panel: its text of many
+/// lines has the undo of its own window, which an overlay's cannot have. The draft goes with it.
+private struct SkillDraftSheet: View {
+  @Bindable var client: EngineClient
+  @Binding var isPresented: Bool
+  @State private var name = ""
+  @State private var summary = ""
+  @State private var instructions = ""
+  @State private var submitting = false
+  @State private var failure: String?
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
+      PreferenceSheetHeader(
+        title: "New skill", summary: "Reusable instructions every agent in Soyeht can load."
+      ) { isPresented = false }
+      PreferenceSheetField(client, "Name · required", text: $name, prompt: "lowercase-with-hyphens")
+      PreferenceSheetField(
+        client, "When to use it · required", text: $summary,
+        prompt: "What it does and when an agent should load it")
+      PreferenceSheetField(
+        client, "Instructions", text: $instructions, prompt: "What the agent should do",
+        lines: true, fills: true)
+      PreferenceSheetFailure(text: failure)
+      HStack {
+        Spacer()
+        Button("Create", action: create)
+          .buttonStyle(.floatingPrimary)
+          .keyboardShortcut(.defaultAction)
+          .disabled(name.isEmpty || summary.isEmpty || submitting)
+      }
+    }
+    .padding(MacTheme.Space.x24)
+    .macSheetSurface(.skillDraft)
+    .foregroundStyle(MacTheme.ink)
+    .closesOnEscape { isPresented = false }
+    .accessibilityIdentifier("skill-draft")
+  }
+
+  private func create() {
+    submitting = true
+    failure = nil
+    Task {
+      do {
+        _ = try await client.createSkill(
+          name: name, description: summary, instructions: instructions)
+        isPresented = false
+      } catch { failure = error.localizedDescription }
+      submitting = false
+    }
   }
 }

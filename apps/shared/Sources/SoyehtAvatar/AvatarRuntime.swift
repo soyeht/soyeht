@@ -7,6 +7,11 @@ struct AvatarAudio: Equatable, Sendable {
   /// Its level in dB, when the host measures it (used to accent speech without word timings, and
   /// as the whole input of the energy-only tier).
   var db: Double?
+
+  /// The same audio `seconds` ago, as loud as it is now.
+  func earlier(by seconds: Double) -> AvatarAudio {
+    AvatarAudio(position: max(position - seconds, 0), db: db)
+  }
 }
 
 /// What to draw this frame.

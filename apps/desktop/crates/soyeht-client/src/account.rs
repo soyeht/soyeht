@@ -3,8 +3,8 @@
 //! reports, so every client says the same thing (the Mac's `AgentAccountActions`, which passes the
 //! same vectors).
 
-use crate::{Command, cards::SignInMethod};
-use soyeht_protocol::{AgentSession, PaneState};
+use crate::{Command, cards::SignInMethod, pane_close::Closing};
+use soyeht_protocol::{AgentSession, PaneState, client_policy};
 
 /// One thing a person can do about the account of a signed-in agent pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +54,15 @@ pub const SWITCH_TITLE: &str = "Switch account";
 pub const SIGN_OUT_TITLE: &str = "Sign out";
 pub const EXPLANATION: &str =
     "Switching signs in again in a terminal pane. The conversation and its history stay.";
+
+/// The question signing out asks first.
+pub fn sign_out_question() -> Closing {
+    Closing::Confirm {
+        title: client_policy::SIGN_OUT_QUESTION.to_owned(),
+        message: client_policy::SIGN_OUT_DETAIL.to_owned(),
+        confirm_title: SIGN_OUT_TITLE.to_owned(),
+    }
+}
 
 impl AccountActions {
     /// `None` when the agent offers nothing, for example while it still needs its first sign-in.

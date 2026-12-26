@@ -95,26 +95,30 @@ public final class MoveSheetModel {
   @ObservationIgnored private var checkRounds: [Int]
   @ObservationIgnored private let updates: AsyncStream<MoveTold>.Continuation
   @ObservationIgnored private var consumer: Task<Void, Never>?
-  /// Whether the banner of section 10.5 offers the move again once the sheet is closed.
-  @ObservationIgnored private let findsAgain: @MainActor (String) -> Bool
+  /// Where the ends of a move to an engine are for the window, as they are when it is asked.
+  @ObservationIgnored private let ends: @MainActor (String) -> MoveEnds
+  /// The person is asked whether to release the session with nobody to say that it does not run on
+  /// the other computer.
+  private var asksRelease = false
 
-  /// A sheet over `source` and the computers the person could move the pane to; `open` is the
+  /// A sheet over `source`, which this window calls `here`, and the computers the person could move
+  /// the pane to; `open` is the
   /// computer (by its place in `computers`) and the id of a move that is already open, which the
   /// banner of section 10.5 finishes.
   public init(
-    paneId: String, harness: String, source: MoveParty, computers: [MoveComputer],
-    open: (index: Int, moveId: String)? = nil,
-    findsAgain: @escaping @MainActor (String) -> Bool = { _ in false },
+    paneId: String, here: String, harness: String, source: MoveParty, computers: [MoveComputer],
+    open: (index: Int, moveId: String)? = nil, choice: MoveChoice? = nil, committed: Bool = false,
+    ends: @escaping @MainActor (String) -> MoveEnds = { _ in MoveEnds() },
     time: any MoveTime = MoveSystemTime()
   ) {
-    self.findsAgain = findsAgain
+    self.ends = ends
     let named = computers.map { (engineId: $0.engineId, name: $0.name) }
     sheet =
       open.map {
         MoveSheet(
-          paneId: paneId, harness: harness, computers: named, chosen: $0.index,
-          moveId: $0.moveId)
-      } ?? MoveSheet(paneId: paneId, harness: harness, computers: named)
+          paneId: paneId, source: here, harness: harness, computers: named, chosen: $0.index,
+          moveId: $0.moveId, choice: choice)
+      } ?? MoveSheet(paneId: paneId, source: here, harness: harness, computers: named)
     self.source = source
     checkRounds = Array(repeating: 0, count: computers.count)
     let (stream, continuation) = AsyncStream.makeStream(of: MoveTold.self)
@@ -125,6 +129,9 @@ public final class MoveSheetModel {
         // A report of a call that a later one replaced is not the sheet's to show.
         if calls.isCurrent(control) { continuation.yield(MoveTold(.report(index: index, report))) }
       }
+    }
+    if committed, let open, carriers.indices.contains(open.index) {
+      carriers[open.index].noteCommitted(open.moveId)
     }
     consumer = Task { [weak self] in
       for await told in stream {
@@ -171,25 +178,36 @@ public final class MoveSheetModel {
     }
   }
 
-  /// "Try again" on a computer that did not answer: only those that did not answer are asked again;
-  /// a slow one keeps the ask in flight.
+  /// "Try again" on a computer that did not answer or refused: those are asked again; a slow one
+  /// keeps the ask in flight and ready ones keep their answer.
   public func checkAgain() {
-    let failed = sheet.candidates.indices.filter {
-      if case .failed = sheet.candidates[$0].readiness { true } else { false }
+    let recheck = sheet.candidates.indices.filter {
+      switch sheet.candidates[$0].readiness {
+      case .failed, .refused: true
+      case .checking, .ready: false
+      }
     }
     sheet.checkAgain()
-    check(rows: failed)
+    check(rows: recheck)
   }
 
-  /// Whether the sheet may be closed now. A pause keeps it open, because closing would lose the
-  /// move, unless the person can find the move again outside the sheet (`findsAgain`): the banner
-  /// offers it to be finished or cancelled, or the pane is its record, whose card has "Bring it
-  /// back". A pause the sheet could not tell from the engines (the person cancelled a read) is
-  /// judged by the engines' states and not by the pause.
-  public var canDismiss: Bool {
-    guard case .ended(.paused(let held, _, _)) = sheet.stage else { return sheet.canDismiss }
-    guard let moveId = held ?? sheet.moveId else { return false }
-    return findsAgain(moveId)
+  private var endsNow: MoveEnds { sheet.candidate.map { ends($0.engineId) } ?? MoveEnds() }
+
+  /// What a paused sheet says and offers now.
+  public var paused: MovePausedPage? { sheet.paused(endsNow, now: Date()) }
+
+  /// The question the sheet asks in place of its page before a release nobody but the source is asked
+  /// about. Any answer but `.force` closes the sheet and leaves the move as it is.
+  public var releaseQuestion: String? {
+    guard asksRelease, case .ended(.paused) = sheet.stage else { return nil }
+    let ends = endsNow
+    return ends.reaches ? nil : sheet.releaseQuestion(ends)
+  }
+
+  /// Opens on the question of a release: the record's "Release it here anyway". Nothing is sent.
+  func askRelease() {
+    sheet.apply(.ended(index: sheet.chosen ?? 0, .paused(.nowhere)))
+    asksRelease = true
   }
 
   public func choose(_ index: Int) { sheet.choose(index) }
@@ -226,8 +244,15 @@ public final class MoveSheetModel {
   }
 
   /// What the person chose for a move that is open: Try again, Finish, Cancel the move, or Release
-  /// it here anyway (section 10.5).
+  /// it here anyway (section 10.5). With nobody to ask at the other end only the source is, and a
+  /// release is done at a second press, after `releaseQuestion`.
   public func decide(_ action: MoveAction) {
+    let alone = !endsNow.reaches
+    if alone, action == .force, !asksRelease {
+      asksRelease = true
+      return
+    }
+    asksRelease = false
     guard let made = sheet.deciding(action), carriers.indices.contains(made.index) else { return }
     sheet.begin()
     let carrier = carriers[made.index]
@@ -235,7 +260,8 @@ public final class MoveSheetModel {
     let (calls, updates) = (calls, updates)
     Task.detached {
       let outcome = await carrier.finish(
-        control, moveId: made.moveId, choice: made.choice, decision: made.decision)
+        control, moveId: made.moveId, choice: made.choice,
+        decision: alone ? made.decision.alone : made.decision)
       if calls.isCurrent(control) { updates.yield(MoveTold(.ended(index: made.index, outcome))) }
     }
   }

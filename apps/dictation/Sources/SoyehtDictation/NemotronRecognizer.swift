@@ -29,7 +29,7 @@ import SoyehtClient
       wordBoosting: Self.boosting(options.vocabulary, in: model))
     let resampler = try AudioResampler(sampleRate: Double(model.config.sampleRate))
     let (samples, continuation) = AsyncThrowingStream.makeStream(of: [Float].self)
-    try capture.start(Self.sink(resampler, continuation))
+    capture.start(Self.sink(resampler, continuation))
     capture.onEnded = { [weak self] error in
       self?.cancel()
       onEvent(.failed(error.localizedDescription))
@@ -39,6 +39,8 @@ import SoyehtClient
       await Self.transcribe(samples, with: inference, onEvent: onEvent)
     }
   }
+
+  func opened() async -> Bool { await capture.opened() }
 
   func finish() {
     capture.stop()

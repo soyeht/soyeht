@@ -1,7 +1,7 @@
 //! Attacks on pairing and on the signed `hello` of a paired device: proofs that are forged,
 //! replayed on another request or another connection, codes that were never issued, keys that
 //! sign for anyone, and connections past the limit. Each is refused with `unauthorized` (or
-//! `invalid_params` for a malformed value), and no device is added.
+//! `invalid_params` for a malformed value, or `connection_limit_reached` past the limit), and no device is added.
 use super::terminal_hooks_and_phone::{Phone, pairing_proof};
 use super::*;
 use ed25519_dalek::{Signer, SigningKey};
@@ -460,11 +460,18 @@ fn a_device_holds_no_more_than_the_declared_number_of_connections() {
     }
     let mut over = Phone::connect(&paired.address);
     let answer = over.hello(&paired.key, &paired.token);
-    assert_eq!(kind(&answer), "unauthorized", "{answer}");
+    assert_eq!(kind(&answer), "connection_limit_reached", "{answer}");
     assert_eq!(
         answer["error"]["message"],
-        "Device connection limit reached"
+        soyeht_protocol::client_policy::DEVICE_CONNECTION_LIMIT
     );
+    // Only the device that proves itself learns of the limit: a stolen token signed by another key,
+    // and a token nobody holds, are refused as they are below the limit.
+    let forger = SigningKey::from_bytes(&[52; 32]);
+    for (key, token) in [(&forger, paired.token.as_str()), (&paired.key, "unknown")] {
+        let answer = Phone::connect(&paired.address).hello(key, token);
+        assert_eq!(kind(&answer), "unauthorized", "{answer}");
+    }
     // The connections it already holds keep working.
     assert!(
         held[0]

@@ -31,6 +31,12 @@ struct Member {
 }
 
 impl Member {
+    /// Which of two machines that name one engine keeps it: the higher is the one that stays.
+    fn rank(&self) -> Option<(Standing, Reverse<u64>)> {
+        let claim = self.claim.as_ref()?;
+        Some((self.standing, Reverse(claim.order)))
+    }
+
     /// Holds `engine_id` as this machine's engine, and says what it held before.
     fn record(&mut self, engine_id: &str, order: u64) -> Option<Claim> {
         if let Some(saved) = &mut self.saved {
@@ -41,6 +47,15 @@ impl Member {
             order,
         })
     }
+}
+
+/// Why confirming a changed engine was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfirmError {
+    /// The updated list could not be written to disk.
+    NotSaved,
+    /// Another member already holds that engine id.
+    SameEngine,
 }
 
 /// What an admission decided besides its own answer.
@@ -82,7 +97,7 @@ impl Registry {
         registry
     }
 
-    fn push(&mut self, mut record: Saved) {
+    pub(super) fn push(&mut self, mut record: Saved) {
         let standing = match &record.route {
             Route::Ssh { .. } => Standing::Ssh,
             // The pairing link named the engine, and it proves itself with the key the link gave:
@@ -129,18 +144,56 @@ impl Registry {
         })
     }
 
-    /// Keeps a machine the person adds.
-    /// Whether the machine is kept: written to the file, so that it is there at the next start.
-    pub fn add(&mut self, record: Saved) -> bool {
-        self.push(record);
-        self.persist()
+    /// Each engine this client knows, once, with the machine that holds it: of two machines that
+    /// name one engine, the one whose connection stays.
+    pub fn engines(&self) -> Vec<(MachineId, String)> {
+        self.members
+            .iter()
+            .filter_map(|member| {
+                let engine_id = &member.claim.as_ref()?.engine_id;
+                let outranked = self.members.iter().any(|other| {
+                    other.claim.as_ref().map(|claim| &claim.engine_id) == Some(engine_id)
+                        && other.rank() > member.rank()
+                });
+                (!outranked).then(|| (member.id.clone(), engine_id.clone()))
+            })
+            .collect()
     }
 
-    /// Forgets a machine, and the engine id it held.
-    pub fn remove(&mut self, id: &MachineId) {
+    /// Keeps a machine the person adds, only if the disk accepts the updated list.
+    pub fn add(&mut self, mut record: Saved) -> bool {
+        if let Route::Paired { credential } = &record.route {
+            record.engine_id = Some(credential.engine_id().to_owned());
+        }
+        let mut saved: Vec<Saved> = self.saved().cloned().collect();
+        saved.push(record.clone());
+        if !self.persist_list(&saved) {
+            return false;
+        }
+        self.push(record);
+        true
+    }
+
+    /// Forgets a machine, and the engine id it held, only if the disk accepts the updated list.
+    pub fn remove(&mut self, id: &MachineId) -> bool {
+        if !self
+            .members
+            .iter()
+            .any(|member| member.saved.is_some() && &member.id == id)
+        {
+            return true;
+        }
+        let saved: Vec<Saved> = self
+            .saved()
+            .filter(|record| &record.id != id)
+            .cloned()
+            .collect();
+        if !self.is_replay() && !self.persist_list(&saved) {
+            return false;
+        }
         self.members
             .retain(|member| member.saved.is_none() || &member.id != id);
-        self.persist();
+        true
     }
 
     /// Which engine answered `id`'s connection: the answer to give before the client says anything.
@@ -168,6 +221,9 @@ impl Registry {
         if let Some(claim) = member.saved.as_ref().and(member.claim.as_ref())
             && claim.engine_id != answered
         {
+            if self.others_on(id, answered).next().is_some() {
+                return Verdict::hold(Held::SameEngine);
+            }
             return Verdict::hold(Held::Changed {
                 recorded: claim.engine_id.clone(),
                 answered: answered.to_owned(),
@@ -178,21 +234,8 @@ impl Registry {
             _ => self.take_order(),
         };
         let mine = (self.members[position].standing, Reverse(order));
-        let clashing: Vec<&Member> = self
-            .members
-            .iter()
-            .filter(|other| &other.id != id)
-            .filter(|other| {
-                other
-                    .claim
-                    .as_ref()
-                    .is_some_and(|c| c.engine_id == answered)
-            })
-            .collect();
-        let outranked = clashing.iter().any(|other| {
-            let theirs = other.claim.as_ref().map_or(0, |claim| claim.order);
-            (other.standing, Reverse(theirs)) > mine
-        });
+        let clashing: Vec<&Member> = self.others_on(id, answered).collect();
+        let outranked = clashing.iter().any(|other| other.rank() > Some(mine));
         if outranked {
             return Verdict::hold(Held::SameEngine);
         }
@@ -208,30 +251,76 @@ impl Registry {
     }
 
     /// The person confirms that `id` is now the machine that answered `answered`: it is recorded
-    /// as the engine of this machine, and the one it held is forgotten. Returns that one.
-    pub fn confirm(&mut self, id: &MachineId, answered: &str) -> Option<String> {
-        let order = self.take_order();
-        let member = self.members.iter_mut().find(|member| &member.id == id)?;
+    /// as the engine of this machine, and the one it held is forgotten. Refuses an engine that
+    /// another member already holds (`ConfirmError::SameEngine`) or when the disk refuses the
+    /// change (`ConfirmError::NotSaved`), leaving the list unchanged.
+    pub fn confirm(
+        &mut self,
+        id: &MachineId,
+        answered: &str,
+    ) -> Result<Option<String>, ConfirmError> {
+        let Some(position) = self.members.iter().position(|member| &member.id == id) else {
+            return Ok(None);
+        };
         // A paired engine is the one its link named; another that answers fails the proof, and the
         // person pairs again.
-        if member.standing == Standing::Paired {
-            return None;
+        if self.members[position].standing == Standing::Paired {
+            return Ok(None);
         }
-        let old = member.record(answered, order);
-        self.persist();
-        old.map(|claim| claim.engine_id)
+        if self.others_on(id, answered).next().is_some() {
+            return Err(ConfirmError::SameEngine);
+        }
+        let saved: Vec<Saved> = self
+            .saved()
+            .cloned()
+            .map(|mut record| {
+                if &record.id == id {
+                    record.engine_id = Some(answered.to_owned());
+                }
+                record
+            })
+            .collect();
+        if !self.is_replay() && !self.persist_list(&saved) {
+            return Err(ConfirmError::NotSaved);
+        }
+        let order = self.take_order();
+        let old = self.members[position].record(answered, order);
+        Ok(old.map(|claim| claim.engine_id))
+    }
+
+    /// The members other than `id` that hold the engine `answered`.
+    fn others_on<'a>(
+        &'a self,
+        id: &'a MachineId,
+        answered: &'a str,
+    ) -> impl Iterator<Item = &'a Member> {
+        self.members.iter().filter(move |other| {
+            &other.id != id
+                && other
+                    .claim
+                    .as_ref()
+                    .is_some_and(|claim| claim.engine_id == answered)
+        })
+    }
+
+    fn is_replay(&self) -> bool {
+        self.directory.as_os_str().is_empty()
     }
 
     /// Writes the machines, and says whether they are written.
     fn persist(&self) -> bool {
+        let saved: Vec<Saved> = self.saved().cloned().collect();
+        self.persist_list(&saved)
+    }
+
+    fn persist_list(&self, saved: &[Saved]) -> bool {
         if !self.intact {
             // The file held something this version could not read at all; the machines of this
             // session are not written over it.
             soyeht_platform::log::event("desktop.machines_not_saved", &[]);
             return false;
         }
-        let saved: Vec<Saved> = self.saved().cloned().collect();
-        if let Err(error) = Saved::store(&self.directory, &saved, &self.foreign) {
+        if let Err(error) = Saved::store(&self.directory, saved, &self.foreign) {
             soyeht_platform::log::failure("desktop.machines_unsaved", &error);
             return false;
         }

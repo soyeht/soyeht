@@ -29,6 +29,9 @@ pub(super) struct Choice {
     refused: bool,
     /// The revision the choice was sent on: the text that what waits for it was typed into.
     sent_on: Option<String>,
+    /// The disk version was chosen: what is still only here is not sent while the choice is on
+    /// its way, and is dropped once the engine took it.
+    holds: bool,
 }
 
 /// The two texts the person is looking at, which a choice names: the engine refuses a choice
@@ -50,7 +53,8 @@ pub struct ConflictView {
     /// The version the question whether to use the disk was asked about, while it is open. A
     /// disk that changed since closes the question.
     pub asked: Option<String>,
-    /// A choice is on its way, so none can be made.
+    /// A choice is on its way, or the person has yet to say what becomes of edits the engine
+    /// refused, so none can be made.
     pub sending: bool,
     /// The disk text is shown in place of the draft (`EditorFile::disk_view`).
     pub comparing: bool,
@@ -79,7 +83,7 @@ impl EditorFile {
                 .asked
                 .clone()
                 .filter(|asked| *asked == self.doc.disk_revision),
-            sending: self.choice.sending,
+            sending: self.choice.sending || self.refusal.is_some(),
             comparing: self.compare.is_some(),
             unread: self.disk_unread(),
             trouble: self.choice.trouble,
@@ -134,7 +138,12 @@ impl EditorFile {
     }
 
     fn can_choose(&self) -> bool {
-        self.choice_offered && self.doc.conflicted && !self.choice.sending && !self.disk_unread()
+        self.choice_offered
+            && self.doc.conflicted
+            && !self.choice.sending
+            && !self.offline
+            && self.refusal.is_none()
+            && !self.disk_unread()
     }
 
     /// "Use the disk version" asks once more before it is made, about the version `shown`.
@@ -151,7 +160,8 @@ impl EditorFile {
     }
 
     /// The person's choice, made on the texts `shown`: the one way this client ends a
-    /// conflict. The edits that are still on their way go first, since the draft is theirs too.
+    /// conflict. The draft is also what the engine does not have yet: that goes first when the
+    /// draft is kept, and is not sent when the disk version is.
     pub fn choose(&mut self, keep: FileConflictChoice, shown: Shown) -> Vec<Effect> {
         if !self.can_choose() {
             return Vec::new();
@@ -160,17 +170,59 @@ impl EditorFile {
         self.compare = None;
         self.choice = Choice {
             sending: true,
+            holds: keep == FileConflictChoice::Disk,
             ..Choice::default()
         };
-        if self.has_unsent() {
-            let disk_revision = shown.disk_revision;
-            self.defer(Deferred::Keep {
-                keep,
-                disk_revision,
-            });
+        if !self.has_unsent() {
+            return self.send_choice(keep, shown);
+        }
+        if keep == FileConflictChoice::Draft {
+            // The person saw this disk version, so nothing is held for it any more.
+            self.queue.saw(&shown.disk_revision);
+        }
+        let disk_revision = shown.disk_revision;
+        self.defer(Deferred::Keep {
+            keep,
+            disk_revision,
+        });
+        if self.choice.holds {
+            self.send_held_choice()
+        } else {
+            self.send_now()
+        }
+    }
+
+    /// Whether edits are not sent because of a conflict: one the person has not seen, or one
+    /// whose disk version was chosen.
+    pub(super) fn holds_for_choice(&self) -> bool {
+        self.choice.holds || self.waits_for_choice()
+    }
+
+    /// Sends the choice of the disk version once no write is on its way: one cannot be called
+    /// back, and moves the revision the choice names.
+    pub(super) fn send_held_choice(&mut self) -> Vec<Effect> {
+        if !self.choice.holds || self.queue.is_sending() || !self.has_unsent() {
             return Vec::new();
         }
-        self.send_choice(keep, shown)
+        let waiting = self
+            .deferred
+            .iter()
+            .position(|step| matches!(step, Deferred::Keep { .. }));
+        let Some(Deferred::Keep {
+            keep,
+            disk_revision,
+        }) = waiting.map(|at| self.deferred.remove(at))
+        else {
+            return Vec::new();
+        };
+        let revision = self.doc.revision.clone();
+        self.send_choice(
+            keep,
+            Shown {
+                disk_revision,
+                revision,
+            },
+        )
     }
 
     pub(super) fn send_choice(&mut self, keep: FileConflictChoice, shown: Shown) -> Vec<Effect> {
@@ -198,7 +250,7 @@ impl EditorFile {
         }
         if !taken {
             self.choice.trouble = self.doc.conflicted.then_some(EDITOR_CONFLICT_NOT_TAKEN);
-            return self.release();
+            return self.release_held();
         }
         match keep {
             FileConflictChoice::Draft => {
@@ -213,13 +265,12 @@ impl EditorFile {
             // What was done meanwhile waits for the text that is now the file's.
             FileConflictChoice::Disk => {
                 self.choice.replacing = true;
+                self.queue.discard();
                 // What waited was typed into the draft, at a caret that means something else
                 // in the disk text.
                 self.abandon();
                 let mut effects = self.reread();
-                if !self.has_unsent() {
-                    effects.extend(self.settled());
-                }
+                effects.extend(self.settled());
                 effects
             }
         }
@@ -262,9 +313,21 @@ impl EditorFile {
             sent_on: self.choice.sent_on.take().filter(|_| reads),
             ..Choice::default()
         };
+        if self.has_unsent() {
+            // No page is taken while edits wait, so what there is to say is said now.
+            self.tell_refusal();
+            return self.release_held();
+        }
         // What was typed meanwhile waits for the text the engine has now: typed into the old
         // one, it would be refused.
         if reads { self.reread() } else { self.release() }
+    }
+
+    /// The choice is over and the draft stands: what waited for it goes on.
+    fn release_held(&mut self) -> Vec<Effect> {
+        let mut effects = self.flush();
+        effects.extend(self.release());
+        effects
     }
 
     /// Drops what waited for a choice that got no yes when `read` finds the conflict over with

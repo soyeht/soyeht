@@ -192,6 +192,11 @@ impl VoiceTurnMachine {
         self.phase
     }
 
+    /// Whether the latest frame was voiced.
+    pub fn is_voiced(&self) -> bool {
+        self.voiced
+    }
+
     /// What the machine asks of the controller for one input at time `at`.
     pub fn handle(&mut self, input: VoiceTurnInput<'_>, at: i64) -> Vec<VoiceTurnAction> {
         match input {

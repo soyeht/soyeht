@@ -151,10 +151,15 @@
       #expect(added("/Users/ana/a.png and/or more", to: "/Users/ana/a.png") == [])
     }
 
-    /// A pane drawn in two windows has one draft and one set of attachments: both fields see the
-    /// change, and one of them takes the file.
+    /// A pane drawn in two windows has one draft and one set of attachments: one of the fields
+    /// takes the file, whether the other saw the path or drew the text only after it was gone.
     @Test func aPathPutIntoATextShownByTwoFieldsIsTakenOnce() async throws {
       try await puttingAPathIn(sendsBytes: true, windows: 2)
+    }
+
+    /// The other window may be drawn first and take the file before this one knew of the path.
+    @Test func aPathTakenByTheOtherWindowLeavesTheFieldItWasPutInto() async throws {
+      try await puttingAPathIn(sendsBytes: true, windows: 2, otherFirst: true)
     }
 
     /// Another `onChange` may write over the text the path came in with.
@@ -166,9 +171,12 @@
       for sendsBytes in [false, true] { try await puttingAPathIn(sendsBytes: sendsBytes) }
     }
 
-    private func puttingAPathIn(sendsBytes: Bool, windows: Int = 1, rewritten: Bool = false)
-      async throws
-    {
+    private func puttingAPathIn(
+      sendsBytes: Bool, windows: Int = 1, rewritten: Bool = false,
+      otherFirst: Bool = false
+    ) async throws {
+      try await LentFieldEditor.take()
+      defer { LentFieldEditor.giveBack() }
       let path = "/Users/ana/secret.txt"
       let files = holding(path)
       defer { files.releaseGlobally() }
@@ -178,19 +186,36 @@
       var opened = [try await window(of: shown)]
       while opened.count < windows { opened.append(try await window(of: shown)) }
       defer { for (window, _) in opened { window.close() } }
+      func shownNow() -> Testing.Comment {
+        let fields = opened.map { (window: NSWindow, field: NSTextField) -> String in
+          let editor = field.currentEditor()?.string ?? "none"
+          let first = window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+          return "\(field.stringValue), editor \(editor), keyboard \(first)"
+        }
+        return Testing.Comment(rawValue: "seen \(model.seen), text \(model.text), fields \(fields)")
+      }
       var field = try typing(into: opened[0].1, of: opened[0].0)
       field.insertText("ask", replacementRange: field.selectedRange())
       #expect(await settles(within: 10000) { model.seen.last == "ask" })
       field = try typing(into: opened[0].1, of: opened[0].0)
       field.moveToEndOfDocument(nil)
       field.insertText(path, replacementRange: field.selectedRange())
-      // A view's guard is an `onChange` of the same update as its other one, which records the
-      // path: once every view has, every guard has run.
+      if otherFirst { opened[1].0.contentView?.layoutSubtreeIfNeeded() }
       #expect(
         await settles(within: 10000) {
-          model.seen.filter { $0.contains(path) }.count >= windows && model.text == "ask"
+          !(model.taken.isEmpty && remote.problem == nil) && model.text == "ask"
             && opened.allSatisfy { $0.1.stringValue == "ask" }
-        })
+        }, shownNow())
+      // A view that was not drawn meanwhile never sees the path, but every view sees a text that
+      // stays. Its guard is an `onChange` of the same update as the one that records the text, so
+      // no guard has the path still to come.
+      model.text = "ask again"
+      #expect(
+        await settles(within: 10000) {
+          model.seen.filter { $0 == "ask again" }.count >= windows
+            && opened.allSatisfy { $0.1.stringValue == "ask again" }
+        }, shownNow())
+      #expect(model.text == "ask again")
       if sendsBytes {
         #expect(model.taken.map(\.path) == [path] && remote.problem == nil, "\(model.seen)")
       } else {

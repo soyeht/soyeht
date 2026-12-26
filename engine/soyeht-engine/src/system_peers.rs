@@ -160,7 +160,8 @@ impl PairingPeers for SystemPeers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::{atomic::AtomicBool, mpsc};
+    use crate::test_panes::Gate;
+    use std::sync::atomic::AtomicBool;
 
     const STATUS: &[u8] = br#"{"Self":{"ID":"nSELF","PublicKey":"nodekey:k"},
         "CurrentTailnet":{"Name":"t.example"}}"#;
@@ -229,16 +230,12 @@ mod tests {
     }
 
     #[test]
-    fn only_a_few_lookups_run_at_once_and_the_rest_are_refused_at_once() {
-        let (release, wait) = mpsc::channel::<()>();
-        let wait = Mutex::new(wait);
-        let started = Arc::new(AtomicUsize::new(0));
-        let started_by = Arc::clone(&started);
+    fn only_a_few_lookups_run_at_once_and_the_rest_are_refused_without_waiting_for_a_place() {
+        let gate = Gate::new("the tailnet daemon");
+        let held = gate.clone();
         let (peers, asked, _) = peers(
             move |_| {
-                started_by.fetch_add(1, Ordering::SeqCst);
-                // Held until the test lets go.
-                let _ = wait.lock().unwrap().recv();
+                held.wait();
                 Ok(WHOIS.to_vec())
             },
             KEPT_FOR,
@@ -251,11 +248,9 @@ mod tests {
                 std::thread::spawn(move || peers.whois(peer()))
             })
             .collect();
-        while started.load(Ordering::SeqCst) < MOST_AT_ONCE {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        // Every place is taken: another lookup, of any kind, is refused without asking.
-        let began = Instant::now();
+        gate.wait_for_arrivals(MOST_AT_ONCE);
+        // Every place is taken and none can be given back before the gate opens: another lookup,
+        // of any kind, is refused without waiting for one and without asking.
         assert_eq!(
             peers.whois(peer()).unwrap_err().kind(),
             io::ErrorKind::WouldBlock
@@ -264,11 +259,8 @@ mod tests {
             peers.identity().unwrap_err().kind(),
             io::ErrorKind::WouldBlock
         );
-        assert!(began.elapsed() < Duration::from_millis(500));
         assert_eq!(asked.load(Ordering::SeqCst), MOST_AT_ONCE);
-        for _ in &threads {
-            release.send(()).unwrap();
-        }
+        gate.open();
         for thread in threads {
             assert!(thread.join().unwrap().is_ok());
         }

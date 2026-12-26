@@ -2,9 +2,12 @@
 //! the person asks of them (an address, back, forward, reload, a new pane).
 
 use super::Workbench;
-use crate::web_page::{Signal, WebRegistry};
-use gpui::{Context, Entity, Focusable};
-use soyeht_client::{Command, Event};
+use crate::{
+    web_page::{Signal, WebRegistry},
+    web_surface::WebSurface,
+};
+use gpui::{AppContext, Context, Entity, Focusable};
+use soyeht_client::{Command, Event, web_host::PersonInput};
 use soyeht_protocol::{Pane, PaneMode, WebNavigationAction};
 use std::sync::Arc;
 
@@ -29,14 +32,13 @@ impl Workbench {
         }));
     }
 
-    /// Whether something of the window is drawn over the panes: a menu or a popover, or a divider
-    /// being dragged. A page that is a window of its own would show above it.
+    /// Whether something of the window is drawn over the panes: a menu or a popover, a sheet, or a
+    /// divider being dragged. A page that is a window of its own would show above it. The sheets are
+    /// the ones [`Workbench::sheet_is_modal`] counts, so one is in both rules or in neither.
     pub(crate) fn web_covered(&self) -> bool {
         self.menus.any_open()
             || self.switch.is_some()
-            || self.state.trust_prompt().is_some()
-            || self.state.avatar_settings().is_some()
-            || self.machines.adding().is_some()
+            || self.sheet_is_modal()
             || self.stage.gestures.dragging_divider()
     }
 
@@ -67,6 +69,21 @@ impl Workbench {
             return;
         };
         registry.sync(self.web_panes());
+        self.tell_pages_of_agents();
+    }
+
+    /// Each page learns whether an agent has driven its pane, however young the page is.
+    fn tell_pages_of_agents(&self) {
+        let Some(registry) = &self.web else {
+            return;
+        };
+        for pane in self.web_panes() {
+            if self.state.agent_has_driven(&pane.pane_id)
+                && let Some(page) = registry.get(&pane.pane_id)
+            {
+                page.control().note_agent_driving();
+            }
+        }
     }
 
     /// The web panes of the machine in view.
@@ -79,18 +96,92 @@ impl Workbench {
 
     fn web_signal(&mut self, signal: &Signal, cx: &mut Context<Self>) {
         match signal {
-            Signal::Created(_) => cx.notify(),
-            Signal::Frame(pane_id) => {
-                if let Some(surface) = self
-                    .panes
-                    .get(pane_id)
-                    .and_then(|ui| ui.web.surface.clone())
-                {
-                    surface.update(cx, |_, cx| cx.notify());
+            Signal::Created(_) => {
+                if self.machines.in_view_is_local() {
+                    self.tell_pages_of_agents();
                 }
+                cx.notify();
+            }
+            Signal::Frame(pane_id) => {
+                self.with_web_surface(pane_id, cx, |_, cx| cx.notify());
             }
             Signal::State(pane_id) => self.web_state(pane_id, cx),
+            Signal::OptionMenu(pane_id) => self.web_option_menu_changed(pane_id, cx),
+            Signal::Person(pane_id) => {
+                if self.machines.in_view_is_local() {
+                    self.focus_request = Some(pane_id.clone());
+                }
+                self.web_state(pane_id, cx);
+            }
         }
+    }
+
+    /// Tells the surface of a web pane something, when the pane has drawn one.
+    fn with_web_surface(
+        &self,
+        pane_id: &str,
+        cx: &mut Context<Self>,
+        tell: impl FnOnce(&mut WebSurface, &mut Context<WebSurface>),
+    ) {
+        if let Some(surface) = self
+            .panes
+            .get(pane_id)
+            .and_then(|ui| ui.web.surface.clone())
+        {
+            surface.update(cx, tell);
+        }
+    }
+
+    fn web_option_menu_changed(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let next = self
+            .web
+            .as_ref()
+            .and_then(|web| web.get(pane_id))
+            .and_then(|page| page.view().option_menu());
+        self.with_web_surface(pane_id, cx, |surface, cx| {
+            surface.sync_option_menu(next.clone(), cx);
+        });
+        let key = crate::open_menu::Menu::WebOption(pane_id.to_owned());
+        if next.is_some() {
+            self.menus.open(key);
+            crate::views::menus::control_forgotten(cx);
+            cx.notify();
+        } else if self.menus.is_open(&key) {
+            self.close_menu(cx);
+        }
+    }
+
+    /// Picks an item from a web pane's `<select>` menu and closes it.
+    pub(crate) fn choose_web_option(
+        &mut self,
+        pane_id: &str,
+        menu_id: u64,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.note_web(pane_id, PersonInput::Press);
+        self.with_web_surface(pane_id, cx, |surface, cx| {
+            surface.activate_option(menu_id, index, cx);
+        });
+        if self
+            .menus
+            .is_open(&crate::open_menu::Menu::WebOption(pane_id.to_owned()))
+        {
+            self.close_menu(cx);
+        }
+    }
+
+    /// Whether `field` currently holds keyboard focus in any open window, queried directly
+    /// without depending on a paint.
+    pub(crate) fn field_is_focused(
+        field: &Entity<crate::composer_field::ComposerField>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let handle = field.focus_handle(cx);
+        cx.windows().into_iter().any(|window| {
+            cx.update_window(window, |_, window, _| handle.is_focused(window))
+                .unwrap_or(false)
+        })
     }
 
     /// The page moved, or finished loading: the address shows it, and the engine is told where the
@@ -103,14 +194,19 @@ impl Workbench {
         // The page is this computer's: its pane is in the replica of the machine in view only while
         // that is this computer.
         let local = self.machines.in_view_is_local();
-        if local
-            && let Some(ui) = self.panes.get_mut(pane_id)
-            && let Some(field) = ui.web.address.clone()
-            && ui.web.shown != url
-        {
-            // An address the person has begun to edit is left as it is.
-            let edited = field.read(cx).draft().text() != ui.web.shown;
-            if !edited {
+        let field = local
+            .then(|| {
+                self.panes
+                    .get(pane_id)
+                    .and_then(|ui| ui.web.address.clone())
+            })
+            .flatten();
+        if let Some(field) = field {
+            let focused = Self::field_is_focused(&field, cx);
+            if page.should_sync_address(&url, focused)
+                && let Some(ui) = self.panes.get_mut(pane_id)
+                && (ui.web.shown != url || field.read(cx).draft().text() != url)
+            {
                 field.update(cx, |field, cx| field.replace(&url, cx));
                 ui.web.shown = url;
             }
@@ -119,14 +215,18 @@ impl Workbench {
         // view: another machine's engine knows no such pane.
         if let Some((generation, url, title)) = page.unreported()
             && let Some(engine) = self.machines.local_engine()
-            && let Err(failure) = engine.send(Command::ReportWebPage {
+        {
+            match engine.send(Command::ReportWebPage {
                 pane_id: pane_id.to_owned(),
                 generation,
-                url,
-                title,
-            })
-        {
-            soyeht_platform::log::failure("desktop.web_report_failed", &failure);
+                url: url.clone(),
+                title: title.clone(),
+            }) {
+                Ok(()) => page.mark_reported(url, title),
+                Err(failure) => {
+                    soyeht_platform::log::failure("desktop.web_report_failed", &failure);
+                }
+            }
         }
         cx.notify();
     }
@@ -142,12 +242,22 @@ impl Workbench {
         }
     }
 
+    /// The person used the pane's own controls: the pane is theirs, as after input in its page.
+    pub(crate) fn note_web(&self, pane_id: &str, input: PersonInput) {
+        #[cfg(test)]
+        noted::add(pane_id, input);
+        if let Some(page) = self.web.as_ref().and_then(|web| web.get(pane_id)) {
+            page.control().note(input);
+        }
+    }
+
     /// Sends a web pane to `address`. The engine checks it and asks this window's page to go.
     pub(crate) fn web_go(&mut self, pane_id: &str, address: &str, cx: &mut Context<Self>) {
         let address = address.trim();
         if address.is_empty() {
             return;
         }
+        self.note_web(pane_id, PersonInput::Address);
         self.send(Command::NavigateWeb {
             pane_id: pane_id.to_owned(),
             url: Some(address.to_owned()),
@@ -163,6 +273,10 @@ impl Workbench {
         action: WebNavigationAction,
         cx: &mut Context<Self>,
     ) {
+        if let Some(page) = self.web.as_ref().and_then(|web| web.get(pane_id)) {
+            page.clear_pending_address();
+        }
+        self.note_web(pane_id, PersonInput::PaneControl);
         self.send(Command::NavigateWeb {
             pane_id: pane_id.to_owned(),
             url: None,
@@ -213,5 +327,160 @@ impl Workbench {
             return Some(field.focus_handle(cx));
         }
         surface.map(|surface| surface.focus_handle(cx))
+    }
+}
+
+/// What `note_web` was told on this thread, for the tests: they cannot make a page to ask.
+#[cfg(test)]
+pub(crate) mod noted {
+    use super::PersonInput;
+    use std::cell::RefCell;
+
+    thread_local!(static SAID: RefCell<Vec<(String, PersonInput)>> = const { RefCell::new(Vec::new()) });
+
+    pub(super) fn add(pane_id: &str, input: PersonInput) {
+        SAID.with_borrow_mut(|said| said.push((pane_id.to_owned(), input)));
+    }
+
+    /// What was said since the last call.
+    pub(crate) fn take() -> Vec<(String, PersonInput)> {
+        SAID.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::noted;
+    use crate::{
+        avatar_settings_ui, folder_flow,
+        workbench::{
+            Workbench,
+            machines::{form, testing},
+            quit,
+        },
+    };
+    use gpui::{Context, TestAppContext};
+    use soyeht_client::{
+        Event,
+        r#move::{Held, Sheet},
+        quit_rule::Quit,
+        uninstall::{Uninstall, Way},
+        web_host::PersonInput,
+    };
+    use soyeht_protocol::{ProjectTrust, WebNavigationAction};
+
+    type Step = fn(&mut Workbench, &mut Context<Workbench>);
+
+    #[gpui::test]
+    fn a_page_is_covered_while_any_sheet_of_the_window_is_shown(cx: &mut TestAppContext) {
+        let sheets: [(&str, Step, Step); 8] = [
+            (
+                "trust",
+                |this, cx| {
+                    let undecided = Event::ProjectTrust {
+                        workspace_ids: vec!["w".to_owned()],
+                        trust: ProjectTrust::Undecided,
+                    };
+                    testing::tell(this, vec![undecided], cx);
+                },
+                |this, _| this.state.defer_trust_prompt(),
+            ),
+            (
+                "uninstall",
+                |this, _| {
+                    this.uninstall = Uninstall::of(Way::Ask { afterwards: None });
+                    this.uninstall.ask();
+                },
+                |this, _| this.uninstall.cancel(),
+            ),
+            (
+                "pairing",
+                |this, _| {
+                    this.state.open_pairing();
+                },
+                |this, _| this.state.pairing.close(),
+            ),
+            (
+                "avatar",
+                |this, cx| avatar_settings_ui::open_sheet(this, "w", cx),
+                avatar_settings_ui::close,
+            ),
+            (
+                "folder picker",
+                |this, cx| folder_flow::open(this, |_, _, _| {}, cx),
+                folder_flow::close,
+            ),
+            ("add a machine", form::open, form::cancel),
+            (
+                "move",
+                |this, _| this.moving = Some(Held::shown(Sheet::new("t", "Laptop", "", &[]), "t")),
+                |this, _| this.moving = None,
+            ),
+            (
+                "quit",
+                |this, _| this.quit.rule = Quit::Asking(String::new()),
+                |this, cx| quit::answer(this, false, cx),
+            ),
+        ];
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            assert!(!this.web_covered());
+            for (name, open, close) in sheets {
+                open(this, cx);
+                assert!(this.web_covered(), "{name} is shown");
+                close(this, cx);
+                assert!(!this.web_covered(), "{name} is closed");
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn an_address_sent_is_the_persons_use_of_the_pane(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        noted::take();
+        workbench.update(cx, |this, cx| this.web_go("t", "example.com", cx));
+        assert_eq!(noted::take(), [("t".to_owned(), PersonInput::Address)]);
+        workbench.update(cx, |this, cx| this.web_go("t", "  ", cx));
+        assert!(noted::take().is_empty(), "nothing was sent");
+    }
+
+    #[gpui::test]
+    fn a_step_of_the_pane_is_the_persons_use_of_it(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        noted::take();
+        for action in [
+            WebNavigationAction::Back,
+            WebNavigationAction::Forward,
+            WebNavigationAction::Reload,
+        ] {
+            workbench.update(cx, |this, cx| this.web_step("t", action.clone(), cx));
+            assert_eq!(noted::take(), [("t".to_owned(), PersonInput::PaneControl)]);
+        }
+    }
+
+    #[gpui::test]
+    fn choosing_a_web_option_counts_as_the_persons_press(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        noted::take();
+        workbench.update(cx, |this, cx| this.choose_web_option("t", 1, 0, cx));
+        assert_eq!(noted::take(), [("t".to_owned(), PersonInput::Press)]);
+    }
+
+    #[gpui::test]
+    fn a_person_signal_requests_focus_only_when_the_local_machine_is_in_view(
+        cx: &mut TestAppContext,
+    ) {
+        for remote in [false, true] {
+            let workbench = testing::window(cx, remote);
+            workbench.update(cx, |this, cx| {
+                this.focus_request = None;
+                this.web_signal(&crate::web_page::Signal::Person("p1".into()), cx);
+                assert_eq!(
+                    this.focus_request.as_deref(),
+                    (!remote).then_some("p1"),
+                    "remote={remote}"
+                );
+            });
+        }
     }
 }

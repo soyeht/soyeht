@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import SoyehtClient
 
@@ -239,6 +240,29 @@ private final class FakeModel: @unchecked Sendable {
 private enum FakeModelFailure: LocalizedError {
   case network
   var errorDescription: String? { "No network." }
+}
+
+@MainActor @Test func theOlderCopyIsShownUntilThePersonRemovesIt() {
+  let copy = OlderModelCopy.Found(bytes: 642, folder: "~/Library/Caches/qwen3-speech/a_Model")
+  let left = OSAllocatedUnfairLock<OlderModelCopy.Found?>(initialState: copy)
+  let refuses = OSAllocatedUnfairLock(initialState: true)
+  let older = OlderModelCopy(
+    find: { left.withLock { $0 } },
+    remove: {
+      if refuses.withLock({ $0 }) { throw FakeModelFailure.network }
+      left.withLock { $0 = nil }
+    })
+  let store = DictationModelStore(
+    DictationModelInfo(
+      sizeDescription: "10 MB", licenseName: "Test", install: { _ in }, isInstalled: { false },
+      remove: {}, olderCopy: older))
+  #expect(store.olderCopy == copy)
+  // A removal that fails says why and keeps the row; the next one that works clears both.
+  store.removeOlderCopy()
+  #expect(store.olderCopy == copy && store.removalFailure == "No network.")
+  refuses.withLock { $0 = false }
+  store.removeOlderCopy()
+  #expect(store.olderCopy == nil && store.removalFailure == nil)
 }
 
 @MainActor @Test func appleIsTheDefaultAndNothingDownloadsWithoutConsent() async {

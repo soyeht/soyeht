@@ -46,7 +46,9 @@ pane whose view can ask for more than its floor draws past its slot.
    sign-in, which scroll to their end, so the buttons show); the stage shrinks from its full
    height to `layout.avatarStageCollapsedHeight` before the transcript is squeezed below its
    comfortable height; then, short of room, rows are given up whole, not cut: the stage, the
-   avatar's controls, the task row, the banner, in that order. The numbers are the tokens and the
+   avatar's controls, the task row, the banner, in that order. The record of a session that moved to
+   another computer keeps its banner, which is the way to bring the session back: the pane has no
+   composer, and its conversation gives up height instead. The numbers are the tokens and the
    rows' own heights; the floor's fixtures stay what they are and the test compares them with the
    view. When the floors of the panes do not fit the window, the layout does what it did before:
    it stacks them differently, then in tabs, then scrolls (`PaneLayoutFit`).

@@ -110,7 +110,7 @@ impl Workbench {
             .on_click(owned(cx, &tab.pane_id, Workbench::tab_clicked))
             .on_mouse_down(
                 MouseButton::Middle,
-                acting(cx, &tab.pane_id, Workbench::close_tab),
+                acting(cx, &tab.pane_id, Workbench::request_close_pane),
             )
             .child(icon(Icon::FileText, desktop::INLINE_GLYPH, color))
             .child(
@@ -162,7 +162,7 @@ fn close_slot(
     .justify_center()
     .opacity(0.0)
     .group_hover(group.clone(), |style| style.opacity(1.0))
-    .on_click(acting(cx, pane_id, Workbench::close_tab));
+    .on_click(acting(cx, pane_id, Workbench::request_close_pane));
     div()
         .relative()
         .flex_none()

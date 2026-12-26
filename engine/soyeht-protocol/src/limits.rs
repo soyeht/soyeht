@@ -11,6 +11,8 @@ pub const PTY_RETENTION_BYTES: usize = 8388608;
 pub const SEGMENT_BYTES: usize = 524288;
 pub const PANE_RETENTION_BYTES: usize = 33554432;
 pub const TAIL_BYTES: usize = 2097152;
+/// The most sizes the engine keeps for the output of one terminal pane, and a replay carries (ADR 0224): each one makes the client lay out again all it has drawn so far. Older output has the oldest size kept.
+pub const TERMINAL_SIZES: usize = 3;
 pub const EVENT_COUNT: usize = 10000;
 pub const EVENT_DAYS: usize = 7;
 pub const DEVICE_CONNECTIONS: usize = 8;
@@ -25,6 +27,12 @@ pub const PROMPT_QUEUE_COUNT: usize = 64;
 pub const AGENT_MESSAGES_PER_WINDOW: usize = 6;
 pub const AGENT_MESSAGE_WINDOW_SEC: usize = 60;
 pub const AGENT_MESSAGE_BYTES: usize = 60000;
+/// The most messages one terminal pane has open, from every sender together. `agent.message` beyond it is `pane_busy` with the count.
+pub const TERMINAL_MESSAGES_PENDING: usize = 50;
+/// The most of those messages that one sender has. The next is `pane_busy` too, so one sender cannot fill the queue for the others.
+pub const TERMINAL_MESSAGES_PER_SENDER: usize = 10;
+/// How long a message waits for a terminal pane before the engine gives up on it (`expired`), in seconds. A message that ended is kept as long again.
+pub const TERMINAL_MESSAGE_TTL_SEC: usize = 86400;
 /// The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.
 pub const AGENT_NAME_CHARS: usize = 40;
 pub const TRANSCRIPT_PAGE_MESSAGES: usize = 200;
@@ -41,6 +49,7 @@ pub const CANCEL_TIMEOUT_SEC: usize = 10;
 pub const PROBE_TIMEOUT_SEC: usize = 10;
 pub const NO_SIGNAL_SEC: usize = 90;
 pub const HARNESS_SWITCH_TIMEOUT_SEC: usize = 90;
+pub const FOLDER_LIST_TIMEOUT_SEC: usize = 10;
 pub const USAGE_REFRESH_MIN_INTERVAL_SEC: usize = 30;
 pub const USAGE_AUTO_REFRESH_INTERVAL_SEC: usize = 300;
 pub const USAGE_STALE_AFTER_SEC: usize = 900;
@@ -51,6 +60,8 @@ pub const EDITOR_EDIT_BYTES: usize = 262144;
 /// The longest path a client links as a file reference in text (`path:line`). It bounds the clients' detector; the engine does not enforce it, and `file.open` takes the path the schema allows.
 pub const EDITOR_PATH_BYTES: usize = 4096;
 pub const DIAGNOSTIC_MESSAGE_CHARS: usize = 4096;
+/// The longest name (in characters) of a symbol of a file: the `maxLength` of `FileSymbol.name`. The engine cuts a longer one, with a `…` as its last character.
+pub const FILE_SYMBOL_NAME_CHARS: usize = 512;
 pub const EDITOR_SEARCH_RESULTS: usize = 500;
 pub const EDITOR_HISTORY_VERSIONS: usize = 200;
 pub const EDITOR_HISTORY_BYTES: usize = 52428800;
@@ -245,7 +256,7 @@ pub const RENDERED_VIEW_CHOICE_KEYS_BYTES: usize = 16;
 pub const RENDERED_VIEW_CHOICE_LABEL_CHARS: usize = 80;
 /// The most characters of the one line that says what a tool call or a `permission_request` of the rendered view does (a command, a path). A longer line is cut, and a `permission_request` whose line was cut, or is not one plain line, is shown with no answers and `truncated` set: a person never answers a question about a command they were not shown as it runs.
 pub const RENDERED_VIEW_SUMMARY_CHARS: usize = 200;
-/// The most columns, and the most rows, a terminal pane is sized to (`pane.resize` and `pane.size.claim`).
+/// The most columns, and the most rows, a terminal pane is sized to (`pane.create`, `pane.resize` and `pane.size.claim`).
 pub const PANE_MAX_CELLS: usize = 1000;
 /// The most characters of a device's name that `sizedBy` of a pane carries.
 pub const PANE_SIZED_BY_NAME_CHARS: usize = 64;

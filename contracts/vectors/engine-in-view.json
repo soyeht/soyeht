@@ -1,0 +1,171 @@
+{
+  "description": "What a place of panes with none to draw, and the setup part of the preferences, speak of (contract 22, section 7, point 7): the Mac's EngineInView and the desktop client's soyeht_client::machines::EngineInView. `machine` is the state of the saved machine in view, or null for this computer; `connected` is whether the client has a connection to that engine; `setupComplete` is the readiness checklist's (contract 12). Both clients pass every case.",
+  "cases": [
+    {
+      "name": "this computer, whose engine does not answer",
+      "machine": null,
+      "connected": false,
+      "setupComplete": false,
+      "expected": {
+        "shows": "thisComputerDown"
+      }
+    },
+    {
+      "name": "this computer, whose engine answers with something missing",
+      "machine": null,
+      "connected": true,
+      "setupComplete": false,
+      "expected": {
+        "shows": "answers",
+        "needsSetup": true
+      }
+    },
+    {
+      "name": "this computer, with everything ready",
+      "machine": null,
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "answers",
+        "needsSetup": false
+      }
+    },
+    {
+      "name": "a machine being reached for the first time",
+      "machine": "connecting",
+      "connected": false,
+      "setupComplete": false,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that cannot be reached",
+      "machine": "notReachable",
+      "connected": false,
+      "setupComplete": false,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that waits for the person to sign in",
+      "machine": "needsPerson",
+      "connected": false,
+      "setupComplete": false,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine where another engine answered",
+      "machine": "changed",
+      "connected": false,
+      "setupComplete": false,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that is another route to an engine of the window",
+      "machine": "sameEngine",
+      "connected": false,
+      "setupComplete": false,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that revoked this computer's access",
+      "machine": "revoked",
+      "connected": false,
+      "setupComplete": false,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that needs the person while its line is still ending",
+      "machine": "needsPerson",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine being reached while a line to it is still ending",
+      "machine": "connecting",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that cannot be reached while its line is still ending",
+      "machine": "notReachable",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine where another engine answered while its line is still ending",
+      "machine": "changed",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "another route to an engine of the window while its line is still ending",
+      "machine": "sameEngine",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that revoked this computer while its line is still ending",
+      "machine": "revoked",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine whose line has dropped while its state still says connected",
+      "machine": "connected",
+      "connected": false,
+      "setupComplete": true,
+      "expected": {
+        "shows": "machineAway"
+      }
+    },
+    {
+      "name": "a machine that answers with something missing there",
+      "machine": "connected",
+      "connected": true,
+      "setupComplete": false,
+      "expected": {
+        "shows": "answers",
+        "needsSetup": true
+      }
+    },
+    {
+      "name": "a machine that answers with everything ready",
+      "machine": "connected",
+      "connected": true,
+      "setupComplete": true,
+      "expected": {
+        "shows": "answers",
+        "needsSetup": false
+      }
+    }
+  ]
+}

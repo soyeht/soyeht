@@ -33,33 +33,21 @@ pub struct TextBuffer {
     added: String,
     pieces: Vec<Piece>,
     line_starts: Vec<usize>,
-    revision: u64,
 }
 
 impl TextBuffer {
     pub fn new(text: impl Into<SharedText>) -> Self {
         let original = text.into();
-        let pieces = (!original.is_empty())
-            .then_some(Piece {
-                source: Source::Original,
-                start: 0,
-                len: original.len(),
-            })
-            .into_iter()
-            .collect();
+        let pieces = whole(&original);
         let line_starts = line_starts(&original);
         Self {
             original,
             added: String::new(),
             pieces,
             line_starts,
-            revision: 0,
         }
     }
 
-    pub fn revision(&self) -> u64 {
-        self.revision
-    }
     pub fn byte_len(&self) -> usize {
         self.pieces.iter().map(|piece| piece.len).sum()
     }
@@ -67,16 +55,26 @@ impl TextBuffer {
         self.line_starts.len()
     }
 
-    /// Whether the buffer holds exactly `text`. Unlike `text() == text`, it builds no copy.
-    pub fn matches(&self, text: &str) -> bool {
-        let mut rest = text.as_bytes();
-        for piece in &self.pieces {
-            match rest.strip_prefix(self.piece_text(*piece).as_bytes()) {
-                Some(after) => rest = after,
-                None => return false,
-            }
+    /// Whether the buffer is of this very text, with no edit since: the text it was made of, or
+    /// the one [`Self::settle`] gave. No byte is compared, so the size of the text costs nothing.
+    pub fn is_of(&self, text: &SharedText) -> bool {
+        self.is_whole() && self.original.is_same(text)
+    }
+
+    /// The text with every edit in it. The buffer is of that text from here on: the next edit
+    /// finds one piece, and the lines are where they were.
+    pub fn settle(&mut self) -> SharedText {
+        if !self.is_whole() {
+            self.original = self.text().into();
+            self.added = String::new();
+            self.pieces = whole(&self.original);
         }
-        rest.is_empty()
+        self.original.clone()
+    }
+
+    /// Whether the pieces are the whole original and nothing else.
+    fn is_whole(&self) -> bool {
+        self.pieces == whole(&self.original)
     }
 
     pub fn text(&self) -> String {
@@ -175,9 +173,6 @@ impl TextBuffer {
             applied.push(self.apply_one(edit)?);
         }
         applied.reverse();
-        if !applied.is_empty() {
-            self.revision = self.revision.saturating_add(1);
-        }
         Ok(applied)
     }
 
@@ -299,21 +294,30 @@ impl TextBuffer {
     }
 
     fn update_lines(&mut self, start: usize, end: usize, replacement: &str) {
-        let delta = replacement.len() as i128 - (end - start) as i128;
-        self.line_starts
-            .retain(|line| *line <= start || *line > end);
-        for line in &mut self.line_starts {
-            if *line > end {
-                *line = ((*line as i128) + delta) as usize;
-            }
+        // The starts are in order, so those of the replaced text are one run, and only those after
+        // it move.
+        let first = self.line_starts.partition_point(|line| *line <= start);
+        let after = self.line_starts.partition_point(|line| *line <= end);
+        for line in &mut self.line_starts[after..] {
+            *line = *line - end + start + replacement.len();
         }
         let inserted = replacement
             .match_indices('\n')
             .map(|(index, _)| start + index + 1);
-        self.line_starts.extend(inserted);
-        self.line_starts.sort_unstable();
-        self.line_starts.dedup();
+        self.line_starts.splice(first..after, inserted);
     }
+}
+
+/// The pieces of a buffer whose text is `original` as it is.
+fn whole(original: &str) -> Vec<Piece> {
+    (!original.is_empty())
+        .then_some(Piece {
+            source: Source::Original,
+            start: 0,
+            len: original.len(),
+        })
+        .into_iter()
+        .collect()
 }
 
 fn line_starts(text: &str) -> Vec<usize> {
@@ -357,5 +361,36 @@ mod tests {
         let buffer = TextBuffer::new(shared.clone());
         assert_eq!(buffer.chunk_at(0).as_ptr(), shared.as_ptr());
         assert_eq!(buffer.line(1).unwrap(), "two");
+    }
+
+    #[test]
+    fn a_settled_buffer_is_of_its_new_text_and_finds_its_lines_where_the_edits_left_them() {
+        let shared = SharedText::from("one\ntwo\nthree\nfour");
+        let mut buffer = TextBuffer::new(shared.clone());
+        assert!(buffer.is_of(&shared));
+        let edit = |line, from, to_line, to, text: &str| TextEdit {
+            range: TextRange {
+                start: TextPosition { line, column: from },
+                end: TextPosition {
+                    line: to_line,
+                    column: to,
+                },
+            },
+            text: text.into(),
+        };
+        for edits in [
+            vec![edit(1, 1, 2, 2, "W\n\nO"), edit(0, 0, 0, 0, "zero\n")],
+            vec![edit(0, 4, 1, 0, "")],
+            vec![edit(0, 0, 4, 4, "")],
+            vec![edit(0, 0, 0, 0, "\nlast\n")],
+        ] {
+            buffer.apply_all(&edits).unwrap();
+            assert!(!buffer.is_of(&shared), "an edited buffer is of no text");
+            let text = buffer.settle();
+            assert!(buffer.is_of(&text));
+            assert_eq!(buffer.settle().as_ptr(), text.as_ptr(), "settled already");
+            assert_eq!(buffer.text(), *text);
+            assert_eq!(buffer.line_starts, line_starts(&text), "{text:?}");
+        }
     }
 }

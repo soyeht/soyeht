@@ -189,6 +189,11 @@ fn service(answers: Vec<HttpResult>) -> Service {
     Service::restore(Vec::new(), Arc::new(ScriptedHost::new(answers)), true)
 }
 
+/// A service whose Codex account answers two reads, the second with more use than the first.
+pub(crate) fn two_readings() -> Service {
+    service(vec![usage_answer(10), usage_answer(20)])
+}
+
 fn activity(tokens: u64, cost_usd: f64) -> LocalUsageRead {
     LocalUsageRead::Totals(LocalUsage { tokens, cost_usd })
 }
@@ -266,6 +271,28 @@ impl Engine {
         drop(self.core);
         fs::remove_dir_all(self.directory).unwrap();
     }
+}
+
+/// The clients hear of a reading with the commit that stores it, so one the store refused is not
+/// shown, and is news again when the next refresh finds the same.
+#[test]
+fn a_reading_the_store_refused_is_not_shown_and_the_next_refresh_tells_of_it() {
+    const CODEX: usize = 1;
+    let mut engine = Engine::open(vec![usage_answer(10), usage_answer(10)], 100_000_000);
+    let before = engine.shown(CODEX);
+    let batch = engine.core.usage_automatic_prepare().unwrap().read();
+    let refusing = soyeht_store::test_support::refuse_commits();
+    engine.core.usage_automatic_commit(batch).unwrap_err();
+    drop(refusing);
+    assert_eq!(engine.shown(CODEX), before);
+
+    engine.core.clock = Arc::new(FixedClock(101_000_000));
+    let from = engine.core.store.replay(0).unwrap().0;
+    engine.background();
+    assert_eq!(engine.shown(CODEX)["state"], "ok");
+    let told = engine.core.store.replay(from).unwrap().1;
+    assert!(told.iter().any(|event| event.params["provider"] == "codex"));
+    engine.close();
 }
 
 #[test]

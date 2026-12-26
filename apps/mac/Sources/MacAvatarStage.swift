@@ -2,39 +2,46 @@ import AppKit
 import SoyehtClient
 import SwiftUI
 
-/// The avatar of a workspace on the Mac: the shared stage on the palette's canvas, which stops
-/// while its window is covered or minimised and is shown while its pane is.
+/// The avatar of a workspace on the Mac: the shared stage on the palette's canvas, told when its
+/// window is covered or minimised, when the app is hidden or not the active one, and when its pane
+/// is shown.
 struct MacAvatarStage: View {
   let session: AvatarPaneSession
   let isVisible: Bool
-  @State private var covered = false
+  @State private var window = WindowSight()
 
   var body: some View {
     AvatarPaneStage(
       session: session, style: MacTheme.agentConversation, background: MacTheme.canvas,
-      visible: !covered, docked: true
+      visible: !window.covered, appActive: window.appActive, docked: true
     )
-    .background(WindowCover(covered: $covered))
+    .background(WindowSightReader(sight: $window))
     .onChange(of: isVisible, initial: true) { _, shown in session.setStageShown(shown) }
   }
 }
 
-/// Reports whether the window the view is in is covered by others or minimised.
-private struct WindowCover: NSViewRepresentable {
-  @Binding var covered: Bool
+/// What the window a view is in, and the app, know of whether somebody sees it.
+private struct WindowSight: Equatable {
+  /// Covered by others or minimised, or the app is hidden.
+  var covered = false
+  var appActive = true
+}
 
-  func makeNSView(context: Context) -> CoverView {
-    let view = CoverView()
-    view.onChange = { covered = $0 }
+private struct WindowSightReader: NSViewRepresentable {
+  @Binding var sight: WindowSight
+
+  func makeNSView(context: Context) -> SightView {
+    let view = SightView()
+    view.onChange = { sight = $0 }
     return view
   }
 
-  func updateNSView(_ view: CoverView, context: Context) {
-    view.onChange = { covered = $0 }
+  func updateNSView(_ view: SightView, context: Context) {
+    view.onChange = { sight = $0 }
   }
 
-  final class CoverView: NSView {
-    var onChange: ((Bool) -> Void)?
+  final class SightView: NSView {
+    var onChange: ((WindowSight) -> Void)?
     private var watching: [Task<Void, Never>] = []
 
     override func viewDidMoveToWindow() {
@@ -46,18 +53,32 @@ private struct WindowCover: NSViewRepresentable {
         NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification,
         NSWindow.didDeminiaturizeNotification,
       ] {
-        watching.append(
-          Task { @MainActor [weak self, weak window] in
-            for await _ in NotificationCenter.default.notifications(named: name, object: window) {
-              guard let window else { return }
-              self?.report(window)
-            }
-          })
+        watch(name, from: window, in: window)
+      }
+      for name in [
+        NSApplication.didHideNotification, NSApplication.didUnhideNotification,
+        NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification,
+      ] {
+        watch(name, from: NSApp, in: window)
       }
     }
 
+    private func watch(_ name: Notification.Name, from object: NSResponder, in window: NSWindow) {
+      watching.append(
+        Task { @MainActor [weak self, weak window, weak object] in
+          for await _ in NotificationCenter.default.notifications(named: name, object: object) {
+            guard let window else { return }
+            self?.report(window)
+          }
+        })
+    }
+
     private func report(_ window: NSWindow) {
-      onChange?(window.isMiniaturized || !window.occlusionState.contains(.visible))
+      onChange?(
+        WindowSight(
+          covered: NSApp.isHidden || window.isMiniaturized
+            || !window.occlusionState.contains(.visible),
+          appActive: NSApp.isActive))
     }
   }
 }

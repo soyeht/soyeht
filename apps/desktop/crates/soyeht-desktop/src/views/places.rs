@@ -7,6 +7,7 @@ use super::{
     cards::{Role, button},
     controls::flat_block,
     form_fields::single_line,
+    menus::row_chevron,
     prelude::*,
     ui::{
         Typeface, caption, chrome_text, empty_state, field_box, mono_note, pane_card_shell,
@@ -222,11 +223,7 @@ impl Workbench {
         )
         .child(mark)
         .child(words)
-        .child(icon(
-            Icon::ChevronRight,
-            desktop::CHEVRON_GLYPH,
-            palette.secondary,
-        ))
+        .child(row_chevron(palette))
         .into_any_element()
     }
 

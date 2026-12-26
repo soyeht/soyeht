@@ -22,8 +22,8 @@ measures below the file passes, and the check prints it as below the baseline (i
 the change's own base measures). A change may still lower the file itself.
 
 Every entry is a count where lower is better: the clones and duplicated lines of each scan, the cap
-of each file over 800 lines, the loose literals of each file, the swallowed errors and the counts of
-the central objects. Three things keep a stricter rule:
+of each file over 800 lines (a generated output is not counted by the size rule), the loose literals
+of each file, the swallowed errors and the counts of the central objects. Three things keep a stricter rule:
 
 - `version` must equal the scanner's: it says what the other numbers mean.
 - `engine_production_panics` must be written as 0: no baseline edit raises it.

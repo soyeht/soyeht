@@ -39,6 +39,9 @@ private func describe(_ outcome: MoveOutcome) -> JsonValue {
     }
     return json("{\"kind\": \"stopped\"}").with("tryAgain", .bool(tryAgain))
       .with("cause", .string(name))
+  case .paused(.cancellingHere(let committed)):
+    return json("{\"kind\": \"paused\"}").with("at", .string("cancelling_here"))
+      .with("committed", .bool(committed))
   case .paused(let pause):
     let name: String
     switch pause {
@@ -80,11 +83,17 @@ func moveCarrier(_ rig: MoveRig, report: @escaping @Sendable (MoveReport) -> Voi
 func act(_ carrier: MoveCarrier, _ rig: MoveRig, _ scenario: JsonValue, _ action: String)
   async -> JsonValue
 {
+  await actWith(carrier, rig, scenario, moveChoice(scenario), action)
+}
+
+private func actWith(
+  _ carrier: MoveCarrier, _ rig: MoveRig, _ scenario: JsonValue, _ choice: MoveChoice,
+  _ action: String
+) async -> JsonValue {
   if action.hasPrefix("wait:"), let millis = UInt64(action.dropFirst(5)) {
     rig.world.clock.withLock { $0 += millis }
     return json("{\"kind\": \"waited\"}")
   }
-  let choice = moveChoice(scenario)
   let id = scenario["moveId"].string ?? ""
   // The person's hand on this call: each action has its own.
   let control = MoveControl()
@@ -102,6 +111,12 @@ func act(_ carrier: MoveCarrier, _ rig: MoveRig, _ scenario: JsonValue, _ action
     return describe(await carrier.finish(control, moveId: id, choice: choice, decision: .cancel))
   case "force":
     return describe(await carrier.finish(control, moveId: id, choice: choice, decision: .force))
+  case "cancelAlone":
+    return describe(
+      await carrier.finish(control, moveId: id, choice: choice, decision: .cancelAlone))
+  case "forceAlone":
+    return describe(
+      await carrier.finish(control, moveId: id, choice: choice, decision: .forceAlone))
   default:
     Issue.record("unknown action \(action)")
     return .null
@@ -133,46 +148,55 @@ private func callsAndParts(_ rig: MoveRig) -> (calls: [String], parts: [String: 
 
 private func strings(_ value: JsonValue) -> [String] { (value.array ?? []).compactMap(\.string) }
 
+/// Runs `testCase`, in the form of the vector's cases, over `scenario`, and compares what the carrier
+/// did with what the case says.
+func expectCase(_ testCase: JsonValue, over scenario: JsonValue) async {
+  let name = testCase["name"].string ?? "?"
+  let rig = MoveRig(scenario: scenario, testCase: testCase)
+  let carrier = moveCarrier(rig)
+  let choice: MoveChoice
+  if testCase["noChoice"].bool == true {
+    var empty = MoveChoice()
+    empty.paneId = scenario["paneId"].string ?? ""
+    choice = empty
+  } else {
+    choice = moveChoice(scenario)
+  }
+  var outcomes: [JsonValue] = []
+  for action in strings(testCase["actions"]) {
+    outcomes.append(await actWith(carrier, rig, scenario, choice, action))
+  }
+  for (outcome, expected) in zip(outcomes, testCase["outcomes"].array ?? []) {
+    for (key, value) in expected.object ?? [:] {
+      #expect(outcome[key] == value, "\(name): \(key) of \(outcome)")
+    }
+  }
+  let (calls, parts) = callsAndParts(rig)
+  #expect(calls == strings(testCase["calls"]), "\(name): calls")
+  var expectedParts: [String: [String]] = [:]
+  for (part, steps) in testCase["parts"].object ?? [:] { expectedParts[part] = strings(steps) }
+  if testCase["onlyTheseParts"].bool == true {
+    for (part, steps) in expectedParts {
+      #expect(parts[part] == steps, "\(name): part \(part)")
+    }
+  } else {
+    #expect(parts == expectedParts, "\(name): parts")
+  }
+  for (side, engine) in [("source", rig.source), ("target", rig.target)] {
+    if let state = testCase["states"][side].string {
+      #expect(engine.state.withLock { $0.state?.rawValue } == state, "\(name): the \(side)'s state")
+    }
+  }
+  #expect(!rig.world.startedEarly.withLock { $0 }, "\(name): the target started before the commit")
+}
+
 @Suite("The carrier passes the vector of the move")
 struct MoveVectorTests {
   @Test("every case of the carrier section")
   func everyCase() async throws {
     let vector = try ContractVector.load("move")
-    let scenario = vector["carrier"]["scenario"]
     let cases = ContractVector.cases(vector["carrier"], "cases")
-    #expect(cases.count >= 45)
-    for testCase in cases {
-      let name = testCase["name"].string ?? "?"
-      let rig = MoveRig(scenario: scenario, testCase: testCase)
-      let carrier = moveCarrier(rig)
-      var outcomes: [JsonValue] = []
-      for action in strings(testCase["actions"]) {
-        outcomes.append(await act(carrier, rig, scenario, action))
-      }
-      for (outcome, expected) in zip(outcomes, testCase["outcomes"].array ?? []) {
-        for (key, value) in expected.object ?? [:] {
-          #expect(outcome[key] == value, "\(name): \(key) of \(outcome)")
-        }
-      }
-      let (calls, parts) = callsAndParts(rig)
-      #expect(calls == strings(testCase["calls"]), "\(name): calls")
-      var expectedParts: [String: [String]] = [:]
-      for (part, steps) in testCase["parts"].object ?? [:] { expectedParts[part] = strings(steps) }
-      if testCase["onlyTheseParts"].bool == true {
-        for (part, steps) in expectedParts {
-          #expect(parts[part] == steps, "\(name): part \(part)")
-        }
-      } else {
-        #expect(parts == expectedParts, "\(name): parts")
-      }
-      for (side, engine) in [("source", rig.source), ("target", rig.target)] {
-        if let state = testCase["states"][side].string {
-          #expect(
-            engine.state.withLock { $0.state?.rawValue } == state, "\(name): the \(side)'s state")
-        }
-      }
-      #expect(
-        !rig.world.startedEarly.withLock { $0 }, "\(name): the target started before the commit")
-    }
+    #expect(cases.count >= 65)
+    for testCase in cases { await expectCase(testCase, over: vector["carrier"]["scenario"]) }
   }
 }

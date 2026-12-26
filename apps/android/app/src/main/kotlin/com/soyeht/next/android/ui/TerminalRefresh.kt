@@ -19,14 +19,16 @@ import uniffi.soyeht_android.TerminalFrame
 fun TerminalRefresh(frame: TerminalFrame?, refresh: ScreenRefresh, eink: Boolean) {
     val burst = remember(refresh) { OutputBurst(refresh) }
     DisposableEffect(refresh, eink) {
-        if (eink) refresh.textMode()
-        onDispose { if (eink) refresh.textMode() }
+        if (eink) refresh.ensureTextMode()
+        onDispose { if (eink) burst.quiet() }
     }
     // A new frame restarts this: it reaches the delay's end only when no frame came for that long.
-    LaunchedEffect(frame) {
-        if (!eink || frame == null) return@LaunchedEffect
-        burst.frame()
-        delay(Eink.settleDelayMs.toLong())
+    LaunchedEffect(frame, eink) {
+        if (!eink) return@LaunchedEffect
+        if (frame != null) {
+            burst.frame()
+            delay(Eink.settleDelayMs.toLong())
+        }
         burst.quiet()
     }
 }

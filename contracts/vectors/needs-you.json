@@ -1,5 +1,5 @@
 {
-  "description": "The needs-you inbox (docs/contracts/24-needs-you-inbox.md): one list of every agent pane of every workspace, with a state, the workspace and pane names and one line of what the agent said. The Mac's NeedsYouPolicy and the desktop's soyeht_client::needs_you both pass these cases. `shortcut.key` is the letter of the picker's key, held with Shift and the application's command key (Command on the Mac, Control elsewhere). `states` gives the state of a pane from its pane state, whether a permission or a question is open and what the person has not seen of the last turn (`unseen`: null, `reply` or `failure`). `outcomes` says what a turn that ended with each stop reason leaves unseen, for a pane no view shows. `marks` folds events into what is unseen of one pane: `turn_ended` (with its stop reason, and whether a view `shown` the pane when it ended), `shown` (a view of the pane appears) and `turn_started` (the pane's state runs again); each step lists the `unseen` after it. `summaries` is the one line of a row: a request's title, else (for a working pane or an error) the pane's phrase, else the last line of the newest reply of the agent that says something, as a plain line (`plain-line.json`: its Markdown markers off), else the phrase, else the state's own word; `messages` are in order, each a role, a kind and a text. `clip` is a text longer than `inboxSummaryChars` of x-clientPolicy by `extra` characters, which the line cuts to that many characters ending in an ellipsis. `views` lists rows as the clients hold them (workspaces in their order, panes in theirs) and what the picker shows for a `filter` (`all`, `needs_you` or `working`) and a `query`: the rows in the order of `order`, then those that hold every word of the query, in any case, in the workspace name, the pane name or the line. `choice` gives the row the picker has chosen: from the `ids` shown, the `current` choice (null when the query or the filter just changed) and a `step` of rows down (negative: up), the pane that is chosen, which stops at both ends and is the first row when the current one is not listed.",
+  "description": "The needs-you inbox (docs/contracts/24-needs-you-inbox.md): one list of every agent pane of every workspace, and of every terminal pane whose harness tells its state, with a state, the workspace and pane names and one line of what the agent said. The Mac's NeedsYouPolicy and the desktop's soyeht_client::needs_you both pass these cases. `shortcut.key` is the letter of the picker's key, held with Shift and the application's command key (Command on the Mac, Control elsewhere). `states` gives the state of a pane from its pane state, whether a permission or a question is open and what the person has not seen of the last turn (`unseen`: null, `reply` or `failure`). `outcomes` says what a turn that ended with each stop reason leaves unseen, for a pane no view shows. `marks` folds events into what is unseen of one pane: `turn_ended` (with its stop reason, and whether a view `shown` the pane when it ended), `shown` (a view of the pane appears) and `turn_started` (the pane's state runs again); each step lists the `unseen` after it. `panes` says which panes are listed at all and as what: from the pane's `mode`, whether a known `harness` runs in it (`terminalHarness`, which only a terminal pane has), its pane state and what is unseen, the `state` of its row, or null when it is not listed. `terminalMarks` folds what a client hears of one terminal pane into what is unseen of it: `change` (the engine tells the pane's state, and whether a `harness` runs in it, true when left out), `snapshot` (the same, in the first view of a new connection, which is existing state and not news) and `view` (nothing changes but what is on screen); `shown` is whether a view shows the pane at that step, and `unseen` is what is left after it. `inView` says what \"a view shows the pane\" means, the same for an agent and a terminal: in each `situation` a pane stops working, and `seen` is whether the person counts as having seen it. A pane is seen while the window draws it: not in a workspace, a place of the rail or a machine that is not in view, not behind the pane that is zoomed, and not in a tab nobody has open (`tab_not_open`, which only a client that stacks panes in tabs has: the Mac). A window that is minimised or behind another one still draws its panes. `badges` counts a set of panes twice: `needsYou` is the badge of the top bar and `requests` the one of the app bar, which is also what the system notifications follow. `summaries` is the one line of a row: a request's title, else (for a working pane or an error) the pane's phrase, else the last line of the newest reply of the agent that says something, as a plain line (`plain-line.json`: its Markdown markers off), else the phrase, else the state's own word; `messages` are in order, each a role, a kind and a text. `clip` is a text longer than `inboxSummaryChars` of x-clientPolicy by `extra` characters, which the line cuts to that many characters ending in an ellipsis. `views` lists rows as the clients hold them (workspaces in their order, panes in theirs) and what the picker shows for a `filter` (`all`, `needs_you` or `working`) and a `query`: the rows in the order of `order`, then those that hold every word of the query, in any case, in the workspace name, the pane name or the line. `choice` gives the row the picker has chosen: from the `ids` shown, the `current` choice (null when the query or the filter just changed) and a `step` of rows down (negative: up), the pane that is chosen, which stops at both ends and is the first row when the current one is not listed.",
   "shortcut": { "key": "i" },
   "labels": { "needs_you": "Needs you", "working": "Working", "done": "Done", "error": "Error" },
   "order": ["needs_you", "error", "working", "done"],
@@ -67,6 +67,119 @@
       ]
     }
   ],
+  "panes": [
+    { "name": "an agent pane is listed whatever its state", "mode": "agent", "harness": false, "paneState": "unknown", "unseen": null, "state": "done" },
+    { "name": "a terminal harness that waits for the person needs them", "mode": "terminal", "harness": true, "paneState": "waiting_for_you", "unseen": null, "state": "needs_you" },
+    { "name": "a terminal harness that works", "mode": "terminal", "harness": true, "paneState": "working", "unseen": null, "state": "working" },
+    { "name": "a terminal harness at its prompt is done", "mode": "terminal", "harness": true, "paneState": "idle", "unseen": null, "state": "done" },
+    { "name": "a terminal harness whose reply was not read needs the person", "mode": "terminal", "harness": true, "paneState": "idle", "unseen": "reply", "state": "needs_you" },
+    { "name": "a terminal harness whose state nobody knows is not listed", "mode": "terminal", "harness": true, "paneState": "unknown", "unseen": null, "state": null },
+    { "name": "nor is it with a reply unseen", "mode": "terminal", "harness": true, "paneState": "unknown", "unseen": "reply", "state": null },
+    { "name": "a dead terminal is not an error of an agent", "mode": "terminal", "harness": true, "paneState": "dead", "unseen": null, "state": null },
+    { "name": "a terminal that sends no signal is not listed", "mode": "terminal", "harness": true, "paneState": "no_signal", "unseen": null, "state": null },
+    { "name": "a terminal that starts is not listed", "mode": "terminal", "harness": true, "paneState": "starting", "unseen": null, "state": null },
+    { "name": "a plain shell is not listed", "mode": "terminal", "harness": false, "paneState": "unknown", "unseen": null, "state": null },
+    { "name": "a plain shell is not listed whatever its state says", "mode": "terminal", "harness": false, "paneState": "idle", "unseen": null, "state": null },
+    { "name": "an editor is not listed", "mode": "editor", "harness": false, "paneState": "idle", "unseen": null, "state": null },
+    { "name": "a web page is not listed", "mode": "web", "harness": false, "paneState": "idle", "unseen": null, "state": null },
+    { "name": "a writing document is not listed", "mode": "writing", "harness": false, "paneState": "idle", "unseen": null, "state": null }
+  ],
+  "terminalMarks": [
+    {
+      "name": "a reply that comes while no view shows the pane stays unseen until a view shows it",
+      "steps": [
+        { "event": "change", "paneState": "working", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": "reply" },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": "reply" },
+        { "event": "view", "shown": true, "unseen": null },
+        { "event": "view", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": null }
+      ]
+    },
+    {
+      "name": "a reply that comes in front of the person is read",
+      "steps": [
+        { "event": "change", "paneState": "working", "shown": true, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": true, "unseen": null },
+        { "event": "view", "shown": false, "unseen": null }
+      ]
+    },
+    {
+      "name": "the state running again clears the mark, a question included",
+      "steps": [
+        { "event": "change", "paneState": "working", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": "reply" },
+        { "event": "change", "paneState": "working", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": "reply" },
+        { "event": "change", "paneState": "waiting_for_you", "shown": false, "unseen": null }
+      ]
+    },
+    {
+      "name": "only work that ended is a reply: a question that went away is not",
+      "steps": [
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "waiting_for_you", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": null }
+      ]
+    },
+    {
+      "name": "a pane that becomes unknown keeps no mark, and has none when its state is told again",
+      "steps": [
+        { "event": "change", "paneState": "working", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": "reply" },
+        { "event": "change", "paneState": "unknown", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": null }
+      ]
+    },
+    {
+      "name": "a harness that left takes its mark with it",
+      "steps": [
+        { "event": "change", "paneState": "working", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": "reply" },
+        { "event": "change", "paneState": "unknown", "harness": false, "shown": false, "unseen": null }
+      ]
+    },
+    {
+      "name": "work that ended while the client was away is not known",
+      "steps": [
+        { "event": "change", "paneState": "working", "shown": false, "unseen": null },
+        { "event": "snapshot", "paneState": "idle", "shown": false, "unseen": null }
+      ]
+    },
+    {
+      "name": "a mark outlives a new connection, until its snapshot says the pane runs",
+      "steps": [
+        { "event": "change", "paneState": "working", "shown": false, "unseen": null },
+        { "event": "change", "paneState": "idle", "shown": false, "unseen": "reply" },
+        { "event": "snapshot", "paneState": "idle", "shown": false, "unseen": "reply" },
+        { "event": "snapshot", "paneState": "working", "shown": false, "unseen": null }
+      ]
+    }
+  ],
+  "inView": [
+    { "situation": "in_view", "seen": true },
+    { "situation": "other_workspace", "seen": false },
+    { "situation": "place_without_panes", "seen": false },
+    { "situation": "place_of_other_panes", "seen": false },
+    { "situation": "zoomed", "seen": true },
+    { "situation": "another_pane_zoomed", "seen": false },
+    { "situation": "tab_not_open", "seen": false },
+    { "situation": "other_machine", "seen": false },
+    { "situation": "window_behind", "seen": true },
+    { "situation": "window_minimised", "seen": true }
+  ],
+  "badges": [
+    {
+      "name": "a terminal harness that waits counts in the top bar and not in the app bar",
+      "panes": [
+        { "paneId": "agent", "mode": "agent", "harness": false, "paneState": "working", "request": true },
+        { "paneId": "waits", "mode": "terminal", "harness": true, "paneState": "waiting_for_you", "request": false },
+        { "paneId": "works", "mode": "terminal", "harness": true, "paneState": "working", "request": false },
+        { "paneId": "shell", "mode": "terminal", "harness": false, "paneState": "unknown", "request": false }
+      ],
+      "needsYou": 2, "requests": 1
+    }
+  ],
   "summaries": [
     { "name": "a permission's title leads", "state": "needs_you", "request": "Run the tests?", "phrase": "Waiting for your answer", "messages": [{ "role": "assistant", "kind": "message", "text": "Ready." }], "summary": "Run the tests?" },
     { "name": "the last line of the newest reply", "state": "done", "request": null, "phrase": "Agent turn ended", "messages": [{ "role": "assistant", "kind": "message", "text": "Older." }, { "role": "assistant", "kind": "message", "text": "Fixed the bug.\n\nShall I open a pull request?\n  \n" }], "summary": "Shall I open a pull request?" },
@@ -78,7 +191,9 @@
     { "name": "an error says why", "state": "error", "request": null, "phrase": "Agent pane closed", "messages": [{ "role": "assistant", "kind": "message", "text": "Half an answer" }], "summary": "Agent pane closed" },
     { "name": "no reply falls back to the phrase", "state": "done", "request": null, "phrase": "Agent session ready", "messages": [], "summary": "Agent session ready" },
     { "name": "nothing at all falls back to the state's word", "state": "done", "request": null, "phrase": "", "messages": [], "summary": "Done" },
-    { "name": "an empty reply is skipped", "state": "done", "request": null, "phrase": "", "messages": [{ "role": "assistant", "kind": "message", "text": "Earlier line." }, { "role": "assistant", "kind": "message", "text": "  \n" }], "summary": "Earlier line." }
+    { "name": "an empty reply is skipped", "state": "done", "request": null, "phrase": "", "messages": [{ "role": "assistant", "kind": "message", "text": "Earlier line." }, { "role": "assistant", "kind": "message", "text": "  \n" }], "summary": "Earlier line." },
+    { "name": "a terminal harness that waits says the engine's phrase", "state": "needs_you", "request": null, "phrase": "Asks for permission", "messages": [], "summary": "Asks for permission" },
+    { "name": "a terminal harness whose reply was not read says the engine's phrase", "state": "needs_you", "request": null, "phrase": "Waits at its prompt", "messages": [], "summary": "Waits at its prompt" }
   ],
   "clip": { "extra": 5 },
   "views": [

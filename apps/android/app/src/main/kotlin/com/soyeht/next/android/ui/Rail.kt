@@ -31,7 +31,7 @@ fun AppRail(model: AppModel) {
         verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
     ) {
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()),
+            Modifier.weight(1f).verticalScroll(rememberScrollState(), flingBehavior = flingBehavior()),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
         ) {

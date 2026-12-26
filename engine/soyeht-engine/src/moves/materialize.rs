@@ -16,6 +16,7 @@ use super::{
     artifacts, check, refused_by_target, rules, stage, status,
 };
 use crate::{
+    agents::registry,
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -227,6 +228,7 @@ fn write(
     let id = job.move_id.clone();
     let subfolder = job.manifest.subfolder.clone();
     let delay = core.hooks.move_files_delay();
+    let directory = core.directory.clone();
     core.spawn_background(
         work_key(&id, "files"),
         move || {
@@ -240,6 +242,7 @@ fn write(
             });
             Ok(Landing {
                 lfs,
+                harness: registry::prepare(&directory, &job.manifest.pane.harness)?,
                 cwd: cwd_of(&prepared.path, subfolder.as_deref()),
                 worktree: prepared.path,
                 plan: planned.plan,

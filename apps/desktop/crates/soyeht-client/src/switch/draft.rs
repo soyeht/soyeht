@@ -2,7 +2,7 @@
 //! an effort, then confirms. Nothing is sent until then. The draft lasts as long as the popover is
 //! open; the window holds it and asks it what to send.
 
-use super::{can_switch, startable};
+use super::{Subject, can_switch, startable};
 use crate::{Command, State, harness_picker};
 use soyeht_protocol::HarnessInfo;
 
@@ -16,6 +16,7 @@ pub struct Draft {
     pub effort: Option<String>,
     /// The model list is unfolded under the model field.
     pub models_open: bool,
+    opened_on: Subject,
 }
 
 impl Draft {
@@ -28,10 +29,16 @@ impl Draft {
             model: None,
             effort: None,
             models_open: false,
+            opened_on: state.switch_subject(pane_id),
         };
         let mut requests = vec![Command::LoadHarnesses { rescan: false }];
         requests.extend(draft.settle(state));
         (draft, requests)
+    }
+
+    /// Whether the popover closes: what it was opened on changed.
+    pub fn outdated(&self, state: &State) -> bool {
+        state.switch_subject(&self.pane_id) != self.opened_on
     }
 
     /// The harness the pane runs.
@@ -94,6 +101,10 @@ impl Draft {
     /// The request that confirms the switch: the pane restarts on the chosen harness and the
     /// conversation is handed over. `None` while the harness chosen cannot be switched to.
     pub fn confirm(&self, state: &State) -> Option<Command> {
+        // The request on its way is not made twice.
+        if state.switch_is_sent(&self.pane_id) {
+            return None;
+        }
         let pane = state
             .pane(&self.pane_id)
             .and_then(|pane| pane.agent.as_ref());
@@ -232,6 +243,7 @@ mod tests {
             to: "codex".into(),
             phase: crate::switch::Phase::Switching,
             reason: None,
+            restored: false,
         });
         assert_eq!(draft.confirm(&state), None, "a switch is running");
         state.agents.get_mut("a").unwrap().harness_switch = None;

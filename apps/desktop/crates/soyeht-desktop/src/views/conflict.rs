@@ -8,12 +8,12 @@ mod disk;
 
 use super::{
     cards::{Role, button},
-    editor::strip,
+    editor::{alert_words, strip},
     pane_questions::close_question_strip,
     prelude::*,
     ui::{hint, pressable},
 };
-use crate::theme::{Palette, control, glyph, space};
+use crate::theme::{Palette, control, space};
 use gpui::{FocusHandle, KeyDownEvent, UniformListScrollHandle, Window, transparent_black};
 use soyeht_client::{
     editor::{ConflictView, DiskView, EditorFile, Shown},
@@ -500,17 +500,7 @@ impl Banner<'_> {
 
 /// The sign, what happened, and what the person is told of it, one line under the other.
 fn words(palette: &Palette, lines: Vec<AnyElement>) -> Div {
-    row()
-        .items_start()
-        .gap(px(space::X8))
-        .child(icon(Icon::Alert, glyph::CHEVRON, palette.danger()))
-        .child(
-            column()
-                .flex_1()
-                .min_w_0()
-                .child(EDITOR_CONFLICT)
-                .children(lines),
-        )
+    alert_words(palette, column().child(EDITOR_CONFLICT).children(lines)).items_start()
 }
 
 /// The row of the banner's buttons.

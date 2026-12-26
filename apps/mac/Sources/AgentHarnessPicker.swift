@@ -86,8 +86,8 @@ struct AgentHarnessPicker: View {
         .frame(maxWidth: .infinity, minHeight: 220, alignment: .top)
       } else if contentState == .emptyCatalogue {
         ContentUnavailableView(
-          "No agents available", systemImage: "cpu",
-          description: Text("Rescan after installing or configuring an agent.")
+          ClientPolicy.harnessesNoneAvailable, systemImage: "cpu",
+          description: Text(ClientPolicy.harnessesNoneAvailableHint)
         )
         .frame(maxWidth: .infinity, minHeight: 220)
       } else if contentState == .noMatches {
@@ -138,7 +138,12 @@ struct AgentHarnessPicker: View {
         .modifier(HarnessListHeight(fixed: height != nil))
       }
       Divider().overlay(MacTheme.border)
-      selectedConfiguration
+      // In a popover as tall as its content the block keeps its place while the models of a
+      // harness load, so nothing moves under the pointer when they arrive.
+      VStack(alignment: .leading, spacing: MacTheme.Space.x12) { selectedConfiguration }
+        .frame(
+          minHeight: height == nil ? DesignTokens.Layout.switchConfigurationHeight : nil,
+          alignment: .top)
     }
     .padding(EdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14))
     .frame(width: width, height: height, alignment: .top)

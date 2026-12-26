@@ -27,6 +27,7 @@ private struct PickedMetadata: Decodable {
 @MainActor @Observable final class WebElementPicker {
   private let webView: WKWebView
   private var polling: Task<Void, Never>?
+  private var session: UInt64 = 0
   private(set) var isActive = false
   private(set) var elements: [WebPickedElement] = []
   private(set) var images: [WebHostAttachment] = []
@@ -50,6 +51,7 @@ private struct PickedMetadata: Decodable {
   }
 
   func clear() {
+    session &+= 1
     elements = []
     images = []
   }
@@ -67,16 +69,23 @@ private struct PickedMetadata: Decodable {
   private func activate() {
     clear()
     isActive = true
+    let token = session
     polling?.cancel()
     polling = Task { [weak self] in
       guard let self else { return }
       do {
+        guard !Task.isCancelled, self.session == token, isActive else { return }
         _ = try await webView.callAsyncJavaScript(
           WebElementPickerScripts.installScript, arguments: [:], in: nil,
           contentWorld: WebPageWorld.isolated)
-        try await poll()
+        guard !Task.isCancelled, self.session == token, isActive else {
+          await removeFromPage()
+          return
+        }
+        try await poll(token: token)
       } catch {
-        deactivate(clear: true)
+        guard !Task.isCancelled, self.session == token, isActive else { return }
+        deactivate(clear: false)
       }
     }
   }
@@ -90,6 +99,7 @@ private struct PickedMetadata: Decodable {
   }
 
   private func removeFromPage() async {
+    guard !isActive else { return }
     do {
       let result = try await webView.callAsyncJavaScript(
         WebElementPickerScripts.removeScript, arguments: [:], in: nil,
@@ -100,28 +110,40 @@ private struct PickedMetadata: Decodable {
     }
   }
 
-  private func poll() async throws {
-    while !Task.isCancelled, isActive {
+  private func poll(token: UInt64) async throws {
+    while !Task.isCancelled, session == token, isActive {
       try await Task.sleep(for: .milliseconds(80))
+      guard !Task.isCancelled, session == token, isActive else { return }
       let events: [PickEvent] = try await decoded(WebElementPickerScripts.drainScript)
+      guard !Task.isCancelled, session == token, isActive else { return }
       for event in events {
+        guard !Task.isCancelled, session == token, isActive else { return }
         if event.kind == "cancelled" || event.kind == "finished" {
           deactivate(clear: false)
           return
         }
-        if let element = event.element { try await append(element) }
+        if let element = event.element { await append(element, token: token) }
       }
     }
   }
 
-  private func append(_ raw: PickedMetadata) async throws {
+  private func append(_ raw: PickedMetadata, token: UInt64) async {
+    guard !Task.isCancelled, session == token, isActive else { return }
     guard elements.count < 20 else {
       deactivate(clear: false)
       return
     }
-    let image = try await WebScreenshotCapture.capture(
-      webView: webView, viewportRect: raw.viewportRect)
+    let image: WebHostAttachment
+    do {
+      image = try await WebScreenshotCapture.capture(
+        webView: webView, viewportRect: raw.viewportRect)
+    } catch {
+      // Skip a single element whose crop fails instead of wiping earlier Shift-clicked picks.
+      return
+    }
+    guard !Task.isCancelled, session == token else { return }
     let component = await componentSource(selector: raw.selector)
+    guard !Task.isCancelled, session == token, elements.count < 20 else { return }
     let element = WebPickedElement(
       selector: raw.selector, path: raw.path, outerHtml: raw.outerHtml,
       styles: raw.styles, accessibility: raw.accessibility,

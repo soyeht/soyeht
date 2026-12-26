@@ -68,6 +68,18 @@
       return (registry, launcher)
     }
 
+    /// A registry with one paired machine, `m1`, on the engine `e1`.
+    private func pairedMachine() throws -> (MachineRegistry, MachineHandle) {
+      let store = MemoryStore()
+      try store.save([SavedMachine(id: "m1", name: "Me", route: .paired, engineId: "e1")])
+      let vault = MemoryVault()
+      try vault.save(savedAccess(engineId: "e1"), machineId: "m1")
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: store, launcher: nil, vault: vault)
+      let handle = try #require(registry.handles.first)
+      return (registry, handle)
+    }
+
     @Test func aMachineIsSavedWithItsFirstIdAndAnotherIdLaterIsAChangedEngine() async throws {
       let store = MemoryStore()
       let (registry, _) = try registry(
@@ -85,6 +97,12 @@
       #expect(await settles(within: 3000) { handle.client.routeProblem != nil })
       #expect(handle.client.connectionText == ClientPolicy.machineEngineChanged)
       #expect(handle.machine.engineId == "e1")
+      // Confirming changes nothing when the file cannot be written.
+      store.failing = true
+      #expect(throws: CocoaError.self) { try registry.confirmChange(of: handle.id) }
+      #expect(handle.client === first && handle.machine.engineId == "e1")
+      #expect(handle.client.connectionText == ClientPolicy.machineEngineChanged)
+      store.failing = false
       // Confirming records the new id, with a client that holds nothing of the old engine's.
       try registry.confirmChange(of: handle.id)
       #expect(handle.client !== first)
@@ -133,13 +151,7 @@
     }
 
     @Test func aPairedRouteToTheLocalEngineGivesWayAndTheLocalOneIsAdmitted() throws {
-      let store = MemoryStore()
-      try store.save([SavedMachine(id: "m1", name: "Me", route: .paired, engineId: "e1")])
-      let vault = MemoryVault()
-      try vault.save(savedAccess(engineId: "e1"), machineId: "m1")
-      let registry = MachineRegistry(
-        local: EngineClient(socket: ""), store: store, launcher: nil, vault: vault)
-      let handle = try #require(registry.handles.first)
+      let (registry, handle) = try pairedMachine()
       #expect(registry.local.identityGate?("e1") == .admitted)
       #expect(handle.status.state == .sameEngine)
       #expect(handle.status.text == ClientPolicy.machineSameEngine)
@@ -245,11 +257,36 @@
       let handle = try registry.add(name: "", target: "ana@box")
       store.failing = true
       await #expect(throws: CocoaError.self) { try await registry.remove(handle.id) }
+      #expect(!registry.removing.contains(handle.id))
       #expect(registry.handles.map(\.id) == [handle.id])
       store.failing = false
       try await registry.remove(handle.id)
-      #expect(registry.handles.isEmpty)
+      #expect(registry.handles.isEmpty && registry.removing.isEmpty)
       #expect(try store.load().isEmpty)
+    }
+
+    @Test func removingAMachineMarksItInFlightAndIgnoresDuplicateRemoval() async throws {
+      let (registry, handle) = try pairedMachine()
+      handle.client.connected = true
+      var reply: CheckedContinuation<JsonValue, any Error>?
+      var started: CheckedContinuation<Void, Never>?
+      var calls = 0
+      handle.client.requestStub = { method, _ in
+        guard method == .deviceRevoke else { throw ClientFailure.invalidFrame }
+        calls += 1
+        started?.resume()
+        started = nil
+        return try await withCheckedThrowingContinuation { reply = $0 }
+      }
+      let first = Task { try await registry.remove("m1") }
+      if reply == nil { await withCheckedContinuation { started = $0 } }
+      #expect(registry.removing.contains("m1"))
+      // A second concurrent removal does nothing and does not send another revoke.
+      let duplicate = try await registry.remove("m1")
+      #expect(duplicate == .removed && calls == 1)
+      reply?.resume(returning: .object(["deviceId": .string("d1")]))
+      let result = try await first.value
+      #expect(result == .removed && !registry.removing.contains("m1") && registry.handles.isEmpty)
     }
 
     @Test func aMachineThatCannotBeSavedIsNotHalfAdded() async throws {
@@ -319,6 +356,45 @@
       registry.stop()
     }
 
+    @Test func everySharedCaseOfAPressShowsAsItSays() throws {
+      let cases = ContractVector.cases(try ContractVector.load("machine-try-again"), "cases")
+      #expect(cases.count >= 7)
+      for item in cases {
+        let since = item["sinceMinimumMs"].int.map {
+          MachineStatus.tryingMinimum + .milliseconds($0)
+        }
+        let shown = MachineStatus.showsTrying(
+          dialling: try #require(item["dialling"].bool), sincePress: since)
+        #expect(shown == item["showsTrying"].bool, "\(item["name"].string ?? "")")
+      }
+    }
+
+    @Test func aPressOfTryAgainShowsAsTakenEvenWhenTheMachineRefusesAtOnce() async throws {
+      let (registry, launcher) = try registry([
+        "a": { _ in ScriptedPipe(status: 255) },
+        "b": { _ in ScriptedPipe(standardError: "Permission denied (publickey).", status: 255) },
+      ])
+      for (target, state) in [("a", MachineStatus.State.notReachable), ("b", .needsPerson)] {
+        let handle = try registry.add(name: target, target: target)
+        #expect(await settles(within: 3000) { handle.status.state == state })
+        handle.tryAgain(at: .now + .seconds(60))
+        #expect(await settles(within: 3000) { launcher.launches(target) >= 2 })
+        // The dial has ended, and the press still shows.
+        #expect(
+          await settles(within: 3000) {
+            !handle.client.remote.dialling && handle.status.state == state
+          })
+        #expect(handle.status.isDialling && handle.status.retryTitle == "Trying…")
+        // A later press takes over the time of the one before it.
+        handle.tryAgain(at: .now - .seconds(60))
+        #expect(
+          await settles(within: 3000) {
+            handle.status.state == state && handle.status.retryTitle == "Try again"
+          })
+      }
+      registry.stop()
+    }
+
     @Test func theWindowShowsOneEngineAndAMachineThatGoesLeavesItOnTheLocalOne() async throws {
       let (registry, _) = try registry(["a": claiming("e1")])
       #expect(registry.active === registry.local)
@@ -331,6 +407,94 @@
         handle.client.remote.scope == handle.id && handle.client.drafts !== registry.local.drafts)
       try await registry.remove(handle.id)
       #expect(registry.selection == .local && registry.active === registry.local)
+    }
+
+    /// The words of an empty window are about the computer in view: with this computer's engine
+    /// running or not, a machine that refuses the connection says only what is so of that machine.
+    @Test func aMachineOutOfReachIsNeverShownAsThisComputersEngine() async throws {
+      let (registry, _) = try registry(["b": { _ in ScriptedPipe(status: 255) }])
+      #expect(registry.engineInView == .thisComputerDown)
+      let handle = try registry.add(name: "B", target: "b")
+      registry.select(.machine(handle.id))
+      #expect(await settles(within: 3000) { handle.status.state == .notReachable })
+      registry.stop()
+      for running in [false, true] {
+        registry.local.connected = running
+        #expect(registry.engineInView == .machineAway(name: "B", status: handle.status))
+      }
+      handle.client.connected = true
+      #expect(registry.engineInView == .answers(needsSetup: true))
+      handle.client.connected = false
+      #expect(registry.engineInView == .machineAway(name: "B", status: handle.status))
+      registry.select(.local)
+      #expect(registry.engineInView == .answers(needsSetup: true))
+    }
+
+    @Test func removingAMachineSendsWhatWasTypedThereFirst() async throws {
+      let (registry, _) = try registry(["b": { _ in ScriptedPipe(status: 255) }])
+      let handle = try registry.add(name: "B", target: "b")
+      handle.client.stop()
+      // The machine's client, holding an edit that its engine takes when it is sent again.
+      let engine = FakeFileEngine(lines: ["one"])
+      try await engine.open()
+      await engine.typeWithAnUnreadableAnswer()
+      engine.unreadableAnswer = nil
+      handle.client = engine.client
+      #expect(engine.lines == ["one"])
+
+      try await registry.remove(handle.id)
+
+      #expect(engine.lines == ["one!"])
+      #expect(registry.handles.isEmpty)
+    }
+
+    @Test func twoMachinesWithTheSameNameOrTheLocalNameShowTheirAddress() throws {
+      let store = MemoryStore()
+      try store.save([SavedMachine(id: "p1", name: "Solo", route: .paired, engineId: "e9")])
+      let vault = MemoryVault()
+      try vault.save(savedAccess(engineId: "e9"), machineId: "p1")
+      let launcher = PerMachineLauncher([
+        "ana@box1": claiming("e1"), "ana@box2": claiming("e2"),
+        "ana@solo": claiming("e3"), "ana@other": claiming("e4"),
+      ])
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: store, launcher: launcher, vault: vault)
+      let box1 = try registry.add(name: "Box", target: "ana@box1")
+      let box2 = try registry.add(name: "Box", target: "ana@box2")
+      let solo = try registry.add(name: "Solo", target: "ana@solo")
+      let likeLocal = try registry.add(name: "This Mac", target: "ana@other")
+      let unique = try registry.add(name: "Unique", target: "ana@box1")
+      let paired = try #require(registry.handles.first { $0.id == "p1" })
+      registry.stop()
+      for handle in registry.handles { handle.client.connected = true }
+
+      #expect(registry.switcherDetail(for: unique, localName: "This Mac") == nil)
+      #expect(registry.switcherDetail(for: box1, localName: "This Mac") == "ana@box1")
+      #expect(registry.switcherDetail(for: box2, localName: "This Mac") == "ana@box2")
+      #expect(registry.switcherDetail(for: likeLocal, localName: "This Mac") == "ana@other")
+      #expect(registry.switcherDetail(for: solo, localName: "This Mac") == "ana@solo")
+      #expect(registry.switcherDetail(for: paired, localName: "This Mac") == paired.address)
+      #expect(paired.address != nil)
+
+      box1.client.connected = false
+      #expect(
+        registry.switcherDetail(for: box1, localName: "This Mac")
+          == "ana@box1 \u{B7} \(box1.status.text)")
+    }
+
+    @Test func preferencesFooterSaysReconnectingOnlyWhileDialling() {
+      func away(_ state: MachineStatus.State, dialling: Bool = false) -> String {
+        let status = MachineStatus(state: state, text: "", command: nil, isDialling: dialling)
+        return EngineInView.machineAway(name: "Box", status: status).statusLine
+      }
+      #expect(EngineInView.answers(needsSetup: false).statusLine == "Engine connected · ACP v1")
+      #expect(EngineInView.thisComputerDown.statusLine == "Engine reconnecting · ACP v1")
+      #expect(away(.connecting) == "Engine reconnecting · ACP v1")
+      #expect(away(.notReachable) == "Engine reconnecting · ACP v1")
+      #expect(away(.needsPerson, dialling: true) == "Engine reconnecting · ACP v1")
+      for stopped: MachineStatus.State in [.needsPerson, .changed, .sameEngine, .revoked] {
+        #expect(away(stopped) == "Engine disconnected · ACP v1")
+      }
     }
   }
 #endif

@@ -40,6 +40,27 @@ extension ButtonStyle where Self == PanePillButtonStyle {
   }
 }
 
+extension FileState.Tone {
+  @MainActor var color: Color {
+    switch self {
+    case .quiet: MacTheme.muted
+    case .pending: MacTheme.warning
+    case .attention: MacTheme.danger
+    }
+  }
+}
+
+extension FileNoticeBannerStyle {
+  /// The banners of a pane's file (the editor's and the writing panes') in the active palette.
+  @MainActor static var mac: FileNoticeBannerStyle {
+    FileNoticeBannerStyle(
+      ink: MacTheme.ink, danger: MacTheme.danger, well: MacTheme.well,
+      textFont: MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold),
+      iconFont: .system(size: MacTheme.TypeScale.control, weight: .semibold),
+      button: .paneSecondary, radius: MacTheme.Radius.compact)
+  }
+}
+
 extension PaneSendButtonLabel {
   /// The composer's send button in the active palette.
   @MainActor static var mac: PaneSendButtonLabel {

@@ -8,6 +8,7 @@ use serde_json::json;
 use soyeht_client::{
     Command, Event,
     machines::{Held, MachineId},
+    r#move::Computers,
 };
 use soyeht_protocol::{frame::read_json, method};
 use std::time::Duration;
@@ -108,6 +109,11 @@ fn a_second_route_to_one_engine_is_refused_whichever_connects_first() {
 
     // The local engine answering with the same id displaces the one that was connected.
     let _local = local_answers_as_shared(&session);
+    let computers = session.set.computers(&MachineId::local());
+    assert!(
+        computers.source.is_some() && computers.others.is_empty(),
+        "a session does not move to the engine it is on"
+    );
     assert!(
         read_json::<serde_json::Value>(&mut one.0)
             .unwrap()
@@ -180,7 +186,10 @@ fn a_machine_that_answers_as_another_engine_reuses_nothing_until_the_person_conf
     std::thread::sleep(Duration::from_millis(1500));
     assert!(events.try_recv().is_err());
 
-    assert_eq!(session.set.confirm(&id, "new").as_deref(), Some("old"));
+    assert_eq!(
+        session.set.confirm(&id, "new").unwrap().as_deref(),
+        Some("old")
+    );
     let mut third = FakeEngine::greeting(session.pipes[0].open(), "new");
     // A new connection starts from a handshake and a snapshot of its own.
     third.handshake();
@@ -202,5 +211,103 @@ fn a_wake_reaches_every_engine_and_a_removed_machine_is_gone() {
     session.set.remove(&id);
     assert!(session.set.machine(&id).is_none() && session.set.saved().is_empty());
     drop(remote);
+    session.finish();
+}
+
+/// Each computer a move is given: its name, its engine and whether it offers `session-move`.
+fn told(computers: &Computers) -> Vec<(String, String, Option<bool>)> {
+    let all = computers.source.iter().chain(&computers.others);
+    all.map(|computer| {
+        let offered = computer.machine.capabilities();
+        let moves = offered.map(|offered| offered.contains(&json!("session-move")));
+        let peer = computer.peer.clone();
+        (peer.name, peer.engine_id, moves)
+    })
+    .collect()
+}
+
+#[test]
+fn a_move_starts_from_the_machine_in_view_and_is_given_the_others_the_window_has_met() {
+    let mut session = session("moves", &["gpu-box", "nas"]);
+    let (local, id) = (MachineId::local(), session.add("gpu-box"));
+    session.add("nas");
+    // `nas` says nothing, but its pipes are opened: an `ssh` that waits for them outlives the test.
+    let _silent = session.pipes[1].open();
+    let events = session.events(&id);
+    assert!(told(&session.set.computers(&local)).is_empty());
+    let moves = [("capabilities", json!(["session-move"]))];
+    let mut here = FakeEngine::accept_as(&session.listener, "local-1");
+    here.handshake_on(Some("linux"), &[], &moves);
+    wait_for(&session.events(&local), |e| {
+        matches!(e, Event::Connected(_))
+    });
+    let mut there = FakeEngine::greeting(session.pipes[0].open(), "box-1");
+    there.handshake_offering(&[], &moves);
+    wait_for(&events, |e| matches!(e, Event::Connected(_)));
+    // This computer goes by the name its engine gives, another by the name it is saved with, and
+    // `nas`, which never answered, has no engine to name.
+    let mine = ("box".to_owned(), "local-1".to_owned(), Some(true));
+    let other = ("gpu-box".to_owned(), "box-1".to_owned(), Some(true));
+    let given = told(&session.set.computers(&local));
+    assert_eq!(given, [mine.clone(), other.clone()]);
+    let given = told(&session.set.computers(&id));
+    assert_eq!(given, [other.clone(), mine.clone()]);
+
+    // A machine that dropped is still there for the move that is open on it.
+    drop(there);
+    wait_for(&events, |e| matches!(e, Event::Disconnected(_)));
+    let given = told(&session.set.computers(&local));
+    assert_eq!(given, [mine.clone(), other]);
+
+    // What the old engine offered is not the word of the one the person accepts in its place.
+    session.set.confirm(&id, "box-2").unwrap();
+    let given = told(&session.set.computers(&local));
+    assert_eq!(given, [mine, ("gpu-box".into(), "box-2".into(), None)]);
+    session.finish();
+}
+
+#[test]
+fn confirming_an_engine_another_member_holds_writes_nothing_and_holds_it_as_same_engine() {
+    let mut session = session("confirm-same", &["a-box", "b-box"]);
+    let (first, second) = (session.add("a-box"), session.add("b-box"));
+    let (first_events, second_events) = (session.events(&first), session.events(&second));
+    let mut one = FakeEngine::greeting(session.pipes[0].open(), "e1");
+    one.handshake();
+    wait_for(&first_events, |e| matches!(e, Event::Connected(_)));
+    drop(one);
+    wait_for(&first_events, |e| matches!(e, Event::Disconnected(_)));
+    // First answers as "e2" and is held as Changed.
+    let mut changed = FakeEngine::greeting(session.pipes[0].open(), "e2");
+    assert!(
+        read_json::<serde_json::Value>(&mut changed.0)
+            .unwrap()
+            .is_none()
+    );
+    drop(changed);
+    wait_for(&first_events, |e| {
+        matches!(e, Event::Held(Held::Changed { .. }))
+    });
+    // Before the person confirms, second claims "e2".
+    let mut two = FakeEngine::greeting(session.pipes[1].open(), "e2");
+    two.handshake();
+    wait_for(&second_events, |e| matches!(e, Event::Connected(_)));
+    // Confirming first for "e2" is refused, writes nothing, and holds first as SameEngine.
+    assert_eq!(
+        session.set.confirm(&first, "e2"),
+        Err(soyeht_protocol::client_policy::MACHINE_SAME_ENGINE)
+    );
+    assert_eq!(session.set.saved()[0].engine_id.as_deref(), Some("e1"));
+    session.set.machine(&first).unwrap().engine.try_again();
+    let mut again = FakeEngine::greeting(session.pipes[0].open(), "e2");
+    assert!(
+        read_json::<serde_json::Value>(&mut again.0)
+            .unwrap()
+            .is_none()
+    );
+    drop(again);
+    wait_for(&first_events, |e| {
+        matches!(e, Event::Held(Held::SameEngine))
+    });
+    drop(two);
     session.finish();
 }

@@ -80,6 +80,17 @@ class WindowRoleTests(unittest.TestCase):
         eink = tokens()["einkPalette"]
         self.assertGreaterEqual(contrast(eink["track"], eink["window"]), 1.3)
 
+    def test_the_words_of_a_card_and_the_focus_ring_can_be_seen_on_every_palette(self):
+        """The name on a settings card is `ink` on `canvas` (4.5:1, what text needs). The keyboard
+        focus ring is `secondary` on `window`, `canvas` or `face` (3:1, what a control's outline
+        needs); `accent` is below that on the `window` of the light palettes."""
+        document = tokens()
+        for name, palette in {**document["palettes"], "eink": document["einkPalette"]}.items():
+            self.assertGreaterEqual(contrast(palette["ink"], palette["canvas"]), 4.5, name)
+            for ground in ("window", "canvas", "face"):
+                ratio = contrast(palette["secondary"], palette[ground])
+                self.assertGreaterEqual(ratio, 3.0, (name, ground))
+
     def test_only_the_pane_shell_the_rail_and_the_floating_surfaces_are_raised(self):
         """`flat` has no offset and no blur. The raised elevations are the active rail item, the task
         card, the sheet panel and the usage balloon, besides the shell."""

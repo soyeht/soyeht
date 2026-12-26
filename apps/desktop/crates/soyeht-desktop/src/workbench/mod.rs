@@ -24,19 +24,24 @@ use crate::{
 use gpui::{Context, FocusHandle, Task, actions};
 use soyeht_client::{
     Command, Event, PackageOutcome, State, diagnostics, login_start::LoginStart, loops,
-    machines::Set, screen::TerminalScreen, state::problem::kind, update::Updates,
+    machines::Set, screen::TerminalScreen, state::problem::kind, uninstall::Uninstall,
+    update::Updates,
 };
 use soyeht_platform::log::Failure;
 
 mod crash_notice;
 mod effects;
 mod focus;
+mod forms;
 mod input;
+#[cfg(test)]
+mod keyboard_tests;
 mod lifecycle;
 mod login_start;
 pub(crate) mod machines;
 mod menus;
 mod pane_keys;
+pub(crate) mod quit;
 mod text_input;
 mod web;
 pub(crate) use pane_keys::{
@@ -44,6 +49,8 @@ pub(crate) use pane_keys::{
     SplitDown, SplitRight, ZoomPane, bindings as pane_key_bindings, handlers as pane_key_handlers,
 };
 pub(crate) use text_input::input_surface;
+#[cfg(test)]
+pub(crate) use web::noted;
 
 actions!(
     soyeht,
@@ -60,6 +67,8 @@ pub struct Workbench {
     pub(crate) theme: ThemeName,
     /// Where the choices this device keeps for itself are written; `None` writes nowhere.
     pub(crate) preferences: Option<std::path::PathBuf>,
+    /// Unsent composer texts of this computer's own engine, kept across restarts.
+    pub(crate) kept_drafts: Option<soyeht_client::composer::KeptDrafts>,
     /// What the window says about drawing on a software renderer, when it does: the Setup page
     /// shows it. The log has it too (`graphics::log_software_renderer`).
     pub(crate) graphics_note: Option<String>,
@@ -102,10 +111,16 @@ pub struct Workbench {
     /// The first field of a form that just opened, which takes the keyboard on the next frame
     /// before any pane does.
     pub(crate) field_request: Option<FocusHandle>,
-    /// Whether the "Trust this folder?" sheet holds the keyboard (`hold_trust_keys`).
-    pub(crate) trust_sheet_holds_keys: bool,
+    /// Whether the window holds the keyboard for a sheet, or for a menu that a click has just
+    /// closed (`hold_sheet_keys`).
+    pub(crate) sheet_holds_keys: bool,
+    /// Where a request to quit stands.
+    pub(crate) quit: quit::QuitUi,
+    /// The picker of another machine's folders while it is open.
+    pub(crate) folder_choice: Option<crate::folder_flow::FolderChoice>,
     /// The workspace whose close waits for the person's answer to its question.
-    pub(crate) closing_workspace: Option<String>,
+    /// The workspace whose close waits for an answer, and the panes its question names.
+    pub(crate) closing_workspace: Option<(String, Vec<String>)>,
     /// The name of a workspace or pane being edited in place.
     pub(crate) rename: Option<Rename>,
     /// What each workspace's editor place keeps of its project panel.
@@ -126,6 +141,8 @@ pub struct Workbench {
     pub(crate) login_start: LoginStart,
     /// How the last "Copy diagnostics" went (contract 14, section 4).
     pub(crate) diagnostics: diagnostics::Phase,
+    /// How this copy of the app is removed, and the question while it is open (ADR 0118).
+    pub(crate) uninstall: Uninstall,
     /// What the pairing sheet and the list of devices keep: the field of each code.
     pub(crate) pairing_ui: PairingUi,
     /// Makes the voice loop of an avatar pane when one starts. The window has none until the voice
@@ -143,12 +160,16 @@ pub struct Workbench {
     /// The crash reports the notice "Soyeht closed unexpectedly" shows, none when it is not on
     /// screen (contract 16).
     pub(crate) crash_notice: Vec<String>,
-    /// The move this window runs and its sheet, when there is one (contract 26).
+    /// The open move of the machine in view and its sheet, when there is one (contract 26).
     pub(crate) moving: Option<soyeht_client::r#move::Held>,
     /// The task that hears the carrier of the open move.
     pub(crate) move_updates: Option<Task<()>>,
-    /// The computers a session can move to: none until the window holds more than this one's engine.
+    /// The computers a session of the machine in view can move between, as the machines of the
+    /// window last changed (`machines::hand_to_moves`).
     pub(crate) computers: crate::move_ui::Computers,
+    /// What the window asked the engine in view for, in this order.
+    #[cfg(test)]
+    pub(crate) sent: Vec<Command>,
     _web_signals: Option<Task<()>>,
     /// Repaints once a second while an agent runs a turn, so the time in its header counts.
     _clock: Task<()>,
@@ -162,6 +183,7 @@ impl Workbench {
                 let repaint = this.update(cx, |this, cx| {
                     machines::check_wake(this);
                     this.beat_drafts(cx);
+                    this.sync_kept_drafts(cx);
                     if this.state.pairing.counting() {
                         crate::pairing_ui::settle(this, cx);
                         cx.notify();
@@ -193,6 +215,7 @@ impl Workbench {
             state: State::default().with_sizing(crate::views::sizing),
             theme: ThemeName::DEFAULT,
             preferences: None,
+            kept_drafts: None,
             graphics_note: None,
             focus: cx.focus_handle(),
             destination: Destination::default(),
@@ -214,7 +237,9 @@ impl Workbench {
             preedit: None,
             focus_request: None,
             field_request: None,
-            trust_sheet_holds_keys: false,
+            sheet_holds_keys: false,
+            quit: quit::QuitUi::default(),
+            folder_choice: None,
             closing_workspace: None,
             rename: None,
             panels: ProjectPanels::default(),
@@ -231,11 +256,14 @@ impl Workbench {
             update_loop: None,
             login_start: LoginStart::default(),
             diagnostics: diagnostics::Phase::default(),
+            uninstall: Uninstall::here(),
             pairing_ui: PairingUi::default(),
             crash_notice: Vec::new(),
             moving: None,
             move_updates: None,
             computers: crate::move_ui::Computers::default(),
+            #[cfg(test)]
+            sent: Vec::new(),
             _web_signals: None,
             _clock: clock,
         };
@@ -265,22 +293,58 @@ impl Workbench {
             )
         });
         for event in events {
+            // What the folder picker is shown goes to it and nowhere else.
+            let event = match event {
+                Event::FolderListed { ticket, listing } => {
+                    crate::folder_flow::listed(self, ticket, listing);
+                    repaint = true;
+                    continue;
+                }
+                Event::FolderListFailed { ticket, why } => {
+                    crate::folder_flow::not_listed(self, ticket, why);
+                    repaint = true;
+                    continue;
+                }
+                event => event,
+            };
             if let Event::PromptReturned(returned) = &event {
                 crate::avatar_actions::prompt_returned(self, &returned.pane_id, &returned.typed);
             }
+            if let Event::PromptTaken {
+                pane_id,
+                typed,
+                prompt_id,
+            } = &event
+            {
+                crate::avatar_actions::prompt_taken(self, pane_id, typed, prompt_id);
+                if let Some(kept) = self.drafts_in_view() {
+                    kept.taken(pane_id, typed, std::time::Instant::now());
+                }
+            }
+            if let Event::RemovalFailed { pane_id, prompt_id } = &event {
+                crate::avatar_actions::removal_failed(self, pane_id, prompt_id);
+            }
+            self.tell_waiting_forms(&event, cx);
             if let Event::AvatarPackage(report) = &event
                 && report.outcome == PackageOutcome::Kept
             {
                 self.panes.face_changed(&report.avatar_id);
             }
             repaint |= self.state.changes_view(&event);
+            let of_an_editor = matches!(event, Event::Editor(_));
             let effects = self.state.apply(event);
+            if of_an_editor {
+                // A count that is due goes before the next write.
+                self.count_writings(cx);
+            }
             self.run_effects(effects);
         }
+        self.state.draw_one_overdue_history();
         if web_panes_may_change {
             self.sync_web();
         }
         self.forget_closed_panes();
+        self.close_menu_of_gone_pane(cx);
         self.raise_alerts(cx);
         self.restore_failed_start(cx);
         self.restore_returned_prompts(cx);
@@ -289,6 +353,7 @@ impl Workbench {
         }
         crate::pairing_ui::settle(self, cx);
         if self.switch.is_some() {
+            self.settle_switch(cx);
             self.choose_first_harness(cx);
         }
         if repaint {
@@ -299,8 +364,11 @@ impl Workbench {
     /// Queues a command for the engine. Typing and clicking never wait for the engine, so a
     /// command the queue cannot take is reported to the user instead; false means it was not taken.
     pub(crate) fn send(&mut self, command: Command) -> bool {
+        let command = self.sized(command);
+        #[cfg(test)]
+        self.sent.push(command.clone());
         let sent = match self.machines.engine() {
-            Some(engine) => engine.send(command),
+            Some(engine) => engine.send_for(&mut self.state, command),
             None => Err(soyeht_client::Error::Disconnected),
         };
         match sent {

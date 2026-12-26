@@ -2,7 +2,7 @@
 //! client area, in logical pixels, turned into the device pixels of the screen. Pure arithmetic,
 //! so the rule is tested on every system.
 
-use crate::{Placement, Rect};
+use crate::{Placement, Rect, WindowHandle};
 
 /// The most a side of a page may take, in device pixels: what the system's web view accepts.
 const MAX_SIDE: i32 = 16_384;
@@ -99,10 +99,23 @@ pub(crate) fn layout(placement: &Placement, client_origin: (i32, i32)) -> Layout
     }
 }
 
+/// Which window should receive the foreground when a page loses GPUI focus: its owner window
+/// when the page's own host still holds the foreground, and nothing otherwise (another program,
+/// another page, or the owner itself already has it).
+pub(crate) fn focus_return_target(
+    foreground: WindowHandle,
+    host: WindowHandle,
+    owner: Option<WindowHandle>,
+) -> Option<WindowHandle> {
+    if foreground.0 == 0 || foreground != host {
+        return None;
+    }
+    owner.filter(|owner| owner.0 != 0 && *owner != host)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::WindowHandle;
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
         Rect {
@@ -225,5 +238,20 @@ mod tests {
             (0, 0),
         );
         assert_eq!((found.page.width, found.page.height), (MAX_SIDE, 10));
+    }
+
+    #[test]
+    fn a_web_host_returns_focus_to_the_owner_only_when_it_still_holds_the_foreground() {
+        let (owner, host, other) = (WindowHandle(10), WindowHandle(20), WindowHandle(30));
+        assert_eq!(focus_return_target(host, host, Some(owner)), Some(owner));
+        assert_eq!(focus_return_target(owner, host, Some(owner)), None);
+        assert_eq!(focus_return_target(other, host, Some(owner)), None);
+        assert_eq!(
+            focus_return_target(WindowHandle(0), host, Some(owner)),
+            None
+        );
+        assert_eq!(focus_return_target(host, host, None), None);
+        assert_eq!(focus_return_target(host, host, Some(WindowHandle(0))), None);
+        assert_eq!(focus_return_target(host, host, Some(host)), None);
     }
 }

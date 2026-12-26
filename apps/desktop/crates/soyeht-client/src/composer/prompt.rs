@@ -61,6 +61,10 @@ impl State {
             return Submission::Blank;
         }
         let text = self.slash_catalog(pane_id).prompt(text);
+        // The engine takes no message during a switch: what is typed stays in the composer.
+        if self.is_switching(pane_id) {
+            return Submission::Refused;
+        }
         if self.connection != Connection::Connected {
             self.report_disconnected();
             return Submission::Refused;

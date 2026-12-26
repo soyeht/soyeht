@@ -20,6 +20,27 @@ import Testing
   #expect(EditorTabPolicy.cycled(from: "a", tabs: [], forward: true) == nil)
 }
 
+/// Past the last file the key goes to the next pane, when there is one to go to.
+@Test func theTabKeyLeavesTheEditorOnlyWhenAnotherPaneTakesIt() {
+  func shown(_ current: String?, _ tabs: [String], forward: Bool, leaves: Bool) -> String? {
+    EditorTabPolicy.keyed(
+      from: current, tabs: tabs, forward: forward, anotherPaneTakesKey: leaves)
+  }
+  let tabs = ["a", "b", "c"]
+  #expect(shown("c", tabs, forward: true, leaves: true) == nil)
+  #expect(shown("a", tabs, forward: false, leaves: true) == nil)
+  #expect(shown("c", tabs, forward: true, leaves: false) == "a")
+  #expect(shown("a", tabs, forward: false, leaves: false) == "c")
+  for leaves in [true, false] {
+    #expect(shown("b", tabs, forward: true, leaves: leaves) == "c")
+    #expect(shown("b", tabs, forward: false, leaves: leaves) == "a")
+    #expect(shown("a", tabs, forward: true, leaves: leaves) == "b")
+    #expect(shown("a", ["a"], forward: true, leaves: leaves) == nil)
+    #expect(shown("a", ["a"], forward: false, leaves: leaves) == nil)
+    #expect(shown(nil, [], forward: true, leaves: leaves) == nil)
+  }
+}
+
 @Test func dragReorderAndActivationFollowTheEngineOrder() {
   let tabs = ["a", "b", "c"]
   #expect(EditorTabPolicy.moved(tabs, paneId: "c", to: 0) == ["c", "a", "b"])
@@ -28,6 +49,21 @@ import Testing
   #expect(EditorTabPolicy.active(selected: "terminal", tabs: tabs, history: ["x", "b"]) == "b")
   #expect(EditorTabPolicy.active(selected: "c", tabs: tabs, history: ["b"]) == "c")
   #expect(EditorTabPolicy.recorded("b", in: ["a", "b", "c"]) == ["b", "a", "c"])
+}
+
+/// The strip scrolls when this changes, and only then.
+@Test func theTabThatShowsIsBroughtIntoViewWhenItOrItsPlaceChanges() {
+  let shown = ShownTab("c", in: ["a", "b", "c"])
+  #expect(shown?.id == "c")
+  // Another tab is selected, and a tab before the one that shows closes.
+  #expect(ShownTab("b", in: ["a", "b", "c"]) != shown)
+  #expect(ShownTab("c", in: ["b", "c"]) != shown)
+  // A pane shows before the strip has its tab, which then comes.
+  #expect(ShownTab("d", in: ["a", "b", "c"]) == nil)
+  #expect(ShownTab(nil, in: ["a", "b", "c"]) == nil)
+  #expect(ShownTab("d", in: ["a", "b", "c", "d"]) != nil)
+  // A tab after it comes: a strip the person scrolled stays where it is.
+  #expect(ShownTab("c", in: ["a", "b", "c", "d"]) == shown)
 }
 
 @Test func aPreviewEndsWithTheFirstEditAndOnlyAConflictAsksBeforeClosing() {
@@ -66,10 +102,59 @@ import Testing
 
   client.select("pane-shell")
   #expect(client.activeEditorPaneId(in: "workspace-1") == "pane-a")
-  client.cycleEditorTab(in: "workspace-1", forward: true)
+  func press(forward: Bool) -> Bool {
+    client.cycleEditorTab(in: "workspace-1", forward: forward, anotherPaneTakesKey: false)
+  }
+  #expect(press(forward: true))
   #expect(client.selectedPaneId == "pane-b")
-  client.cycleEditorTab(in: "workspace-1", forward: true)
+  #expect(press(forward: true))
   #expect(client.selectedPaneId == "pane-c")
+}
+
+/// The keys walk through the files, out to the next pane, and back in to the file that showed.
+@MainActor @Test func theTabKeysWalkThroughTheFilesAndOutToTheNextPane() throws {
+  let client = EngineClient(socket: "/tmp/editor-tabs-out.sock")
+  client.upsertWorkspace(
+    Workspace(workspaceId: "workspace-1", name: "one", path: "/repo", layout: .object([:])))
+  client.upsertPane(tabPane("shell", mode: .terminal))
+  for name in ["a", "b"] {
+    client.upsertPane(tabPane(name))
+    client.upsertEditor(tabFile(name, revision: "1"))
+  }
+  func otherPane(forward: Bool, menu: Bool) -> String? {
+    client.paneFocusTarget(
+      forward ? .next : .previous, workspaceId: "workspace-1",
+      viewport: PaneLayoutSize(width: 1_600, height: 900), sizing: PaneLayoutFixture.sizing,
+      enabled: menu)
+  }
+  /// Shift+Command+] or [ in the window: the editor first, then the Pane menu when it is on.
+  func press(forward: Bool, menu: Bool = true) -> String? {
+    let target = otherPane(forward: forward, menu: menu)
+    let inEditor = client.selectedPaneId != "pane-shell"
+    if !inEditor
+      || !client.cycleEditorTab(
+        in: "workspace-1", forward: forward, anotherPaneTakesKey: target != nil)
+    {
+      client.select(target)
+    }
+    return client.selectedPaneId
+  }
+  client.activateEditorTab("pane-a")
+  #expect(press(forward: true) == "pane-b")
+  #expect(press(forward: true) == "pane-shell")
+  #expect(press(forward: false) == "pane-b")
+  #expect(press(forward: false) == "pane-a")
+  #expect(press(forward: false) == "pane-shell")
+
+  // With the Pane menu off nothing else takes the key, so the files go around.
+  client.activateEditorTab("pane-b")
+  #expect(otherPane(forward: true, menu: false) == nil)
+  #expect(press(forward: true, menu: false) == "pane-a")
+  // The same with no pane but the editor.
+  client.removePane("pane-shell")
+  client.activateEditorTab("pane-b")
+  #expect(otherPane(forward: true, menu: true) == nil)
+  #expect(press(forward: true) == "pane-a")
 }
 
 @MainActor @Test func aRenameEventMovesTheOpenFile() throws {

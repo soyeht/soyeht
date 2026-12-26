@@ -8,11 +8,17 @@ public enum PairingCopy {
   public static let devices = "iPhone or iPad"
   /// The Mac's button that starts a pairing.
   public static let pairButton = "Pair \(devices)"
+  public static let codeExpired = "This code is no longer valid."
+  public static let newCode = "New code"
   /// The Mac's heading for the section and the sheet.
   public static let pairedDevicesTitle = "Paired devices"
   public static let noPairedDevice = "No paired device"
   public static let continueTitle = "Continue on \(devices)"
+  /// What takes a device's access away: the button of its row, and the one that agrees.
+  public static let revoke = "Revoke"
   public static let revokeQuestion = "Revoke this device's access?"
+  /// What revoking does, said under the question.
+  public static let revokeNote = "Connections will close. Access will require pairing again."
   /// The line under the QR code on the Mac.
   public static var scanInstruction: String {
     "Open \(AppName.display()) on your \(devices) and scan this code.\nBoth devices must be on the same tailnet."
@@ -37,6 +43,15 @@ public enum PairingCopy {
     return stride(from: 0, to: comparisonDigits, by: comparisonGroup)
       .map { String(capitals[$0..<($0 + comparisonGroup)]) }
       .joined(separator: " ")
+  }
+  /// The six digits of a computer that asks the person to type them there (ADR 0164), as a device
+  /// shows them: three, a space and three. `nil` when `text` is no code.
+  /// `contracts/vectors/pairing-approval.json` holds the cases; the Rust client passes them too.
+  public static func approvalCode(_ text: String) -> String? {
+    let digits = text.utf8.filter { $0 != 0x20 }
+    guard digits.count == 6, digits.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
+    let shown = String(decoding: digits, as: UTF8.self)
+    return "\(shown.prefix(3)) \(shown.suffix(3))"
   }
   private static func isAsciiHexDigit(_ byte: UInt8) -> Bool {
     (0x30...0x39).contains(byte) || (0x41...0x46).contains(byte) || (0x61...0x66).contains(byte)

@@ -9,6 +9,7 @@ enum PairedRouteCause: CaseIterable, Sendable {
   case engineNotProved
   case engineSentNoProof
   case unauthorized
+  case connectionLimitReached
   case engineIdentityChanged
   case savedAccessCannotCheck
   case protocolVersionUnsupported
@@ -21,6 +22,7 @@ enum PairedRouteCause: CaseIterable, Sendable {
     case .engineNotProved: "engine_not_proved"
     case .engineSentNoProof: EngineVerification.noProof
     case .unauthorized: ErrorKind.unauthorized.rawValue
+    case .connectionLimitReached: ErrorKind.connection_limit_reached.rawValue
     case .engineIdentityChanged: ErrorKind.engine_identity_changed.rawValue
     case .savedAccessCannotCheck: "saved_access_cannot_check"
     case .protocolVersionUnsupported: ErrorKind.protocol_version_unsupported.rawValue
@@ -37,6 +39,7 @@ enum PairedRouteEnd {
     case .connectionLost: .ended
     case .engineNotProved, .engineSentNoProof, .engineIdentityChanged: .notPairedEngine
     case .unauthorized, .savedAccessCannotCheck: .revoked
+    case .connectionLimitReached: .connectionLimit
     case .protocolVersionUnsupported, .protocolVersionGreeted: .version
     }
   }
@@ -68,6 +71,7 @@ enum PairedRouteEnd {
     case EngineVerification.notYourMac: .engineNotProved
     case EngineVerification.noProof: .engineSentNoProof
     case ErrorKind.unauthorized.rawValue: .unauthorized
+    case ErrorKind.connection_limit_reached.rawValue: .connectionLimitReached
     case ErrorKind.engine_identity_changed.rawValue: .engineIdentityChanged
     case ClientFailure.pairAgain: .savedAccessCannotCheck
     case ErrorKind.protocol_version_unsupported.rawValue: .protocolVersionUnsupported

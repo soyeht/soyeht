@@ -56,15 +56,8 @@ pub enum Action {
 const HELD_ACTIONS: usize = 1000;
 
 impl Action {
-    /// The bytes of text the action inserts.
-    fn inserted_bytes(&self) -> usize {
-        match self {
-            Self::Insert(text) | Self::Paste(text) => text.len(),
-            _ => 0,
-        }
-    }
-
-    fn changes_text(&self) -> bool {
+    /// Whether the action is a key that types, or takes back what was typed.
+    fn types(&self) -> bool {
         matches!(
             self,
             Self::Insert(_)
@@ -73,6 +66,14 @@ impl Action {
                 | Self::DeleteWord { .. }
                 | Self::Replay { .. }
         )
+    }
+
+    /// The bytes of text the action inserts.
+    fn inserted_bytes(&self) -> usize {
+        match self {
+            Self::Insert(text) | Self::Paste(text) => text.len(),
+            _ => 0,
+        }
     }
 
     /// Whether `next`, coming straight after `self`, makes it needless: a run of drags to one
@@ -108,10 +109,15 @@ impl EditorFile {
             return Vec::new();
         }
         if self.awaits_disk_text() {
-            if action.changes_text() {
+            if action.types() {
                 self.dropped_keys = self.dropped_keys.saturating_add(1);
             }
             return Vec::new();
+        }
+        // Said when the key is pressed: one that waits for a jump was pressed before a close
+        // that comes after it, and doing it later calls nothing off.
+        if action.types() {
+            self.closes.typed();
         }
         if self.is_landing() || self.choice.sending || !self.held.is_empty() {
             self.hold(action);
@@ -217,6 +223,10 @@ impl EditorFile {
 
     /// Makes the plan `plan` draws up for the selection.
     fn change(&mut self, plan: impl FnOnce(&Page, &[TextRange]) -> Option<Plan>) -> Vec<Effect> {
+        // The pane says why for as long as this lasts (`notice`, `paused`).
+        if self.is_full() || self.paused().is_some() {
+            return Vec::new();
+        }
         let Some(range) = self.range_to_edit() else {
             return Vec::new();
         };

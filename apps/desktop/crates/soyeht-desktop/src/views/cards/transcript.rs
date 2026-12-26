@@ -5,12 +5,11 @@ use super::super::{
     markdown::Replies,
     ui::disclosure_chevron,
 };
-use super::{Role, button, caption};
+use super::{Role, button, caption, turning};
 use crate::{
     theme::{Palette, desktop, pane_interior, space},
     views::prelude::*,
 };
-use gpui::{Animation, AnimationExt, Transformation, percentage};
 use soyeht_client::{
     agent::AgentView,
     cards::{self, Entry, Group, Status, SubagentPresentation},
@@ -18,7 +17,7 @@ use soyeht_client::{
     transcript_rows::{self, Child, Key, Rows, Viewport},
 };
 use soyeht_protocol::TranscriptMessage;
-use std::{cell::RefCell, time::Duration};
+use std::cell::RefCell;
 
 /// What a frame knows about the rows of the transcript it is building.
 pub(in crate::views) struct Windowing<'a> {
@@ -283,13 +282,7 @@ impl Workbench {
 /// succeeded, a cross when it failed or stopped.
 fn status_mark(status: Status, palette: &Palette) -> AnyElement {
     match status {
-        Status::Running => icon(Icon::Refresh, desktop::INLINE_GLYPH, palette.accent)
-            .with_animation(
-                "subagent-running",
-                Animation::new(Duration::from_secs(1)).repeat(),
-                |mark, delta| mark.with_transformation(Transformation::rotate(percentage(delta))),
-            )
-            .into_any_element(),
+        Status::Running => turning("subagent-running", palette),
         Status::Succeeded => {
             icon(Icon::Check, desktop::INLINE_GLYPH, palette.success()).into_any_element()
         }

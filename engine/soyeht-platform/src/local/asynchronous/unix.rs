@@ -30,6 +30,17 @@ pub fn same_user(stream: &Stream) -> bool {
     crate::local::unix::descriptor_peer_is_same_user(stream.as_raw_fd()).is_ok_and(|same| same)
 }
 
+/// The process that opened the other end of `stream`, as the kernel noted it when it connected. It
+/// may have ended since, and its number may name another one.
+///
+/// # Errors
+/// The system's error when it names no process, and `Unsupported` on a system whose local endpoint
+/// names none.
+pub fn peer_process(stream: &Stream) -> io::Result<u32> {
+    use std::os::fd::AsRawFd;
+    crate::local::unix::peer_process_of(stream.as_raw_fd())
+}
+
 /// Two connected streams, for tests and in-process wiring.
 pub fn pair() -> io::Result<(Stream, Stream)> {
     UnixStream::pair()
@@ -43,5 +54,8 @@ mod tests {
     async fn the_peer_of_an_asynchronous_socket_pair_is_this_user() {
         let (left, _right) = pair().unwrap();
         assert!(same_user(&left));
+        assert_eq!(peer_process(&left).unwrap(), std::process::id());
+        // A descriptor that is no socket is not a peer without a name: the lookup itself failed.
+        assert!(crate::local::unix::peer_process_of(-1).is_err());
     }
 }

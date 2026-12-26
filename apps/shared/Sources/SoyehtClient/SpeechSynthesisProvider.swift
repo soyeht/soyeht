@@ -94,9 +94,6 @@ public struct SpeechSynthesisProvider: Identifiable, Sendable {
     self.make = make
   }
 
-  /// A provider requires an install exactly when it has a model.
-  public var requiresInstall: Bool { model != nil }
-
   /// Why this provider cannot speak on `platform`, or nil when it can.
   public func unavailableReason(on platform: DictationPlatform) -> String? {
     availability().reason(on: platform, supportedBy: platforms)

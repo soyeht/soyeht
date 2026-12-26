@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.169.0)
+     /work
+
+
+› scenario-one
+
+
+• Done.
+
+  1. first
+  2. second
+
+  Press enter to confirm or esc to cancel
+
+  Worked for <1s • 11:33
+
+
+› 1. a numbered prompt
+
+
+• Done.
+
+  1. first
+  2. second
+
+  Press enter to confirm or esc to cancel
+
+  Worked for <1s • 11:33
+
+• Model changed to gpt-5.2-codex medium for Plan mode.
+
+
+
+
+
+› Ask Codex to do anything
+
+  gpt-5.2-codex medium · /work
+  ← for agents · ? for shortcuts                             Plan mode (shift+tab to cycle) · ⚠ 2 warnings · f2 to view

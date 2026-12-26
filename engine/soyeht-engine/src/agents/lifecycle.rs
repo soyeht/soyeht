@@ -54,6 +54,7 @@ impl Core {
             &mut changes,
             id,
             "Agent process was lost before confirmation",
+            self.now_ms(),
         )?;
         saved.pane.state = PaneState::Recovering;
         saved.pane.phrase = "Recovering native agent session".into();
@@ -88,6 +89,24 @@ impl Core {
         )?
         .decoder = Decoder::new(0);
         self.spawn_after(id, after)
+    }
+
+    /// Whether `instance`, which still runs, is the process a recovery of the agent of pane `id`
+    /// was leaving when the engine ended: a move that was released, say, whose fence had stopped
+    /// it. A process the pane has not recorded is the one that recovery started.
+    pub(crate) fn agent_leaves(&self, id: &str, instance: &Instance) -> bool {
+        let recovering = |agent: &super::Running| agent.state.phase == Phase::Recovering;
+        self.agents.get(id).is_some_and(recovering)
+            && self.panes.get(id).is_some_and(|pane| {
+                pane.stored.instance_id.as_deref() == Some(instance.instance_id.as_str())
+            })
+    }
+
+    /// Goes on with the recovery that was leaving `instance`: the process is closed, and the
+    /// agent starts in another once the close has been sent.
+    pub(crate) fn replace_agent_process(&mut self, id: &str, instance: &Instance) -> Result<()> {
+        self.close_process(&instance.instance_id);
+        self.recover_missing_agent_after(id, Some(&instance.instance_id))
     }
 
     /// The process the agent of pane `id` runs under the identity the pane has saved.

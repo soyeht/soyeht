@@ -95,7 +95,9 @@ fn requests_use_the_generated_method_names_and_wire_shapes() {
     );
     let create = body(Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
+        size: None,
         ticket: 7,
     });
     assert_eq!(create["method"], "pane.create");
@@ -113,7 +115,9 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
         |command: Command| -> Value { serde_json::to_value(request(&command).unwrap()).unwrap() };
     let terminal = body(Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: Some("/home/ana/notes".into()),
+        size: None,
         ticket: 1,
     });
     assert_eq!(terminal["params"]["cwd"], "/home/ana/notes");
@@ -139,10 +143,37 @@ fn a_pane_is_created_in_the_folder_it_is_asked_for() {
     );
     let default = body(Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     });
     assert!(default["params"].get("cwd").is_none());
+}
+
+#[test]
+fn a_terminal_names_the_harness_it_runs_and_a_plain_shell_names_none() {
+    let params = |harness: Option<&str>| -> Value {
+        let command = Command::CreateTerminal {
+            workspace_id: "w".into(),
+            harness: harness.map(str::to_owned),
+            cwd: None,
+            size: Some((30, 90)),
+            ticket: 1,
+        };
+        serde_json::to_value(request(&command).unwrap()).unwrap()["params"].clone()
+    };
+    assert!(params(None).get("harness").is_none());
+    let running = params(Some("registry.claude-acp"));
+    assert_eq!(running["mode"], "terminal");
+    assert_eq!(running["harness"], "registry.claude-acp");
+    assert_eq!(
+        (running["cols"].as_u64(), running["rows"].as_u64()),
+        (Some(90), Some(30))
+    );
+    for unused in ["model", "effort", "permissionMode", "acknowledgedPackage"] {
+        assert!(running.get(unused).is_none(), "{unused}");
+    }
 }
 
 #[test]
@@ -300,7 +331,9 @@ fn the_loop_the_role_and_the_draft_use_the_engines_methods() {
         max_rounds: 25,
         stop_when: LoopStopWhen::RoundLimit,
         enabled: true,
+        ticket: 7,
     };
+    assert_eq!(set.ticket(), Some(7));
     let sent = body(set.clone());
     assert_eq!(sent["method"], "loop.set");
     assert_eq!(sent["params"]["stopWhen"], "round_limit");
@@ -308,7 +341,23 @@ fn the_loop_the_role_and_the_draft_use_the_engines_methods() {
     let config = serde_json::json!({"prompt": "go", "interval": 300, "maxRounds": 25,
                                     "stopWhen": "round_limit", "enabled": true});
     let event = outcome(&set, serde_json::json!({"config": config})).unwrap();
-    assert!(matches!(event, Some(Event::LoopSet { pane_id, .. }) if pane_id == "p"));
+    assert!(matches!(
+        event,
+        Some(Event::LoopSet { pane_id, ticket: 7, .. }) if pane_id == "p"
+    ));
+    let refusal = crate::Error::Remote(soyeht_protocol::RpcError {
+        code: soyeht_protocol::error_code(&soyeht_protocol::ErrorKind::NotFound),
+        message: "Pane not found".into(),
+        data: soyeht_protocol::ErrorData {
+            kind: soyeht_protocol::ErrorKind::NotFound,
+            detail: None,
+            retry_after_sec: None,
+            move_reason: None,
+            side: None,
+        },
+    });
+    assert!(set.failure(&refusal).is_none());
+    assert!(!set.failure_is_shown_in_place(&refusal));
     let role = body(Command::SetRole {
         pane_id: "p".into(),
         role: AgentPaneRole::Chief,
@@ -346,6 +395,36 @@ fn a_page_of_the_transcript_carries_its_cursor() {
 }
 
 #[test]
+fn a_prompt_the_engine_took_is_told_by_its_id_to_whoever_typed_it() {
+    let sent = Command::Prompt {
+        pane_id: "p".into(),
+        text: "sent".into(),
+        attachments: vec![],
+        typed: Some("typed".into()),
+    };
+    let answer = serde_json::json!({"promptId": "p7", "queued": true});
+    let Some(Event::PromptTaken {
+        pane_id,
+        typed,
+        prompt_id,
+    }) = outcome(&sent, answer).unwrap()
+    else {
+        panic!("the id is told");
+    };
+    assert_eq!([pane_id, typed, prompt_id], ["p", "typed", "p7"]);
+    // The engine has the message: an answer that says less does not send it back.
+    assert!(outcome(&sent, serde_json::json!({})).unwrap().is_none());
+    let removal = Command::RemoveQueued {
+        pane_id: "p".into(),
+        prompt_id: "p7".into(),
+    };
+    assert!(matches!(
+        removal.failure(&crate::Error::Busy),
+        Some(Event::RemovalFailed { pane_id, prompt_id }) if pane_id == "p" && prompt_id == "p7"
+    ));
+}
+
+#[test]
 fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
     assert!(Command::LoadUsage.is_background());
     assert!(
@@ -358,7 +437,9 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
     assert!(!input("p", "x").is_background());
     let open = Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     };
     assert_eq!(open.ticket(), Some(3));
@@ -369,7 +450,9 @@ fn only_fetches_run_in_the_background_and_only_opening_a_pane_has_a_ticket() {
 fn the_answer_to_opening_a_pane_carries_its_ticket() {
     let open = Command::CreateTerminal {
         workspace_id: "w".into(),
+        harness: None,
         cwd: None,
+        size: None,
         ticket: 3,
     };
     let event = outcome(&open, serde_json::json!({"paneId": "p9"})).unwrap();
@@ -554,13 +637,8 @@ fn settings_are_written_under_the_keys_the_engine_names() {
 }
 
 #[test]
-fn a_rescan_and_a_model_page_are_ordinary_requests() {
-    let rescan =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: true }).unwrap()).unwrap();
-    assert_eq!(rescan["params"]["rescan"], true);
-    let plain =
-        serde_json::to_value(request(&Command::LoadHarnesses { rescan: false }).unwrap()).unwrap();
-    assert!(plain["params"].get("rescan").is_none());
+fn a_model_page_is_an_ordinary_request_and_the_harness_list_is_read_in_pages() {
+    assert!(request(&Command::LoadHarnesses { rescan: true }).is_none());
     let page = serde_json::to_value(crate::preference_requests::catalogue_request(
         "codex",
         Some("c2".into()),
@@ -665,5 +743,21 @@ fn a_trust_request_refused_for_the_role_carries_the_engines_sentence() {
         command.failure(&error),
         Some(Event::ProjectTrustFailed { refusal: Some(text) })
             if text == "This engine does not carry the Soyeht signature"
+    ));
+}
+
+#[test]
+fn creating_a_skill_carries_its_ticket_in_the_answer() {
+    let create = Command::CreateSkill {
+        name: "review".into(),
+        description: "Checks a diff".into(),
+        instructions: "Read every file.".into(),
+        ticket: 9,
+    };
+    assert_eq!(create.ticket(), Some(9));
+    assert!(request(&create).is_some());
+    assert!(matches!(
+        outcome(&create, serde_json::json!({})).unwrap(),
+        Some(Event::SkillCreated { ticket: 9 })
     ));
 }

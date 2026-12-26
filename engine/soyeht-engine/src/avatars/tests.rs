@@ -741,7 +741,7 @@ fn the_engine_offers_the_avatars_capability() {
     assert!(rig.core.capabilities().contains(&avatars));
 }
 
-mod build;
+pub(crate) mod build;
 mod frames;
 mod models;
 mod project_pane;

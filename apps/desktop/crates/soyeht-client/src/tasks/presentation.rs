@@ -197,6 +197,22 @@ pub fn summary(tasks: &[&Task], attention: usize) -> String {
     )
 }
 
+/// Where the surface draws its one "New task".
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NewTaskPlace {
+    Toolbar,
+    EmptyState,
+}
+
+/// The toolbar while the workspace has tasks, the empty state while it has none.
+pub fn new_task_place(has_tasks: bool) -> NewTaskPlace {
+    if has_tasks {
+        NewTaskPlace::Toolbar
+    } else {
+        NewTaskPlace::EmptyState
+    }
+}
+
 /// The tasks the Dispatch menu offers: to do, and nobody owns them.
 pub fn ready_to_dispatch<'a>(tasks: &[&'a Task]) -> Vec<&'a Task> {
     tasks

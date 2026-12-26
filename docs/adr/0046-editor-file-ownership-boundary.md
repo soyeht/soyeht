@@ -46,5 +46,5 @@ Opening an already-owned file returns its existing editor pane instead of
 creating a second owner.
 
 The 50 MiB cap may be lowered only by changing the generated protocol limit
-and its tests. Parser progress cancellation remains an independent defense to
-add with the measured editor performance gate.
+and its tests. The parse of a text is bounded apart from it, in time: one that
+does not end within its budget is given up (contract 09, section 2).

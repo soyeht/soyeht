@@ -76,6 +76,8 @@ pub(crate) struct Retry {
     pub(crate) spawn_retries: crate::spawn_retry::SpawnRetries,
     /// The processes whose close failed on a link that stays up (see `spawn_retry`).
     pub(crate) close_retries: crate::spawn_retry::CloseRetries,
+    /// The dispatches whose pane could not get its harness, and when each is tried again.
+    pub(crate) dispatch_retries: crate::tasks::dispatching::DispatchRetries,
 }
 
 impl Default for Retry {
@@ -90,6 +92,7 @@ impl Default for Retry {
             call_failures: BTreeMap::new(),
             spawn_retries: Default::default(),
             close_retries: Default::default(),
+            dispatch_retries: Default::default(),
         }
     }
 }

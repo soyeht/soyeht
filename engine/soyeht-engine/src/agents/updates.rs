@@ -2,7 +2,7 @@ use super::{
     Changes, native_error,
     state::{InternalContinuation, Phase, ReplayedUserMessage, State},
     subagents::{self, Scope},
-    transcript,
+    tool_outcome, transcript,
 };
 use crate::{
     errors::{self, Result},
@@ -14,7 +14,8 @@ use soyeht_acp::{
     subagents::Lifecycle,
 };
 use soyeht_protocol::{
-    ConfigValue, TokenUsage, ToolCall, TranscriptKind, TranscriptMessage, TranscriptRole, event,
+    ConfigValue, TokenUsage, ToolCall, ToolStatus, TranscriptKind, TranscriptMessage,
+    TranscriptRole, event,
 };
 
 fn append_replayed_user(
@@ -120,8 +121,6 @@ pub(crate) fn update_user(
         .is_some_and(|pending| pending.message_id.as_deref() != message_id)
     {
         finish_replayed_user(store, pane, generation, state, changes)?;
-        // This new user message starts the next turn, which is visible.
-        state.replay_continuation_turn = false;
     }
     let pending = state
         .replay_user
@@ -146,7 +145,7 @@ pub(crate) fn update_user(
 
 /// Emits the held replayed user message unless it is the engine's own
 /// continuation prompt, which the leading handover marker already represents.
-/// The agent's reply to that prompt is hidden too, as it is during the switch.
+/// The agent's reply to that prompt is a turn of the pane like any other.
 pub(super) fn finish_replayed_user(
     store: &impl StorePort,
     pane: &str,
@@ -177,7 +176,6 @@ pub(super) fn finish_replayed_user(
         .as_ref()
         .is_some_and(|continuation| continuation.matches_replayed_prompt(&pending.text))
     {
-        state.replay_continuation_turn = true;
         return Ok(());
     }
     append_replayed_user(
@@ -247,6 +245,8 @@ fn update_tool(
         return Ok(());
     }
     let tracked = tracked_tool(store, &changes.earlier, pane, state, subagent, id)?;
+    let before = tracked.as_ref().and_then(|item| item.tool.as_ref());
+    let before = before.map_or(ToolStatus::Pending, |tool| tool.status.clone());
     // A wait already shown keeps updating its row.
     if tracked.is_none() && subagents::folds_wait(state, subagent, id, fields) {
         return Ok(());
@@ -279,13 +279,15 @@ fn update_tool(
             tool[name] = value.clone();
         }
     }
-    item.complete = matches!(tool["status"].as_str(), Some("completed" | "failed"));
-    item.tool = Some(decode_tool(tool)?);
+    let mut tool = decode_tool(tool)?;
+    let key = transcript::open_key("tool", subagent, Some(id));
+    tool_outcome::reported(state, &key, before, &mut tool);
+    item.complete = tool.status.is_finished();
+    item.tool = Some(tool);
     transcript::fit_tool(&mut item)?;
-    state.open_messages.insert(
-        transcript::open_key("tool", subagent, Some(id)),
-        transcript::sequence(&item.seq)?,
-    );
+    state
+        .open_messages
+        .insert(key, transcript::sequence(&item.seq)?);
     transcript::put(
         changes,
         pane,
@@ -367,7 +369,7 @@ fn configuration_event(
     )?;
     changes.messages.push(item.clone());
     if !changes.replay_messages {
-        changes.events.push((event::PANE_UPDATE.into(),json!({"paneId":pane,"kind":"config_option_update","generation":generation,"seq":item.seq,"localId":item.local_id,"options":state.options.values})));
+        changes.events.push((event::PANE_UPDATE.into(),json!({"paneId":pane,"kind":"config_option_update","generation":generation,"seq":item.seq,"localId":item.local_id,"options":state.options.values,"text":item.text})));
     }
     Ok(())
 }
@@ -389,6 +391,17 @@ fn update_configuration(
     )
 }
 
+/// Takes in the mode the agent moved itself to.
+pub(super) fn mode_changed(state: &mut State, mode: String) -> Result<()> {
+    let mut options = state.options.clone();
+    if super::configuration::engine_policy(state).is_none()
+        && let Some(option) = options.mode_mut()
+    {
+        option.current_value = ConfigValue::V0(mode);
+    }
+    super::configuration::agent_changed(state, options)
+}
+
 fn update_mode(
     pane: &str,
     generation: u32,
@@ -396,13 +409,7 @@ fn update_mode(
     mode: String,
     changes: &mut Changes,
 ) -> Result<()> {
-    let mut options = state.options.clone();
-    if super::configuration::engine_policy(state).is_none()
-        && let Some(option) = options.mode_mut()
-    {
-        option.current_value = ConfigValue::V0(mode);
-    }
-    super::configuration::agent_changed(state, options)?;
+    mode_changed(state, mode)?;
     configuration_event(pane, generation, state, "Agent updated its mode", changes)
 }
 
@@ -423,22 +430,18 @@ fn update_subagent_lifecycle(
     changes: &mut Changes,
 ) -> Result<()> {
     match lifecycle {
-        Lifecycle::Spawned(spawned) => {
-            let hidden = state.phase == Phase::Loading && state.replay_continuation_turn;
-            subagents::spawned(
-                store,
-                context.pane,
-                context.generation,
-                state,
-                spawned,
-                subagents::Spawn {
-                    owner,
-                    hidden,
-                    timestamp: context.timestamp,
-                },
-                changes,
-            )
-        }
+        Lifecycle::Spawned(spawned) => subagents::spawned(
+            store,
+            context.pane,
+            context.generation,
+            state,
+            spawned,
+            subagents::Spawn {
+                owner,
+                timestamp: context.timestamp,
+            },
+            changes,
+        ),
         Lifecycle::Finished(session, outcome) => subagents::finished(
             store,
             context.pane,
@@ -572,8 +575,8 @@ pub fn update(
         generation,
         timestamp: (state.phase != Phase::Loading).then_some(timestamp),
     };
-    if state.phase == Phase::Loading && replay_hides(store, &context, state, &update, changes)? {
-        return Ok(false);
+    if state.phase == Phase::Loading {
+        follow_replay(store, &context, state, &update, changes)?;
     }
     match subagents::scope(state, session) {
         Scope::Parent => update_in_parent(store, &context, state, update, changes),
@@ -585,14 +588,13 @@ pub fn update(
 }
 
 /// Native replay: each change of speaker ends the previous one's open items.
-/// Returns whether the update belongs to the hidden continuation turn.
-fn replay_hides(
+fn follow_replay(
     store: &impl StorePort,
     context: &Context<'_>,
     state: &mut State,
     update: &Update,
     changes: &mut Changes,
-) -> Result<bool> {
+) -> Result<()> {
     let Context {
         pane, generation, ..
     } = *context;
@@ -608,15 +610,7 @@ fn replay_hides(
         transcript::complete(store, pane, state, changes)?;
         state.replay_role = Some(role.into());
     }
-    if role == "user" {
-        state.replay_continuation_turn = false;
-        return Ok(false);
-    }
-    Ok(state.replay_continuation_turn
-        && matches!(
-            update,
-            Update::Message { .. } | Update::Tool { .. } | Update::Plan(_)
-        ))
+    Ok(())
 }
 
 fn update_in_parent(
@@ -629,7 +623,8 @@ fn update_in_parent(
     let Context {
         pane, generation, ..
     } = *context;
-    let observed_turn_output = match update {
+    let observed_turn_output = update.is_turn_output();
+    match update {
         Update::UserMessage {
             content,
             message_id,
@@ -643,7 +638,6 @@ fn update_in_parent(
                 message_id.as_deref(),
                 changes,
             )?;
-            false
         }
         Update::Message {
             thought,
@@ -663,7 +657,6 @@ fn update_in_parent(
                 },
                 changes,
             )?;
-            true
         }
         Update::Tool { update, fields } => {
             update_tool(
@@ -678,43 +671,56 @@ fn update_in_parent(
                 },
                 changes,
             )?;
-            true
         }
         Update::Plan(entries) => {
             update_plan(pane, generation, state, entries, None, changes)?;
-            true
         }
         Update::Subagent(lifecycle) => {
             update_subagent_lifecycle(store, context, state, Scope::Parent, lifecycle, changes)?;
-            true
         }
-        // Some adapters emit accounting while a provider is wedged. Usage is
-        // useful transcript data, but it is not evidence that the requested
-        // turn has produced user-visible progress.
-        Update::Usage(value) => {
-            update_usage(pane, generation, state, &value, changes)?;
-            false
-        }
+        Update::Usage(value) => update_usage(pane, generation, state, &value, changes)?,
         Update::Configuration(options) => {
             update_configuration(pane, generation, state, options, changes)?;
-            false
         }
-        Update::Mode(mode) => {
-            update_mode(pane, generation, state, mode, changes)?;
-            false
-        }
-        // A catalogue, not turn output: some adapters send it while wedged.
+        Update::Mode(mode) => update_mode(pane, generation, state, mode, changes)?,
         Update::Commands(commands) => {
             super::commands::replace(pane, state, commands, changes);
-            false
         }
-    };
+    }
     Ok(observed_turn_output)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A client shows the line as the event brings it, so the event and the transcript must
+    /// say the same for each way an agent changes its own configuration.
+    #[test]
+    fn a_configuration_change_sends_the_line_it_writes_in_the_transcript() {
+        let change = |apply: fn(&mut State, &mut Changes) -> Result<()>| {
+            let mut state = crate::test_panes::ready_agent_state();
+            let mut changes = Changes::default();
+            apply(&mut state, &mut changes).unwrap();
+            let [item] = changes.messages.as_slice() else {
+                panic!("one transcript line")
+            };
+            let [(name, event)] = changes.events.as_slice() else {
+                panic!("one event")
+            };
+            assert_eq!(name, event::PANE_UPDATE);
+            assert_eq!(event["localId"], json!(item.local_id));
+            assert_eq!(event["text"], json!(item.text));
+            item.text.clone()
+        };
+        let configuration = change(|state, changes| {
+            let options = state.options.clone();
+            update_configuration("p", 1, state, options, changes)
+        });
+        assert_eq!(configuration, "Agent updated its configuration");
+        let mode = change(|state, changes| update_mode("p", 1, state, "plan".into(), changes));
+        assert_eq!(mode, "Agent updated its mode");
+    }
 
     #[test]
     fn a_tool_status_the_engine_does_not_know_is_refused_not_stored() {

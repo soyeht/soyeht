@@ -97,7 +97,10 @@ a nested wait). The `WebView` the rest of the program holds is `Send + Sync` and
 waits for an answer with a timeout; every COM object lives and dies on the web view thread, and the
 handlers (navigation, title, source, history, new window, permission, dialog, download, process
 failure) run there and update shared state under a lock and tell the window through the sink, which
-must not block, as on Linux. Making an environment or a controller waits on that thread with a
+must not block, as on Linux. When the browser process or main page process exits, the pane shows
+the same notice and Reload button as on Linux (a dead browser process retires the controller and
+recreates it on reload); helper processes that the engine restarts by itself do not hide the page.
+Making an environment or a controller waits on that thread with a
 pump and a deadline (30 s), never borrowing the table across the wait.
 
 The host window and the program's window are on different threads, which only matters for owner and
@@ -198,8 +201,9 @@ view.
   `contracts/vectors/web-read.json`) carries over unchanged.
 - Scripts run in an isolated world. WebView2 has no call that makes one; the engine's own protocol
   does, in the process, through `CallDevToolsProtocolMethod`: no port, no pipe, no other program.
-  The reader makes four calls and no others: `Page.getFrameTree`, `Page.createIsolatedWorld` (the
-  same world each time, so what a script keeps in it lasts until the page changes),
+  The reader makes four calls and no others: `Page.getFrameTree`, `Page.createIsolatedWorld`
+  (cached for the current document and recreated on navigation, reload, process failure or a stale
+  context, so what a script keeps in it lasts until the page changes),
   `Runtime.evaluate` in that world (by value, after a promise settles), and `Page.reload` with the
   cache ignored. No domain is switched on (`Runtime.enable` and the like are the calls a page can
   detect and are never made), so the page sees nothing: a global of the world is undefined to the
@@ -217,9 +221,10 @@ view.
 - A person's pointer, wheel and keys in the pane are the page's own, so the window does not see
   them as it does on Linux. The page's window tells it instead (`ViewUpdate::Person`) when the page
   takes the keyboard for a reason of the person's (a click on it, not the focus the window asked
-  for a moment ago) and when a key is pressed in it; the pane is then the person's until "Hand back
-  to the agent", as on Linux. A wheel turned over a page that already has the keyboard is not seen:
-  that is a known gap.
+  for a moment ago) and when a key held with Ctrl or Alt, or one that types no character, is pressed
+  in it; the pane is then the person's until "Hand back to the agent", as on Linux. In a page that
+  already has the keyboard, plain typing, a click, a wheel turn, a paste from its menu and committed
+  text are not heard: those are known gaps.
 
 ### Focus, scale and the window closing
 

@@ -264,8 +264,8 @@ impl Core {
             let item = FileSymbol {
                 name: symbol.name,
                 kind: symbol.kind,
-                range: super::runtime::wire_range(symbol.range),
-                selection_range: super::runtime::wire_range(symbol.selection_range),
+                range: super::incoming::wire_range(symbol.range),
+                selection_range: super::incoming::wire_range(symbol.selection_range),
             };
             if !push_bounded(&mut items, item, &mut bytes)? {
                 break;
@@ -314,7 +314,7 @@ impl Core {
         Ok(Some(FileLocation {
             workspace_id: workspace.workspace_id.clone(),
             path: resolved.relative,
-            range: super::runtime::wire_range(location.range),
+            range: super::incoming::wire_range(location.range),
         }))
     }
 }

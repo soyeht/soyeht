@@ -1,0 +1,34 @@
+import SoyehtProtocol
+import Testing
+
+@testable import SoyehtClient
+
+/// The cases of `contracts/vectors/engine-in-view.json`, which the desktop client passes as well.
+@Suite struct EngineInViewRules {
+  @Test func everySharedCaseSpeaksOfTheComputerInView() throws {
+    let cases = ContractVector.cases(try ContractVector.load("engine-in-view"), "cases")
+    #expect(cases.count >= 18)
+    for item in cases {
+      let machine = try item["machine"].string.map {
+        (
+          name: "Box",
+          status: MachineStatus(
+            state: try ContractVector.machineState($0), text: "words of the machine", command: nil)
+        )
+      }
+      let shown = EngineInView.of(
+        machine: machine, connected: try #require(item["connected"].bool),
+        setupComplete: try #require(item["setupComplete"].bool))
+      let expected = item["expected"]
+      let wanted: EngineInView
+      switch expected["shows"].string {
+      case "thisComputerDown": wanted = .thisComputerDown
+      case "machineAway":
+        let machine = try #require(machine)
+        wanted = .machineAway(name: machine.name, status: machine.status)
+      default: wanted = .answers(needsSetup: try #require(expected["needsSetup"].bool))
+      }
+      #expect(shown == wanted, "\(item["name"].string ?? "")")
+    }
+  }
+}

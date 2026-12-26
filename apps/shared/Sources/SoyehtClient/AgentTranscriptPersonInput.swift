@@ -87,9 +87,15 @@ import SwiftUI
   /// Lies under the transcript, as large as it is, and tells `input` what the person does there.
   struct TranscriptInputWatcher: NSViewRepresentable {
     let input: TranscriptPersonInput
+    /// What scrolls by a page; none for a transcript that is lazy.
+    let layout: AgentTranscriptLayout?
+    let composerHasKeyboard: Bool
 
     func makeNSView(context: Context) -> TranscriptInputView { TranscriptInputView(input: input) }
-    func updateNSView(_ view: TranscriptInputView, context: Context) {}
+    func updateNSView(_ view: TranscriptInputView, context: Context) {
+      view.layout = layout
+      view.composerHasKeyboard = composerHasKeyboard
+    }
     static func dismantleNSView(_ view: TranscriptInputView, coordinator: ()) { view.stop() }
   }
 
@@ -99,6 +105,9 @@ import SwiftUI
     private var observers: [NSObjectProtocol] = []
     /// Whether the button went down in the transcript, so that a drag of it selects its text.
     private var selects = false
+    /// The person types in this conversation's composer, which has no use for Page Up and Down.
+    var composerHasKeyboard = false
+    var layout: AgentTranscriptLayout?
 
     init(input: TranscriptPersonInput) {
       self.input = input
@@ -114,8 +123,7 @@ import SwiftUI
       monitor = NSEvent.addLocalMonitorForEvents(
         matching: [.scrollWheel, .leftMouseDown, .leftMouseDragged, .keyDown]
       ) { [weak self] event in
-        self?.saw(event)
-        return event
+        self?.saw(event) == true ? nil : event
       }
       watch(NSScrollView.willStartLiveScrollNotification) { view, scroll in
         if view.isTranscript(scroll) {
@@ -175,13 +183,43 @@ import SwiftUI
         })
     }
 
-    func saw(_ event: NSEvent) {
-      guard let window, event.window === window else { return }
+    /// Whether Page Up and Down are this transcript's: the person types in its composer, or clicked
+    /// in it last and nothing else took the keyboard. A click on its text leaves the keyboard with
+    /// the window or a view around the transcript; a terminal, an editor or a field is neither.
+    /// None while something is over the panes: under a sheet the composer stays the first responder.
+    private func takesPages(_ responder: NSResponder?) -> Bool {
+      if isHiddenOrHasHiddenAncestor || window?.panesTakeKeys != true { return false }
+      // An input method that is composing turns the pages of its own list.
+      if (responder as? NSTextView)?.hasMarkedText() == true { return false }
+      // The composer says late that it lost the keyboard: a pane selected since has it by then.
+      if composerHasKeyboard { return responder is NSText && !(responder is any PaneKeyboardView) }
+      if holdsKeyboard(responder) { return (responder as? NSText)?.isEditable != true }
+      guard selects else { return false }
+      return responder === window || (responder as? NSView).map(isDescendant(of:)) ?? false
+    }
+
+    /// Scrolls the transcript by a page; returns whether the key was one for that.
+    private func page(_ event: NSEvent) -> Bool {
+      let held: NSEvent.ModifierFlags = [.shift, .control, .option, .command]
+      guard event.keyCode == 116 || event.keyCode == 121,
+        event.modifierFlags.isDisjoint(with: held), takesPages(window?.firstResponder),
+        let layout, layout.scroller.offset != nil
+      else { return false }
+      // First: the move can be reported before it returns.
+      input.note()
+      layout.page(up: event.keyCode == 116)
+      return true
+    }
+
+    /// Tells `input` of the event; returns whether it was used up here.
+    @discardableResult func saw(_ event: NSEvent) -> Bool {
+      guard let window, event.window === window else { return false }
       if event.type == .keyDown {
-        guard holdsKeyboard(window.firstResponder) else { return }
+        if page(event) { return true }
+        guard holdsKeyboard(window.firstResponder) else { return false }
         let editing = window.firstResponder is NSText
         if TranscriptPersonInput.keyScrolls(event.keyCode, editingText: editing) { input.note() }
-        return
+        return false
       }
       let point = convert(event.locationInWindow, from: nil)
       switch event.type {
@@ -189,7 +227,7 @@ import SwiftUI
         if bounds.contains(point) && event.scrollingDeltaY != 0 { input.note() }
       case .leftMouseDown:
         selects = bounds.contains(point)
-        guard selects else { return }
+        guard selects else { return false }
         let hit = window.contentView?.superview?.hitTest(event.locationInWindow)
         if let scroll = (hit as? NSScroller)?.superview as? NSScrollView, isTranscript(scroll) {
           input.holdScroller()
@@ -200,6 +238,7 @@ import SwiftUI
         if selects && (point.y < bounds.minY || point.y > bounds.maxY) { input.note() }
       default: break
       }
+      return false
     }
   }
 #endif

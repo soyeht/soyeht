@@ -12,7 +12,7 @@ struct PaneTabStrip: View {
   let onSelect: (String) -> Void
 
   var body: some View {
-    ScrollView(.horizontal) {
+    TabStripScroll(shown: ShownTab(selectedPaneId, in: panes.map(\.paneId))) {
       HStack(spacing: MacTheme.Space.x6) {
         ForEach(panes, id: \.paneId) { pane in
           Button {
@@ -32,7 +32,6 @@ struct PaneTabStrip: View {
       .padding(.horizontal, MacTheme.Space.x4)
       .frame(height: PaneLayoutContentMetrics.companionTabStripHeight)
     }
-    .scrollIndicators(.hidden)
     .background(MacTheme.canvas)
     .accessibilityIdentifier("\(identifier)s")
   }
@@ -42,6 +41,23 @@ struct PaneTabStrip: View {
     case .agent: "cpu"
     case .terminal: "terminal"
     default: "doc.text"
+    }
+  }
+}
+
+/// A row of tabs that scrolls sideways and brings the tab that shows into view, by the shortest way.
+/// Its tabs are identified by their pane.
+struct TabStripScroll<Tabs: View>: View {
+  let shown: ShownTab?
+  @ViewBuilder let tabs: Tabs
+
+  var body: some View {
+    ScrollViewReader { proxy in
+      ScrollView(.horizontal) { tabs }
+        .scrollIndicators(.hidden)
+        .onChange(of: shown, initial: true) { _, shown in
+          if let shown { proxy.scrollTo(shown.id) }
+        }
     }
   }
 }

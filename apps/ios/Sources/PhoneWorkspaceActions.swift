@@ -49,17 +49,20 @@ private struct PhoneWorkspaceActions: ViewModifier {
         }
       }
       .alert(
-        confirmation?.title ?? "", isPresented: asking, presenting: confirmation
-      ) { confirmation in
-        Button("Cancel", role: .cancel) { action = nil }
-        Button(confirmation.confirmTitle, role: .destructive) { carryOut(action) }
-      } message: { confirmation in
-        Text(confirmation.message)
+        closePrompt?.confirmation.title ?? "", isPresented: asking, presenting: closePrompt
+      ) { prompt in
+        Button("Cancel", role: .cancel) {}
+        Button(prompt.confirmation.confirmTitle, role: .destructive) {
+          carryOut(prompt.action, answered: prompt.confirmation)
+        }
+      } message: { prompt in
+        Text(prompt.confirmation.message)
       }
-      .alert("Rename workspace", isPresented: renaming) {
+      .alert("Rename workspace", isPresented: renaming, presenting: workspaceToRename) {
+        workspace in
         TextField("Name", text: $newName)
-        Button("Rename", action: rename)
-        Button("Cancel", role: .cancel) { action = nil }
+        Button("Rename") { rename(workspace) }
+        Button("Cancel", role: .cancel) {}
       }
       .alert("Could not complete", isPresented: failing) {
         Button("OK") { client.problem = nil }
@@ -68,9 +71,16 @@ private struct PhoneWorkspaceActions: ViewModifier {
       }
       .onChange(of: action) { _, next in
         if let next, confirmation == nil { carryOutAtOnce(next) }
-        if case .renameWorkspace(let id) = next {
-          newName = client.workspaces.first { $0.workspaceId == id }?.name ?? ""
+        if case .renameWorkspace = next {
+          if let workspace = workspaceToRename {
+            newName = workspace.name
+          } else {
+            action = nil
+          }
         }
+      }
+      .onChange(of: alertOpen) { wasOpen, isOpen in
+        if wasOpen, !isOpen { clearIfAlert() }
       }
   }
 
@@ -93,6 +103,11 @@ private struct PhoneWorkspaceActions: ViewModifier {
     }
   }
 
+  private struct ClosePrompt {
+    let action: PhoneWorkspaceAction
+    let confirmation: CloseConfirmation
+  }
+
   /// The question the close action asks first, or nil when it closes at once.
   private var confirmation: CloseConfirmation? {
     switch action {
@@ -102,22 +117,38 @@ private struct PhoneWorkspaceActions: ViewModifier {
     }
   }
 
+  private var closePrompt: ClosePrompt? {
+    guard let action, let confirmation else { return nil }
+    return ClosePrompt(action: action, confirmation: confirmation)
+  }
+
+  private var workspaceToRename: Workspace? {
+    guard case .renameWorkspace(let id) = action else { return nil }
+    return client.workspaces.first { $0.workspaceId == id }
+  }
+
+  private var alertOpen: Bool { closePrompt != nil || workspaceToRename != nil }
+
   private var asking: Binding<Bool> {
-    // The alert's own buttons end the action; dismissing it must not clear it first.
-    Binding(get: { confirmation != nil }, set: { _ in })
+    Binding(get: { closePrompt != nil }, set: { if !$0 { clearIfAlert() } })
   }
 
   private var renaming: Binding<Bool> {
-    Binding(
-      get: {
-        if case .renameWorkspace = action { return true }
-        return false
-      },
-      set: { _ in })
+    Binding(get: { workspaceToRename != nil }, set: { if !$0 { clearIfAlert() } })
   }
 
+  private func clearIfAlert() {
+    switch action {
+    case .closePane, .closeWorkspace, .renameWorkspace: action = nil
+    default: break
+    }
+  }
+
+  /// A problem waits for the alert or the sheet that is up: only one can be on screen.
   private var failing: Binding<Bool> {
-    Binding(get: { client.problem != nil }, set: { if !$0 { client.problem = nil } })
+    Binding(
+      get: { client.problem != nil && !alertOpen && sheet.wrappedValue == nil },
+      set: { if !$0 { client.problem = nil } })
   }
 
   private func carryOutAtOnce(_ next: PhoneWorkspaceAction) {
@@ -127,24 +158,24 @@ private struct PhoneWorkspaceActions: ViewModifier {
     }
   }
 
-  private func carryOut(_ next: PhoneWorkspaceAction?) {
+  private func carryOut(
+    _ next: PhoneWorkspaceAction?, answered question: CloseConfirmation? = nil
+  ) {
     action = nil
     switch next {
     case .closePane(let id):
-      Task { await client.closePaneSavingEdits(id) }
+      Task { await client.closePaneSavingEdits(id, answered: question) }
     case .closeWorkspace(let id):
-      Task { await client.closeWorkspaceReportingFailure(id) }
+      Task { await client.closeWorkspaceReportingFailure(id, answered: question) }
     default:
       break
     }
   }
 
-  private func rename() {
-    defer { action = nil }
-    guard case .renameWorkspace(let id) = action,
-      let current = client.workspaces.first(where: { $0.workspaceId == id })?.name,
-      let name = WorkspaceNaming.submission(newName, current: current)
-    else { return }
+  private func rename(_ workspace: Workspace) {
+    action = nil
+    guard let name = WorkspaceNaming.submission(newName, current: workspace.name) else { return }
+    let id = workspace.workspaceId
     Task {
       do {
         try await client.renameWorkspace(id, to: name)

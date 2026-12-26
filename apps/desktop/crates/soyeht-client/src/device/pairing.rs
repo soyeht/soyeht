@@ -11,8 +11,9 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{
-    DeviceKind, EventName, PairBeginParams, PairBeginResult, PairProveParams, PairResultEvent,
-    Request, client_policy, device_auth, frame::Frame, handshake, limits,
+    DeviceKind, EventName, PairBeginParams, PairBeginResult, PairProveParams, PairProveResult,
+    PairResultEvent, Request, approval_code, client_policy, device_auth, frame::Frame, handshake,
+    limits,
 };
 use std::{
     io::{Read, Write},
@@ -37,6 +38,8 @@ const ATTEMPTS: usize = 3;
 pub enum Progress {
     /// The fingerprint of this device's key, to compare with the one the computer shows.
     Fingerprint(String),
+    /// The six digits the person types on a computer that cannot recognise its own app (ADR 0164).
+    ApprovalCode(String),
     /// The engine has the proof and waits for the person to allow access.
     WaitingForApproval,
 }
@@ -225,7 +228,16 @@ impl Pairing<'_> {
             .clone()
             .filter(|prove| prove.request_id == answer.request_id)
             .ok_or(Error::Pairing(PairingFailure::Unexpected))?;
-        wire.call(&Request::PairProve(prove))?;
+        let proved: PairProveResult =
+            serde_json::from_value(wire.call(&Request::PairProve(prove))?)?;
+        // What is not six digits is not a code, and is not shown.
+        if let Some(code) = proved
+            .approval_code
+            .as_deref()
+            .and_then(approval_code::grouped)
+        {
+            (self.progress)(Progress::ApprovalCode(code));
+        }
         (self.progress)(Progress::WaitingForApproval);
         let result = wire.result(&answer.request_id, self.cancel, self.deadline)?;
         match (result.approved, result.device_token, result.device_id) {

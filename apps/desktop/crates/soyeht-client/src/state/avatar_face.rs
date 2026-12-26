@@ -167,13 +167,6 @@ impl State {
         Some(FaceState::of(&facts))
     }
 
-    /// The person picked a provider: its own address and model are the ones in use again.
-    pub fn avatar_face_choose(&mut self, id: &str) {
-        if let Some(sheet) = self.avatar_sheet.as_mut() {
-            sheet.face.choose(id);
-        }
-    }
-
     fn begin(&mut self) -> bool {
         match self.avatar_sheet.as_mut() {
             Some(sheet) if !sheet.face.busy => {

@@ -54,6 +54,11 @@ private let sheetPolicy = MacSheetLayoutPolicy()
   #expect(size.height == Double(DesignTokens.Preferences.height))
 }
 
+@Test func theDraftOfASkillHasAHeightForItsInstructionsToFill() {
+  #expect(sheetPolicy.preferredSize(for: .skillDraft).height != nil)
+  #expect(sheetPolicy.preferredSize(for: .harnessEditor).height == nil, "as tall as its fields")
+}
+
 @Test func compactPreferencesNavigationHasAFullHeightHitTarget() {
   let metrics = MacSheetLayoutMetrics.standard
   #expect(metrics.compactNavigationRowHeight >= 40)

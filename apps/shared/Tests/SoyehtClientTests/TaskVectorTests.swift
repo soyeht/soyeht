@@ -169,3 +169,12 @@ private func state(_ name: String?) throws -> TaskState {
         == item["text"].string)
   }
 }
+
+@Test func theOneNewTaskGoesWhereTheVectorSays() throws {
+  let cases = ContractVector.cases(try vector(), "newTaskPlace")
+  #expect(!cases.isEmpty)
+  for item in cases {
+    let count = try #require(item["tasks"].int)
+    #expect(TaskNewTaskPlace(hasTasks: count > 0).rawValue == item["place"].string)
+  }
+}

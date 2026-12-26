@@ -5,7 +5,9 @@
 //! which can carry a path or an engine's own words.
 
 use super::State;
+use crate::Connection;
 use soyeht_platform::log;
+use soyeht_protocol::client_policy::EDITOR_EDITS_LOST_WITH_PANE;
 
 /// The kinds a reported failure logs as: what could not be done, in one place so that a kind is
 /// never typed twice.
@@ -16,6 +18,7 @@ pub mod kind {
     pub const ATTENTION_UNREADABLE: &str = "attention_unreadable";
     pub const COMPANION_UNAVAILABLE: &str = "companion_unavailable";
     pub const DISCONNECTED: &str = "disconnected";
+    pub const EDITOR_NOT_DONE: &str = "editor_not_done";
     pub const EDITOR_PASTE_REFUSED: &str = "editor_paste_refused";
     pub const EVENT_UNREADABLE: &str = "event_unreadable";
     pub const FOLDER_NAME_NOT_TEXT: &str = "folder_name_not_text";
@@ -49,7 +52,22 @@ impl State {
     /// `text` is for the person and stays out of the log.
     pub fn report(&mut self, kind: &str, text: impl Into<String>) {
         log::event(EVENT, &[("kind", kind)]);
+        self.editor_line = kind == kind::EDITOR_NOT_DONE;
         self.problem = Some(text.into());
+    }
+
+    /// Says which files went with text the engine did not have. Panes that close one after the
+    /// other, as those of a workspace another client closes, are named in one line.
+    pub fn report_lost(&mut self, paths: Vec<String>) {
+        let line = |paths: &[String]| format!("{EDITOR_EDITS_LOST_WITH_PANE} {}", paths.join(", "));
+        if self.problem != Some(line(&self.lost)) {
+            self.lost.clear();
+        }
+        self.lost.extend(paths);
+        self.lost.sort_unstable();
+        self.lost.dedup();
+        let said = line(&self.lost);
+        self.report(kind::EDITOR_NOT_DONE, said);
     }
 
     /// The engine cannot be reached: said, instead of dropping what the person did.
@@ -73,6 +91,12 @@ impl State {
 
     /// A request the engine refused or could not answer: told, and nothing more to do.
     pub(super) fn request_failed(&mut self, cause: &str, message: String) -> Vec<super::Effect> {
+        // A request the lost connection took with it says nothing over what the editor said of
+        // the text that waits for the next one.
+        if self.connection != Connection::Connected && self.editor_line && self.problem.is_some() {
+            log::event(EVENT, &[("kind", kind::REQUEST_FAILED)]);
+            return Vec::new();
+        }
         self.report_failure(kind::REQUEST_FAILED, cause, message);
         Vec::new()
     }
@@ -135,6 +159,45 @@ mod tests {
     }
 
     #[test]
+    fn files_lost_one_after_the_other_are_named_in_one_line() {
+        let mut state = State::default();
+        state.report_lost(vec!["src/b.rs".into()]);
+        state.report_lost(vec!["src/a.rs".into()]);
+        let line = format!("{EDITOR_EDITS_LOST_WITH_PANE} src/a.rs, src/b.rs");
+        assert_eq!(state.problem(), Some(line.as_str()));
+        // Dismissed, what comes next is a line of its own.
+        state.dismiss_problem();
+        state.report_lost(vec!["src/c.rs".into()]);
+        let line = format!("{EDITOR_EDITS_LOST_WITH_PANE} src/c.rs");
+        assert_eq!(state.problem(), Some(line.as_str()));
+    }
+
+    #[test]
+    fn a_request_the_lost_connection_took_does_not_cover_the_editors_line() {
+        let mut state = State::default();
+        let lost = || Event::Problem {
+            cause: Error::Disconnected.failure_kind(),
+            message: Error::Disconnected.to_string(),
+        };
+        // Any other line is covered, and so is the editor's while the connection is up.
+        state.report(kind::LINK_NOT_OPENED, "Not opened.");
+        state.apply(lost());
+        assert_eq!(
+            state.problem(),
+            Some(Error::Disconnected.to_string().as_str())
+        );
+        state.report(kind::EDITOR_NOT_DONE, "a.rs: waits.");
+        state.apply(lost());
+        assert_eq!(state.problem(), Some("a.rs: waits."));
+        state.connection = Connection::Connected;
+        state.apply(lost());
+        assert_eq!(
+            state.problem(),
+            Some(Error::Disconnected.to_string().as_str())
+        );
+    }
+
+    #[test]
     fn dismissing_clears_the_failure_line() {
         let mut state = State::default();
         state.report(kind::DISCONNECTED, "Connection interrupted.");
@@ -147,8 +210,61 @@ mod tests {
     fn a_failure_of_the_client_logs_its_class_not_its_message() {
         assert_eq!(Error::Busy.failure_kind(), "busy");
         assert_eq!(Error::Disconnected.failure_kind(), "disconnected");
-        assert_eq!(Error::Timeout("pane.list".into()).failure_kind(), "timeout");
+        let late = Error::Timeout("pane.list".into());
+        assert_eq!(late.failure_kind(), "timeout");
+        assert!(
+            !late.to_string().contains("pane.list"),
+            "a person does not know it"
+        );
         let missing = Error::Io(std::io::Error::from(std::io::ErrorKind::NotFound));
         assert_eq!(missing.failure_kind(), "io:NotFound");
+    }
+
+    #[test]
+    fn a_failed_start_keeps_the_engines_reason_and_says_the_message_is_back() {
+        let mut state = State {
+            failed_start: Some(crate::new_agent::NewAgent::default()),
+            ..State::default()
+        };
+        state.apply(Event::Problem {
+            cause: "not_found".to_owned(),
+            message: "Folder does not exist".to_owned(),
+        });
+        assert!(state.take_failed_start().is_some());
+        assert_eq!(
+            state.problem(),
+            Some("Folder does not exist. Your message is back in the form.")
+        );
+
+        state.dismiss_problem();
+        state.failed_start = Some(crate::new_agent::NewAgent::default());
+        assert!(state.take_failed_start().is_some());
+        assert_eq!(
+            state.problem(),
+            Some("The agent could not start. Your message is back in the form.")
+        );
+    }
+
+    #[test]
+    fn starting_an_agent_clears_prior_problems_and_never_repeats_the_return_note() {
+        use super::super::workspaces::FolderOpening;
+
+        let mut state = State::default();
+        let form = crate::new_agent::NewAgent::default();
+        state.report(kind::LINK_NOT_OPENED, "Couldn't open link.");
+        let opening = FolderOpening::New {
+            name: "work".to_owned(),
+            path: "/work".to_owned(),
+        };
+        state.begin_start(1, &form, opening);
+        assert_eq!(state.problem(), None);
+        state.apply(Event::OpenFailed { ticket: 1 });
+        assert!(state.take_failed_start().is_some());
+        let expected = "The agent could not start. Your message is back in the form.";
+        assert_eq!(state.problem(), Some(expected));
+
+        state.failed_start = Some(form);
+        assert!(state.take_failed_start().is_some());
+        assert_eq!(state.problem(), Some(expected));
     }
 }

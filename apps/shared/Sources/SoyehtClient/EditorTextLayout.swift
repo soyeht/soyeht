@@ -44,6 +44,64 @@
       }
     }
 
+    /// Puts a local edit on screen and follows the caret. The editor writes its edits into the
+    /// storage itself, so AppKit does not scroll to them as it does for its own typing. Typed text looks
+    /// like the text beside it until its page is drawn; where there is none it gets `attributes`,
+    /// the look of a page, and not AppKit's default font, colour and line height.
+    public static func apply(
+      _ plan: EditorInputPlan, to textView: NSTextView,
+      attributes: @autoclosure () -> [NSAttributedString.Key: Any]
+    ) {
+      let changes = plan.replacements.filter { $0.range.length > 0 || !$0.text.isEmpty }
+      if !changes.isEmpty {
+        let storage = textView.textStorage
+        storage?.beginEditing()
+        for replacement in changes.sorted(by: { $0.range.location > $1.range.location }) {
+          guard storage?.length == replacement.range.length else {
+            storage?.replaceCharacters(in: replacement.range, with: replacement.text)
+            continue
+          }
+          storage?.replaceCharacters(
+            in: replacement.range,
+            with: NSAttributedString(string: replacement.text, attributes: attributes()))
+        }
+        storage?.endEditing()
+        textView.didChangeText()
+      }
+      select(plan.selections, in: textView)
+    }
+
+    /// Selects `ranges` and brings into view, down and sideways, the end of the first one that
+    /// moved: the caret, or the end a Vim visual motion drags.
+    public static func select(_ ranges: [NSRange], in textView: NSTextView) {
+      let before = textView.selectedRange()
+      textView.selectedRanges = ranges.map(NSValue.init(range:))
+      let range = textView.selectedRange()
+      let startMoved =
+        range.location < before.location
+        || (range.location > before.location && NSMaxRange(range) == NSMaxRange(before))
+      let end = startMoved ? range.location : NSMaxRange(range)
+      textView.scrollRangeToVisible(NSRange(location: end, length: 0))
+    }
+
+    /// Scrolls to where the text was scrolled before, or as near to it as the text now reaches.
+    public static func scroll(_ textView: NSTextView, to place: NSPoint) {
+      guard let scroll = textView.enclosingScrollView else { return }
+      let clip = scroll.contentView
+      let y = min(max(0, place.y), max(0, textView.frame.height - clip.bounds.height))
+      clip.scroll(to: NSPoint(x: 0, y: y))
+      if place.x > 0, let layout = textView.layoutManager, let container = textView.textContainer {
+        // The view is as wide as the lines that are laid out.
+        let origin = textView.textContainerOrigin
+        layout.ensureLayout(
+          forBoundingRect: clip.bounds.offsetBy(dx: -origin.x, dy: -origin.y), in: container)
+        textView.sizeToFit()
+        let x = min(place.x, max(0, textView.frame.width - clip.bounds.width))
+        clip.scroll(to: NSPoint(x: x, y: y))
+      }
+      scroll.reflectScrolledClipView(clip)
+    }
+
     /// The paragraph style of code: fixed line height, tab stops every
     /// `EditorWrapLayout.tabWidth` cells and, with soft wrap, breaks between any two characters.
     public static func paragraphStyle(
@@ -68,13 +126,36 @@
         characterWidth: Double(characterWidth))
     }
 
+    /// The height of a document of `rows` rows with `margin` above and below it.
+    public static func documentHeight(
+      rows: Int, lineHeight: CGFloat, margin: CGFloat
+    ) -> CGFloat {
+      2 * margin + CGFloat(rows) * lineHeight
+    }
+
+    /// Places the text held in its document: the `lines` of the file above it are part of the top
+    /// inset, one row each, and the view gets the height of the document (`fit`).
+    public static func place(
+      _ textView: EditorKeyCommandTextView, below lines: UInt32, lineHeight: CGFloat,
+      margin: CGFloat, visible: NSSize, documentHeight: CGFloat
+    ) {
+      textView.linesAbove = CGFloat(lines) * lineHeight
+      textView.textContainerInset = NSSize(width: margin, height: margin + textView.linesAbove)
+      fit(textView, visible: visible, documentHeight: documentHeight)
+    }
+
     /// Sizes the text view for the whole virtual document: at least the
     /// visible width, so a click past a short line's end still reaches the
     /// text view, which puts the caret at that line's end. With soft wrap it
     /// is exactly the visible width, so nothing scrolls sideways.
+    ///
+    /// `documentHeight` is the least height. The editor's view is taller only while the text ends
+    /// below it: lines typed that the engine has not counted yet, or separators at which only
+    /// AppKit starts a row.
     public static func fit(_ textView: NSTextView, visible: NSSize, documentHeight: CGFloat) {
-      let height = max(visible.height, documentHeight)
-      textView.minSize = NSSize(width: visible.width, height: height)
+      let least = max(visible.height, documentHeight)
+      textView.minSize = NSSize(width: visible.width, height: least)
+      let height = max(least, (textView as? EditorKeyCommandTextView)?.heldTextEnd ?? 0)
       let wraps = !textView.isHorizontallyResizable
       let width = wraps ? visible.width : max(visible.width, textView.frame.width)
       if abs(textView.frame.height - height) > 0.5 || textView.frame.width < visible.width

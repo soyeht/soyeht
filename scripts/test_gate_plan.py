@@ -13,6 +13,7 @@ import gate_base
 import gate_plan
 import gate_vectors
 from gate_plan import Package, make_plan
+from post_merge_lengths import LIST_FILE
 
 PACKAGES = [
     Package("soyeht-protocol", "engine/soyeht-protocol", ()),
@@ -31,12 +32,10 @@ PACKAGES = [
     Package("soyeht-cli", "engine/soyeht-cli", ("soyeht-protocol", "soyeht-platform", "soyeht-avatar")),
 ]
 DESKTOP_DEPS = {"soyeht-protocol", "soyeht-platform"}
-EVERYTHING = ("always", "engine", "desktop", "android_core", "swift", "swift_vectors", "protocol_vectors",
-              "typescript", "e2e")
+EVERYTHING = ("always", *gate_plan.CODE_AREAS, "e2e")
 # A change under scripts/ also selects the unit tests of the gate scripts.
 EVERYTHING_AND_SCRIPTS = (
-    "always", "gate_scripts", "engine", "desktop", "android_core", "swift", "swift_vectors", "protocol_vectors",
-    "typescript", "e2e",
+    "always", "gate_scripts", *gate_plan.CODE_AREAS, "e2e",
 )
 
 
@@ -73,7 +72,7 @@ class AreaTests(unittest.TestCase):
 
     def test_an_engine_crate_selects_it_and_its_reverse_dependencies(self):
         result = plan("engine/soyeht-vcs/src/lib.rs")
-        self.assertEqual(result.areas, ("always", "engine", "swift", "e2e"))
+        self.assertEqual(result.areas, ("always", "engine", "swift_client", "e2e"))
         self.assertEqual(result.engine_crates, ("soyeht-engine", "soyeht-vcs"))
 
     def test_unit_tests_do_not_follow_the_edges_that_only_integration_tests_use(self):
@@ -88,12 +87,14 @@ class AreaTests(unittest.TestCase):
         for path in ("engine/soyeht-engine/src/x.rs", "engine/soyeht-ptyd/src/x.rs",
                      "engine/soyeht-cli/src/x.rs", "engine/soyeht-store/src/x.rs"):
             with self.subTest(path=path):
-                self.assertIn("swift", plan(path).areas)
+                self.assertIn("swift_client", plan(path).areas)
+                # Nothing of the engine reaches the package's own tests, its format or the watch.
+                self.assertFalse({"swift", "swift_format", "watch_app"} & set(plan(path).areas))
                 self.assertIn("e2e", plan(path).areas)
 
     def test_a_crate_the_desktop_uses_selects_desktop_too(self):
         self.assertEqual(plan("engine/soyeht-platform/src/fs.rs").areas,
-                         ("always", "engine", "desktop", "android_core", "swift", "e2e"))
+                         ("always", "engine", "desktop", "android_core", "swift_client", "e2e"))
         self.assertIsNotNone(plan("engine/soyeht-platform/src/fs.rs").engine_crates)
 
     def test_an_engine_file_outside_every_crate_tests_the_workspace(self):
@@ -112,16 +113,19 @@ class AreaTests(unittest.TestCase):
         self.assertEqual(result.areas, ("always", "desktop"))
 
     def test_swift_and_dictation(self):
-        # The app builds and the dictation tests have no fast step; the full tier runs them.
-        for path in ("apps/mac/Sources/Foo.swift", "apps/ios/Sources/Foo.swift", "apps/dictation/Sources/A.swift"):
+        # The app builds and the dictation tests have no fast step: the path selects an area that only the full
+        # tier, and the hosted Mac, have steps for. test_gate_plan_apple has the whole table.
+        for path, built in (("apps/mac/Sources/Foo.swift", ("mac_app",)),
+                            ("apps/dictation/Sources/A.swift", ("dictation", "mac_app", "ios_app"))):
             with self.subTest(path=path):
-                self.assertEqual(plan(path).areas, ("always", "swift"))
+                self.assertEqual(plan(path).areas, ("always", "swift_format", *built))
+                self.assertLessEqual(set(built), set(gate_plan.FULL_ONLY_AREAS))
 
     def test_the_shared_package_and_the_protocol_package_also_run_the_swift_vector_tests(self):
         for path in ("apps/shared/Sources/A.swift", "apps/shared/Tests/SoyehtClientTests/A.swift",
                      "contracts/swift/Package.swift"):
             with self.subTest(path=path):
-                self.assertEqual(plan(path).areas, ("always", "swift", "swift_vectors"))
+                self.assertLessEqual({"swift", "swift_client", "swift_vectors"}, set(plan(path).areas))
 
     def test_the_android_core_is_in_the_fast_tier_and_the_app_build_only_in_the_full_one(self):
         # A Gradle build, two NDK builds and a first download are too much for the fast tier
@@ -174,7 +178,7 @@ class AreaTests(unittest.TestCase):
 
     def test_areas_combine(self):
         result = plan("docs/x.md", "apps/desktop/crates/a/src/b.rs", "engine/soyeht-editor/src/lib.rs")
-        self.assertEqual(result.areas, ("always", "engine", "desktop", "swift", "e2e"))
+        self.assertEqual(result.areas, ("always", "engine", "desktop", "swift_client", "e2e"))
         self.assertIn("soyeht-editor", result.engine_crates)
 
     def test_full_plan_has_every_area(self):
@@ -182,10 +186,10 @@ class AreaTests(unittest.TestCase):
 
     def test_files_that_other_directories_read(self):
         project = plan("apps/mac/SoyehtMac.xcodeproj/project.pbxproj")
-        self.assertEqual(project.areas, ("always", "engine", "swift", "e2e"))
+        self.assertEqual(project.areas, ("always", "engine", "swift_client", "swift_format", "e2e", "mac_app"))
         self.assertIn("soyeht-engine", project.engine_crates)
         fonts = plan("apps/mac/Resources/Fonts/Inter.ttf")
-        self.assertEqual(fonts.areas, ("always", "desktop", "swift"))
+        self.assertEqual(fonts.areas, ("always", "desktop", "swift", "swift_format", "mac_app", "ios_app"))
         icons = plan("apps/shared/Sources/SoyehtClient/Resources/ProviderIcons.xcassets/a.png")
         self.assertIn("desktop", icons.areas)
         self.assertIn("swift", icons.areas)
@@ -205,7 +209,7 @@ class AreaTests(unittest.TestCase):
         for path in ("scripts/main_watch.py", "scripts/remote_gate.sh", "scripts/post_merge_hosts.py",
                      "scripts/post_merge_gate.py", "scripts/post_merge_investigate.py",
                      "scripts/post_merge_culprit.py", "scripts/post_merge_editor.py",
-                     "scripts/post_merge_records.py"):
+                     "scripts/post_merge_records.py", "scripts/post_merge_mac.py"):
             with self.subTest(path=path):
                 self.assertEqual(plan(path).upgrade, (path,))
                 self.assertEqual(plan(path).areas, EVERYTHING_AND_SCRIPTS)
@@ -230,28 +234,6 @@ class AreaTests(unittest.TestCase):
         self.assertFalse(gate_plan.gate_test("scripts/test_data.json"))
         self.assertFalse(gate_plan.gate_test("scripts/quality/test_x.py"))
         self.assertEqual(plan("scripts/quality/test_x.py").areas, EVERYTHING_AND_SCRIPTS)
-
-
-class MacosEngineTests(unittest.TestCase):
-    """`MACOS_ENGINE`: the engine code that the hosted check lints and tests on its Mac too."""
-
-    def test_every_place_of_the_engine_that_names_macos_in_a_cfg_is_in_the_rule(self):
-        sources = [path for path in tracked_files("engine") if path.endswith((".rs", "Cargo.toml"))]
-        found = [path for path in sources
-                 if re.search(r'target_os\s*=\s*"macos"', (gate_plan.ROOT / path).read_text())]
-        self.assertTrue(found)
-        self.assertEqual([path for path in found if not gate_plan.differs_on_macos(path)], [],
-                         "add the path to MACOS_ENGINE of gate_plan.py")
-
-    def test_the_rule_names_only_what_exists(self):
-        files = tracked_files()
-        self.assertEqual([entry for entry in gate_plan.MACOS_ENGINE
-                          if not any(path.startswith(entry) for path in files)], [])
-
-    def test_other_engine_code_and_documents_are_not_in_it(self):
-        for path in ("engine/soyeht-store/src/lib.rs", "engine/soyeht-engine/src/core.rs", "apps/mac/Sources/A.swift",
-                     "engine/soyeht-platform/README.md"):
-            self.assertFalse(gate_plan.differs_on_macos(path), path)
 
 
 class DesktopTestSelectionTests(unittest.TestCase):
@@ -294,14 +276,14 @@ class EndToEndSelectionTests(unittest.TestCase):
         # soyeht-editor is a dependency of soyeht-engine, so its reverse closure holds the engine.
         result = plan("engine/soyeht-editor/src/lib.rs")
         self.assertEqual(result.engine_crates, ("soyeht-editor", "soyeht-engine"))
-        self.assertEqual(result.areas, ("always", "engine", "swift", "e2e"))
+        self.assertEqual(result.areas, ("always", "engine", "swift_client", "e2e"))
 
     def test_a_library_crate_that_no_program_depends_on_does_not_select_e2e(self):
         leaf = [*PACKAGES, Package("soyeht-leaf", "engine/soyeht-leaf", ("soyeht-editor",))]
         result = make_plan(["engine/soyeht-leaf/src/lib.rs"], leaf, DESKTOP_DEPS)
         self.assertEqual(result.engine_crates, ("soyeht-leaf",))
         self.assertEqual(result.areas, ("always", "engine"))
-        self.assertNotIn("swift", result.areas)
+        self.assertNotIn("swift_client", result.areas)
 
     def test_the_whole_workspace_selects_e2e(self):
         for path in ("engine/rustfmt.toml", "engine/Cargo.lock", "contracts/protocol.json"):
@@ -444,6 +426,7 @@ class ReviewTests(unittest.TestCase):
             "engine/soyeht-engine/src/ui_attestation.rs",
             "engine/soyeht-web/src/permissions.rs",
             "engine/soyeht-ptyd/src/lib.rs",
+            "engine/soyeht-powerd/src/server/mod.rs",
             "engine/soyeht-platform/src/anything.rs",
             "engine/soyeht-vcs/src/carry/clone.rs",
             "engine/soyeht-vcs/tests/carry_refusals.rs",
@@ -503,7 +486,7 @@ class ReviewTests(unittest.TestCase):
 class RenderTests(unittest.TestCase):
     def test_shell_output_is_assignments_only(self):
         text = gate_plan.render_shell(plan("engine/soyeht-vcs/src/lib.rs"))
-        self.assertIn("GATE_AREAS='always engine swift e2e'", text)
+        self.assertIn("GATE_AREAS='always engine swift_client e2e'", text)
         self.assertIn("GATE_ENGINE_TEST_ARGS='-p soyeht-engine -p soyeht-vcs'", text)
 
     def test_shell_output_for_everything_tests_the_workspace(self):
@@ -735,6 +718,7 @@ class MainHealthTests(unittest.TestCase):
         directory = Path(tempfile.mkdtemp())
         if record is not None:
             (directory / "latest.json").write_text(json.dumps(record))
+        (directory / LIST_FILE).write_text(json.dumps({"sha": "a" * 40, "limit": 120, "functions": []}))
         return directory
 
     def test_a_red_main_is_a_warning(self):

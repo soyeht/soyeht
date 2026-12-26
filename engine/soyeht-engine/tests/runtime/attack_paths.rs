@@ -348,7 +348,12 @@ fn a_workspace_cannot_be_made_on_a_path_that_does_not_exist_or_is_not_a_folder()
 
 /// What the engine answered the agent's last file request in `pane`: the text of its last
 /// reply (the fake agent reports the answer it got as the reply to the prompt).
-fn agent_file_request(client: &mut Client, pane: &str, method: &str, path: &str) -> String {
+pub(super) fn agent_file_request(
+    client: &mut Client,
+    pane: &str,
+    method: &str,
+    path: &str,
+) -> String {
     let text = format!("{method}:{path}");
     let before = replies(client, pane).len();
     run_turn(client, pane, &text);

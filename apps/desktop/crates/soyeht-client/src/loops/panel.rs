@@ -70,7 +70,7 @@ impl Panel {
     /// The requests that apply the panel to `pane` with `prompt` as the message of the loop: the
     /// pane's role when it changed, then its loop. `None` while the panel cannot be applied (a
     /// loop that is on needs a prompt).
-    pub fn apply(&self, pane: &Pane, prompt: &str) -> Option<Vec<Command>> {
+    pub fn apply(&self, pane: &Pane, prompt: &str, ticket: u64) -> Option<Vec<Command>> {
         if !can_apply(self.form.enabled, prompt) {
             return None;
         }
@@ -89,6 +89,7 @@ impl Panel {
             max_rounds: self.form.max_rounds,
             stop_when: self.form.stop_when.clone(),
             enabled: self.form.enabled,
+            ticket,
         });
         Some(requests)
     }
@@ -154,11 +155,15 @@ mod tests {
             max_rounds: 10,
             stop_when: LoopStopWhen::ThreeEmpty,
             enabled: true,
+            ticket: 7,
         };
-        assert_eq!(panel.apply(&pane, "go"), Some(vec![loop_request.clone()]));
+        assert_eq!(
+            panel.apply(&pane, "go", 7),
+            Some(vec![loop_request.clone()])
+        );
         panel.pick_role(AgentPaneRole::Worker);
         assert_eq!(
-            panel.apply(&pane, "go"),
+            panel.apply(&pane, "go", 7),
             Some(vec![
                 Command::SetRole {
                     pane_id: "a".into(),
@@ -173,8 +178,8 @@ mod tests {
     fn a_loop_that_is_on_needs_a_prompt_and_one_that_is_off_does_not() {
         let pane = chief_pane();
         let mut panel = Panel::open(&pane, None);
-        assert!(panel.apply(&pane, " ").is_some());
+        assert!(panel.apply(&pane, " ", 1).is_some());
         panel.toggle_enabled();
-        assert_eq!(panel.apply(&pane, " \n"), None);
+        assert_eq!(panel.apply(&pane, " \n", 1), None);
     }
 }

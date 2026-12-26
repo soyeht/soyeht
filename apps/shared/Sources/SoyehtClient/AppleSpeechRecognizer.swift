@@ -14,13 +14,11 @@ import Foundation
 
   public func authorize() async -> DictationAuthorization {
     let speech = await SystemCallback.value { SFSpeechRecognizer.requestAuthorization($0) }
-    guard speech == .authorized else {
-      return .denied("Allow speech recognition for Soyeht in System Settings to dictate.")
-    }
+    guard speech == .authorized else { return .denied(.speechRecognition) }
     let microphone = await MicrophoneCapture.authorization()
     guard microphone == .authorized else { return microphone }
     guard Self.recognizer(for: nil)?.isAvailable == true else {
-      return .unavailable("Dictation is not available for this language right now.")
+      return .unavailable("Speech recognition is not available for this language now.")
     }
     return .authorized
   }
@@ -35,7 +33,7 @@ import Foundation
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.shouldReportPartialResults = true
     if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
-    try capture.start(Self.feed(request))
+    capture.start(Self.feed(request))
     let events = session.begin(onEvent)
     capture.onEnded = { [weak self] error in
       // The reason is the last word: the system's own cancellation that follows is not heard.
@@ -73,6 +71,8 @@ import Foundation
       }
     }
   }
+
+  public func opened() async -> Bool { await capture.opened() }
 
   public func finish() {
     capture.stop()

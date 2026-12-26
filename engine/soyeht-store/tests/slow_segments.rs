@@ -6,7 +6,7 @@
 
 use soyeht_store::{
     segments::{Log, Record},
-    test_support::take_flushed,
+    test_support::{append_unsynced, take_flushed},
 };
 use std::fs;
 use uuid::Uuid;
@@ -21,10 +21,14 @@ fn rotation_and_retention_owe_their_flush_instead_of_waiting_for_it() {
     // creates segments and removes old ones all along, and flushes neither them nor its
     // directory.
     for n in 0..520 {
-        log.append_unsynced(Record::Data {
-            offset: n * 65536,
-            bytes: vec![67; 65536],
-        })
+        append_unsynced(
+            &mut log,
+            Record::Data {
+                offset: n * 65536,
+                bytes: vec![67; 65536],
+            }
+            .into(),
+        )
         .unwrap();
     }
     assert!(log.first_offset() > 0, "retention removed old segments");
@@ -50,7 +54,7 @@ fn rotation_and_retention_owe_their_flush_instead_of_waiting_for_it() {
         offset: tail,
         bytes: b"tail".to_vec(),
     };
-    log.append_unsynced(record).unwrap();
+    append_unsynced(&mut log, record.into()).unwrap();
     let failed = log.take_unsynced().unwrap();
     log.restore_unsynced(&failed);
     assert!(log.take_unsynced().is_some());

@@ -5,14 +5,19 @@ import SoyehtProtocol
 /// `{...}` filled by one function, which `contracts/vectors/move.json` tests, so the Mac, the
 /// Windows and Linux app and the phone say the same sentence.
 public enum MoveWords {
-  /// What a sentence of a move names: the other computer, and the agent's harness as the person
+  /// What a sentence of a move names: the other computer, the source as this window calls it
+  /// (`moveThisComputer` when it does not know the name), and the agent's harness as the person
   /// knows it. A computer's name is shown and never trusted (contract 22).
   public struct Names: Sendable, Equatable {
     public var machine: String
+    public var source: String
     public var harness: String
 
-    public init(machine: String = "", harness: String = "") {
+    public init(
+      machine: String = "", source: String = ClientPolicy.moveThisComputer, harness: String = ""
+    ) {
       self.machine = machine
+      self.source = source
       self.harness = harness
     }
   }
@@ -35,9 +40,9 @@ public enum MoveWords {
     return fill(
       refusalTemplate(finding.reason),
       [
-        ("machine", names.machine), ("harness", names.harness), ("name", subject),
-        ("folder", subject), ("operation", subject), ("size", bytes(finding.size)),
-        ("limit", bytes(finding.limit)),
+        ("machine", names.machine), ("source", names.source), ("harness", names.harness),
+        ("name", subject), ("folder", subject), ("operation", subject),
+        ("size", bytes(finding.size)), ("limit", bytes(finding.limit)),
       ])
   }
 
@@ -119,6 +124,19 @@ public enum MoveWords {
     default: template = ClientPolicy.moveProgressStarting
     }
     return fill(template, [("machine", machine)])
+  }
+
+  /// What a running move says while `end` does not answer (section 8.3). Of the source it says that
+  /// the session has not moved only after a phase before the start: with no phase told, the carrier
+  /// may be reading a move that already left.
+  static func silent(_ end: MoveEnd, after phase: MovePhase?, _ names: Names) -> String {
+    switch (end, phase) {
+    case (.source, .stopping?), (.source, .cloning?), (.source, .packing?), (.source, .sending?),
+      (.source, .unpacking?):
+      fill(ClientPolicy.moveSourceSilent, [("source", names.source)])
+    case (.source, _): fill(ClientPolicy.moveUnreachable, [("machine", names.source)])
+    case (.target, _): fill(ClientPolicy.moveUnreachable, [("machine", names.machine)])
+    }
   }
 
   /// What goes, under the chosen project (section 10.2): the changed and new files and their

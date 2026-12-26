@@ -58,6 +58,14 @@ struct PhoneNewPaneSheet: View {
   private var permissionModes: AgentPermissionModes? {
     catalogue.flatMap { AgentPermissionModes(options: $0.options) }
   }
+  private var keepsSheetOpen: Bool {
+    if creating { return true }
+    return switch form.kind {
+    case .agent: !form.firstPrompt.isEmpty
+    case .writing: !form.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    default: false
+    }
+  }
 
   var body: some View {
     NavigationStack(path: $route) {
@@ -88,7 +96,7 @@ struct PhoneNewPaneSheet: View {
       .phoneCreatePage(
         title: "New pane",
         canCreate: form.canCreate(harnesses: client.harnesses, submitting: creating),
-        identifier: "new-pane-create", create: create
+        submitting: creating, identifier: "new-pane-create", create: create
       )
       .phoneFolderDestinations(client: client, selected: form.directory) { chosen in
         form.directory = chosen
@@ -100,6 +108,7 @@ struct PhoneNewPaneSheet: View {
     }
     .tint(PhonePalette.accent)
     .foregroundStyle(PhonePalette.ink)
+    .interactiveDismissDisabled(keepsSheetOpen)
     .onAppear(perform: prepare)
     .onChange(of: HarnessPickerModel.availabilityKeys(client.harnesses)) {
       form.keepOrChooseHarness(in: client.harnesses, preferredId: client.preferredHarnessId)
@@ -167,7 +176,18 @@ struct PhoneNewPaneSheet: View {
 
   private var terminalSection: some View {
     Section {
-      Text("Opens a shell on the computer in this folder.").foregroundStyle(PhonePalette.secondary)
+      Picker(TerminalHarnessModel.controlLabel, selection: $form.terminalHarness) {
+        ForEach(
+          TerminalHarnessModel.choices(client.harnesses, chosen: form.terminalHarness)
+        ) { Text($0.title).tag($0.id) }
+      }
+      .accessibilityIdentifier("new-pane-terminal-harness")
+    } footer: {
+      // While the chosen harness blocks, the section below already says why.
+      if blocker != .terminalHarnessUnavailable {
+        Text(form.terminalNote(harnesses: client.harnesses))
+          .foregroundStyle(PhonePalette.secondary)
+      }
     }
     .listRowBackground(PhonePalette.face)
   }

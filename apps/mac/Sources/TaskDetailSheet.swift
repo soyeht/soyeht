@@ -2,6 +2,18 @@ import SoyehtClient
 import SoyehtProtocol
 import SwiftUI
 
+/// The small close control of the two task sheets.
+struct TaskSheetCloseButton: View {
+  let action: () -> Void
+
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: "xmark").font(.system(size: MacTheme.TypeScale.label, weight: .medium))
+        .foregroundStyle(MacTheme.muted)
+    }.buttonStyle(.plain)
+  }
+}
+
 struct TaskDetailSheet: View {
   @Bindable var client: EngineClient
   let workspaceId: String
@@ -23,8 +35,7 @@ struct TaskDetailSheet: View {
       }
     }
     .padding(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 20))
-    .taskSheetFrame()
-    .foregroundStyle(MacTheme.ink).floatingSurface(.sheet)
+    .macSheetSurface(.taskDetail).foregroundStyle(MacTheme.ink).closesOnEscape(close)
   }
 
   private var detailHeader: some View {
@@ -35,10 +46,7 @@ struct TaskDetailSheet: View {
       Image(systemName: "arrow.up.left.and.arrow.down.right")
         .font(.system(size: MacTheme.TypeScale.label, weight: .medium)).foregroundStyle(
           MacTheme.muted)
-      Button(action: close) {
-        Image(systemName: "xmark").font(.system(size: MacTheme.TypeScale.label, weight: .medium))
-          .foregroundStyle(MacTheme.muted)
-      }.buttonStyle(.plain)
+      TaskSheetCloseButton(action: close)
     }
   }
 

@@ -65,7 +65,7 @@ pub struct LfsLeft {
 /// Whether `worktree` holds Git LFS pointers where its files should be, as an arrival's does.
 pub fn pointers_left(worktree: &Path, rules: &Rules) -> Result<Option<LfsLeft>> {
     let worktree = soyeht_platform::fs::canonicalize(worktree)?;
-    let git = Git::open_arrival(&worktree, rules.limits.command)?;
+    let git = Git::open_arrival(&worktree, rules.environment, rules.limits.command)?;
     // Untracked files too: what was new on the source arrives untracked.
     let present = git
         .call([

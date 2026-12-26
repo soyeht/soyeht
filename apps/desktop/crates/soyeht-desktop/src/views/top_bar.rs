@@ -6,12 +6,12 @@ use super::{
     harness_menu::{Pick, Picker},
     keep_awake,
     machines::status_dot,
-    menus,
+    menus, terminal_harness,
     top_bar_popup::{inbox_button, popup_button, with_body},
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, folder_row,
-        hidden_ends, hint, icon, id, row, spacer, text_width, top_bar_button, waiting_badge,
-        working_dot,
+        hidden_ends, hint, icon, id, refusal_line, row, spacer, text_width, top_bar_button,
+        waiting_badge, working_dot,
     },
     window_controls,
 };
@@ -29,7 +29,7 @@ use gpui::{
     Window, div, img, point, prelude::FluentBuilder, px, rgb,
 };
 use soyeht_client::{
-    Connection, avatar_settings::initial, safe_defaults::TrustChip, state::name_of,
+    Connection, avatar_settings::initial, machines, safe_defaults::TrustChip, state::name_of,
 };
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
@@ -59,8 +59,15 @@ impl Workbench {
         let machines = super::machines::machines_button(palette, self, cx);
         let strip = self.tab_strip(palette, window, cx);
         let hidden = strip.hidden;
+        if hidden.is_empty() && self.menus.is_open(&Menu::Overflow) {
+            self.menus.close();
+            notify_after_draw(cx);
+        }
         let connected = self.state.connection == Connection::Connected;
-        let reconnecting = !connected && !matches!(self.state.connection, Connection::Connecting);
+        let note = super::machines::waiting_words(self).or_else(|| {
+            (!connected && !matches!(self.state.connection, Connection::Connecting))
+                .then_some("Reconnecting")
+        });
 
         row()
             .w_full()
@@ -85,7 +92,7 @@ impl Workbench {
             .child(inbox_button(self, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
             .child(keep_awake::button(palette, self, cx))
-            .children(reconnecting.then(|| reconnecting_note(palette)))
+            .children(note.map(|text| reconnecting_note(palette, text)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
     }
 
@@ -119,27 +126,14 @@ impl Workbench {
             };
         }
         let active = ids.iter().position(|(id, _)| Some(id) == selected.as_ref());
-        let viewport = self.stage.tab_scroll.bounds();
         self.reveal_active_tab(selected, active);
-        let hidden: Vec<usize> = (0..ids.len())
-            .filter(|&index| {
-                self.stage
-                    .tab_scroll
-                    .bounds_for_item(index)
-                    .is_some_and(|tab| {
-                        viewport.size.width > px(0.0)
-                            && (tab.left() < viewport.left() || tab.right() > viewport.right())
-                    })
-            })
-            .collect();
+        let (hidden, (left_hidden, right_hidden)) = self.stage.tab_overflow(ids.len());
         if hidden.len() != self.stage.hidden_tabs {
             // The "+N" button changes the strip's room: lay it out again with the new count.
             self.stage.hidden_tabs = hidden.len();
             notify_after_draw(cx);
         }
         let (left, right) = hidden_ends(&self.stage.tab_scroll);
-        let first_hidden = hidden.first().copied();
-        let last_hidden = hidden.last().copied();
         let tabs: Vec<AnyElement> = ids
             .iter()
             .enumerate()
@@ -194,8 +188,8 @@ impl Workbench {
             .h(px(layout::WORKSPACE_TAB_HEIGHT + 2.0 * clearance))
             .child(strip)
             .children(edge_fades(&self.stage.tab_scroll, palette.window))
-            .children(left.then(|| chevron("tabs-scroll-left", Icon::ChevronLeft, first_hidden)))
-            .children(right.then(|| chevron("tabs-scroll-right", Icon::ChevronRight, last_hidden)))
+            .children(left.then(|| chevron("tabs-scroll-left", Icon::ChevronLeft, left_hidden)))
+            .children(right.then(|| chevron("tabs-scroll-right", Icon::ChevronRight, right_hidden)))
             .into_any_element();
         TabStrip {
             element,
@@ -501,6 +495,9 @@ impl Workbench {
 
 type PaneOpener = fn(&mut Workbench, &mut Context<Workbench>);
 
+/// The row that opens a terminal, which the harnesses of a new terminal are listed under.
+const TERMINAL_ROW: &str = "terminal";
+
 /// The kinds the "+" button opens besides an agent, each with the row's id, its words and what
 /// opens it. A kind the desktop client cannot draw has no row: its place says so instead
 /// (`views::ui::not_available`), so the menu never leads to a pane that is only a notice. A web
@@ -508,7 +505,9 @@ type PaneOpener = fn(&mut Workbench, &mut Context<Workbench>);
 /// pane at all.
 fn open_pane_entries() -> Vec<(&'static str, &'static str, PaneOpener)> {
     let mut entries: Vec<(&'static str, &'static str, PaneOpener)> = vec![
-        ("terminal", "Terminal", |this, cx| this.open_pane(None, cx)),
+        (TERMINAL_ROW, "Terminal", |this, cx| {
+            this.open_pane(None, cx)
+        }),
         ("editor", "Editor", Workbench::open_editor_place),
         ("text", "Text", Workbench::open_new_text),
         (
@@ -566,8 +565,18 @@ impl Workbench {
         }
         let pick: Pick = Rc::new(|this, harness, cx| this.open_pane(Some(harness.to_owned()), cx));
         rows.push(menus::heading(palette, "Open a pane").into_any_element());
+        // A web pane is drawn by the app on its own machine: for another one its row says so.
+        let no_web = machines::web_pane_refusal(Some(self.machines.in_view()));
         for (id, label, open) in open_pane_entries() {
-            rows.push(menus::on_pick(menus::item(palette, id, label), cx, open));
+            rows.push(match no_web.filter(|_| id == "web") {
+                Some(words) => refusal_line(palette, "web-refusal", words)
+                    .px(px(space::X10))
+                    .into_any_element(),
+                None => menus::on_pick(menus::item(palette, id, label), cx, open),
+            });
+            if id == TERMINAL_ROW {
+                rows.extend(terminal_harness::menu_rows(self, palette, cx));
+            }
         }
         rows.extend(self.harness_rows(Picker::default(), palette, &pick, cx));
         // The avatar of the workspace, from an engine that has avatars: a workspace with none has no
@@ -728,18 +737,24 @@ enum Beside {
 /// The room a strip that clips its tabs leaves around them.
 const TAB_CLEARANCE: f32 = space::X2;
 
-fn reconnecting_note(palette: &Palette) -> AnyElement {
+fn reconnecting_note(palette: &'static Palette, text: &'static str) -> AnyElement {
     row()
+        .id("connection-note")
         .flex_none()
+        .min_w_0()
+        .max_w(px(layout::WORKSPACE_TAB_MAXIMUM_WIDTH))
         .gap(px(space::X6))
+        .tooltip(hint(text, palette))
         .child(status_dot(palette))
         .child(
             div()
+                .min_w_0()
+                .truncate()
                 .mono()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(type_scale::MICRO))
                 .text_color(rgb(palette.secondary))
-                .child("Reconnecting"),
+                .child(text),
         )
         .into_any_element()
 }

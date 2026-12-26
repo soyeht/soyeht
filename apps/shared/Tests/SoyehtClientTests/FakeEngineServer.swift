@@ -2,6 +2,7 @@
   import Darwin
   import Foundation
   import SoyehtProtocol
+  import Testing
 
   @testable import SoyehtClient
 
@@ -36,7 +37,12 @@
 
   /// An engine that speaks only the frames: it greets, records every request it reads with the
   /// time it read it, answers each through `answer`, and sends whatever a test pushes. It runs on
-  /// its own threads, so a test that blocks the main actor does not block it.
+  /// a thread of its own, so a test that blocks the main actor does not block it.
+  ///
+  /// That thread alone closes the connection, as it leaves. A descriptor closed under a thread that
+  /// is still going to read it is a number the next socket of the process takes: the thread of a
+  /// stopped server then reads what another test was sent, and that test waits for an answer which
+  /// never comes.
   final class FakeEngineServer: @unchecked Sendable {
     struct Request: Sendable {
       let id: String
@@ -52,15 +58,36 @@
     let path = "/tmp/sn-fe-\(UUID().uuidString.prefix(8)).sock"
     private let listener: Int32
     private let lock = NSLock()
+    /// Held for a whole write, and to close the connection: nothing is written to a closed one.
+    private let writing = NSLock()
     private var connection: Int32 = -1
+    private var stopped = false
+    private var released = false
     private var received: [Request] = []
     private var answer: Answer
+    /// Entered while the server's thread lives.
+    private let thread = DispatchGroup()
 
     init(answer: @escaping Answer = { _ in .object([:]) }) throws {
       self.answer = answer
       // A write to a client that has gone is an error to ignore, not a signal that ends the run.
       signal(SIGPIPE, SIG_IGN)
       listener = socket(AF_UNIX, SOCK_STREAM, 0)
+      guard Self.withAddress(path, { bind(listener, $0, $1) }) == 0, listen(listener, 1) == 0
+      else {
+        close(listener)
+        throw ClientFailure.disconnected
+      }
+      thread.enter()
+      Thread.detachNewThread { [self] in
+        serve()
+        thread.leave()
+      }
+    }
+
+    private static func withAddress(
+      _ path: String, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32
+    ) -> Int32 {
       var address = sockaddr_un()
       address.sun_family = sa_family_t(AF_UNIX)
       withUnsafeMutableBytes(of: &address.sun_path) { buffer in
@@ -68,13 +95,11 @@
           strlcpy(buffer.baseAddress!.assumingMemoryBound(to: CChar.self), $0, buffer.count)
         }
       }
-      let bound = withUnsafePointer(to: &address) {
+      return withUnsafePointer(to: &address) {
         $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-          bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+          body($0, socklen_t(MemoryLayout<sockaddr_un>.size))
         }
       }
-      guard bound == 0, listen(listener, 1) == 0 else { throw ClientFailure.disconnected }
-      Thread.detachNewThread { [self] in serve() }
     }
 
     var requests: [Request] { lock.withLock { received } }
@@ -101,7 +126,7 @@
     /// A wire to this engine with its greeting read. The greeting deadline runs from `open`, and
     /// the suites that use this run on the main actor, which on a loaded host the other tests keep
     /// for minutes between `open` and the read of the greeting: a deadline of a minute closed the
-    /// wire behind a test that had not had its turn yet, and its next read said `.disconnected`.
+    /// wire behind a test that had not had its turn yet, and its next read failed.
     /// What a deadline does is `WireTimeoutTests`'s business, so none can fire here.
     @MainActor func openedWire() async throws -> Wire {
       let wire = Wire(socket: path)
@@ -115,17 +140,51 @@
       return wire
     }
 
-    func stop() {
-      let fd = lock.withLock { connection }
-      if fd >= 0 { close(fd) }
+    /// Ends the server and returns once its thread has left, so that nothing of it can touch a
+    /// descriptor of the process again. A thread that does not leave fails the test, and keeps its
+    /// descriptors: closing them under it is the fault this waits to avoid. A later stop tries again.
+    ///
+    /// It holds its caller, mostly the main actor every test shares, so its bound is short: the
+    /// thread leaves at once unless an `answer` holds it.
+    func stop(
+      within quiet: Duration = .seconds(10), sourceLocation: SourceLocation = #_sourceLocation
+    ) {
+      lock.withLock {
+        stopped = true
+        // The thread closes the connection under this lock, so the number is still its own.
+        if connection >= 0 { shutdown(connection, SHUT_RDWR) }
+      }
+      wakeAccept()
+      let limit = TestDeadline.loadScaled(quiet)
+      guard thread.wait(timeout: .now() + limit / .seconds(1)) == .success else {
+        Issue.record(
+          "The fake engine's thread had not left \(limit) after stop()",
+          sourceLocation: sourceLocation)
+        return
+      }
+      // One stop alone closes the listener: closed twice, the number is another socket's by then.
+      let closes = lock.withLock {
+        defer { released = true }
+        return !released
+      }
+      guard closes else { return }
       close(listener)
       unlink(path)
     }
 
+    /// A thread still waiting for a client gets one, and finds the server stopped. With no such
+    /// thread this reaches nobody, and a listener whose backlog is full refuses it at once.
+    private func wakeAccept() {
+      let client = socket(AF_UNIX, SOCK_STREAM, 0)
+      guard client >= 0 else { return }
+      _ = Self.withAddress(path) { connect(client, $0, $1) }
+      close(client)
+    }
+
     private func write(_ data: Data) {
-      let fd = lock.withLock { connection }
-      guard fd >= 0 else { return }
-      lock.withLock {
+      writing.withLock {
+        let fd = lock.withLock { connection }
+        guard fd >= 0 else { return }
         data.withUnsafeBytes { buffer in
           var sent = 0
           while sent < buffer.count {
@@ -137,10 +196,24 @@
       }
     }
 
+    /// Takes one client, serves it until it goes or the server stops, and closes its connection.
     private func serve() {
       let fd = accept(listener, nil, nil)
       guard fd >= 0 else { return }
-      lock.withLock { connection = fd }
+      let serves = lock.withLock {
+        if !stopped { connection = fd }
+        return !stopped
+      }
+      if serves { serve(fd) }
+      writing.withLock {
+        lock.withLock {
+          connection = -1
+          close(fd)
+        }
+      }
+    }
+
+    private func serve(_ fd: Int32) {
       try? push(json: [.object(["jsonrpc": .string("2.0"), "method": .string("auth.challenge")])])
       while let header = read(fd, count: 5) {
         let size = header.dropFirst().reduce(0) { ($0 << 8) | Int($1) }

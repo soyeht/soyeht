@@ -14,6 +14,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** What the recognizer was doing when it failed: [verb] finishes "Could not ... the model". */
 enum class Step(val verb: String) {
@@ -98,6 +100,10 @@ class Handwriting(
 
     // The check, install or removal in flight: turning the recognizer off cancels it, so a late result sets nothing.
     private var job: Job? = null
+    private val turn = Mutex()
+
+    /** Readings go one after the other in the order they were asked for, also when a new composer asks before the last one is done. */
+    suspend fun inTurn(work: suspend () -> Unit) = turn.withLock { work() }
 
     /** Strokes are taken, and the model is ready: the composer lets the pen write. */
     val ready get() = !platformHandles && enabled && state == ModelState.Installed

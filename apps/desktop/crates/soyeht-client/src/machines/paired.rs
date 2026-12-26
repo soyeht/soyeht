@@ -20,6 +20,7 @@ pub(crate) fn reason(error: &Error) -> Reason {
         Error::Pairing(PairingFailure::PairAgain) => Reason::Revoked,
         Error::Remote(refusal) => match refusal.data.kind {
             ErrorKind::Unauthorized => Reason::Revoked,
+            ErrorKind::ConnectionLimitReached => Reason::ConnectionLimit,
             // Another engine answered at the address: the paired one may be back, so the timer
             // dials again and only the paired engine's own refusal stops the route.
             ErrorKind::EngineIdentityChanged => Reason::NotPairedEngine,
@@ -84,6 +85,7 @@ mod tests {
             "engine_sent_no_proof" => Error::Pairing(PairingFailure::EngineTooOld),
             "saved_access_cannot_check" => Error::Pairing(PairingFailure::PairAgain),
             "unauthorized" => refused(ErrorKind::Unauthorized),
+            "connection_limit_reached" => refused(ErrorKind::ConnectionLimitReached),
             "engine_identity_changed" => refused(ErrorKind::EngineIdentityChanged),
             "protocol_version_unsupported" => refused(ErrorKind::ProtocolVersionUnsupported),
             "protocol_version_greeted" => {
@@ -123,7 +125,12 @@ mod tests {
     #[test]
     fn the_states_of_a_paired_route_and_the_ones_a_timer_dials_again_are_the_vectors() {
         let file = vector("paired-route");
-        let all = [Reason::NoTailnet, Reason::NotPairedEngine, Reason::Revoked];
+        let all = [
+            Reason::NoTailnet,
+            Reason::NotPairedEngine,
+            Reason::ConnectionLimit,
+            Reason::Revoked,
+        ];
         let names: Vec<String> = all.iter().map(|reason| reason.name()).collect();
         assert_eq!(names, strings(&file["states"]));
         let every: Vec<Reason> = all

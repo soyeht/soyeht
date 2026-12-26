@@ -66,7 +66,7 @@ struct PhoneAgentChoiceView: View {
     case .emptyCatalogue:
       Section {
         ContentUnavailableView(
-          "No agents available", systemImage: "cpu",
+          ClientPolicy.harnessesNoneAvailable, systemImage: "cpu",
           description: Text("Check again after installing or configuring an agent on the computer.")
         )
       }

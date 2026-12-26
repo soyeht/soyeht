@@ -25,6 +25,16 @@ enum ContractVector {
     }
   }
 
+  /// The state of a machine the vectors call `name`.
+  static func machineState(_ name: String) throws -> MachineStatus.State {
+    let states: [String: MachineStatus.State] = [
+      "connecting": .connecting, "connected": .connected, "notReachable": .notReachable,
+      "needsPerson": .needsPerson, "changed": .changed, "sameEngine": .sameEngine,
+      "revoked": .revoked,
+    ]
+    return try #require(states[name], "the vectors name a state this test does not know")
+  }
+
   /// The strings of an array.
   static func strings(_ value: JsonValue, _ what: String) throws -> [String] {
     try need(value.array, what).map { try need($0.string, what) }

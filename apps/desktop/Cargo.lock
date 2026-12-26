@@ -5612,6 +5612,7 @@ dependencies = [
  "serde_json",
  "soyeht-avatar",
  "soyeht-platform",
+ "soyeht-protocol",
 ]
 
 [[package]]
@@ -5645,6 +5646,7 @@ dependencies = [
 name = "soyeht-desktop"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "async-channel",
  "base64",
  "embed-resource",
@@ -5730,6 +5732,8 @@ name = "soyeht-voice-audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "soyeht-platform",
+ "soyeht-protocol",
  "soyeht-voice",
 ]
 

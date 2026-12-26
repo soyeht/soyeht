@@ -76,27 +76,48 @@ option's own keys, `ESC` stops. The terminal is the one input, so a harness cann
 **The engine types the message, not the phone** (`pane.view.say`, contract 28, section 5). Typed
 with `pane.input`, a message could reach a dialog that appeared after the phone's last read (or
 while its input waited out a reconnect), and its Enter would choose the highlighted option: trust a
-folder, allow a tool. The engine does not look at the screen for this, so it fails toward typing
+folder, allow a tool. So the engine types only when two things agree, and fails toward typing
 nothing:
 
 - it types only while it is told the harness **waits at its input prompt**: the last word of the
-  process is the hook of a turn's end, or of a session start the harness was seen to run with its
-  prompt up, and nothing was told or typed since. "No question is known to be open" was not enough:
-  it typed into whatever screen had not been reported. A turn can also go on after its end, so
-  Claude Code tells each tool and subagent that starts, at the price of one more hook run for each;
+  process is the hook of a turn's end (`Stop`, or Claude Code's `StopFailure` for a turn an API
+  error ended, written only for a release known to have it), or of a session start the harness was seen to run with its prompt up, and nothing
+  was told or typed since. "No question is known to be open" was not enough: it typed into
+  whatever screen had not been reported. A turn can also go on after its end, so Claude Code tells
+  each tool and subagent that starts, at the price of one more hook run for each;
+- and only while **the screen shows that prompt** and says no turn runs: its line at the left
+  edge, not a numbered choice, ruled above and below for Claude Code, and for Codex, which rules
+  nothing, with only its further rows and its footer under it; no footer of a dialog. Looking for
+  the prompt, not for a dialog, is what refuses a dialog no hook told, one that outlived its turn,
+  and every screen the engine does not know. A release that draws its prompt otherwise is typed for
+  in the terminal until its screen is added. So the end of a turn ends every question asked in it,
+  and the engine counts none past it;
 - only for a harness Soyeht started with its hooks, whose dialog is in the harness table and whose
   prompt was seen to take a bracketed paste;
-- the paste and the Enter are two writes in one input turn, and the whole check runs again under
-  the Core lock between them. A withheld Enter leaves the text in the input line, which is
-  recoverable; an Enter in a dialog is not;
+- the paste and the Enter are two writes in one input turn, and the whole check runs again between
+  them. The Enter follows only a look at the screen that the pane has not written since and that
+  shows the paste in the input line: a screen read before the harness drew, or one that changed
+  while it was read, says nothing of what the Enter would land on. A withheld Enter leaves the
+  text in the input line, which is recoverable; an Enter in a dialog is not. The pane then refuses
+  messages (`input_left`) until that line is seen empty, and the engine types no key to clear it;
 - it types at most once per key. A message is never replayed: one whose outcome is not known is
   answered `resync_required` and left to the person, because typing it again could be typing it
   into what is on the screen now.
 
+An engine that starts again, as at every update, has forgotten what it was told, and a harness
+waiting at its prompt runs no hook. For a harness the engine stored as one it started, in the
+process it started, the screen says it as after an interrupt: the pane quiet, the prompt empty, no
+turn. A phone that must first be given a turn in the raw terminal after every update could not rely
+on sending messages; the price is that a screen the recognition takes for the prompt is trusted
+without a hook, which is why the rule of the second harness's line is strict.
+
 A busy harness is refused with `harness_busy`, which the client can retry, so a message written on
-the phone while the agent works is sent when its turn ends. It costs refusals that are not needed:
-after an interrupt, a command that runs no turn or a draft at the computer, the phone waits for the
-next turn end.
+the phone while the agent works is sent when its turn ends. The wait has no time limit while the
+view is shown and connected with the message and its "Don't send" on screen, as the harness's own
+queued messages have none; anything else that ends it is said. No hook tells an interrupt, so after
+one the screen says when the prompt is back, empty and with no turn running. It costs refusals that
+are not needed: after a command that runs no turn or a draft at the computer, the phone waits for
+the next turn end.
 
 Seen in Claude Code 2.1.354, run on a Mac in a scratch home with a dummy key against a stand-in
 model server on the loopback address, with `security`, the keychain and the person's own settings
@@ -116,6 +137,21 @@ denied to it:
   plan also runs `PermissionRequest` (`ExitPlanMode`) while it is shown;
 - `PreToolUse` runs before the `PermissionRequest` of the same call, and before a call to a
   subagent, and `SubagentStart` runs as that subagent starts.
+
+Claude Code 2.1.354 and Codex 0.169.0, run on Linux in a scratch home against the same kind of
+stand-in server, their screens kept as the `prompts` fixtures of `soyeht-transcript`:
+
+- Claude Code's empty prompt is a row of `❯` and a no-break space at the left edge between two
+  rules; Codex's is `›` and its placeholder at the left edge. While a turn runs the screen says
+  `esc to interrupt`, cut short on a narrow Claude Code;
+- an interrupt runs no hook. One that reaches Claude Code before its first answer puts the message
+  back in the input line;
+- a turn an API error ends runs `StopFailure` in Claude Code, not `Stop`. Codex ran no hook for it,
+  so the phone waits for its next turn end;
+- Claude Code shows a dialog at each start when `--settings` names a hook event it does not know.
+  `StopFailure` is in its change log from 2.1.78, so it is written only for a release whose npm
+  package says it is that or later. Of one installed another way the release is not read, and a
+  turn an API error ends leaves it busy until Stop.
 
 Codex 0.169.0 turns bracketed paste on at its prompt (same sandbox). When its start hook runs
 against its own start screens was not seen, so its first message is typed in the terminal.

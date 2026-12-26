@@ -17,7 +17,7 @@ import SwiftUI
       if let gesture = interaction.divider {
         active = gesture
       } else {
-        let base = try client.paneLayouts.beginDraft(workspaceId: workspaceId)
+        let base = try beginDraft()
         let gesture = PaneDividerGesture(
           workspaceId: workspaceId, splitPath: splitPath,
           afterChildIndex: afterChildIndex, baseTree: base)
@@ -40,6 +40,7 @@ import SwiftUI
       active.workspaceId == workspaceId, active.splitPath == splitPath,
       active.afterChildIndex == afterChildIndex
     else {
+      client.paneLayouts.cancelDraft(workspaceId: workspaceId)
       interaction.clear()
       return
     }
@@ -55,13 +56,13 @@ import SwiftUI
 
   /// Gives the panes of the split equal shares; `equalized` turns the shown tree into the new one.
   func equalize(equalized: (PaneLayoutTree) throws -> PaneLayoutTree) {
-    guard !interaction.blocksLayoutActions,
-      let tree = client.paneLayouts.presentation(for: workspaceId)?.displayed.tree
-    else { return }
+    guard !interaction.blocksLayoutActions else { return }
     do {
-      try client.paneLayouts.commit(tree: try equalized(tree), workspaceId: workspaceId)
+      let tree = try beginDraft()
+      try client.paneLayouts.updateDraft(workspaceId: workspaceId, tree: try equalized(tree))
+      try client.paneLayouts.commitDraft(workspaceId: workspaceId)
     } catch {
-      client.problem = "Couldn't equalize the panes. The layout was not changed."
+      cancel(message: "Couldn't equalize the panes. The layout was not changed.")
     }
   }
 
@@ -72,6 +73,13 @@ import SwiftUI
     else { return }
     client.paneLayouts.cancelDraft(workspaceId: workspaceId)
     interaction.clear()
+  }
+
+  private func beginDraft() throws -> PaneLayoutTree {
+    try client.paneLayouts.beginDraft(
+      workspaceId: workspaceId,
+      livePanes: client.layoutPanes(client.outlinedPanes(in: workspaceId)),
+      sizing: MacPaneLayoutMetrics.sizing)
   }
 
   private func cancel(message: String) {

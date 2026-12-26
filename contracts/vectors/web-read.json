@@ -68,7 +68,9 @@
     }
   ],
   "outputScale": [
-    {"width": 1280, "height": 9600, "nativeScale": 2, "pixelBudget": 4000000, "scale": 0.570544330734548},
-    {"width": 400, "height": 600, "nativeScale": 2, "pixelBudget": 4000000, "scale": 2}
+    {"width": 1280, "height": 9600, "nativeScale": 2, "pixelBudget": 4000000, "scale": 0.570544330734548, "wide": 730, "high": 5477},
+    {"width": 400, "height": 600, "nativeScale": 2, "pixelBudget": 4000000, "scale": 2, "wide": 800, "high": 1200},
+    {"width": 800, "height": 3040, "nativeScale": 2, "pixelBudget": 4000000, "scale": 1.2824729401064425, "wide": 1025, "high": 3898},
+    {"width": 800, "height": 5002, "nativeScale": 1, "pixelBudget": 4000000, "scale": 0.999800059980007, "wide": 799, "high": 5000}
   ]
 }

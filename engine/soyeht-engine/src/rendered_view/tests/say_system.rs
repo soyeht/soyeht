@@ -1,14 +1,14 @@
 //! The systems on which `pane.view.say` types nothing (contract 28, section 5).
 
-use super::super::say::types_unseen;
+use super::super::say::types_messages;
 use super::prompt::kind_of;
 use super::*;
 use soyeht_protocol::ErrorKind;
 
 #[test]
 fn no_message_is_typed_into_a_screen_the_engine_cannot_check_on_windows() {
-    assert!(!types_unseen(true));
-    assert!(types_unseen(false));
+    assert!(!types_messages(true));
+    assert!(types_messages(false));
 
     // A harness at work: where the engine types it is busy, on Windows the terminal is the place.
     let mut rig = Rig::read_once();

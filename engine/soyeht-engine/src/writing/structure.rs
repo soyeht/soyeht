@@ -3,16 +3,19 @@ use crate::{core::Core, dispatch::Outcome, errors, errors::Result, offload::Offl
 use serde_json::Value;
 use soyeht_protocol::{
     ScreenplayScene, WritingKind, WritingSectionListParams, WritingSectionListResult,
-    WritingStructureParams, WritingStructureResult, limits,
+    WritingStructureParams, WritingStructureResult, limits, method,
 };
+use soyeht_store::{editor::EditorFile, writing::WritingDocumentRecord};
 use soyeht_writing::SectionEntryInput;
 use std::{
     io,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 
 const SECTION_LIST_TIMEOUT: Duration = Duration::from_secs(5);
+const STRUCTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct PreparedWritingSectionList {
     request: WritingSectionListParams,
@@ -112,7 +115,9 @@ impl Core {
         )))
     }
 
-    pub(super) fn writing_structure(&self, connection: &str, params: &Value) -> Result<Value> {
+    /// Counts the words and reads the elements of a document off the Core lock: both grow with
+    /// the document, and a client asks again while a person types (ADR 0079).
+    pub(crate) fn writing_structure(&self, connection: &str, params: &Value) -> Result<Outcome> {
         let request: WritingStructureParams = serde_json::from_value(params.clone())
             .map_err(|_| errors::invalid("Invalid writing structure parameters"))?;
         let file = self.editor.stored(&request.file_id)?.clone();
@@ -120,22 +125,47 @@ impl Core {
         super::variants::authorize_agent_workspace(self, &author, &file.workspace_id)?;
         require_revision(&request.revision, file.revision)?;
         let record = self.writing_record(&file.file_id)?;
-        let text = file.draft_text.as_deref().unwrap_or(&file.disk_text);
-        let (slides, mut scenes, elements) = structure(&record.kind, text)?;
-        decorate_scenes(&mut scenes, &record.sidecar);
-        let result = WritingStructureResult {
-            document: public_document(&file, &record)?,
-            slides,
-            scenes,
-            elements,
-            variants: record.sidecar.line_variants,
-            beats: record.sidecar.beat_cards,
-            word_count: word_count(text),
-            truncated: false,
-        };
-        serde_json::to_value(result)
-            .map_err(|_| errors::internal("Writing structure cannot be encoded"))
+        let hooks = Arc::clone(&self.hooks);
+        let (connection, params) = (connection.to_owned(), params.clone());
+        Ok(Outcome::Offload(Offload::new(
+            "Writing structure timed out",
+            STRUCTURE_TIMEOUT,
+            move || {
+                hooks.before_disk_work(method::WRITING_STRUCTURE);
+                Ok((structure_result(&file, &record)?, file, record))
+            },
+            move |core, counted| {
+                let (result, file, record) = counted?;
+                // What changed meanwhile was sent to the clients already, and an older answer must
+                // not follow it. Asked again, a new text is refused as any stale revision is, and
+                // a change that left the text alone is in the answer.
+                if *core.editor.stored(&file.file_id)? != file
+                    || core.writing_record(&file.file_id)? != record
+                {
+                    return core.writing_structure(&connection, &params);
+                }
+                Ok(Outcome::Reply(result))
+            },
+        )))
     }
+}
+
+/// The answer of `writing.structure` for one state of a document.
+fn structure_result(file: &EditorFile, record: &WritingDocumentRecord) -> Result<Value> {
+    let text = file.draft_text.as_deref().unwrap_or(&file.disk_text);
+    let (slides, mut scenes, elements) = structure(&record.kind, text)?;
+    decorate_scenes(&mut scenes, &record.sidecar);
+    serde_json::to_value(WritingStructureResult {
+        document: public_document(file, record)?,
+        slides,
+        scenes,
+        elements,
+        variants: record.sidecar.line_variants.clone(),
+        beats: record.sidecar.beat_cards.clone(),
+        word_count: word_count(text),
+        truncated: false,
+    })
+    .map_err(|_| errors::internal("Writing structure cannot be encoded"))
 }
 
 fn word_count(text: &str) -> u32 {

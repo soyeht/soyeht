@@ -3,6 +3,9 @@ import SoyehtClient
 import SoyehtProtocol
 import SwiftUI
 
+/// What the window calls the computer it runs on.
+private let thisMac = "This Mac"
+
 /// The colour of a machine's state dot, from the palette's roles.
 @MainActor private func dot(_ state: MachineStatus.State) -> Color {
   switch state {
@@ -12,12 +15,20 @@ import SwiftUI
   }
 }
 
+extension MachineRegistry {
+  /// The name of the machine the window shows.
+  var shownName: String { machineInView?.displayName ?? thisMac }
+}
+
 /// The machine this window shows, and the list to change it: this computer's own engine, then
 /// each saved machine with its state (contract 22). Choosing one swaps the whole window to that
 /// engine's workspaces; a machine that cannot be reached stays in the list as last known.
 struct MachineSwitcher: View {
   @Bindable var machines: MachineRegistry
   let onAdd: () -> Void
+  /// The width the name is cut to with an ellipsis in a narrow window (`TopBarLayoutPolicy`);
+  /// nil shows the whole name.
+  var nameWidth: Double?
   @State private var presented = false
 
   var body: some View {
@@ -27,34 +38,33 @@ struct MachineSwitcher: View {
       HStack(spacing: MacTheme.Space.x6) {
         Circle().fill(activeDot).frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
         Text(activeName).lineLimit(1)
+          .frame(width: nameWidth.map { CGFloat($0) }, alignment: .leading)
         Image(systemName: "chevron.down").accessibilityHidden(true)
       }
       .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
       .foregroundStyle(MacTheme.ink)
       .padding(.horizontal, MacTheme.Space.x12)
+      .fixedSize(horizontal: true, vertical: false)
       .frame(height: MacPaneLayoutMetrics.topBarControlHeight)
       .neoRaised(radius: MacTheme.Radius.pill, elevation: .pill)
     }
-    .help("Machines")
+    .paletteFocusRing(Capsule())
+    .help(nameWidth == nil ? "Machines" : activeName)
     .accessibilityLabel("Machine: \(activeName)")
     .accessibilityIdentifier("machine-switcher")
     .popover(isPresented: $presented, arrowEdge: .bottom) { list }
   }
 
-  private var activeHandle: MachineHandle? {
-    guard case .machine(let id) = machines.selection else { return nil }
-    return machines.handles.first { $0.id == id }
-  }
-  private var activeName: String { activeHandle?.displayName ?? "This Mac" }
+  private var activeName: String { machines.shownName }
   private var activeDot: Color {
-    activeHandle.map { dot($0.status.state) }
+    machines.machineInView.map { dot($0.status.state) }
       ?? (machines.local.connected && !machines.loadFailed ? MacTheme.success : MacTheme.warning)
   }
 
   private var list: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
       row(
-        name: "This Mac", detail: nil,
+        name: thisMac, detail: nil,
         color: machines.local.connected ? MacTheme.success : MacTheme.warning,
         selected: machines.selection == .local, id: "local"
       ) { choose(.local) }
@@ -68,7 +78,8 @@ struct MachineSwitcher: View {
       ForEach(machines.handles) { handle in
         let status = handle.status
         row(
-          name: handle.displayName, detail: status.state == .connected ? nil : status.text,
+          name: handle.displayName,
+          detail: machines.switcherDetail(for: handle, localName: thisMac),
           color: dot(status.state), selected: machines.selection == .machine(handle.id),
           id: handle.id
         ) { choose(.machine(handle.id)) }
@@ -88,6 +99,7 @@ struct MachineSwitcher: View {
     .padding(MacTheme.Space.x10)
     .frame(minWidth: DesignTokens.Layout.machineListMinWidth)
     .background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .ignoresStrayKeys()
   }
 
   private func row(
@@ -123,17 +135,63 @@ struct MachineSwitcher: View {
 /// connected, or the machine would stop its engine when the person logs out.
 struct MachineStripOverlay: View {
   let machines: MachineRegistry
+  /// Kept here so the confirmation sheet stays up if the machine connects while asked.
+  @State private var removal: (handle: MachineHandle, kind: MachineRemoval)?
 
   var body: some View {
-    if case .machine(let id) = machines.selection,
-      let handle = machines.handles.first(where: { $0.id == id }),
-      handle.status.state != .connected || handle.lingerWarning != nil
-    {
-      MachineStrip(machines: machines, handle: handle)
-        .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
-        .coversPanes("machine-strip")
-        .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
-        .zIndex(20)
+    ZStack {
+      if let handle = machines.machineInView,
+        handle.status.state != .connected || handle.lingerWarning != nil
+      {
+        MachineStrip(machines: machines, handle: handle) { askRemoval(of: handle) }
+          .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
+          .coversPanes("machine-strip")
+          .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
+      }
+    }
+    .zIndex(20)
+    .questionSheet(removal.map(question)) { answer in
+      if answer == .confirm, let removal {
+        remove(
+          removal.handle.id, name: removal.handle.displayName,
+          leavingMoveOpen: removal.kind == .asksAboutTheMove)
+      }
+      removal = nil
+    }
+  }
+
+  /// The question is not asked about a machine that would not be removed.
+  private func askRemoval(of handle: MachineHandle) {
+    guard !machines.removing.contains(handle.id) else { return }
+    let kind = machines.removal(of: handle.id)
+    if kind == .refuses {
+      machines.active.problem = MachineError.moveOpen.localizedDescription
+    } else {
+      removal = (handle, kind)
+    }
+  }
+
+  /// The removal's question, with what would be lost of what was typed here.
+  private func question(
+    _ removal: (handle: MachineHandle, kind: MachineRemoval)
+  ) -> QuestionPresentation {
+    let notes: [String?] = [
+      removal.kind.note,
+      removal.handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
+    ]
+    return .removingMachine(
+      removal.handle.displayName,
+      notes: notes.compactMap { $0 } + removal.handle.removalNotes,
+      about: removal.handle.id)
+  }
+
+  private func remove(_ id: String, name: String, leavingMoveOpen: Bool) {
+    Task { @MainActor in
+      do {
+        let result = try await machines.remove(id, leavingMoveOpen: leavingMoveOpen)
+        // The window shows the engine in view: this machine's, if it could not be removed.
+        if let text = result.text { machines.active.problem = "\(name): \(text)" }
+      } catch { machines.active.problem = error.localizedDescription }
     }
   }
 }
@@ -143,7 +201,9 @@ struct MachineStripOverlay: View {
 struct MachineStrip: View {
   @Bindable var machines: MachineRegistry
   let handle: MachineHandle
-  @State private var confirmsRemoval = false
+  let onRemove: () -> Void
+  /// The question before a changed engine is accepted, while it is on screen.
+  @State private var changeAsked: QuestionPresentation?
 
   var body: some View {
     let status = handle.status
@@ -176,34 +236,31 @@ struct MachineStrip: View {
     .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("machine-strip")
-    .confirmationDialog(
-      "Remove \(handle.displayName)?", isPresented: $confirmsRemoval
-    ) {
-      Button("Remove", role: .destructive) { remove() }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text(
-        (["Its workspaces keep running on that machine. This window forgets it."]
-          + handle.removalNotes).joined(separator: " "))
-    }
   }
 
   @ViewBuilder private func actions(_ status: MachineStatus) -> some View {
     HStack(spacing: MacTheme.Space.x8) {
       if let title = status.confirmTitle {
-        Button(title) { confirm() }.buttonStyle(.panePrimary)
+        Button(title) { askConfirmation() }.buttonStyle(.panePrimary)
           .accessibilityIdentifier("machine-confirm")
       }
       if status.canTryAgain {
-        Button("Try again") { handle.client.retry() }.buttonStyle(.panePrimary)
+        Button(status.retryTitle) { handle.tryAgain() }.buttonStyle(.panePrimary)
+          .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       } else if status.state == .notReachable {
-        Button(status.retryTitle) { handle.client.retry() }.buttonStyle(.paneSecondary)
+        Button(status.retryTitle) { handle.tryAgain() }.buttonStyle(.paneSecondary)
           .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       }
-      Button("Remove") { confirmsRemoval = true }.buttonStyle(.paneSecondary)
+      let removing = machines.removing.contains(handle.id)
+      Button(removing ? "Removing…" : "Remove", action: onRemove).buttonStyle(.paneSecondary)
+        .disabled(removing)
         .accessibilityIdentifier("machine-remove")
+    }
+    .questionSheet(changeAsked) { answer in
+      if answer == .confirm { confirm() }
+      changeAsked = nil
     }
   }
 
@@ -220,21 +277,48 @@ struct MachineStrip: View {
     }
   }
 
+  /// Asked only while going on with another engine would lose something typed here.
+  private var changeQuestion: QuestionPresentation? {
+    guard let title = handle.status.confirmTitle,
+      let note = handle.client.unsentEditsNote(ClientPolicy.machineChangeUnsentLoss)
+    else { return nil }
+    return .changingEngine(title, note: note, about: handle.id)
+  }
+
+  private func askConfirmation() {
+    let question = changeQuestion
+    changeAsked = question
+    if question == nil { confirm() }
+  }
+
   private func confirm() {
     do { try machines.confirmChange(of: handle.id) } catch {
       handle.client.problem = error.localizedDescription
     }
   }
+}
 
-  private func remove() {
-    let id = handle.id
-    Task { @MainActor in
-      do {
-        let removal = try await machines.remove(id)
-        // The window shows the engine in view: this machine's, if it could not be removed.
-        if let text = removal.text { machines.active.problem = text }
-      } catch { machines.active.problem = error.localizedDescription }
+/// The pane area of a machine that is not connected: whose it is, and the way back to this
+/// computer. Its state, "Try again" and "Remove" are in the strip above (`MachineStrip`), and
+/// nothing here is about this computer's own engine (`EngineInView`).
+struct MachineAwayStage: View {
+  let machines: MachineRegistry
+  let name: String
+
+  var body: some View {
+    VStack(spacing: MacTheme.Space.x18) {
+      SoyehtMark()
+      Text(name).font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
+        .lineLimit(1).truncationMode(.middle)
+      Text(ClientPolicy.machineAway)
+        .font(MacTheme.chrome(MacTheme.TypeScale.control)).foregroundStyle(MacTheme.secondary)
+        .multilineTextAlignment(.center)
+      Button("Show \(thisMac)") { machines.select(.local) }.buttonStyle(NeoPillButtonStyle())
+        .accessibilityIdentifier("machine-show-local")
     }
+    .frame(maxWidth: DesignTokens.Layout.readinessWidth)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("machine-away")
   }
 }
 
@@ -266,11 +350,9 @@ struct AddMachineSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       Text("Add machine").font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
-      Picker("", selection: $way) {
-        ForEach(Way.allCases) { Text($0.rawValue).tag($0) }
-      }
-      .pickerStyle(.segmented).labelsHidden().disabled(pairing != nil)
-      .accessibilityIdentifier("machine-way")
+      FloatingSegments("Connection", choices: Way.allCases, selection: $way, title: \.rawValue)
+        .disabled(pairing != nil)
+        .accessibilityIdentifier("machine-way")
       explanation
       if way == .ssh {
         field("user@host or a Host of your SSH configuration", text: $target, id: "machine-target")
@@ -279,7 +361,7 @@ struct AddMachineSheet: View {
         field("The link the other computer shows", text: $link, id: "machine-link")
           .focused($focused).disabled(pairing != nil)
       }
-      field("Name (optional)", text: $name, id: "machine-name")
+      field("Name (optional)", text: $name, id: "machine-name").disabled(pairing != nil)
       if way == .ssh && !target.isEmpty && !valid {
         Text("That is not a host the SSH route can use. Write user@host, host:port or a name.")
           .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.danger)
@@ -293,13 +375,17 @@ struct AddMachineSheet: View {
       HStack {
         Spacer()
         Button("Cancel", action: cancel).buttonStyle(.paneSecondary)
-          .keyboardShortcut(.cancelAction).accessibilityIdentifier("machine-cancel")
+          .accessibilityIdentifier("machine-cancel")
         Button("Add", action: add).buttonStyle(.panePrimary).disabled(!valid || pairing != nil)
           .keyboardShortcut(.defaultAction).accessibilityIdentifier("machine-save")
       }
     }
     .padding(MacTheme.Space.x18)
+    .closesOnEscape(cancel)
     .macSheetSurface(.addMachine).background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .onChange(of: way) { failure = nil }
+    .onChange(of: target) { failure = nil }
+    .onChange(of: link) { failure = nil }
     .onAppear { focused = true }
   }
 
@@ -312,15 +398,30 @@ struct AddMachineSheet: View {
     .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
   }
 
-  /// The code the other computer shows: the person compares and allows it there.
+  /// The code the other computer shows: the person compares and allows it there. A Linux computer
+  /// also asks for the digits only this one was given (ADR 0164).
   private func comparison(_ session: PairingSession) -> some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x6) {
+      if let code = session.approvalCode {
+        Text(ClientPolicy.pairingCodeTitle).font(
+          MacTheme.chrome(MacTheme.TypeScale.body, weight: .semibold))
+        Text(code).font(MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold))
+          .textSelection(.enabled).accessibilityIdentifier("machine-approval-code")
+        Text(ClientPolicy.pairingCodeInstruction).font(MacTheme.chrome(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+      }
+      // Smaller beside the digits, so that nobody types this one.
       Text(session.comparisonCode).font(
-        MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold)
+        session.approvalCode == nil
+          ? MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold)
+          : MacTheme.mono(MacTheme.TypeScale.caption)
       )
       .accessibilityIdentifier("machine-comparison-code")
-      Text(session.status).font(MacTheme.chrome(MacTheme.TypeScale.caption))
-        .foregroundStyle(MacTheme.secondary)
+      Group {
+        if session.approvalCode != nil { Text(ClientPolicy.pairingCodeMismatch) }
+        Text(session.status)
+      }
+      .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
     }
   }
 

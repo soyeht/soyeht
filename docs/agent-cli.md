@@ -23,6 +23,10 @@ soyeht --profile dev model list HARNESS --pane PANE_ID
 soyeht --profile dev pane prompt PANE_ID 'Explain the current directory' --idempotency-key request-1
 ```
 
+`pane create --agent` opens an agent pane. To run a harness's own command line in a
+terminal pane instead, use `pane create --shell --harness HARNESS`; the engine refuses a
+harness it cannot start in a terminal.
+
 Creation returns a pane ID before initialization and the disposable probes are
 finished. Initial model, effort and permission mode selections are applied before a
 queued prompt can run. A selection the native session cannot confirm produces

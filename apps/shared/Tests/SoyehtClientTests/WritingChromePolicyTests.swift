@@ -15,7 +15,7 @@ private let chromePolicy = WritingChromePolicy()
     reading.selectionActions == [.bold, .italic, .heading, .list, .quote, .link, .image])
 
   let full = chromePolicy.plan(kind: .text, fullWidth: true, hasSelection: false)
-  #expect(full.menuActions[1] == .useReadingWidth)
+  #expect(full.menuGroups.first?[1] == .useReadingWidth)
   #expect(full.selectionActions.isEmpty)
 }
 
@@ -50,8 +50,6 @@ private let chromePolicy = WritingChromePolicy()
   #expect(metrics.toolbarGap == 4)
   #expect(metrics.toolbarHorizontalInset == 6)
   #expect(metrics.selectionGap == 8)
-  #expect(metrics.toolbarShadowOffset == 4)
-  #expect(metrics.toolbarShadowBlur == 12)
   #expect(metrics.toolbarHalo == 16)
   #expect(metrics.dimmedOpacity == 0.35)
   #expect(PaneLayoutContentMetrics.screenplayInlineElementMenuHeight == 30)

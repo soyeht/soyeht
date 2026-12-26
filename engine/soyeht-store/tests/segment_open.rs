@@ -6,8 +6,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use soyeht_store::{
-    segments::{Log, Record, slow_disk},
-    test_support::take_flushed,
+    segments::{Log, Record, SharedRecord, slow_disk},
+    test_support::{append_unsynced, take_flushed},
 };
 use std::{
     fs,
@@ -26,11 +26,12 @@ fn segment_files(directory: &Path) -> Vec<PathBuf> {
     files
 }
 
-fn record(n: u64) -> Record {
+fn record(n: u64) -> SharedRecord {
     Record::Data {
         offset: n * 65536,
         bytes: vec![67; 65536],
     }
+    .into()
 }
 
 #[test]
@@ -39,10 +40,10 @@ fn start_flushes_the_newest_file_and_owes_the_others_and_a_failed_flush_wedges_n
     let mut log = Log::open(&directory).unwrap();
     // 32 records of 64 KiB fill several segments.
     for n in 0..32 {
-        log.append(record(n)).unwrap();
+        append_unsynced(&mut log, record(n)).unwrap();
     }
     // The engine ends after writing a record and before its flush.
-    log.append_unsynced(record(32)).unwrap();
+    append_unsynced(&mut log, record(32)).unwrap();
     drop(log);
     let mut older = segment_files(&directory);
     let newest = older.pop().unwrap();
@@ -50,7 +51,7 @@ fn start_flushes_the_newest_file_and_owes_the_others_and_a_failed_flush_wedges_n
     take_flushed();
 
     // Start flushes one file before it returns: the newest, so the record is on the disk before
-    // anything can acknowledge it (an agent pane has no other flush before its acknowledgement).
+    // anything can acknowledge it.
     let mut log = Log::open(&directory).unwrap();
     assert_eq!(take_flushed(), [newest], "start flushed");
     assert_eq!(log.next_offset(), 33 * 65536);
@@ -60,22 +61,15 @@ fn start_flushes_the_newest_file_and_owes_the_others_and_a_failed_flush_wedges_n
     assert_eq!(take_flushed(), older, "each older file, and not the newest");
 
     // A flush that fails is owed again and leaves the log able to take the next record.
-    log.append_unsynced(record(33)).unwrap();
+    append_unsynced(&mut log, record(33)).unwrap();
     let owed = log.take_unsynced().unwrap();
     slow_disk::fail(true);
     assert!(owed.flush().is_err());
     log.restore_unsynced(&owed);
-    assert!(
-        log.append(record(34)).is_err(),
-        "a failing disk fails the append"
-    );
+    append_unsynced(&mut log, record(34)).unwrap();
     slow_disk::fail(false);
-    log.append(record(34)).unwrap();
     assert_eq!(log.next_offset(), 35 * 65536);
-    assert!(
-        log.take_unsynced().is_none(),
-        "the append flushed the file it wrote"
-    );
+    log.take_unsynced().unwrap().flush().unwrap();
 
     // A torn last record is cut off, and that file is flushed once before the open returns.
     drop(log);

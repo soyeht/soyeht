@@ -85,10 +85,13 @@ impl Served {
         let pane = self.rig.core.panes.get_mut(&self.rig.pane).unwrap();
         let offset = pane.screen.next_offset();
         pane.screen
-            .append_deferred(soyeht_store::segments::Record::Data {
-                offset,
-                bytes: bytes.to_vec(),
-            })
+            .append_deferred(
+                soyeht_store::segments::Record::Data {
+                    offset,
+                    bytes: bytes.to_vec(),
+                }
+                .into(),
+            )
             .unwrap();
     }
 

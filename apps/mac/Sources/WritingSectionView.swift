@@ -8,11 +8,9 @@ struct WritingSectionView: View {
   let workspaceId: String
   let section: WritingSection
   let onOpen: (String) -> Void
-  @State private var entries: [WritingSectionEntry] = []
-  @State private var nextCursor: String?
+  @State private var list = WritingSectionListState()
   @State private var query = ""
   @State private var showingCreate = false
-  @State private var loading = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
@@ -24,7 +22,7 @@ struct WritingSectionView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     .background(MacTheme.canvas)
     .task(id: refreshKey) { await reload() }
-    .sheet(isPresented: $showingCreate) {
+    .appSheet(isPresented: $showingCreate) {
       WritingDocumentCreateSheet(client: client, workspaceId: workspaceId, section: section) {
         showingCreate = false
         onOpen($0)
@@ -73,6 +71,14 @@ struct WritingSectionView: View {
   @ViewBuilder private var content: some View {
     if loading && entries.isEmpty {
       ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+    } else if let failure, entries.isEmpty {
+      PaneLoadFailure(
+        title: "Could not load \(section.title.lowercased())", reason: failure,
+        identifier: "writing-section-retry"
+      ) {
+        Task { await reload() }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
     } else if filteredEntries.isEmpty {
       emptyState
     } else {
@@ -110,39 +116,59 @@ struct WritingSectionView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }
 
+  private var entries: [WritingSectionEntry] {
+    list.entries(for: workspaceId, section: section)
+  }
+
+  private var nextCursor: String? {
+    list.nextCursor(for: workspaceId, section: section)
+  }
+
+  private var loading: Bool {
+    list.isLoading(for: workspaceId, section: section)
+  }
+
+  private var failure: String? {
+    list.failure(for: workspaceId, section: section)
+  }
+
   private var filteredEntries: [WritingSectionEntry] {
     WritingSectionSearch.filter(entries, query: query)
   }
 
-  private var refreshKey: String { "\(workspaceId):\(section.rawValue)" }
+  private var refreshKey: String {
+    "\(workspaceId):\(section.rawValue):\(client.connectionRevision)"
+  }
 
   private func reload() async {
-    loading = true
-    defer { loading = false }
+    let request = list.startReload(workspaceId: workspaceId, section: section)
     do {
       let result = try await client.listWritingSection(
-        workspaceId: workspaceId, section: section)
-      entries = result.entries.filter { $0.section == section && $0.kind == section.writingKind }
-      nextCursor = result.nextCursor
-    } catch { client.problem = error.localizedDescription }
+        workspaceId: request.workspaceId, section: request.section)
+      list.finish(request, with: result)
+    } catch is CancellationError {
+      list.cancel(request)
+    } catch {
+      if list.fail(request, reason: error.localizedDescription) {
+        client.problem = error.localizedDescription
+      }
+    }
   }
 
   private func loadMore() async {
-    guard !loading, let cursor = nextCursor else { return }
-    loading = true
-    defer { loading = false }
+    guard let (request, cursor) = list.startLoadMore(workspaceId: workspaceId, section: section)
+    else { return }
     do {
       let result = try await client.listWritingSection(
-        workspaceId: workspaceId, section: section, cursor: cursor)
-      let accepted = result.entries.filter {
-        $0.section == section && $0.kind == section.writingKind
+        workspaceId: request.workspaceId, section: request.section, cursor: cursor)
+      list.finish(request, with: result)
+    } catch is CancellationError {
+      list.cancel(request)
+    } catch {
+      if list.fail(request, reason: error.localizedDescription) {
+        client.problem = error.localizedDescription
       }
-      entries.append(
-        contentsOf: accepted.filter { candidate in
-          !entries.contains(where: { $0.path == candidate.path })
-        })
-      nextCursor = result.nextCursor
-    } catch { client.problem = error.localizedDescription }
+    }
   }
 
   private func open(_ entry: WritingSectionEntry) {
@@ -205,6 +231,7 @@ private struct WritingDocumentCreateSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var draft = WritingDocumentDraft()
   @State private var creating = false
+  @State private var failure = SheetFailure()
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x16) {
@@ -222,8 +249,9 @@ private struct WritingDocumentCreateSheet: View {
         .keepsHostPathsOut(of: $draft.folder, for: client)
       Text(WritingDisplayText.newDocumentNote(section))
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+      SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
-        Button("Cancel") { dismiss() }.buttonStyle(.floatingSecondary)
+        Button("Cancel") { failure.close { dismiss() } }.buttonStyle(.floatingSecondary)
         Spacer()
         Button("Create") { create() }
           .buttonStyle(.floatingPrimary)
@@ -233,20 +261,22 @@ private struct WritingDocumentCreateSheet: View {
     }
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.writingCreate)
+    .closesOnEscape { failure.close { dismiss() } }.onDisappear { failure.close() }
   }
 
   private func create() {
     guard let submission = draft.submission(creating: creating) else { return }
     creating = true
-    Task { @MainActor in
+    failure.run(in: client) {
       do {
         let result = try await client.createWritingDocument(
           workspaceId: workspaceId, section: section, title: submission.title,
           relativeFolder: submission.relativeFolder)
         onCreated(result.pane.paneId)
       } catch {
+        // Only a failure gives the button back: after a success the sheet is on its way out.
         creating = false
-        client.problem = error.localizedDescription
+        throw error
       }
     }
   }

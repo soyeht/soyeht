@@ -45,6 +45,6 @@ workspace gets them applied in order. Other connections and the tick go on.
 ## Consequences
 
 - A slow start of the file-event service delays only the reply to the connection that asked.
-  `tests/project_watch_start.rs` fails on the old code: the test engine pauses before each
-  stream starts (`SOYEHT_TEST_SLOW_WATCH_MS`, compiled only with the `test-hooks` feature).
+  `tests/project_watch_start.rs` fails on the old code: the test engine starts no stream until the
+  test lets it (the marker `test-hold-watch-start`, read only with the `test-hooks` feature).
 - `project.tree.watch` with no folders still only drops the connection's watch, under the lock.

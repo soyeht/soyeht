@@ -57,6 +57,16 @@ pub fn output_scale(width: f64, height: f64, native_scale: f64, pixel_budget: f6
     native_scale.min((pixel_budget / (width * height)).sqrt())
 }
 
+/// One side of the joined picture in pixels, rounded down so that the two sides of a page scaled
+/// to the budget never multiply past it. The millionth keeps a side that is a whole number of
+/// pixels from losing one to how the scale was divided.
+pub fn output_side(logical: f64, scale: f64) -> u32 {
+    // A side of the joined picture is a positive number of pixels well inside `u32`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let side = (logical * scale + 1e-6).floor().max(1.0) as u32;
+    side
+}
+
 /// The joined picture of `images` (each already cut to its tile's rows, `view_width` logical
 /// pixels wide). The picture is never allocated at more than the budget.
 pub fn join(
@@ -76,7 +86,7 @@ pub fn join(
     // A size of the joined picture is a positive number of pixels well inside `u32`.
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let pixels = |value: f64| value.max(1.0) as u32;
-    let (wide, high) = (pixels(rows(view_width)), pixels(rows(height)));
+    let (wide, high) = (output_side(view_width, scale), output_side(height, scale));
     let mut canvas = RgbImage::from_pixel(wide, high, ::image::Rgb([255, 255, 255]));
     for strip in strips {
         let source = images.get(strip.tile)?;
@@ -159,6 +169,11 @@ mod tests {
                 number(case, "pixelBudget"),
             );
             assert!((scale - number(case, "scale")).abs() < 1e-9, "{scale}");
+            let wide = output_side(number(case, "width"), scale);
+            let high = output_side(number(case, "height"), scale);
+            assert_eq!(u64::from(wide), case["wide"].as_u64().unwrap());
+            assert_eq!(u64::from(high), case["high"].as_u64().unwrap());
+            assert!(f64::from(wide) * f64::from(high) <= number(case, "pixelBudget"));
         }
     }
 
@@ -201,6 +216,6 @@ mod tests {
             height: 2_000.0,
         }];
         let joined = join(&images, &tiles, 10.0, 5_000.0).unwrap();
-        assert!(u64::from(joined.width()) * u64::from(joined.height()) <= 5_100);
+        assert!(u64::from(joined.width()) * u64::from(joined.height()) <= 5_000);
     }
 }

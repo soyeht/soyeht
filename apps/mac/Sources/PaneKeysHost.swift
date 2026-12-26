@@ -30,32 +30,50 @@ struct PaneKeysHost: ViewModifier {
       .background(PaneWindowStateReader(availability: menu, owner: owner))
       .onDisappear { menu.windowClosed(by: owner) }
       .onReceive(NotificationCenter.default.publisher(for: .newSoyehtPane)) { _ in
-        guard menu.isEnabled else { return }
+        guard menu.allows(.newPane) else { return }
         onNew()
       }
       .onReceive(NotificationCenter.default.publisher(for: .splitSoyehtPane)) { note in
-        guard menu.isEnabled, let axis = note.object as? PaneSplitAxis,
+        guard menu.allows(.splitRight), let axis = note.object as? PaneSplitAxis,
           let paneId = client.selectedPaneId
         else { return }
         onSplit(paneId, axis)
       }
       .onReceive(NotificationCenter.default.publisher(for: .closeSoyehtPane)) { _ in
-        guard menu.isEnabled, let paneId = client.selectedPaneId else { return }
+        guard menu.allows(.closePane), let paneId = client.selectedPaneId else { return }
         onClose(paneId)
       }
       .onReceive(NotificationCenter.default.publisher(for: .zoomSoyehtPane)) { _ in
-        guard menu.isEnabled else { return }
+        guard menu.allows(.zoomPane) else { return }
         zoom.toggle(focused: client.selectedPaneId)
       }
       .onReceive(NotificationCenter.default.publisher(for: .moveSoyehtPaneFocus)) { note in
-        guard menu.isEnabled, let move = note.object as? PaneFocusMove, let workspaceId,
-          let paneId = client.paneToFocus(
-            move, workspaceId: workspaceId,
-            viewport: PaneLayoutSize(width: viewport.width, height: viewport.height),
-            sizing: MacPaneLayoutMetrics.sizing)
-        else { return }
+        guard let move = note.object as? PaneFocusMove, let paneId = focusTarget(move) else {
+          return
+        }
         client.select(paneId)
       }
+      .environment(\.paneFocusTarget, focusTarget)
+  }
+
+  private func focusTarget(_ move: PaneFocusMove) -> String? {
+    client.paneFocusTarget(
+      move, workspaceId: workspaceId,
+      viewport: PaneLayoutSize(width: viewport.width, height: viewport.height),
+      sizing: MacPaneLayoutMetrics.sizing, enabled: menu.allows(.nextPane))
+  }
+}
+
+private struct PaneFocusTargetKey: EnvironmentKey {
+  static let defaultValue: @MainActor @Sendable (PaneFocusMove) -> String? = { _ in nil }
+}
+
+extension EnvironmentValues {
+  /// The pane a key of the Pane menu that moves the focus would select now, or nil when it would
+  /// do nothing. A pane that also uses such a key asks before it lets the key go.
+  var paneFocusTarget: @MainActor @Sendable (PaneFocusMove) -> String? {
+    get { self[PaneFocusTargetKey.self] }
+    set { self[PaneFocusTargetKey.self] = newValue }
   }
 }
 

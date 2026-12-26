@@ -48,6 +48,30 @@ fn nothing_registered_and_an_edited_file_are_not_current() {
     assert!(!manager.is_current(&programs(), Component::Engine).unwrap());
 }
 
+/// An agent an older build registered does not say which app it belongs to. The repair writes it
+/// again, and leaves the program that runs alone.
+#[test]
+fn an_agent_without_its_app_is_not_current_and_is_rewritten_under_a_running_program() {
+    let fake = Recorder::answering(|_| ok("state = running"));
+    let (_scratch, layout) = installed(System::Macos, "current-app", &fake, &BOTH);
+    let component = Component::Ptyd;
+    let file = layout.definition_file(component);
+    let key = format!(
+        "  <key>AssociatedBundleIdentifiers</key>\n  <string>{}</string>\n",
+        layout.profile.macos_app_id
+    );
+    let written = fs::read_to_string(&file).unwrap();
+    assert!(written.contains(&key), "{written}");
+    fs::write(&file, written.replace(&key, "")).unwrap();
+    let _running = soyeht_platform::fs::lock_singleton(&layout.data, component.lock()).unwrap();
+    let repair = Recorder::answering(|_| ok("state = running"));
+    let manager = Manager::new(&layout, &repair);
+    assert!(!manager.is_current(&programs(), component).unwrap());
+    manager.install(&programs(), &[component]).unwrap();
+    assert!(manager.is_current(&programs(), component).unwrap());
+    assert!(repair.lines().is_empty(), "{:?}", repair.lines());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_definition_that_is_already_right_is_not_written_again() {

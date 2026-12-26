@@ -104,19 +104,37 @@ impl Engine {
         let mut held = locked(&self.state);
         if held.state == Some(MoveState::Received) {
             self.push(&mut held, MoveState::Materializing, json!({}));
+            if self.config["stayMaterializing"].as_bool() == Some(true) {
+                return json!({"state": "materializing"});
+            }
             if let Some(reason) = self.config["cancelOnMaterialize"].as_str() {
                 held.reason = Some(reason.to_owned());
                 self.push(&mut held, MoveState::Cancelled, json!({"reason": reason}));
             } else {
-                let arrival = self.world.scenario["arrival"].clone();
-                self.push(
-                    &mut held,
-                    MoveState::Arrived,
-                    json!({"paneId": arrival["paneId"], "workspaceId": "ws-arrival", "branch": arrival["branch"], "warnings": []}),
-                );
+                self.arrive(&mut held);
             }
         }
         json!({"state": "materializing"})
+    }
+
+    fn arrive(&self, held: &mut State) {
+        let arrival = &self.world.scenario["arrival"];
+        self.push(
+            held,
+            MoveState::Arrived,
+            json!({"paneId": arrival["paneId"], "workspaceId": "ws-arrival", "branch": arrival["branch"], "warnings": []}),
+        );
+    }
+
+    /// The session runs here.
+    fn run(&self, held: &mut State) {
+        let continuation = self.config["continuation"].as_str().unwrap_or("native");
+        let reason = self.config["reason"].as_str();
+        self.push(
+            held,
+            MoveState::Started,
+            json!({"continuation": continuation, "reason": reason}),
+        );
     }
 
     fn commit(&self) -> Value {
@@ -129,6 +147,13 @@ impl Engine {
                     &mut held,
                     MoveState::Prepared,
                     json!({"reason": "changed_since_prepare"}),
+                );
+            } else if self.config["commitFails"].as_bool() == Some(true) {
+                held.reason = Some("commit_failed".to_owned());
+                self.push(
+                    &mut held,
+                    MoveState::Prepared,
+                    json!({"reason": "commit_failed"}),
                 );
             } else {
                 let seq = self.world.scenario["commitSeq"]
@@ -153,13 +178,7 @@ impl Engine {
         }
         if held.state == Some(MoveState::Arrived) {
             self.push(&mut held, MoveState::Starting, json!({}));
-            let continuation = self.config["continuation"].as_str().unwrap_or("native");
-            let reason = self.config["reason"].as_str();
-            self.push(
-                &mut held,
-                MoveState::Started,
-                json!({"continuation": continuation, "reason": reason}),
-            );
+            self.run(&mut held);
         }
         Ok(json!({"state": "starting"}))
     }
@@ -213,6 +232,36 @@ impl Engine {
         {
             held.flipped = true;
             self.push(&mut held, MoveState::Released, json!({}));
+        }
+        // A target that regresses from `starting` back to `arrived` on the second status read.
+        if self.config["regressOnStatus"].as_bool() == Some(true)
+            && held.state == Some(MoveState::Starting)
+        {
+            if !held.flipped {
+                held.flipped = true;
+            } else {
+                held.state = Some(MoveState::Arrived);
+            }
+        }
+        // An in-flight step finishes on the second status read, after `open` saw it in flight.
+        if self.config["finishOnStatus"].as_bool() == Some(true) {
+            if !held.flipped {
+                held.flipped = true;
+            } else {
+                match held.state {
+                    Some(MoveState::Preparing) => {
+                        let manifest = held.manifest.clone();
+                        self.push(
+                            &mut held,
+                            MoveState::Prepared,
+                            json!({"manifest": manifest}),
+                        );
+                    }
+                    Some(MoveState::Materializing) => self.arrive(&mut held),
+                    Some(MoveState::Starting) => self.run(&mut held),
+                    _ => {}
+                }
+            }
         }
         if held.state.is_none() {
             return Err(Error::Remote(super::script::not_found(self.end)));

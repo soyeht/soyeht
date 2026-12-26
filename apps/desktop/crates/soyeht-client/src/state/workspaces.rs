@@ -122,9 +122,9 @@ pub(super) fn selection_after_closing(order: &[String], closed: &str) -> Option<
 }
 
 impl State {
-    /// Selects a workspace and focuses its first terminal. It reads and writes only this replica:
-    /// every workspace's panes already hold their screens, so the new workspace draws at once
-    /// and the engine is told afterwards.
+    /// Selects a workspace and focuses the pane the person left there (`pane_to_return_to`). It
+    /// reads and writes only this replica: every workspace's panes already hold their screens, so
+    /// the new workspace draws at once and the engine is told afterwards.
     pub fn select_workspace(&mut self, workspace_id: &str) {
         if self
             .workspaces
@@ -132,8 +132,11 @@ impl State {
             .any(|workspace| workspace.workspace_id == workspace_id)
         {
             self.selected_workspace = Some(workspace_id.to_owned());
-            self.focused_pane = self.default_focus(workspace_id);
-            self.settle_agent_windows();
+            self.focused_pane = None;
+            match self.pane_to_return_to(workspace_id) {
+                Some(pane_id) => self.focus_pane(&pane_id),
+                None => self.settle_agent_windows(),
+            }
         }
     }
 
@@ -142,12 +145,18 @@ impl State {
             self.selected_workspace = Some(pane.workspace_id.clone());
             self.focused_pane = Some(pane_id.to_owned());
             self.editors.activated(pane);
+            self.remember_focus();
             self.settle_agent_windows();
         }
     }
 
-    /// Tells each agent's replica whether its conversation is on screen: the panes of the
-    /// selected workspace are, and the rest hold the small window.
+    /// Tells each agent's replica whether it keeps its whole conversation: the panes of the
+    /// selected workspace do, and the rest hold the small window.
+    ///
+    /// This is wider than what the person has seen (`State::is_seen`, the panes the window draws)
+    /// on purpose. A look at another place, or at one zoomed pane, must not drop the transcripts of
+    /// the workspace and read them again on the way back, while a reply that ends there was not
+    /// seen.
     pub(crate) fn settle_agent_windows(&mut self) {
         let selected = self.selected_workspace.as_deref();
         for pane in &self.panes {
@@ -155,6 +164,7 @@ impl State {
                 view.set_shown(selected == Some(pane.workspace_id.as_str()) || view.is_followed());
             }
         }
+        self.settle_unseen();
     }
 
     /// The request that renames `target` to `typed`, or `None` when that is blank or the name it
@@ -245,19 +255,29 @@ impl State {
         if let Some(blocker) = form.blocker(&self.harnesses) {
             return Err(blocker.explanation());
         }
+        let opening = self
+            .open_folder(&form.directory)
+            .map_err(FolderPathProblem::explanation)?;
+        Ok(self.begin_start(ticket, form, opening))
+    }
+
+    pub(super) fn begin_start(
+        &mut self,
+        ticket: u64,
+        form: &NewAgent,
+        opening: FolderOpening,
+    ) -> Started {
+        self.dismiss_problem();
         let harness = form.harness.clone();
         let acknowledged = self.acknowledged_package(&harness);
-        match self
-            .open_folder(&form.directory)
-            .map_err(FolderPathProblem::explanation)?
-        {
+        match opening {
             FolderOpening::Existing(workspace_id) => {
                 self.select_workspace(&workspace_id);
                 self.expect_open(ticket, &workspace_id);
                 if let Some(expected) = self.expected.last_mut() {
                     expected.start = Some(form.clone());
                 }
-                Ok(Started {
+                Started {
                     select: Some(workspace_id.clone()),
                     effects: vec![Effect::Send(Command::CreateAgent {
                         workspace_id,
@@ -266,18 +286,18 @@ impl State {
                         cwd: None,
                         ticket,
                     })],
-                })
+                }
             }
             FolderOpening::New { name, path } => {
                 self.starts.insert(ticket, form.clone());
-                Ok(Started {
+                Started {
                     select: None,
                     effects: vec![Effect::Send(Command::CreateWorkspace {
                         name,
                         path,
                         ticket,
                     })],
-                })
+                }
             }
         }
     }
@@ -328,13 +348,22 @@ impl State {
     }
 
     /// The agent that could not start, with what the person typed, once. The person is told that
-    /// the message is back in the form.
+    /// the message is back in the form, keeping the engine's reason when one was given.
     pub fn take_failed_start(&mut self) -> Option<NewAgent> {
         let form = self.failed_start.take()?;
-        self.report(
-            problem::kind::AGENT_NOT_STARTED,
-            "The agent could not start. Your message is back in the form.",
-        );
+        let back = "Your message is back in the form.";
+        let text = match self
+            .problem
+            .as_deref()
+            .map(str::trim)
+            .filter(|reason| !reason.is_empty())
+        {
+            Some(reason) if reason.ends_with(back) => reason.to_owned(),
+            Some(reason) if reason.ends_with(['.', '!', '?']) => format!("{reason} {back}"),
+            Some(reason) => format!("{reason}. {back}"),
+            None => format!("The agent could not start. {back}"),
+        };
+        self.report(problem::kind::AGENT_NOT_STARTED, text);
         Some(form)
     }
 
@@ -364,7 +393,9 @@ impl State {
             }
             None => Command::CreateTerminal {
                 workspace_id,
+                harness: None,
                 cwd,
+                size: None,
                 ticket,
             },
         };

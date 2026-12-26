@@ -42,23 +42,46 @@ pub fn encode(
     }
     // A key types what the layout says it types and nothing else: a dead key being composed has
     // no text yet (its key is the letter under it on a US keyboard, which is not what was typed).
-    let text = key_char.filter(|text| !text.is_empty())?;
-    let mut bytes = Vec::with_capacity(text.len() + 1);
-    if modifiers.alt {
-        bytes.push(0x1b);
+    if let Some(text) = key_char.filter(|text| !text.is_empty()) {
+        let mut bytes = Vec::with_capacity(text.len() + 1);
+        if modifiers.alt {
+            bytes.push(0x1b);
+        }
+        bytes.extend_from_slice(text.as_bytes());
+        return Some(bytes);
     }
-    bytes.extend_from_slice(text.as_bytes());
-    Some(bytes)
+    // With Alt held, platforms often omit `key_char`; fall back to a single-character key name.
+    if modifiers.alt {
+        let character = single_char(key)?;
+        let character = if modifiers.shift {
+            if !character.is_ascii_alphabetic() {
+                return None;
+            }
+            character.to_ascii_uppercase()
+        } else {
+            character
+        };
+        let mut encoded = [0u8; 4];
+        let text = character.encode_utf8(&mut encoded);
+        let mut bytes = Vec::with_capacity(text.len() + 1);
+        bytes.push(0x1b);
+        bytes.extend_from_slice(text.as_bytes());
+        return Some(bytes);
+    }
+    None
 }
 
 fn named(key: &str, modifiers: Modifiers, application_cursor: bool) -> Option<Vec<u8>> {
     let bytes = match key {
+        "enter" if modifiers.alt => b"\x1b\r".to_vec(),
         "enter" => b"\r".to_vec(),
         "tab" if modifiers.shift => b"\x1b[Z".to_vec(),
         "tab" => b"\t".to_vec(),
         "escape" => b"\x1b".to_vec(),
         "backspace" if modifiers.alt => b"\x1b\x7f".to_vec(),
+        "backspace" if modifiers.control => vec![0x17],
         "backspace" => b"\x7f".to_vec(),
+        "space" if modifiers.control && modifiers.alt => vec![0x1b, 0],
         "space" if modifiers.control => vec![0],
         "up" | "down" | "right" | "left" | "home" | "end" => {
             let letter = match key {
@@ -78,6 +101,7 @@ fn named(key: &str, modifiers: Modifiers, application_cursor: bool) -> Option<Ve
         "f1" => ss3_or_csi(b'P', modifiers),
         "f2" => ss3_or_csi(b'Q', modifiers),
         "f3" => ss3_or_csi(b'R', modifiers),
+        "f4" if modifiers.alt && !modifiers.control && !modifiers.shift => return None,
         "f4" => ss3_or_csi(b'S', modifiers),
         "f5" => tilde(15, modifiers),
         "f6" => tilde(17, modifiers),
@@ -118,12 +142,14 @@ fn ss3_or_csi(letter: u8, modifiers: Modifiers) -> Vec<u8> {
     }
 }
 
-fn control_byte(key: &str) -> Option<u8> {
+fn single_char(key: &str) -> Option<char> {
     let mut characters = key.chars();
     let character = characters.next()?;
-    if characters.next().is_some() {
-        return None;
-    }
+    characters.next().is_none().then_some(character)
+}
+
+fn control_byte(key: &str) -> Option<u8> {
+    let character = single_char(key)?;
     match character {
         'a'..='z' => Some(character as u8 - b'a' + 1),
         'A'..='Z' => Some(character as u8 - b'A' + 1),
@@ -209,8 +235,41 @@ mod tests {
 
     #[test]
     fn alt_prefixes_escape() {
-        assert_eq!(press("b", Some("b"), ALT), Some(b"\x1bb".to_vec()));
-        assert_eq!(press("backspace", None, ALT), Some(b"\x1b\x7f".to_vec()));
+        let alt_shift = Modifiers {
+            alt: true,
+            shift: true,
+            ..NONE
+        };
+        let ctrl_alt = Modifiers {
+            control: true,
+            alt: true,
+            ..NONE
+        };
+        type Case<'a> = (&'a str, Option<&'a str>, Modifiers, Option<&'a [u8]>);
+        let cases: &[Case] = &[
+            ("b", Some("b"), ALT, Some(b"\x1bb")),
+            ("b", None, ALT, Some(b"\x1bb")),
+            ("b", Some(""), ALT, Some(b"\x1bb")),
+            ("b", None, alt_shift, Some(b"\x1bB")),
+            ("b", Some(""), alt_shift, Some(b"\x1bB")),
+            (".", None, alt_shift, None),
+            (".", Some(">"), alt_shift, Some(b"\x1b>")),
+            ("shift", None, ALT, None),
+            ("enter", None, ALT, Some(b"\x1b\r")),
+            ("backspace", None, CONTROL, Some(&[0x17])),
+            ("backspace", None, ctrl_alt, Some(b"\x1b\x7f")),
+            ("backspace", None, ALT, Some(b"\x1b\x7f")),
+            ("space", None, ctrl_alt, Some(&[0x1b, 0])),
+            ("f4", None, ALT, None),
+            ("f4", None, alt_shift, Some(b"\x1b[1;4S")),
+        ];
+        for &(key, text, modifiers, expected) in cases {
+            assert_eq!(
+                press(key, text, modifiers),
+                expected.map(<[u8]>::to_vec),
+                "{key:?} {text:?} {modifiers:?}"
+            );
+        }
     }
 
     #[test]

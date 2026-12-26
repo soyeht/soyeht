@@ -1,5 +1,6 @@
-//! The engine that stops gives the supervisor the confirmations that recording the waiting
-//! outcomes queued (ADR 0147, step R), which no tick is left to send.
+//! What an engine that stops still has to finish, which no tick is left to do: it gives the
+//! supervisor the confirmations that recording the waiting outcomes queued (ADR 0147, step R), and
+//! writes the terminal output that waits for the disk (ADR 0095).
 
 use crate::{
     core_lock::{self, Shared},
@@ -16,9 +17,14 @@ const ROUNDS: usize = 3;
 /// (`reconcile_registry`). A round that runs out of it ends the rounds.
 const WAIT: Duration = Duration::from_secs(2);
 
+/// Finishes both. Each has a deadline of its own, and they wait for different things.
+pub(crate) async fn finish(core: &Shared) {
+    tokio::join!(send(core), crate::terminal_writes::finish_before_exit(core));
+}
+
 /// Gives the supervisor the confirmations of the outcomes recorded at shutdown, which no tick is
 /// left to send.
-pub(crate) async fn send(core: &Shared) {
+async fn send(core: &Shared) {
     let ends = Instant::now() + WAIT;
     for _ in 0..ROUNDS {
         let running = core_lock::with(core, "shutdown_follow_ups", |state| {
@@ -46,13 +52,14 @@ pub(crate) async fn send(core: &Shared) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::Core;
+    use crate::{core::Core, test_panes::Gate};
     use std::sync::Arc;
 
-    /// A core with the outcome of an input recorded at shutdown, whose supervisor takes `delay`
-    /// to confirm it and says which operations it confirmed. Jobs run on threads, as in the engine.
-    fn core_confirming_slowly(
-        delay: Duration,
+    /// A core with the outcome of an input recorded at shutdown, whose supervisor runs `held`
+    /// before it confirms it, and says which operations it confirmed. Jobs run on threads, as in
+    /// the engine.
+    fn core_confirming_after(
+        held: impl Fn() + Send + 'static,
     ) -> (
         Shared,
         std::path::PathBuf,
@@ -66,7 +73,7 @@ mod tests {
         let record = Arc::clone(&confirmed);
         core.link_supervisor(Box::new(crate::test_panes::Answering(move |request| {
             if let Request::ConfirmInput { operation_key } = request {
-                std::thread::sleep(delay);
+                held();
                 record.lock().unwrap().push(operation_key);
             }
             Ok(Response::Ok)
@@ -80,7 +87,8 @@ mod tests {
 
     #[tokio::test]
     async fn the_engine_waits_for_the_confirmation_of_what_it_recorded_as_it_stopped() {
-        let (shared, directory, confirmed) = core_confirming_slowly(Duration::from_millis(400));
+        let (shared, directory, confirmed) =
+            core_confirming_after(|| std::thread::sleep(Duration::from_millis(400)));
         send(&shared).await;
         assert_eq!(*confirmed.lock().unwrap(), ["op-a"]);
         drop(shared);
@@ -89,14 +97,19 @@ mod tests {
 
     #[tokio::test]
     async fn a_supervisor_that_does_not_answer_holds_the_exit_for_one_bound_not_one_a_round() {
-        let (shared, directory, _) = core_confirming_slowly(Duration::from_secs(8));
+        let gate = Gate::new("the supervisor's confirmation");
+        let held = gate.clone();
+        let (shared, directory, _) = core_confirming_after(move || held.wait());
         let started = Instant::now();
         send(&shared).await;
+        // The time is what this test is about: one `WAIT` in all. A wait in each round, or one
+        // that lasts as long as the supervisor's silence, takes at least twice that.
         assert!(
-            started.elapsed() < WAIT + Duration::from_millis(500),
+            started.elapsed() < WAIT * 2,
             "the exit waited {:?}",
             started.elapsed()
         );
+        gate.open();
         drop(shared);
         std::fs::remove_dir_all(directory).unwrap();
     }

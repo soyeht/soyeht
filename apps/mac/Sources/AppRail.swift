@@ -207,6 +207,9 @@ private struct AppRailButton: View {
         }
         .contentShape(Rectangle())
     }
+    .paletteFocusRing(
+      RoundedRectangle(cornerRadius: MacTheme.Radius.compact, style: .continuous)
+    )
     .help(label)
     .accessibilityLabel(
       badgeCount > 0

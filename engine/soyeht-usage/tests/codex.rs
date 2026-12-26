@@ -68,21 +68,25 @@ fn chain_order_is_access_token_then_login_then_app_server() {
     );
 }
 
-#[test]
-fn login_file_reads_the_chatgpt_usage_endpoint_with_the_account_header() {
+/// The Codex reading a login file gets when the usage endpoint answers `body`, and the host,
+/// to see what was asked.
+fn endpoint_reading(body: &[u8]) -> (Arc<FakeHost>, soyeht_usage::Reading) {
     let host = Arc::new(
         FakeHost::new(Platform::Linux)
             .file(".codex/auth.json", &login(NOW + 86_400))
-            .respond(USAGE, 200, include_bytes!("fixtures/codex-wham-usage.json")),
+            .respond(USAGE, 200, body),
     );
     let reading =
         support::read_once(&host, UsageProvider::Codex, Trigger::Automatic, NOW, "now").reading;
+    (host, reading)
+}
+
+#[test]
+fn login_file_reads_the_chatgpt_usage_endpoint_with_the_account_header() {
+    let (host, reading) = endpoint_reading(include_bytes!("fixtures/codex-wham-usage.json"));
     assert_eq!(reading.source, UsageSource::CodexAccountEndpoint);
     let primary = reading.primary.unwrap();
-    assert_eq!(
-        (primary.used, primary.label.as_str()),
-        (0.08, "5-hour window")
-    );
+    assert_eq!((primary.used, primary.label.as_str()), (0.08, "5-hour"));
     assert_eq!(primary.resets_at, "2026-10-03T21:20:00Z");
     assert_eq!(reading.secondary.unwrap().used, 0.27);
     let calls = host.calls();
@@ -92,6 +96,131 @@ fn login_file_reads_the_chatgpt_usage_endpoint_with_the_account_header() {
     );
     assert_eq!(header(&calls[0], "Accept"), Some("application/json"));
     assert_eq!(host.rpc_runs(), 0);
+}
+
+/// A plan with one long window and no five-hour or weekly one: the window is named for what
+/// it is, not left as the unnamed "current" one.
+#[test]
+fn a_thirty_day_window_alone_is_the_monthly_one() {
+    let (_, reading) = endpoint_reading(include_bytes!("fixtures/codex-wham-usage-monthly.json"));
+    let primary = reading.primary.unwrap();
+    assert_eq!((primary.used, primary.label.as_str()), (1.0, "Monthly"));
+    assert_eq!(primary.resets_at, "2026-10-10T06:13:20Z");
+    assert!(reading.secondary.is_none());
+}
+
+/// The primary window's name after the monthly fixture, changed by `edit`.
+fn monthly_name(edit: impl FnOnce(&mut serde_json::Value)) -> String {
+    let mut body: serde_json::Value =
+        serde_json::from_slice(include_bytes!("fixtures/codex-wham-usage-monthly.json")).unwrap();
+    edit(&mut body);
+    let (_, reading) = endpoint_reading(body.to_string().as_bytes());
+    reading.primary.unwrap().label
+}
+
+/// The reply as it is when the window is used up and credits pay for what follows.
+fn credits_pay(body: &mut serde_json::Value) {
+    body["rate_limit"]["allowed"] = json!(true);
+    body["rate_limit"]["limit_reached"] = json!(false);
+    body["credits"] = json!({"has_credits": true, "unlimited": false, "balance": "7"});
+}
+
+/// The monthly fixture with credits paying, and `credits` in place of theirs.
+fn name_with_credits(credits: &serde_json::Value) -> String {
+    monthly_name(|body| {
+        credits_pay(body);
+        body["credits"] = credits.clone();
+    })
+}
+
+/// The monthly fixture with credits paying, and `value` at `pointer` (`None` takes it away).
+fn name_with(pointer: &str, value: Option<serde_json::Value>) -> String {
+    monthly_name(|body| {
+        credits_pay(body);
+        let (parent, key) = pointer.rsplit_once('/').unwrap();
+        if body.pointer(parent).is_none() {
+            body[&parent[1..]] = json!({});
+        }
+        let object = body.pointer_mut(parent).unwrap().as_object_mut().unwrap();
+        match value {
+            Some(value) => object.insert(key.to_owned(), value),
+            None => object.remove(key),
+        };
+    })
+}
+
+#[test]
+fn a_full_window_that_credits_pay_for_says_so() {
+    assert_eq!(monthly_name(credits_pay), "Monthly, on credits");
+    for credits in [
+        json!({"has_credits": true, "unlimited": true}),
+        json!({"has_credits": true, "unlimited": false, "balance": "0.5"}),
+        json!({"has_credits": true, "unlimited": false, "balance": 7}),
+    ] {
+        let name = name_with_credits(&credits);
+        assert_eq!(name, "Monthly, on credits", "{credits}");
+    }
+}
+
+#[test]
+fn a_full_window_keeps_its_plain_name_without_credits_left() {
+    for credits in [
+        json!(null),
+        json!({}),
+        json!({"has_credits": false, "unlimited": false, "balance": "7"}),
+        json!({"has_credits": false, "unlimited": true}),
+        json!({"unlimited": true, "balance": "7"}),
+        json!({"has_credits": "true", "unlimited": false, "balance": "7"}),
+        json!({"has_credits": true, "unlimited": false, "balance": "0"}),
+        json!({"has_credits": true, "unlimited": false, "balance": ""}),
+        json!({"has_credits": true, "unlimited": false, "balance": "a lot"}),
+        json!({"has_credits": true, "unlimited": false, "balance": null}),
+        json!({"has_credits": true, "unlimited": false}),
+        json!({"has_credits": true, "unlimited": "true"}),
+    ] {
+        let name = name_with_credits(&credits);
+        assert_eq!(name, "Monthly", "{credits}");
+    }
+    assert_eq!(name_with("/credits", None), "Monthly");
+}
+
+/// The endpoint has to state that the work goes on: a flag that is missing, null or of another
+/// type is not a yes.
+#[test]
+fn a_full_window_keeps_its_plain_name_without_both_flags_saying_the_work_goes_on() {
+    for flag in ["/rate_limit/allowed", "/rate_limit/limit_reached"] {
+        for value in [None, Some(json!(null)), Some(json!("false"))] {
+            let name = name_with(flag, value.clone());
+            assert_eq!(name, "Monthly", "{flag} {value:?}");
+        }
+    }
+}
+
+/// A reply that says a limit is reached means the person is stopped, credits or not.
+#[test]
+fn a_full_window_keeps_its_plain_name_when_a_limit_is_reached() {
+    for (pointer, value) in [
+        ("/rate_limit/limit_reached", json!(true)),
+        ("/rate_limit/allowed", json!(false)),
+        ("/spend_control/reached", json!(true)),
+        ("/spend_control/reached", json!("no")),
+        (
+            "/rate_limit_reached_type",
+            json!({"kind": "rate_limit_reached"}),
+        ),
+    ] {
+        let name = name_with(pointer, Some(value.clone()));
+        assert_eq!(name, "Monthly", "{pointer} {value}");
+    }
+}
+
+#[test]
+fn a_window_with_room_left_keeps_its_plain_name_beside_credits() {
+    let name = monthly_name(|body| {
+        credits_pay(body);
+        body["rate_limit"]["primary_window"]["used_percent"] = json!(99);
+    });
+    assert_eq!(name, "Monthly");
 }
 
 #[test]

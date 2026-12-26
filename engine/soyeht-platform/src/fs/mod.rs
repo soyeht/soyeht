@@ -8,6 +8,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Read as _, Write as _},
     path::Path,
+    time::{Duration, Instant},
 };
 
 mod atomic;
@@ -17,6 +18,7 @@ mod publish;
 mod sddl;
 #[cfg(unix)]
 mod unix;
+mod window_marks;
 #[cfg(windows)]
 mod windows;
 
@@ -26,6 +28,7 @@ pub use atomic::{
 
 pub use private_dir::{PrivateDirError, check_private_dir, ensure_private_dir};
 pub use publish::publish_new;
+pub use window_marks::{announce_window, open_windows};
 
 #[cfg(unix)]
 use unix as system;
@@ -67,6 +70,13 @@ pub fn file_is_owner_only(file: &File) -> io::Result<bool> {
     system::file_is_owner_only(file)
 }
 
+/// Whether the current user owns what `metadata` describes. Always so on Windows, which keeps
+/// no owner in it.
+#[must_use]
+pub fn owned_by_current_user(metadata: &std::fs::Metadata) -> bool {
+    system::is_owned_by_current_user(metadata)
+}
+
 /// Flushes a directory's entries to disk after a rename into it. Windows has no directory
 /// flush; its file system journals renames, so there it does nothing.
 pub fn sync_directory(path: &Path) -> io::Result<()> {
@@ -78,6 +88,12 @@ pub fn sync_directory(path: &Path) -> io::Result<()> {
 /// symbolic links (Developer Mode, or an elevated process).
 pub fn symlink(target: impl AsRef<Path>, link: impl AsRef<Path>) -> io::Result<()> {
     system::symlink(target.as_ref(), link.as_ref())
+}
+
+/// Removes the link at `path`, whose own metadata (not its target's) is `found`, and never what
+/// it points to.
+pub fn remove_link(path: &Path, found: &std::fs::Metadata) -> io::Result<()> {
+    system::remove_link(path, found)
 }
 
 /// Reads the whole of a regular file, at most `limit` bytes, that lies under `root` at the plain
@@ -183,10 +199,38 @@ pub fn has_other_links(file: &File) -> io::Result<bool> {
 }
 
 /// The canonical form of `path`, as [`std::fs::canonicalize`] gives it, written the way a
-/// person and a client read it: Windows' extended `\\?\C:\...` form becomes `C:\...`.
+/// person and a client read it: Windows' extended `\\?\C:\...` form becomes `C:\...`, and
+/// `\\?\UNC\server\share\...` becomes `\\server\share\...`.
 pub fn canonicalize(path: &Path) -> io::Result<std::path::PathBuf> {
     let canonical = std::fs::canonicalize(path)?;
     Ok(system::readable(canonical))
+}
+
+/// The roots of the file systems where there is more than one tree of them: the drives of a
+/// Windows machine, `C:\` and the others, mapped network drives among them. None where one root
+/// holds everything.
+pub fn roots() -> io::Result<Vec<std::path::PathBuf>> {
+    system::roots()
+}
+
+/// A path without Windows' extended prefix, as a person writes it; none when it has no such
+/// prefix.
+#[cfg(any(windows, test))]
+fn without_extended_prefix(path: &str) -> Option<String> {
+    match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => Some(format!(r"\\{share}")),
+        None => path.strip_prefix(r"\\?\").map(str::to_owned),
+    }
+}
+
+/// The drives a mask of `GetLogicalDrives` names: its first bit is `A:`, its third `C:`.
+#[cfg(any(windows, test))]
+fn drives(mask: u32) -> Vec<std::path::PathBuf> {
+    ('A'..='Z')
+        .enumerate()
+        .filter(|(bit, _)| mask & (1 << bit) != 0)
+        .map(|(_, letter)| format!(r"{letter}:\").into())
+        .collect()
 }
 
 /// The bytes a person's program may still write under `path`, as the system says for the volume
@@ -213,6 +257,20 @@ impl From<io::Error> for LockError {
 /// and takes an exclusive lock on `name` inside it. The lock lasts as long as the returned file
 /// stays open, and the system drops it if the process ends.
 pub fn lock_singleton(directory: &Path, name: &str) -> Result<File, LockError> {
+    lock_singleton_within(directory, name, Duration::ZERO)
+}
+
+/// How long a starting program waits for a lock another one still has.
+const LOCK_HANDOVER: Duration = Duration::from_millis(300);
+
+/// [`lock_singleton`] for a program that starts, perhaps in the place of one that has just ended.
+/// A program that is killed while it starts a child leaves its lock with the child until the
+/// child's own program runs, so a lock that is held is tried again for a moment.
+pub fn lock_singleton_at_start(directory: &Path, name: &str) -> Result<File, LockError> {
+    lock_singleton_within(directory, name, LOCK_HANDOVER)
+}
+
+fn lock_singleton_within(directory: &Path, name: &str, wait: Duration) -> Result<File, LockError> {
     std::fs::create_dir_all(directory)?;
     set_private_dir(directory)?;
     let lock = OpenOptions::new()
@@ -222,7 +280,13 @@ pub fn lock_singleton(directory: &Path, name: &str) -> Result<File, LockError> {
         .truncate(false)
         .owner_only()
         .open_no_follow(&directory.join(name))?;
-    if system::try_lock(&lock)? {
+    let deadline = Instant::now() + wait;
+    let mut locked = system::try_lock(&lock)?;
+    while !locked && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        locked = system::try_lock(&lock)?;
+    }
+    if locked {
         // The record only lets an uninstall find the program; a program that cannot write it
         // still runs, and the uninstall then says it could not end it.
         if let Err(error) = record_process(&lock) {
@@ -434,6 +498,32 @@ impl OpenOptionsPrivateExt for OpenOptions {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_path_of_windows_loses_its_extended_prefix_and_a_share_stays_a_share() {
+        for (extended, readable) in [
+            (r"\\?\C:\Users\ana", r"C:\Users\ana"),
+            (r"\\?\UNC\server\share\work", r"\\server\share\work"),
+        ] {
+            assert_eq!(without_extended_prefix(extended).as_deref(), Some(readable));
+        }
+        for plain in [r"C:\Users", r"\\server\share", "/home/ana"] {
+            assert_eq!(without_extended_prefix(plain), None, "{plain}");
+        }
+    }
+
+    #[test]
+    fn each_bit_of_the_drive_mask_is_a_drive_from_a() {
+        let drives = |mask| {
+            drives(mask)
+                .into_iter()
+                .map(|drive| drive.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(drives(0), Vec::<String>::new());
+        assert_eq!(drives(0b1100), [r"C:\", r"D:\"]);
+        assert_eq!(drives(1 << 25 | 1), [r"A:\", r"Z:\"]);
+    }
+
     use crate::testing::scratch_dir as scratch;
 
     #[test]
@@ -588,6 +678,23 @@ mod tests {
         crate::testing::eventually("a program could not take the lock", || {
             lock_singleton(&directory, ENGINE_LOCK).is_ok()
         });
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_starting_program_takes_a_lock_let_go_in_a_moment_and_not_one_that_is_kept() {
+        let _serial = crate::testing::serialize_processes();
+        let directory = scratch("singleton-handover");
+        let lock = lock_singleton(&directory, ENGINE_LOCK).unwrap();
+        let kept = lock_singleton_at_start(&directory, ENGINE_LOCK);
+        assert!(matches!(kept, Err(LockError::Held)));
+        let next = directory.clone();
+        let starting = std::thread::spawn(move || {
+            lock_singleton_within(&next, ENGINE_LOCK, Duration::from_secs(60)).is_ok()
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        drop(lock);
+        assert!(starting.join().unwrap());
         std::fs::remove_dir_all(&directory).unwrap();
     }
 

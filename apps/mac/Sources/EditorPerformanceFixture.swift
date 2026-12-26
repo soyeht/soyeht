@@ -43,6 +43,7 @@
       case invalidFocus
       case invalidSampleEvents(sample: Int)
       case finalTextMismatch
+      case pageNotAtLeftEdge(x: CGFloat)
       case invalidFixtureGeometry(
         documentHeight: CGFloat, viewportHeight: CGFloat,
         documentMatches: Bool, windowSize: NSSize)
@@ -90,7 +91,7 @@
           agentReviewLines: [], agentCursors: [], vimEnabled: false,
           vimMode: .constant(.normal), vimCommandLine: .constant(nil),
           onDefinition: { _ in }, onReferences: { _ in })
-        let coordinator = editor.makeCoordinator()
+        let coordinator = EditorNativeViewport.Coordinator(editor)
         let host = coordinator.makeHostView()
         host.frame = NSRect(origin: .zero, size: viewportSize)
         let textView = coordinator.performanceTextView
@@ -115,7 +116,7 @@
         textView.onPerformanceInsertText = { [weak self] in self?.recordInsertText() }
         textView.onPerformanceDrawStart = { [weak self] _ in self?.beginDraw() }
         textView.onPerformanceDraw = { [weak self] rect in self?.finishDraw(dirtyRect: rect) }
-        coordinator.onPerformanceViewportRequested = { [weak self] start in
+        coordinator.pager.onRequest = { [weak self] start in
           self?.loadViewport(fromLine: start)
         }
       }
@@ -281,6 +282,12 @@
             documentHeight: documentHeight, viewportHeight: viewportHeight,
             documentMatches: documentMatches, windowSize: windowSize)
         }
+        // The page followed the caret past its right edge, and the screenshot that proves text
+        // and gutter needs the starts of the lines: the caret goes back to the start of line 1.
+        EditorTextLayout.select([NSRange(location: 0, length: 0)], in: textView)
+        window.displayIfNeeded()
+        let left = scrollView.contentView.bounds.minX
+        guard left == 0 else { throw Failure.pageNotAtLeftEdge(x: left) }
       }
 
       private static func character(for sample: Int) -> String {

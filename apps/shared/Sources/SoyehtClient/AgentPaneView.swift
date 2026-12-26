@@ -26,6 +26,8 @@ public struct AgentPaneView: Sendable {
   /// Why the last sign-in did not finish; cleared when the next one starts or succeeds.
   public var signInFailure: String?
   public var harnessSwitch: AgentHarnessSwitchView?
+  /// How many switches of the pane were started while it was held here.
+  public internal(set) var switchesStarted = 0
   /// Where the transcript was left; a reference, so scrolling does not redraw every pane.
   public let scroll = AgentTranscriptScroll()
 
@@ -118,6 +120,13 @@ public struct AgentPaneView: Sendable {
     for localId in changed { stamp(localId) }
   }
 
+  /// The prompts that wait. One whose turn has started is in the transcript, and not here too.
+  mutating func setQueue(_ waiting: EngineClient.WaitingPrompts) {
+    let started = waiting.items.isEmpty ? [] : Set(messages.compactMap(\.promptId))
+    queue = waiting.items.filter { !started.contains($0.promptId) }
+    queuePaused = waiting.paused
+  }
+
   mutating func mergeTranscriptPage(_ page: PaneTranscriptResult, replacing: Bool) {
     if replacing {
       messages = []
@@ -151,15 +160,15 @@ extension TranscriptMessage {
 }
 
 extension ToolStatus {
-  /// Whether a tool call is over, whichever way: a failed call is a finished one.
-  var isFinished: Bool { self == .completed || self == .failed }
+  /// Whether a tool call is over, whichever way: a failed or cancelled call is a finished one.
+  var isFinished: Bool { self == .completed || self == .failed || self == .cancelled }
 
-  /// How far a tool call has got: waiting, running, or finished (completed or failed).
+  /// How far a tool call has got: waiting, running, or finished.
   fileprivate var progress: Int {
     switch self {
     case .pending: 0
     case .in_progress, .unknown: 1
-    case .completed, .failed: 2
+    case .completed, .failed, .cancelled: 2
     }
   }
 }

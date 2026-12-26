@@ -66,9 +66,19 @@ public enum WorkspaceFolderPolicy {
   /// `/` is read by `/` alone, since a backslash is a character of its names. Foundation's path
   /// methods read only this computer's separator, and are not for an engine's path.
   public static func name(of path: String) -> String {
+    parts(of: path).last ?? path
+  }
+
+  /// `name(of:)` behind the folder the file is in (`lib/a.txt`), to tell apart files that share a
+  /// name. A file at the top of its folder stays its name.
+  static func nameInFolder(of path: String) -> String {
+    let parts = parts(of: path).suffix(2)
+    return parts.isEmpty ? path : parts.joined(separator: "/")
+  }
+
+  private static func parts(of path: String) -> [String] {
     let posix = path.hasPrefix("/")
-    let parts = path.split(whereSeparator: { $0 == "/" || (!posix && $0 == "\\") })
-    return parts.last.map(String.init) ?? path
+    return path.split(whereSeparator: { $0 == "/" || (!posix && $0 == "\\") }).map(String.init)
   }
 
   /// `tail`, a path written with `/`, inside the folder `path` of an engine, written with the
@@ -120,18 +130,6 @@ public struct WorkspaceFolderBrowser: Hashable, Sendable {
     return next
   }
 
-  /// The folder above this one, or `nil` at the root.
-  public func leaving() -> WorkspaceFolderBrowser? {
-    guard !relativePath.isEmpty else { return nil }
-    var next = self
-    if let slash = relativePath.lastIndex(of: "/") {
-      next.relativePath = String(relativePath[..<slash])
-    } else {
-      next.relativePath = ""
-    }
-    return next
-  }
-
   /// The folders of a listing in name order, without the ones the project ignores.
   public static func folders(in listing: ProjectTreeListResult) -> [ProjectEntry] {
     listing.entries
@@ -150,6 +148,11 @@ public enum WorkspaceNaming {
 }
 
 extension EngineClient {
+  /// The folder of the workspace of the pane `paneId`: the root its paths are shown against.
+  func workspaceFolder(ofPane paneId: String) -> String? {
+    pane(paneId).flatMap { pane in workspaces.first { $0.workspaceId == pane.workspaceId }?.path }
+  }
+
   /// The workspace for a folder on the Mac. A folder that already has one gets that one back;
   /// otherwise the engine makes it, named `name` or after the folder.
   @discardableResult

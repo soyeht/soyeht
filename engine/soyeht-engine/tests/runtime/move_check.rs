@@ -4,7 +4,9 @@
 use super::*;
 
 pub(crate) fn git(directory: &Path, arguments: &[&str]) -> String {
-    let output = Command::new("git")
+    let mut command = Command::new("git");
+    without_developer_git_config(&mut command);
+    let output = command
         .current_dir(directory)
         .args([
             "-c",

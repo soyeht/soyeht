@@ -105,6 +105,7 @@ impl Screen {
 
 /// What a walk of the page gave.
 pub(super) struct Capture {
+    generation: u64,
     png: Vec<u8>,
     text: String,
     links: Vec<WebReadLink>,
@@ -121,9 +122,16 @@ struct Wheel {
 struct Walk<'a> {
     page: &'a dyn Page,
     wheel: Wheel,
+    generation: u64,
 }
 
 impl Walk<'_> {
+    fn check_generation(&self) -> Result<(), HostError> {
+        if self.page.generation() != self.generation {
+            return Err(HostError::Stale("The page navigated during the read."));
+        }
+        Ok(())
+    }
     fn screen(&self, collect: bool) -> Result<Screen, HostError> {
         let call = format!(
             "{}({collect},{})",
@@ -188,7 +196,9 @@ impl Walk<'_> {
     /// Goes to `target` (a scroll offset of the same scrolling part), a scroll at a time.
     fn go_to(&mut self, target: f64) -> Result<(), HostError> {
         for _ in 0..RETURN_TRIES {
+            self.check_generation()?;
             let screen = self.settle()?;
+            self.check_generation()?;
             let distance = target - screen.scroll_top;
             if distance.abs() < 1.0 {
                 return Ok(());
@@ -211,12 +221,17 @@ pub(super) fn walk(
         wheel: Wheel {
             line_pixels: GUESS_LINE_PIXELS,
         },
+        generation: page.generation(),
     };
     // The pane may still be taking its size (a card shown or hidden just before the command ran).
     let origin = walk.settle()?;
+    walk.check_generation()?;
     let result = walk_screens(&mut walk, &origin, limit, collect, deadline);
-    // The page goes back where the person had it, unless a person has taken the pane over.
-    if !matches!(result, Err(HostError::HumanTookOver(_)))
+    // The page goes back where the person had it, unless a person took over or the page moved.
+    if !matches!(
+        result,
+        Err(HostError::HumanTookOver(_) | HostError::Stale(_))
+    ) && walk.check_generation().is_ok()
         && let Ok(now) = walk.screen(false)
         && now.inner == origin.inner
         && walk.go_to(origin.scroll_top).is_err()
@@ -246,8 +261,10 @@ fn walk_screens(
         if walk.page.handoff().person_has_control() {
             return Err(super::Handoff::took_over());
         }
+        walk.check_generation()?;
         let screen = walk.settle()?;
         let screen = if collect { walk.screen(true)? } else { screen };
+        walk.check_generation()?;
         if (screen.view_width - origin.view_width).abs() > 0.5
             || (screen.view_height - origin.view_height).abs() > 0.5
         {
@@ -259,6 +276,7 @@ fn walk_screens(
         }
         let at_end = screen.at_end();
         let picture = walk.still_picture(&screen)?;
+        walk.check_generation()?;
         let (image, tile) = cut(&picture, &screen, index == 0, at_end)?;
         images.push(image);
         tiles.push(tile);
@@ -278,6 +296,7 @@ fn walk_screens(
         let wanted = (room * share).max(24.0);
         walk.scroll(&screen, wanted)?;
         let moved = walk.settle()?.scroll_top - screen.scroll_top;
+        walk.check_generation()?;
         if moved > 0.5 {
             // How far a line of the wheel moves the page, as measured, within reason.
             let measured = moved / (wanted / walk.wheel.line_pixels);
@@ -290,7 +309,15 @@ fn walk_screens(
             walk.go_to(screen.scroll_top + room * STEP)?;
         }
     }
-    finish(&images, &tiles, origin.view_width, accumulator, end_of_page)
+    walk.check_generation()?;
+    finish(
+        walk.generation,
+        &images,
+        &tiles,
+        origin.view_width,
+        accumulator,
+        end_of_page,
+    )
 }
 
 /// The rows of `picture` that belong to this screen, and where they are on the page. Pinned bands
@@ -338,6 +365,7 @@ fn cut(
 }
 
 fn finish(
+    generation: u64,
     images: &[RgbImage],
     tiles: &[Tile],
     view_width: f64,
@@ -354,6 +382,7 @@ fn finish(
     let screens = images.len();
     let (text, links, truncated) = accumulator.into_parts();
     Ok(Capture {
+        generation,
         png,
         text,
         links,
@@ -383,9 +412,12 @@ pub(super) fn read(
     );
     let capture = walk(page, screens, true, Instant::now() + budget)?;
     let info = page.info();
+    if page.generation() != capture.generation {
+        return Err(HostError::Stale("The page navigated during the read."));
+    }
     let reference = attachment(&capture.png);
     let mut value = json!({
-        "navigationGeneration": page.generation().to_string(),
+        "navigationGeneration": capture.generation.to_string(),
         "title": clip(&info.title, limits::WEB_TITLE_BYTES),
         "url": clip(&info.url, limits::WEB_FIELD_BYTES),
         "screens": capture.screens,

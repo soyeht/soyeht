@@ -6,23 +6,53 @@
 //! knows how to end "a process and what it started". [`detached::spawn_detached`] starts a
 //! program that outlives the process that started it. [`end_child`] kills a `std::process::Child`
 //! that still runs and reaps it within a bound, the same on every system. [`inspect`] reads what a
-//! process runs and which program is in a terminal's foreground.
+//! process runs and which program is in a terminal's foreground. [`places_of_own_processes`] says
+//! which folders the processes of this user are from.
 
 pub mod detached;
 mod dump;
 mod end;
 pub mod inspect;
+mod places;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
 pub mod windows;
 
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 pub use dump::non_dumpable;
 pub use end::end_child;
+pub use places::places_of_own_processes;
 #[cfg(unix)]
 pub use unix::{GroupSignal, has_exited, kill_tree, kill_trees, lead_new_session, signal_group};
+
+/// The most parents [`ancestors`] follows: far more than any shell nests.
+const MOST_ANCESTORS: usize = 64;
+
+/// The processes above `pid`, its parent first: who started it, as far as each of them still
+/// runs. A process whose parent ended is re-parented by the system, so the chain can be shorter
+/// than what started it, never longer.
+pub fn ancestors(pid: u32) -> Vec<u32> {
+    #[cfg(unix)]
+    let parent = unix::parent_of();
+    #[cfg(windows)]
+    let parent = windows::parent_of_process;
+    let mut found = Vec::new();
+    let mut current = pid;
+    while let Some(above) = parent(current) {
+        if above == 0 || above == pid || found.contains(&above) || found.len() >= MOST_ANCESTORS {
+            break;
+        }
+        found.push(above);
+        current = above;
+    }
+    found
+}
 
 /// Keeps a window from opening for `command` on Windows, where a program started by one with no
 /// console of its own would show one. Nothing on any other system.
@@ -73,6 +103,36 @@ pub fn terminate(pid: u32) -> io::Result<()> {
     }
 }
 
+/// How often [`wait_for_exit`] looks at the process.
+const EXIT_POLL: Duration = Duration::from_millis(100);
+
+/// Waits until the program that runs as process `pid` has ended, at most `limit`: true when it
+/// ended, or when there is no such process. A program that stays alive is left alone. Unlike
+/// [`terminate`] it asks nothing of the process.
+///
+/// # Errors
+/// [`io::ErrorKind::InvalidInput`] for 0, 1 or this process, and the system's error when the
+/// process cannot be looked at.
+pub fn wait_for_exit(pid: u32, limit: Duration) -> io::Result<bool> {
+    if pid <= 1 || pid == std::process::id() {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let deadline = Instant::now() + limit;
+    loop {
+        #[cfg(unix)]
+        let running = unix::running(pid)?;
+        #[cfg(windows)]
+        let running = windows::running(pid)?;
+        if !running {
+            return Ok(true);
+        }
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
+        std::thread::sleep(EXIT_POLL);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -91,6 +151,16 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_programs_parent_is_its_first_ancestor() {
+        let _serial = serialize_processes();
+        let found = ancestors(std::process::id());
+        #[cfg(unix)]
+        assert_eq!(found.first(), Some(&std::os::unix::process::parent_id()));
+        assert!(!found.contains(&std::process::id()));
+        assert!(!found.is_empty());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_running_program_is_asked_to_end() {
@@ -99,6 +169,21 @@ mod tests {
         terminate(child.id()).unwrap();
         let status = child.wait().unwrap();
         assert!(!status.success());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn waiting_for_a_program_says_whether_it_ended_and_ends_nothing() {
+        let _serial = serialize_processes();
+        let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = child.id();
+        assert!(!wait_for_exit(pid, Duration::from_millis(200)).unwrap());
+        assert!(child.try_wait().unwrap().is_none(), "waiting ends nothing");
+        let reaper = std::thread::spawn(move || child.wait().unwrap());
+        terminate(pid).unwrap();
+        assert!(wait_for_exit(pid, Duration::from_secs(10)).unwrap());
+        reaper.join().unwrap();
+        assert!(wait_for_exit(0, Duration::ZERO).is_err());
     }
 
     #[cfg(unix)]

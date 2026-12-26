@@ -71,9 +71,11 @@ public enum EditorDisplayWindow {
   }
 
   /// `ranges` of the text on screen, which starts at line `previousStart`, moved to where the
-  /// same lines sit in `viewport`. Nil when an end of one of them is not held by `viewport`.
+  /// same lines sit in `viewport`, which has those of `move` under other numbers. Nil when an end
+  /// of one of them is not held by `viewport`.
   public static func carried(
-    _ ranges: [NSRange], text: String, from previousStart: UInt32, into viewport: FileReadResult
+    _ ranges: [NSRange], text: String, from previousStart: UInt32, into viewport: FileReadResult,
+    moved move: EditorLineMove? = nil
   ) -> [NSRange]? {
     var moved: [NSRange] = []
     for range in ranges {
@@ -82,8 +84,8 @@ public enum EditorDisplayWindow {
           text: text, viewportStartLine: previousStart, utf16Offset: range.location),
         let end = EditorEditing.textPosition(
           text: text, viewportStartLine: previousStart, utf16Offset: NSMaxRange(range)),
-        let from = EditorViewportPaging.localOffset(start, in: viewport),
-        let to = EditorViewportPaging.localOffset(end, in: viewport)
+        let from = EditorViewportPaging.localOffset(move?.moved(start) ?? start, in: viewport),
+        let to = EditorViewportPaging.localOffset(move?.moved(end) ?? end, in: viewport)
       else { return nil }
       moved.append(NSRange(location: from, length: max(0, to - from)))
     }

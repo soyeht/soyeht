@@ -137,7 +137,7 @@ impl Core {
                     screen,
                 },
             );
-            self.editor.insert_parsed(opening.file, opening.syntax);
+            self.editor.insert_document(opening.file, opening.syntax);
             if let Some(replaced) = replaced {
                 let id = replaced.saved.pane.pane_id.clone();
                 errors::invariant(self.panes.get_mut(&id), "Preview pane disappeared")?.stored =

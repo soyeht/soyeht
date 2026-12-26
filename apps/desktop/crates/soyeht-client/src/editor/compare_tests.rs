@@ -258,7 +258,7 @@ fn only_a_read_past_the_head_refused_as_invalid_means_the_text_ends() {
     let gone = crate::testing::refused(ErrorKind::NotFound);
     assert!(commands::refused(&request(2), &gone).is_none());
     assert!(matches!(
-        commands::failure(&request(2), "gone"),
+        commands::failure(&request(2), &gone),
         Some(Event::Editor(EditorEvent::Failed(Failure::Disk {
             reason: Some(_),
             ..

@@ -14,6 +14,7 @@ use crate::{
     reconnect::Backoff,
     session::EventSink,
 };
+use soyeht_protocol::{ErrorKind, client_policy::DEVICE_CONNECTION_LIMIT};
 use std::{
     path::Path,
     sync::atomic::Ordering,
@@ -37,7 +38,11 @@ pub(super) fn supervise(
     // (`autostart::ensure`).
     let mut watch = Watch::begin(autostart);
     let mut last_end: Option<String> = None;
-    while !shared.stopped.load(Ordering::Relaxed) && !shared.retired.load(Ordering::Acquire) {
+    while !shared.stopped.load(Ordering::Relaxed) {
+        if shared.retired.load(Ordering::Acquire) {
+            std::thread::sleep(WAIT_SLICE);
+            continue;
+        }
         let Ended {
             error: ended,
             route,
@@ -57,7 +62,7 @@ pub(super) fn supervise(
         shared.connected.store(false, Ordering::Relaxed);
         // What ended the connection of a machine being removed is the removal.
         if shared.retired.load(Ordering::Acquire) {
-            return;
+            continue;
         }
         if let Some(end) = &route {
             // A route that ends the same way again and again is told once, and again when the way
@@ -79,7 +84,7 @@ pub(super) fn supervise(
             return;
         }
         if events
-            .send_blocking(Event::Disconnected(ended.to_string()))
+            .send_blocking(Event::Disconnected(words(&ended)))
             .is_err()
         {
             return;
@@ -154,6 +159,17 @@ pub(super) fn note_connection(
         backoff.reset();
         *may_start = true;
         watch.engine_answered();
+    }
+}
+
+/// What the person is told of a connection that ended: the shared text for a device that holds as
+/// many connections as it may, whatever the engine's own words are, else the failure's words.
+fn words(ended: &Error) -> String {
+    match ended {
+        Error::Remote(refusal) if refusal.data.kind == ErrorKind::ConnectionLimitReached => {
+            DEVICE_CONNECTION_LIMIT.to_owned()
+        }
+        _ => ended.to_string(),
     }
 }
 

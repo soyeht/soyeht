@@ -261,7 +261,7 @@ extension Requests {
   #expect(
     requests.log
       == [
-        "pane.transcript g", "pane.queue.list g", "pane.stream.subscribe a",
+        "pane.queue.list g", "pane.transcript g", "pane.stream.subscribe a",
         "pane.stream.subscribe c", "pane.stream.subscribe d",
       ])
 }
@@ -373,7 +373,7 @@ func aConnectionToAnEngineWithNoPaneSettlesAndAsksForNothing(everyTerminal: Bool
 
   try await client.settleConnection(followsEveryTerminal: true)
 
-  #expect(requests.log == ["pane.transcript g", "pane.queue.list g"])
+  #expect(requests.log == ["pane.queue.list g", "pane.transcript g"])
 }
 
 @MainActor @Test func aMacWhoseSelectedTerminalHasNoSurfaceYetSubscribesTheOthersOnly() async throws
@@ -450,4 +450,27 @@ func aConnectionToAnEngineWithNoPaneSettlesAndAsksForNothing(everyTerminal: Bool
   try await client.settleConnection(followsEveryTerminal: true)
 
   #expect(requests.log == ["pane.stream.subscribe a", "pane.stream.subscribe b"])
+}
+
+@MainActor @Test func aTerminalReturnedToWhileItsStreamEndsGetsAnotherAfterIt() async throws {
+  let (client, requests) = try client(selected: "a")
+  try installStream(client, "a")
+  let gate = HeldGate()
+  client.requestStub = { method, params in
+    requests.log.append("\(method.rawValue) \(params["paneId"].string ?? "")")
+    if method == .paneStreamUnsubscribe { await gate.wait() }
+    return .object([:])
+  }
+  client.select("b")
+  let leaving = Task { try await client.unsubscribeAfterSelecting(from: "a") }
+  try await waitUntil { requests.log.contains("pane.stream.unsubscribe a") }
+
+  client.select("a")
+  try await waitUntil { requests.log.contains("pane.stream.subscribe a") }
+  await gate.open()
+  try await leaving.value
+
+  #expect(
+    requests.log.filter { $0.hasPrefix("pane.stream") && $0.hasSuffix(" a") }
+      == ["pane.stream.unsubscribe a", "pane.stream.subscribe a"])
 }

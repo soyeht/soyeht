@@ -63,6 +63,8 @@ notify-rust = { version = "4.18", default-features = false, features = ["z"] }
 # The system web view is loaded at run time (ADR 0110), so a build needs no WebKit development files.
 # GPUI already brings the crate into the lockfile.
 libloading = "0.8"
+# The desktop portal's settings (the reduced motion preference); GPUI already brings the crate in.
+ashpd = { version = "0.13", default-features = false, features = ["async-io", "settings"] }
 
 # GPUI depends on forks that Zed applies through its own workspace patches. Cargo ignores
 # the patches of a dependency's workspace, so the same revisions are repeated here.
@@ -98,6 +100,12 @@ debug = 0
 
 [profile.test]
 debug = 0
+
+# The layout audit draws every view with the real renderer and text system, on the processor. With
+# the crates of others unoptimised it took eleven minutes of every test run; at level 1, a minute and
+# a half. They are built once, and the crates of this workspace keep their debug settings.
+[profile.dev.package."*"]
+opt-level = 1
 
 # The avatar is drawn on the processor, frame by frame, and a debug build runs it fifty times slower
 # than a release one. The two crates that do the work are optimised in every profile (the rest of the

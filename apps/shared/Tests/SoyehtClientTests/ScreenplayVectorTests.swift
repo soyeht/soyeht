@@ -53,6 +53,20 @@ private func ranges(_ value: JsonValue) throws -> [NSRange] {
   }
 }
 
+@Test func returnMovesOnOnlyWhenTheVectorSays() throws {
+  let cases = ContractVector.cases(try vector(), "returnAdvances")
+  #expect(!cases.isEmpty)
+  for item in cases {
+    let (anchor, cursor) = (
+      try #require(item["anchor"].int), try #require(item["cursor"].int)
+    )
+    let advances = ScreenplayInteraction.returnAdvances(
+      in: WritingViewportText(source: try #require(item["source"].string), firstLine: 0),
+      selection: NSRange(location: min(anchor, cursor), length: abs(anchor - cursor)))
+    #expect(advances == item["advances"].bool, "\(item["name"].string ?? "")")
+  }
+}
+
 @Test func aLineSitsOnThePageAsTheVectorSays() throws {
   for item in ContractVector.cases(try vector(), "lineStyle") {
     let name = item["name"].string ?? ""

@@ -17,6 +17,8 @@ mod behind_tests;
 mod core;
 #[cfg(test)]
 mod fakes;
+#[cfg(test)]
+mod fix_tests;
 mod ports;
 mod session;
 #[cfg(test)]
@@ -24,9 +26,9 @@ pub(crate) mod tests;
 
 use self::core::{Clock, Event, LoopCore, Spawn};
 pub use self::ports::{
-    AudioError, Authorization, CancelToken, MicSink, Microphone, PlaybackDone, RecognitionSink,
-    SetupFailure, Speaker, SpeechError, SpeechEvent, SpeechRecognizer, SpeechRecognizing,
-    SpeechSession, SpeechSynthesizing, SynthesizedSpeech, VoiceTurn,
+    AudioError, Authorization, CancelToken, Cutoff, MicSink, Microphone, PlaybackDone,
+    RecognitionSink, SetupFailure, Speaker, SpeechError, SpeechEvent, SpeechRecognizer,
+    SpeechRecognizing, SpeechSession, SpeechSynthesizing, SynthesizedSpeech, VoiceTurn,
 };
 pub use self::session::{LoopSession, RefusedSession};
 use crate::chunker::SentenceChunker;
@@ -222,6 +224,8 @@ pub(crate) struct Mailbox {
     /// How many times the loop was stopped from outside, counted when it is asked, not when the loop's
     /// thread gets to it.
     stops: Arc<AtomicU64>,
+    /// The microphone that is open or opening, for a stop to take back.
+    microphone: Arc<Mutex<Option<Cutoff>>>,
     /// The growth of the avatar's messages that the loop has not read yet, the latest of each.
     replies: Arc<Mutex<PendingReplies>>,
 }
@@ -250,6 +254,7 @@ impl Mailbox {
             events,
             audio_waiting: Arc::default(),
             stops: Arc::default(),
+            microphone: Arc::default(),
             replies: Arc::default(),
         };
         (mailbox, receiver)
@@ -283,15 +288,37 @@ impl Mailbox {
         }
     }
 
-    /// The loop is being stopped from outside.
+    /// The loop is being stopped from outside. The microphone is closed here and now.
     pub(crate) fn note_stop(&self) {
+        let mut microphone = self
+            .microphone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         self.stops.fetch_add(1, Ordering::Relaxed);
+        if let Some(cutoff) = microphone.take() {
+            cutoff.cut();
+        }
+        drop(microphone);
         // What the avatar said before the stop is not spoken after it.
         self.replies
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .items
             .clear();
+    }
+
+    /// The microphone that is about to open for a start asked after `stops` stops: the next stop
+    /// takes it back, and one that came since already has.
+    pub(crate) fn arm(&self, cutoff: Cutoff, stops: u64) {
+        let mut microphone = self
+            .microphone
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.stops() == stops {
+            *microphone = Some(cutoff);
+        } else {
+            cutoff.cut();
+        }
     }
 
     pub(crate) fn stops(&self) -> u64 {
@@ -454,6 +481,11 @@ impl VoiceLoop {
     /// The reply to the person's turn ended with nothing to say (it failed, or was only code).
     pub fn reply_ended(&self) {
         self.mailbox.post(Event::ReplyEnded);
+    }
+
+    /// Whether the agent is waiting for the person's answer (a permission or a question).
+    pub fn set_awaiting_answer(&self, awaiting: bool) {
+        self.mailbox.post(Event::AwaitingAnswer(awaiting));
     }
 
     pub fn status(&self) -> LoopStatus {

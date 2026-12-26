@@ -37,3 +37,14 @@ import Testing
   #expect(launch.claim(selectedAndShown: true))
   #expect(!launch.claim(selectedAndShown: true), "the person's later choices are their own")
 }
+
+#if os(macOS)
+  @MainActor @Test func anEmptyFieldIsGivenNoCursor() {
+    let caret = AgentComposerCaret()
+    caret.giveBack(0, in: "")
+    #expect(caret.offset(in: "") == nil)
+
+    caret.giveBack(5, in: "hello")
+    #expect(caret.offset(in: "hello") == 5)
+  }
+#endif

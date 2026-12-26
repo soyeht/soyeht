@@ -52,6 +52,11 @@ impl Core {
                 move || revision.with(|port| port.inspect(&repository))
             },
             move |core, snapshot| {
+                if let Some(result) =
+                    core.repeated_mutation(&connection, method::TASK_REQUEST_REVIEW, &raw)?
+                {
+                    return Ok(Outcome::Reply(result));
+                }
                 let snapshot = snapshot?;
                 // The task may have changed while git ran.
                 let request = core.review_request(&connection, &raw, &params)?;
@@ -108,5 +113,85 @@ impl Core {
             return Err(errors::transition_refused("Task review is already active"));
         }
         Ok(existing)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        offload::SharedPort,
+        ports::StorePort,
+        tasks::{
+            revision::{RevisionPort, RevisionSnapshot},
+            rules::tests::{attempt_fixture, task_fixture},
+        },
+        test_panes::{connect_as, core_with_workspace, insert_agent_pane},
+    };
+    use serde_json::json;
+    use soyeht_protocol::{Role, TaskCheckState, TaskReviewState, TaskState};
+    use std::path::Path;
+
+    struct StubRevision;
+
+    impl RevisionPort for StubRevision {
+        fn inspect(&mut self, _repository: &Path) -> Result<RevisionSnapshot> {
+            Ok(RevisionSnapshot {
+                head: "deadbeef".into(),
+                check_state: TaskCheckState::Unknown,
+                review_state: TaskReviewState::None,
+                summary: "1 changed path".into(),
+                log_tail: String::new(),
+                fingerprint: "fp-review-retry".into(),
+                changed_paths: vec!["src/app.rs".into()],
+                changed_surfaces: Vec::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn concurrent_request_review_retries_replay_the_first_answer_after_offload() {
+        let (mut core, directory) = core_with_workspace("ws");
+        core.revision = SharedPort::new(Box::new(StubRevision));
+        insert_agent_pane(&mut core, &directory, "pane-1", "ws");
+        let mut task = task_fixture(TaskState::InProgress);
+        task.workspace_id = "ws".into();
+        task.task_id = "WS-1".into();
+        task.owner_pane_id = Some("pane-1".into());
+        StorePort::mutate(&mut core.store, "test", "seed", "seed-review", |change| {
+            change.insert_task(&task)?;
+            change.insert_attempt("ws", "WS-1", &attempt_fixture(&task))?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+        let connection = connect_as(&mut core, Role::Agent, None);
+        if let Some(actor) = core.clients.get_mut(&connection).unwrap().actor.as_mut() {
+            actor.pane_id = Some("pane-1".into());
+        }
+        let generation = core.pane("pane-1").unwrap().stored.pane.generation;
+        let raw = json!({
+            "workspaceId": "ws",
+            "taskId": "WS-1",
+            "paneId": "pane-1",
+            "sessionGeneration": generation,
+            "attempt": task.current_attempt,
+            "idempotencyKey": "review-once"
+        });
+
+        let Outcome::Offload(first) = core.task_request_review(&connection, &raw).unwrap() else {
+            panic!("first request offloads git inspection")
+        };
+        let Outcome::Offload(second) = core.task_request_review(&connection, &raw).unwrap() else {
+            panic!("second concurrent request offloads before first commits")
+        };
+        let Outcome::Reply(first_reply) = first.run_inline(&mut core).unwrap() else {
+            panic!("first offload replies")
+        };
+        let Outcome::Reply(second_reply) = second.run_inline(&mut core).unwrap() else {
+            panic!("second offload replays the first reply")
+        };
+
+        assert_eq!(second_reply, first_reply);
+        crate::test_paths::remove_after(core, directory);
     }
 }

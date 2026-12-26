@@ -2,6 +2,7 @@ use super::{
     Changes,
     harness_sign_in::SignInChange,
     package_runner::{self, PackageRunner},
+    preparation::prepare_harness,
     purpose::Purpose,
     registry, responses,
     state::{Phase, State},
@@ -77,16 +78,27 @@ struct TerminalAuth {
     in_engine_folder: bool,
 }
 
+/// The catalogue's entry of a harness as written, and the harness as it would start now.
+type SignInHarness = (registry::RegistryEntry, registry::PreparedHarness);
+
+/// Reads the harness `id` for a sign-in terminal, off the lock.
+fn prepare_sign_in(directory: &Path, id: &str) -> Result<SignInHarness> {
+    let entry = registry::catalogue_entries(directory)?
+        .into_iter()
+        .find(|entry| entry.launch.id == id)
+        .ok_or_else(|| errors::invalid("Harness changed; restart the agent pane"))?;
+    let prepared = registry::prepare_entry(entry.clone())?;
+    Ok((entry, prepared))
+}
+
+/// The sign-in of the pane whose state is `state`, when the harness is still the one it started
+/// with: the launch and the digest of the program are the pane's as they are at this moment.
 fn verified_terminal_auth(
-    directory: &Path,
+    (entry, prepared): SignInHarness,
     state: &State,
     auth_args: Vec<String>,
 ) -> Result<TerminalAuth> {
-    let entry = registry::catalogue_entries(directory)?
-        .into_iter()
-        .find(|entry| entry.launch.id == state.launch.id)
-        .ok_or_else(|| errors::invalid("Harness changed; restart the agent pane"))?;
-    let (current, digest) = registry::prepare_entry(entry.clone())?;
+    let (current, digest) = prepared.into_parts();
     if current != state.launch || digest != state.binary_digest {
         return Err(errors::invalid("Harness changed; restart the agent pane"));
     }
@@ -124,6 +136,12 @@ fn embedded_auth(state: &mut super::state::State, method_id: &str, now_ms: i64) 
         sign_in: Some(SignInChange::remember(&state.launch.id, method_id)),
         ..Changes::default()
     };
+    if state.phase == Phase::Faulted {
+        state.auth_required = false;
+        state.phase = Phase::RestartAfterProbe;
+        changes.clear_failed_probes = true;
+        return Ok(changes);
+    }
     responses::call(
         state,
         &mut changes,
@@ -193,14 +211,37 @@ impl Core {
         match method {
             method::PANE_AUTH_CANCEL => self.agent_auth_cancel(connection, params),
             method::PANE_AUTH_LOGOUT => self.agent_auth_logout(connection, params),
-            _ => return self.agent_auth_start(connection, params),
+            _ => return self.agent_auth_start(connection, params, None),
         }
         .map(Outcome::Reply)
     }
 
+    /// Reads the harness `id` off the lock, then goes on with the sign-in `params` asks for.
+    fn read_sign_in_harness(&self, connection: &str, params: &Value, id: String) -> Outcome {
+        prepare_harness(
+            self,
+            connection,
+            method::PANE_AUTH_START,
+            params,
+            move |directory| prepare_sign_in(directory, &id),
+            |core, connection, params, harness| {
+                core.agent_auth_start(connection, params, Some(harness))
+            },
+        )
+    }
+
     /// Starts a sign-in. The terminal it opens answers the request once its process has
-    /// started, as `pane.create` does (ADR 0126).
-    pub fn agent_auth_start(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
+    /// started, as `pane.create` does (ADR 0126). The harness is read again off the lock for it
+    /// (`prepare_harness`), and the request then runs again with what was read.
+    fn agent_auth_start(
+        &mut self,
+        connection: &str,
+        params: &Value,
+        harness: Option<SignInHarness>,
+    ) -> Result<Outcome> {
+        if let Some(result) = self.repeated_mutation(connection, method::PANE_AUTH_START, params)? {
+            return Ok(Outcome::Reply(result));
+        }
         let id = errors::param_str(params, "paneId")?;
         let mut state = self.agent_state(id)?;
         let relogin = state.is_signed_in();
@@ -270,7 +311,10 @@ impl Core {
         // The adapter supplied auth args, but only the catalogue supplies the
         // runner and pinned package. Refuse a stale or replaced launch before
         // creating a terminal pane or spawning any process.
-        let auth = verified_terminal_auth(&self.directory, &state, method.args.clone())?;
+        let Some(harness) = harness else {
+            return Ok(self.read_sign_in_harness(connection, params, state.launch.id));
+        };
+        let auth = verified_terminal_auth(harness, &state, method.args.clone())?;
         let (child, launch) = login_terminal(
             &self.directory,
             &self.pane(id)?.stored.pane,
@@ -590,5 +634,64 @@ mod tests {
         );
         assert!(child.pane.arrival.is_none());
         assert_eq!(child.pane.mode, PaneMode::Terminal);
+    }
+
+    #[test]
+    fn protocol_sign_in_on_a_faulted_pane_restarts_with_the_chosen_method() {
+        use crate::ports::StorePort as _;
+        use soyeht_acp::session::Initialization;
+
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let (connection, _receiver) = crate::test_panes::handshaken_connection(&mut core);
+        let agent = core.agents.get_mut("agent").unwrap();
+        agent.state.phase = super::Phase::Faulted;
+        agent.state.auth_required = true;
+        agent.state.initialized = Some(
+            Initialization::parse(&serde_json::json!({
+                "protocolVersion": 1,
+                "authMethods": [{"id": "existing-login", "name": "Existing login"}]
+            }))
+            .unwrap(),
+        );
+        let params = serde_json::json!({
+            "paneId": "agent",
+            "authMethodId": "existing-login",
+            "idempotencyKey": "auth-after-fault"
+        });
+        let outcome = core
+            .agent_auth(&connection, super::method::PANE_AUTH_START, &params)
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            super::Outcome::Reply(reply) if reply["paneId"] == "agent"
+        ));
+        let state = core.agent_state("agent").unwrap();
+        assert_eq!(state.phase, super::Phase::RestartAfterProbe);
+        assert!(!state.auth_required);
+        assert!(state.client.pending.is_empty());
+        assert!(core.store.agent_outbox("agent").unwrap().is_empty());
+        assert_eq!(
+            core.store
+                .harness_sign_in(&state.launch.id)
+                .unwrap()
+                .as_deref(),
+            Some("existing-login")
+        );
+
+        let again = core.agent_auth(&connection, super::method::PANE_AUTH_START, &params);
+        assert!(again.is_ok(), "the same request is answered as before");
+        let stored = &mut core.panes.get_mut("agent").unwrap().stored;
+        stored.pane.state = super::PaneState::Dead;
+        stored.instance_id = None;
+        core.poll_agent("agent").unwrap();
+        assert_eq!(
+            core.agent_state("agent").unwrap().phase,
+            super::Phase::Initializing
+        );
+        assert_eq!(
+            core.panes["agent"].stored.pane.state,
+            super::PaneState::Starting
+        );
+        crate::test_paths::remove_after(core, directory);
     }
 }

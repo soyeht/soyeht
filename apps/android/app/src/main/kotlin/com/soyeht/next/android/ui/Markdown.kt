@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
@@ -152,25 +153,64 @@ private fun CodeBlock(text: String, copy: CodeCopy, ink: Color) {
     }
 }
 
-/** A table: its columns line up, and one wider than the screen scrolls sideways. */
+/** A table: its columns line up, its rows share a height, and one wider than the screen scrolls sideways. */
 @Composable
 private fun Table(table: MarkdownBlock.Table, ink: Color, open: (String) -> Unit) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     val rows = listOf(table.header) + table.rows
     val columns = rows.maxOf { it.cells.size }
-    Row(Modifier.horizontalScroll(rememberScrollState()).panel(roles.well, RoundedCornerShape(PaneInterior.wellRadius.dp))) {
-        repeat(columns) { column ->
-            Column(Modifier.width(IntrinsicSize.Max).padding(PaneInterior.rowSpacing.dp)) {
-                rows.forEachIndexed { index, row ->
+    if (columns == 0) return
+    val cellHorizontal = PaneInterior.rowSpacing.dp
+    val cellVertical = PaneInterior.tightSpacing.dp
+    Layout(
+        modifier = Modifier
+            .horizontalScroll(rememberScrollState(), flingBehavior = flingBehavior())
+            .panel(roles.well, RoundedCornerShape(PaneInterior.wellRadius.dp))
+            .padding(PaneInterior.rowSpacing.dp),
+        content = {
+            rows.forEachIndexed { rowIndex, row ->
+                repeat(columns) { column ->
                     val runs = row.cells.getOrNull(column)?.runs.orEmpty()
                     Text(
-                        annotate(runs, RunLook(roles.accent, roles.well, bold = index == 0), open),
+                        annotate(runs, RunLook(roles.accent, roles.well, bold = rowIndex == 0), open),
                         color = ink,
                         fontSize = metrics.caption.sp,
-                        modifier = Modifier.padding(vertical = PaneInterior.tightSpacing.dp),
+                        modifier = Modifier.padding(vertical = cellVertical),
                     )
                 }
+            }
+        },
+    ) { measurables, constraints ->
+        val columnGap = cellHorizontal.roundToPx() * 2
+        val unconstrained = Constraints()
+        val columnWidths = IntArray(columns)
+        val placeables = measurables.mapIndexed { index, measurable ->
+            val placeable = measurable.measure(unconstrained)
+            val column = index % columns
+            if (placeable.width > columnWidths[column]) columnWidths[column] = placeable.width
+            placeable
+        }
+        val rowHeights = IntArray(rows.size)
+        placeables.forEachIndexed { index, placeable ->
+            val row = index / columns
+            if (placeable.height > rowHeights[row]) rowHeights[row] = placeable.height
+        }
+        val totalWidth = columnWidths.sum() + columnGap * (columns - 1).coerceAtLeast(0)
+        val totalHeight = rowHeights.sum()
+        layout(
+            width = totalWidth.coerceIn(constraints.minWidth, constraints.maxWidth),
+            height = totalHeight.coerceIn(constraints.minHeight, constraints.maxHeight),
+        ) {
+            var y = 0
+            for (row in rows.indices) {
+                var x = 0
+                for (column in 0 until columns) {
+                    val placeable = placeables[row * columns + column]
+                    placeable.placeRelative(x, y)
+                    x += columnWidths[column] + columnGap
+                }
+                y += rowHeights[row]
             }
         }
     }

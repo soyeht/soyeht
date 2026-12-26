@@ -9,6 +9,7 @@ use crate::composer_field::{ComposerEvent, ComposerField, new_field};
 use crate::{destination::Destination, workbench::Workbench};
 use gpui::{Context, Entity};
 use soyeht_client::{Command, new_agent::NewAgent};
+use soyeht_protocol::client_policy;
 
 /// The form while it is open.
 pub(crate) struct StartUi {
@@ -23,7 +24,7 @@ impl Workbench {
     /// Opens the form: the folder of the selected workspace, the agent the Mac would preselect.
     /// A form the person left unsent, by going to another tab or place, comes back as it was.
     pub(crate) fn open_start(&mut self, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if !self.require_connection(cx) {
             return;
         }
@@ -49,9 +50,7 @@ impl Workbench {
         cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| match event {
             ComposerEvent::Submit => this.submit_start(cx),
             ComposerEvent::Dismiss => {
-                if this.menus.close() {
-                    cx.notify();
-                } else {
+                if !this.escape_menu(cx) {
                     this.close_start(cx);
                 }
             }
@@ -87,9 +86,9 @@ impl Workbench {
     }
 
     pub(crate) fn close_start(&mut self, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if self.start.take().is_some() {
-            self.field_request = None;
+            self.focus_pane_or_window(cx);
             cx.notify();
         }
     }
@@ -97,7 +96,7 @@ impl Workbench {
     /// Shows the platform's folder picker and takes the folder it returns.
     pub(crate) fn choose_start_folder(&mut self, cx: &mut Context<Self>) {
         self.pick_folder(
-            "Choose",
+            client_policy::FOLDER_PICKER_CHOOSE,
             |this, folder, cx| match folder.to_str() {
                 Some(path) => this.set_start_folder(path, cx),
                 None => {
@@ -110,7 +109,7 @@ impl Workbench {
     }
 
     pub(crate) fn set_start_folder(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if let Some(start) = &mut self.start {
             start.form.directory = path.to_owned();
         }
@@ -118,7 +117,7 @@ impl Workbench {
     }
 
     pub(crate) fn set_start_harness(&mut self, harness: &str, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if let Some(start) = &mut self.start {
             start.form.harness = harness.to_owned();
         }

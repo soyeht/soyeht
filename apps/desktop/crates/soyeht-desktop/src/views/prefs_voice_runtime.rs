@@ -3,17 +3,19 @@
 //! folder that will not load shows the loader's own sentence, and Install is the repair.
 
 use super::cards::Role;
-use super::prefs_voice::{action_button, caption, card, heading, line_with, progress_bar, stacked};
+use super::prefs_voice::{
+    WAITING, action_button, caption, card, heading, line_with, progress_bar, stacked,
+};
 use super::ui::{column, row};
 use crate::theme::{Palette, space};
 use crate::voice_models::VoiceModels;
 use crate::voice_models::runtime::{RuntimeRow, Standing};
 use crate::workbench::Workbench;
 use gpui::{AnyElement, Context, Div, Stateful, prelude::*, px};
+use soyeht_protocol::client_policy;
 use std::sync::Arc;
 
 const SUMMARY: &str = "The file the models above run on, from Microsoft's onnxruntime package. It is checked against its published hash before it is used, and the avatar build uses it too.";
-const WAITING: &str = "Another download is running. Install it when that one ends.";
 const REPAIR: &str =
     "Install takes out what does not belong, and fetches the runtime again only if it must.";
 const UNAVAILABLE: &str = "Needs Windows or Linux on an x86-64 or Arm64 processor.";
@@ -85,7 +87,7 @@ fn runtime_button(
             Press::Retry => (
                 "voice-runtime-install",
                 Role::Secondary,
-                "Retry",
+                client_policy::RETRY,
                 VoiceModels::install_runtime,
             ),
             Press::Remove => (

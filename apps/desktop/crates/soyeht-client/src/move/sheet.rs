@@ -16,8 +16,8 @@ use soyeht_protocol::{
         MOVE_CANCELLED, MOVE_FORCED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING,
         MOVE_PAUSED_CANCELLING_HERE, MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COMMITTING,
         MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY, MOVE_REFUSAL_LEASE_RUNNING,
-        MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED, MOVE_TRUST_NOTICE, MOVE_UNREACHABLE,
-        MOVE_WAITING_SOURCE, MOVE_WAITING_TARGET,
+        MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED, MOVE_TRUST_NOTICE, MOVE_WAITING_SOURCE,
+        MOVE_WAITING_TARGET,
     },
 };
 
@@ -127,6 +127,8 @@ pub enum Stage {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sheet {
     pub pane_id: String,
+    /// What the words of the move call the source, whose pane this is.
+    pub source: String,
     /// The agent's harness as the person knows it, for the refusals that name it.
     pub harness: String,
     pub candidates: Vec<Candidate>,
@@ -141,14 +143,18 @@ pub struct Sheet {
     pub continue_work: bool,
     /// The move the last run began, as the carrier reported it.
     pub move_id: Option<String>,
+    /// The choices remembered from a paused sheet that closed before reopening from the banner.
+    resumed_choice: Option<Choice>,
     pub stage: Stage,
 }
 
 impl Sheet {
-    /// A sheet over the computers `(engine id, name)` the person could move `pane_id` to.
-    pub fn new(pane_id: &str, harness: &str, computers: &[(String, String)]) -> Self {
+    /// A sheet over the computers `(engine id, name)` the person could move `pane_id` to, from the
+    /// one called `source`.
+    pub fn new(pane_id: &str, source: &str, harness: &str, computers: &[(String, String)]) -> Self {
         Self {
             pane_id: pane_id.to_owned(),
+            source: source.to_owned(),
             harness: harness.to_owned(),
             candidates: computers
                 .iter()
@@ -166,6 +172,7 @@ impl Sheet {
             confirm_same_repository: false,
             stop_turn: false,
             move_id: None,
+            resumed_choice: None,
             continue_work: false,
             stage: Stage::Choosing,
         }
@@ -175,16 +182,23 @@ impl Sheet {
     /// on the computer that holds the other end, and shows the progress of the call that follows.
     pub fn over_open_move(
         pane_id: &str,
+        source: &str,
         harness: &str,
         computers: &[(String, String)],
         chosen: usize,
         move_id: &str,
     ) -> Self {
-        let mut sheet = Self::new(pane_id, harness, computers);
+        let mut sheet = Self::new(pane_id, source, harness, computers);
         sheet.chosen = Some(chosen).filter(|index| *index < sheet.candidates.len());
         sheet.move_id = Some(move_id.to_owned());
         sheet.begin();
         sheet
+    }
+
+    /// Attaches the choices remembered from a closed paused sheet.
+    pub fn with_choice(mut self, choice: Option<Choice>) -> Self {
+        self.resumed_choice = choice;
+        self
     }
 
     pub fn candidate(&self) -> Option<&Candidate> {
@@ -318,19 +332,23 @@ impl Sheet {
         self.can_move().then(|| self.made()).flatten()
     }
 
+    /// The choices for the current move, whether made on this sheet or carried from a closed one.
+    pub fn active_choice(&self) -> Option<Choice> {
+        self.made()
+            .map(|(_, choice)| choice)
+            .or_else(|| self.resumed_choice.clone())
+    }
+
     /// What the person chose for a move that has begun, with the move and the decision of a button
     /// of its last page (Try again, Finish, Cancel the move, Release it here anyway). A sheet that
     /// is not over the move it finishes (the banner of section 10.5) has no project chosen: the
     /// carrier takes the states of the engines and asks the project of nobody.
     pub fn deciding(&self, action: Action) -> Option<(usize, String, Choice, Decision)> {
         let index = self.chosen?;
-        let choice = self.made().map_or_else(
-            || Choice {
-                pane_id: self.pane_id.clone(),
-                ..Choice::default()
-            },
-            |(_, choice)| choice,
-        );
+        let choice = self.active_choice().unwrap_or_else(|| Choice {
+            pane_id: self.pane_id.clone(),
+            ..Choice::default()
+        });
         Some((index, self.move_id.clone()?, choice, action.decision()))
     }
 
@@ -360,6 +378,20 @@ impl Sheet {
         ))
     }
 
+    /// "Check again": every computer that is not ready (failed or refused) is asked again, and
+    /// ready ones keep what they said.
+    pub fn check_again(&mut self) {
+        for candidate in &mut self.candidates {
+            if matches!(
+                candidate.readiness,
+                Readiness::Failed | Readiness::Refused(_)
+            ) {
+                candidate.readiness = Readiness::Checking;
+                candidate.too_large = false;
+            }
+        }
+    }
+
     /// "Try again" after an end that left the session where it was: the first page again, over
     /// the same computers, which are asked afresh (what they said is not what they say now). What
     /// the person chose about the turn and the work after the move stays.
@@ -373,6 +405,7 @@ impl Sheet {
         self.clone_it = false;
         self.confirm_same_repository = false;
         self.move_id = None;
+        self.resumed_choice = None;
         self.stage = Stage::Choosing;
     }
 
@@ -405,6 +438,7 @@ impl Sheet {
                 .candidates
                 .get(index)
                 .map_or("", |candidate| candidate.name.as_str()),
+            source: &self.source,
             harness: &self.harness,
         }
     }
@@ -456,7 +490,10 @@ impl Sheet {
                         cause: Cause::Failed(kind),
                         ..
                     } if is_busy(&kind) => vec![MOVE_PUSH_BUSY.to_owned()],
-                    _ => vec![MOVE_REFUSAL_PUSH_FAILED.to_owned()],
+                    _ => vec![words::fill(
+                        MOVE_REFUSAL_PUSH_FAILED,
+                        &[("source", &self.source)],
+                    )],
                 };
                 self.stage = Stage::Ended(Ended::Stopped {
                     lines,
@@ -485,8 +522,20 @@ impl Sheet {
         };
         candidate.readiness = readiness;
         candidate.too_large = too_large;
-        // The first computer that is ready is the choice, until the person picks another.
-        if self.chosen.is_none() && matches!(candidate.readiness, Readiness::Ready(_)) {
+        self.preselect();
+    }
+
+    /// Until the person picks a computer, the choice is the first of the list that is ready, once
+    /// every one before it has answered: never the one that answers first, and it does not move
+    /// from one computer to another under the person's hand (the `preselected` section of
+    /// `contracts/vectors/move.json`).
+    fn preselect(&mut self) {
+        let mut answered = self
+            .candidates
+            .iter()
+            .take_while(|candidate| candidate.readiness != Readiness::Checking);
+        let first = answered.position(|c| matches!(c.readiness, Readiness::Ready(_)));
+        if let Some(index) = first.filter(|_| self.chosen.is_none()) {
             self.choose(index);
         }
     }
@@ -539,20 +588,22 @@ impl Sheet {
     /// The words that say which computer does not answer, while one does not.
     pub fn silent(&self) -> Option<String> {
         let Stage::Moving {
-            notice: Some(Notice::Silent(_)),
+            phase,
+            notice: Some(Notice::Silent(end)),
             ..
         } = &self.stage
         else {
             return None;
         };
-        Some(words::fill(
-            MOVE_UNREACHABLE,
-            &[("machine", self.names_of_chosen())],
+        Some(words::silent(
+            *end,
+            phase.as_ref(),
+            self.names(self.chosen?),
         ))
     }
 
-    /// The words that say what the carrier waits for while an engine finishes: this computer, which
-    /// is the source, or the computer the session goes to.
+    /// The words that say what the carrier waits for while an engine finishes: the source, or the
+    /// computer the session goes to.
     pub fn waiting(&self) -> Option<String> {
         let Stage::Moving {
             notice: Some(Notice::Waiting(end)),
@@ -562,7 +613,7 @@ impl Sheet {
             return None;
         };
         Some(match end {
-            End::Source => MOVE_WAITING_SOURCE.to_owned(),
+            End::Source => words::fill(MOVE_WAITING_SOURCE, &[("source", &self.source)]),
             End::Target => words::fill(MOVE_WAITING_TARGET, &[("machine", self.names_of_chosen())]),
         })
     }
@@ -639,12 +690,22 @@ fn paused(pause: &Pause, names: Names<'_>, move_id: Option<String>) -> Ended {
         Pause::CannotFinish => (MOVE_PAUSED_CANNOT_FINISH, vec![Action::CancelMove]),
         Pause::TooSoon => (MOVE_REFUSAL_LEASE_RUNNING, vec![Action::Force]),
         Pause::Cancelling => (MOVE_PAUSED_CANCELLING, vec![Action::CancelMove]),
-        Pause::CancellingHere => (MOVE_PAUSED_CANCELLING_HERE, vec![Action::CancelMove]),
+        Pause::CancellingHere { committed } => (
+            MOVE_PAUSED_CANCELLING_HERE,
+            vec![if *committed {
+                Action::Force
+            } else {
+                Action::CancelMove
+            }],
+        ),
         Pause::Committing => (MOVE_PAUSED_COMMITTING, vec![Action::CancelMove]),
     };
     Ended::Paused {
         move_id,
-        lines: vec![words::fill(text, &[("machine", names.machine)])],
+        lines: vec![words::fill(
+            text,
+            &[("machine", names.machine), ("source", names.source)],
+        )],
         actions,
     }
 }

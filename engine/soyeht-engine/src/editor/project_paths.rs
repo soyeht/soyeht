@@ -7,6 +7,7 @@
 //! never followed: renaming or deleting a link acts on the link itself.
 
 use super::project_files::is_save_temporary;
+use crate::disk_walk::refuse_under_lock;
 use soyeht_platform::fs::rename_no_replace;
 use soyeht_protocol::{ProjectEntry, ProjectEntryKind};
 use std::{
@@ -76,6 +77,7 @@ impl ProjectRoot {
     /// Lists one directory level, folders first, ignoring `.gitignore`d
     /// entries unless `show_ignored` is set.
     pub fn list(&self, relative: &str, show_ignored: bool, limit: usize) -> io::Result<Listing> {
+        refuse_under_lock("the listing of a folder")?;
         let directory = self.directory(relative)?;
         let prefix = names(relative, true)?
             .iter()
@@ -173,6 +175,7 @@ impl ProjectRoot {
 
     /// Deletes permanently; a folder goes with everything inside it.
     pub fn remove(&self, relative: &str) -> io::Result<()> {
+        refuse_under_lock("a delete")?;
         let path = self.entry(relative)?;
         let metadata = fs::symlink_metadata(&path)?;
         if metadata.is_dir() {
@@ -184,15 +187,17 @@ impl ProjectRoot {
 
     /// Moves an entry to the system trash.
     pub fn trash(&self, relative: &str) -> io::Result<()> {
+        refuse_under_lock("a move to the trash")?;
         let path = self.entry(relative)?;
         super::trash::move_to_trash(&path, fs::symlink_metadata(&path)?.is_dir())
     }
 
     /// A cheap summary of one directory level, for change polling.
-    pub fn fingerprint(&self, relative: &str) -> Option<u64> {
+    pub fn fingerprint(&self, relative: &str) -> io::Result<Option<u64>> {
+        refuse_under_lock("the fingerprint of a folder")?;
         // ignored: a folder that cannot be read has no fingerprint; the poll compares it with the
         // last one and reports the change, so the folder is read again by its caller
-        self.read_fingerprint(relative).ok()
+        Ok(self.read_fingerprint(relative).ok())
     }
 
     fn read_fingerprint(&self, relative: &str) -> io::Result<u64> {
@@ -355,6 +360,10 @@ fn same_entry(left: &Path, right: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        disk_walk::{Accepted, accept},
+        editor::enumerate_project_files,
+    };
     use uuid::Uuid;
 
     struct Sandbox {
@@ -536,10 +545,10 @@ mod tests {
                 .any(|entry| entry.name == "readme.md")
         );
 
-        let before = project.fingerprint("docs");
+        let before = project.fingerprint("docs").unwrap();
         project.remove("docs/new").unwrap();
         assert!(!sandbox.root.join("docs/new").exists());
-        assert_ne!(project.fingerprint("docs"), before);
+        assert_ne!(project.fingerprint("docs").unwrap(), before);
         project.remove("readme.md").unwrap();
         assert!(!sandbox.root.join("readme.md").exists());
         assert_eq!(
@@ -547,5 +556,29 @@ mod tests {
             io::ErrorKind::NotFound
         );
         assert!(project.remove("").is_err());
+    }
+
+    #[test]
+    fn a_thread_holding_the_core_lock_walks_no_folder_it_is_not_allowed_to() {
+        let sandbox = Sandbox::new();
+        let project = sandbox.project();
+        {
+            let _held = soyeht_process::forbid("Core");
+            for refused in [
+                project.list("", true, 10).err(),
+                project.fingerprint("").err(),
+                project.remove("README.md").err(),
+                project.trash("README.md").err(),
+                enumerate_project_files(&sandbox.root).err(),
+            ] {
+                let refused = refused.unwrap().to_string();
+                assert!(refused.contains("Core lock is held"), "{refused}");
+            }
+            assert!(sandbox.root.join("README.md").exists());
+            let accepted = accept(Accepted::WatchedFolder, || project.fingerprint(""));
+            assert!(accepted.unwrap().is_some());
+            assert!(project.fingerprint("").is_err(), "accepted for one walk");
+        }
+        project.remove("README.md").unwrap();
     }
 }

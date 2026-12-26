@@ -1,5 +1,5 @@
 {
-  "description": "When an agent pane may switch to another harness, shared by the Mac (HarnessSwitchModel.canSwitch) and the desktop client (soyeht_client::switch::can_switch). `agent` is `none` (the pane has no agent session), `idle` or `configuring` (a configuration change is in flight); `switch` is the phase of the pane's last switch, if any.",
+  "description": "When an agent pane may switch to another harness, shared by the Mac (HarnessSwitchModel.canSwitch) and the desktop client (soyeht_client::switch::can_switch). `agent` is `none` (the pane has no agent session), `idle` or `configuring` (a configuration change is in flight); `switch` is the phase of the pane's last switch, if any. `status` is what the pane says above its composer about that switch, and whether the composer takes a message: the harness switched to is `registry.codex-acp`, with no catalogue loaded (HarnessSwitchModel.status, soyeht_client::switch::status). `endingPress` is whether a control of the open popover that ends something (the confirm button, the account rows) acts on a press, by how many clicks in a row the event says it is; 0 is a press from the keyboard (PopoverPress.mayEnd, soyeht_client::switch::may_end).",
   "canSwitch": [
     {
       "name": "an idle agent pane of a connected client can switch",
@@ -57,5 +57,18 @@
       "switch": "failed",
       "canSwitch": false
     }
+  ],
+  "status": [
+    {"name": "no switch says nothing and the composer sends", "switch": null, "restored": false, "reason": null, "kind": null, "title": null, "detail": null, "takesMessages": true},
+    {"name": "a running switch says which agent is starting and holds messages", "switch": "switching", "restored": false, "reason": null, "kind": "starting", "title": "Starting Codex…", "detail": "The conversation is being handed over. You can send a message once it has started.", "takesMessages": false},
+    {"name": "a switch that ended says nothing: the handover marker is in the conversation", "switch": "restarted", "restored": false, "reason": null, "kind": null, "title": null, "detail": null, "takesMessages": true},
+    {"name": "a failed switch that kept the old agent says so with the engine's reason", "switch": "failed", "restored": true, "reason": "Not signed in.", "kind": "failed", "title": "The switch failed. The original agent is still running.", "detail": "Not signed in.", "takesMessages": true},
+    {"name": "a failed switch with no agent restored says only that it failed", "switch": "failed", "restored": false, "reason": "The selected harness exited during startup", "kind": "failed", "title": "The switch failed.", "detail": "The selected harness exited during startup", "takesMessages": true}
+  ],
+  "endingPress": [
+    {"name": "a press from the keyboard acts", "clicks": 0, "acts": true},
+    {"name": "a first click acts", "clicks": 1, "acts": true},
+    {"name": "the second click of a double click does nothing", "clicks": 2, "acts": false},
+    {"name": "nor does a third", "clicks": 3, "acts": false}
   ]
 }

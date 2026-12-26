@@ -105,7 +105,7 @@ impl Runtime {
         )
     }
 
-    fn standing(&self) -> Standing {
+    pub(super) fn standing(&self) -> Standing {
         match &*lock(&self.job) {
             Some(Job::Installing(fraction)) => Standing::Installing(*fraction),
             Some(Job::Failed(reason)) => Standing::Failed(reason.clone()),
@@ -342,9 +342,14 @@ mod tests {
         );
         models.install_runtime();
         assert!(!models.runtime_card.installing() && models.runtime_row().busy);
-        // The other way round: a runtime install runs, and a model's Install does nothing.
+        // While the runtime is not installed yet, a second model also waits instead of racing it.
+        assert!(models.rows()[1].busy);
+        models.install(&ENTRIES[1]);
+        assert_eq!(lock(&models.jobs).len(), 1);
+        // The other way round: a runtime install runs, and every model's row says it waits.
         lock(&models.jobs).clear();
         *lock(&models.runtime_card.job) = Some(Job::Installing(0.5));
+        assert!(models.rows().iter().all(|row| row.busy));
         models.install(&ENTRIES[1]);
         assert!(lock(&models.jobs).is_empty());
         assert_eq!(models.runtime_row().standing, Standing::Installing(0.5));

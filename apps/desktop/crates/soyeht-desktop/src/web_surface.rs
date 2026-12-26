@@ -9,25 +9,45 @@ use crate::{
     picture::{paint_picture, painted, swap_picture},
     theme::Palette,
     web_page::WebPage,
+    workbench::{CopySelection, Paste},
 };
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, ContentMask, Context, Corners, ElementInputHandler,
-    Entity, EntityInputHandler, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    NavigationDirection, ParentElement, Pixels, Point, Render, RenderImage, ScrollDelta,
-    ScrollWheelEvent, Styled, UTF16Selection, Window, div, point, px, rgb, size,
+    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, NavigationDirection, ParentElement, Pixels, Point, Render, RenderImage,
+    ScrollDelta, ScrollHandle, ScrollWheelEvent, Styled, UTF16Selection, Window, div, point, px,
+    rgb, size,
 };
-use soyeht_client::text_input::keys::Edit;
+use soyeht_client::{text_input::keys::Edit, web_host::PersonInput};
 use soyeht_webview::{
-    Button, Frame, KeyInput, Modifiers, Navigation, Placement, Pointer, Rect, ScrollInput,
-    WindowHandle, keysym_for_key,
+    Button, Frame, KeyInput, Modifiers, Navigation, OptionMenu, OptionTypeahead, Placement,
+    Pointer, Rect, ScrollInput, WindowHandle, keysym_for_key,
 };
-use std::{ops::Range, sync::Arc};
+use std::{ops::Range, sync::Arc, time::Instant};
 
 /// A wheel step is this many pixels of page, as a browser scrolls a line.
 const LINE_PIXELS: f32 = 40.0;
-/// What the page reads, once, for the clipboard.
-const SELECTION: &str = "String(window.getSelection())";
+/// What the page reads, once, for the clipboard: descends into same-origin frames and shadow roots
+/// so selections inside `<input>` and `<textarea>` controls are copied too. Unreadable frames,
+/// password fields, and fields with no selection return `""` instead of falling back to the outer
+/// page selection.
+const SELECTION: &str = "(() => {\
+let win=window,el=document.activeElement;\
+while(el){\
+if(el.tagName==='IFRAME'||el.tagName==='FRAME'){try{const d=el.contentDocument;if(!d)return '';win=el.contentWindow||win;el=d.activeElement;continue;}catch{return '';}}\
+if(el.shadowRoot&&el.shadowRoot.activeElement){el=el.shadowRoot.activeElement;continue;}\
+break;}\
+if(el&&(el.tagName==='INPUT'||el.tagName==='TEXTAREA')){\
+if(el.type==='password'||typeof el.selectionStart!=='number'||typeof el.selectionEnd!=='number'||el.selectionStart===el.selectionEnd)return '';\
+return el.value.slice(el.selectionStart,el.selectionEnd);}\
+return String(win.getSelection()||'');\
+})()";
+
+/// What `WebSurface` tells the workbench without triggering a full-window redraw on every frame.
+pub(crate) enum WebSurfaceEvent {
+    OptionMenuChanged,
+}
 
 pub(crate) struct WebSurface {
     page: Arc<WebPage>,
@@ -47,7 +67,17 @@ pub(crate) struct WebSurface {
     /// Something of the window is drawn over the page (a menu, a popover): a page that is a
     /// window of its own would be above it, so it is taken off the screen meanwhile.
     covered: bool,
+    /// Open `<select>` list the page asked the window to show (Linux).
+    option_menu: Option<OptionMenu>,
+    /// Keyboard/hover highlight inside `option_menu`.
+    highlighted: Option<usize>,
+    /// Scroll state of the open `<select>` list so keyboard navigation keeps the marked row visible.
+    option_scroll: ScrollHandle,
+    /// Incremental letter search for the open `<select>` list.
+    typeahead: OptionTypeahead,
 }
+
+impl EventEmitter<WebSurfaceEvent> for WebSurface {}
 
 impl Focusable for WebSurface {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -71,7 +101,112 @@ impl WebSurface {
             told_focus: false,
             pressed: false,
             covered: false,
+            option_menu: None,
+            highlighted: None,
+            option_scroll: ScrollHandle::new(),
+            typeahead: OptionTypeahead::default(),
         }
+    }
+
+    pub(crate) fn sync_option_menu(&mut self, next: Option<OptionMenu>, cx: &mut Context<Self>) {
+        if self.option_menu.as_ref().map(|menu| menu.id) == next.as_ref().map(|menu| menu.id) {
+            return;
+        }
+        self.typeahead.clear();
+        self.highlighted = next.as_ref().and_then(OptionMenu::initial_selection);
+        self.option_menu = next;
+        if let Some(index) = self.highlighted {
+            self.option_scroll.scroll_to_item(index);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn option_menu(&self) -> Option<(&OptionMenu, Option<usize>, ScrollHandle)> {
+        self.option_menu
+            .as_ref()
+            .map(|menu| (menu, self.highlighted, self.option_scroll.clone()))
+    }
+
+    pub(crate) fn highlighted(&self) -> Option<usize> {
+        self.highlighted
+    }
+
+    pub(crate) fn set_highlighted(&mut self, index: usize) {
+        self.highlighted = Some(index);
+    }
+
+    pub(crate) fn dismiss_option_menu(&mut self, cx: &mut Context<Self>) {
+        if let Some(menu) = self.option_menu.take() {
+            self.highlighted = None;
+            self.typeahead.clear();
+            self.page.view().choose_option(menu.id, None);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn activate_option(&mut self, menu_id: u64, index: usize, cx: &mut Context<Self>) {
+        if let Some(menu) = self.option_menu.take()
+            && menu.id == menu_id
+        {
+            self.highlighted = None;
+            self.typeahead.clear();
+            let choice = u32::try_from(index).ok();
+            self.page.view().choose_option(menu_id, choice);
+            cx.notify();
+        }
+    }
+
+    fn move_highlight(&mut self, next: Option<usize>, cx: &mut Context<Self>) {
+        if next != self.highlighted {
+            self.highlighted = next;
+            if let Some(index) = next {
+                self.option_scroll.scroll_to_item(index);
+            }
+            cx.emit(WebSurfaceEvent::OptionMenuChanged);
+        }
+    }
+
+    fn handle_option_menu_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        let Some(menu) = self.option_menu.as_ref() else {
+            return false;
+        };
+        let menu_id = menu.id;
+        match keystroke.key.as_str() {
+            key @ ("down" | "up" | "home" | "end") => {
+                self.typeahead.clear();
+                let next = match key {
+                    "down" => menu.next_selectable(self.highlighted, 1),
+                    "up" => menu.next_selectable(self.highlighted, -1),
+                    key => menu.edge_selectable(key == "end"),
+                };
+                self.move_highlight(next, cx);
+            }
+            "escape" => self.dismiss_option_menu(cx),
+            // A space inside a word being typed belongs to the word.
+            key if key == "enter" || (key == "space" && self.typeahead.is_empty()) => {
+                if let Some(index) = self.highlighted {
+                    self.activate_option(menu_id, index, cx);
+                } else {
+                    self.dismiss_option_menu(cx);
+                }
+            }
+            _ => {
+                if !keystroke.modifiers.control
+                    && !keystroke.modifiers.alt
+                    && !keystroke.modifiers.platform
+                    && let Some(ch) = keystroke
+                        .key_char
+                        .as_deref()
+                        .and_then(|text| text.chars().next())
+                    && let Some(found) =
+                        self.typeahead
+                            .push(ch, Instant::now(), menu, self.highlighted)
+                {
+                    self.move_highlight(Some(found), cx);
+                }
+            }
+        }
+        true
     }
 
     pub(crate) fn style(&mut self, palette: &'static Palette) {
@@ -81,6 +216,15 @@ impl WebSurface {
     /// Whether something of the window is over the page.
     pub(crate) fn cover(&mut self, covered: bool) {
         self.covered = covered;
+    }
+
+    /// Clears the cached focus state when the page crashed so a recreated view receives focus
+    /// again if the pane still holds it.
+    pub(crate) fn reset_focus(&mut self) {
+        if self.told_focus {
+            self.told_focus = false;
+            self.page.view().focus(false);
+        }
     }
 
     /// Where a window position is on the page, in logical pixels.
@@ -105,7 +249,12 @@ impl WebSurface {
 
     fn mouse_down(&mut self, down: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        self.page.control().note_person();
+        self.page.control().note(PersonInput::Press);
+        if self.option_menu.is_some() {
+            self.dismiss_option_menu(cx);
+            cx.stop_propagation();
+            return;
+        }
         let (x, y) = self.on_page(down.position);
         let view = self.page.view();
         let modifiers = Self::modifiers(&down.modifiers);
@@ -149,7 +298,7 @@ impl WebSurface {
 
     fn release(&mut self, event: &MouseUpEvent) {
         self.pressed = false;
-        self.page.control().note_person();
+        self.page.control().note(PersonInput::Press);
         let (x, y) = self.on_page(event.position);
         if let Some(button) = button_of(event.button) {
             self.page.view().pointer(
@@ -160,6 +309,8 @@ impl WebSurface {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
+        // Takes nothing: said so that every path to the page names what the person did.
+        self.page.control().note(PersonInput::PointerMove);
         let (x, y) = self.on_page(event.position);
         self.page
             .view()
@@ -167,7 +318,10 @@ impl WebSurface {
     }
 
     fn scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.page.control().note_person();
+        self.page.control().note(PersonInput::Scroll);
+        if self.option_menu.is_some() {
+            self.dismiss_option_menu(cx);
+        }
         let (x, y) = self.on_page(event.position);
         let pixels = match event.delta {
             ScrollDelta::Pixels(delta) => (f32::from(delta.x), f32::from(delta.y)),
@@ -187,6 +341,12 @@ impl WebSurface {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Before a paste or a cut changes the page, not when the key comes back up.
+        self.page.control().note(PersonInput::Key);
+        if self.handle_option_menu_key(&event.keystroke, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let keystroke = &event.keystroke;
         if self.edit(keystroke, cx) {
             cx.stop_propagation();
@@ -198,6 +358,11 @@ impl WebSurface {
     }
 
     fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.page.control().note(PersonInput::Key);
+        if self.option_menu.is_some() {
+            cx.stop_propagation();
+            return;
+        }
         if self.key(&event.keystroke, false) {
             cx.stop_propagation();
         }
@@ -205,7 +370,6 @@ impl WebSurface {
 
     /// A key the page reads as a key of a keyboard. False when the key has no name for the page.
     fn key(&self, keystroke: &Keystroke, pressed: bool) -> bool {
-        self.page.control().note_person();
         let Some(keysym) = keysym_for_key(&keystroke.key, keystroke.key_char.as_deref()) else {
             return false;
         };
@@ -223,15 +387,24 @@ impl WebSurface {
         match edit_of(keystroke) {
             Some(Edit::Copy) => self.copy(false, cx),
             Some(Edit::Cut) => self.copy(true, cx),
-            Some(Edit::Paste) => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.page.view().insert_text(&text);
-                }
-            }
+            Some(Edit::Paste) => self.paste_clipboard(cx),
             Some(Edit::SelectAll) => self.page.view().select_all(),
             _ => return false,
         }
         true
+    }
+
+    fn insert_text(&self, text: &str) {
+        if !text.is_empty() {
+            self.page.control().note(PersonInput::InsertedText);
+        }
+        self.page.view().insert_text(text);
+    }
+
+    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.insert_text(&text);
+        }
     }
 
     /// Puts what is selected on the page on the clipboard, and removes it when `cut`.
@@ -367,6 +540,9 @@ fn window_handle(_: &Window) -> Option<WindowHandle> {
 impl Drop for WebSurface {
     /// A page that is a window of its own goes off the screen with the pane's surface.
     fn drop(&mut self) {
+        if let Some(menu) = self.option_menu.take() {
+            self.page.view().choose_option(menu.id, None);
+        }
         self.page.hide();
     }
 }
@@ -411,6 +587,8 @@ impl Render for WebSurface {
             .bg(rgb(self.palette.face))
             .track_focus(&self.focus)
             .key_context("WebSurface")
+            .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy(false, cx)))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste_clipboard(cx)))
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
@@ -477,7 +655,11 @@ impl EntityInputHandler for WebSurface {
         _on: &mut Window,
         _context: &mut Context<Self>,
     ) {
-        self.page.view().insert_text(text);
+        if self.option_menu.is_some() {
+            return;
+        }
+        // Text an input method or the emoji picker commits is the person's, as a key is.
+        self.insert_text(text);
     }
 
     fn replace_and_mark_text_in_range(
@@ -518,4 +700,35 @@ pub(crate) fn new_surface(
     cx: &mut App,
 ) -> Entity<WebSurface> {
     cx.new(|cx| WebSurface::new(page, palette, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    /// The relay needs a live web view, so no test runs it: this one fails when a path to the
+    /// page no longer says what the person did.
+    #[test]
+    fn every_path_to_the_page_says_what_the_person_did() {
+        let source = include_str!("web_surface.rs");
+        let relay = &source[..source.find("#[cfg(test)]").unwrap_or_default()];
+        for (kind, paths) in [
+            ("Press", 2),
+            ("Scroll", 1),
+            ("Key", 2),
+            ("InsertedText", 1),
+            ("PointerMove", 1),
+        ] {
+            let said = relay.matches(&format!("note(PersonInput::{kind})")).count();
+            assert_eq!(said, paths, "{kind}");
+        }
+    }
+
+    #[test]
+    fn selection_script_returns_empty_for_unreadable_frames_passwords_and_collapsed_fields() {
+        let js = super::SELECTION;
+        assert!(js.contains("if(!d)return '';"));
+        assert!(js.contains("catch{return '';}"));
+        assert!(js.contains(
+            "if(el.type==='password'||typeof el.selectionStart!=='number'||typeof el.selectionEnd!=='number'||el.selectionStart===el.selectionEnd)return '';"
+        ));
+    }
 }

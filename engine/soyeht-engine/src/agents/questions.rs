@@ -401,8 +401,7 @@ pub fn receive(
             changes,
         )?;
         if saved.pane.state != PaneState::WaitingForYou {
-            saved.pane.state = PaneState::Working;
-            saved.pane.phrase = "Agent is working".into();
+            super::show_working(&mut saved.pane);
         }
     } else {
         changes.events.push((event.into(), public));
@@ -496,7 +495,31 @@ pub fn decide_open_as_system(
     changes: &mut Changes,
     timestamp: &str,
 ) -> Result<()> {
-    for request in store.agent_open_requests(pane).map_err(errors::storage)? {
+    let open = store.agent_open_requests(pane).map_err(errors::storage)?;
+    decide_as_system(open, state, changes, timestamp)
+}
+
+/// Closes what a turn that ends left open, while the agent goes on. A write that began is not
+/// closed: it cannot be taken back, and the agent is told what became of it.
+pub fn decide_open_of_ended_turn(
+    store: &impl StorePort,
+    pane: &str,
+    state: &mut State,
+    changes: &mut Changes,
+    timestamp: &str,
+) -> Result<()> {
+    let mut open = store.agent_open_requests(pane).map_err(errors::storage)?;
+    open.retain(|request| !super::effects::file_work::write_began(request));
+    decide_as_system(open, state, changes, timestamp)
+}
+
+fn decide_as_system(
+    open: Vec<NativeRequest>,
+    state: &mut State,
+    changes: &mut Changes,
+    timestamp: &str,
+) -> Result<()> {
+    for request in open {
         decision(
             state,
             &request,
@@ -730,8 +753,7 @@ impl Core {
             .iter()
             .any(|r| r.request_id != request.request_id);
         if !other_open && state.active.is_some() {
-            saved.pane.state = PaneState::Working;
-            saved.pane.phrase = "Agent is working".into();
+            super::show_working(&mut saved.pane);
         }
         Ok(self
             .commit_agent(

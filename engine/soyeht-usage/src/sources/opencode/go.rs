@@ -11,8 +11,8 @@
 use super::{Credential, credential};
 use crate::host::{Host, HttpRequest, HttpResult};
 use crate::sources::{
-    Attempt, Failure, ParsedReading, ReadContext, Source, http_body, iso_text, json, number,
-    percent_window,
+    Attempt, Failure, ParsedReading, ReadContext, SESSION_MINUTES, Source, WEEK_MINUTES, http_body,
+    iso_text, json, number, percent_window, window_name,
 };
 use serde_json::Value;
 use soyeht_protocol::UsageSource;
@@ -21,8 +21,6 @@ use std::time::Duration;
 const TIMEOUT: Duration = Duration::from_secs(15);
 const DEFAULT_SERVER: &str = "https://opencode.ai/console";
 const RETIRED_CONSOLE: &str = "https://console.opencode.ai";
-const ROLLING_LABEL: &str = "5-hour";
-const WEEKLY_LABEL: &str = "Weekly";
 
 /// The OpenCode integration that holds the Console login. Both providers' models are billed
 /// through it.
@@ -111,7 +109,7 @@ pub(super) fn parse(document: &Value) -> Attempt {
         percent_window(percent, resets_at, label)
     };
     Ok(ParsedReading::windows(
-        meter("rolling", ROLLING_LABEL)?,
-        Some(meter("weekly", WEEKLY_LABEL)?),
+        meter("rolling", &window_name(SESSION_MINUTES))?,
+        Some(meter("weekly", &window_name(WEEK_MINUTES))?),
     ))
 }

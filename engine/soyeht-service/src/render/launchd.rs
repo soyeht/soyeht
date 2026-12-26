@@ -4,6 +4,9 @@
 //! (`PathState`): an app dragged to the Trash must not leave an agent that fails to start every
 //! second for ever. `RunAtLoad` starts it when the agent loads, which is at login. `ProcessType`
 //! `Interactive` keeps the system from throttling a program a person is waiting on.
+//! `AssociatedBundleIdentifiers` makes System Settings, Login Items list the agent under its
+//! app's name; macOS honours it only when the program and the app are signed by the same team
+//! (ADR 0114).
 
 use super::xml_escape;
 use crate::{definition::Definition, policy};
@@ -17,9 +20,16 @@ const HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 pub(super) fn render(definition: &Definition) -> String {
     let mut text = String::from(HEADER);
     text.push_str(&format!(
-        "  <key>Label</key>\n  <string>{}</string>\n  <key>ProgramArguments</key>\n  <array>\n",
+        "  <key>Label</key>\n  <string>{}</string>\n",
         xml_escape(&definition.name)
     ));
+    if let Some(app) = &definition.app {
+        text.push_str(&format!(
+            "  <key>AssociatedBundleIdentifiers</key>\n  <string>{}</string>\n",
+            xml_escape(app)
+        ));
+    }
+    text.push_str("  <key>ProgramArguments</key>\n  <array>\n");
     for argument in std::iter::once(&definition.program).chain(&definition.arguments) {
         text.push_str(&format!("    <string>{}</string>\n", xml_escape(argument)));
     }
@@ -76,7 +86,9 @@ mod tests {
 
     #[test]
     fn the_agent_runs_at_login_and_restarts_however_it_ended_while_its_program_exists() {
-        let text = render(&sample("com.soyeht.next.test.engine"));
+        let mut definition = sample("com.soyeht.next.test.engine");
+        definition.app = Some("com.soyeht.next.test.mac".into());
+        let text = render(&definition);
         assert_eq!(
             text,
             r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -85,6 +97,8 @@ mod tests {
 <dict>
   <key>Label</key>
   <string>com.soyeht.next.test.engine</string>
+  <key>AssociatedBundleIdentifiers</key>
+  <string>com.soyeht.next.test.mac</string>
   <key>ProgramArguments</key>
   <array>
     <string>/opt/next/soyeht-engine</string>
@@ -132,5 +146,6 @@ mod tests {
         assert!(text.contains("<key>/Apps/A &amp; B &lt;next&gt;/soyeht-engine</key>"));
         assert!(!text.contains("EnvironmentVariables"));
         assert!(!text.contains("StandardOutPath"));
+        assert!(!text.contains("AssociatedBundleIdentifiers"));
     }
 }

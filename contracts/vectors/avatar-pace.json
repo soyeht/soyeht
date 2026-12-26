@@ -1,0 +1,25 @@
+{
+  "_comment": "Which states of an avatar move, how fast, and under which sight (docs/avatar-runtime.md, \"When a face moves\"): AvatarPace in apps/shared (AvatarPaceTests) and, when it follows the rule, the Windows and Linux app. A case is what the stage knows: the state of the conversation, whether somebody can see the stage (onScreen), whether the app is the one the person works in (appActive), the system's reduced motion (reducedMotion), whether the host holds the face still (held) and the seconds of steps since the state changed (sinceChange; absent: long ago). `pace` is one of none (no frame and no timer), still (one picture, then nothing until something changes), idle (x-clientPolicy.avatar.idleStepsPerSecond), attentive (stepsPerSecond) and speaking (speakingStepsPerSecond). An idle face moves as an attentive one for x-clientPolicy.avatar.settleMs after a change of state.",
+  "cases": [
+    { "name": "a waiting face in the active app", "state": "idle", "onScreen": true, "appActive": true, "reducedMotion": false, "held": false, "pace": "idle" },
+    { "name": "a waiting face behind another app rests", "state": "idle", "onScreen": true, "appActive": false, "reducedMotion": false, "held": false, "pace": "still" },
+    { "name": "a face that just began to wait", "state": "idle", "onScreen": true, "appActive": true, "reducedMotion": false, "held": false, "sinceChange": 0, "pace": "attentive" },
+    { "name": "it settles behind another app too", "state": "idle", "onScreen": true, "appActive": false, "reducedMotion": false, "held": false, "sinceChange": 1.4, "pace": "attentive" },
+    { "name": "settled behind another app", "state": "idle", "onScreen": true, "appActive": false, "reducedMotion": false, "held": false, "sinceChange": 1.5, "pace": "still" },
+    { "name": "settled in the active app", "state": "idle", "onScreen": true, "appActive": true, "reducedMotion": false, "held": false, "sinceChange": 1.5, "pace": "idle" },
+    { "name": "listening in the active app", "state": "listening", "onScreen": true, "appActive": true, "reducedMotion": false, "held": false, "pace": "attentive" },
+    { "name": "listening behind another app", "state": "listening", "onScreen": true, "appActive": false, "reducedMotion": false, "held": false, "pace": "attentive" },
+    { "name": "thinking in the active app", "state": "thinking", "onScreen": true, "appActive": true, "reducedMotion": false, "held": false, "pace": "attentive" },
+    { "name": "thinking behind another app goes slow", "state": "thinking", "onScreen": true, "appActive": false, "reducedMotion": false, "held": false, "pace": "idle" },
+    { "name": "and from its first step", "state": "thinking", "onScreen": true, "appActive": false, "reducedMotion": false, "held": false, "sinceChange": 0, "pace": "idle" },
+    { "name": "speaking in the active app", "state": "speaking", "onScreen": true, "appActive": true, "reducedMotion": false, "held": false, "pace": "speaking" },
+    { "name": "speaking behind another app", "state": "speaking", "onScreen": true, "appActive": false, "reducedMotion": false, "held": false, "pace": "speaking" },
+    { "name": "reduced motion, waiting", "state": "idle", "onScreen": true, "appActive": true, "reducedMotion": true, "held": false, "pace": "still" },
+    { "name": "reduced motion, speaking", "state": "speaking", "onScreen": true, "appActive": true, "reducedMotion": true, "held": false, "pace": "still" },
+    { "name": "a face its host holds still", "state": "listening", "onScreen": true, "appActive": false, "reducedMotion": false, "held": true, "pace": "still" },
+    { "name": "a waiting face nobody sees, just changed", "state": "idle", "onScreen": false, "appActive": true, "reducedMotion": false, "held": false, "sinceChange": 0, "pace": "none" },
+    { "name": "a speaking face nobody sees", "state": "speaking", "onScreen": false, "appActive": true, "reducedMotion": false, "held": false, "sinceChange": 0, "pace": "none" },
+    { "name": "a thinking face nobody sees, held, with reduced motion", "state": "thinking", "onScreen": false, "appActive": true, "reducedMotion": true, "held": true, "pace": "none" },
+    { "name": "a listening face nobody sees behind another app", "state": "listening", "onScreen": false, "appActive": false, "reducedMotion": false, "held": false, "pace": "none" }
+  ]
+}

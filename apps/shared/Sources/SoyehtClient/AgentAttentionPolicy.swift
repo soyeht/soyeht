@@ -19,7 +19,7 @@ public struct AgentAttentionSummary: Equatable, Sendable {
 
   public let requests: [AgentAttentionRequest]
   public let workingPaneIdsByWorkspace: [String: Set<String>]
-  /// The state of each agent pane in the needs-you inbox (contract 24).
+  /// The state of each pane the needs-you inbox lists (contract 24).
   public let inboxStates: [String: NeedsYouState]
 
   public init(
@@ -31,7 +31,8 @@ public struct AgentAttentionSummary: Equatable, Sendable {
     self.inboxStates = inboxStates
   }
 
-  /// How many agent panes need the person: more than the requests, which a reply not read adds to.
+  /// How many panes need the person: more than the requests, which a reply not read and a terminal
+  /// whose harness waits add to.
   public var needsYouCount: Int { inboxStates.values.count { $0 == .needsYou } }
 
   public var totalWaitingCount: Int { requests.count }
@@ -77,11 +78,13 @@ public enum AgentAttentionPolicy {
     var requests: [AgentAttentionRequest] = []
     var working: [String: Set<String>] = [:]
     var states: [String: NeedsYouState] = [:]
-    for pane in panes where pane.mode == .agent {
+    for pane in panes where NeedsYouPolicy.lists(pane) {
       let asks = attention(pane.paneId)
       states[pane.paneId] = NeedsYouPolicy.state(
         of: pane.state, hasRequest: asks.permission != nil || asks.elicitation != nil,
         unseen: unseen(pane.paneId))
+      // What follows is the app bar's and the tabs' (contract 10): a terminal has no open request.
+      guard pane.mode == .agent else { continue }
       if pane.state == .working {
         working[pane.workspaceId, default: []].insert(pane.paneId)
       }
@@ -213,7 +216,7 @@ final class AgentAttentionTracker {
   private(set) var requests: [AgentAttentionRequest] = []
   private(set) var totalWaiting = 0
   private(set) var anyWorking = false
-  /// The state of each agent pane of the inbox, and how many need the person.
+  /// The state of each pane of the inbox, and how many need the person.
   private(set) var inboxStates: [String: NeedsYouState] = [:]
   private(set) var needsYouTotal = 0
   @ObservationIgnored private(set) var summary = AgentAttentionSummary.empty
@@ -274,7 +277,7 @@ extension EngineClient {
   /// Whether any agent works.
   public var agentWorking: Bool { connected && attentionTracker.anyWorking }
 
-  /// How many agent panes need the person, in every workspace (the top bar's badge).
+  /// How many panes need the person, in every workspace (the top bar's badge).
   public var needsYouCount: Int { connected ? attentionTracker.needsYouTotal : 0 }
 
   /// The rows of the needs-you inbox. A view that reads them runs again when a state, a name or a
@@ -282,7 +285,7 @@ extension EngineClient {
   public func needsYouRows() -> [NeedsYouRow] {
     guard connected else { return [] }
     return NeedsYouPolicy.rows(
-      workspaces: workspaces, panes: panes(mode: .agent), states: attentionTracker.inboxStates,
+      workspaces: workspaces, panes: panes, states: attentionTracker.inboxStates,
       view: { self.agentPanes[$0] })
   }
 
@@ -302,6 +305,9 @@ extension EngineClient {
 
   /// The summary follows the panes and their requests: it is made again when either changes.
   func watchAttention() {
+    paneStore.willChange = { [weak self] before, pane in
+      self?.agentPanes.noteTerminal(pane, before: before.state)
+    }
     paneStore.didChange = { [weak self] in self?.attentionTracker.refresh() }
     agentPanes.attentionChanged = { [weak self] in self?.attentionTracker.refresh() }
   }

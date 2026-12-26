@@ -15,7 +15,9 @@ use crate::{
         user_cli::Version,
     },
     errors::{self, Result},
+    npm_manifest,
     streak::{Streak, first_failure},
+    terminal_foreground::without_shared_server,
 };
 use serde_json::{Value, json};
 use soyeht_platform::{
@@ -26,13 +28,13 @@ use soyeht_protocol::handshake::{HOOK_TIMEOUT_SECONDS, PANE_BINDING_ENV};
 use soyeht_ptyd::wire::GEMINI_SYSTEM_DEFAULTS_ENV;
 use std::{
     collections::BTreeMap,
-    io::Read,
+    io,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
 const CODEX: &str = "registry.codex-acp";
-const GEMINI: &str = "registry.gemini";
+pub(crate) const GEMINI: &str = "registry.gemini";
 const CURSOR: &str = "registry.cursor";
 const OPENCODE: &str = "registry.opencode";
 const ANTIGRAVITY: &str = "registry.antigravity-acp";
@@ -49,11 +51,12 @@ const LINE_HOOKS: bool = !cfg!(windows);
 const HOOK_TIMEOUT_MS: u64 = HOOK_TIMEOUT_SECONDS * 1_000;
 /// The package Gemini CLI is installed as; its manifest says the release.
 const GEMINI_PACKAGE: &str = "@google/gemini-cli";
+const CLAUDE_PACKAGE: &str = "@anthropic-ai/claude-code";
+/// The first Claude Code release with the hook of a turn that an API error ends.
+const TURN_FAILURE_FROM: Version = Version::new(2, 1, 78);
 /// The first Gemini CLI release that reads a system-defaults file only when the file and every
 /// folder above it are root's, and warns about any other (ADR 0194, "Gemini CLI from 0.60.0").
 const GEMINI_ROOT_OWNED_DEFAULTS: Version = Version::new(0, 60, 0);
-/// The most of a package manifest that is read.
-const MANIFEST_BYTES: u64 = 64 * 1024;
 
 /// What a harness is started with, after its program.
 #[derive(Default)]
@@ -66,9 +69,89 @@ pub(super) struct Start {
     pub(super) log: String,
 }
 
+/// How a harness is told to say which session it is: one for each harness a terminal pane can
+/// start.
+#[derive(Clone, Copy)]
+enum Way {
+    Claude,
+    Codex,
+    Gemini,
+    Cursor,
+    Opencode,
+    Antigravity,
+}
+
+/// Every harness a terminal pane can start, by its registry id.
+const WAYS: [(&str, Way); 6] = [
+    (CLAUDE_HARNESS_ID, Way::Claude),
+    (CODEX, Way::Codex),
+    (GEMINI, Way::Gemini),
+    (CURSOR, Way::Cursor),
+    (OPENCODE, Way::Opencode),
+    (ANTIGRAVITY, Way::Antigravity),
+];
+
+fn way(harness: &str) -> Option<Way> {
+    WAYS.iter()
+        .find(|(id, _)| *id == harness)
+        .map(|(_, way)| *way)
+}
+
+/// How Gemini CLI is told its session, which its release decides.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum GeminiWay {
+    /// From 0.60.0 it is given the id of the session.
+    Id,
+    /// Before, by the hook of a system-defaults file.
+    Hook,
+    /// Not at all: the release cannot be told, or the hook cannot be given here.
+    Untold,
+}
+
+/// [`GeminiWay`] of the `release` found, on a system where the hooks of one command line are
+/// given (`line_hooks`) and where the machine has Gemini defaults of its own or not
+/// (`defaults_taken`).
+fn gemini_way(
+    release: Option<Version>,
+    line_hooks: bool,
+    defaults_taken: impl FnOnce() -> bool,
+) -> GeminiWay {
+    match release {
+        Some(release) if release >= GEMINI_ROOT_OWNED_DEFAULTS => GeminiWay::Id,
+        Some(_) if line_hooks && !defaults_taken() => GeminiWay::Hook,
+        _ => GeminiWay::Untold,
+    }
+}
+
+/// Whether a harness started this way is told to say its session, on a system where the hooks
+/// of one command line are given (`line_hooks`); for Gemini CLI, `gemini` says how it is told.
+/// Where it is not, the pane starts with no hook and is `unbound`.
+fn told(way: Way, line_hooks: bool, gemini: impl FnOnce() -> GeminiWay) -> bool {
+    match way {
+        Way::Claude | Way::Opencode | Way::Antigravity => true,
+        Way::Codex | Way::Cursor => line_hooks,
+        Way::Gemini => gemini() != GeminiWay::Untold,
+    }
+}
+
+/// Whether a pane started with `harness` starts bound here. `program` gives the harness's own
+/// program (a canonical path), looked for only when there is a way to tell the harness: a
+/// harness this machine does not have starts nothing. It reads the disk.
+pub(super) fn starts_bound(harness: &str, program: impl FnOnce() -> Option<PathBuf>) -> bool {
+    way(harness).is_some_and(|way| {
+        program().is_some_and(|program| {
+            told(way, LINE_HOOKS, || {
+                let release = installed_release(&program, GEMINI_PACKAGE);
+                gemini_way(release, LINE_HOOKS, gemini_defaults_taken)
+            })
+        })
+    })
+}
+
 /// The arguments and environment that make `harness`, installed as `program` (a canonical path),
 /// tell its session, for the pane whose process is `instance_key`. A harness this does not know
-/// has no way to be told, so no pane starts it.
+/// has no way to be told, so no pane starts it. It reads the package of the program for its release
+/// and writes the files of the launch, so it refuses a thread that holds the Core lock.
 pub(super) fn start(
     data_directory: &Path,
     harness: &str,
@@ -77,17 +160,28 @@ pub(super) fn start(
     hook_binding: &Binding,
     tools: &Tools,
 ) -> Result<Start> {
-    match harness {
-        CLAUDE_HARNESS_ID => claude(data_directory, hook_binding, tools),
-        CODEX => codex(data_directory, tools),
-        GEMINI => gemini(data_directory, program),
-        CURSOR => cursor(data_directory),
-        OPENCODE => Ok(opencode()),
-        ANTIGRAVITY => antigravity(data_directory, instance_key),
-        _ => Err(errors::harness_unavailable(
+    crate::disk_walk::refuse_under_lock("the preparation of a harness")
+        .map_err(|refused| errors::internal(refused.to_string()))?;
+    let Some(way) = way(harness) else {
+        return Err(errors::harness_unavailable(
             "Harness has no session-scoped terminal hook integration",
-        )),
+        ));
+    };
+    match way {
+        Way::Claude => claude(data_directory, program, hook_binding, tools),
+        Way::Codex => codex(data_directory, program, LINE_HOOKS, tools),
+        Way::Gemini => gemini(data_directory, program),
+        Way::Cursor => cursor(data_directory),
+        Way::Opencode => Ok(opencode()),
+        Way::Antigravity => antigravity(data_directory, instance_key),
     }
+}
+
+/// Whether the launch of `harness` gives it hooks that tell when a prompt is sent and when a turn
+/// ends, on a system where the header of a message is known to reach its prompt as it was typed: on
+/// Windows its arrow and dot were seen to arrive as other characters.
+pub(crate) fn tells_turns(harness: &str) -> bool {
+    LINE_HOOKS && matches!(harness, CLAUDE_HARNESS_ID | CODEX)
 }
 
 /// The launches that went without a server they could have had: logged at the first and at each
@@ -144,11 +238,19 @@ impl Tools {
 /// server, which is added to the person's own and inherits the pane's environment. `--mcp-config`
 /// takes every word up to the next option, so it is never the last one. Where an administrator
 /// manages the servers Claude Code refuses to start with the option, so the pane starts without the
-/// server, as it does when the server is not installed.
-fn claude(data_directory: &Path, hook_binding: &Binding, tools: &Tools) -> Result<Start> {
+/// server, as it does when the server is not installed. The hook of a failed turn is written only
+/// for a release its package shows to have it: of one installed another way it is not known.
+fn claude(
+    data_directory: &Path,
+    program: &Path,
+    hook_binding: &Binding,
+    tools: &Tools,
+) -> Result<Start> {
     let session_id = uuid::Uuid::new_v4().to_string();
     let mut settings = terminal_hook_settings(data_directory, hook_binding)?;
-    add_view_hooks(&mut settings, data_directory)?;
+    let turn_failure = installed_release(program, CLAUDE_PACKAGE)
+        .is_some_and(|release| release >= TURN_FAILURE_FROM);
+    add_view_hooks(&mut settings, data_directory, turn_failure)?;
     let mut args = Vec::new();
     if let Some((server, server_args)) = &tools.server
         && !defaults_taken(&tools.claude_managed)
@@ -201,8 +303,12 @@ const CODEX_HOOK_EVENTS: [&str; 5] = [
 /// `-c` overrides one value of the configuration for this launch, and the hooks it gives are added
 /// to the person's own (they are all run). Its hooks run only once the person has trusted them: the
 /// first prompt of a session asks, once, and Codex keeps the answer. Its `SessionStart` runs when
-/// the session's first prompt is sent.
-fn codex(data_directory: &Path, tools: &Tools) -> Result<Start> {
+/// the session's first prompt is sent. Where its hooks cannot be given (`hooks`), it still gets
+/// what needs none, the Soyeht server.
+///
+/// Without its shared server the commands it runs have the binding of this pane and not that of the
+/// first pane it was started in (ADR 0223).
+fn codex(data_directory: &Path, program: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
     let mut args = match &tools.server {
         Some((server, server_args)) => {
             let overrides = codex_server(server, server_args, cfg!(windows));
@@ -213,7 +319,7 @@ fn codex(data_directory: &Path, tools: &Tools) -> Result<Start> {
         }
         None => Vec::new(),
     };
-    if LINE_HOOKS {
+    if hooks {
         let line = toml_string(&session_hook_line(data_directory, CODEX)?);
         args.extend(CODEX_HOOK_EVENTS.iter().flat_map(|event| {
             [
@@ -222,6 +328,7 @@ fn codex(data_directory: &Path, tools: &Tools) -> Result<Start> {
             ]
         }));
     }
+    args.extend(without_shared_server(CODEX, program).map(str::to_owned));
     Ok(Start {
         args,
         ..Start::default()
@@ -248,9 +355,10 @@ const GEMINI_HOOK_EVENTS: [&str; 5] = [
 /// session is given the id Soyeht chooses (`--session-id`) and no hook. A program whose release
 /// cannot be told is given neither: it might warn about the file, or refuse the flag.
 fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
-    match installed_release(program, GEMINI_PACKAGE) {
-        Some(release) if release < GEMINI_ROOT_OWNED_DEFAULTS => {}
-        Some(_) => {
+    let release = installed_release(program, GEMINI_PACKAGE);
+    match gemini_way(release, LINE_HOOKS, gemini_defaults_taken) {
+        GeminiWay::Hook => {}
+        GeminiWay::Id => {
             let session_id = uuid::Uuid::new_v4().to_string();
             return Ok(Start {
                 args: vec!["--session-id".into(), session_id.clone()],
@@ -258,15 +366,14 @@ fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
                 ..Start::default()
             });
         }
-        None => {
-            log::Line::new("engine.harness_release_unknown")
-                .field("harness", GEMINI)
-                .emit();
+        GeminiWay::Untold => {
+            if release.is_none() {
+                log::Line::new("engine.harness_release_unknown")
+                    .field("harness", GEMINI)
+                    .emit();
+            }
             return Ok(Start::default());
         }
-    }
-    if !LINE_HOOKS || gemini_defaults_taken() {
-        return Ok(Start::default());
     }
     let handler = json!({
         "type":"command",
@@ -290,30 +397,18 @@ fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
 /// script that starts it) or a manifest that does not say. It reads a few small files and runs
 /// nothing.
 fn installed_release(program: &Path, package: &str) -> Option<Version> {
-    program
-        .ancestors()
-        .skip(1)
-        .filter_map(|folder| manifest(&folder.join("package.json")))
-        .find(|manifest| manifest["name"] == package)?["version"]
-        .as_str()
-        .and_then(Version::parse)
-}
-
-/// The JSON of the plain file at `path`, if there is one. Anything else there (a pipe would hold
-/// this thread for ever) is not read.
-fn manifest(path: &Path) -> Option<Value> {
-    if !path.metadata().is_ok_and(|metadata| metadata.is_file()) {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    let read = std::fs::File::open(path)
-        .and_then(|file| file.take(MANIFEST_BYTES).read_to_end(&mut bytes));
-    if let Err(error) = read {
-        log::failure("engine.harness_manifest_unread", &error);
-        return None;
-    }
-    // ignored: a manifest that is not JSON names no package, and the walk goes on
-    serde_json::from_slice(&bytes).ok()
+    let named = |folder: &Path| match npm_manifest::read(folder) {
+        Ok(manifest) => (manifest.name.as_deref() == Some(package)).then_some(manifest),
+        // Most folders above a program have none.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            npm_manifest::unread(&error);
+            None
+        }
+    };
+    let manifest = program.ancestors().skip(1).find_map(named)?;
+    npm_manifest::was_read();
+    manifest.version.as_deref().and_then(Version::parse)
 }
 
 /// Whether the machine already has a Gemini system-defaults file at the place the program looks for

@@ -1,5 +1,7 @@
 import Foundation
+import Observation
 import SoyehtProtocol
+import SwiftUI
 import Testing
 
 @testable import SoyehtClient
@@ -43,7 +45,7 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
   #expect(replica.trust(for: "new") == .undecided)
   #expect(replica.needsDecision("new"))
   #expect(replica.isRestricted("new"))
-  #expect(replica.promptedWorkspace(selected: "new") == "new")
+  #expect(replica.promptedWorkspace(selected: "new", folder: nil) == "new")
 }
 
 @MainActor @Test func undecidedBehavesAsRestrictedAndAnUnlistedWorkspaceIsNotClaimed() {
@@ -69,7 +71,7 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
   replica.load([entry("u", .undecided)])
   replica.putOff("u")
   #expect(!replica.needsDecision("u"))
-  #expect(replica.promptedWorkspace(selected: "u") == nil)
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == nil)
   replica.reset()
   replica.load([entry("u", .undecided)])
   #expect(!replica.needsDecision("u"))
@@ -87,20 +89,20 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
 @MainActor @Test func theSheetAsksAboutTheSelectedWorkspaceOnceAndAReviewReopensIt() {
   let replica = ProjectTrustReplica()
   replica.load([entry("u", .undecided), entry("r", .restricted)])
-  #expect(replica.promptedWorkspace(selected: "u") == "u")
-  #expect(replica.promptedWorkspace(selected: "r") == nil)
-  #expect(replica.promptedWorkspace(selected: nil) == nil)
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == "u")
+  #expect(replica.promptedWorkspace(selected: "r", folder: nil) == nil)
+  #expect(replica.promptedWorkspace(selected: nil, folder: nil) == nil)
 
   replica.putOff("u")
-  #expect(replica.promptedWorkspace(selected: "u") == nil)
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == nil)
   replica.requestReview("r")
-  #expect(replica.promptedWorkspace(selected: "u") == "r")
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == "r")
   replica.requestReview("u")
   #expect(replica.needsDecision("u"))
 
   replica.apply(changed(["u"], .restricted))
   #expect(replica.requested == nil)
-  #expect(replica.promptedWorkspace(selected: "u") == nil)
+  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == nil)
 }
 
 @MainActor @Test func closingAWorkspaceDropsItsTrust() {
@@ -183,31 +185,237 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
   #expect(Set(keys).count == 2)
 }
 
-/// A client whose engine fails the answer to "Trust this folder?" with `failure`, after the
-/// answer was given: what the person is told, and whether the question stays off.
-@MainActor private func refusedAnswer(_ failure: ClientFailure) async -> EngineClient {
-  let socket = "/tmp/project-trust-refused-\(UUID().uuidString.prefix(8)).sock"
-  let client = EngineClient(socket: socket)
-  client.projectTrust.load([entry("a", .undecided)])
+private let refusalWords =
+  "This engine does not carry the Soyeht signature, so it cannot tell the Soyeht app from other programs and takes no trust answer; install the signed engine (docs/dev-local.md)"
+
+private let refusal = ClientFailure.remote(ErrorKind.forbidden_role.rawValue, refusalWords)
+
+/// A client connected to a scripted engine that answered nothing yet about two workspaces over
+/// one folder (`a`, `b`) and one over another (`c`). The engine fails every answer with `failure`.
+@MainActor private func undecidedClient(failing failure: ClientFailure) -> EngineClient {
+  let client = EngineClient(socket: "/tmp/project-trust-\(UUID().uuidString.prefix(8)).sock")
+  client.connected = true
+  for (id, path) in [("a", "/work/one"), ("b", "/work/one"), ("c", "/work/two")] {
+    client.upsertWorkspace(
+      Workspace(workspaceId: id, name: id, path: path, layout: .object([:])))
+  }
+  client.projectTrust.load(["a", "b", "c"].map { entry($0, .undecided) })
   client.requestStub = { _, _ in throw failure }
-  let accepted = await client.setProjectTrust(workspaceId: "a", to: .trusted)
-  #expect(!accepted)
-  #expect(client.projectTrust.trust(for: "a") == .undecided)
-  #expect(!client.projectTrust.needsDecision("a"))
   return client
 }
 
-@MainActor @Test func aFailedAnswerShowsThePolicyText() async {
-  let client = await refusedAnswer(
-    .remote(ErrorKind.internal_error.rawValue, "database is locked"))
-  #expect(client.problem == ClientPolicy.projectTrustFailed)
+private func notice(
+  _ message: String, reason: String? = nil, about workspaceId: String = "a"
+) -> ProjectTrustSheetContent {
+  .notRecorded(ProjectTrustNotice(workspaceId: workspaceId, message: message, reason: reason))
 }
 
-@MainActor @Test func aRefusedRoleSaysWhyInTheEnginesWords() async {
-  let words =
-    "This engine does not carry the Soyeht signature, so it cannot tell the Soyeht app from other programs and takes no trust answer; install the signed engine (docs/dev-local.md)"
-  let client = await refusedAnswer(.remote(ErrorKind.forbidden_role.rawValue, words))
-  #expect(client.problem == words)
+/// Whether what `read` looks at tells the views it changed while `change` runs: without that, a
+/// sheet on screen stays as it was drawn.
+@MainActor private func redraws(
+  _ read: () -> Void, when change: @MainActor () async -> Void
+) async -> Bool {
+  nonisolated(unsafe) var changed = false
+  withObservationTracking(read) { changed = true }
+  await change()
+  return changed
+}
+
+@MainActor @Test func puttingTheQuestionOffRedrawsTheSheet() async {
+  let client = undecidedClient(failing: refusal)
+  let prompt = client.projectTrustPrompt(selected: "a")
+  #expect(prompt.wrappedValue)
+  let redrawn = await redraws(
+    { _ = prompt.wrappedValue }, when: { prompt.wrappedValue = false })
+  #expect(redrawn)
+  #expect(!prompt.wrappedValue)
+  #expect(client.projectTrust.trust(for: "a") == .undecided)
+}
+
+@MainActor @Test func aRefusedAnswerRedrawsTheSheet() async {
+  let client = undecidedClient(failing: refusal)
+  let redrawn = await redraws(
+    { _ = client.projectTrust.promptedWorkspace(selected: "a", folder: nil) },
+    when: { await client.setProjectTrust(workspaceId: "a", to: .trusted) })
+  #expect(redrawn)
+  #expect(client.projectTrust.promptedWorkspace(selected: "a", folder: nil) == nil)
+}
+
+@MainActor @Test func aRefusedAnswerIsSaidInPlaceOfTheQuestionAndCanBeClosed() async {
+  let client = undecidedClient(failing: refusal)
+  #expect(client.projectTrustSheet(selected: "a") == .question(workspaceId: "a"))
+
+  #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
+
+  #expect(
+    client.projectTrustSheet(selected: "a")
+      == notice(ClientPolicy.projectTrustRefusedRestricted, reason: refusalWords))
+  #expect(client.projectTrust.trust(for: "a") == .undecided)
+  #expect(client.projectTrust.isRestricted("a"))
+  // The sheet says it: no second alert waits behind it.
+  #expect(client.problem == nil)
+
+  client.projectTrustPrompt(selected: "a").wrappedValue = false
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+  #expect(!client.projectTrustPrompt(selected: "a").wrappedValue)
+}
+
+@MainActor @Test func aRefusedFolderIsNotAskedAboutAgainInTheRun() async {
+  let client = undecidedClient(failing: refusal)
+  await client.setProjectTrust(workspaceId: "a", to: .restricted)
+  client.closeProjectTrustSheet(selected: "a")
+
+  // The same workspace selected again, another over its folder, and both after a reconnect.
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+  #expect(client.projectTrustSheet(selected: "b") == nil)
+  for replica in client.replicas { replica.reset() }
+  client.projectTrust.load(["a", "b", "c"].map { entry($0, .undecided) })
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+  #expect(client.projectTrustSheet(selected: "b") == nil)
+  // Another folder has its own question.
+  #expect(client.projectTrustSheet(selected: "c") == .question(workspaceId: "c"))
+}
+
+@MainActor @Test func theQuestionOpenedAgainTakesALaterAcceptedAnswer() async {
+  let client = undecidedClient(failing: refusal)
+  await client.setProjectTrust(workspaceId: "a", to: .trusted)
+  client.closeProjectTrustSheet(selected: "a")
+
+  client.projectTrust.requestReview("a")
+  #expect(client.projectTrustSheet(selected: "a") == .question(workspaceId: "a"))
+  client.requestStub = { _, _ in
+    try .encoded(ProjectTrustSetResult(workspaceIds: ["a", "b"], trust: .trusted))
+  }
+  #expect(await client.setProjectTrust(workspaceId: "a", to: .trusted))
+
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+  #expect(client.projectTrust.trust(for: "a") == .trusted)
+  // The folder has an answer now: a later workspace over it that is undecided is asked about.
+  client.upsertWorkspace(
+    Workspace(workspaceId: "d", name: "d", path: "/work/one", layout: .object([:])))
+  client.projectTrust.apply(changed(["d"], .undecided))
+  #expect(client.projectTrustSheet(selected: "d") == .question(workspaceId: "d"))
+}
+
+@MainActor @Test func aRefusedReviewOfATrustedFolderSaysItStaysTrusted() async {
+  let client = undecidedClient(failing: refusal)
+  client.projectTrust.load([entry("a", .trusted)])
+  client.projectTrust.requestReview("a")
+
+  await client.setProjectTrust(workspaceId: "a", to: .restricted)
+
+  #expect(
+    client.projectTrustSheet(selected: "a")
+      == notice(ClientPolicy.projectTrustRefusedTrusted, reason: refusalWords))
+  client.closeProjectTrustSheet(selected: "a")
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+}
+
+@MainActor @Test func aConnectionLostInTheMiddleOfAnAnswerLeavesASheetThatCloses() async {
+  let client = undecidedClient(failing: .disconnected)
+  // What the client does when the connection ends: the replicas forget the engine's answers.
+  client.requestStub = { _, _ in
+    for replica in client.replicas { replica.reset() }
+    throw ClientFailure.disconnected
+  }
+
+  #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
+
+  // Nothing is claimed about the folder: the engine may have taken the answer.
+  #expect(
+    client.projectTrustSheet(selected: "a")
+      == notice(
+        ClientPolicy.projectTrustFailed, reason: ClientFailure.disconnected.localizedDescription))
+  client.closeProjectTrustSheet(selected: "a")
+  client.projectTrust.load([entry("a", .undecided)])
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+}
+
+/// Whatever an answer fails with, the question gives way to a sheet that says why and closes.
+@MainActor
+@Test(
+  arguments: [
+    ClientFailure.remote(ErrorKind.internal_error.rawValue, "database is locked"),
+    ClientFailure.requestTimeout("project.trust.set"),
+    ClientFailure.requestLineFull("project.trust.set"),
+    ClientFailure.disconnected, URLError(.timedOut),
+  ] as [any Error & Sendable])
+func everyFailedAnswerFreesTheQuestionAndSaysWhy(_ failure: any Error & Sendable) async {
+  let client = undecidedClient(failing: refusal)
+  client.requestStub = { _, _ in throw failure }
+
+  #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
+
+  #expect(
+    client.projectTrustSheet(selected: "a")
+      == notice(ClientPolicy.projectTrustFailed, reason: failure.localizedDescription))
+  #expect(client.problem == nil, "nothing waits behind the sheet")
+  client.closeProjectTrustSheet(selected: "a")
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+}
+
+/// Putting a question off lasts as long as the app runs: the engine still has the folder
+/// undecided, so the next launch asks.
+@MainActor @Test func aFailedAnswerIsAskedAgainAtTheNextLaunch() async {
+  let first = undecidedClient(failing: refusal)
+  await first.setProjectTrust(workspaceId: "a", to: .trusted)
+  first.closeProjectTrustSheet(selected: "a")
+  #expect(first.projectTrustSheet(selected: "a") == nil)
+
+  let next = undecidedClient(failing: refusal)
+  #expect(next.projectTrustSheet(selected: "a") == .question(workspaceId: "a"))
+}
+
+@MainActor @Test func aCancelledAnswerFreesTheQuestionAndSaysNothing() async {
+  let client = undecidedClient(failing: refusal)
+  client.requestStub = { _, _ in throw CancellationError() }
+
+  #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
+
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+  #expect(client.projectTrust.notice == nil)
+  #expect(client.problem == nil)
+}
+
+/// After a timeout the engine may have taken the answer, and says so with the change event.
+@MainActor @Test func aTrustChangeForTheWorkspaceEndsWhatTheSheetHadToSay() async {
+  let client = undecidedClient(failing: .requestTimeout("project.trust.set"))
+  await client.setProjectTrust(workspaceId: "a", to: .trusted)
+
+  client.projectTrust.apply(changed(["elsewhere"], .trusted))
+  #expect(client.projectTrust.notice != nil)
+
+  client.projectTrust.apply(changed(["a"], .trusted))
+  #expect(client.projectTrust.notice == nil)
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+}
+
+/// Quitting, or any other way the question leaves the screen without a button, is not an answer:
+/// nothing is sent, and the next launch asks.
+@MainActor @Test func leavingTheQuestionSendsNoAnswerAndTheNextLaunchAsks() async {
+  let client = undecidedClient(failing: refusal)
+  var sent = 0
+  client.requestStub = { _, _ in
+    sent += 1
+    throw refusal
+  }
+
+  client.projectTrustPrompt(selected: "a").wrappedValue = false
+  // A request started by the dismissal would be on its way by the end of this wait.
+  await settle(within: .zero) { sent > 0 }
+
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+  #expect(sent == 0)
+  #expect(client.projectTrust.trust(for: "a") == .undecided)
+  let next = undecidedClient(failing: refusal)
+  #expect(next.projectTrustSheet(selected: "a") == .question(workspaceId: "a"))
+}
+
+@MainActor @Test func closingAWorkspaceDropsWhatItsSheetHadToSay() async {
+  let client = undecidedClient(failing: refusal)
+  await client.setProjectTrust(workspaceId: "a", to: .trusted)
+  client.forgetWorkspace("a")
+  #expect(client.projectTrust.notice == nil)
 }
 
 @Test func theSheetSaysWhatTheClientPolicySays() {
@@ -218,9 +426,9 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
       == [ClientPolicy.projectTrustRestrict, ClientPolicy.projectTrustTrust])
 }
 
-@Test func keepingTheFolderRestrictedIsTheOnlyDefault() {
-  let defaults = ProjectTrustPresentation.choices.filter(\.isDefault)
-  #expect(defaults.map(\.choice) == [.restricted])
+@Test func keepingTheFolderRestrictedIsTheOnlyProminentChoice() {
+  let prominent = ProjectTrustPresentation.choices.filter(\.isProminent)
+  #expect(prominent.map(\.choice) == [.restricted])
   #expect(ProjectTrustPresentation.choices.map(\.choice) == [.restricted, .trusted])
 }
 

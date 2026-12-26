@@ -130,16 +130,17 @@ pub(super) fn prepare(core: &mut Core, connection: &str, params: &Value) -> Resu
 /// The row of a move of the pane `pane` to `peer` that begins now.
 fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer) -> Result<MoveRow> {
     let now = core.now_unix();
+    let held = &core.pane(pane)?.stored.pane;
     Ok(MoveRow {
         move_id: move_id.to_owned(),
         side: MoveSide::Source,
         state: MoveState::Preparing,
         pane_id: Some(pane.to_owned()),
-        workspace_id: Some(core.pane(pane)?.stored.pane.workspace_id.clone()),
+        workspace_id: Some(held.workspace_id.clone()),
         peer,
         reason: None,
         branch: None,
-        repository: None,
+        repository: Some(held.cwd.clone()),
         worktree: None,
         head: None,
         manifest: None,
@@ -148,6 +149,17 @@ fn source_row(core: &Core, move_id: &str, pane: &str, peer: MovePeer) -> Result<
         created_unix: now,
         updated_unix: now,
     })
+}
+
+/// [`source_row`] for the tests of the other steps of a move.
+#[cfg(test)]
+pub(super) fn row_of_a_test(
+    core: &Core,
+    move_id: &str,
+    pane: &str,
+    peer: MovePeer,
+) -> Result<MoveRow> {
+    source_row(core, move_id, pane, peer)
 }
 
 fn reply(move_id: &str, state: MoveState) -> Result<Outcome> {
@@ -206,15 +218,7 @@ fn stop_the_turn(
 /// packing, which also starts again after a restart (contract 26, section 8.2).
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
     // The pane carries its move, so a tick with no move preparing asks the store nothing.
-    let preparing = core.panes.values().any(|running| {
-        running
-            .stored
-            .pane
-            .r#move
-            .as_ref()
-            .is_some_and(|held| held.state == MoveState::Preparing)
-    });
-    if !preparing {
+    if !super::any_pane_is(core, MoveState::Preparing) {
         return Ok(());
     }
     let rows = moves::open(&core.store).map_err(errors::storage)?;
@@ -271,13 +275,12 @@ fn start_packing(core: &mut Core, row: &MoveRow) -> Result<()> {
     let pane_id = errors::required(row.pane_id.clone(), "The move has no pane")?;
     let pane = core.pane(&pane_id)?.stored.pane.clone();
     let state = core.agent_state(&pane_id)?;
-    let queue: Vec<_> = state.queue.iter().cloned().collect();
     let public = state.public(core.now_ms());
     let job = Job {
         data: core.directory.clone(),
         folder: PathBuf::from(&pane.cwd),
         move_id: row.move_id.clone(),
-        transcript: artifacts::transcript(&core.store, &pane_id, &queue)?,
+        transcript: artifacts::transcript(&core.store, &pane_id, &state)?,
         pane: MovePaneSpec {
             name: pane.name.clone(),
             harness: state.launch.id.clone(),

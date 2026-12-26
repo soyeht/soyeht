@@ -46,7 +46,7 @@ extension EngineClient {
     guard let refusal = EditorOpenRefusal(error: error, path: path) else {
       // The dialog is about this open now; an earlier refusal described another file.
       editorWorkspace.refusals[workspaceId] = nil
-      problem = error.localizedDescription
+      tell(error)
       return
     }
     editorWorkspace.refusals[workspaceId] = refusal

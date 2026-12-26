@@ -14,7 +14,7 @@ use crate::{
 };
 use gpui::{Context, Entity, FocusHandle, ScrollHandle};
 use soyeht_client::{
-    State,
+    State, account,
     agent::{disclosure::Disclosures, window::TranscriptWindow},
     attachments::Staged,
     composer::DraftBeat,
@@ -63,8 +63,12 @@ pub(crate) struct PaneUi {
     pub conflict_keys: Option<ConflictKeys>,
     /// Closing the pane waits for the person's answer to this question.
     pub closing: Option<Closing>,
+    /// Yes to that question loses edits the engine does not have.
+    pub closing_loses: bool,
     /// Starting the pane's conversation over waits for the person's answer.
     pub starting_over: bool,
+    /// Signing the pane's agent out waits for the person's answer.
+    pub signing_out: bool,
     /// What a web pane keeps: the page on screen and the address line.
     pub web: WebUi,
     /// The conversation and the face of the pane when it is its workspace's avatar.
@@ -72,6 +76,14 @@ pub(crate) struct PaneUi {
     /// The size of the pane's body as the last frame laid it out, which decides the side the
     /// avatar is on.
     pub body: Option<(f32, f32)>,
+}
+
+/// What a question under a pane's header asks about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asked {
+    Close,
+    StartOver,
+    SignOut,
 }
 
 /// What the window keeps of a web pane besides the page itself.
@@ -100,15 +112,17 @@ impl PaneUi {
 }
 
 impl PaneUi {
-    /// The question the pane waits on, and whether it is the one starting over asks. Closing
-    /// comes first: it takes the pane with it.
-    pub fn question(&self) -> Option<(Closing, bool)> {
-        match &self.closing {
-            Some(closing) => Some((closing.clone(), false)),
-            None => self
-                .starting_over
-                .then(|| (pane_reset::confirmation(), true)),
+    /// The question the pane waits on, and what asked it. Closing comes first: it takes the pane
+    /// with it.
+    pub fn question(&self) -> Option<(Closing, Asked)> {
+        if let Some(closing) = &self.closing {
+            return Some((closing.clone(), Asked::Close));
         }
+        if self.starting_over {
+            return Some((pane_reset::confirmation(), Asked::StartOver));
+        }
+        self.signing_out
+            .then(|| (account::sign_out_question(), Asked::SignOut))
     }
 }
 
@@ -215,6 +229,15 @@ impl Workbench {
     /// Drops what is kept per pane for panes that are gone, and per message for messages that are.
     pub(crate) fn forget_closed_panes(&mut self) {
         self.panes.forget_closed(&self.state, &mut self.markdown);
+        if self.machines.in_view_is_local()
+            && self.state.connection == soyeht_client::Connection::Connected
+            && let Some(kept) = self.kept_drafts.as_mut()
+        {
+            kept.prune(
+                self.state.panes().iter().map(|pane| pane.pane_id.as_str()),
+                std::time::Instant::now(),
+            );
+        }
         self.state.forget_closed_panels();
         let open = |id: &String| {
             self.state
@@ -261,6 +284,14 @@ impl Workbench {
             this.complete_slash(&owner, *event, cx)
         })
         .detach();
+        if self.machines.in_view_is_local()
+            && let Some(text) = self
+                .kept_drafts
+                .as_mut()
+                .and_then(|kept| kept.take_restored(pane_id))
+        {
+            field.update(cx, |field, cx| field.replace(&text, cx));
+        }
         self.panes.of(pane_id).field = Some(field.clone());
         field
     }
@@ -371,7 +402,9 @@ mod tests {
             writing: WritingUi::default(),
             conflict_keys: None,
             closing: Some(Closing::Immediately),
+            closing_loses: false,
             starting_over: true,
+            signing_out: true,
             web: WebUi::default(),
             avatar: Some(crate::avatar::pane::AvatarUi::new(
                 "avatar",

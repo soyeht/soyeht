@@ -381,10 +381,26 @@ fn assert_handover_replay(messages: &[Value], name: &str, later_prompt: &str) {
     );
 }
 
-fn switch_with_context_and_restart(harness: &str, name: &str) {
+/// The answer to the package is the first thing the new agent says, right after the marker.
+fn assert_continuation_reply(messages: &[Value]) {
+    let marker = messages
+        .iter()
+        .position(|message| message["kind"] == "handover")
+        .expect("the handover marker");
+    let reply = messages[marker..]
+        .iter()
+        .find(|message| message["role"] == "assistant" && message["kind"] == "message")
+        .expect("the new agent said nothing after the marker");
+    assert_eq!(reply["text"], "Echo: going on");
+}
+
+fn switch_with_context_and_restart(harness: &str, name: &str, state: &str) {
     let mut rig = Rig::new();
     let (mut client, pane) = rig.agent();
     rig.install_switch_harnesses();
+    // An agent answers the package; it does not repeat it, as the fake would.
+    fs::create_dir_all(rig.path.join(state)).unwrap();
+    fs::write(rig.path.join(state).join("first-turn"), "going on").unwrap();
     client.call(
         "pane.prompt",
         json!({"paneId":pane,"text":"before-switch","idempotencyKey":"handover-before"}),
@@ -402,19 +418,21 @@ fn switch_with_context_and_restart(harness: &str, name: &str) {
     assert_handover_replay(&live, name, "after-switch");
     client.wait_state(&pane, "idle");
     let live = transcript_items(&mut client, &pane);
+    assert_continuation_reply(&live);
     drop(client);
     let replayed = restart_and_wait_for_replay(&mut rig, &pane, &live);
     assert_handover_replay(&replayed, name, "after-switch");
+    assert_continuation_reply(&replayed);
 }
 
 #[test]
 fn harness_switch_replay_shows_a_marker_instead_of_the_internal_prompt() {
-    switch_with_context_and_restart("next-agent", "Next agent");
+    switch_with_context_and_restart("next-agent", "Next agent", "next-native");
 }
 
 #[test]
 fn harness_switch_replay_hides_a_continuation_prompt_replayed_in_chunks() {
-    switch_with_context_and_restart("chunked-agent", "Chunked Agent");
+    switch_with_context_and_restart("chunked-agent", "Chunked Agent", "chunked-native");
 }
 
 #[test]

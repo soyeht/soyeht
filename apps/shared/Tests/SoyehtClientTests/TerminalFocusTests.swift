@@ -17,16 +17,38 @@
     return window
   }
 
+  @MainActor private func selectedTerminal(_ client: EngineClient) -> some View {
+    MacTerminal(client: client, paneId: "pane-a", isShown: true)
+      .environment(\.paneKeyboard, PaneKeyboard.State(selected: true))
+  }
+
   private func terminal(in view: NSView) -> TerminalView? {
     if let terminal = view as? TerminalView { return terminal }
     return view.subviews.lazy.compactMap { terminal(in: $0) }.first
+  }
+
+  /// A terminal whose pane is selected, and a field over it that the person types in.
+  @MainActor private func typingInAFieldOverATerminal() async throws
+    -> (window: NSWindow, field: NSTextField, terminal: TerminalView)
+  {
+    let window = terminalWindow()
+    let host = NSHostingView(
+      rootView: selectedTerminal(EngineClient(socket: "/tmp/sn-render-only/engine.sock")))
+    let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 300, height: 30))
+    window.contentView = host
+    host.addSubview(field)
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(100))
+    let view = try #require(terminal(in: host))
+    #expect(window.makeFirstResponder(field))
+    return (window, field, view)
   }
 
   @MainActor @Test func terminalOwnsKeyboardFocusAfterAttachment() async throws {
     let window = terminalWindow()
     defer { window.close() }
     let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
-    let host = NSHostingView(rootView: MacTerminal(client: client, paneId: "pane-a"))
+    let host = NSHostingView(rootView: selectedTerminal(client))
     window.contentView = host
     host.layoutSubtreeIfNeeded()
     try await Task.sleep(for: .milliseconds(100))
@@ -69,17 +91,8 @@
   }
 
   @MainActor @Test func terminalLifecycleUpdateDoesNotStealFieldFocus() async throws {
-    let window = terminalWindow()
+    let (window, field, view) = try await typingInAFieldOverATerminal()
     defer { window.close() }
-    let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
-    let host = NSHostingView(rootView: MacTerminal(client: client, paneId: "pane-a"))
-    let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 300, height: 30))
-    window.contentView = host
-    host.addSubview(field)
-    host.layoutSubtreeIfNeeded()
-    try await Task.sleep(for: .milliseconds(100))
-    let view = try #require(terminal(in: host))
-    #expect(window.makeFirstResponder(field))
     #expect(window.firstResponder is NSTextView)
 
     view.viewDidMoveToWindow()
@@ -88,17 +101,8 @@
   }
 
   @MainActor @Test func fieldKeepsEveryKeyAcrossTerminalLifecycleUpdate() async throws {
-    let window = terminalWindow()
+    let (window, field, view) = try await typingInAFieldOverATerminal()
     defer { window.close() }
-    let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
-    let host = NSHostingView(rootView: MacTerminal(client: client, paneId: "pane-a"))
-    let field = NSTextField(frame: NSRect(x: 20, y: 20, width: 300, height: 30))
-    window.contentView = host
-    host.addSubview(field)
-    host.layoutSubtreeIfNeeded()
-    try await Task.sleep(for: .milliseconds(100))
-    let view = try #require(terminal(in: host))
-    #expect(window.makeFirstResponder(field))
     view.viewDidMoveToWindow()
 
     let text = "controle-foco"

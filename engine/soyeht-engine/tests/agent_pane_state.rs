@@ -1,11 +1,14 @@
-//! What a pane reports while its agent session is open but no turn runs, and
-//! what a cancel with nothing to cancel does to the queue.
+//! What a pane reports while its agent session is open but no turn runs, and what a cancel does
+//! then: with nothing about to start, and with a message whose turn has not begun.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{thread, time::Duration};
 
+#[path = "support/disk_gate.rs"]
+mod disk_gate;
 mod support;
+use disk_gate::Gate;
 use support::*;
 
 #[test]
@@ -80,4 +83,64 @@ fn an_update_before_the_session_identity_does_not_stop_the_pane() {
     wait_until("the prompt did not run", || {
         client.pane(&pane)["phrase"] == "Agent turn ended"
     });
+}
+
+/// A person presses Stop before the turn of the message has begun. The gate holds the read of the
+/// message's file, so the message is still the next one of the queue when the cancel comes.
+#[test]
+fn a_cancel_before_the_turn_begins_stops_the_message_and_lets_the_computer_sleep() {
+    let rig = Rig::with_environment(&[("SOYEHT_TEST_KEEP_AWAKE_GRACE_MS", "300")]);
+    let (mut client, pane) = rig.agent();
+    let mut watcher = rig.subscribed_client();
+    let session = client.pane(&pane)["agent"]["sessionId"].clone();
+    for key in ["power.keepAwakeOnlyWhileAgentsWork", "power.keepAwake"] {
+        client.call(
+            "settings.set",
+            json!({"key":key,"value":true,"idempotencyKey":key}),
+        );
+    }
+    let gate = Gate::close(&rig, "session/prompt");
+    let sent = client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"with a file","idempotencyKey":"with-a-file",
+            "attachments":[{"kind":"text","name":"notes.md","mimeType":"text/markdown",
+                "bytes":"5","data":"bm90ZXM="}]}),
+    );
+    gate.wait_for(1);
+    wait_until("the lock was not taken for the message", || {
+        wake_lock(&mut client) == (json!("held"), Value::Null, false)
+    });
+
+    let answer = client.call(
+        "pane.cancel",
+        json!({"paneId":pane,"idempotencyKey":"stop"}),
+    );
+
+    assert_eq!(answer["cancelling"], true, "{answer}");
+    assert_eq!(answer["promptId"], sent["promptId"], "{answer}");
+    let ended = watcher.wait_for_notification("pane.turn_ended", |_| true);
+    assert_eq!(ended["promptId"], sent["promptId"]);
+    assert_eq!(ended["stopReason"], "cancelled");
+    wait_until("the lock was not let go", || {
+        wake_lock(&mut client) == (json!("paused"), json!("no_agent_working"), false)
+    });
+    let said: Vec<Value> = transcript_items(&mut client, &pane)
+        .iter()
+        .map(|item| item["text"].clone())
+        .collect();
+    assert_eq!(said, ["with a file", "Turn cancelled by the user."]);
+    let view = client.pane(&pane);
+    assert_eq!(view["state"], "idle", "{view}");
+    assert_eq!(view["agent"]["queue"], json!([]), "{view}");
+
+    // The file is read at last, and its message is gone: the agent gets only the next one.
+    drop(gate);
+    client.call(
+        "pane.prompt",
+        json!({"paneId":pane,"text":"hello","idempotencyKey":"after-stop"}),
+    );
+    watcher.wait_for_notification("pane.turn_ended", |ended| ended["stopReason"] == "end_turn");
+    let history = rig.native_session(session.as_str().unwrap())["history"].clone();
+    let asked: Vec<&Value> = history.as_array().unwrap().iter().map(|t| &t[0]).collect();
+    assert_eq!(asked, ["hello"]);
 }

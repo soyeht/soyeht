@@ -16,7 +16,7 @@ use std::{
     io::Write,
     sync::{
         Mutex, OnceLock, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::Duration,
@@ -27,14 +27,16 @@ const REQUEST_TIMEOUT: Duration = Duration::from_millis(client_policy::REQUEST_T
 
 /// How long `request` may wait for its answer. Most answer within the contract's request time.
 /// A switch of harness and a change of a configuration option wait on an agent that may start
-/// cold (30 to 35 seconds on a slow machine), and the keep-awake switch on the system taking or
-/// letting go of the wake lock; the engine gives each its own deadline: the
-/// client waits that deadline and the margin, as the Mac does (`engineDeadlineTimeout`). Giving
-/// up earlier shows a failure for a switch that then completes, and ends the connection.
+/// cold (30 to 35 seconds on a slow machine), a folder listing may wait on a question on the
+/// engine's screen and the keep-awake switch on the system taking or letting go of the wake lock;
+/// the engine gives each its own deadline: the client waits that deadline and the margin, as the
+/// Mac does (`engineDeadlineTimeout`). Giving up earlier shows a failure for a switch that then
+/// completes, and ends the connection.
 fn answer_deadline(request: &Request) -> Duration {
     let engine_seconds = match request {
         Request::PaneHarnessSwitch(_) => limits::HARNESS_SWITCH_TIMEOUT_SEC,
         Request::PaneConfigSet(_) => limits::NO_SIGNAL_SEC,
+        Request::FolderList(_) => limits::FOLDER_LIST_TIMEOUT_SEC,
         // The source pushes to the person's origin with its own access, which can take longer
         // than a request; the engine answers when it has finished or at this deadline.
         Request::MovePush(_) => limits::MOVE_PUSH_TIMEOUT_SEC,
@@ -90,6 +92,9 @@ pub struct Rpc {
     pending: Mutex<HashMap<u64, Pending>>,
     next_id: AtomicU64,
     close: Closer,
+    /// The connection ended or stopped answering: nothing sent on it now arrives, though the
+    /// application still holds it until the supervisor has taken it away.
+    lost: AtomicBool,
     /// Who the engine took this connection for, known once the handshake is done.
     actor: OnceLock<Actor>,
 }
@@ -102,6 +107,7 @@ impl Rpc {
             pending: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(first_id),
             close,
+            lost: AtomicBool::new(false),
             actor: OnceLock::new(),
         }
     }
@@ -189,7 +195,7 @@ impl Rpc {
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.lock_pending().remove(&id);
                 // A connection that stops answering is replaced, as the Mac client does.
-                (self.close)();
+                self.close();
                 Err(Error::Timeout(method))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error::Disconnected),
@@ -219,8 +225,14 @@ impl Rpc {
             .iter()
             .try_for_each(|frame| frame.write_to(&mut *writer))
             .and_then(|()| write_json(&mut *writer, message))
-            .and_then(|()| Ok(writer.flush()?))?;
-        Ok(())
+            .and_then(|()| Ok(writer.flush()?))
+            .map_err(|error| match error {
+                soyeht_protocol::Error::Io(_) => {
+                    self.lost.store(true, Ordering::SeqCst);
+                    Error::Disconnected
+                }
+                refused => refused.into(),
+            })
     }
 
     fn envelope(&self, request: &Request) -> Result<(String, Value, u64)> {
@@ -245,6 +257,7 @@ impl Rpc {
 
     /// The connection is gone: every waiting caller learns it.
     pub fn fail_all(&self) {
+        self.lost.store(true, Ordering::SeqCst);
         let waiting: Vec<Pending> = self.lock_pending().drain().map(|(_, p)| p).collect();
         for pending in waiting {
             pending.complete(Err(Error::Disconnected));
@@ -252,7 +265,12 @@ impl Rpc {
     }
 
     pub fn close(&self) {
+        self.lost.store(true, Ordering::SeqCst);
         (self.close)();
+    }
+
+    pub fn is_lost(&self) -> bool {
+        self.lost.load(Ordering::SeqCst)
     }
 
     fn lock_pending(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Pending>> {
@@ -283,6 +301,31 @@ mod tests {
         assert!(answer_deadline(&switch) > REQUEST_TIMEOUT * 4);
     }
 
+    /// A connection whose other end is gone.
+    struct Broken;
+
+    impl Write for Broken {
+        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+            Err(std::io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_connection_that_takes_no_more_is_lost_before_it_is_taken_away() {
+        let rpc = Rpc::new(Box::new(Broken), std::sync::Arc::new(|| {}), 1);
+        assert!(!rpc.is_lost());
+        let failed = rpc.call(&crate::commands::input_request("p", b"x"));
+        assert!(matches!(failed, Err(Error::Disconnected)));
+        assert!(rpc.is_lost());
+        let ended = Rpc::new(Box::new(std::io::sink()), std::sync::Arc::new(|| {}), 1);
+        ended.fail_all();
+        assert!(ended.is_lost());
+    }
+
     #[test]
     fn a_change_of_option_waits_for_the_engines_no_signal_deadline() {
         let set = request(
@@ -292,6 +335,16 @@ mod tests {
         assert_eq!(
             answer_deadline(&set),
             Duration::from_secs(limits::NO_SIGNAL_SEC as u64)
+                + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
+        );
+    }
+
+    #[test]
+    fn a_folder_listing_is_heard_to_say_that_it_is_late() {
+        let list = request("folder.list", json!({}));
+        assert_eq!(
+            answer_deadline(&list),
+            Duration::from_secs(limits::FOLDER_LIST_TIMEOUT_SEC as u64)
                 + Duration::from_millis(client_policy::ENGINE_DEADLINE_MARGIN_MS)
         );
     }

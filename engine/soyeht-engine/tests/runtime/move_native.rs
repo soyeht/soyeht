@@ -15,7 +15,7 @@ const NATIVE: Side<'static> = Side {
 
 /// The source commits and the target starts, which continues the conversation as `continue`
 /// says. The event `started` of the target.
-fn start(pair: &mut Pair, id: &str) -> Value {
+pub(super) fn start(pair: &mut Pair, id: &str) -> Value {
     start_as(pair, id, false)
 }
 
@@ -52,7 +52,7 @@ fn target_sessions(pair: &Pair) -> PathBuf {
 }
 
 /// The session the arrival's agent runs, once it runs one.
-fn arrival_session(pair: &mut Pair, pane: &str) -> String {
+pub(super) fn arrival_session(pair: &mut Pair, pane: &str) -> String {
     wait_until("the agent of the arrival", || {
         pair.to.pane(pane)["agent"]["sessionId"].is_string()
     });
@@ -62,7 +62,7 @@ fn arrival_session(pair: &mut Pair, pane: &str) -> String {
         .to_owned()
 }
 
-fn arrive(pair: &mut Pair, id: &str) -> String {
+pub(super) fn arrive(pair: &mut Pair, id: &str) -> String {
     pair.carry(id);
     let arrived = pair.materialize(id, true);
     arrived["paneId"].as_str().unwrap().to_owned()

@@ -51,8 +51,10 @@ private struct ThemePreferenceCard: View {
         Text(theme.displayName)
           .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: selected ? .semibold : .medium))
           .foregroundStyle(MacTheme.ink)
-          .lineLimit(1)
-        Spacer(minLength: 0)
+          // A long name takes a second line: every theme is named whole.
+          .lineLimit(2)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
         Image(systemName: selected ? "checkmark.circle.fill" : "circle")
           .font(.system(size: MacTheme.TypeScale.body, weight: .semibold))
           .foregroundStyle(selected ? MacTheme.accent : MacTheme.muted)

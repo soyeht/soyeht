@@ -57,3 +57,147 @@ import Testing
   drafts.discard("a")
   #expect(drafts.attachments(for: "a", linkHostFiles: false) !== first)
 }
+
+func makeDraftFolder() throws -> URL {
+  let folder = URL.temporaryDirectory.appending(path: "sn-drafts-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  return folder
+}
+
+/// The drafts a run of the app that keeps them in `folder` starts with.
+@MainActor private func openDrafts(in folder: URL) -> AgentPromptDrafts {
+  let drafts = AgentPromptDrafts()
+  drafts.keep(in: folder)
+  return drafts
+}
+
+/// Runs `body` with a folder of its own and takes the folder away.
+@MainActor private func withDraftFolder(
+  _ body: @MainActor (_ folder: URL, _ file: URL) async throws -> Void
+) async throws {
+  let folder = try makeDraftFolder()
+  // ignored: temporary test folder cleanup does not affect the test result
+  defer { try? FileManager.default.removeItem(at: folder) }
+  try await body(folder, folder.appending(path: AgentPromptDrafts.fileName))
+}
+
+@MainActor @Test func aKeptDraftComesBackInANewInstanceAfterFlush() async throws {
+  try await withDraftFolder { folder, _ in
+    let drafts = openDrafts(in: folder)
+    drafts.set("pick this up tomorrow", for: "p1")
+    drafts.flush()
+
+    let reloaded = openDrafts(in: folder)
+    #expect(reloaded.text(for: "p1") == "pick this up tomorrow")
+  }
+}
+
+@MainActor @Test func aDraftIsWrittenWithoutFlushAfterTyping() async throws {
+  try await withDraftFolder { folder, file in
+    let drafts = openDrafts(in: folder)
+    drafts.set("written on timer", for: "p1")
+
+    try await waitUntil { FileManager.default.fileExists(atPath: file.path) }
+    let reloaded = openDrafts(in: folder)
+    #expect(reloaded.text(for: "p1") == "written on timer")
+  }
+}
+
+@MainActor @Test func aTextInMemoryWinsOverTheFile() async throws {
+  try await withDraftFolder { folder, file in
+    try JSONEncoder().encode(["a": "from file", "b": "also from file"]).write(to: file)
+
+    let drafts = AgentPromptDrafts()
+    drafts.set("already typed", for: "a")
+    drafts.keep(in: folder)
+    #expect(drafts.text(for: "a") == "already typed")
+    #expect(drafts.text(for: "b") == "also from file")
+  }
+}
+
+@MainActor @Test func aDiscardedPaneIsRemovedFromTheFile() async throws {
+  try await withDraftFolder { folder, _ in
+    let drafts = openDrafts(in: folder)
+    drafts.set("gone soon", for: "p1")
+    drafts.flush()
+    drafts.discard("p1")
+    drafts.flush()
+
+    let reloaded = openDrafts(in: folder)
+    #expect(reloaded.text(for: "p1").isEmpty)
+  }
+}
+
+@MainActor @Test func panesMissingInASnapshotLoseTheirDrafts() async throws {
+  try await withDraftFolder { folder, _ in
+    let drafts = openDrafts(in: folder)
+    drafts.set("still here", for: "alive")
+    drafts.set("closed earlier", for: "gone")
+    drafts.flush()
+
+    drafts.retainOnly(["alive"])
+    drafts.flush()
+
+    let reloaded = openDrafts(in: folder)
+    #expect(reloaded.text(for: "alive") == "still here")
+    #expect(reloaded.text(for: "gone").isEmpty)
+  }
+}
+
+@MainActor @Test func theDraftFileHasMode0600AndAMissingFolderIsNotCreated() async throws {
+  try await withDraftFolder { folder, file in
+    let drafts = openDrafts(in: folder)
+    drafts.set("private draft", for: "p1")
+    drafts.flush()
+
+    let attrs = try FileManager.default.attributesOfItem(atPath: file.path)
+    let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue
+    #expect(mode.map { $0 & 0o777 } == 0o600)
+
+    let missing = folder.appending(path: "uninstalled")
+    let late = openDrafts(in: missing)
+    late.set("after uninstall", for: "p1")
+    late.flush()
+    #expect(!FileManager.default.fileExists(atPath: missing.path))
+  }
+}
+
+@MainActor @Test func anUnreadableFileIsLeftAloneUntilSomethingNewIsTyped() async throws {
+  try await withDraftFolder { folder, file in
+    let garbage = Data("not-json".utf8)
+    try garbage.write(to: file)
+
+    let drafts = openDrafts(in: folder)
+    drafts.retainOnly(["p1"])
+    drafts.discard("p2")
+    drafts.flush()
+    #expect(try Data(contentsOf: file) == garbage)
+
+    drafts.set("fresh start", for: "p1")
+    drafts.flush()
+    let reloaded = openDrafts(in: folder)
+    #expect(reloaded.text(for: "p1") == "fresh start")
+  }
+}
+
+@MainActor @Test func aTextOverTheLimitIsNotWritten() async throws {
+  try await withDraftFolder { folder, _ in
+    let drafts = openDrafts(in: folder)
+    let huge = String(repeating: "a", count: ProtocolLimits.promptBytes + 1)
+    drafts.set(huge, for: "big")
+    drafts.set("small", for: "ok")
+    drafts.flush()
+
+    #expect(drafts.text(for: "big") == huge)
+    let reloaded = openDrafts(in: folder)
+    #expect(reloaded.text(for: "big").isEmpty)
+    #expect(reloaded.text(for: "ok") == "small")
+  }
+}
+
+@MainActor @Test func aSnapshotOfOneMacLeavesTheDraftsAPhoneHasForAnother() {
+  let drafts = AgentPromptDrafts()
+  drafts.set("for the other Mac", for: "elsewhere")
+  drafts.retainOnly(["here"])
+  #expect(drafts.text(for: "elsewhere") == "for the other Mac")
+}

@@ -10,7 +10,7 @@ use crate::{
 use gpui::{Context, Entity};
 use soyeht_client::{Command, local_preferences::LocalPreferences};
 use soyeht_protocol::UsageProvider;
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 /// A panel of Preferences, in the order of the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,7 @@ pub struct SkillForm {
     pub name: Entity<ComposerField>,
     pub description: Entity<ComposerField>,
     pub instructions: Entity<ComposerField>,
+    pub submitting: Option<u64>,
 }
 
 #[derive(Default)]
@@ -65,6 +66,8 @@ pub struct Prefs {
     /// The harness whose list of permission modes is open. It is not a menu of the window: the
     /// panel stays open under it.
     pub mode_menu: Option<String>,
+    /// The permission mode list a click outside just closed, and when.
+    mode_menu_dismissed: Option<(String, Instant)>,
     /// The width of the open panel's page, as the last frame laid it out.
     pub detail_width: f32,
     /// The form that makes a skill, while it is open.
@@ -114,6 +117,29 @@ impl Prefs {
     pub fn section(&self) -> Section {
         self.section.unwrap_or(Section::Harnesses)
     }
+
+    /// Opens or closes `harness`'s permission mode list at `now`. A click that is the second half
+    /// of the click that dismissed it leaves it closed.
+    pub(crate) fn toggle_mode_menu(&mut self, harness: &str, now: Instant) -> bool {
+        if let Some((closed, at)) = self.mode_menu_dismissed.take()
+            && closed == harness
+            && now.saturating_duration_since(at) < crate::open_menu::SAME_CLICK
+        {
+            return false;
+        }
+        let open = self.mode_menu.as_deref() == Some(harness);
+        self.mode_menu = (!open).then(|| harness.to_owned());
+        true
+    }
+
+    /// A click outside the open permission mode list closed it at `now`.
+    pub(crate) fn dismiss_mode_menu(&mut self, now: Instant) -> bool {
+        let Some(harness) = self.mode_menu.take() else {
+            return false;
+        };
+        self.mode_menu_dismissed = Some((harness, now));
+        true
+    }
 }
 
 impl Workbench {
@@ -139,9 +165,7 @@ impl Workbench {
         self.send(Command::LoadPreferences { harnesses });
         let available: Vec<String> = self
             .state
-            .harnesses()
-            .iter()
-            .filter(|harness| harness.available)
+            .available_harnesses()
             .map(|harness| harness.id.clone())
             .collect();
         for harness in available {
@@ -189,9 +213,9 @@ impl Workbench {
     }
 
     pub(crate) fn toggle_mode_menu(&mut self, harness: &str, cx: &mut Context<Self>) {
-        let open = self.prefs.mode_menu.as_deref() == Some(harness);
-        self.prefs.mode_menu = (!open).then(|| harness.to_owned());
-        cx.notify();
+        if self.prefs.toggle_mode_menu(harness, Instant::now()) {
+            cx.notify();
+        }
     }
 
     pub(crate) fn make_default_harness(&mut self, harness: &str, cx: &mut Context<Self>) {
@@ -252,7 +276,7 @@ impl Workbench {
             let field = new_form_field(palette, cx);
             cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| {
                 if *event == ComposerEvent::Dismiss {
-                    this.close_menu(cx);
+                    this.cancel_skill(cx);
                 }
             })
             .detach();
@@ -262,6 +286,7 @@ impl Workbench {
             name: field(cx),
             description: field(cx),
             instructions: field(cx),
+            submitting: None,
         };
         self.focus_field_when_drawn(&form.name, cx);
         self.prefs.skill_form = Some(form);
@@ -270,6 +295,9 @@ impl Workbench {
 
     pub(crate) fn cancel_skill(&mut self, cx: &mut Context<Self>) {
         self.prefs.skill_form = None;
+        if self.prefs_open() {
+            self.field_request = Some(self.focus.clone());
+        }
         cx.notify();
     }
 
@@ -278,6 +306,9 @@ impl Workbench {
         let Some(form) = self.prefs.skill_form.as_ref() else {
             return;
         };
+        if form.submitting.is_some() {
+            return;
+        }
         let read = |field: &Entity<ComposerField>| field.read(cx).draft().text().trim().to_owned();
         let (name, description, instructions) = (
             read(&form.name),
@@ -287,13 +318,34 @@ impl Workbench {
         if name.is_empty() || description.is_empty() {
             return;
         }
-        self.send(Command::CreateSkill {
+        let ticket = self.next_ticket();
+        if self.send(Command::CreateSkill {
             name,
             description,
             instructions,
-        });
-        self.prefs.skill_form = None;
+            ticket,
+        }) && let Some(form) = self.prefs.skill_form.as_mut()
+        {
+            form.submitting = Some(ticket);
+        }
         cx.notify();
+    }
+
+    pub(crate) fn skill_created(&mut self, ticket: u64, cx: &mut Context<Self>) {
+        if self
+            .prefs
+            .skill_form
+            .as_ref()
+            .is_some_and(|form| form.submitting == Some(ticket))
+        {
+            self.cancel_skill(cx);
+        }
+    }
+
+    pub(crate) fn skill_create_failed(&mut self, ticket: u64) {
+        if let Some(form) = self.prefs.skill_form.as_mut() {
+            form.submitting.take_if(|sent| *sent == ticket);
+        }
     }
 
     /// Deletes a skill on the second press, as the Mac asks first.
@@ -383,6 +435,25 @@ mod tests {
     }
 
     #[test]
+    fn clicking_an_open_mode_chip_closes_it_instead_of_reopening_it() {
+        let start = Instant::now();
+        let mut prefs = Prefs::default();
+        assert!(prefs.toggle_mode_menu("claude", start));
+        assert_eq!(prefs.mode_menu.as_deref(), Some("claude"));
+        assert!(prefs.dismiss_mode_menu(start));
+        assert_eq!(prefs.mode_menu, None);
+        let same_click = start + std::time::Duration::from_millis(50);
+        assert!(!prefs.toggle_mode_menu("claude", same_click));
+        assert_eq!(prefs.mode_menu, None);
+        // The next click opens it again, and clicking another harness opens that one at once.
+        let next = start + std::time::Duration::from_millis(60);
+        assert!(prefs.toggle_mode_menu("claude", next));
+        assert!(prefs.dismiss_mode_menu(next));
+        assert!(prefs.toggle_mode_menu("codex", next));
+        assert_eq!(prefs.mode_menu.as_deref(), Some("codex"));
+    }
+
+    #[test]
     fn the_sheet_fits_the_smallest_window_and_its_rows_wrap_there() {
         let (width, height) = sheet_extent((640.0, 440.0));
         assert!(width > 0.0 && width <= 640.0 - 2.0 * desktop::PREFERENCES_INSET);
@@ -396,5 +467,35 @@ mod tests {
         assert!(rows_wrap(page_width(sheet_extent((960.0, 640.0)).0)));
         // The sheet is 880 wide, so a page of 672 points holds the chips under the name.
         assert!(rows_wrap(page_width(sheet_extent((1280.0, 800.0)).0)));
+    }
+
+    #[gpui::test]
+    fn the_skill_form_keeps_its_text_after_a_refusal_and_closes_after_skill_created(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        crate::tasks_ui::tests::assert_ticketed_form(
+            cx,
+            |this, cx| {
+                this.begin_skill(cx);
+                let form = this.prefs.skill_form.as_ref().unwrap();
+                let (name, description, instructions) = (
+                    form.name.clone(),
+                    form.description.clone(),
+                    form.instructions.clone(),
+                );
+                name.update(cx, |field, cx| field.replace("review", cx));
+                description.update(cx, |field, cx| field.replace("Checks diffs", cx));
+                instructions.update(cx, |field, cx| field.replace("Keep every word", cx));
+            },
+            Workbench::create_skill,
+            |this| this.prefs.skill_form.as_ref().map(|form| form.submitting),
+            |this, cx| {
+                let form = this.prefs.skill_form.as_ref().unwrap();
+                assert_eq!(form.name.read(cx).draft().text(), "review");
+                assert_eq!(form.description.read(cx).draft().text(), "Checks diffs");
+                assert_eq!(form.instructions.read(cx).draft().text(), "Keep every word");
+            },
+            |ticket| soyeht_client::Event::SkillCreated { ticket },
+        );
     }
 }

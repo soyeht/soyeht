@@ -17,6 +17,8 @@ pub(super) fn end(
     pane_id: &str,
     mut checkpoint: DispatchCheckpoint,
 ) -> Result<()> {
+    let retries = &mut core.supervisor_retry.dispatch_retries;
+    retries.ended(workspace, task_id);
     checkpoint.stage = "prompt_accepted".into();
     core.store
         .record_dispatch_checkpoint(workspace, task_id, &checkpoint)

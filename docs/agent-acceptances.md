@@ -108,6 +108,32 @@ message after it on its own. `--pair SENDER RECIPIENT` chooses other harnesses a
 `--model codex=MODEL` selects a model the account accepts through the pinned
 adapter. A harness that is not signed in fails the run with its name.
 
+A third check is the rig of messages to a harness in a terminal pane. It spends no
+account: real, pinned harness programs run in terminal panes with an empty scratch home and a
+stand-in model server on the loopback address, which answers each prompt as the acceptance says.
+
+```sh
+SOYEHT_TERMINAL_RIG=1 uv run python scripts/e2e_real_terminal_messaging.py \
+  --install --require stand-in --require-loopback --report .cache/e2e-terminal-messaging.json
+```
+
+The gate runs it as `e2e:terminal-messaging` in the full tier on the Linux gate host, where
+`scripts/remote_gate.sh` sets the variable. Elsewhere the step is skipped with the reason in the
+log: on macOS always, because nothing there limits the programs to the loopback address.
+
+`claude`, `codex` and `opencode` run; `cursor` and `antigravity` need a login and are listed as
+skipped with that reason. `--install` fetches the missing pinned releases and checks their digests
+(`scripts/e2e_terminal_harnesses.py`). The run itself has no network beyond the loopback address
+(`loopbackOnly` in the report; `--require-loopback` fails where that is not so) and keeps only the
+environment a pane may see. `/proc/<pid>/environ` of the rig's own process and of its parents still
+shows the environment they started with, so do not start it with a secret there.
+`--require stand-in` fails when a harness that needs no login did not run, `--require all` when any
+did not. The acceptances are the functions of
+`ACCEPTANCES`, run in order on one set of panes: a new one is a function of the `Rig` added there.
+The last one sends messages from another pane while each harness is at work: they are stored in
+order and over an engine restart, and, until the engine types them (contract 29), none reaches the
+terminal, the conversation or the model.
+
 The same opt-in check for every system is `scripts/e2e_real_harnesses.py`. It covers the
 five supported harnesses: the two pinned registry adapters (`claude`, `codex`) and the three
 native ACP commands of the built-in registry (`cursor` is `cursor-agent acp`, `opencode` is

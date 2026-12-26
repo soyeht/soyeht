@@ -40,14 +40,11 @@ fn page(file: Value, text: &str) -> Event {
 
 /// The answer to a write in a conflict (contract 09 item 15): the draft, two lines now, is at
 /// `revision`, the disk keeps its version and the conflict stands.
-fn written_in_conflict(revision: u64) -> Event {
+fn written_in_conflict(window: &Workbench, revision: u64) -> Event {
     let mut file = doc(revision, true);
     file["lineCount"] = json!(2);
     file["byteCount"] = json!("5");
-    Event::Editor(EditorEvent::Written {
-        file_id: "f".into(),
-        result: Box::new(typed(json!({"file": file, "changedLines": [0, 1]}))),
-    })
+    testing::write_taken(window, json!({"file": file, "changedLines": [0, 1]}))
 }
 
 /// The engine says the disk text is the file's now, as after a choice made on another client.
@@ -206,7 +203,8 @@ fn both_panes_draw_the_same_banner_and_enter_in_the_text_chooses_nothing(cx: &mu
         let before = text(workbench, cx);
         enter(cx);
         assert_ne!(text(workbench, cx), before, "{mode}: Enter is the text's");
-        tell(workbench, cx, vec![written_in_conflict(2)]);
+        let answer = workbench.read_with(cx, |this, _| written_in_conflict(this, 2));
+        tell(workbench, cx, vec![answer]);
         let shown = view(workbench, cx).unwrap();
         assert!(!shown.sending && shown.asked.is_none(), "{mode}");
         assert!(cx.debug_bounds("conflict-banner").is_some(), "{mode}");

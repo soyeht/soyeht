@@ -2,33 +2,35 @@
 
 use super::{
     apply_complete, apply_review_return,
-    drift::{DriftDecision, DriftFinding, evaluate_review, parse_findings, reviewer_prompt},
+    drift::{DriftDecision, DriftFinding, evaluate_review, parse_findings},
     events,
     review_request::ReviewRequest,
     revision::RevisionSnapshot,
 };
 use crate::{
-    agents::{mode_ceiling::ModeCeiling, state::State},
+    agents::state::State,
     core::Core,
     errors::{self, Result},
-    model::{self, PaneSetup as _, RunningPane, StoredPane},
-    panes::persist_new_pane,
+    model::{RunningPane, StoredPane},
     ports::StorePort,
-    screen::Screen,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    AttemptResult, Comment, PaneMode, PaneState, PromptOrigin, Task, TaskCompleteParams, TaskMove,
-    TaskState, TranscriptKind, TranscriptRole, limits, method,
+    AttemptResult, Comment, PaneState, PromptOrigin, Task, TaskCompleteParams, TaskMove, TaskState,
+    TranscriptKind, TranscriptRole, limits, method,
 };
 use soyeht_store::{
     agents,
     database::Change,
-    tasks::{RestartTaskReview, ReviewStage, TaskReviewRecord, UnresolvedTaskReview},
+    tasks::{ReviewStage, TaskReviewRecord, UnresolvedTaskReview},
 };
-use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+mod start;
+
+pub(crate) use start::review_repository;
+use start::{PreparedReviewer, persist_review_start, prepare_reviewer, review_start_events};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CompletionProposal {
@@ -75,14 +77,6 @@ pub struct ReviewCheckpoint {
     /// is told, so a reviewer that never ran is not read as a fault of the change.
     #[serde(default)]
     pub reviewer_stopped: Option<String>,
-}
-
-struct PreparedReviewer {
-    saved: StoredPane,
-    state: State,
-    screen: Screen,
-    prompt: soyeht_protocol::PromptItem,
-    checkpoint: ReviewCheckpoint,
 }
 
 impl Core {
@@ -181,14 +175,31 @@ impl Core {
             .unresolved_task_reviews()
             .map_err(errors::storage)?;
         for review in reviews {
-            if review.record.stage == ReviewStage::PromptAccepted
-                && self.reviewer_finished(&review.record)
-            {
-                self.classify_review(&review)?;
-            }
-            self.resolve_ready_review(&review.workspace_id, &review.task_id, review.attempt)?;
+            let key = format!(
+                "task_review:{}:{}:{}",
+                review.workspace_id, review.task_id, review.attempt
+            );
+            let advanced = self.advance_task_review(&review);
+            self.background.report(&key, &advanced);
         }
         Ok(())
+    }
+
+    fn advance_task_review(
+        &mut self,
+        review: &UnresolvedTaskReview<ReviewCheckpoint>,
+    ) -> Result<()> {
+        let task = self
+            .store
+            .task(&review.workspace_id, &review.task_id)
+            .map_err(errors::storage)?
+            .ok_or_else(|| errors::not_found("Reviewed task disappeared"))?;
+        if review.record.stage == ReviewStage::PromptAccepted
+            && self.reviewer_finished(&review.record)
+        {
+            self.classify_review(review)?;
+        }
+        self.resolve_ready_review(&task, review.attempt)
     }
 
     fn install_reviewer(&mut self, prepared: PreparedReviewer) -> Result<()> {
@@ -298,33 +309,35 @@ impl Core {
         Ok(parse_findings(&text).unwrap_or_else(|| vec![malformed_finding()]))
     }
 
-    fn resolve_ready_review(&mut self, workspace: &str, task_id: &str, attempt: u32) -> Result<()> {
+    fn resolve_ready_review(&mut self, task: &Task, attempt: u32) -> Result<()> {
         let review: TaskReviewRecord<ReviewCheckpoint> = self
             .store
-            .task_review(workspace, task_id, attempt)
+            .task_review(&task.workspace_id, &task.task_id, attempt)
             .map_err(errors::storage)?
             .ok_or_else(|| errors::internal("Task review disappeared"))?;
-        if review.stage != ReviewStage::Classified
-            || review.payload.completion.is_none()
-            || review.payload.findings.is_none()
-        {
+        if review.stage != ReviewStage::Classified {
             return Ok(());
         }
-        self.persist_review_resolution(workspace, task_id, attempt, review)
+        if review_obsolete(task, attempt, &review.payload) {
+            return self.retire_obsolete_review(
+                &task.workspace_id,
+                &task.task_id,
+                attempt,
+                review.version,
+                review.payload,
+            );
+        }
+        if review.payload.completion.is_none() || review.payload.findings.is_none() {
+            return Ok(());
+        }
+        self.persist_review_resolution(task.clone(), review)
     }
 
     fn persist_review_resolution(
         &mut self,
-        workspace: &str,
-        task_id: &str,
-        attempt: u32,
+        task: Task,
         review: TaskReviewRecord<ReviewCheckpoint>,
     ) -> Result<()> {
-        let task = self
-            .store
-            .task(workspace, task_id)
-            .map_err(errors::storage)?
-            .ok_or_else(|| errors::not_found("Reviewed task disappeared"))?;
         let version = review.version;
         let mut checkpoint = review.payload;
         let proposal = errors::invariant(checkpoint.completion.clone(), "Review proposal missing")?;
@@ -337,12 +350,6 @@ impl Core {
         );
         let decision = with_stop_cause(decision, checkpoint.reviewer_stopped.as_deref());
         checkpoint.decision = Some(decision.clone());
-        if task.state != TaskState::InReview
-            || task.current_attempt != attempt
-            || task.owner_pane_id.as_deref() != Some(&checkpoint.executor_pane_id)
-        {
-            return self.retire_obsolete_review(workspace, task_id, attempt, version, checkpoint);
-        }
         self.apply_review_resolution(task, version, checkpoint, decision)
     }
 
@@ -426,11 +433,14 @@ impl Core {
             .stored
             .clone();
         let mut state = self.agent_state(pane)?;
-        let prompt = state.enqueue(
-            format!("Review returned this task. Address every line, then request review again.\n{comment}"),
-            PromptOrigin::Automatic,
-            self.timestamp(),
-        )?;
+        let text = super::clip::clipped(
+            &format!(
+                "Review returned this task. Address every line, \
+                 then request review again.\n{comment}"
+            ),
+            limits::PROMPT_BYTES,
+        );
+        let prompt = state.enqueue(text, PromptOrigin::Automatic, self.timestamp())?;
         Ok(ReturnedExecutor {
             saved,
             state,
@@ -555,177 +565,6 @@ impl ReviewResolution {
     }
 }
 
-pub(crate) fn review_repository(core: &Core, task: &Task) -> Result<PathBuf> {
-    if let Some(worktree) = &task.worktree {
-        return Ok(PathBuf::from(&worktree.path));
-    }
-    let pane = task
-        .owner_pane_id
-        .as_deref()
-        .and_then(|id| core.panes.get(id))
-        .ok_or_else(|| errors::stale_attempt("Task executor pane is unavailable"))?;
-    Ok(PathBuf::from(&pane.stored.pane.cwd))
-}
-
-fn prepare_reviewer(
-    core: &Core,
-    task: &Task,
-    revision: RevisionSnapshot,
-) -> Result<PreparedReviewer> {
-    let executor_id = task
-        .owner_pane_id
-        .as_deref()
-        .ok_or_else(|| errors::stale_attempt("Task has no executor"))?;
-    let executor = core.agent_state(executor_id)?;
-    let ceiling = ModeCeiling::of(&executor, true);
-    let mut state = State::new(
-        executor.launch.clone(),
-        executor.binary_digest.clone(),
-        reviewer_mode(&executor, &ceiling),
-    )?;
-    state.mode_ceiling = Some(ceiling);
-    copy_review_options(&executor, &mut state);
-    state.disable_mcp();
-    let repository = review_repository(core, task)?;
-    let prompt = state.enqueue(
-        reviewer_prompt(task, &revision)?,
-        PromptOrigin::Automatic,
-        core.timestamp(),
-    )?;
-    let saved = reviewer_pane(core, task, &state, &repository)?;
-    let screen = Screen::open(
-        &core.directory.join("sessions").join(&saved.pane.pane_id),
-        true,
-    )?;
-    Ok(PreparedReviewer {
-        checkpoint: ReviewCheckpoint {
-            executor_pane_id: executor_id.into(),
-            prompt_id: prompt.prompt_id.clone(),
-            revision,
-            completion: None,
-            findings: None,
-            decision: None,
-            reviewer_stopped: None,
-        },
-        saved,
-        state,
-        screen,
-        prompt,
-    })
-}
-
-/// A reviewer only reads: it starts in the harness's plan mode, else its first standard mode,
-/// never in a mode that approves everything and never in a mode above its executor's, which the
-/// `ceiling` holds.
-fn reviewer_mode(executor: &State, ceiling: &ModeCeiling) -> Option<String> {
-    let modes = &executor.options.mode()?.options;
-    ["plan", "standard"].iter().find_map(|kind| {
-        modes
-            .iter()
-            .filter(|choice| choice.kind.as_deref() == Some(*kind))
-            .find(|choice| {
-                ceiling.allows(&executor.launch.id, &choice.value, choice.kind.as_deref())
-            })
-            .map(|choice| choice.value.clone())
-    })
-}
-
-fn copy_review_options(executor: &State, reviewer: &mut State) {
-    let shared = |id: &str| matches!(id, "model" | "effort");
-    for option in executor.options.values.iter().filter(|o| shared(&o.id)) {
-        reviewer
-            .requested_options
-            .insert(option.id.clone(), option.current_value.clone());
-    }
-}
-
-fn reviewer_pane(core: &Core, task: &Task, state: &State, repository: &Path) -> Result<StoredPane> {
-    let executor = task
-        .owner_pane_id
-        .as_deref()
-        .and_then(|id| core.panes.get(id))
-        .ok_or_else(|| errors::stale_attempt("Task executor pane is unavailable"))?;
-    let cwd = repository
-        .to_str()
-        .ok_or_else(|| errors::invalid("Review directory must be UTF-8"))?;
-    let pane = model::new_pane(
-        PaneMode::Agent,
-        task.workspace_id.clone(),
-        format!("Review {}", task.task_id),
-        cwd,
-    )
-    .starting("Starting contract-drift review")
-    .recorded_agent(
-        state.public(core.now_ms()),
-        executor.stored.pane.cols,
-        executor.stored.pane.rows,
-    );
-    Ok(StoredPane {
-        pane,
-        closed: false,
-        instance_key: Uuid::new_v4().to_string(),
-        instance_id: None,
-        supervisor_id: None,
-        sequence_base: 0,
-    })
-}
-
-fn persist_review_start(
-    change: &Change<'_>,
-    current: &Task,
-    updated: &Task,
-    expected_task: u32,
-    movement: &TaskMove,
-    prepared: &PreparedReviewer,
-    prior_version: Option<u32>,
-) -> soyeht_store::Result<()> {
-    change.replace_task(updated, expected_task)?;
-    change.insert_move(&current.workspace_id, &current.task_id, movement)?;
-    persist_new_pane(change, &prepared.saved, Some(&prepared.state))?;
-    agents::enqueue_prompt(change, &prepared.saved.pane.pane_id, &prepared.prompt)?;
-    if let Some(version) = prior_version {
-        change.restart_task_review(RestartTaskReview {
-            workspace_id: &current.workspace_id,
-            task_id: &current.task_id,
-            attempt: current.current_attempt,
-            expected_version: version,
-            reviewer_pane_id: &prepared.saved.pane.pane_id,
-            stage: ReviewStage::PromptAccepted,
-            payload: &prepared.checkpoint,
-        })?;
-    } else {
-        change.insert_task_review(
-            &current.workspace_id,
-            &current.task_id,
-            current.current_attempt,
-            &prepared.saved.pane.pane_id,
-            &prepared.checkpoint,
-        )?;
-        change.replace_task_review(
-            &current.workspace_id,
-            &current.task_id,
-            current.current_attempt,
-            1,
-            ReviewStage::PromptAccepted,
-            &prepared.checkpoint,
-        )?;
-    }
-    Ok(())
-}
-
-fn review_start_events(
-    task: &Task,
-    movement: &TaskMove,
-    reviewer: &StoredPane,
-) -> Result<Vec<(String, Value)>> {
-    Ok(vec![
-        events::moved(task, movement),
-        events::updated(task),
-        events::phrase_changed(task),
-        model::pane_created(&reviewer.pane)?,
-    ])
-}
-
 fn review_comment(task: &Task, decision: &DriftDecision, at: &str) -> Comment {
     Comment {
         comment_id: Uuid::new_v4().to_string(),
@@ -763,6 +602,12 @@ fn with_stop_cause(mut decision: DriftDecision, stopped: Option<&str>) -> DriftD
     decision
 }
 
+fn review_obsolete(task: &Task, attempt: u32, checkpoint: &ReviewCheckpoint) -> bool {
+    task.state != TaskState::InReview
+        || task.current_attempt != attempt
+        || task.owner_pane_id.as_deref() != Some(&checkpoint.executor_pane_id)
+}
+
 fn malformed_finding() -> DriftFinding {
     DriftFinding {
         path: "reviewer".into(),
@@ -774,3 +619,162 @@ fn malformed_finding() -> DriftFinding {
 
 #[cfg(test)]
 mod reviewer_mode_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        tasks::{
+            revision::{ChangedSurface, SurfaceKind},
+            rules::tests::{attempt_fixture, task_fixture},
+        },
+        test_panes::{core_with_workspace, insert_agent_pane},
+    };
+    use soyeht_protocol::{DriftLabel, TaskCheckState, TaskReviewState};
+
+    fn seed_review(
+        change: &Change<'_>,
+        id: &str,
+        state: TaskState,
+        pane: &str,
+        surfaces: Vec<ChangedSurface>,
+        completion: Option<CompletionProposal>,
+    ) {
+        let mut task = task_fixture(state);
+        task.workspace_id = "ws".into();
+        task.task_id = id.into();
+        task.owner_pane_id = Some(pane.into());
+        change.insert_task(&task).unwrap();
+        change
+            .insert_attempt("ws", id, &attempt_fixture(&task))
+            .unwrap();
+        let findings: Vec<_> = surfaces
+            .iter()
+            .map(|surface| DriftFinding {
+                path: surface.path.clone(),
+                name: surface.name.clone(),
+                kind: surface.kind.clone(),
+                label: DriftLabel::Incomplete,
+            })
+            .collect();
+        let checkpoint = ReviewCheckpoint {
+            executor_pane_id: pane.into(),
+            prompt_id: format!("p-{id}"),
+            revision: RevisionSnapshot {
+                head: "abc123".into(),
+                check_state: TaskCheckState::Green,
+                review_state: TaskReviewState::AwaitingPerson,
+                summary: "ready".into(),
+                log_tail: String::new(),
+                fingerprint: format!("fp-{id}"),
+                changed_paths: vec!["src/lib.rs".into()],
+                changed_surfaces: surfaces,
+            },
+            completion,
+            findings: Some(findings),
+            decision: None,
+            reviewer_stopped: None,
+        };
+        change
+            .insert_task_review("ws", id, task.current_attempt, "rev", &checkpoint)
+            .unwrap();
+        change
+            .replace_task_review(
+                "ws",
+                id,
+                task.current_attempt,
+                1,
+                ReviewStage::Classified,
+                &checkpoint,
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn returned_reviews_clip_prompts_isolate_failures_and_retire_obsolete_rows() {
+        let (mut core, directory) = core_with_workspace("ws");
+        for pane in ["pane-1", "pane-2"] {
+            insert_agent_pane(&mut core, &directory, pane, "ws");
+        }
+        // Fill pane-1's queue so A-1 cannot deliver its returned review yet.
+        let busy = &mut core.agents.get_mut("pane-1").unwrap().state;
+        for n in 0..limits::PROMPT_QUEUE_COUNT {
+            busy.enqueue(format!("wait {n}"), PromptOrigin::Human, "now".into())
+                .unwrap();
+        }
+        let many: Vec<_> = (0..900)
+            .map(|n| ChangedSurface {
+                path: "engine/src/long_module_name_for_drift.rs".into(),
+                name: format!("public_function_{n}"),
+                kind: SurfaceKind::PublicFunction,
+                patch: "+x".into(),
+            })
+            .collect();
+        let proposal = || {
+            Some(CompletionProposal {
+                summary: "done".into(),
+                contract_changes: Vec::new(),
+                out_of_scope_edits: Vec::new(),
+            })
+        };
+        StorePort::mutate(&mut core.store, "test", "rev", "seed-reviews", |change| {
+            let one = vec![many[0].clone()];
+            seed_review(
+                change,
+                "A-1",
+                TaskState::InReview,
+                "pane-1",
+                one,
+                proposal(),
+            );
+            seed_review(
+                change,
+                "A-2",
+                TaskState::InReview,
+                "pane-2",
+                many,
+                proposal(),
+            );
+            seed_review(
+                change,
+                "A-3",
+                TaskState::Cancelled,
+                "pane-2",
+                Vec::new(),
+                None,
+            );
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+
+        core.advance_task_reviews().unwrap();
+
+        // A-1 failed (full queue), yet A-2 resolved with a clipped prompt and A-3 retired.
+        let r1: TaskReviewRecord<ReviewCheckpoint> =
+            core.store.task_review("ws", "A-1", 2).unwrap().unwrap();
+        assert_eq!(r1.stage, ReviewStage::Classified);
+        let r2: TaskReviewRecord<ReviewCheckpoint> =
+            core.store.task_review("ws", "A-2", 2).unwrap().unwrap();
+        assert_eq!(r2.stage, ReviewStage::Resolved);
+        let prompt = &core.agents.agent("pane-2").state.queue[0];
+        assert!(prompt.text.len() <= limits::PROMPT_BYTES);
+        assert!(prompt.text.ends_with(super::super::clip::TRUNCATED));
+        let r3: TaskReviewRecord<ReviewCheckpoint> =
+            core.store.task_review("ws", "A-3", 2).unwrap().unwrap();
+        assert_eq!(r3.stage, ReviewStage::Resolved);
+
+        // Once pane-1 has room, A-1 resolves on the next tick.
+        let first = core.agents.agent("pane-1").state.queue[0].prompt_id.clone();
+        core.agents
+            .get_mut("pane-1")
+            .unwrap()
+            .state
+            .remove(&first)
+            .unwrap();
+        core.advance_task_reviews().unwrap();
+        let r1: TaskReviewRecord<ReviewCheckpoint> =
+            core.store.task_review("ws", "A-1", 2).unwrap().unwrap();
+        assert_eq!(r1.stage, ReviewStage::Resolved);
+        crate::test_paths::remove_after(core, directory);
+    }
+}

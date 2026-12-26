@@ -40,7 +40,7 @@ extension EngineClient {
         guard directory != EditorProjectTree.root else {
           // A workspace whose folder is gone is a state of the workspace, not an action that failed.
           if !noteMissingWorkspaceFolder(error, workspaceId: workspaceId) {
-            problem = error.localizedDescription
+            tell(error)
           }
           return
         }
@@ -60,7 +60,7 @@ extension EngineClient {
     } catch is CancellationError {
       return
     } catch {
-      problem = error.localizedDescription
+      tell(error)
     }
   }
 
@@ -83,7 +83,8 @@ extension EngineClient {
   public func createProjectEntry(
     workspaceId: String, path: String, kind: ProjectEntryKind
   ) async throws -> ProjectEntry {
-    let result = try await mutation(
+    try await requireEngineAnswer()
+    let result = try await sendEditorCommand(
       .projectEntryCreate,
       ProjectEntryCreateParams(
         workspaceId: workspaceId, path: path, kind: kind, idempotencyKey: UUID().uuidString)
@@ -95,7 +96,8 @@ extension EngineClient {
   }
 
   public func renameProjectEntry(workspaceId: String, from: String, to: String) async throws {
-    let result = try await mutation(
+    try await requireEngineAnswer()
+    let result = try await sendEditorCommand(
       .projectEntryRename,
       ProjectEntryRenameParams(
         workspaceId: workspaceId, from: from, to: to, idempotencyKey: UUID().uuidString)
@@ -113,7 +115,8 @@ extension EngineClient {
   public func deleteProjectEntry(
     workspaceId: String, path: String, permanent: Bool = false
   ) async throws -> ProjectDeleteOutcome {
-    let result = try await mutation(
+    try await requireEngineAnswer()
+    let result = try await sendEditorCommand(
       .projectEntryDelete,
       ProjectEntryDeleteParams(
         workspaceId: workspaceId, path: path, permanent: permanent,

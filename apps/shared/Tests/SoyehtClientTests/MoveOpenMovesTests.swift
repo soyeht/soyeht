@@ -43,12 +43,15 @@ private func snapshot(_ infos: [MoveInfo]) throws -> [String: [JsonValue]] {
 private func route(_ rig: MoveRig) -> @MainActor () -> MoveRoute? {
   {
     MoveRoute(
-      source: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
+      source: MoveComputer(
+        engineId: "e1", name: "Mac",
+        party: MoveParty(machine: rig.source, peer: MovePeer(engineId: "e1", name: "Mac")),
+        offersMove: true),
       targets: [
         MoveComputer(
           engineId: "e2", name: "Linux box",
           party: MoveParty(machine: rig.target, peer: linuxBox), offersMove: true)
-      ], here: "Mac")
+      ])
   }
 }
 
@@ -112,40 +115,22 @@ struct MoveOpenMovesTests {
     #expect(moves.unfinished().map(\.moveId) == ["b"])
   }
 
-  @Test("a window finishes only a source's move whose other end it reaches")
-  func otherEnd() {
-    let source = held([info("m", .source, .prepared)]).unfinished()[0]
-    #expect(source.otherEnd(among: ["e1", "e2", "e3"]) == 1)
-    #expect(source.otherEnd(among: ["e1", "e3"]) == nil)
-    let target = held([info("t", .target, .arrived)]).unfinished()[0]
-    #expect(target.otherEnd(among: ["e2"]) == nil, "the carrier starts from the source's end")
-    let nameless = held([info("n", .source, .prepared, peer: nil)]).unfinished()[0]
-    #expect(nameless.otherEnd(among: ["e2"]) == nil)
-  }
-
   @Test("the banner of a pane prefers the move it can finish, and tells another without buttons")
-  func bannerOfAPane() {
+  @MainActor func bannerOfAPane() {
     let moves = held([
-      info("other", .source, .prepared, pane: "q"),
-      info("here", .source, .prepared, pane: "p"),
-      info("theirs", .target, .arrived, pane: "r"),
+      info("gone", .source, .prepared, peer: MovePeer(engineId: "e9", name: "Old box")),
+      info("here", .source, .prepared), info("theirs", .target, .arrived, pane: "r"),
     ])
-    let finishable = moves.banner(of: "p", reaching: ["e2"], here: "Mac")
-    #expect(finishable?.move.moveId == "here" && finishable?.canFinish == true)
-    let unreachable = moves.banner(of: "p", reaching: ["e9"], here: "Mac")
-    #expect(unreachable?.move.moveId == "here" && unreachable?.canFinish == false)
-    #expect(
-      moves.banner(of: "r", reaching: ["e2"], here: "Mac")?.canFinish == false, "the target's end")
-    #expect(moves.banner(of: "none", reaching: ["e2"], here: "Mac") == nil)
-    #expect(moves.finishable("here", reaching: ["e2"]) && !moves.finishable("here", reaching: []))
-    var committing = held([info("c", .source, .committing, pane: "c")])
-    #expect(
-      committing.banner(of: "c", reaching: ["e2"], here: "Mac")?.canFinish == true,
-      "the banner shows it")
-    #expect(!committing.finishable("c", reaching: ["e2"]), "it resolves to a record on its own")
-    committing.apply(updated("c", .prepared, pane: "c"))
-    #expect(committing.finishable("c", reaching: ["e2"]))
-    #expect(!moves.finishable("theirs", reaching: ["e2"]))
+    func banner(_ pane: String, answers: Bool = true) -> MoveBanner? {
+      moves.banner(of: pane, here: "Mac") {
+        MoveEnds(source: "Mac", answers: answers, reaches: $0 == "e2")
+      }
+    }
+    #expect(banner("p")?.move.moveId == "here" && banner("p")?.actions == [.finish, .cancelMove])
+    #expect(banner("p")?.note == nil)
+    #expect(banner("p", answers: false)?.note?.hasPrefix("Mac is not answering.") == true)
+    #expect(banner("r")?.actions == [], "the target's end")
+    #expect(banner("none") == nil)
   }
 
   @Test("the client holds the moves of its snapshot and of the events that follow")
@@ -168,17 +153,17 @@ struct MoveOpenMovesTests {
     client.moveRoute = route(rig)
     try client.openMoves.load(snapshot([info("m1", .source, .prepared)]))
     let banner = try #require(MoveSheetEntry.banner(for: "p", in: client))
-    #expect(banner.move.moveId == "m1" && banner.canFinish)
+    #expect(banner.move.moveId == "m1" && banner.actions == [.finish, .cancelMove])
     #expect(MoveSheetEntry.banner(for: "other", in: client) == nil)
     client.connected = false
-    #expect(MoveSheetEntry.banner(for: "p", in: client) == nil)
+    #expect(MoveSheetEntry.banner(for: "p", in: client)?.note != nil, "its machine is silent")
     let model = try #require(MoveSheetEntry.reopening(banner.move, doing: .cancelMove, in: client))
     #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
     expectMoving(model)
     client.moveRoute = { nil }
     client.connected = true
     let told = try #require(MoveSheetEntry.banner(for: "p", in: client))
-    #expect(!told.canFinish, "no computer is reachable: the move is told and not offered")
+    #expect(told.actions == [.cancelMove], "no computer to ask: only the source can cancel")
     #expect(MoveSheetEntry.reopening(banner.move, doing: .finish, in: client) == nil)
     // An arrival names this computer, also in an app that does not know its computers yet.
     try client.openMoves.load(snapshot([info("m2", .target, .arrived)]))
@@ -243,23 +228,23 @@ struct MoveOpenMovesTests {
     #expect(moves.times.last?.moveId == "m\(cap)")
   }
 
-  @Test("the card of a record offers Bring it back only for a computer the window reaches")
+  @Test("the card of a record offers Bring it back for a computer of the window, else the release")
   @MainActor func theCard() throws {
     let rig = try scriptedRig("{\"start\": {\"source\": \"committed\", \"target\": \"arrived\"}}")
     let client = EngineClient(socket: "/tmp/move-record-card.sock")
     client.connected = true
     client.acceptPane(movedPane())
-    #expect(MoveSheetEntry.record(for: "p", in: client)?.canBringBack == false)
     let card = try #require(MoveSheetEntry.record(for: "p", in: client))
-    #expect(card.bringBackReason?.contains("Linux box") == true)
+    #expect(card.action == .force && card.note?.contains("Linux box") == true)
     #expect(card.openThereReason.contains("Linux box"))
     client.moveRoute = route(rig)
     let reachable = try #require(MoveSheetEntry.record(for: "p", in: client))
-    #expect(reachable.canBringBack && reachable.bringBackReason == nil)
+    #expect(reachable.action == .cancelMove && reachable.note == nil)
     client.connected = false
-    #expect(MoveSheetEntry.record(for: "p", in: client)?.canBringBack == false)
+    let silent = try #require(MoveSheetEntry.record(for: "p", in: client))
+    #expect(silent.action == .cancelMove && silent.note?.hasPrefix("Mac is not answering.") == true)
     #expect(MoveSheetEntry.record(for: "none", in: client) == nil)
-    let model = try #require(MoveSheetEntry.bringingBack(reachable.record, in: client))
+    let model = try #require(MoveSheetEntry.answering(reachable, in: client))
     #expect(model.sheet.moveId == "m1" && model.sheet.chosen == 0)
     expectMoving(model)
   }
@@ -333,27 +318,8 @@ struct MoveOpenMovesTests {
     client.connected = true
     client.acceptPane(movedPane(id: "move-1"))
     client.moveRoute = route(rig)
-    let record = try #require(client.openMoves.record(of: movedPane(id: "move-1"), now: Date()))
-    return (client, try #require(MoveSheetEntry.bringingBack(record, in: client)))
-  }
-
-  @Test("a paused Bring it back can be closed while the pane is still the record that offers it")
-  @MainActor func closingAPausedBringBack() async throws {
-    let rig = try scriptedRig(
-      """
-      {"start": {"source": "committed", "target": "arrived"},
-       "faults": [{"on": "target move.cancel", "do": "disconnect", "times": 99}]}
-      """)
-    let (client, model) = try bringingBack(rig, socket: "/tmp/move-record-close.sock")
-    try await waitUntil {
-      if case .ended(.paused) = model.sheet.stage { true } else { false }
-    }
-    #expect(model.canDismiss, "the record's card is the way back to it")
-    // A pane that is no longer the record has no card to come back by.
-    var pane = movedPane(.released, id: "move-1")
-    pane.move = nil
-    client.acceptPane(pane)
-    #expect(!model.canDismiss)
+    let card = try #require(MoveSheetEntry.record(for: "p", in: client))
+    return (client, try #require(MoveSheetEntry.answering(card, in: client)))
   }
 
   @Test("Bring it back asks the target first and releases the source after its answer")

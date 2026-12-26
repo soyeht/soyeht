@@ -152,6 +152,7 @@ extension RouteEndReason {
     case .notSoyeht: "not_soyeht"
     case .noTailnet: "no_tailnet"
     case .notPairedEngine: "not_paired_engine"
+    case .connectionLimit: "connection_limit"
     default: "\(self)"
     }
   }

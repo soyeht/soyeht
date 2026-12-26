@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     agents::mode_ceiling::ModeCeiling,
+    dispatch::Outcome,
     outbox,
     ports::StorePort,
     tasks::rules::tests::task_fixture,
@@ -139,10 +140,8 @@ impl Rig {
         }
         let raw = json!({"workspaceId":WORKSPACE,"taskId":"SEED-1","preset":preset,
             "idempotencyKey":key});
-        self.core
-            .task_dispatch(connection, &raw)
-            .err()
-            .map(|error| errors::kind(&error))
+        let outcome = self.core.task_dispatch(connection, &raw);
+        self.refusal(outcome)
     }
 
     fn create(
@@ -159,10 +158,19 @@ impl Rig {
                 json!(executor["dispatch"].as_bool().unwrap_or(false)),
             );
         }
-        self.core
-            .task_author(connection, method::TASK_CREATE, &raw)
-            .err()
-            .map(|error| errors::kind(&error))
+        let outcome = self.core.task_author(connection, method::TASK_CREATE, &raw);
+        self.refusal(outcome)
+    }
+
+    /// Why the request was refused, once the harness it starts was read. The worktree of a dispatch
+    /// that goes through is not made.
+    fn refusal(&mut self, outcome: errors::Result<Outcome>) -> Option<ErrorKind> {
+        match outcome {
+            Ok(Outcome::Offload(offload)) => offload.into_parts().1()(&mut self.core),
+            outcome => outcome,
+        }
+        .err()
+        .map(|error| errors::kind(&error))
     }
 
     fn task_count(&self) -> usize {
@@ -650,7 +658,7 @@ fn cancelled_turn(rig: &Rig) -> (Vec<String>, crate::agents::state::State) {
         &prompt_id,
         &mut changes,
         Ok(json!({"stopReason":"cancelled"})),
-        "t",
+        (1_000_000, "t"),
     )
     .unwrap();
     let lines = changes.messages.into_iter().map(|m| m.text).collect();

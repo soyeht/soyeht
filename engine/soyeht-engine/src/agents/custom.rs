@@ -29,12 +29,13 @@ impl Core {
         params: &Value,
         result: Value,
     ) -> Result<Value> {
+        // The file has changed already, whatever the commit answers.
+        self.agents.catalog_changed();
         let result = self
             .mutate(connection, method, params, |_| {
                 Ok((result.clone(), Vec::new()))
             })?
             .result;
-        self.agents.catalog_changed();
         Ok(result)
     }
 
@@ -118,5 +119,22 @@ impl Core {
             method::HARNESS_CUSTOM_REMOVE => self.remove_custom_harness(connection, params),
             _ => Err(errors::invalid("Unknown custom harness method")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_commit_that_fails_still_says_that_the_harness_file_changed() {
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let before = core.agents.catalog_epoch();
+        let unknown = "a connection the engine does not know";
+        let method = method::HARNESS_CUSTOM_CREATE;
+        let answer = core.commit_harness_file_mutation(unknown, method, &json!({}), json!({}));
+        assert!(answer.is_err());
+        assert_ne!(core.agents.catalog_epoch(), before);
+        crate::test_paths::remove_after(core, directory);
     }
 }

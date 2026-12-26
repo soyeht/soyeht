@@ -19,8 +19,8 @@ struct MoveSheetView: View {
     }
     .padding(MacTheme.Space.x18)
     .macSheetSurface(.moveSession)
-    .onExitCommand(perform: close)
-    .interactiveDismissDisabled(!model.canDismiss)
+    .closesOnEscape(close)
+    .interactiveDismissDisabled(!sheet.canDismiss)
     .task { model.check() }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("move-sheet")
@@ -35,13 +35,7 @@ struct MoveSheetView: View {
         .foregroundStyle(MacTheme.secondary)
         .lineLimit(1)
       Spacer()
-      Button(action: close) { Image(systemName: "xmark") }
-        .buttonStyle(.plain)
-        .disabled(!model.canDismiss)
-        .foregroundStyle(MacTheme.secondary)
-        .help("Close")
-        .accessibilityLabel("Close")
-        .accessibilityIdentifier("move-close")
+      MoveSheetCloseButton(enabled: sheet.canDismiss, close: close)
     }
   }
 
@@ -97,8 +91,11 @@ struct MoveSheetView: View {
       title: candidate.name, lines: lines, chosen: sheet.chosen == index, enabled: ready,
       id: "move-computer-\(index)"
     ) { model.choose(index) }
-    guard case .failed = candidate.readiness else { return AnyView(row) }
-    // A computer that did not answer can be asked again.
+    switch candidate.readiness {
+    case .failed, .refused: break
+    case .checking, .ready: return AnyView(row)
+    }
+    // A computer that did not answer or refused can be asked again.
     return AnyView(
       HStack(spacing: MacTheme.Space.x8) {
         row
@@ -116,7 +113,7 @@ struct MoveSheetView: View {
         ForEach(Array(projects.enumerated()), id: \.offset) { index, project in
           choiceRow(
             title: project.workspace.name,
-            lines: projectLines(project, machine: machine),
+            lines: sheet.projectLines(project),
             chosen: sheet.project == index, enabled: true, id: "move-project-\(index)"
           ) { model.chooseProject(index) }
         }
@@ -134,17 +131,6 @@ struct MoveSheetView: View {
         isOn: Binding(
           get: { sheet.confirmSameRepository }, set: { model.setConfirmSameRepository($0) }))
     }
-  }
-
-  private func projectLines(_ project: MoveProject, machine: String) -> [String] {
-    var lines = [project.workspace.folder]
-    if project.otherOrigin {
-      lines.append(
-        MoveWords.fill(
-          ClientPolicy.moveDifferentOrigin,
-          [("machine", machine), ("origin", sheet.checked?.summary.origin ?? "")]))
-    }
-    return lines
   }
 
   private func facts(_ checked: MoveChecked) -> some View {
@@ -217,12 +203,12 @@ struct MoveSheetView: View {
     switch ended {
     case .moved(let arrival):
       let names = MoveWords.Names(machine: machine, harness: "")
-      lines(
+      MoveSheetLines(
         [MoveWords.fill(ClientPolicy.moveDone, [("machine", machine)])]
           + arrival.warnings.map { MoveWords.warning($0, names) }.filter { !$0.isEmpty })
       buttons { closeButton(primary: true) }
     case .refused(let found, let turnRunning, let tooLarge):
-      lines(found)
+      MoveSheetLines(found)
       buttons {
         closeButton(primary: false)
         if tooLarge && !sheet.pushed {
@@ -236,42 +222,14 @@ struct MoveSheetView: View {
         }
       }
     case .stopped(let found, let tryAgain):
-      lines(found)
+      MoveSheetLines(found)
       buttons {
         closeButton(primary: !tryAgain)
         if tryAgain {
           button(ClientPolicy.moveTryAgain, id: "move-again", primary: true, action: model.tryAgain)
         }
       }
-    case .paused(_, let found, let actions):
-      lines(found)
-      buttons {
-        ForEach(Array(actions.enumerated()), id: \.offset) { order, action in
-          button(Self.title(of: action), id: "move-\(order)", primary: order == 0) {
-            model.decide(action)
-          }
-        }
-      }
-    }
-  }
-
-  private static func title(of action: MoveAction) -> String {
-    switch action {
-    case .finish: ClientPolicy.moveFinish
-    case .cancelMove: ClientPolicy.moveCancelMove
-    case .force: ClientPolicy.moveForce
-    }
-  }
-
-  private func lines(_ found: [String]) -> some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
-      ForEach(Array(found.enumerated()), id: \.offset) { order, line in
-        if order == 0 {
-          Text(verbatim: line).font(MacTheme.ui(MacTheme.TypeScale.label, weight: .semibold))
-        } else {
-          caption(line)
-        }
-      }
+    case .paused: MovePausedPageView(model: model, close: close)
     }
   }
 
@@ -283,14 +241,13 @@ struct MoveSheetView: View {
   }
 
   private func closeButton(primary: Bool) -> some View {
-    button("Close", id: "move-done", primary: primary, action: close)
+    button(ClientPolicy.moveClose, id: "move-done", primary: primary, action: close)
   }
 
   private func close() {
-    // A move that runs, or that waits for the person's answer, is held by this sheet: it closes
-    // after "Cancel" or after the answer, or when the banner finds the move again, and never
-    // while it would lose the move.
-    if model.canDismiss { onClose() }
+    // A move that runs is held by this sheet, which closes after "Cancel". A paused one always
+    // closes: that sends nothing, and the pane shows the move again.
+    if sheet.canDismiss { onClose() }
   }
 
   // MARK: Parts

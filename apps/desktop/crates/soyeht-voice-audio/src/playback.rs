@@ -28,6 +28,11 @@ impl Player {
         self.rate.store(rate, Ordering::Relaxed);
     }
 
+    /// The device's frames a second.
+    pub(crate) fn rate(&self) -> u32 {
+        self.rate.load(Ordering::Relaxed)
+    }
+
     /// Plays `samples` (mono, at the device's rate) and says `done` at its end. A sentence that
     /// was still playing is cut: its `done` is dropped unsaid.
     pub(crate) fn load(&self, samples: Vec<f32>, done: PlaybackDone) {
@@ -66,7 +71,7 @@ impl Player {
 
     /// Seconds of the sentence that have been played.
     pub(crate) fn position(&self) -> f64 {
-        match self.rate.load(Ordering::Relaxed) {
+        match self.rate() {
             0 => 0.0,
             rate => self.cursor.load(Ordering::Relaxed) as f64 / f64::from(rate),
         }

@@ -1,0 +1,165 @@
+{
+  "description": "What a client shows of the keep-awake switch (contract 27), from the engine's PowerStatus. Passed by the Mac's KeepAwakePresentation; the Windows and Linux app passes the same cases. `in`: `status` is a PowerStatus on the wire (null while the engine has not said), `floor` the battery floor the person chose, `pending` a change the engine has not answered, `helperNeedsApproval` the Mac's own reading of its helper (false elsewhere), `connected`. A missing input has its usual value: floor 20, no pending change, no helper waiting, connected. `out`: `mode`, `tone`, `buttonOn` (the button in the window reads on), `switchOn` (where the switch of the popover and of Preferences is), `canChange`, `canChooseFloor`, `line` (why it is paused, failed or unsupported: a text of x-clientPolicy and what fills it), `staysUntil` (the instant said with keepAwakeStaysUntil, each client writing the time as its own clock does), `lidNote`, `batteryNote`, `approval`. A missing output is absent or false.",
+  "cases": [
+    {
+      "name": "off is a quiet switch that can be turned on",
+      "in": { "status": { "keepAwake": false, "state": "off", "lidCovered": false } },
+      "out": { "mode": "off", "tone": "quiet", "buttonOn": false, "switchOn": false, "canChange": true, "canChooseFloor": true }
+    },
+    {
+      "name": "held with the lid open to sleep says so",
+      "in": { "status": { "keepAwake": true, "state": "held", "lidCovered": false } },
+      "out": { "mode": "on", "tone": "active", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true, "lidNote": true }
+    },
+    {
+      "name": "held with the lid covered says nothing more",
+      "in": { "status": { "keepAwake": true, "state": "held", "lidCovered": true } },
+      "out": { "mode": "on", "tone": "active", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true }
+    },
+    {
+      "name": "a covered lid on a battery drains it",
+      "in": { "status": { "keepAwake": true, "state": "held", "lidCovered": true, "batteryPercent": 64 } },
+      "out": { "mode": "on", "tone": "active", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true, "batteryNote": true }
+    },
+    {
+      "name": "a battery with the lid not covered has no battery note",
+      "in": { "status": { "keepAwake": true, "state": "held", "lidCovered": false, "batteryPercent": 64 } },
+      "out": { "mode": "on", "tone": "active", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true, "lidNote": true }
+    },
+    {
+      "name": "paused at the floor says the floor the person chose, not the charge",
+      "in": { "status": { "keepAwake": true, "state": "paused", "pausedReason": "battery_floor", "lidCovered": false, "batteryPercent": 19 }, "floor": 30 },
+      "out": { "mode": "paused", "tone": "warning", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true, "line": { "key": "keepAwakePausedFloor", "percent": "30" } }
+    },
+    {
+      "name": "paused because it never runs on a battery warns",
+      "in": { "status": { "keepAwake": true, "state": "paused", "pausedReason": "battery_only", "lidCovered": false, "batteryPercent": 90 } },
+      "out": { "mode": "paused", "tone": "warning", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true, "line": { "key": "keepAwakePausedBatteryOnly" } }
+    },
+    {
+      "name": "let go because no agent works is quiet",
+      "in": { "status": { "keepAwake": true, "state": "paused", "pausedReason": "no_agent_working", "lidCovered": false } },
+      "out": { "mode": "paused", "tone": "quiet", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true, "line": { "key": "keepAwakeAgentIdle" } }
+    },
+    {
+      "name": "paused with no reason says nothing of it",
+      "in": { "status": { "keepAwake": true, "state": "paused", "lidCovered": false } },
+      "out": { "mode": "paused", "tone": "warning", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true }
+    },
+    {
+      "name": "paused for a reason this build does not know says nothing of it",
+      "in": { "status": { "keepAwake": true, "state": "paused", "pausedReason": "later", "lidCovered": false } },
+      "out": { "mode": "paused", "tone": "warning", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true }
+    },
+    {
+      "name": "a system that cannot hold offers nothing to turn on",
+      "in": { "status": { "keepAwake": false, "state": "unsupported", "lidCovered": false } },
+      "out": { "mode": "unsupported", "tone": "quiet", "buttonOn": false, "switchOn": false, "canChange": false, "canChooseFloor": false, "line": { "key": "keepAwakeUnsupported" } }
+    },
+    {
+      "name": "a wish such a system cannot keep can still be turned off",
+      "in": { "status": { "keepAwake": true, "state": "unsupported", "lidCovered": false } },
+      "out": { "mode": "unsupported", "tone": "quiet", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": false, "line": { "key": "keepAwakeUnsupported" } }
+    },
+    {
+      "name": "a refusal warns and can be turned off",
+      "in": { "status": { "keepAwake": true, "state": "failed", "lidCovered": false } },
+      "out": { "mode": "failed", "tone": "warning", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true, "line": { "key": "keepAwakeFailed" } }
+    },
+    {
+      "name": "the engine says the helper waits for approval",
+      "in": { "status": { "keepAwake": true, "state": "needs_approval", "lidCovered": false } },
+      "out": { "mode": "needs_approval", "tone": "warning", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true, "approval": true }
+    },
+    {
+      "name": "the Mac says the helper waits before the engine does",
+      "in": { "status": { "keepAwake": true, "state": "held", "lidCovered": false }, "helperNeedsApproval": true },
+      "out": { "mode": "needs_approval", "tone": "warning", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true, "approval": true }
+    },
+    {
+      "name": "a waiting helper says nothing while the lid is covered",
+      "in": { "status": { "keepAwake": true, "state": "held", "lidCovered": true }, "helperNeedsApproval": true },
+      "out": { "mode": "on", "tone": "active", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true }
+    },
+    {
+      "name": "a waiting helper says nothing while off",
+      "in": { "status": { "keepAwake": false, "state": "off", "lidCovered": false }, "helperNeedsApproval": true },
+      "out": { "mode": "off", "tone": "quiet", "buttonOn": false, "switchOn": false, "canChange": true, "canChooseFloor": true }
+    },
+    {
+      "name": "a waiting helper says nothing while paused",
+      "in": { "status": { "keepAwake": true, "state": "paused", "pausedReason": "battery_floor", "lidCovered": false }, "helperNeedsApproval": true },
+      "out": { "mode": "paused", "tone": "warning", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true, "line": { "key": "keepAwakePausedFloor", "percent": "20" } }
+    },
+    {
+      "name": "kept with no agent at work says until when, beside the lid note",
+      "in": { "status": { "keepAwake": true, "state": "held", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": false } },
+      "out": { "mode": "on", "tone": "active", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true, "staysUntil": "2026-01-01T12:34:00.000Z", "lidNote": true }
+    },
+    {
+      "name": "until when stands beside the battery note",
+      "in": { "status": { "keepAwake": true, "state": "held", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": true, "batteryPercent": 64 } },
+      "out": { "mode": "on", "tone": "active", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true, "staysUntil": "2026-01-01T12:34:00.000Z", "batteryNote": true }
+    },
+    {
+      "name": "until when stands beside the engine's approval",
+      "in": { "status": { "keepAwake": true, "state": "needs_approval", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": false } },
+      "out": { "mode": "needs_approval", "tone": "warning", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true, "staysUntil": "2026-01-01T12:34:00.000Z", "approval": true }
+    },
+    {
+      "name": "until when stands beside the Mac's approval",
+      "in": { "status": { "keepAwake": true, "state": "held", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": false }, "helperNeedsApproval": true },
+      "out": { "mode": "needs_approval", "tone": "warning", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true, "staysUntil": "2026-01-01T12:34:00.000Z", "approval": true }
+    },
+    {
+      "name": "a releaseAt that is not a time says nothing",
+      "in": { "status": { "keepAwake": true, "state": "held", "releaseAt": "soon", "lidCovered": true } },
+      "out": { "mode": "on", "tone": "active", "buttonOn": true, "switchOn": true, "canChange": true, "canChooseFloor": true }
+    },
+    {
+      "name": "off says no time",
+      "in": { "status": { "keepAwake": false, "state": "off", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": false } },
+      "out": { "mode": "off", "tone": "quiet", "buttonOn": false, "switchOn": false, "canChange": true, "canChooseFloor": true }
+    },
+    {
+      "name": "paused says no time",
+      "in": { "status": { "keepAwake": true, "state": "paused", "pausedReason": "no_agent_working", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": false } },
+      "out": { "mode": "paused", "tone": "quiet", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true, "line": { "key": "keepAwakeAgentIdle" } }
+    },
+    {
+      "name": "failed says no time",
+      "in": { "status": { "keepAwake": true, "state": "failed", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": false } },
+      "out": { "mode": "failed", "tone": "warning", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true, "line": { "key": "keepAwakeFailed" } }
+    },
+    {
+      "name": "unsupported says no time",
+      "in": { "status": { "keepAwake": true, "state": "unsupported", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": false } },
+      "out": { "mode": "unsupported", "tone": "quiet", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": false, "line": { "key": "keepAwakeUnsupported" } }
+    },
+    {
+      "name": "a state a later engine sends keeps the switch and says no time",
+      "in": { "status": { "keepAwake": true, "state": "later", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": false } },
+      "out": { "mode": "off", "tone": "quiet", "buttonOn": false, "switchOn": true, "canChange": true, "canChooseFloor": true }
+    },
+    {
+      "name": "without a connection nothing is offered and no time is said",
+      "in": { "status": { "keepAwake": true, "state": "held", "releaseAt": "2026-01-01T12:34:00.000Z", "lidCovered": false }, "connected": false },
+      "out": { "mode": "unavailable", "tone": "quiet", "buttonOn": false, "switchOn": true, "canChange": false, "canChooseFloor": false }
+    },
+    {
+      "name": "before the engine says, nothing is offered",
+      "in": { "status": null },
+      "out": { "mode": "unavailable", "tone": "quiet", "buttonOn": false, "switchOn": false, "canChange": false, "canChooseFloor": false }
+    },
+    {
+      "name": "the switch moves to the wish before the engine answers it on",
+      "in": { "status": { "keepAwake": false, "state": "off", "lidCovered": false }, "pending": true },
+      "out": { "mode": "off", "tone": "quiet", "buttonOn": false, "switchOn": true, "canChange": false, "canChooseFloor": true }
+    },
+    {
+      "name": "the switch moves to the wish before the engine answers it off",
+      "in": { "status": { "keepAwake": true, "state": "held", "lidCovered": true }, "pending": false },
+      "out": { "mode": "on", "tone": "active", "buttonOn": true, "switchOn": false, "canChange": false, "canChooseFloor": true }
+    }
+  ]
+}

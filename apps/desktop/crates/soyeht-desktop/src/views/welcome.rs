@@ -5,15 +5,45 @@ use super::{
     cards::Role,
     prelude::*,
     sheet::role_button,
-    ui::{folder_refusal_line, question},
+    ui::{empty_state, folder_refusal_line, question},
 };
 use crate::{
     shortcuts,
     theme::{Palette, desktop, layout, space, type_scale},
 };
+use soyeht_client::machines::EngineInView;
 
 impl Workbench {
-    pub(super) fn welcome(&self, palette: &'static Palette, cx: &mut Context<Self>) -> AnyElement {
+    /// What stands where the panes would be when there is none to draw, in the words of the
+    /// computer in view (contract 22, section 7, point 7).
+    pub(super) fn nothing_open(
+        &self,
+        palette: &'static Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.machines.engine_in_view(&self.state) {
+            EngineInView::MachineAway => super::machines::away_stage(self, palette, cx),
+            EngineInView::ThisComputerDown => {
+                let hint = super::connection_hint(&self.state.connection)
+                    .unwrap_or(super::ENGINE_NOT_RUNNING);
+                empty_state(palette, None, hint, None)
+                    // Without an engine the report still has the logs, and this is when it is needed.
+                    .when(self.state.engine_down(), |stage| {
+                        stage.child(self.diagnostics_action(palette, "stage", cx))
+                    })
+                    .debug_selector(|| "this-computer-down".to_owned())
+                    .into_any_element()
+            }
+            EngineInView::Answers { needs_setup } => self.welcome(palette, needs_setup, cx),
+        }
+    }
+
+    fn welcome(
+        &self,
+        palette: &'static Palette,
+        needs_setup: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let start = action(
             palette,
             (
@@ -49,7 +79,7 @@ impl Workbench {
                 .text_color(rgb(palette.secondary))
                 .child(shortcuts::OPEN_FOLDER.label()),
         )
-        .when(!self.state.readiness().complete, |stage| {
+        .when(needs_setup, |stage| {
             stage.child(
                 self.readiness_list(palette, cx)
                     .w(px(layout::READINESS_WIDTH)),

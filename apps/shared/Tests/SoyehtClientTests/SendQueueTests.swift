@@ -171,6 +171,24 @@ private final class Completions: Sendable {
   #expect(transport.sent == ["photo", "prompt"])
 }
 
+/// A caller that tries again at once must not find the failed transport still open.
+@Test func theTransportHasEndedBeforeAnyCallerHearsOfTheFailure() async {
+  let gate = HeldGate()
+  let log = OSAllocatedUnfairLock<[String]>(initialState: [])
+  let queue = SendQueue<String>(
+    transmit: { _ in
+      await gate.wait()
+      throw ClientFailure.disconnected
+    },
+    onFailure: { _ in log.withLock { $0.append("ended") } })
+  for unit in ["leaving", "waiting"] {
+    queue.enqueue(unit) { _ in log.withLock { $0.append(unit) } }
+  }
+  await gate.open()
+  while log.withLock({ $0.count }) < 3 { await Task.yield() }
+  #expect(log.withLock { $0 } == ["ended", "waiting", "leaving"])
+}
+
 @Test func theLocalSocketTakesEveryFrameOfAUnitInOneWrite() throws {
   let frames = try WirePayload(
     message: .object(["method": .string("pane.prompt")]), attachments: [attachment(bytes: 3)]

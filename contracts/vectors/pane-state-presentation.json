@@ -86,6 +86,22 @@
       "title": "ready"
     },
     {
+      "name": "a switch of agent is starting, not ready",
+      "state": "starting",
+      "needsAuthentication": false,
+      "hasSession": true,
+      "switching": true,
+      "title": "starting"
+    },
+    {
+      "name": "a switch of agent outranks the old agent's sign-in",
+      "state": "starting",
+      "needsAuthentication": true,
+      "hasSession": true,
+      "switching": true,
+      "title": "starting"
+    },
+    {
       "name": "no session yet: starting",
       "state": "starting",
       "needsAuthentication": false,

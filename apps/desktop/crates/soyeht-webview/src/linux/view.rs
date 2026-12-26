@@ -2,11 +2,14 @@
 
 use super::{
     Gtk,
-    calls::{Pending, Target, copy_string, target},
+    calls::{Pending, Target, cookies_result, copy_string, target},
     ffi::{self, Api, GBool, Ptr},
     private_directory,
 };
-use crate::{Error, Frame, PageState, Result, ViewOptions, policy, shared::Shared};
+use crate::{
+    Error, Frame, OptionMenu, OptionMenuItem, PageState, Rect, Result, ViewOptions, policy,
+    shared::Shared,
+};
 use std::{
     cell::Cell,
     ffi::{CStr, CString, c_char, c_int, c_uint},
@@ -39,6 +42,7 @@ const SNAPSHOT_PLAIN: c_int = 0;
 /// The GTK objects of one view, and what the handlers of its signals need.
 pub(crate) struct ViewCtx {
     pub(super) api: &'static Api,
+    id: u64,
     shared: Arc<Shared>,
     webview: Ptr,
     window: Ptr,
@@ -48,6 +52,8 @@ pub(crate) struct ViewCtx {
     timer: Cell<c_uint>,
     /// The buttons held, as GDK's modifier bits, for the motion events of a drag.
     pub(super) buttons: Cell<u32>,
+    next_menu_id: Cell<u64>,
+    open_menu: Cell<Option<(u64, Ptr)>>,
 }
 
 impl ViewCtx {
@@ -103,6 +109,7 @@ impl ViewCtx {
     }
 
     pub(super) fn resize(&self, width: u32, height: u32) {
+        self.close_option_menu();
         let (width, height) = (clamp_extent(width), clamp_extent(height));
         // SAFETY: both widgets are alive for as long as this context is in the thread's table.
         unsafe {
@@ -244,6 +251,35 @@ impl ViewCtx {
             );
         }
     }
+
+    /// Activates the chosen item (if any) and closes the open `<select>` menu matching `menu_id`.
+    fn finish_option_menu(&self, menu_id: u64, choice: Option<u32>) {
+        let Some((open_id, menu)) = self.open_menu.get() else {
+            return;
+        };
+        if open_id != menu_id {
+            return;
+        }
+        self.open_menu.set(None);
+        // SAFETY: `menu` was ref'd when stored in `open_menu` and is released once here; disconnect
+        // `"close"` first so `webkit_option_menu_close` cannot re-enter.
+        unsafe {
+            disconnect_signals(self.api, menu, self.data());
+            if let Some(index) = choice {
+                (self.api.webkit_option_menu_activate_item)(menu, index);
+            }
+            (self.api.webkit_option_menu_close)(menu);
+            (self.api.g_object_unref)(menu);
+        }
+    }
+
+    /// Closes any open `<select>` menu on this view and clears it from the window.
+    pub(super) fn close_option_menu(&self) {
+        if let Some((open_id, _)) = self.open_menu.get() {
+            self.finish_option_menu(open_id, None);
+        }
+        self.shared.clear_option_menu();
+    }
 }
 
 fn clamp_extent(extent: u32) -> c_int {
@@ -311,6 +347,7 @@ pub(super) fn create(gtk: &Gtk, id: u64, options: &ViewOptions, shared: Arc<Shar
     }
     let view = Rc::new(ViewCtx {
         api,
+        id,
         shared,
         webview,
         window,
@@ -318,6 +355,8 @@ pub(super) fn create(gtk: &Gtk, id: u64, options: &ViewOptions, shared: Arc<Shar
         private_context,
         timer: Cell::new(0),
         buttons: Cell::new(0),
+        next_menu_id: Cell::new(1),
+        open_menu: Cell::new(None),
     });
     connect_signals(&view);
     // SAFETY: the window and its page are alive.
@@ -329,10 +368,18 @@ pub(super) fn create(gtk: &Gtk, id: u64, options: &ViewOptions, shared: Arc<Shar
 /// `G_SIGNAL_MATCH_DATA`: match the handlers by the data they were connected with.
 const SIGNAL_MATCH_DATA: c_uint = 1 << 4;
 
+/// Disconnects every signal handler connected to `instance` with `data`.
+unsafe fn disconnect_signals(api: &Api, instance: Ptr, data: Ptr) {
+    let (disconnect, null) = (api.g_signal_handlers_disconnect_matched, ptr::null_mut());
+    // SAFETY: caller ensures `instance` is a live GObject.
+    unsafe { disconnect(instance, SIGNAL_MATCH_DATA, 0, 0, null, null, data) };
+}
+
 pub(super) fn destroy(gtk: &Gtk, id: u64) {
     let Some(view) = gtk.views.borrow_mut().remove(&id) else {
         return;
     };
+    view.close_option_menu();
     // SAFETY: the timer and the window are this view's; nothing runs them after this. The page
     // can outlive the window while a call of WebKit still holds it, and a signal it emits then must
     // not find the context freed: every handler that was given it is disconnected first.
@@ -341,15 +388,7 @@ pub(super) fn destroy(gtk: &Gtk, id: u64) {
             (view.api.g_source_remove)(view.timer.get());
         }
         for instance in [view.webview, view.window] {
-            (view.api.g_signal_handlers_disconnect_matched)(
-                instance,
-                SIGNAL_MATCH_DATA,
-                0,
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                view.data(),
-            );
+            disconnect_signals(view.api, instance, view.data());
         }
         (view.api.gtk_widget_destroy)(view.window);
         if let Some(context) = view.private_context {
@@ -472,6 +511,7 @@ unsafe extern "C" fn on_load_changed(_page: Ptr, event: c_int, data: Ptr) {
     // SAFETY: the signal's handler data is this view's context.
     let view = unsafe { context(data) };
     if event == LOAD_STARTED {
+        view.close_option_menu();
         view.shared.navigation_began();
     } else if event == LOAD_COMMITTED {
         view.keep_the_top_level_to_the_web();
@@ -542,13 +582,7 @@ unsafe extern "C" fn on_permission(_page: Ptr, request: Ptr, data: Ptr) -> GBool
 }
 
 /// There is no window to open a menu in.
-unsafe extern "C" fn on_context_menu(
-    _page: Ptr,
-    _menu: Ptr,
-    _event: Ptr,
-    _hit: Ptr,
-    _data: Ptr,
-) -> GBool {
+unsafe extern "C" fn on_context_menu(_: Ptr, _: Ptr, _: Ptr, _: Ptr, _: Ptr) -> GBool {
     ffi::TRUE
 }
 
@@ -556,12 +590,102 @@ unsafe extern "C" fn on_option_menu(
     _page: Ptr,
     menu: Ptr,
     _event: Ptr,
-    _area: Ptr,
+    area: *const ffi::GdkRectangle,
     data: Ptr,
 ) -> GBool {
-    // SAFETY: the signal's handler data is this view's context; the menu is alive.
-    unsafe { (context(data).api.webkit_option_menu_close)(menu) };
+    // SAFETY: the signal's handler data is this view's context; `menu` and `area` are alive.
+    let view = unsafe { context(data) };
+    let api = view.api;
+    let rect = if area.is_null() {
+        Rect::default()
+    } else {
+        // SAFETY: `area` is non-null and points to WebKit's rectangle for the element.
+        let a = unsafe { *area };
+        Rect {
+            x: f64::from(a.x),
+            y: f64::from(a.y),
+            width: f64::from(a.width),
+            height: f64::from(a.height),
+        }
+    };
+    // SAFETY: `menu` is alive for this handler; each item's label is copied immediately.
+    let items = unsafe {
+        let count = (api.webkit_option_menu_get_n_items)(menu);
+        (0..count)
+            .map(|index| {
+                let item = (api.webkit_option_menu_get_item)(menu, index);
+                let flag = |f: unsafe extern "C" fn(Ptr) -> GBool| {
+                    !item.is_null() && f(item) != ffi::FALSE
+                };
+                OptionMenuItem {
+                    label: if item.is_null() {
+                        String::new()
+                    } else {
+                        copy_string((api.webkit_option_menu_item_get_label)(item))
+                    },
+                    enabled: flag(api.webkit_option_menu_item_is_enabled),
+                    selected: flag(api.webkit_option_menu_item_is_selected),
+                    group_label: flag(api.webkit_option_menu_item_is_group_label),
+                    group_child: flag(api.webkit_option_menu_item_is_group_child),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    if items.is_empty() {
+        // SAFETY: `menu` is alive.
+        unsafe { (api.webkit_option_menu_close)(menu) };
+        return ffi::TRUE;
+    }
+    let menu_id = view.next_menu_id.get();
+    view.next_menu_id.set(menu_id.wrapping_add(1));
+    if let Some((old_id, _)) = view.open_menu.get() {
+        view.finish_option_menu(old_id, None);
+    }
+    // SAFETY: keep `menu` alive until `finish_option_menu` or `on_option_menu_closed` unrefs it.
+    unsafe {
+        (api.g_object_ref)(menu);
+        (api.g_signal_connect_data)(
+            menu,
+            c"close".as_ptr(),
+            (on_option_menu_closed as *const ()).cast_mut().cast(),
+            view.data(),
+            None,
+            0,
+        );
+    }
+    view.open_menu.set(Some((menu_id, menu)));
+    let view_id = view.id;
+    let menu_data = OptionMenu {
+        id: menu_id,
+        rect,
+        items,
+    };
+    view.shared.set_option_menu(menu_data, move |choice| {
+        super::post_job(
+            api,
+            Box::new(move |gtk| {
+                if let Some(view) = gtk.view(view_id) {
+                    view.finish_option_menu(menu_id, choice);
+                }
+            }),
+        );
+    });
     ffi::TRUE
+}
+
+unsafe extern "C" fn on_option_menu_closed(menu: Ptr, data: Ptr) {
+    // SAFETY: disconnected in `finish_option_menu` before `ViewCtx` can be dropped.
+    let view = unsafe { context(data) };
+    if !matches!(view.open_menu.get(), Some((_, open)) if open == menu) {
+        return;
+    }
+    view.open_menu.set(None);
+    // SAFETY: `menu` was ref'd in `on_option_menu` and is already closing; unref once here.
+    unsafe {
+        disconnect_signals(view.api, menu, view.data());
+        (view.api.g_object_unref)(menu);
+    }
+    view.shared.clear_option_menu();
 }
 
 /// An alert is read and closed, a question is answered "no", and leaving a page is allowed:
@@ -593,7 +717,9 @@ unsafe extern "C" fn on_fullscreen(_page: Ptr, _data: Ptr) -> GBool {
 
 unsafe extern "C" fn on_terminated(_page: Ptr, _reason: c_int, data: Ptr) {
     // SAFETY: the signal's handler data is this view's context.
-    unsafe { context(data) }.refresh_state();
+    let view = unsafe { context(data) };
+    view.close_option_menu();
+    view.shared.mark_crashed();
 }
 
 unsafe extern "C" fn snapshot_ready(page: Ptr, result: Ptr, data: Ptr) {
@@ -647,7 +773,7 @@ unsafe extern "C" fn cookies_ready(manager: Ptr, result: Ptr, data: Ptr) {
     let api = pending.api;
     let mut error: Ptr = ptr::null_mut();
     // SAFETY: the engine's own call; the list it returns is freed here with its own function.
-    let present = unsafe {
+    let outcome = unsafe {
         let list = (api.webkit_cookie_manager_get_cookies_finish)(manager, result, &raw mut error);
         let present = (api.g_list_length)(list) > 0;
         (api.g_list_free_full)(list, api.soup_cookie_free);
@@ -655,7 +781,7 @@ unsafe extern "C" fn cookies_ready(manager: Ptr, result: Ptr, data: Ptr) {
         if failed {
             (api.g_error_free)(error);
         }
-        present && !failed
+        cookies_result(present, failed)
     };
-    pending.finish(Ok(present));
+    pending.finish(outcome);
 }

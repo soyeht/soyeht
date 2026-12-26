@@ -1,18 +1,21 @@
 import Foundation
 import Security
+import SoyehtProtocol
 
 public enum CredentialVault {
   /// The phone's one credential, and the account a computer keeps for each saved machine under
   /// the same service (contract 22, section 5).
   static let phoneAccount = "paired-engine"
-  static func machineAccount(_ machineId: String) -> String { "paired-machine-" + machineId }
+  static func machineAccount(_ machineId: String) -> String {
+    ProfileValues.pairedMachineAccountPrefix + machineId
+  }
 
   private static func query(_ account: String) -> [String: Any] {
     [
       kSecClass as String: kSecClassGenericPassword,
-      // Kept on purpose, for every build: a different service name would hide the credential of
-      // every device already paired and force each one to pair again.
-      kSecAttrService as String: "com.soyeht.next.dev.ios.identity",
+      // One service for every build (`contracts/profiles.json`, never changed: a different name
+      // would hide the credential of every device already paired and force each to pair again).
+      kSecAttrService as String: ProfileValues.pairedCredentialService,
       kSecAttrAccount as String: account,
     ]
   }

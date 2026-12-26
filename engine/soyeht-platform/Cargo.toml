@@ -9,7 +9,7 @@ publish.workspace = true
 [features]
 # Async (tokio) flavour of the local endpoint.
 tokio = ["dep:tokio"]
-# Helpers for tests: denying and exposing files.
+# The `testing` module: what tests need of files, processes, holds and load-scaled deadlines.
 test-support = []
 
 [dependencies]

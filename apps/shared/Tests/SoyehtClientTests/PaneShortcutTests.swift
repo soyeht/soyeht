@@ -28,7 +28,7 @@ import Testing
 }
 
 #if os(macOS)
-  private func chord(_ characters: String, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+  func chord(_ characters: String, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
     try #require(
       NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,

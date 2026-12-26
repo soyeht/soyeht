@@ -27,6 +27,19 @@ extension View {
   /// always-visible scroller with a track when a mouse is attached, so panes opt every scroll
   /// view inside them into the overlay style.
   public enum OverlayScrollers {
+    /// Makes the overlay style the one AppKit and SwiftUI prefer in this process, so that they
+    /// build each scroll view with it. The legacy scroller takes its width from the content:
+    /// SwiftUI lays the content out narrower, and does not lay it out again when the overlay style
+    /// is given later. AppKit asks for the preference in the first turn of the main loop, when it
+    /// learns of a mouse, so this comes before that turn. Nothing is stored: the system's setting
+    /// and every other app stay as they are.
+    @MainActor public static func preferInThisProcess() {
+      let defaults = UserDefaults.standard
+      var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+      arguments["AppleShowScrollBars"] = "WhenScrolling"
+      defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+    }
+
     @MainActor public static func apply(to scrollView: NSScrollView, hiding hidden: Axis.Set = []) {
       if scrollView.scrollerStyle != .overlay { scrollView.scrollerStyle = .overlay }
       if !scrollView.autohidesScrollers { scrollView.autohidesScrollers = true }

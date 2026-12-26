@@ -9,21 +9,26 @@ use crate::{
     agents::Changes,
     core::Core,
     errors::{self, Result},
-    model,
     ports::StorePort,
 };
 use serde_json::json;
 use soyeht_platform::log;
 use soyeht_protocol::{
-    Comment, PaneMode, PaneTurnEndedEvent, PromptOrigin, Role, TaskBlockedEvent, TaskMovedEvent,
-    TaskState, TurnStopReason, event,
+    Comment, PaneMode, PaneTurnEndedEvent, PromptOrigin, Role, Task, TaskBlockedEvent,
+    TaskMovedEvent, TaskState, TurnStopReason, event,
 };
 use soyeht_store::database::Event;
-use std::sync::{Mutex, PoisonError};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::{Mutex, PoisonError},
+};
 use uuid::Uuid;
 
 /// The author of the comment the engine writes on a task.
 const SYSTEM: &str = "system";
+
+/// Undelivered notices kept in memory per chief pane before the oldest is dropped.
+const MAX_WAITING_PER_CHIEF: usize = 64;
 
 /// An event a chief may need to hear of.
 enum Notice {
@@ -32,10 +37,14 @@ enum Notice {
     TurnEnded(PaneTurnEndedEvent),
 }
 
-/// The notices between the publication of their events and the next tick, and the streak of
-/// the failures to deliver them.
+/// A chief's pane and the workspace it hears of.
+type Listener = (String, String);
+
+/// The notices between the publication of their events and the next tick, notices waiting for a
+/// busy or switching chief, and the streak of the failures to deliver them.
 pub(crate) struct TaskNotices {
     held: Mutex<Vec<Notice>>,
+    waiting: Mutex<BTreeMap<Listener, VecDeque<String>>>,
     failures: Mutex<Streak>,
 }
 
@@ -43,6 +52,7 @@ impl Default for TaskNotices {
     fn default() -> Self {
         Self {
             held: Mutex::default(),
+            waiting: Mutex::default(),
             failures: Mutex::new(Streak::once()),
         }
     }
@@ -62,6 +72,26 @@ impl TaskNotices {
 
     fn take(&self) -> Vec<Notice> {
         std::mem::take(&mut *self.held.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn defer(&self, chief: &Listener, prompt: String) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        let queue = waiting.entry(chief.clone()).or_default();
+        while queue.len() >= MAX_WAITING_PER_CHIEF {
+            queue.pop_front();
+        }
+        queue.push_back(prompt);
+    }
+
+    fn waiting_chiefs(&self) -> Vec<Listener> {
+        let waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        waiting.keys().cloned().collect()
+    }
+
+    /// Takes the notices that wait for `chief`, oldest first.
+    fn take_waiting(&self, chief: &Listener) -> VecDeque<String> {
+        let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
+        waiting.remove(chief).unwrap_or_default()
     }
 
     /// Logs a failure to deliver a notice at its first and at each change of kind, and the
@@ -135,6 +165,7 @@ fn limit_reached(reason: &TurnStopReason) -> Option<&'static str> {
 /// the words an executor wrote: a chief reads those with `task_show`, as what they are, text
 /// from another agent.
 pub(crate) fn advance(core: &mut Core) -> Result<()> {
+    deliver_waiting(core);
     for notice in core.task_notices().take() {
         let result = match notice {
             Notice::Moved(moved) => {
@@ -223,30 +254,85 @@ fn stopped_turn(core: &mut Core, ended: &PaneTurnEndedEvent) -> Result<()> {
         "The agent's turn on this task ended because {why}. The task has not moved: it is {} and the pane is idle.",
         errors::wire_name(&task.state)
     );
+    comment(core, &task, &text)?;
+    if task.created_by != "you" {
+        let line = format!("Task {}: {text}", task.task_id);
+        tell_chiefs(core, &task.workspace_id, &line, |id, _| id == ended.pane_id)?;
+    }
+    Ok(())
+}
+
+/// Writes a comment of the engine's own on `task`.
+pub(super) fn comment(core: &mut Core, task: &Task, text: &str) -> Result<()> {
     let comment = Comment {
         comment_id: Uuid::new_v4().to_string(),
         task_id: task.task_id.clone(),
         author: SYSTEM.into(),
-        text: text.clone(),
+        text: text.into(),
         at: core.timestamp(),
     };
-    let workspace = task.workspace_id.clone();
     let mutation = StorePort::mutate(
         &mut core.store,
         "engine-task-notice",
         &Uuid::new_v4().to_string(),
-        "task-stopped-turn",
+        "task-comment",
         |change| {
-            change.insert_comment(&workspace, &task.task_id, &comment)?;
-            Ok((json!({}), vec![events::commented(&task, &comment)]))
+            change.insert_comment(&task.workspace_id, &task.task_id, &comment)?;
+            Ok((json!({}), vec![events::commented(task, &comment)]))
         },
     )
     .map_err(errors::storage)?;
-    core.publish(&mutation.events)?;
-    if task.created_by != "you" {
-        let line = format!("Task {}: {text}", task.task_id);
-        tell_chiefs(core, &workspace, &line, |id, _| id == ended.pane_id)?;
+    core.publish(&mutation.events)
+}
+
+fn is_open_chief(core: &Core, (id, workspace): &Listener) -> bool {
+    core.panes.get(id).is_some_and(|pane| {
+        !pane.stored.closed
+            && pane.stored.pane.workspace_id == *workspace
+            && pane.stored.pane.mode == PaneMode::Agent
+            && core
+                .agents
+                .get(id)
+                .is_some_and(|agent| agent.state.mcp_role == Role::Chief)
+    })
+}
+
+/// Tells each chief what waited for it, as far as its queue has room. What waited for a pane that
+/// is no longer a chief of that workspace is dropped.
+fn deliver_waiting(core: &mut Core) {
+    for chief in core.task_notices().waiting_chiefs() {
+        let waited = core.task_notices().take_waiting(&chief);
+        if !is_open_chief(core, &chief) {
+            continue;
+        }
+        for prompt in waited {
+            let told = tell(core, &chief, prompt);
+            core.task_notices().settle(told);
+        }
     }
+}
+
+/// Queues `prompt` in the pane of `chief`, or keeps it for later while the pane cannot take it.
+fn tell(core: &mut Core, chief: &Listener, prompt: String) -> Result<()> {
+    let id = &chief.0;
+    let mut state = core.agent_state(id)?;
+    if state.harness_switch.is_some() || state.queue_is_full() {
+        core.task_notices().defer(chief, prompt);
+        return Ok(());
+    }
+    state.enqueue(prompt, PromptOrigin::Automatic, core.timestamp())?;
+    let saved = core.pane(id)?.stored.clone();
+    let events = vec![crate::agents::methods::queued(
+        id,
+        &state,
+        core.now_ms(),
+        None,
+    )?];
+    let changes = Changes {
+        events,
+        ..Changes::default()
+    };
+    core.commit_agent(saved, state, changes, None, json!({}))?;
     Ok(())
 }
 
@@ -258,51 +344,20 @@ fn tell_chiefs(
     text: &str,
     skip: impl Fn(&str, &str) -> bool,
 ) -> Result<()> {
+    let prompt = format!("Update from the workspace: {text}");
     let chiefs = core
         .panes
         .iter()
-        .filter(|(id, pane)| {
-            let stored = &pane.stored;
-            !stored.closed
-                && stored.pane.workspace_id == workspace
-                && stored.pane.mode == PaneMode::Agent
-                && !skip(id, &stored.pane.name)
-                && core
-                    .agents
-                    .get(id.as_str())
-                    .is_some_and(|agent| agent.state.mcp_role == Role::Chief)
-        })
-        .map(|(id, _)| id.clone())
+        .filter(|(id, pane)| !skip(id, &pane.stored.pane.name))
+        .map(|(id, _)| (id.clone(), workspace.to_owned()))
+        .filter(|chief| is_open_chief(core, chief))
         .collect::<Vec<_>>();
+    let mut told = Ok(());
     for chief in chiefs {
-        let mut state = core.agent_state(&chief)?;
-        if state.harness_switch.is_some() {
-            continue;
-        }
-        let prompt = state.enqueue(
-            format!("Update from the workspace: {text}"),
-            PromptOrigin::Automatic,
-            core.timestamp(),
-        )?;
-        let saved = core.pane(&chief)?.stored.clone();
-        let events = vec![model::pane_queued(
-            &chief,
-            state.queue.len(),
-            vec![prompt.prompt_id],
-            false,
-        )?];
-        core.commit_agent(
-            saved,
-            state,
-            Changes {
-                events,
-                ..Changes::default()
-            },
-            None,
-            json!({}),
-        )?;
+        // One chief that cannot be told keeps none of the others from hearing.
+        told = told.and(tell(core, &chief, prompt.clone()));
     }
-    Ok(())
+    told
 }
 
 #[cfg(test)]
@@ -366,5 +421,103 @@ mod tests {
             assert!(!noted(event::PANE_TURN_ENDED, ended(reason)), "{reason}");
         }
         assert!(!noted(event::TASK_COMMENTED, json!({})));
+    }
+
+    fn listener(id: &str) -> Listener {
+        (id.into(), "w".into())
+    }
+
+    fn waits(core: &Core, id: &str) -> bool {
+        core.task_notices().waiting_chiefs().contains(&listener(id))
+    }
+
+    fn seed_chief(core: &mut Core, directory: &std::path::Path, id: &str) {
+        crate::test_panes::insert_agent_pane(core, directory, id, "w");
+        core.agents.get_mut(id).unwrap().state.mcp_role = Role::Chief;
+    }
+
+    fn seed_agent_task(core: &mut Core) {
+        let mut task = crate::tasks::rules::tests::task_fixture(TaskState::Completed);
+        task.workspace_id = "w".into();
+        task.task_id = "WS-1".into();
+        task.created_by = "chief".into();
+        task.owner_pane_id = None;
+        StorePort::mutate(&mut core.store, "test", "seed", "seed-task", |change| {
+            change.insert_task(&task)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+    }
+
+    fn note_completed(core: &Core) {
+        core.task_notices().note(&[Event {
+            id: 1,
+            method: event::TASK_MOVED.into(),
+            params: moved("in_review", "completed"),
+        }]);
+    }
+
+    #[test]
+    fn switching_and_full_chiefs_hear_later_others_hear_now_and_closed_chiefs_drop() {
+        let (mut core, directory) = crate::test_panes::core_with_workspace("w");
+        for id in ["chief-a", "chief-b", "chief-c", "chief-d"] {
+            seed_chief(&mut core, &directory, id);
+        }
+        seed_agent_task(&mut core);
+        core.agents.get_mut("chief-a").unwrap().state.harness_switch =
+            Some(crate::agents::switching::tests::checkpoint(false));
+        let full = &mut core.agents.get_mut("chief-b").unwrap().state;
+        for n in 0..soyeht_protocol::limits::PROMPT_QUEUE_COUNT {
+            full.enqueue(format!("wait {n}"), PromptOrigin::Human, "now".into())
+                .unwrap();
+        }
+        core.agents.get_mut("chief-d").unwrap().state.harness_switch =
+            Some(crate::agents::switching::tests::checkpoint(false));
+
+        note_completed(&core);
+        advance(&mut core).unwrap();
+
+        assert_eq!(core.agents.agent("chief-c").state.queue.len(), 1);
+        assert!(core.agents.agent("chief-a").state.queue.is_empty());
+        assert!(waits(&core, "chief-a"));
+        assert!(waits(&core, "chief-b"));
+        assert!(waits(&core, "chief-d"));
+
+        // Bounding: extra notices while full drop the oldest and stay within the cap.
+        for _ in 0..=MAX_WAITING_PER_CHIEF {
+            core.task_notices()
+                .defer(&listener("chief-d"), "extra".into());
+        }
+        assert_eq!(
+            core.task_notices().waiting.lock().unwrap()[&listener("chief-d")].len(),
+            MAX_WAITING_PER_CHIEF
+        );
+
+        // chief-a finishes switching, chief-b frees a slot, chief-d closes.
+        core.agents.get_mut("chief-a").unwrap().state.harness_switch = None;
+        let first = core.agents.agent("chief-b").state.queue[0]
+            .prompt_id
+            .clone();
+        core.agents
+            .get_mut("chief-b")
+            .unwrap()
+            .state
+            .remove(&first)
+            .unwrap();
+        core.panes.get_mut("chief-d").unwrap().stored.closed = true;
+
+        advance(&mut core).unwrap();
+
+        assert_eq!(core.agents.agent("chief-a").state.queue.len(), 1);
+        assert!(
+            core.agents
+                .agent("chief-b")
+                .state
+                .queue
+                .iter()
+                .any(|item| item.text.contains("Task WS-1 is completed"))
+        );
+        assert!(core.task_notices().waiting_chiefs().is_empty());
+        crate::test_paths::remove_after(core, directory);
     }
 }

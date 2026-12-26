@@ -12,10 +12,12 @@ use webview2_com::{
     DownloadStartingEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
     LaunchingExternalUriSchemeEventHandler,
     Microsoft::Web::WebView2::Win32::{
-        COREWEBVIEW2_PERMISSION_STATE_DENY, COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT,
-        COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD, ICoreWebView2_4, ICoreWebView2_18,
-        ICoreWebView2Settings, ICoreWebView2Settings3, ICoreWebView2Settings4,
-        ICoreWebView2Settings5, ICoreWebView2Settings6,
+        COREWEBVIEW2_PERMISSION_STATE_DENY,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+        COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+        COREWEBVIEW2_SCRIPT_DIALOG_KIND_ALERT, COREWEBVIEW2_SCRIPT_DIALOG_KIND_BEFOREUNLOAD,
+        ICoreWebView2_4, ICoreWebView2_18, ICoreWebView2Settings, ICoreWebView2Settings3,
+        ICoreWebView2Settings4, ICoreWebView2Settings5, ICoreWebView2Settings6,
     },
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler, ProcessFailedEventHandler,
@@ -203,6 +205,7 @@ fn navigation_starting(weak: Weak<ViewCtx>) -> Win32::ICoreWebView2NavigationSta
             return Ok(());
         }
         view.loading.set(true);
+        view.world.clear();
         view.shared.navigation_began();
         view.refresh_state();
         Ok(())
@@ -228,6 +231,7 @@ on_view!(
     ICoreWebView2NavigationCompletedEventHandler,
     |view| {
         view.loading.set(false);
+        view.world.clear();
         view.refresh_state();
     }
 );
@@ -249,15 +253,42 @@ on_view!(
     ICoreWebView2HistoryChangedEventHandler,
     |view| { view.refresh_state() }
 );
-on_view!(
-    failed,
-    ProcessFailedEventHandler,
-    ICoreWebView2ProcessFailedEventHandler,
-    |view| {
-        view.loading.set(false);
-        view.refresh_state();
-    }
-);
+/// A process of the engine exited. Only a dead browser process or main page process is a dead
+/// page: helper processes (graphics, network, a frame) are restarted by the engine itself and
+/// must not hide the page. When the browser process itself exited, the controller is permanently
+/// dead and is retired outside the callback so the next navigation or reload recreates it.
+fn failed(weak: Weak<ViewCtx>) -> Win32::ICoreWebView2ProcessFailedEventHandler {
+    ProcessFailedEventHandler::create(Box::new(move |_, args| {
+        let Some(view) = weak.upgrade() else {
+            return Ok(());
+        };
+        let mut kind = Default::default();
+        // SAFETY: the arguments are alive for the call of the handler.
+        let got_kind = args
+            .as_ref()
+            .is_some_and(|args| unsafe { args.ProcessFailedKind(&raw mut kind) }.is_ok());
+        if !got_kind {
+            return Ok(());
+        }
+        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+            view.loading.set(false);
+            view.world.clear();
+            view.shared.mark_crashed();
+            let last_url = view.shared.state().url;
+            let id = view.id;
+            super::thread::post(Box::new(move |ui| {
+                super::view::retire_dead(ui, id, last_url);
+            }));
+        } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+            view.loading.set(false);
+            view.world.clear();
+            view.shared.mark_crashed();
+        } else {
+            view.world.clear();
+        }
+        Ok(())
+    }))
+}
 
 /// A page that asks for a new window gets its address opened here instead: a web pane has no
 /// second window to put it in.
@@ -341,7 +372,7 @@ on_view!(
     ICoreWebView2FocusChangedEventHandler,
     |view| {
         if !view.focus_was_asked_for() {
-            view.person();
+            view.person_focused();
         }
     }
 );

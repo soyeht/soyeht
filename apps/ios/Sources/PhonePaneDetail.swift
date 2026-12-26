@@ -55,9 +55,10 @@ private struct PhonePane: View {
   var body: some View {
     VStack(spacing: 0) {
       if client.connected, let pane = client.pane(paneId) {
-        if pane.mode == .web {
+        switch pane.mode {
+        case .web:
           PhoneWebPane(client: client, pane: pane)
-        } else if pane.mode == .agent {
+        case .agent:
           PhoneAgentTicker(client: client, pane: pane)
           PhoneAgentEndedNotice(pane: pane)
           if let session = client.avatarPanes.session(for: pane, in: client) {
@@ -69,12 +70,14 @@ private struct PhonePane: View {
           AgentConversationView(
             client: client, paneId: paneId,
             harnessControl: { PhoneHarnessMenu(client: client, paneId: paneId) })
-        } else {
+        case .terminal:
           PhoneTerminalPane(
             client: client, pane: pane, face: face(of: pane),
             claimsKeyboard: terminalClaimsKeyboard, openTerminal: { latch.choose(.terminal) }
           )
           .onChange(of: offeredFace(of: pane), initial: true) { _, offered in latch.take(offered) }
+        case .editor, .writing:
+          PhoneComputerOnlyPane()
         }
       } else {
         ContentUnavailableView(
@@ -148,8 +151,9 @@ struct PhoneTerminalPane: View {
 
   var body: some View {
     HStack {
+      PhoneTerminalHarnessLabel(pane: pane)
       Text(pane.phrase)
-      if pane.generation > 1 { Text("· new shell") }
+      if let note = TerminalHarnessModel.restartNote(pane: pane) { Text(note) }
       Spacer()
     }.font(.caption).padding(DesignTokens.Space.x12)
       .foregroundStyle(PhonePalette.secondary)
@@ -233,6 +237,22 @@ private struct PhonePaneSizeHolding: ViewModifier {
   }
 }
 
+/// The harness a terminal pane runs, before its status line; nothing for a shell.
+struct PhoneTerminalHarnessLabel: View {
+  let pane: Pane
+
+  var body: some View {
+    if let harness = TerminalHarnessBadge(pane: pane) {
+      Label(harness.title, systemImage: TerminalHarnessBadge.systemImage)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(PhonePalette.ink)
+        .lineLimit(1)
+        .accessibilityLabel(harness.help)
+        .accessibilityIdentifier("pane-harness-\(pane.paneId)")
+    }
+  }
+}
+
 /// The terminal's text size and which screen decides the pane's size.
 struct PhoneTerminalMenu: View {
   let client: EngineClient
@@ -294,7 +314,8 @@ struct PhoneAgentTicker: View {
       Text(
         AgentPaneStatusPresentation.title(
           state: pane.state, needsAuthentication: pane.agent?.authMethods.isEmpty == false,
-          hasSession: pane.agent?.sessionId != nil)
+          hasSession: pane.agent?.sessionId != nil,
+          switching: HarnessSwitchModel.isSwitching(client.agentPanes[pane.paneId]?.harnessSwitch))
       )
       .font(.caption2.weight(.semibold))
       .foregroundStyle(needsYou ? PhonePalette.accent : PhonePalette.secondary)
@@ -371,6 +392,14 @@ struct PhoneWebPane: View {
         client.problem = error.localizedDescription
       }
     }
+  }
+}
+
+struct PhoneComputerOnlyPane: View {
+  var body: some View {
+    ContentUnavailableView(
+      "Open on the computer", systemImage: "macbook",
+      description: Text("This pane is shown on the computer for now."))
   }
 }
 

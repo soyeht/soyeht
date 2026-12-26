@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SoyehtProtocol
 
 /// The text a person has typed in each agent pane's composer and not sent yet, and the files
 /// attached to it.
@@ -13,22 +14,132 @@ import Observation
 @MainActor @Observable
 public final class AgentPromptDrafts {
   public static let shared = AgentPromptDrafts()
+  static let fileName = "composer-drafts.json"
+  private static let maxPersistedCount = 100
+  private static let saveDelay = Duration.milliseconds(500)
+
+  private struct ElicitationDraft: Equatable {
+    let requestId: String
+    var values: [String: String]
+  }
 
   private var texts: [String: String] = [:]
+  private var elicitations: [String: ElicitationDraft] = [:]
+  /// Prompts on their way: the file has them until the engine does, so a quit loses none.
+  @ObservationIgnored private var inFlight: [String: [(id: UUID, text: String)]] = [:]
+  @ObservationIgnored private var fileURL: URL?
+  @ObservationIgnored private var dirty = false
+  @ObservationIgnored private var unreadableFile = false
+  @ObservationIgnored private var writeFailureLogged = false
+  @ObservationIgnored private var lastWritten: [String: String]?
+  @ObservationIgnored private var saveTask: Task<Void, Never>?
   /// Not observed: a view asks for the pane's attachments while it is built, and the object
   /// is observable on its own.
   @ObservationIgnored private var staged: [String: AgentComposerAttachments] = [:]
-  /// The panes whose composer had the keyboard when its view went away. The view is drawn again
-  /// when a tab is opened, and the keyboard goes back to the composer that had it.
+  /// The panes whose composer had the keyboard when its view went away, or when a pane beside it
+  /// was selected. The keyboard goes back to the composer that had it.
   @ObservationIgnored private var composersWithFocus: Set<String> = []
+  /// Of those, the ones that were left and have not said yet that they lost the keyboard: that comes
+  /// a moment later, when the person can be back.
+  @ObservationIgnored private var left: Set<String> = []
   @ObservationIgnored private var carets: [String: AgentComposerCaret] = [:]
 
   init() {}
 
+  /// Reads kept drafts from `directory` and writes later changes there without creating it.
+  public func keep(in directory: URL) {
+    let url = directory.appending(path: Self.fileName)
+    fileURL = url
+    saveTask?.cancel()
+    saveTask = nil
+    dirty = false
+    writeFailureLogged = false
+    guard FileManager.default.fileExists(atPath: url.path) else {
+      unreadableFile = false
+      lastWritten = [:]
+      return
+    }
+    do {
+      let loaded = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
+      unreadableFile = false
+      lastWritten = loaded
+      for (paneId, text) in loaded where !text.isEmpty && texts[paneId] == nil {
+        texts[paneId] = text
+      }
+    } catch {
+      unreadableFile = true
+      lastWritten = nil
+      ClientDiagnostics.failed("composer_drafts_unreadable", kind: error)
+    }
+  }
+
+  /// Writes pending draft changes to disk at once.
+  public func flush() {
+    saveTask?.cancel()
+    saveTask = nil
+    guard dirty, !unreadableFile, let url = fileURL else { return }
+    let payload = persistedTexts()
+    if payload == lastWritten {
+      dirty = false
+      return
+    }
+    do {
+      let data = try JSONEncoder().encode(payload)
+      try writeOwnerOnly(data, to: url, createDirectory: false)
+      dirty = false
+      writeFailureLogged = false
+      lastWritten = payload
+    } catch {
+      if !writeFailureLogged {
+        writeFailureLogged = true
+        ClientDiagnostics.failed("composer_drafts_not_saved", kind: error)
+      }
+    }
+  }
+
   func text(for paneId: String) -> String { texts[paneId] ?? "" }
 
   func set(_ text: String, for paneId: String) {
-    texts[paneId] = text.isEmpty ? nil : text
+    let next = text.isEmpty ? nil : text
+    guard texts[paneId] != next else { return }
+    texts[paneId] = next
+    unreadableFile = false
+    noteChanged()
+  }
+
+  func elicitationValues(for paneId: String, requestId: String) -> [String: String] {
+    guard let draft = elicitations[paneId], draft.requestId == requestId else { return [:] }
+    return draft.values
+  }
+
+  func setElicitationValue(
+    _ value: String, for paneId: String, requestId: String, key: String
+  ) {
+    var values =
+      elicitations[paneId]?.requestId == requestId ? (elicitations[paneId]?.values ?? [:]) : [:]
+    values[key] = value.isEmpty ? nil : value
+    let next = values.isEmpty ? nil : ElicitationDraft(requestId: requestId, values: values)
+    guard elicitations[paneId] != next else { return }
+    elicitations[paneId] = next
+  }
+
+  /// Forgets the drafts of panes this computer's engine no longer has. Only where drafts are kept
+  /// in a file: the iPhone's drafts are of every Mac it is paired with, not of one snapshot.
+  func retainOnly(_ paneIds: Set<String>) {
+    guard fileURL != nil else { return }
+    var removed = false
+    for paneId in texts.keys where !paneIds.contains(paneId) {
+      texts.removeValue(forKey: paneId)
+      removed = true
+    }
+    for paneId in inFlight.keys where !paneIds.contains(paneId) {
+      inFlight.removeValue(forKey: paneId)
+      removed = true
+    }
+    for paneId in elicitations.keys where !paneIds.contains(paneId) {
+      elicitations.removeValue(forKey: paneId)
+    }
+    if removed { noteChanged() }
   }
 
   /// The files attached to the pane's next prompt, the same object for as long as the pane lives.
@@ -40,7 +151,8 @@ public final class AgentPromptDrafts {
   }
 
   /// Sends what is typed in the pane's composer with the files attached to it. False, with
-  /// nothing changed, when there is no text to send. `expanding` turns the typed text into the
+  /// nothing changed, when there is no text to send or a switch of agent runs, which the engine
+  /// takes no message during. `expanding` turns the typed text into the
   /// prompt the engine receives (a slash command becomes its instruction); `beforeSend` runs once
   /// the composer is empty and the prompt is about to leave.
   ///
@@ -59,21 +171,30 @@ public final class AgentPromptDrafts {
   ) -> Bool {
     let typed = text(for: paneId)
     let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return false }
-    set("", for: paneId)
+    guard !text.isEmpty,
+      !HarnessSwitchModel.isSwitching(client.agentPanes[paneId]?.harnessSwitch)
+    else { return false }
+    let flight = UUID()
+    inFlight[paneId, default: []].append((flight, typed))
+    texts[paneId] = nil
+    noteChanged()
     beforeSend()
     let sent = (
       prompt: expanding(text),
-      files: attachments(for: paneId, linkHostFiles: client.sharesHostFiles).take()
+      files: attachments(for: paneId, linkHostFiles: client.sharesHostFiles).take(),
+      web: client.agentWebDrafts.removeValue(forKey: paneId)
     )
     Task {
       do {
-        try await client.deliverPrompt(paneId, text: sent.prompt, attachments: sent.files)
+        try await client.deliverPrompt(
+          paneId, text: sent.prompt, attachments: sent.files, web: sent.web)
       } catch {
-        restore(typed: typed, files: sent.files, to: paneId, client: client)
-        client.problem = error.localizedDescription
+        finishFlight(flight, for: paneId)
+        restore(typed: typed, files: sent.files, web: sent.web, to: paneId, client: client)
+        client.tell(error)
         return
       }
+      finishFlight(flight, for: paneId)
       do { try await client.loadAgentPane(paneId, replacing: false) } catch {
         // The prompt was delivered: only the reading of what it brought failed. A modal here
         // takes the Return of the next prompt.
@@ -93,20 +214,59 @@ public final class AgentPromptDrafts {
 
   /// Puts a refused prompt back in its composer, in front of whatever was typed since.
   private func restore(
-    typed: String, files: [AgentAttachmentDraft], to paneId: String, client: EngineClient
+    typed: String, files: [AgentAttachmentDraft], web: AgentWebAttachmentDraft?,
+    to paneId: String, client: EngineClient
   ) {
     guard client.panes.contains(where: { $0.paneId == paneId }) else { return }
     let since = text(for: paneId)
     let blank = since.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     set(blank ? typed : typed + "\n\n" + since, for: paneId)
     attachments(for: paneId, linkHostFiles: client.sharesHostFiles).restore(files)
+    client.restoreWebAttachmentDraft(web, for: paneId)
   }
 
   func discard(_ paneId: String) {
-    texts[paneId] = nil
+    let hadText = texts.removeValue(forKey: paneId) != nil
+    let hadFlight = inFlight.removeValue(forKey: paneId) != nil
+    elicitations.removeValue(forKey: paneId)
     staged[paneId] = nil
-    composersWithFocus.remove(paneId)
+    _ = takeFocus(for: paneId)
     carets[paneId] = nil
+    if hadText || hadFlight { noteChanged() }
+  }
+
+  private func finishFlight(_ flight: UUID, for paneId: String) {
+    guard var list = inFlight[paneId] else { return }
+    let before = list.count
+    list.removeAll { $0.id == flight }
+    guard list.count != before else { return }
+    inFlight[paneId] = list.isEmpty ? nil : list
+    noteChanged()
+  }
+
+  private func noteChanged() {
+    guard fileURL != nil, !unreadableFile else { return }
+    dirty = true
+    saveTask?.cancel()
+    saveTask = Task { [weak self] in
+      do { try await Task.sleep(for: Self.saveDelay) } catch { return }
+      self?.flush()
+    }
+  }
+
+  private func persistedTexts() -> [String: String] {
+    var merged: [String: String] = [:]
+    for paneId in Set(texts.keys).union(inFlight.keys) {
+      var parts = (inFlight[paneId] ?? []).map(\.text)
+      if let typed = texts[paneId], !typed.isEmpty { parts.append(typed) }
+      let combined = parts.joined(separator: "\n\n")
+      if !combined.isEmpty, combined.utf8.count <= ProtocolLimits.promptBytes {
+        merged[paneId] = combined
+      }
+    }
+    guard merged.count > Self.maxPersistedCount else { return merged }
+    let kept = Set(merged.keys.sorted().prefix(Self.maxPersistedCount))
+    return merged.filter { kept.contains($0.key) }
   }
 
   /// The cursor of the pane's composer, the same object for as long as the pane lives.
@@ -117,11 +277,45 @@ public final class AgentPromptDrafts {
     return created
   }
 
-  /// Notes whether the pane's composer has the keyboard, as its view goes away.
-  func keepFocus(_ focused: Bool, for paneId: String) {
-    if focused { composersWithFocus.insert(paneId) } else { composersWithFocus.remove(paneId) }
+  /// Notes that the pane's composer took the keyboard, or lost it. One that lost it because
+  /// another pane was `selected` had it to the end: the text of that pane takes the keyboard
+  /// before or after this composer goes away.
+  func keepFocus(_ focused: Bool, for paneId: String, selected: Bool) {
+    if focused {
+      composersWithFocus.insert(paneId)
+      left.remove(paneId)
+    } else if left.remove(paneId) == nil, selected {
+      composersWithFocus.remove(paneId)
+    }
   }
 
-  /// Whether the composer had the keyboard when it went away; asking takes the note back.
-  func takeFocus(for paneId: String) -> Bool { composersWithFocus.remove(paneId) != nil }
+  /// What a composer says late, when its pane is not selected any more.
+  enum LateFocus { case took, lost }
+
+  /// The composer has the keyboard, or has it no more, which it says a moment after it is so. Notes
+  /// it, and returns what it says when the keyboard is for the pane selected now. A composer that
+  /// `returned`, and was not clicked, may get the keyboard only after the person has left: it is not
+  /// noted as one that had it, and gives it up.
+  func focusChanged(
+    _ focused: Bool, returned: Bool, for paneId: String, selected: Bool
+  ) -> LateFocus? {
+    if focused, returned, !selected { return .took }
+    keepFocus(focused, for: paneId, selected: selected)
+    return focused || selected ? nil : .lost
+  }
+
+  /// Another pane is selected: the composer gives the keyboard up, and its field the cursor with it.
+  func leave(_ paneId: String) {
+    carets[paneId]?.keep(in: text(for: paneId))
+    if hadFocus(paneId) { left.insert(paneId) }
+  }
+
+  /// Whether the composer had the keyboard when it went away, or when another pane was selected.
+  func hadFocus(_ paneId: String) -> Bool { composersWithFocus.contains(paneId) }
+
+  /// The same, and takes the note back.
+  func takeFocus(for paneId: String) -> Bool {
+    left.remove(paneId)
+    return composersWithFocus.remove(paneId) != nil
+  }
 }

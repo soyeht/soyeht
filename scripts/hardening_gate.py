@@ -11,16 +11,19 @@ import re
 import subprocess
 import sys
 from bisect import bisect_left
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
 from gate_base import BASE_BRANCH, resolve_base
+from generated_outputs import GENERATED_NAMES, is_generated
 from verification_gate import check_verification, waivers
 
 
 ROOT = Path(__file__).resolve().parents[1]
-GENERATED_PARTS = {"generated.rs", "Generated.swift", "generated.ts", "schema.json"}
+# A longer function may not be added, and one that is longer already may not grow.
+LONG_FUNCTION_LINES = 120
 SOURCE_SUFFIXES = {".rs", ".swift", ".py", ".kt", ".ts"}
 # The one SQLite use outside soyeht-store: reading other applications' databases read-only, never
 # Soyeht's own data (ADR 0077, ADR 0133): the Cursor app's state, browser cookie stores, OpenCode's
@@ -139,13 +142,6 @@ class Metrics:
 
 def git(*arguments: str, stdin: bytes | None = None, cwd: Path | None = None) -> bytes:
     return subprocess.check_output(["git", *arguments], cwd=cwd or ROOT, input=stdin)
-
-
-def is_generated(path: str, source: str) -> bool:
-    """A file a generator wrote: never measured, never edited by hand."""
-    return Path(path).name in GENERATED_PARTS or source.startswith(
-        ("// Generated from ", "# Generated from ")
-    )
 
 
 LIFETIME = re.compile(r"'[A-Za-z_]\w*(?![\w'])")
@@ -284,7 +280,7 @@ def is_rust_production_source(path: str) -> bool:
     parts = path.split("/")
     return (
         path.endswith(".rs")
-        and parts[-1] not in GENERATED_PARTS
+        and parts[-1] not in GENERATED_NAMES
         and any(
             tuple(parts[: len(root)]) == root
             and len(parts) >= len(root) + 3
@@ -313,10 +309,13 @@ def child_module_paths(path: str, name: str) -> tuple[str, str]:
     return ((directory / f"{name}.rs").as_posix(), (directory / name / "mod.rs").as_posix())
 
 
-def test_module_files(masked: dict[str, str]) -> set[str]:
+def test_module_files(masked: dict[str, str], declared: Iterable[str] = ()) -> set[str]:
     """Files compiled only for tests: `#[cfg(test)] mod x;` and their submodules.
 
-    `masked` maps repository paths to source already passed through `mask`.
+    `masked` maps repository paths to source already passed through `mask`. `declared` are paths a
+    caller knows another way to be test-only modules; their submodules are found like the others.
+    Not handled: a file declared inside an inline module (`mod a { #[cfg(test)] mod y; }` is
+    `a/y.rs`, and is looked for one directory too high).
     """
     pending = [
         candidate
@@ -324,6 +323,7 @@ def test_module_files(masked: dict[str, str]) -> set[str]:
         for found in TEST_MODULE_FILE.finditer(clean)
         for candidate in child_module_paths(path, found.group(1))
     ]
+    pending.extend(declared)
     test_files: set[str] = set()
     while pending:
         path = pending.pop()
@@ -660,8 +660,8 @@ def check_panic(base: Metrics, head: Metrics) -> bool:
 
 
 def check_lengths(base: Metrics, head: Metrics) -> bool:
-    base_long = [function for function in base.functions if function.lines > 120]
-    head_long = [function for function in head.functions if function.lines > 120]
+    base_long = [function for function in base.functions if function.lines > LONG_FUNCTION_LINES]
+    head_long = [function for function in head.functions if function.lines > LONG_FUNCTION_LINES]
     base_critical = [function for function in base_long if function.lines > 200]
     head_critical = [function for function in head_long if function.lines > 200]
     for function in sorted(head_long, key=lambda item: (-item.lines, item.path, item.first_line)):
@@ -676,7 +676,7 @@ def check_lengths(base: Metrics, head: Metrics) -> bool:
         (function.path, function.name): function.lines for function in base.functions
     }
     for function in head_long:
-        before = base_by_identity.get((function.path, function.name), 120)
+        before = base_by_identity.get((function.path, function.name), LONG_FUNCTION_LINES)
         if function.lines > before:
             print(
                 f"check-function-length: {function.path}:{function.first_line} "
@@ -709,6 +709,11 @@ def parse_args() -> argparse.Namespace:
         help=f"full base commit OID (default: merge-base of {BASE_BRANCH} and HEAD)",
     )
     parser.add_argument("--event-file", type=Path)
+    parser.add_argument(
+        "--report",
+        action="store_true",
+        help="for a commit that has landed: print what check-function-length finds, and pass",
+    )
     return parser.parse_args()
 
 
@@ -728,6 +733,9 @@ def main() -> int:
         "check-function-length": lambda: check_lengths(base, head),
     }
     failed = checks[arguments.check]()
+    if failed and arguments.report and arguments.check == "check-function-length":
+        print(f"{arguments.check}: reported, not failed (scripts/post_merge_lengths.py)")
+        return 0
     if failed:
         return 1
     print(f"{arguments.check}: passed")

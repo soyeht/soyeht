@@ -3,12 +3,24 @@
 //! drag of a divider or a pane.
 
 use crate::layout_edit::Gestures;
+use crate::terminal_view::CellSize;
 use gpui::ScrollHandle;
 use soyeht_client::avatar_settings::face_file;
 use soyeht_client::pane_zoom::PaneZoom;
 use std::{cell::RefCell, collections::HashMap, path::PathBuf};
 
+/// What the panes are laid out in, as the last frame measured it: kept while the window shows no
+/// pane too, so that the first terminal of a workspace starts at the size it will have.
+#[derive(Clone, Copy)]
+pub(crate) struct Room {
+    /// The width and height the panes share, without the halo around them.
+    pub(crate) size: (f64, f64),
+    pub(crate) cell: CellSize,
+}
+
 pub(crate) struct Stage {
+    /// None until a frame was drawn.
+    pub(crate) room: Option<Room>,
     /// The sideways scroll of the stage, when the panes need more room than the window has.
     pub(crate) scroll: ScrollHandle,
     /// The sideways scroll of the workspace tabs.
@@ -50,6 +62,7 @@ impl Stage {
 
     pub(crate) fn new() -> Self {
         Self {
+            room: None,
             scroll: ScrollHandle::new(),
             tab_scroll: ScrollHandle::new(),
             board_scroll: ScrollHandle::new(),
@@ -79,6 +92,56 @@ impl Stage {
     pub(crate) fn forget_faces(&self) {
         self.face_files.borrow_mut().clear();
     }
+
+    /// The indices of tabs clipped past `tab_scroll`'s viewport, and the chevron targets
+    /// `(left, right)` for moving to the next hidden tab on each side.
+    pub(crate) fn tab_overflow(
+        &self,
+        count: usize,
+    ) -> (Vec<usize>, (Option<usize>, Option<usize>)) {
+        let viewport = self.tab_scroll.bounds();
+        let view = (f32::from(viewport.left()), f32::from(viewport.right()));
+        let edges: Vec<Option<(f32, f32)>> = (0..count)
+            .map(|index| {
+                self.tab_scroll
+                    .bounds_for_item(index)
+                    .map(|tab| (f32::from(tab.left()), f32::from(tab.right())))
+            })
+            .collect();
+        let hidden = edges
+            .iter()
+            .enumerate()
+            .filter_map(|(index, edges)| {
+                let (left, right) = (*edges)?;
+                (view.1 > view.0 && (left < view.0 || right > view.1)).then_some(index)
+            })
+            .collect();
+        (hidden, tab_scroll_targets(&edges, view))
+    }
+}
+
+/// The next tab hidden past each end of `viewport` (`(left, right)`), from each tab's `(left,
+/// right)` edges in order: `<` moves to the rightmost tab clipped on the left, and `>` to the
+/// leftmost clipped on the right.
+pub(crate) fn tab_scroll_targets(
+    tabs: &[Option<(f32, f32)>],
+    viewport: (f32, f32),
+) -> (Option<usize>, Option<usize>) {
+    let (view_left, view_right) = viewport;
+    if view_right <= view_left {
+        return (None, None);
+    }
+    let left = tabs
+        .iter()
+        .enumerate()
+        .rfind(|(_, edges)| edges.is_some_and(|(left, _)| left < view_left))
+        .map(|(index, _)| index);
+    let right = tabs
+        .iter()
+        .enumerate()
+        .find(|(_, edges)| edges.is_some_and(|(_, right)| right > view_right))
+        .map(|(index, _)| index);
+    (left, right)
 }
 
 #[cfg(test)]
@@ -117,5 +180,23 @@ mod tests {
         let mut stage = zoomed_in("w");
         stage.settle_zoom(true, None);
         assert!(!stage.zoom.is_zoomed(), "no workspace");
+    }
+
+    #[test]
+    fn tab_scroll_targets_pick_the_next_hidden_tab_on_each_side() {
+        let tabs: Vec<Option<(f32, f32)>> = (0..10)
+            .map(|i| Some((i as f32 * 100.0, (i + 1) as f32 * 100.0)))
+            .collect();
+        // Left end: tabs 0..4 visible, 4..10 hidden right.
+        assert_eq!(tab_scroll_targets(&tabs, (0.0, 400.0)), (None, Some(4)));
+        // Right end: tabs 0..6 hidden left, 6..10 visible.
+        assert_eq!(tab_scroll_targets(&tabs, (600.0, 1000.0)), (Some(5), None));
+        // Middle: 0..3 hidden left, 3..6 visible, 6..10 hidden right.
+        assert_eq!(
+            tab_scroll_targets(&tabs, (300.0, 600.0)),
+            (Some(2), Some(6))
+        );
+        assert_eq!(tab_scroll_targets(&tabs, (0.0, 1000.0)), (None, None));
+        assert_eq!(tab_scroll_targets(&tabs, (0.0, 0.0)), (None, None));
     }
 }

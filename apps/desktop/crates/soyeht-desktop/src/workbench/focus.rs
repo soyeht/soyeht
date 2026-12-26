@@ -23,7 +23,9 @@ impl Workbench {
         self.state.focus_pane(pane_id);
         self.preedit = None;
         self.announce_focus();
-        self.menus.close();
+        self.close_menu(cx);
+        self.focus_request = None;
+        self.field_request = None;
         self.stage.reveal = Some(pane_id.to_owned());
         self.focus_input(pane_id, window, cx);
         cx.notify();
@@ -183,19 +185,65 @@ impl Workbench {
         }
     }
 
-    /// The "Trust this folder?" sheet owns the keyboard while it is shown: the window takes it
-    /// from a composer or a page, so no pane under the sheet receives a key. When the sheet goes,
-    /// the pane in front gets the keyboard back. Called at the start of each frame, before
-    /// `apply_focus_request`.
-    pub(crate) fn hold_trust_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.trust_prompt().is_some() {
+    /// The "Trust this folder?" sheet, the uninstall one, the folder picker, the sheet of
+    /// "Move to..." and the question before a quit own the keyboard while they are shown: the window
+    /// takes it from a composer or a page, so nothing under them receives a key. When they go, the
+    /// start form's message line or the pane in front gets the keyboard back. Called at the start of
+    /// each frame, before `apply_focus_request`.
+    pub(crate) fn hold_sheet_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.quit.asks()
+            || self.state.trust_prompt().is_some()
+            || self.uninstall.shown()
+            || self.folder_choice.is_some()
+            || crate::move_ui::has_keys(self)
+        {
             if window.focused(cx).is_none_or(|held| held != self.focus) {
                 window.focus(&self.focus, cx);
             }
-            self.trust_sheet_holds_keys = true;
-        } else if std::mem::take(&mut self.trust_sheet_holds_keys) {
-            let pane = self.state.focused_pane().map(|pane| pane.pane_id.clone());
-            self.focus_request = pane;
+            self.sheet_holds_keys = true;
+        } else if std::mem::take(&mut self.sheet_holds_keys)
+            && !self.menus.any_open()
+            && window.focused(cx).is_none_or(|held| held == self.focus)
+        {
+            self.focus_pane_or_window(cx);
+        }
+    }
+
+    /// Gives the keyboard back to what is on top on the next frame: the open Add a machine sheet,
+    /// the pairing sheet, Preferences, the Start form, the pane in front, or the window.
+    pub(crate) fn focus_pane_or_window(&mut self, cx: &mut Context<Self>) {
+        if self.machines.adding().is_some() {
+            return;
+        }
+        if self.state.pairing.shown() {
+            self.focus_request = None;
+            self.field_request = Some(crate::pairing_ui::sheet_focus(self, cx));
+            return;
+        }
+        if self.prefs_open() {
+            self.focus_request = None;
+            self.field_request = Some(self.focus.clone());
+            return;
+        }
+        if let Some(start) = self.start.as_ref().filter(|start| start.shown) {
+            self.focus_request = None;
+            self.field_request = Some(start.field.focus_handle(cx));
+            return;
+        }
+        let pane = self
+            .state
+            .focused_pane()
+            .filter(|pane| self.destination.shows(&pane.mode))
+            .map(|pane| pane.pane_id.clone());
+        match pane {
+            Some(pane_id) => {
+                self.field_request = None;
+                self.focus_request = Some(pane_id);
+            }
+            None => {
+                self.focus_request = None;
+                self.field_request = Some(self.focus.clone());
+            }
         }
     }
 
@@ -209,22 +257,30 @@ impl Workbench {
         self.field_request = Some(field.focus_handle(cx));
     }
 
-    /// A sheet that is modal for the window's actions is shown: the trust question or the pairing
-    /// sheet. No action that changes a pane or a workspace runs under it, whichever way it
-    /// arrives (its key, or the menu item, which no key handler sees); a copy may.
+    /// A sheet that is modal for the window's actions is shown: the trust question, the uninstall
+    /// question, the pairing sheet, the avatar screen, the folder picker, the Add a machine sheet
+    /// or the one of "Move to...". No action that changes a pane or a workspace runs under it,
+    /// whichever way it arrives (its key, or the menu item, which no key handler sees); a copy may.
     pub(crate) fn sheet_is_modal(&self) -> bool {
-        modal_sheet_shown(&self.state) || self.machines.adding().is_some()
+        modal_sheet_shown(&self.state)
+            || self.uninstall.shown()
+            || self.window_sheet_open()
+            || crate::move_ui::has_keys(self)
+            || self.quit.asks()
+            || self.prefs_open()
     }
 
-    /// A sheet or form is on the stage and owns the keyboard: the new-task sheet, the
-    /// new-document form of the place on the stage, the "Start with an agent" form, or the trust
-    /// question. A pane that asks for the keyboard meanwhile (a terminal that finished opening,
-    /// say) waits.
+    /// A sheet the window keeps itself is open: the folder picker or Add a machine.
+    fn window_sheet_open(&self) -> bool {
+        self.folder_choice.is_some() || self.machines.adding().is_some()
+    }
+
+    /// A sheet or form is on the stage and owns the keyboard: a sheet that is modal for actions
+    /// (see [`Workbench::sheet_is_modal`]), the new-task sheet, the new-document form of the place
+    /// on the stage, or the "Start with an agent" form. A pane that asks for the keyboard
+    /// meanwhile (a terminal that finished opening, say) waits.
     fn form_open(&self) -> bool {
-        self.state.trust_prompt().is_some()
-            || self.state.pairing.shown()
-            || self.state.avatar_settings().is_some()
-            || self.machines.adding().is_some()
+        self.sheet_is_modal()
             || self.start.as_ref().is_some_and(|start| start.shown)
             || (self.destination == Destination::Tasks && self.tasks_ui.form.is_some())
             || self.places.form_open_in(self.destination)

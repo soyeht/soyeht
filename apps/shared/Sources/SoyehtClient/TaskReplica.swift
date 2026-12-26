@@ -116,6 +116,7 @@ extension EngineClient {
     createWorktree: Bool, dependencies: [String],
     dispatch: Bool, raceId: String? = nil
   ) async throws -> TaskCreateResult {
+    let asked = shownWorkspaceId
     let result = try await mutation(
       .taskCreate,
       TaskCreateParams(
@@ -127,7 +128,9 @@ extension EngineClient {
       timeoutSeconds: dispatch ? Self.dispatchRequestTimeout : defaultRequestTimeout
     ).decoded(TaskCreateResult.self)
     upsertTask(result.task)
-    if let paneId = result.paneId { select(paneId) }
+    if let paneId = result.paneId {
+      selectAnswered(paneId, in: workspaceId, askedFrom: asked)
+    }
     return result
   }
 
@@ -145,6 +148,7 @@ extension EngineClient {
   }
 
   public func dispatchTask(_ task: TaskRecord) {
+    let asked = shownWorkspaceId
     perform {
       let preset = task.executor ?? TaskExecutor(workspaceDefault: true)
       let result = try await self.mutation(
@@ -155,22 +159,27 @@ extension EngineClient {
         timeoutSeconds: Self.dispatchRequestTimeout
       ).decoded(TaskDispatchResult.self)
       self.upsertTask(result.task)
-      self.select(result.paneId)
+      self.selectAnswered(result.paneId, in: task.workspaceId, askedFrom: asked)
     }
   }
 
+  @discardableResult
   public func setLoop(
     paneId: String, prompt: String, interval: UInt32, maxRounds: UInt32,
     stopWhen: LoopStopWhen, enabled: Bool
-  ) {
-    perform {
-      let result = try await self.mutation(
+  ) async -> Bool {
+    do {
+      let result = try await mutation(
         .loopSet,
         LoopSetParams(
           paneId: paneId, prompt: prompt, interval: interval, maxRounds: maxRounds,
           stopWhen: stopWhen, enabled: enabled, idempotencyKey: UUID().uuidString)
       ).decoded(LoopSetResult.self)
-      self.paneLoops[paneId] = result.config
+      paneLoops[paneId] = result.config
+      return true
+    } catch {
+      tell(error)
+      return false
     }
   }
 
@@ -302,7 +311,7 @@ extension EngineClient {
             .paneClose, PaneCloseParams(paneId: paneId, idempotencyKey: UUID().uuidString))
         }
       } catch {
-        problem = error.localizedDescription
+        tell(error)
       }
     }
   }

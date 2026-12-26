@@ -69,6 +69,8 @@ pub(crate) struct State {
     pub(crate) streams_behind: bool,
     /// The scans of what the terminal panes run (ADR 0165).
     pub(crate) foreground: crate::terminal_foreground::Service,
+    /// The panes with output to write to the disk (ADR 0095).
+    pub(crate) terminal_writes: crate::terminal_writes::Writes,
     /// The states the harnesses of terminal panes report (contract 05, section 3.1).
     pub(crate) terminal_status: crate::terminal_status::Service,
     /// The records of the harnesses in terminal panes that clients read (contract 28).
@@ -83,9 +85,11 @@ pub(crate) fn wait(core: &Core) -> Duration {
     let mut next = Next::default();
     file_and_service_dues(core, &mut next, now);
     core.host.power.due(&mut next, now);
+    crate::agents::draft::due(core, &mut next, now);
     core.link_due(&mut next, now);
+    crate::terminal_writes::due(&core.tick_state().terminal_writes, &mut next);
     // The pump runs whether or not there is a link.
-    if core.streams_behind() {
+    if core.tick_state().streams_behind {
         next.now();
     }
     // The rest of the tick runs only with a link to the supervisor, and the connection that
@@ -282,9 +286,9 @@ pub(crate) mod tests {
     #[test]
     fn a_subscriber_left_behind_by_the_pump_is_work_for_the_next_run() {
         let (mut core, directory) = quiet_core_with(Some(Duration::from_secs(60)));
-        core.note_streams_behind(true);
+        core.tick_state_mut().streams_behind = true;
         assert_eq!(wait(&core), Duration::ZERO);
-        core.note_streams_behind(false);
+        core.tick_state_mut().streams_behind = false;
         assert_eq!(wait(&core), PROBE_WAIT);
         crate::test_paths::remove_after(core, directory);
     }

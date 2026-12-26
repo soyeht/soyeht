@@ -8,4 +8,10 @@ public enum WritingSlideSelection {
   public static func index(containing line: UInt32, in slides: [WritingSlide]) -> UInt32? {
     slides.first { line >= $0.startLine && line <= $0.endLine }?.index
   }
+
+  /// The slide selected for `line`, clamping to the last slide (or `0` when empty) when `line`
+  /// lies past the parsed slides.
+  public static func selectedIndex(containing line: UInt32, in slides: [WritingSlide]) -> UInt32 {
+    index(containing: line, in: slides) ?? slides.last?.index ?? 0
+  }
 }

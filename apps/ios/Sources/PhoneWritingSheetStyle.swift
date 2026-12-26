@@ -5,11 +5,12 @@ import SwiftUI
 extension View {
   /// The Done button that closes a writing sheet.
   func phoneWritingDoneToolbar(
-    minimumTarget: Double, dismiss: DismissAction
+    minimumTarget: Double, dismiss: DismissAction, closing failure: SheetFailure? = nil
   ) -> some View {
     toolbar {
       ToolbarItem(placement: .confirmationAction) {
         Button {
+          failure?.close()
           dismiss()
         } label: {
           PhoneWritingActionLabel(title: "Done", minimumTarget: minimumTarget)
@@ -26,6 +27,16 @@ extension View {
   func phoneWritingSheetScroll() -> some View {
     scrollContentBackground(.hidden)
       .background(PhonePalette.canvas)
+  }
+
+  /// The sheet says the failure of its own call under its content, and lets it go when it closes.
+  func saysFailure(_ failure: SheetFailure) -> some View {
+    safeAreaInset(edge: .bottom) {
+      if failure.notice != nil {
+        SheetFailureText(failure, style: .standard).padding(DesignTokens.Space.x16)
+      }
+    }
+    .onDisappear { failure.close() }
   }
 
   func phoneWritingSheetRow() -> some View {
