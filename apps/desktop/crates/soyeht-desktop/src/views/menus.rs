@@ -12,7 +12,7 @@ use crate::{
 };
 use gpui::{
     Anchor, Anchored, AnyElement, App, ClickEvent, Context, Div, FontWeight, Global, Pixels, Point,
-    SharedString, Stateful, Svg, anchored, deferred, div, point, prelude::*, px, rgb,
+    ScrollHandle, SharedString, Stateful, Svg, anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
 /// What the popups of a frame know of the window: how tall it is, and where the control of the
@@ -66,6 +66,43 @@ pub fn popup_up_to(
     body: Div,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
+    popup_anchored(anchor, offset, max_height, cx, |max_height, cx| {
+        card(palette, max_height, body, cx)
+    })
+}
+
+/// As [`popup`], for a scrollable list of rows whose `scroll` handle can bring a
+/// keyboard-highlighted row into view.
+pub fn popup_list(
+    palette: &Palette,
+    anchor: Anchor,
+    offset: (f32, f32),
+    items: Vec<AnyElement>,
+    scroll: &ScrollHandle,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    popup_anchored(
+        anchor,
+        offset,
+        layout::WORKSPACE_OVERFLOW_POPOVER_MAXIMUM_HEIGHT,
+        cx,
+        |max_height, cx| {
+            card_frame(palette, max_height, cx)
+                .gap(px(space::X2))
+                .max_w(px(menu::MAX_WIDTH))
+                .track_scroll(scroll)
+                .children(items)
+        },
+    )
+}
+
+fn popup_anchored(
+    anchor: Anchor,
+    offset: (f32, f32),
+    max_height: f32,
+    cx: &mut Context<Workbench>,
+    build_card: impl FnOnce(f32, &mut Context<Workbench>) -> Stateful<Div>,
+) -> AnyElement {
     let prefer = if matches!(anchor, Anchor::BottomLeft | Anchor::BottomRight) {
         Side::Above
     } else {
@@ -99,13 +136,11 @@ pub fn popup_up_to(
     });
     // The overlay is as large as the element, so that the probe measures it; the card is
     // placed from the element's top left corner.
-    float(
-        palette,
+    float_card(
         anchored()
             .anchor(anchor)
             .offset(point(px(offset.0), px(fit.offset))),
-        (fit.max_height, body),
-        cx,
+        build_card(fit.max_height, cx),
     )
     .size_full()
     .child(probe)
@@ -121,10 +156,14 @@ fn float(
     (max_height, body): (f32, Div),
     cx: &mut Context<Workbench>,
 ) -> Div {
+    float_card(place, card(palette, max_height, body, cx))
+}
+
+fn float_card(place: Anchored, card: Stateful<Div>) -> Div {
     div().absolute().top_0().left_0().child(deferred(
         place
             .snap_to_window_with_margin(px(popup_fit::MARGIN))
-            .child(card(palette, max_height, body, cx)),
+            .child(card),
     ))
 }
 
@@ -174,12 +213,7 @@ pub fn popup_at(
 
 /// The card of a menu: a flat floating surface of radius 12, padded so that its rows reach the
 /// padding from its edge, as wide as its content from the least a menu is.
-fn card(
-    palette: &Palette,
-    max_height: f32,
-    body: Div,
-    cx: &mut Context<Workbench>,
-) -> Stateful<Div> {
+fn card_frame(palette: &Palette, max_height: f32, cx: &mut Context<Workbench>) -> Stateful<Div> {
     neo::floating(palette, Float::Menu, radius::CONTROL)
         .flex()
         .flex_col()
@@ -195,7 +229,15 @@ fn card(
         .overflow_y_scroll()
         .occlude()
         .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_menu(cx)))
-        .child(body)
+}
+
+fn card(
+    palette: &Palette,
+    max_height: f32,
+    body: Div,
+    cx: &mut Context<Workbench>,
+) -> Stateful<Div> {
+    card_frame(palette, max_height, cx).child(body)
 }
 
 /// The frame of a row of a menu: `height` tall, rounded, filled with the hover color under the

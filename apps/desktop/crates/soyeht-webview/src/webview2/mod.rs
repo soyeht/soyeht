@@ -78,7 +78,7 @@ pub struct WebView {
 }
 
 impl WebView {
-    fn with_view(&self, work: impl FnOnce(&Ui, &ViewCtx) + Send + 'static) {
+    fn with_view(&self, work: impl FnOnce(&Ui, &Rc<ViewCtx>) + Send + 'static) {
         let id = self.id;
         thread::post(Box::new(move |ui| {
             if let Some(view) = ui.view(id) {
@@ -101,18 +101,21 @@ impl WebView {
     /// Loads an address, or goes back, forward or again.
     pub fn navigate(&self, navigation: Navigation<'_>) -> Result<()> {
         let target = view::target(navigation)?;
-        self.with_view(move |_, view| view.navigate(&target));
+        let id = self.id;
+        thread::post(Box::new(move |ui| view::navigate(ui, id, &target)));
         Ok(())
     }
 
     /// The pane's size: where the page is, once it is placed, says it better.
     pub fn resize(&self, width: u32, height: u32) {
-        self.with_view(move |_, view| view.resize(width, height));
+        let id = self.id;
+        thread::post(Box::new(move |ui| view::resize(ui, id, width, height)));
     }
 
     /// Puts the page over its pane and shows or hides it.
     pub fn place(&self, placement: Placement) {
-        self.with_view(move |ui, view| view.place(ui, &placement));
+        let id = self.id;
+        thread::post(Box::new(move |ui| view::place(ui, id, &placement)));
     }
 
     /// The person's pointer is the page's own: it arrives at the page's window.
@@ -128,7 +131,8 @@ impl WebView {
 
     /// The pane has or has lost the keyboard focus.
     pub fn focus(&self, focused: bool) {
-        self.with_view(move |_, view| view.focus(focused));
+        let id = self.id;
+        thread::post(Box::new(move |ui| view::focus(ui, id, focused)));
     }
 
     /// Text typed or pasted reaches the page's own window.

@@ -6,10 +6,10 @@
 use super::{host, overrides, view::ViewCtx};
 use crate::{
     Error, Result,
-    shared::{await_answer, reply_with},
+    shared::{DeadView, await_answer, reply_with},
 };
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     rc::Rc,
@@ -59,11 +59,21 @@ static JOBS: Mutex<Queue> = Mutex::new(Queue {
 /// The window that receives the jobs, as the integer its handle is; zero before the thread starts.
 static WAKE: AtomicIsize = AtomicIsize::new(0);
 
+/// One environment creation's waiting callers for a user data folder.
+type EnvWaiter = mpsc::Sender<Result<(u64, ICoreWebView2Environment)>>;
+
 /// What the web view thread holds. Only that thread touches it.
 pub(crate) struct Ui {
     views: RefCell<HashMap<u64, Rc<ViewCtx>>>,
-    /// One environment for each user data folder, shared by its views.
-    environments: RefCell<HashMap<PathBuf, ICoreWebView2Environment>>,
+    /// Views retired after `BROWSER_PROCESS_EXITED`, waiting to be recreated on navigation (or
+    /// currently recreating across a message-pumping wait).
+    dead: RefCell<HashMap<u64, DeadView<Vec<u16>>>>,
+    /// One environment for each user data folder, shared by its views, tagged with a generation id.
+    environments: RefCell<HashMap<PathBuf, (u64, ICoreWebView2Environment)>>,
+    /// Profile folders whose environment is currently being created, with waiters to notify once
+    /// the single creation finishes.
+    creating_environments: RefCell<HashMap<PathBuf, Vec<EnvWaiter>>>,
+    next_env: Cell<u64>,
     /// The private folders whose stale neighbours were removed already.
     scratched: RefCell<HashSet<PathBuf>>,
     /// The hook that follows each window a page sits over, by the window's handle.
@@ -78,7 +88,10 @@ impl Ui {
     fn new() -> Self {
         Self {
             views: RefCell::new(HashMap::new()),
+            dead: RefCell::new(HashMap::new()),
             environments: RefCell::new(HashMap::new()),
+            creating_environments: RefCell::new(HashMap::new()),
+            next_env: Cell::new(1),
             scratched: RefCell::new(HashSet::new()),
             hooks: RefCell::new(HashMap::new()),
         }
@@ -96,6 +109,26 @@ impl Ui {
         self.views.borrow_mut().remove(&id)
     }
 
+    pub(super) fn put_dead(&self, id: u64, dead: DeadView<Vec<u16>>) {
+        self.dead.borrow_mut().insert(id, dead);
+    }
+
+    pub(super) fn take_dead(&self, id: u64) -> Option<DeadView<Vec<u16>>> {
+        self.dead.borrow_mut().remove(&id)
+    }
+
+    pub(super) fn update_dead<R>(
+        &self,
+        id: u64,
+        update: impl FnOnce(&mut DeadView<Vec<u16>>) -> R,
+    ) -> Option<R> {
+        self.dead.borrow_mut().get_mut(&id).map(update)
+    }
+
+    pub(super) fn cancel_dead(&self, id: u64) {
+        self.dead.borrow_mut().remove(&id);
+    }
+
     pub(super) fn views(&self) -> Vec<Rc<ViewCtx>> {
         self.views.borrow().values().cloned().collect()
     }
@@ -105,12 +138,65 @@ impl Ui {
         self.scratched.borrow_mut().insert(root.to_path_buf())
     }
 
-    pub(super) fn environment(&self, folder: &PathBuf) -> Option<ICoreWebView2Environment> {
+    pub(super) fn environment(&self, folder: &PathBuf) -> Option<(u64, ICoreWebView2Environment)> {
         self.environments.borrow().get(folder).cloned()
     }
 
-    pub(super) fn keep_environment(&self, folder: PathBuf, environment: ICoreWebView2Environment) {
-        self.environments.borrow_mut().insert(folder, environment);
+    /// Joins an in-flight environment creation for `folder` if one is running, returning a receiver
+    /// for its outcome; otherwise claims creation for this caller and returns `None`.
+    pub(super) fn begin_environment(
+        &self,
+        folder: &PathBuf,
+    ) -> Option<mpsc::Receiver<Result<(u64, ICoreWebView2Environment)>>> {
+        let mut creating = self.creating_environments.borrow_mut();
+        if let Some(waiters) = creating.get_mut(folder) {
+            let (tx, rx) = mpsc::channel();
+            waiters.push(tx);
+            return Some(rx);
+        }
+        creating.insert(folder.clone(), Vec::new());
+        None
+    }
+
+    /// Completes an in-flight environment creation for `folder`, notifying any callers waiting on
+    /// it.
+    pub(super) fn finish_environment(
+        &self,
+        folder: &PathBuf,
+        result: &Result<(u64, ICoreWebView2Environment)>,
+    ) {
+        let Some(waiters) = self.creating_environments.borrow_mut().remove(folder) else {
+            return;
+        };
+        for waiter in waiters {
+            if waiter.send(result.clone()).is_err() {
+                // The waiter timed out and left; there is nobody to tell.
+            }
+        }
+    }
+
+    pub(super) fn keep_environment(
+        &self,
+        folder: PathBuf,
+        environment: ICoreWebView2Environment,
+    ) -> u64 {
+        let id = self.next_env.get();
+        self.next_env.set(id + 1);
+        self.environments
+            .borrow_mut()
+            .insert(folder, (id, environment));
+        id
+    }
+
+    /// Drops the cached environment for `folder` only if it is still the one tagged `id`.
+    pub(super) fn drop_environment(&self, folder: &PathBuf, id: u64) {
+        let mut environments = self.environments.borrow_mut();
+        if environments
+            .get(folder)
+            .is_some_and(|(kept, _)| *kept == id)
+        {
+            environments.remove(folder);
+        }
     }
 }
 

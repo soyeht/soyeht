@@ -231,8 +231,10 @@ impl Host {
         }
         if session == Session::Probe {
             let host_url = probe_url(&params.args, &page);
+            // When cookie presence cannot be read, treat the site as signed in so the person is
+            // asked before the agent proceeds.
             if let Some(url) = host_url
-                && page.has_cookies(&url)?
+                && !matches!(page.has_cookies(&url), Ok(false))
             {
                 return Ok(Outcome {
                     result: Ok(WebCommandResult {

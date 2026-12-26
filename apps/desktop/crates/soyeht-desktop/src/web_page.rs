@@ -32,6 +32,59 @@ pub(crate) enum Signal {
     Frame(String),
     /// The page's address, title or loading changed.
     State(String),
+    /// The page's `<select>` list opened or closed.
+    OptionMenu(String),
+    /// The person worked in the page's own window: focus its surface in the app.
+    Person(String),
+}
+
+/// Tracks the last address synced from the page and in-flight submitted navigations so a draft
+/// stays across focus changes while the page does not move, submitted addresses are not
+/// overwritten by stale updates from the previous page, and a navigation to another address
+/// replaces the bar when it does not have the keyboard.
+#[derive(Default)]
+struct AddressBar {
+    synced: String,
+    pending: Option<(u64, String)>,
+}
+
+impl AddressBar {
+    /// Marks an address submission while the page is at `(generation, url)`.
+    fn submit(&mut self, generation: u64, url: String) {
+        self.pending = Some((generation, url));
+    }
+
+    fn clear_pending(&mut self) {
+        self.pending = None;
+    }
+
+    /// Restores the address bar to the page's current address (e.g. on Escape).
+    fn revert(&mut self, url: &str) {
+        self.pending = None;
+        self.synced = url.to_owned();
+    }
+
+    /// Whether the address bar should sync to `(generation, url)` given whether the field
+    /// currently has keyboard focus.
+    fn should_sync(&mut self, generation: u64, url: &str, focused: bool) -> bool {
+        if focused {
+            self.pending = None;
+            return false;
+        }
+        if let Some((from_gen, from_url)) = &self.pending {
+            if generation == *from_gen && url == from_url {
+                return false;
+            }
+            self.pending = None;
+            self.synced = url.to_owned();
+            return true;
+        }
+        if self.synced == url {
+            return false;
+        }
+        self.synced = url.to_owned();
+        true
+    }
 }
 
 /// One web pane's page.
@@ -47,6 +100,8 @@ pub(crate) struct WebPage {
     /// What the engine was last told about the page, so a page that changes only in loading is
     /// not reported again.
     reported: Mutex<(String, String)>,
+    /// Focus and pending submission state of this pane's address bar.
+    address_bar: Mutex<AddressBar>,
     /// Where the page was last placed over its pane, when the system's page is a window of its own.
     placed: Mutex<Option<Placement>>,
     /// The address of the pane that the page was last sent to, or found to be at, while the pane
@@ -76,6 +131,35 @@ fn served_again(url: &str, current: &str, sent: Option<&str>) -> bool {
 impl WebPage {
     pub(crate) fn state(&self) -> PageState {
         self.view.state()
+    }
+
+    pub(crate) fn crashed(&self) -> bool {
+        self.view.crashed()
+    }
+
+    fn with_address_bar<T>(&self, f: impl FnOnce(&mut AddressBar) -> T) -> T {
+        f(&mut self
+            .address_bar
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub(crate) fn submit_address(&self) {
+        let (generation, url) = (Page::generation(self), self.view.state().url);
+        self.with_address_bar(|bar| bar.submit(generation, url));
+    }
+
+    pub(crate) fn clear_pending_address(&self) {
+        self.with_address_bar(AddressBar::clear_pending);
+    }
+
+    pub(crate) fn revert_address(&self, url: &str) {
+        self.with_address_bar(|bar| bar.revert(url));
+    }
+
+    pub(crate) fn should_sync_address(&self, url: &str, focused: bool) -> bool {
+        let generation = Page::generation(self);
+        self.with_address_bar(|bar| bar.should_sync(generation, url, focused))
     }
 
     /// The picture the page last drew, once.
@@ -152,17 +236,30 @@ impl WebPage {
     }
 
     /// The address and title that were not yet reported to the engine, and the generation to
-    /// report them under, once the page has loaded something the engine can hold.
+    /// report them under, once the page has loaded something the engine can hold. The caller must
+    /// call [`Self::mark_reported`] only after the engine accepts the report.
     pub(crate) fn unreported(&self) -> Option<(u64, String, String)> {
         let state = self.view.state();
-        let is_web = state.url.starts_with("http://") || state.url.starts_with("https://");
-        let mut reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
-        if state.loading || !is_web || *reported == (state.url.clone(), state.title.clone()) {
-            return None;
-        }
-        *reported = (state.url.clone(), state.title.clone());
-        Some((Page::generation(self), state.url, state.title))
+        let reported = self.reported.lock().unwrap_or_else(PoisonError::into_inner);
+        unreported_from(&state, Page::generation(self), &reported)
     }
+
+    /// Commits `(url, title)` as reported to the engine after a successful send.
+    pub(crate) fn mark_reported(&self, url: String, title: String) {
+        *self.reported.lock().unwrap_or_else(PoisonError::into_inner) = (url, title);
+    }
+}
+
+fn unreported_from(
+    state: &PageState,
+    generation: u64,
+    reported: &(String, String),
+) -> Option<(u64, String, String)> {
+    let is_web = state.url.starts_with("http://") || state.url.starts_with("https://");
+    if state.loading || !is_web || (reported.0 == state.url && reported.1 == state.title) {
+        return None;
+    }
+    Some((generation, state.url.clone(), state.title.clone()))
 }
 
 impl Page for WebPage {
@@ -182,6 +279,9 @@ impl Page for WebPage {
             .view
             .checked(navigation)
             .and_then(|navigation| self.view.navigate(navigation));
+        if outcome.is_err() {
+            self.clear_pending_address();
+        }
         outcome.map_err(|error| match error {
             Error::OutsidePage => {
                 HostError::NavigationRefused("This page does not leave its own address.")
@@ -286,12 +386,9 @@ impl WebRegistry {
             .cloned()
     }
 
-    /// Takes every page off the screen but those of the panes the window shows now. A page that is
-    /// a window of its own does not go away with the pane that was drawn over it.
+    /// Takes every page off the screen but those of the panes the window shows now, and dismisses
+    /// any open `<select>` list belonging to a pane that left the screen.
     pub(crate) fn hide_except(&self, shown: &HashSet<String>) {
-        if !soyeht_webview::embedded() {
-            return;
-        }
         let pages: Vec<Arc<WebPage>> = self
             .pages
             .lock()
@@ -301,7 +398,12 @@ impl WebRegistry {
             .map(|(_, page)| Arc::clone(page))
             .collect();
         for page in pages {
-            page.hide();
+            if soyeht_webview::embedded() {
+                page.hide();
+            }
+            if let Some(menu) = page.view().option_menu() {
+                page.view().choose_option(menu.id, None);
+            }
         }
     }
 
@@ -395,6 +497,7 @@ impl WebRegistry {
                     handoff,
                     frame_ready,
                     reported: Mutex::new((String::new(), String::new())),
+                    address_bar: Mutex::new(AddressBar::default()),
                     placed: Mutex::new(None),
                     sent: Mutex::new(None),
                 });
@@ -451,9 +554,11 @@ impl WebRegistry {
         move |update| {
             let signal = match update {
                 ViewUpdate::Frame => Signal::Frame(pane_id.clone()),
-                ViewUpdate::State | ViewUpdate::Navigating { .. } | ViewUpdate::Person => {
+                ViewUpdate::State | ViewUpdate::Navigating { .. } | ViewUpdate::Crashed => {
                     Signal::State(pane_id.clone())
                 }
+                ViewUpdate::Person => Signal::Person(pane_id.clone()),
+                ViewUpdate::OptionMenu => Signal::OptionMenu(pane_id.clone()),
             };
             if signals.try_send(signal).is_err() {
                 // The window is closing; nobody is left to draw.
@@ -577,5 +682,62 @@ mod tests {
         assert!(served_again(served, "about:blank", None));
         // A pane that was not limited before and shows another origin is sent to its address.
         assert!(served_again(served, "https://example.com/", None));
+    }
+
+    #[test]
+    fn address_bar_keeps_draft_across_blur_until_navigation_or_revert() {
+        let mut bar = AddressBar::default();
+        // Initial load syncs the address.
+        assert!(bar.should_sync(1, "https://a.test/", false));
+        // While focused, incoming addresses do not overwrite the draft.
+        assert!(!bar.should_sync(1, "https://a.test/", true));
+        assert!(!bar.should_sync(2, "https://b.test/", true));
+        // After blur without navigation, the draft stays even if state ticks again.
+        assert!(!bar.should_sync(1, "https://a.test/", false));
+        // Navigating to another address while unfocused replaces the draft.
+        assert!(bar.should_sync(2, "https://b.test/", false));
+        assert!(!bar.should_sync(2, "https://b.test/", false));
+        // Submitting ignores stale updates from the old page and syncs once the page moves.
+        bar.submit(2, "https://b.test/".into());
+        assert!(!bar.should_sync(2, "https://b.test/", false));
+        assert!(bar.should_sync(3, "https://new.test/", false));
+        // Reverting (Escape) restores sync to the current page so future updates stay quiet.
+        bar.revert("https://new.test/");
+        assert!(!bar.should_sync(3, "https://new.test/", false));
+    }
+
+    #[test]
+    fn unreported_stays_pending_until_marked_reported() {
+        let state = PageState {
+            url: "https://example.com/".into(),
+            title: "Example".into(),
+            loading: false,
+            ..PageState::default()
+        };
+        let mut reported = (String::new(), String::new());
+        // Asked twice: reading what is owed does not mark it as told.
+        for _ in 0..2 {
+            assert_eq!(
+                unreported_from(&state, 3, &reported),
+                Some((3, "https://example.com/".into(), "Example".into()))
+            );
+        }
+        reported = (state.url.clone(), state.title.clone());
+        assert_eq!(unreported_from(&state, 3, &reported), None);
+    }
+
+    #[test]
+    fn a_person_update_signals_focus_separately_from_page_state() {
+        let (tx, rx) = async_channel::unbounded();
+        let registry = WebRegistry::new(PathBuf::from("profile"), 0, tx);
+        let sink = registry.sink("p1");
+        sink(ViewUpdate::State);
+        sink(ViewUpdate::Person);
+        sink(ViewUpdate::Crashed);
+        sink(ViewUpdate::OptionMenu);
+        assert_eq!(rx.try_recv().unwrap(), Signal::State("p1".into()));
+        assert_eq!(rx.try_recv().unwrap(), Signal::Person("p1".into()));
+        assert_eq!(rx.try_recv().unwrap(), Signal::State("p1".into()));
+        assert_eq!(rx.try_recv().unwrap(), Signal::OptionMenu("p1".into()));
     }
 }

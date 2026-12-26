@@ -82,11 +82,7 @@ impl Backend {
 
     /// Runs `job` on the GTK thread, after what was posted before it.
     fn post(&self, job: Job) {
-        let raw = Box::into_raw(Box::new(job)).cast();
-        // SAFETY: `run_job` takes back the box made above, once; the main context runs it.
-        unsafe {
-            (self.api.g_idle_add_full)(ffi::PRIORITY_DEFAULT, run_job, raw, None);
-        }
+        post_job(self.api, job);
     }
 
     /// Runs `job` on the GTK thread and waits for what it sends back.
@@ -137,6 +133,15 @@ fn serve(ready: &mpsc::Sender<Result<&'static Api>>) {
     unsafe {
         let main_loop = (api.g_main_loop_new)(std::ptr::null_mut(), ffi::FALSE);
         (api.g_main_loop_run)(main_loop);
+    }
+}
+
+/// Posts `job` onto the GTK thread's main loop.
+pub(crate) fn post_job(api: &'static Api, job: Job) {
+    let raw = Box::into_raw(Box::new(job)).cast();
+    // SAFETY: `run_job` takes back the box made above, once; the main context runs it.
+    unsafe {
+        (api.g_idle_add_full)(ffi::PRIORITY_DEFAULT, run_job, raw, None);
     }
 }
 
@@ -214,7 +219,10 @@ impl WebView {
     }
 
     pub fn scroll(&self, scroll: ScrollInput, modifiers: Modifiers) {
-        self.with_view(move |gtk, view| input::scroll(gtk, view, scroll, modifiers));
+        self.with_view(move |gtk, view| {
+            view.close_option_menu();
+            input::scroll(gtk, view, scroll, modifiers);
+        });
     }
 
     pub fn key(&self, key: KeyInput) {

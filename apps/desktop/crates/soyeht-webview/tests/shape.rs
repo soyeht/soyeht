@@ -4,8 +4,8 @@
 //! runs on, and the merge gate builds it on every one.
 
 use soyeht_webview::{
-    Backend, Error, Frame, KeyInput, Modifiers, Navigation, PageLimit, PageState, Placement,
-    Pointer, Result, ScrollInput, ViewOptions, ViewSink, WebView,
+    Backend, Error, Frame, KeyInput, Modifiers, Navigation, OptionMenu, PageLimit, PageState,
+    Placement, Pointer, Result, ScrollInput, ViewOptions, ViewSink, WebView,
 };
 
 /// The values the calls take, handed in so that no shape has to make them.
@@ -41,6 +41,9 @@ fn every_call(view: &WebView, backend: &'static Backend, inputs: Inputs<'_>) {
     let _: Option<Frame> = view.take_frame();
     let _: PageState = view.state();
     let _: u64 = view.navigations();
+    let _: bool = view.crashed();
+    let _: Option<OptionMenu> = view.option_menu();
+    view.choose_option(1, None);
     view.limit_to_page(inputs.limit);
     let _: Result<Frame> = view.capture();
     let _: Result<String> = view.run_script("");
