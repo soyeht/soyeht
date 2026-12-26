@@ -295,4 +295,47 @@ public struct WritingViewportText: Sendable {
     let lineRange = raw.lineRange(for: NSRange(location: min(location, raw.length), length: 0))
     return contentRange(ofLine: lineRange)
   }
+
+  /// The UTF-16 range covering the full lines touched by `range`, without the trailing break.
+  public func lineSpan(covering range: NSRange) -> NSRange {
+    let raw = source as NSString
+    guard raw.length > 0 else { return NSRange(location: 0, length: 0) }
+    let clamped = self.clamped(range)
+    let startLine = raw.lineRange(for: NSRange(location: clamped.location, length: 0))
+    let endLocation = min(NSMaxRange(clamped), raw.length)
+    let endLine = raw.lineRange(for: NSRange(location: endLocation, length: 0))
+    let span = NSRange(
+      location: startLine.location, length: NSMaxRange(endLine) - startLine.location)
+    return contentRange(ofLine: span)
+  }
+
+  /// The substring of `page` at `range`, or nil when `range` lies outside `page` or its columns.
+  public static func text(
+    in range: SoyehtProtocol.TextRange, of page: FileReadResult
+  ) -> String? {
+    let (start, end) = (range.start, range.end)
+    guard start.line <= end.line, start.line >= page.fromLine, end.line < page.toLine else {
+      return nil
+    }
+    let first = Int(start.line - page.fromLine)
+    let last = Int(end.line - page.fromLine)
+    guard last < page.lines.count else { return nil }
+    if first == last {
+      let raw = page.lines[first].text as NSString
+      let (from, to) = (Int(start.column), Int(end.column))
+      guard from <= to, to <= raw.length else { return nil }
+      return raw.substring(with: NSRange(location: from, length: to - from))
+    }
+    let headRaw = page.lines[first].text as NSString
+    let tailRaw = page.lines[last].text as NSString
+    guard Int(start.column) <= headRaw.length, Int(end.column) <= tailRaw.length else {
+      return nil
+    }
+    var parts = [headRaw.substring(from: Int(start.column))]
+    if first + 1 < last {
+      for idx in (first + 1)..<last { parts.append(page.lines[idx].text) }
+    }
+    parts.append(tailRaw.substring(to: Int(end.column)))
+    return parts.joined(separator: "\n")
+  }
 }

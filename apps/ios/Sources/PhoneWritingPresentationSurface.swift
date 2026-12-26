@@ -66,7 +66,6 @@ struct PhoneWritingPresentationSurface: View {
         DragGesture(minimumDistance: 3).onChanged { _ in onActivity() }
       )
       .onAppear { synchronizeSelection() }
-      .onChange(of: file.viewport?.fromLine) { _, _ in synchronizeSelection() }
       .onChange(of: slides.map(\.index)) { _, _ in synchronizeSelection() }
     }
   }
@@ -236,17 +235,7 @@ struct PhoneWritingPresentationSurface: View {
   }
 
   private func synchronizeSelection() {
-    guard !slides.isEmpty else {
-      selectedSlide = 0
-      return
-    }
-    if let line = file.viewport?.fromLine,
-      let slide = slides.first(where: { line >= $0.startLine && line <= $0.endLine })
-    {
-      selectedSlide = slide.index
-    } else if !slides.contains(where: { $0.index == selectedSlide }) {
-      selectedSlide = slides[0].index
-    }
+    selectedSlide = WritingSlideSelection.reconciled(selectedSlide, in: slides)
   }
 
   private func contentHeight(_ plan: WritingLayoutPlan) -> Double {
@@ -262,10 +251,14 @@ struct PhoneWritingPresentationPlayer: View {
   let accessibilityName: String
 
   @Environment(\.dismiss) private var dismiss
-  @State private var index: Int
+  @State private var state: WritingSlideShowState
 
   private var chromePlan: PhoneWritingChromePlan {
     PhoneWritingMetrics.chromePolicy.plan(kind: .presentation)
+  }
+
+  private var activeIndex: Int {
+    WritingSlideShowState(index: state.index, slideCount: slides.count).index
   }
 
   init(
@@ -276,8 +269,9 @@ struct PhoneWritingPresentationPlayer: View {
     self.writing = writing
     self.slides = slides
     self.accessibilityName = accessibilityName
-    _index = State(
-      initialValue: slides.firstIndex(where: { $0.index == initialSlide }) ?? 0)
+    let initialIndex = slides.firstIndex(where: { $0.index == initialSlide }) ?? 0
+    _state = State(
+      initialValue: WritingSlideShowState(index: initialIndex, slideCount: slides.count))
   }
 
   var body: some View {
@@ -323,29 +317,34 @@ struct PhoneWritingPresentationPlayer: View {
       .safeAreaInset(edge: .bottom) {
         HStack(spacing: 12) {
           Button {
-            index = max(0, index - 1)
+            _ = state.reconcile(slideCount: slides.count)
+            _ = state.apply(.previous)
           } label: {
             PhoneWritingActionLabel(
               title: "Previous", systemImage: "chevron.left",
               minimumTarget: chromePlan.minimumActionTarget)
           }
-          .disabled(index == 0 || slides.isEmpty)
+          .disabled(activeIndex == 0 || slides.isEmpty)
           Spacer()
-          Text(slides.isEmpty ? "0 / 0" : "\(index + 1) / \(slides.count)")
+          Text(slides.isEmpty ? "0 / 0" : "\(activeIndex + 1) / \(slides.count)")
             .font(.subheadline.monospacedDigit())
           Spacer()
           Button {
-            index = min(slides.count - 1, index + 1)
+            _ = state.reconcile(slideCount: slides.count)
+            _ = state.apply(.advance)
           } label: {
             PhoneWritingActionLabel(
               title: "Next", systemImage: "chevron.right",
               minimumTarget: chromePlan.minimumActionTarget)
           }
-          .disabled(slides.isEmpty || index >= slides.count - 1)
+          .disabled(slides.isEmpty || activeIndex >= slides.count - 1)
         }
         .frame(minHeight: chromePlan.minimumActionTarget)
         .padding(.horizontal, 18)
         .background(.ultraThinMaterial)
+      }
+      .onChange(of: slides.count, initial: true) { _, count in
+        _ = state.reconcile(slideCount: count)
       }
       .phoneWritingDoneToolbar(minimumTarget: chromePlan.minimumActionTarget, dismiss: dismiss)
     }
@@ -353,8 +352,8 @@ struct PhoneWritingPresentationPlayer: View {
   }
 
   private var slide: WritingSlide? {
-    guard slides.indices.contains(index) else { return nil }
-    return slides[index]
+    guard slides.indices.contains(activeIndex) else { return nil }
+    return slides[activeIndex]
   }
 }
 
