@@ -108,13 +108,11 @@ struct SoyehtMacApp: App {
           NotificationCenter.default.post(name: .toggleSoyehtProjectPanel, object: nil)
         }
         // Cmd+Option+Z: a key equivalent, never text (see `EditorShortcut.softWrap`).
-        Toggle(
-          "Soft Wrap",
+        WindowToggleItem(
+          paneMenu, "Soft Wrap", .changesWindow, Self.keyboardShortcut(.softWrap),
           isOn: Binding(
             get: { editorInputPreferences.softWrap },
-            set: { editorInputPreferences.setSoftWrap($0) })
-        )
-        .keyboardShortcut(Self.keyboardShortcut(.softWrap))
+            set: { editorInputPreferences.setSoftWrap($0) }))
         // It may open Preferences, on the install step of an engine.
         WindowCommandItem(
           paneMenu, "Switch Dictation Engine", .showsOverlay(.preferences),

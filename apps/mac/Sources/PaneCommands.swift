@@ -113,6 +113,33 @@ struct WindowCommandItem: View {
   }
 }
 
+/// A toggle of the window outside the Pane menu: disabled, its key with it, while what is over
+/// the window does not allow it (`PaneMenuAvailability.allows`).
+struct WindowToggleItem: View {
+  private let menu: PaneMenuAvailability
+  private let title: String
+  private let command: WindowCommand
+  private let shortcut: KeyboardShortcut?
+  @Binding private var isOn: Bool
+
+  init(
+    _ menu: PaneMenuAvailability, _ title: String, _ command: WindowCommand,
+    _ shortcut: KeyboardShortcut? = nil, isOn: Binding<Bool>
+  ) {
+    self.menu = menu
+    self.title = title
+    self.command = command
+    self.shortcut = shortcut
+    _isOn = isOn
+  }
+
+  var body: some View {
+    Toggle(title, isOn: $isOn)
+      .keyboardShortcut(shortcut)
+      .disabled(!menu.allows(command))
+  }
+}
+
 /// "Move to…" (contract 26): enabled where the pane commands act and the selected pane can move. When it
 /// cannot, a line under the item says why.
 private struct PaneMoveItem: View {

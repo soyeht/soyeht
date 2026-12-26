@@ -32,6 +32,8 @@ public struct SheetNotice: Equatable, Sendable {
     notice = nil
   }
 
+  func show(_ notice: SheetNotice) { self.notice = notice }
+
   /// The sheet's own button closes it: what a call answers while the sheet animates out is said by
   /// the window, not to a sheet that is going.
   public func close(then dismiss: () -> Void) {

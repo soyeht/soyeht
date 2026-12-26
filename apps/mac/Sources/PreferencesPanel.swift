@@ -71,7 +71,8 @@ struct PreferencesPanel: View {
           compactPreferences
         } else {
           HStack(spacing: 0) {
-            PreferencesSidebar(client: client, selection: $section, onClose: onClose)
+            PreferencesSidebar(
+              engine: machines.engineInView, selection: $section, onClose: onClose)
             Rectangle().fill(MacTheme.well).frame(width: 1)
             preferenceDetail(section)
           }
@@ -187,7 +188,7 @@ struct PreferencesPanel: View {
 }
 
 private struct PreferencesSidebar: View {
-  @Bindable var client: EngineClient
+  let engine: EngineInView
   @Binding var selection: PreferencesNavigationItem
   let onClose: () -> Void
 
@@ -208,7 +209,7 @@ private struct PreferencesSidebar: View {
       Spacer()
       VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
         Text(ActiveProfile.values.versionLine(version: appVersion))
-        Text(client.connected ? "Engine connected · ACP v1" : "Engine reconnecting · ACP v1")
+        Text(engine.statusLine)
       }
       .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium))
       .foregroundStyle(MacTheme.muted)
@@ -260,6 +261,7 @@ private struct PreferencesSidebar: View {
 struct PreferenceChip: View {
   let icon: String
   let text: String
+  var opensMenu = true
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x5) {
@@ -267,9 +269,11 @@ struct PreferenceChip: View {
       Text(text)
         .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
         .lineLimit(1)
-      Image(systemName: "chevron.down")
-        .font(.system(size: DesignTokens.Glyph.chipChevron, weight: .semibold))
-        .foregroundStyle(MacTheme.muted)
+      if opensMenu {
+        Image(systemName: "chevron.down")
+          .font(.system(size: DesignTokens.Glyph.chipChevron, weight: .semibold))
+          .foregroundStyle(MacTheme.muted)
+      }
     }
     .foregroundStyle(MacTheme.secondary)
     .floatingField()

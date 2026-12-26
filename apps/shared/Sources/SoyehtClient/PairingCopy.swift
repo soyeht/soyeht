@@ -8,6 +8,8 @@ public enum PairingCopy {
   public static let devices = "iPhone or iPad"
   /// The Mac's button that starts a pairing.
   public static let pairButton = "Pair \(devices)"
+  public static let codeExpired = "This code is no longer valid."
+  public static let newCode = "New code"
   /// The Mac's heading for the section and the sheet.
   public static let pairedDevicesTitle = "Paired devices"
   public static let noPairedDevice = "No paired device"

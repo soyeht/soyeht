@@ -18,7 +18,12 @@ public final class EngineClient {
   }
   public private(set) var workspaces: [Workspace] = []
   public internal(set) var devices: [Device] = []
-  public internal(set) var pairRequests: [PairPrompt] = []
+  var storedPairRequests: [PairPrompt] = []
+  var decidingPairRequests: Set<String> = []
+  public internal(set) var pairRequests: [PairPrompt] {
+    get { storedPairRequests.filter { !decidingPairRequests.contains($0.requestId) } }
+    set { storedPairRequests = newValue }
+  }
   /// Each agent pane is observed on its own (`AgentPaneStore`): a chunk for one pane redraws that
   /// pane's views and no other.
   public let agentPanes = AgentPaneStore()
@@ -125,11 +130,19 @@ public final class EngineClient {
       livePanes: self.layoutPanes(self.panes.filter { $0.workspaceId == workspaceId }))
   }
   public internal(set) var pairCode: DevicePairStartResult?
+  /// True after a shown code ended by expiry or connection loss, until a new one starts or closes.
+  public internal(set) var pairCodeExpired = false
   /// What the pairing sheet says when one of its calls did not succeed.
   @ObservationIgnored public let pairingFailure = SheetFailure()
   /// What became of the pairing window: its own, so no other call of the sheet clears it.
   @ObservationIgnored public let pairingStart = SheetFailure()
   @ObservationIgnored var pairingStarts = 0
+  @ObservationIgnored var pairingClosings = 0
+  @ObservationIgnored var pairCodeExpiry: Task<Void, Never>?
+  @ObservationIgnored var waitForPairingExpiry: @MainActor (Duration) async -> Bool = { duration in
+    do { try await Task.sleep(for: duration) } catch { return false }
+    return true
+  }
   /// Whether paired devices can reach the engine; `nil` until the engine says.
   public internal(set) var reachability: EngineReachability?
   public internal(set) var connectionActor: Actor?
@@ -292,6 +305,8 @@ public final class EngineClient {
   }
   func disconnect() {
     (connected, engineCapabilities, remote.hasEnded, remote.dialling) = (false, [], true, false)
+    // A sheet that is closing has no expiry any more, and nothing to say.
+    if pairCodeExpiry != nil { expirePairCode() }
     resetAgentSession()
     holdEditorWrites()
     for task in editorRefreshTasks.values { task.cancel() }

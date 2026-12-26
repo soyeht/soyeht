@@ -53,7 +53,8 @@ public enum FloatingMenuDismissal {
         .leftMouseUp, .rightMouseDown, .keyDown,
       ]) { event in
         if event.type == .keyDown {
-          guard event.keyCode == Self.escape,
+          let flags = event.modifierFlags.intersection(FloatingMenuKey.ignoredModifiers)
+          guard event.keyCode == Self.escape, flags.isEmpty,
             let source = event.window.map(ObjectIdentifier.init)
           else { return event }
           return MainActor.assumeIsolated { window.take(source) { close() } } ? nil : event

@@ -88,3 +88,145 @@ private let linkKey = "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc"
   }
   #expect(failed == nil)
 }
+
+private func pairStartPayload() -> JsonValue {
+  let uri =
+    "soyeht-next://pair?engineId=\(engine)&address=100.64.0.9:47321"
+    + "&code=\(code)&engineKey=\(linkKey)"
+  return .object([
+    "code": .string(code), "uri": .string(uri), "expiresAt": .string("2026-11-07T00:10:00Z"),
+  ])
+}
+
+@MainActor private final class FakeExpiry {
+  var waited: Duration?
+  private var pending: CheckedContinuation<Bool, Never>?
+  private var armed: CheckedContinuation<Void, Never>?
+
+  func wait(_ duration: Duration) async -> Bool {
+    waited = duration
+    armed?.resume()
+    armed = nil
+    return await withCheckedContinuation { pending = $0 }
+  }
+
+  func waitUntilArmed() async {
+    if pending != nil { return }
+    await withCheckedContinuation { armed = $0 }
+  }
+
+  func finish(_ expired: Bool) {
+    pending?.resume(returning: expired)
+    pending = nil
+  }
+}
+
+@MainActor @Test func closingThePairingSheetDropsAnInFlightCodeAndShowsLaterFailures() async {
+  let client = EngineClient(socket: "/tmp/pairing-close.sock")
+  var reply: CheckedContinuation<JsonValue, any Error>?
+  var started: CheckedContinuation<Void, Never>?
+  client.requestStub = { method, _ in
+    guard method == .devicePairStart else { throw ClientFailure.invalidFrame }
+    started?.resume()
+    started = nil
+    return try await withCheckedThrowingContinuation { reply = $0 }
+  }
+
+  let first = client.beginPairing()
+  if reply == nil { await withCheckedContinuation { started = $0 } }
+  client.clearPairCode()
+  reply?.resume(returning: pairStartPayload())
+  await first.value
+
+  #expect(client.pairCode == nil)
+  #expect(!client.pairCodeExpired)
+  #expect(client.problem == nil)
+
+  client.requestStub = { _, _ in throw ClientFailure.remote("unavailable", "No pairing") }
+  await client.beginPairing().value
+  #expect(client.pairCode == nil)
+  #expect(client.pairingSheetCode == .failed)
+  #expect(client.pairingStart.notice != nil)
+}
+
+@MainActor @Test func aPairingCodeExpiresOnTimeOrDisconnectAndCanBeReplaced() async throws {
+  let client = EngineClient(socket: "/tmp/pairing-expiry.sock")
+  let expiry = FakeExpiry()
+  defer { expiry.finish(false) }
+  client.waitForPairingExpiry = { await expiry.wait($0) }
+  client.requestStub = { method, _ in
+    guard method == .devicePairStart else { throw ClientFailure.invalidFrame }
+    return pairStartPayload()
+  }
+
+  await client.beginPairing().value
+  await expiry.waitUntilArmed()
+  #expect(client.pairCode != nil)
+  #expect(client.pairingSheetCode == .code)
+  #expect(expiry.waited == .seconds(ProtocolLimits.pairingWindowSeconds))
+
+  expiry.finish(true)
+  while !client.pairCodeExpired { await Task.yield() }
+  #expect(client.pairCode == nil)
+  #expect(client.pairingSheetCode == .failed)
+  #expect(client.pairingStart.notice?.message == PairingCopy.codeExpired)
+
+  await client.beginPairing().value
+  await expiry.waitUntilArmed()
+  #expect(client.pairCode != nil && !client.pairCodeExpired)
+  client.disconnect()
+  expiry.finish(false)
+  #expect(client.pairCode == nil && client.pairCodeExpired)
+  #expect(client.pairingSheetCode == .failed)
+  #expect(client.pairingStart.notice?.message == PairingCopy.codeExpired)
+}
+
+@MainActor @Test func aPairingRequestBeingDecidedIsHiddenAndReturnsOnFailure() async throws {
+  let client = EngineClient(socket: "/tmp/pairing-decide.sock")
+  let fingerprint = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  try client.applyDeviceEvent(
+    .devicePairRequested,
+    .object([
+      "eventId": .string("1"), "at": .string("2026-11-07T00:00:00Z"),
+      "requestId": .string("r1"), "deviceName": .string("Phone"),
+      "fingerprint": .string(fingerprint),
+    ]))
+  let request = try #require(client.pairRequests.first)
+
+  var reply: CheckedContinuation<JsonValue, any Error>?
+  var started: CheckedContinuation<Void, Never>?
+  var calls = 0
+  client.requestStub = { method, _ in
+    if method == .devicePairStart { return pairStartPayload() }
+    guard method == .devicePairDecide else { throw ClientFailure.invalidFrame }
+    calls += 1
+    started?.resume()
+    started = nil
+    return try await withCheckedThrowingContinuation { reply = $0 }
+  }
+
+  client.decidePairing(request, approve: true)
+  client.decidePairing(request, approve: true)
+  #expect(client.pairRequests.isEmpty)
+  if reply == nil { await withCheckedContinuation { started = $0 } }
+  #expect(calls == 1)
+
+  reply?.resume(throwing: ClientFailure.remote("failed", "Try again"))
+  reply = nil
+  while !client.decidingPairRequests.isEmpty { await Task.yield() }
+  #expect(client.pairRequests.map(\.requestId) == ["r1"])
+
+  client.decidePairing(request, approve: true)
+  #expect(client.pairRequests.isEmpty)
+  if reply == nil { await withCheckedContinuation { started = $0 } }
+  await client.beginPairing().value
+  reply?.resume(returning: .object([:]))
+  reply = nil
+  while !client.decidingPairRequests.isEmpty { await Task.yield() }
+  #expect(client.pairRequests.isEmpty)
+  #expect(client.pairCode != nil)
+
+  client.closePairingSheet()
+  client.disconnect()
+  #expect(!client.pairCodeExpired && client.pairingStart.notice == nil)
+}

@@ -37,7 +37,7 @@ struct NewPaneSheet: View {
   private var refusal: String? {
     current.refusal(
       harnesses: client.harnesses, engineAnswers: menu.engineAnswers,
-      choosesFolders: client.sharesHostFiles)
+      choosesFolders: client.sharesHostFiles, submitting: submitting)
   }
   private var canCreate: Bool { !submitting && refusal == nil }
   private var catalogue: AgentCatalogue? { client.agentCatalogues[form.harness] }
@@ -57,6 +57,7 @@ struct NewPaneSheet: View {
           Image(systemName: "xmark")
         }
         .help("Close new pane")
+        .disabled(submitting)
       }
       .font(MacTheme.ui(MacTheme.TypeScale.control)).foregroundStyle(MacTheme.secondary)
       .padding(.horizontal, MacTheme.Space.x12)
@@ -147,6 +148,13 @@ struct NewPaneSheet: View {
                 terminalHarnessPicker
               }
               Spacer()
+              // A narrow pane has no room for the hint beside the choices.
+              ViewThatFits(in: .horizontal) {
+                Text("⌘⇧Enter")
+                  .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+                  .foregroundStyle(MacTheme.muted).fixedSize()
+                EmptyView()
+              }
               Button(action: create) {
                 PaneSendButtonLabel.mac
               }
@@ -189,6 +197,9 @@ struct NewPaneSheet: View {
       selectFirstHarness()
       selectWorkspaceDirectory()
     }
+    // Not from the task of `create`: a form that is gone must not unlock the next one.
+    .onChange(of: submitting) { _, creating in menu.setNewPaneCreating(creating) }
+    .onDisappear { menu.setNewPaneCreating(false) }
     .overlayReturn(action: create)
     .onChange(of: refusal) { _, _ in refused = false }
     .onChange(of: HarnessPickerModel.availabilityKeys(client.harnesses)) { _, _ in
@@ -214,9 +225,6 @@ struct NewPaneSheet: View {
           systemImage: mode == .agent ? "terminal" : "cpu")
       }
       .buttonStyle(.paneSecondary)
-      Text("⌘⇧Enter")
-        .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-        .foregroundStyle(MacTheme.muted)
     }
     if horizontal {
       HStack(spacing: MacTheme.Space.x10) { content }
@@ -348,7 +356,7 @@ struct NewPaneSheet: View {
 
   private func create() {
     guard canCreate else {
-      refused = refusal != nil
+      if !submitting { refused = refusal != nil }
       return
     }
     let request = current
@@ -356,6 +364,7 @@ struct NewPaneSheet: View {
     Task { @MainActor in
       do {
         let paneId = try await client.createPane(request, room: room, slot: slot)
+        submitting = false
         onCreated(paneId, PaneLayoutKind(mode: mode))
         if request.kind == .agent, !request.firstPrompt.isEmpty {
           client.sendFirstPrompt(paneId, text: request.firstPrompt)

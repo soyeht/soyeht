@@ -132,11 +132,15 @@ public struct NewPaneForm: Equatable, Sendable {
     !submitting && blocker(harnesses: harnesses) == nil
   }
 
+  public static let creatingText = "Creating…"
+
   /// What the form says while it cannot create the pane, or `nil` when it can: Return and the send
   /// button answer with these words, never with nothing.
   public func refusal(
-    harnesses: [HarnessInfo], engineAnswers: Bool, choosesFolders: Bool
+    harnesses: [HarnessInfo], engineAnswers: Bool, choosesFolders: Bool,
+    submitting: Bool = false
   ) -> String? {
+    if submitting { return Self.creatingText }
     guard engineAnswers else { return PaneMenuAvailability.waitsForEngine }
     guard let blocker = blocker(harnesses: harnesses) else { return nil }
     return blocker == .noFolder && !choosesFolders

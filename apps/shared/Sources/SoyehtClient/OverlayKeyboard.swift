@@ -530,7 +530,7 @@
       let responder = window.firstResponder
       if window.composesText { return event }
       if !overlay.readsPlainKeys, Self.closes(event, flags) {
-        rule.close(overlay)
+        if rule.canClose(overlay) { rule.close(overlay) }
         return nil
       }
       guard !flags.isDisjoint(with: [.command, .control]) else { return event }

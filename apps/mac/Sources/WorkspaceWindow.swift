@@ -474,7 +474,11 @@ struct WorkspaceWindow: View {
         newPaneDraft?.select(kind: kind)
       },
       onCancel: { dropNewPane() },
-      onCreated: completeNewPane)
+      onCreated: { paneId, kind in
+        // The form this pane was asked from may have given way to another.
+        guard newPaneDraft?.placeholderPaneId == draft.placeholderPaneId else { return }
+        completeNewPane(paneId, kind)
+      })
   }
   private func layoutSnapshot(_ workspaceId: String) throws -> PaneLayoutReconciliation {
     try client.paneLayouts.reconciledPresentation(
@@ -609,6 +613,10 @@ struct WorkspaceWindow: View {
         ProgressView().frame(width: 292, height: 292)
       }
       SheetFailureText(client.pairingStart, style: MacTheme.agentConversation)
+      if client.pairCodeExpired {
+        Button(PairingCopy.newCode) { client.beginPairing() }.buttonStyle(.floatingPrimary)
+          .accessibilityIdentifier("pair-new-code")
+      }
       SheetFailureText(client.pairingFailure, style: MacTheme.agentConversation)
       if let request = client.pairRequests.first {
         PairApprovalView(request: request) { approve in
