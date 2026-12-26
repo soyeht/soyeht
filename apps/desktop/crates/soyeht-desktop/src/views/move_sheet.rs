@@ -236,7 +236,10 @@ fn computer_row(
             .into_any_element(),
         ],
     };
-    let again = candidate.readiness == Readiness::Failed;
+    let again = matches!(
+        candidate.readiness,
+        Readiness::Failed | Readiness::Refused(_)
+    );
     choice_frame(
         palette,
         format!("move-computer-{index}").into(),

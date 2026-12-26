@@ -55,8 +55,9 @@ public enum MovePause: Sendable, Equatable {
   case tooSoon
   /// An engine did not answer the cancel: the move is not undone there yet.
   case cancelling
-  /// The source did not answer the cancel: the move is not undone there yet.
-  case cancellingHere
+  /// The source did not answer the cancel: the move is not undone there yet. `committed` says
+  /// whether the move had already committed (offers release rather than cancel).
+  case cancellingHere(committed: Bool)
   /// The cancel of a source that was still committing waited as long as `commitWaitMs` and the
   /// commit did not end. The target is cancelled; "Cancel the move" asks the source again.
   case committing
@@ -165,6 +166,8 @@ struct MoveSeen: Sendable {
   var paneId: String?
   var workspaceId: String?
   var branch: String?
+  /// True when read from `move.status` (the engine's current state), false from a pushed event.
+  var fromStatus: Bool
 
   init(_ update: MoveUpdatedEvent) {
     state = update.state
@@ -176,16 +179,19 @@ struct MoveSeen: Sendable {
     paneId = update.paneId
     workspaceId = update.workspaceId
     branch = update.branch
+    fromStatus = false
   }
 
   init(_ info: MoveInfo) {
     state = info.state
     reason = info.reason
+    manifest = info.manifest
     continuation = info.continuation
     commitSeq = info.commitSeq
     paneId = info.paneId
     workspaceId = info.workspaceId
     branch = info.branch
+    fromStatus = true
   }
 
   /// The reason an engine gave for a release or a return to `prepared`, when it is one of the

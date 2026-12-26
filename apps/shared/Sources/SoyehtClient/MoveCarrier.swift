@@ -46,6 +46,8 @@ public final class MoveCarrier: Sendable {
     /// The move whose source the person is releasing by force: a run that is still sending
     /// `move.start` for it stops (section 8.3, "never sends `move.start` for that move").
     var forcing: String?
+    /// The move whose source this carrier has observed as `committed` (and not yet `released`).
+    var committed: String?
   }
   private let learned = OSAllocatedUnfairLock(initialState: Learned())
 
@@ -86,6 +88,14 @@ public final class MoveCarrier: Sendable {
   func setForcing(_ moveId: String?) { learned.withLock { $0.forcing = moveId } }
 
   func isForcing(_ moveId: String) -> Bool { learned.withLock { $0.forcing == moveId } }
+
+  func noteCommitted(_ moveId: String) { learned.withLock { $0.committed = moveId } }
+
+  func clearCommitted(_ moveId: String) {
+    learned.withLock { if $0.committed == moveId { $0.committed = nil } }
+  }
+
+  func isCommitted(_ moveId: String) -> Bool { learned.withLock { $0.committed == moveId } }
 
   /// Steps 3 to 8 of section 10.1 for a new move, until it ends or the person cancels `control`.
   public func run(_ control: MoveControl, _ choice: MoveChoice) async -> MoveOutcome {

@@ -39,8 +39,18 @@ public struct MoveOpenMoves: Sendable {
   /// record says "Moved to {machine}, 5m ago" by it). The oldest is let go of past
   /// `x-clientPolicy.caps.heldMoveNotes`.
   private(set) var times: [(moveId: String, at: String)] = []
+  /// Choices the person made on a sheet that closed while the move was paused, so Finish from the
+  /// banner keeps the project, clone flag, trust decision, and run flags.
+  private var choices: [String: MoveChoice] = [:]
 
   public init() {}
+
+  /// Remembers the person's choices for an open move when its paused sheet closes.
+  public mutating func remember(moveId: String, choice: MoveChoice) {
+    choices[moveId] = choice
+  }
+
+  func choice(for moveId: String) -> MoveChoice? { choices[moveId] }
 
   /// The moves the snapshot lists as not final.
   mutating func load(_ sections: [String: [JsonValue]]) throws {
@@ -69,7 +79,10 @@ public struct MoveOpenMoves: Sendable {
     times.append((event.moveId, event.at))
     if times.count > ClientPolicy.capsHeldMoveNotes { times.removeFirst() }
     open.removeAll { $0.moveId == event.moveId }
-    guard !Self.isFinal(event.state) else { return }
+    guard !Self.isFinal(event.state) else {
+      choices.removeValue(forKey: event.moveId)
+      return
+    }
     open.append(
       Open(
         moveId: event.moveId, side: event.side, state: event.state, paneId: event.paneId,

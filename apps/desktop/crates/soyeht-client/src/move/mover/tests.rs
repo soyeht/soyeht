@@ -18,6 +18,23 @@ fn peer(name: &str) -> MovePeer {
     }
 }
 
+fn side(name: &str, machine: impl Machine + Send + 'static) -> Side {
+    Side {
+        machine: Arc::new(machine),
+        peer: peer(name),
+    }
+}
+
+fn open(source: Side, targets: Vec<Side>, world: &Arc<World>) -> (Mover, mpsc::Receiver<Update>) {
+    let (tell, told) = mpsc::channel();
+    let tell = Mutex::new(tell);
+    let clock = Arc::new(Clock(Arc::clone(world)));
+    let mover = Mover::open_timed(source, targets, clock, move |update| {
+        locked(&tell).send(update).unwrap_or_default();
+    });
+    (mover, told)
+}
+
 /// A mover over the scripted engines of the vector's first case, and what it tells.
 fn mover(case: Value) -> (Mover, mpsc::Receiver<Update>, Value) {
     let (mover, told, world) = mover_in(case);
@@ -29,21 +46,10 @@ pub(in crate::r#move) fn mover_in(case: Value) -> (Mover, mpsc::Receiver<Update>
     let scenario = vector("move")["carrier"]["scenario"].clone();
     let rig = Rig::new(&scenario, &case);
     let world = Arc::clone(&rig.world);
-    let (tell, told) = mpsc::channel();
-    let tell = std::sync::Mutex::new(tell);
-    let mover = Mover::open_timed(
-        Side {
-            machine: Arc::new(rig.source),
-            peer: peer("laptop"),
-        },
-        vec![Side {
-            machine: Arc::new(rig.target),
-            peer: peer("server"),
-        }],
-        Arc::new(Clock(Arc::clone(&rig.world))),
-        move |update| {
-            locked(&tell).send(update).unwrap_or_default();
-        },
+    let (mover, told) = open(
+        side("laptop", rig.source),
+        vec![side("server", rig.target)],
+        &world,
     );
     (mover, told, world)
 }
@@ -213,4 +219,123 @@ fn a_call_that_is_replaced_while_it_tells_is_not_heard_after_the_new_one() {
     assert!(!told, "once a later call began, the first is not heard");
     calls.deliver_if_current(None, || told = true);
     assert!(told, "a thread that is not a call's is always heard");
+}
+
+struct SlowFirstCheck {
+    inner: super::super::tests::script::Engine,
+    calls: std::sync::atomic::AtomicUsize,
+    entered: Mutex<Option<mpsc::Sender<()>>>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl Machine for SlowFirstCheck {
+    fn call(&self, request: &soyeht_protocol::Request) -> crate::Result<Value> {
+        if matches!(request, soyeht_protocol::Request::MoveTargetCheck(_))
+            && self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0
+        {
+            if let Some(entered) = locked(&self.entered).take() {
+                entered.send(()).unwrap_or_default();
+            }
+            locked(&self.release).recv().unwrap_or_default();
+            return Err(crate::Error::Disconnected);
+        }
+        self.inner.call(request)
+    }
+
+    fn upload(
+        &self,
+        request: &soyeht_protocol::Request,
+        upload: &crate::attachments::Upload,
+    ) -> crate::Result<Value> {
+        self.inner.upload(request, upload)
+    }
+
+    fn download(&self, request: &soyeht_protocol::Request) -> crate::Result<(Value, Vec<u8>)> {
+        self.inner.download(request)
+    }
+
+    fn capabilities(&self) -> Option<Vec<Value>> {
+        self.inner.capabilities()
+    }
+
+    fn next_update(
+        &self,
+        move_id: &str,
+        within: Duration,
+    ) -> Option<soyeht_protocol::MoveUpdatedEvent> {
+        self.inner.next_update(move_id, within)
+    }
+
+    fn prepared_manifest(&self, move_id: &str) -> Option<soyeht_protocol::MoveManifest> {
+        self.inner.prepared_manifest(move_id)
+    }
+}
+
+/// `inner`, whose first check waits: when it has begun, and what lets it end.
+fn slow(
+    inner: super::super::tests::script::Engine,
+) -> (SlowFirstCheck, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let (entered, begun) = mpsc::channel();
+    let (end, release) = mpsc::channel();
+    let machine = SlowFirstCheck {
+        inner,
+        calls: std::sync::atomic::AtomicUsize::new(0),
+        entered: Mutex::new(Some(entered)),
+        release: Mutex::new(release),
+    };
+    (machine, begun, end)
+}
+
+/// The target whose check is told next, and whether it is ready.
+fn checked(told: &mpsc::Receiver<Update>) -> (usize, bool) {
+    match next(told) {
+        Update::Checked { index, answer } => (index, answer.is_ok()),
+        _ => panic!("expected a check"),
+    }
+}
+
+/// Every call is over, and the window heard nothing more.
+fn nothing_more(mover: Mover, told: &mpsc::Receiver<Update>) {
+    drop(mover);
+    assert_eq!(
+        told.recv_timeout(Duration::from_secs(20)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+}
+
+#[test]
+fn a_stale_check_answer_does_not_overwrite_a_newer_check() {
+    let scenario = vector("move")["carrier"]["scenario"].clone();
+    let rig = Rig::new(&scenario, &json!({}));
+    let (target, begun, end) = slow(rig.target);
+    let targets = vec![side("server", target)];
+    let (mover, told) = open(side("laptop", rig.source), targets, &rig.world);
+    let pane = scenario["paneId"].as_str().unwrap();
+    mover.check(pane);
+    begun.recv_timeout(Duration::from_secs(20)).unwrap();
+    mover.check(pane);
+    assert_eq!(checked(&told), (0, true), "the second check is ready");
+    end.send(()).unwrap();
+    nothing_more(mover, &told);
+}
+
+#[test]
+fn checking_a_failed_target_again_keeps_another_targets_running_check() {
+    let scenario = vector("move")["carrier"]["scenario"].clone();
+    let fails_once =
+        json!({"faults": [{"on": "target move.target.check", "do": "disconnect", "times": 1}]});
+    let rig = Rig::new(&scenario, &fails_once);
+    let (second, begun, end) = slow(Rig::new(&scenario, &json!({})).target);
+    let targets = vec![side("server-a", rig.target), side("server-b", second)];
+    let (mover, told) = open(side("laptop", rig.source), targets, &rig.world);
+    let pane = scenario["paneId"].as_str().unwrap();
+    mover.check(pane);
+    assert_eq!(checked(&told), (0, false));
+    begun.recv_timeout(Duration::from_secs(20)).unwrap();
+    // Only the first is asked again, and the check that still runs at the second is heard.
+    mover.check_targets(pane, vec![0]);
+    assert_eq!(checked(&told), (0, true));
+    end.send(()).unwrap();
+    assert_eq!(checked(&told).0, 1);
+    nothing_more(mover, &told);
 }

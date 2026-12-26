@@ -575,7 +575,8 @@ the move starts do not travel.").
 3. **The only window with two live agents** is a person forcing a release on a source whose
    target has already started, while another client still holds an old view. Section 8.3 says how
    the carrier avoids it (it asks the target first, and a forced release waits `moveLeaseSec` after
-   the commit) and how the person is told.
+   the commit) and how the person is told. An unexpected error after the commit never claims that
+   nothing was lost: the carrier pauses at `nowhere` so the person decides.
 
 **What happens to each call on a fenced pane** (from `preparing` until the move is `released`, and
 for a record after `committed`, where it says so):
@@ -662,11 +663,12 @@ in the `moves` section of the snapshot) and finishes it by this table.
 | `move.materialize` fails | `prepared` | `cancelled` | `move.cancel` on the source | nothing |
 | The carrier or its machine crashes anywhere before `committed` | `prepared` | `receiving`, `received` or `arrived` | the next client that connects shows "A move didn't finish" and the person chooses Finish or Cancel the move (section 10.5) | nothing |
 | The folder changed after the capture | `prepared` | `arrived` | `move.updated` says `prepared` with `changed_since_prepare`; the carrier cancels the target, then the source, and offers "Try again" (a new move) | nothing |
-| The person cancels, or a step fails, before the commit, and the target does not answer (after `x-clientPolicy.move.partRetries` tries) | `prepared` | unknown | `move.cancel` on the source alone: `released`. The source never starts an uncommitted move, and the target's own cleanup (`moveIdleHours`, `moveStageDays`) drops what it holds | nothing |
+| The second read of the commit failed | `prepared` | `arrived` | `move.updated` says `prepared` with `commit_failed`; the carrier cancels the target, then the source, and offers "Try again" | nothing |
+| The person cancels, or a step fails, before the commit, and the target does not answer (after `x-clientPolicy.move.partRetries` tries) or is busy (`pane_busy`, for example while cloning) | `prepared` | unknown | `move.cancel` on the source alone: `released`. The source never starts an uncommitted move, and the target's own cleanup (`moveIdleHours`, `moveStageDays`) drops what it holds. Any other error from the target is not ignored | nothing |
 | The source cannot be reached for the commit | `prepared` | `arrived` | waits for it, shows "{source} isn't answering. The session hasn't moved." (`moveSourceSilent`) and keeps asking. The person can cancel (the target is cancelled first) | nothing |
-| The source committed, the target does not answer the start | `committed` | `arrived` | keeps trying. The person can **Bring it back**: the carrier sends `move.cancel` to the **target** and releases the source only after the target's own answer is `cancelled`. If the answer is `started`, the move is done and the person is told; to go back they move it again | nothing; the session runs nowhere until one of them is chosen |
+| The source committed, the target does not answer the start | `committed` | `arrived` | keeps trying. The person can **Bring it back**: the carrier sends `move.cancel` to the **target** and releases the source only after the target's own answer is `cancelled`. If the answer is `started`, the move is done and the person is told; to go back they move it again. An unexpected error after the commit leaves the same pause (`nowhere`) and never says that nothing was lost | nothing; the session runs nowhere until one of them is chosen |
 | The target started, the carrier lost its answer | `committed` | `started` | reads `move.status` of the target (`started`) and takes it as done | nothing |
-| The target is unreachable and the person forces the source's release | `committed` → `released` (forced) | `arrived` | sends `move.cancel` with `force`; the carrier first looks at the target (a target that runs the session is not forced against; one that holds no move, `not_found` or `cancelled`, leaves only the force and the carrier waits for nothing), and otherwise waits `forceReleaseAfterMs` after its last failed try (or its first, for a carrier that has just started); the **source engine** refuses it until `moveLeaseSec` has passed on its own clock since the commit; never sends `move.start` for that move; when the target is next reached, cancels the move there; says "If {machine} had started the session, it is still running there." | nothing on the source; a target that had started keeps its work |
+| The target is unreachable and the person forces the source's release | `committed` → `released` (forced) | `arrived` | sends `move.cancel` with `force`; the carrier first looks at the target (a target that runs the session is not forced against; one that holds no move, `not_found`, leaves only the force and the carrier waits for nothing; one that already answered `cancelled` brings the session back with `targetCancelled` instead of forcing), and otherwise waits `forceReleaseAfterMs` after its last failed try (or its first, for a carrier that has just started); the **source engine** refuses it until `moveLeaseSec` has passed on its own clock since the commit; never sends `move.start` for that move; when the target is next reached, cancels the move there; says "If {machine} had started the session, it is still running there." | nothing on the source; a target that had started keeps its work |
 | The harness refuses the native resume | `committed` | `started` as `package` | none: the session continues from the package and the pane says so | the harness's own memory; the last messages come through the package |
 | Anyone sends `move.cancel` on the source of a `committed` move | `committed` | any | the engine refuses it unless it says `targetCancelled` (which the carrier sets only from the target's own `move.cancel` answer `cancelled`) or `force` (below) | nothing |
 
@@ -693,8 +695,11 @@ with "Try again", which would begin another move of the same session:
   leaves the same pause.
 - One that answers its own cancel with `pane_busy`, because the commit began after it was read, leaves
   the pause that says it is still finishing the move (`movePausedCommitting`).
-- A forced release (below) that the source does not answer, after the same `partRetries` tries, leaves
-  the pause of a source that did not answer, wherever the other computer is.
+- A forced release (below) or a cancel of a committed source that the source does not take leaves
+  the pause of a source that did not answer (`movePausedCancellingHere`), which offers the release
+  rather than a cancel whether or not the other computer is in the window. An unexpected error while
+  the source is still held at `prepared` also pauses so the person can cancel again, never saying
+  that nothing was lost or offering to try a new move.
 
 While an end does not answer, a running move names that end: "{machine} is not answering. Soyeht keeps
 trying." (`moveUnreachable`), with the source's name when the source is the silent one. After a phase
@@ -1266,11 +1271,25 @@ it is the name of the target itself. A client that does not know that name says 
 ("this computer"). The `unfinished` cases of the vector fix both sides. The
 engines never finish a move on their own, except the target's `moveStageDays` cleanup.
 
-When the person cancels the wait of a client that is reading the move, the move stays where it was
-and the client shows the pause that says so: a move the source holds only `preparing` or `prepared`
-(or that the client has not yet read) waits at its copy, a `committing` or `committed` one waits at
-the target that does not answer, and a move the source has `released`, or does not know, is cancelled.
-A client that was reading the source to cancel the move says that the source did not answer (section 8.3).
+When the person chooses **Finish** from the banner, a source that is back at `prepared` with
+`changed_since_prepare` or `commit_failed` is already over while the target is before `starting`:
+the carrier cancels both ends and offers "Try again" without committing again (if the target is
+`starting`, nothing is released and it pauses at `nowhere`). A step that is already under way
+(`preparing` on the source, `materializing` or `starting` on the target) is waited for rather than
+sent again; if the engine being waited for answers `not_found`, the wait ends (undoing before the
+commit, or pausing at `nowhere` after it), and a target that goes back from `starting` to `arrived`
+is started again once in a run, pausing at `nowhere` if it goes back a second time. When
+a paused sheet closes, the client remembers the person's choices in memory for that move so **Finish**
+keeps them. Otherwise, if **Finish** reaches a step that needs a choice the client does not have —
+`move.receive` (before copying anything) or `move.materialize` on a `received` target — it pauses at
+`cannot finish` (`movePausedCannotFinish`) so the person can cancel the move.
+
+When the person cancels the wait of a client that is reading the move, or an unexpected error stops
+the read, the move stays where it was and the client shows the pause that says so: a move the source
+holds only `preparing` or `prepared` (or that the client has not yet read) waits at its copy, one the
+source is known to hold `committing` or `committed` waits at the target that does not answer
+(`nowhere`), and a move the source has `released`, or does not know, is cancelled. A client that was
+reading the source to cancel the move says that the source did not answer (section 8.3).
 
 The sheet of a paused move always closes (section 10.2), so the pane is where the person finds the
 move again. The banner tells a move the source holds `preparing`, `prepared` or `committing`, and

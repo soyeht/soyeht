@@ -37,13 +37,21 @@ fn with_held(
 pub(crate) fn act(window: &mut Workbench, act: Act, cx: &mut Context<Workbench>) {
     let machine = window.machines.in_view().clone();
     let mut again = None;
+    let mut remembered = None;
     with_held(window, &machine, cx, |held| {
         let over = held.press(act);
-        if over && matches!(act, Act::Back | Act::StopAndMove) {
-            again = Some(held.sheet.pane_id.clone());
+        if over {
+            if matches!(act, Act::Back | Act::StopAndMove) {
+                again = Some(held.sheet.pane_id.clone());
+            } else {
+                remembered = held.paused_choice();
+            }
         }
         over
     });
+    if let Some((move_id, choice)) = remembered {
+        window.state.remember_move_choice(&move_id, choice);
+    }
     if let Some(pane) = again {
         open(window, &pane, cx);
     }

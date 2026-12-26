@@ -29,6 +29,13 @@ struct MoveSheetHost: ViewModifier {
     return MoveSheetEntry.banner(for: client.selectedPaneId, in: client)
   }
 
+  /// Closes the sheet and remembers its choices if an open move was paused, so Finish from the
+  /// banner keeps them.
+  private func close() {
+    if let model = shown?.model { MoveSheetEntry.remember(model.sheet, in: client) }
+    shown = nil
+  }
+
   /// Finish or cancel `move`: the sheet opens on it and does what was asked.
   private func reopen(_ move: UnfinishedMove, _ action: MoveAction) {
     guard shown == nil, let paneId = move.paneId,
@@ -64,10 +71,10 @@ struct MoveSheetHost: ViewModifier {
       .appSheet(
         isPresented: Binding(
           get: { shown != nil },
-          set: { if !$0, shown?.model.sheet.canDismiss != false { shown = nil } })
+          set: { if !$0, shown?.model.sheet.canDismiss != false { close() } })
       ) {
         if let shown {
-          MoveSheetView(model: shown.model, paneName: shown.paneName) { self.shown = nil }
+          MoveSheetView(model: shown.model, paneName: shown.paneName) { close() }
         }
       }
   }

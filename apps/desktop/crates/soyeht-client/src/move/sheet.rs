@@ -143,6 +143,8 @@ pub struct Sheet {
     pub continue_work: bool,
     /// The move the last run began, as the carrier reported it.
     pub move_id: Option<String>,
+    /// The choices remembered from a paused sheet that closed before reopening from the banner.
+    resumed_choice: Option<Choice>,
     pub stage: Stage,
 }
 
@@ -170,6 +172,7 @@ impl Sheet {
             confirm_same_repository: false,
             stop_turn: false,
             move_id: None,
+            resumed_choice: None,
             continue_work: false,
             stage: Stage::Choosing,
         }
@@ -190,6 +193,12 @@ impl Sheet {
         sheet.move_id = Some(move_id.to_owned());
         sheet.begin();
         sheet
+    }
+
+    /// Attaches the choices remembered from a closed paused sheet.
+    pub fn with_choice(mut self, choice: Option<Choice>) -> Self {
+        self.resumed_choice = choice;
+        self
     }
 
     pub fn candidate(&self) -> Option<&Candidate> {
@@ -323,19 +332,23 @@ impl Sheet {
         self.can_move().then(|| self.made()).flatten()
     }
 
+    /// The choices for the current move, whether made on this sheet or carried from a closed one.
+    pub fn active_choice(&self) -> Option<Choice> {
+        self.made()
+            .map(|(_, choice)| choice)
+            .or_else(|| self.resumed_choice.clone())
+    }
+
     /// What the person chose for a move that has begun, with the move and the decision of a button
     /// of its last page (Try again, Finish, Cancel the move, Release it here anyway). A sheet that
     /// is not over the move it finishes (the banner of section 10.5) has no project chosen: the
     /// carrier takes the states of the engines and asks the project of nobody.
     pub fn deciding(&self, action: Action) -> Option<(usize, String, Choice, Decision)> {
         let index = self.chosen?;
-        let choice = self.made().map_or_else(
-            || Choice {
-                pane_id: self.pane_id.clone(),
-                ..Choice::default()
-            },
-            |(_, choice)| choice,
-        );
+        let choice = self.active_choice().unwrap_or_else(|| Choice {
+            pane_id: self.pane_id.clone(),
+            ..Choice::default()
+        });
         Some((index, self.move_id.clone()?, choice, action.decision()))
     }
 
@@ -365,12 +378,16 @@ impl Sheet {
         ))
     }
 
-    /// "Check again": the computers that did not answer are asked again, and the others keep what they
-    /// said.
+    /// "Check again": every computer that is not ready (failed or refused) is asked again, and
+    /// ready ones keep what they said.
     pub fn check_again(&mut self) {
         for candidate in &mut self.candidates {
-            if candidate.readiness == Readiness::Failed {
+            if matches!(
+                candidate.readiness,
+                Readiness::Failed | Readiness::Refused(_)
+            ) {
                 candidate.readiness = Readiness::Checking;
+                candidate.too_large = false;
             }
         }
     }
@@ -388,6 +405,7 @@ impl Sheet {
         self.clone_it = false;
         self.confirm_same_repository = false;
         self.move_id = None;
+        self.resumed_choice = None;
         self.stage = Stage::Choosing;
     }
 
@@ -672,7 +690,14 @@ fn paused(pause: &Pause, names: Names<'_>, move_id: Option<String>) -> Ended {
         Pause::CannotFinish => (MOVE_PAUSED_CANNOT_FINISH, vec![Action::CancelMove]),
         Pause::TooSoon => (MOVE_REFUSAL_LEASE_RUNNING, vec![Action::Force]),
         Pause::Cancelling => (MOVE_PAUSED_CANCELLING, vec![Action::CancelMove]),
-        Pause::CancellingHere => (MOVE_PAUSED_CANCELLING_HERE, vec![Action::CancelMove]),
+        Pause::CancellingHere { committed } => (
+            MOVE_PAUSED_CANCELLING_HERE,
+            vec![if *committed {
+                Action::Force
+            } else {
+                Action::CancelMove
+            }],
+        ),
         Pause::Committing => (MOVE_PAUSED_COMMITTING, vec![Action::CancelMove]),
     };
     Ended::Paused {

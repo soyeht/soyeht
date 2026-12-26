@@ -284,7 +284,7 @@ fn the_sheet_names_the_source_and_the_end_it_waits_for_as_the_vector_says() {
     for case in cases("pauses") {
         let pause = match case["at"].as_str().unwrap() {
             "nowhere" => Pause::Nowhere,
-            "cancelling_here" => Pause::CancellingHere,
+            "cancelling_here" => Pause::CancellingHere { committed: false },
             "committing" => Pause::Committing,
             other => panic!("{other}"),
         };
@@ -308,12 +308,22 @@ fn the_sheet_says_that_it_waits_for_the_other_computer_and_a_cancel_not_taken_ca
     );
     say(&mut sheet, Report::Reached(End::Target));
     assert_eq!(sheet.waiting(), None);
-    for pause in [Pause::Committing, Pause::CancellingHere] {
+    for pause in [
+        Pause::Committing,
+        Pause::CancellingHere { committed: false },
+    ] {
         let Ended::Paused { actions, .. } = ended(&mut sheet, Outcome::Paused(pause)) else {
             panic!("not paused")
         };
         assert_eq!(actions, [Action::CancelMove]);
     }
+    let Ended::Paused { actions, .. } = ended(
+        &mut sheet,
+        Outcome::Paused(Pause::CancellingHere { committed: true }),
+    ) else {
+        panic!("not paused")
+    };
+    assert_eq!(actions, [Action::Force]);
 }
 
 fn ended(sheet: &mut Sheet, outcome: Outcome) -> Ended {
@@ -432,6 +442,18 @@ fn a_sheet_over_an_open_move_is_already_moving_and_decides_with_the_states_of_th
     // A computer that is not in the list is no computer to finish on.
     over = Sheet::over_open_move("pane-1", HERE, "Claude Code", &computers, 4, "move-9");
     assert!(over.deciding(Action::Finish).is_none());
+    // A remembered choice is carried into deciding.
+    let saved = Choice {
+        pane_id: "pane-1".to_owned(),
+        clone_project: true,
+        trust_worktree: true,
+        stop_turn: true,
+        continue_work: true,
+        ..Choice::default()
+    };
+    let resumed = Sheet::over_open_move("pane-1", HERE, "Claude Code", &computers, 0, "move-9")
+        .with_choice(Some(saved.clone()));
+    assert_eq!(resumed.deciding(Action::Finish).unwrap().2, saved);
 }
 
 #[test]

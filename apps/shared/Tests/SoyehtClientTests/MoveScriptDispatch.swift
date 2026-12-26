@@ -116,6 +116,9 @@ extension MoveEngine {
     state.withLock { held in
       if held.state == .received {
         push(&held, .materializing, json("{}"))
+        if config["stayMaterializing"].bool == true {
+          return json("{\"state\": \"materializing\"}")
+        }
         if let reason = config["cancelOnMaterialize"].string {
           held.reason = reason
           push(&held, .cancelled, json("{\"reason\": \"\(reason)\"}"))
@@ -137,6 +140,9 @@ extension MoveEngine {
         if config["changedAtCommit"].bool == true {
           held.reason = "changed_since_prepare"
           push(&held, .prepared, json("{\"reason\": \"changed_since_prepare\"}"))
+        } else if config["commitFails"].bool == true {
+          held.reason = "commit_failed"
+          push(&held, .prepared, json("{\"reason\": \"commit_failed\"}"))
         } else {
           let seq = world.scenario["commitSeq"].string ?? ""
           held.commitSeq = seq
@@ -156,13 +162,18 @@ extension MoveEngine {
       if commitSeq != world.scenario["commitSeq"].string { throw refused(.invalid_params) }
       if held.state == .arrived {
         push(&held, .starting, json("{}"))
-        let continuation = config["continuation"].string ?? "native"
-        var extra = json("{}").with("continuation", .string(continuation))
-        if let reason = config["reason"].string { extra = extra.with("reason", .string(reason)) }
-        push(&held, .started, extra)
+        run(&held)
       }
       return json("{\"state\": \"starting\"}")
     }
+  }
+
+  /// The session runs here.
+  private func run(_ held: inout State) {
+    let continuation = config["continuation"].string ?? "native"
+    var extra = json("{}").with("continuation", .string(continuation))
+    if let reason = config["reason"].string { extra = extra.with("reason", .string(reason)) }
+    push(&held, .started, extra)
   }
 
   private func cancel(targetCancelled: Bool, force: Bool) throws -> JsonValue {
@@ -200,6 +211,34 @@ extension MoveEngine {
       if config["releasedBeforeGuard"].bool == true, held.state == .committed, !held.flipped {
         held.flipped = true
         push(&held, .released, json("{}"))
+      }
+      // A target that regresses from `starting` back to `arrived` on the second status read.
+      if config["regressOnStatus"].bool == true, held.state == .starting {
+        if !held.flipped {
+          held.flipped = true
+        } else {
+          held.state = .arrived
+        }
+      }
+      // An in-flight step finishes on the second status read, after `open` saw it in flight.
+      if config["finishOnStatus"].bool == true {
+        if !held.flipped {
+          held.flipped = true
+        } else {
+          switch held.state {
+          case .preparing:
+            // ignored: manifest encoding only fails if the fixture itself is malformed
+            let manifest = (try? JsonValue.encoded(held.manifest)) ?? .null
+            push(&held, .prepared, json("{}").with("manifest", manifest))
+          case .materializing:
+            let arrival = world.scenario["arrival"]
+            let extra = json("{\"workspaceId\": \"ws-arrival\", \"warnings\": []}")
+              .with("paneId", arrival["paneId"]).with("branch", arrival["branch"])
+            push(&held, .arrived, extra)
+          case .starting: run(&held)
+          default: break
+          }
+        }
       }
       if held.state == nil { throw refused(.not_found) }
       return json("{}").with("moves", .array([info(held)]))
