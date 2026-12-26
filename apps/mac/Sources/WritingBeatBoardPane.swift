@@ -182,7 +182,11 @@ struct WritingBeatBoardPane: View {
   private func reload() async {
     loading = true
     defer { loading = false }
-    do { beats = try await client.listWritingBeats(fileId: fileId).beats } catch {
+    do {
+      beats = try await client.listWritingBeats(fileId: fileId).beats
+    } catch is CancellationError {
+      return
+    } catch {
       client.problem = error.localizedDescription
     }
   }

@@ -60,7 +60,7 @@ impl Places {
             WritingSection::Screenplays,
         ] {
             if staying != Some(&section) {
-                self.of_mut(&section).on_stage = false;
+                self.of_mut(&section).on_stage = None;
             }
         }
     }
@@ -80,8 +80,9 @@ pub(crate) struct PlaceUi {
     pub search: Option<Entity<ComposerField>>,
     /// The fields of the new-document form, which is open while they exist.
     pub form: Option<NewDocument>,
-    /// The place was on the stage in the last frame: coming back to it reads the list again.
-    pub on_stage: bool,
+    /// The workspace the place was on the stage for in the last frame: switching workspaces or
+    /// coming back to it reads the list again.
+    pub on_stage: Option<String>,
     /// The place opens with the new-document form open.
     pub new_on_entry: bool,
 }

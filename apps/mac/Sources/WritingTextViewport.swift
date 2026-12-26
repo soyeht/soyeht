@@ -112,17 +112,47 @@ struct WritingTextViewport: WritingScrollViewport {
     ) {
       rendering = true
       let look = self.look
+      let clamped = text.clamped(selection)
+      let activeLine = caret.away?.line ?? text.line(utf16Offset: clamped.location)
       pageView?.replaceText(with: page, landing: landing, restyles: restyles && page == nil) {
         pageView?.show(
-          text.source, firstLine: text.firstLine, activeLine: parent.activeLine,
+          text.source, firstLine: text.firstLine, activeLine: activeLine,
           anew: look != drawnLook
         ) { WritingTextStyle.attributed($0, font: look.font, focus: look.focus) }
-        textView.setSelectedRange(text.clamped(selection))
+        textView.setSelectedRange(clamped)
       }
       drawnLook = look
       textView.needsDisplay = true
       rendering = false
+      syncSelection(activeLine: activeLine, range: clamped)
       publishSelectionGeometry(deferred: true)
+    }
+
+    private func syncSelection(activeLine: UInt32, range: NSRange) {
+      let selected = caret.away == nil ? text.wireRange(range) : nil
+      guard parent.activeLine != activeLine || !sameRange(parent.selection, selected) else {
+        return
+      }
+      Task { @MainActor [weak self] in
+        guard let self else { return }
+        let current = text.clamped(textView.selectedRange())
+        let line = caretLine
+        let wire = caret.away == nil ? text.wireRange(current) : nil
+        if parent.activeLine != line { parent.activeLine = line }
+        if !sameRange(parent.selection, wire) { parent.selection = wire }
+      }
+    }
+
+    private func sameRange(
+      _ lhs: SoyehtProtocol.TextRange?, _ rhs: SoyehtProtocol.TextRange?
+    ) -> Bool {
+      switch (lhs, rhs) {
+      case (nil, nil): true
+      case (let a?, let b?):
+        a.start.line == b.start.line && a.start.column == b.start.column
+          && a.end.line == b.end.line && a.end.column == b.end.column
+      default: false
+      }
     }
 
     @objc private func viewportDidScroll(_ notification: Notification) {

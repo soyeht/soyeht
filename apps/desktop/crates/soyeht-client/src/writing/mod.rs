@@ -35,6 +35,8 @@ pub struct Document {
     pub doc: WritingDocument,
     /// The words of the document and the revision they were counted at.
     counted: Option<(u32, String)>,
+    /// The count read the text the pane shows, so the slides and the elements are of it.
+    settled: bool,
     /// When it is counted again.
     count: counting::Count,
     /// The scenes of a screenplay, as the engine last counted them.
@@ -50,6 +52,7 @@ impl Document {
         Self {
             doc,
             counted: None,
+            settled: false,
             count: counting::Count::default(),
             scenes: None,
             kinds: screenplay::LineKinds::default(),
@@ -267,29 +270,57 @@ impl Writings {
         }
     }
 
-    /// The words and scenes of a document, and when `text` is given (the text the structure is
-    /// of) the element each of its lines is.
-    pub(crate) fn structured(&mut self, structure: WritingStructureResult, text: Option<&str>) {
+    /// The words and scenes of a document, its slides when the structure is `settled` (no edit
+    /// came after the text it read), and when that text is given the element each of its lines is.
+    pub(crate) fn structured(
+        &mut self,
+        structure: WritingStructureResult,
+        settled: bool,
+        text: Option<&str>,
+    ) {
         let Some(document) = self.documents.get_mut(&structure.document.file.file_id) else {
             return;
         };
-        document.count.answered();
+        document.scenes = Some(u32::try_from(structure.scenes.len()).unwrap_or(u32::MAX));
         document.counted = Some((
             structure.word_count,
             structure.document.file.revision.clone(),
         ));
-        document.scenes = Some(u32::try_from(structure.scenes.len()).unwrap_or(u32::MAX));
-        document.slides = structure.slides;
+        document.settled = settled;
+        if settled || document.slides.is_empty() {
+            document.slides = structure.slides;
+        }
+        if settled {
+            document.count.answered();
+        } else {
+            // Edits were on their way. If they are refused the text is this revision again, which
+            // nothing else would count.
+            document.count.again();
+        }
         if let Some(text) = text {
             document.kinds = screenplay::LineKinds::of(text, &structure.elements);
         }
         document.doc = structure.document;
     }
 
-    /// The text of a screenplay pane changed: the lines keep the element they had.
+    /// The text of a writing pane changed: screenplay lines keep their elements and presentation
+    /// slide ranges shift with added or removed lines.
     pub fn follow(&mut self, pane_id: &str, text: &str) {
+        if let Some(document) = self.of_pane_mut(pane_id)
+            && let Some(change) = document.kinds.follow(text)
+        {
+            presentation::shift_slides(&mut document.slides, &change);
+        }
+    }
+
+    /// A page replaced the text of a writing pane (undo, another client, refused edit): locally
+    /// assumed screenplay kinds are dropped while parsed elements and slides follow the change.
+    pub fn replace(&mut self, pane_id: &str, text: &str) {
         if let Some(document) = self.of_pane_mut(pane_id) {
-            document.kinds.follow(text);
+            document.kinds.clear_assumed();
+            if let Some(change) = document.kinds.follow(text) {
+                presentation::shift_slides(&mut document.slides, &change);
+            }
         }
     }
 
@@ -332,10 +363,13 @@ impl Writings {
                 workspace_id,
                 section,
             } => self.list_of(workspace_id, section).creating = false,
-            // It is late, and nothing more: a text that changed first is counted once it is still.
             Failure::Structure { file_id } => {
                 if let Some(document) = self.documents.get_mut(file_id) {
-                    document.count.answered();
+                    if document.counted.is_none() {
+                        document.count.retry();
+                    } else {
+                        document.count.answered();
+                    }
                 }
             }
         }
@@ -354,10 +388,8 @@ impl Writings {
             if !file.takes_keys() {
                 continue;
             }
-            if document
-                .counted
-                .as_ref()
-                .is_some_and(|(_, counted)| counted == revision)
+            if document.settled
+                && (document.counted.as_ref()).is_some_and(|(_, counted)| counted == revision)
             {
                 document.count.is_known(revision);
             } else if document.count.is_due(revision, file.has_unsent(), now) {

@@ -30,3 +30,21 @@ import Testing
   #expect(WritingDisplayText.fonts == [.reading_serif, .classic_serif, .sans])
   #expect(Set(WritingDisplayText.fonts.map(WritingDisplayText.fontName)).count == 3)
 }
+
+@Test func pastLimitsFootnoteShowsWithoutStructureForPresentations() {
+  let file = FileDocument(
+    fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1",
+    path: "Presentations/Deck.md", language: .markdown, revision: "1", diskRevision: "1",
+    lineCount: 10, byteCount: "100", dirty: false, conflicted: false, watching: true)
+  for (kind, expected) in [
+    (WritingKind.presentation, WritingDisplayText.pastLimits(.presentation, isOpen: false)),
+    (WritingKind.text, nil),
+  ] as [(WritingKind, String?)] {
+    let document = WritingDocument(
+      file: file, kind: kind, section: kind == .text ? .texts : .presentations,
+      sidecarRevision: "0", font: .reading_serif, focusMode: false, fullWidth: false)
+    var view = WritingDocumentView(document: document, structure: nil)
+    view.isPastLimits = true
+    #expect(WritingDisplayText.footnote(nil, of: view) == expected)
+  }
+}

@@ -9,21 +9,51 @@ struct WritingAssetImage: View {
   let fileId: String
   let asset: String
   @State private var image: NSImage?
+  @State private var loadedKey: String?
+  @State private var failed = false
+  @State private var attempt = 0
+
+  private var assetKey: String { "\(fileId):\(asset)" }
 
   var body: some View {
+    let matches = loadedKey == assetKey
     Group {
-      if let image {
+      if matches, let image {
         Image(nsImage: image).resizable().scaledToFit()
+      } else if matches, failed {
+        Button {
+          attempt &+= 1
+        } label: {
+          Image(systemName: "arrow.clockwise")
+            .foregroundStyle(MacTheme.secondary)
+        }
+        .buttonStyle(.plain)
+        .help("Retry loading image")
+        .accessibilityLabel("Retry loading image")
       } else {
         ProgressView().controlSize(.small)
       }
     }
-    .task(id: "\(fileId):\(asset)") {
+    .task(id: "\(assetKey):\(client.connectionRevision):\(attempt)") {
+      let key = assetKey
+      if loadedKey != key {
+        image = nil
+        loadedKey = key
+      }
+      failed = false
       do {
         let bytes = try await client.readWritingAsset(fileId: fileId, asset: asset)
+        guard !Task.isCancelled else { return }
         guard let decoded = NSImage(data: bytes) else { throw ClientFailure.invalidFrame }
         image = decoded
-      } catch { client.problem = error.localizedDescription }
+      } catch is CancellationError {
+        return
+      } catch {
+        guard !Task.isCancelled else { return }
+        image = nil
+        failed = true
+        client.problem = error.localizedDescription
+      }
     }
   }
 }

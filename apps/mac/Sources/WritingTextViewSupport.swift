@@ -115,3 +115,15 @@ extension Collection {
     indices.contains(index) ? self[index] : nil
   }
 }
+
+extension WritingTextCoordinator {
+  /// Tells the pane which line the caret is on once the text was drawn. Not at once: a drawing may
+  /// not change what the pane shows.
+  func showCaretLine(in shown: Binding<UInt32>) {
+    guard shown.wrappedValue != caretLine else { return }
+    Task { [weak self] in
+      guard let line = self?.caretLine, shown.wrappedValue != line else { return }
+      shown.wrappedValue = line
+    }
+  }
+}

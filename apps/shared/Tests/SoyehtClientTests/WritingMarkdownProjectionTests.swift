@@ -50,6 +50,26 @@ import Testing
   #expect(projection.spans.contains { $0.kind == .strong })
 }
 
+@Test func writingProjectionLeavesCodeBlocksAndInlineCodeMarkupUntouched() {
+  let source = """
+    Intro
+    ```swift
+    let x = foo_bar_baz + 2 * a * b
+    let y = arr[0](x)
+    ```
+    Use `a_b_c`, `2 * x * y`, `[a](b)` and *real* emphasis.
+    """
+  let projection = WritingMarkdownProjection.render(source: source, activeLine: 0)
+
+  #expect(projection.text.contains("let x = foo_bar_baz + 2 * a * b"))
+  #expect(projection.text.contains("let y = arr[0](x)"))
+  #expect(projection.text.contains("\u{200B}a_b_c\u{200B}"))
+  #expect(projection.text.contains("\u{200B}2 * x * y\u{200B}"))
+  #expect(projection.text.contains("\u{200B}[a](b)\u{200B}"))
+  #expect(projection.text.contains("\u{200B}real\u{200B}"))
+  #expect(projection.spans.map(\.kind) == [.inlineCode, .inlineCode, .inlineCode, .emphasis])
+}
+
 /// The page is kept from one key to the next. What it says to change makes the same text and looks
 /// as reading all of it again, and is no more than the lines that are drawn otherwise.
 @Test func aKeptPageOfMarkdownChangesAsIfAllOfItWereReadAgain() {

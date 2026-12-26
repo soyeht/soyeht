@@ -95,4 +95,61 @@
     try engine.client.applyWritingSnapshot([:], panes: paneStays ? engine.client.panes : [])
     #expect(engine.load == .loading)
   }
+
+  private func sectionEntry(_ path: String, title: String) -> WritingSectionEntry {
+    WritingSectionEntry(
+      path: path, title: title, kind: .text, section: .texts, modifiedAt: "", byteCount: "10")
+  }
+
+  @Test func sectionListDropsStaleWorkspaceAnswersAndClearsEntriesOnWorkspaceSwitch() throws {
+    var state = WritingSectionListState()
+
+    // Workspace A loads [A1] with a next page cursor.
+    let loadA = state.startReload(workspaceId: "wA", section: .texts)
+    let loadedA = state.finish(
+      loadA,
+      with: WritingSectionListResult(
+        entries: [sectionEntry("texts/a1.md", title: "A1")], nextCursor: "c1"))
+    #expect(loadedA)
+    #expect(state.entries(for: "wA", section: .texts).map(\.path) == ["texts/a1.md"])
+
+    // User starts Load more in Workspace A, then switches to Workspace B.
+    let startedMoreA = state.startLoadMore(workspaceId: "wA", section: .texts)
+    let moreA = try #require(startedMoreA)
+    #expect(moreA.cursor == "c1")
+    // Before reload runs for B, A's entries are not exposed for B.
+    #expect(state.entries(for: "wB", section: .texts).isEmpty)
+
+    let loadB = state.startReload(workspaceId: "wB", section: .texts)
+    #expect(state.entries(for: "wB", section: .texts).isEmpty)
+    #expect(state.nextCursor(for: "wB", section: .texts) == nil)
+
+    // Workspace B fails: entries are empty, so failure is shown instead of A's stale entries.
+    let failB = state.fail(loadB, reason: "offline")
+    #expect(!failB)
+    #expect(state.failure(for: "wB", section: .texts) == "offline")
+    #expect(state.entries(for: "wB", section: .texts).isEmpty)
+
+    // Late loadMore answer from Workspace A changes nothing.
+    let staleMoreA = state.finish(
+      moreA.request,
+      with: WritingSectionListResult(
+        entries: [sectionEntry("texts/a2.md", title: "A2")], nextCursor: nil))
+    #expect(!staleMoreA)
+    #expect(state.entries(for: "wB", section: .texts).isEmpty)
+    #expect(state.failure(for: "wB", section: .texts) == "offline")
+
+    // Retry on Workspace B, superseded by another reload: older answer/failure changes nothing.
+    let retryB1 = state.startReload(workspaceId: "wB", section: .texts)
+    let retryB2 = state.startReload(workspaceId: "wB", section: .texts)
+    let loadedB2 = state.finish(
+      retryB2,
+      with: WritingSectionListResult(
+        entries: [sectionEntry("texts/b1.md", title: "B1")], nextCursor: nil))
+    #expect(loadedB2)
+    let staleFailB1 = state.fail(retryB1, reason: "stale")
+    #expect(!staleFailB1)
+    #expect(state.entries(for: "wB", section: .texts).map(\.path) == ["texts/b1.md"])
+    #expect(state.failure(for: "wB", section: .texts) == nil)
+  }
 #endif
