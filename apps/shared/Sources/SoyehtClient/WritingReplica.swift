@@ -285,7 +285,7 @@ extension EngineClient {
           fullWidth: fullWidth, idempotencyKey: key)
       ).decoded(WritingPreferencesResult.self)
     }
-    writingDocuments[fileId] = writingView(of: result.document)
+    updateWritingDocument(result.document)
     return result
   }
 
@@ -407,7 +407,7 @@ extension EngineClient {
     _ result: WritingVariantResult
   ) async throws -> WritingVariantResult {
     let fileId = result.document.file.fileId
-    writingDocuments[fileId] = writingView(of: result.document)
+    updateWritingDocument(result.document)
     upsertEditor(result.document.file)
     try await readWritingPage(fileId)
     _ = try await loadWritingStructure(fileId: fileId)
@@ -436,9 +436,20 @@ extension EngineClient {
 
   private func acceptWritingBeatResult(_ result: WritingBeatResult, fileId: String) async throws {
     guard result.document.file.fileId == fileId else { throw ClientFailure.invalidFrame }
-    writingDocuments[fileId] = writingView(of: result.document)
+    updateWritingDocument(result.document)
     upsertEditor(result.document.file)
     _ = try await loadWritingStructure(fileId: fileId)
+  }
+
+  /// Replaces `document` in place so its loaded structure and limit flag survive preference
+  /// updates and wait out structure reloads.
+  private func updateWritingDocument(_ document: WritingDocument) {
+    let fileId = document.file.fileId
+    if writingDocuments[fileId] != nil {
+      writingDocuments[fileId]?.document = document
+    } else {
+      writingDocuments[fileId] = writingView(of: document)
+    }
   }
 
   private func acceptWritingOpen(
@@ -507,6 +518,11 @@ extension EngineClient {
     send(edit.wireEdit, caret: caret, of: fileId)
     caret.placed(on: edit.activeLine)
     return true
+  }
+
+  /// Whether the file has local edits the engine has not acknowledged yet.
+  public func hasPendingWritingEdits(_ fileId: String) -> Bool {
+    hasUnacknowledgedEdits(fileId)
   }
 
   /// False while `text` still has an edit the engine refused, until the page without it is drawn:

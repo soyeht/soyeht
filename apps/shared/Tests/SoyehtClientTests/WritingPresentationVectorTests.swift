@@ -58,6 +58,19 @@ private func command(_ name: String?) -> WritingSlideShowCommand? {
   }
 }
 
+@Test func slideSelectionReconcilesWhenSlidesMergeOrSplit() {
+  let one = [
+    WritingSlide(index: 0, startLine: 0, endLine: 4, heading: "One", notes: "", imagePaths: [])
+  ]
+  let two = [
+    WritingSlide(index: 0, startLine: 0, endLine: 2, heading: "One", notes: "", imagePaths: []),
+    WritingSlide(index: 1, startLine: 3, endLine: 6, heading: "Two", notes: "", imagePaths: []),
+  ]
+  #expect(WritingSlideSelection.selectedIndex(containing: 5, in: one) == 0)
+  #expect(WritingSlideSelection.selectedIndex(containing: 4, in: two) == 1)
+  #expect(WritingSlideSelection.selectedIndex(containing: 4, in: []) == 0)
+}
+
 @Test func theSlideShowAnswersEachInputAsTheVectorSays() throws {
   for item in ContractVector.cases(try vector(), "showCommands") {
     let got = WritingSlideShowPolicy.standard.command(

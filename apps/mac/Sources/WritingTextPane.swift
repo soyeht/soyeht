@@ -44,6 +44,9 @@ struct WritingTextPane: View {
     .onChange(of: destinationKind != nil) { _, value in
       chrome.send(.popoverChanged(value))
     }
+    .onChange(of: selectionGeometry == nil) { _, hidden in
+      if hidden { destinationKind = nil }
+    }
   }
 
   private func layoutPlan(size: CGSize, document: WritingDocument) -> WritingLayoutPlan? {

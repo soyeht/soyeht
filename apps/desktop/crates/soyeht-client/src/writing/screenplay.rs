@@ -5,7 +5,7 @@
 //! cases are `contracts/vectors/screenplay.json`, which the Mac passes too
 //! (`ScreenplayVectorTests`).
 
-use super::document::change_between;
+use super::document::{Change, change_between};
 use soyeht_protocol::{ScreenplayElement, ScreenplayElementKind as Kind};
 use std::ops::Range;
 
@@ -80,6 +80,15 @@ pub fn advance_edit(source: &str, cursor: usize, kind: &Kind, tab: bool) -> Opti
         range: start..end,
         replacement,
     })
+}
+
+/// Whether Return moves on to the next element: at the end of a line with nothing selected. In a
+/// line it splits it, and over a selection it takes its place, as in any text.
+pub fn return_advances(source: &str, anchor: usize, caret: usize) -> bool {
+    anchor == caret
+        && source
+            .get(caret..)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('\n'))
 }
 
 /// Where a line is set between the margins of the page.
@@ -201,6 +210,8 @@ pub struct LineKinds {
     /// The text the kinds are of.
     text: String,
     kinds: Vec<Option<Kind>>,
+    /// Locally assumed kinds (Return, Tab) waiting for a matching structure from the engine.
+    assumed: Vec<Option<Kind>>,
 }
 
 impl LineKinds {
@@ -216,55 +227,42 @@ impl LineKinds {
         Self {
             text: text.to_owned(),
             kinds,
+            assumed: Vec::new(),
         }
     }
 
     /// The text changed to `after`: the lines that were not touched keep their kind, wherever
-    /// they moved to.
-    pub fn follow(&mut self, after: &str) {
-        let Some(change) = change_between(&self.text, after, 0) else {
-            return;
-        };
-        let (first, last) = (
-            change.range.start.line as usize,
-            change.range.end.line as usize,
-        );
-        let breaks = change.text.matches('\n').count();
-        let kind = |line: usize| self.kinds.get(line).cloned().flatten();
-        // What is left of the line the change began at stands before it, and what is left of the
-        // line it ended at stands after it: when nothing of the first is left, the last one's
-        // element is the element of the line that remains.
-        let head_empty = change.range.start.column == 0;
-        let mut next: Vec<Option<Kind>> = (0..first).map(kind).collect();
-        if breaks == 0 {
-            next.push(if head_empty && change.text.is_empty() {
-                kind(last)
-            } else {
-                kind(first)
-            });
-        } else if head_empty {
-            next.extend(std::iter::repeat_n(None, breaks));
-            next.push(change.text.ends_with('\n').then(|| kind(last)).flatten());
-        } else {
-            next.push(kind(first));
-            next.extend(std::iter::repeat_n(None, breaks));
+    /// they moved to. Returns the change between the previous text and `after`.
+    pub fn follow(&mut self, after: &str) -> Option<Change> {
+        let change = change_between(&self.text, after, 0)?;
+        self.kinds = shift_kinds(&self.kinds, &change);
+        if !self.assumed.is_empty() {
+            self.assumed = shift_kinds(&self.assumed, &change);
         }
-        next.extend((last + 1..self.kinds.len()).map(kind));
-        self.kinds = next;
         self.text = after.to_owned();
+        Some(change)
+    }
+
+    /// Drops locally assumed kinds when a page changes the text in another way (undo, another
+    /// client, refused edit).
+    pub fn clear_assumed(&mut self) {
+        self.assumed.clear();
     }
 
     /// The line is the element `kind`, as the person has just made it.
     pub fn assume(&mut self, line: usize, kind: Kind) {
-        if line >= self.kinds.len() {
-            self.kinds.resize(line + 1, None);
+        if line >= self.assumed.len() {
+            self.assumed.resize(line + 1, None);
         }
-        self.kinds[line] = Some(kind);
+        self.assumed[line] = Some(kind);
     }
 
     /// The element of a line, when it is known.
     pub fn kind_at(&self, line: usize) -> Option<&Kind> {
-        self.kinds.get(line).and_then(Option::as_ref)
+        self.assumed
+            .get(line)
+            .and_then(Option::as_ref)
+            .or_else(|| self.kinds.get(line).and_then(Option::as_ref))
     }
 
     /// The style of each line of `text`, which the kinds follow.
@@ -277,6 +275,35 @@ impl LineKinds {
             })
             .collect()
     }
+}
+
+fn shift_kinds(kinds: &[Option<Kind>], change: &Change) -> Vec<Option<Kind>> {
+    let (first, last) = (
+        change.range.start.line as usize,
+        change.range.end.line as usize,
+    );
+    let breaks = change.text.matches('\n').count();
+    let kind = |line: usize| kinds.get(line).cloned().flatten();
+    // What is left of the line the change began at stands before it, and what is left of the
+    // line it ended at stands after it: when nothing of the first is left, the last one's
+    // element is the element of the line that remains.
+    let head_empty = change.range.start.column == 0;
+    let mut next: Vec<Option<Kind>> = (0..first).map(kind).collect();
+    if breaks == 0 {
+        next.push(if head_empty && change.text.is_empty() {
+            kind(last)
+        } else {
+            kind(first)
+        });
+    } else if head_empty {
+        next.extend(std::iter::repeat_n(None, breaks));
+        next.push(change.text.ends_with('\n').then(|| kind(last)).flatten());
+    } else {
+        next.push(kind(first));
+        next.extend(std::iter::repeat_n(None, breaks));
+    }
+    next.extend((last + 1..kinds.len()).map(kind));
+    next
 }
 
 #[cfg(test)]
@@ -346,6 +373,20 @@ mod tests {
             assert_eq!(
                 edit.replacement,
                 text(&case["replacement"]),
+                "{}",
+                case["name"]
+            );
+        }
+    }
+
+    #[test]
+    fn return_moves_on_when_the_vector_says() {
+        for case in cases("screenplay", "returnAdvances") {
+            let source = text(&case["source"]);
+            let at = |end: &str| byte_at(source, number(&case[end]));
+            assert_eq!(
+                return_advances(source, at("anchor"), at("cursor")),
+                case["advances"].as_bool().unwrap(),
                 "{}",
                 case["name"]
             );

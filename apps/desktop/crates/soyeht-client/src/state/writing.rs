@@ -107,9 +107,10 @@ impl State {
                     .file(&structure.document.file.file_id)
                     .filter(|file| {
                         !file.has_unsent() && file.doc.revision == structure.document.file.revision
-                    })
-                    .and_then(|file| file.whole_text());
-                self.writings.structured(*structure, settled.as_deref());
+                    });
+                let text = settled.and_then(|file| file.whole_text());
+                self.writings
+                    .structured(*structure, settled.is_some(), text.as_deref());
                 Vec::new()
             }
             other => {
@@ -249,13 +250,13 @@ impl State {
 
     /// What the field of a writing pane must load to show the page: the text of the page when the
     /// field holds another (`held`), because the engine changed it (an agent, a format, another
-    /// client) or an edit was refused. The lines of a screenplay move with it.
+    /// client) or an edit was refused. Locally assumed screenplay kinds are dropped.
     pub fn writing_page_to_load(&mut self, pane_id: &str, held: &str) -> Option<String> {
         let text = self.editors.file_of_pane(pane_id)?.whole_text()?;
         if held == text {
             return None;
         }
-        self.writings.follow(pane_id, &text);
+        self.writings.replace(pane_id, &text);
         Some(text)
     }
 

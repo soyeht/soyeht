@@ -329,7 +329,6 @@ struct WritingScreenplayPane: View {
   }
 
   private func selectScene(_ scene: ScreenplayScene) {
-    activeLine = scene.line
     context.jump(toLine: scene.line)
   }
 }

@@ -7,6 +7,11 @@ use std::time::{Duration, Instant};
 
 const STILL: Duration = Duration::from_millis(WRITING_COUNT_STILL_MS);
 const EVERY: Duration = Duration::from_millis(WRITING_COUNT_EVERY_MS);
+const MAX_RETRIES: u32 = 5;
+
+fn retry_delay(retries: u32) -> Duration {
+    (EVERY + STILL) * 2 * (1 << retries.min(MAX_RETRIES))
+}
 
 #[derive(Debug, Clone, Default)]
 struct Clock {
@@ -39,6 +44,8 @@ pub(super) struct Count {
     due: Option<Instant>,
     /// A count is on its way. The next one waits for its answer.
     asking: bool,
+    /// Failed initial counts retried for the same revision.
+    retries: u32,
 }
 
 impl Count {
@@ -56,6 +63,7 @@ impl Count {
             late = self.seen.is_some() && due <= now;
             self.seen = Some(revision.to_owned());
             self.due = Some(due);
+            self.retries = 0;
         }
         if self.asking || !self.due.is_some_and(|due| due <= now) || (unsent && !late) {
             return false;
@@ -70,12 +78,33 @@ impl Count {
     /// text changes.
     pub fn answered(&mut self) {
         self.asking = false;
+        self.retries = 0;
+    }
+
+    /// The initial count failed: schedule a backoff retry so slides and styles do not stay empty
+    /// until the person edits the document.
+    pub fn retry(&mut self) {
+        self.asking = false;
+        if self.retries < MAX_RETRIES
+            && let Some(asked) = self.clock.last_asked
+        {
+            self.due = Some(asked + retry_delay(self.retries));
+            self.retries += 1;
+        }
+    }
+
+    /// The count came for a text that edits on their way change: the same revision is asked for
+    /// again when none is left.
+    pub fn again(&mut self) {
+        self.answered();
+        self.due = self.clock.last_asked.map(|asked| asked + EVERY);
     }
 
     /// The text at `revision` is counted already.
     pub fn is_known(&mut self, revision: &str) {
         self.seen = Some(revision.to_owned());
         self.due = None;
+        self.retries = 0;
     }
 
     /// When a count is asked for if nothing else happens.

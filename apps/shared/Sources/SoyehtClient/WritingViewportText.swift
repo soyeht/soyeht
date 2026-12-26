@@ -169,29 +169,45 @@ public struct WritingViewportText: Sendable {
 
   /// The UTF-16 range of the document lines `start` through `end` (without the last break).
   public func range(fromLine start: UInt32, throughLine end: UInt32) -> NSRange? {
-    guard start >= firstLine, end >= start else { return nil }
-    let lines = source.components(separatedBy: "\n")
-    let localStart = Int(start - firstLine)
-    let localEnd = Int(end - firstLine)
-    guard localStart < lines.count else { return nil }
-    let clampedEnd = min(localEnd, lines.count - 1)
-    let location = lines.prefix(localStart).reduce(0) { $0 + $1.utf16.count + 1 }
-    let length = lines[localStart...clampedEnd].reduce(0) { $0 + $1.utf16.count + 1 } - 1
-    return NSRange(location: location, length: max(0, length))
+    range(fromLine: start, throughLine: end, in: lineBounds())
   }
 
-  /// Each screenplay element of `structure` that the viewport holds, with its range in `source`.
+  /// Each screenplay element of `structure` (and any locally assumed line kinds) that the
+  /// viewport holds, with its range in `source`, computed in one pass over `source`.
   public func elementRanges(
-    in structure: WritingStructureResult
+    in structure: WritingStructureResult,
+    assumed: ScreenplayAssumedKinds = ScreenplayAssumedKinds()
   ) -> [(kind: ScreenplayElementKind, range: NSRange)] {
-    structure.elements.compactMap { element in
-      range(fromLine: element.startLine, throughLine: element.endLine).map { (element.kind, $0) }
+    let bounds = lineBounds()
+    var ranges: [(kind: ScreenplayElementKind, range: NSRange)] = []
+    ranges.reserveCapacity(structure.elements.count + assumed.kinds.count)
+    for element in structure.elements {
+      if assumed.isEmpty {
+        if let range = range(
+          fromLine: element.startLine, throughLine: element.endLine, in: bounds)
+        {
+          ranges.append((element.kind, range))
+        }
+      } else {
+        appendUnassumedRanges(of: element, assumed: assumed, bounds: bounds, into: &ranges)
+      }
     }
+    for line in assumed.kinds.keys.sorted() {
+      if let kind = assumed.kind(at: line),
+        let range = range(fromLine: line, throughLine: line, in: bounds)
+      {
+        ranges.append((kind, range))
+      }
+    }
+    return ranges
   }
 
   /// The range of every line of `structure` that has alternate takes and is in the viewport.
   public func variantRanges(in structure: WritingStructureResult) -> [NSRange] {
-    structure.variants.compactMap { range(fromLine: $0.line, throughLine: $0.line) }
+    let bounds = lineBounds()
+    return structure.variants.compactMap {
+      range(fromLine: $0.line, throughLine: $0.line, in: bounds)
+    }
   }
 
   /// The UTF-16 range of every non-empty line except `activeLine`, for the focus mode that
@@ -199,15 +215,66 @@ public struct WritingViewportText: Sendable {
   public func inactiveLineRanges(activeLine: UInt32) -> [NSRange] {
     guard activeLine >= firstLine else { return [] }
     let active = Int(activeLine - firstLine)
-    var location = 0
     var ranges: [NSRange] = []
-    for (index, line) in source.components(separatedBy: "\n").enumerated() {
-      if index != active, !line.isEmpty {
-        ranges.append(NSRange(location: location, length: line.utf16.count))
-      }
-      location += line.utf16.count + 1
+    for (index, bound) in lineBounds().enumerated() where index != active {
+      let length = bound.end - bound.start
+      if length > 0 { ranges.append(NSRange(location: bound.start, length: length)) }
     }
     return ranges
+  }
+
+  /// Start and end UTF-16 offsets of each line in `source` (without its trailing `\n`), in one
+  /// pass over `source.utf16`.
+  private func lineBounds() -> [(start: Int, end: Int)] {
+    var bounds: [(start: Int, end: Int)] = []
+    var lineStart = 0
+    var offset = 0
+    for unit in source.utf16 {
+      if unit == 10 {
+        bounds.append((lineStart, offset))
+        lineStart = offset + 1
+      }
+      offset += 1
+    }
+    bounds.append((lineStart, offset))
+    return bounds
+  }
+
+  private func range(
+    fromLine start: UInt32, throughLine end: UInt32, in bounds: [(start: Int, end: Int)]
+  ) -> NSRange? {
+    guard start >= firstLine, end >= start else { return nil }
+    let localStart = Int(start - firstLine)
+    let localEnd = Int(end - firstLine)
+    guard localStart < bounds.count else { return nil }
+    let clampedEnd = min(localEnd, bounds.count - 1)
+    let location = bounds[localStart].start
+    let length = bounds[clampedEnd].end - location
+    return NSRange(location: location, length: max(0, length))
+  }
+
+  private func appendUnassumedRanges(
+    of element: ScreenplayElement, assumed: ScreenplayAssumedKinds,
+    bounds: [(start: Int, end: Int)],
+    into ranges: inout [(kind: ScreenplayElementKind, range: NSRange)]
+  ) {
+    guard element.startLine <= element.endLine else { return }
+    var runStart: UInt32?
+    for line in element.startLine...element.endLine {
+      if assumed.kind(at: line) == nil {
+        if runStart == nil { runStart = line }
+      } else if let start = runStart {
+        if let range = range(fromLine: start, throughLine: line - 1, in: bounds) {
+          ranges.append((element.kind, range))
+        }
+        runStart = nil
+      }
+    }
+    if let start = runStart,
+      let range = range(fromLine: start, throughLine: element.endLine, in: bounds)
+    {
+      ranges.append((element.kind, range))
+    }
   }
 
   /// `lineRange` without its trailing line breaks.

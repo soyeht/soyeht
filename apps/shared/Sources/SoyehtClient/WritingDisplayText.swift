@@ -69,8 +69,8 @@ public enum WritingDisplayText {
   }
 
   static func footnote(_ page: FileReadResult?, of writing: WritingDocumentView?) -> String? {
-    if let writing, writing.isPastLimits, writing.structure != nil, writing.document.kind != .text {
-      let limits = pastLimits(writing.document.kind, isOpen: true)
+    if let writing, writing.isPastLimits, writing.document.kind != .text {
+      let limits = pastLimits(writing.document.kind, isOpen: writing.structure != nil)
       return part(page).map { "\($0). \(limits)" } ?? limits
     }
     return part(page)

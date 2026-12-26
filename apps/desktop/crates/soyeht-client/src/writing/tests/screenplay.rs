@@ -114,3 +114,83 @@ fn return_ends_the_line_of_the_element_the_caret_is_in() {
     assert_eq!(next, ScreenplayElementKind::Character);
     assert!(state.screenplay_advance("p1", &text, 999, false).is_none());
 }
+
+#[test]
+fn a_structure_that_arrived_during_a_refused_edit_is_asked_again_after_discard() {
+    let mut state = open(&SCRIPT);
+    let now = Instant::now();
+    assert_eq!(counts(&state.writing_tick(now)), ["1"]);
+    // An edit is in flight when the initial structure arrives, so elements are skipped.
+    state
+        .writing_retype("p1", "INT. ROOM - DAY\n\nANA\nHello.!", (28, 28))
+        .unwrap();
+    let elements = json!([
+        element(0, "scene_heading"),
+        element(2, "character"),
+        element(3, "dialogue")
+    ]);
+    state.apply(structure_of(1, 3, json!([]), elements.clone()));
+    assert_eq!(state.writings.kind_at("p1", 0), None);
+    // The words are counted all the same: a person who never stops typing sees them grow.
+    assert_eq!(state.writings.of_pane("p1").unwrap().words(), Some(3));
+    // The edit is refused and the document returns to revision 1: structure is asked again.
+    fail_write(&mut state, "f1", Unsent::Refused(Because::Other));
+    state.apply(page(1, &SCRIPT));
+    let later = now + Duration::from_millis(WRITING_COUNT_EVERY_MS);
+    assert_eq!(counts(&state.writing_tick(later)), ["1"]);
+    state.apply(structure_of(1, 3, json!([]), elements));
+    assert_eq!(
+        state.writings.kind_at("p1", 0),
+        Some(ScreenplayElementKind::SceneHeading)
+    );
+}
+
+/// Only the lines on the screen of a very long document are here: its structure is of the text all
+/// the same, and is not asked for over and over.
+#[test]
+fn a_document_that_is_not_all_here_is_counted_once() {
+    let mut state = open(&SCRIPT);
+    state.apply(page_of(1, &SCRIPT, 5000));
+    let now = Instant::now();
+    assert_eq!(counts(&state.writing_tick(now)), ["1"]);
+    state.apply(structure_of(1, 3, json!([]), json!([])));
+    let later = now + Duration::from_millis(WRITING_COUNT_EVERY_MS);
+    assert!(counts(&state.writing_tick(later)).is_empty());
+}
+
+#[test]
+fn an_external_page_drops_assumed_kinds_while_local_edits_move_them() {
+    let mut state = screenplay();
+    // Line 1 is blank; Tab seeds `@` and assumes Character there.
+    let typed = "INT. ROOM - DAY\n@\nANA\nHello.";
+    state.writing_retype("p1", typed, (17, 17)).unwrap();
+    state.screenplay_assume("p1", typed, 17, ScreenplayElementKind::Character);
+    assert_eq!(
+        state.writings.kind_at("p1", 1),
+        Some(ScreenplayElementKind::Character)
+    );
+    // Inserting a line above moves the assumed kind down with its line.
+    let shifted = "Opening.\nINT. ROOM - DAY\n@\nANA\nHello.";
+    state.writing_retype("p1", shifted, (9, 9)).unwrap();
+    assert_eq!(
+        state.writings.kind_at("p1", 2),
+        Some(ScreenplayElementKind::Character)
+    );
+    answer(&mut state, written(2, 4));
+    answer(&mut state, written(3, 5));
+    // Undo (a new page replacing the text) drops assumed kinds.
+    state.apply(page(4, &SCRIPT));
+    assert_eq!(
+        state.writing_page_to_load("p1", shifted),
+        Some(SCRIPT.join("\n"))
+    );
+    assert_eq!(state.writings.kind_at("p1", 1), None);
+    assert_eq!(
+        state.writings.kind_at("p1", 2),
+        Some(ScreenplayElementKind::Character)
+    );
+    assert_eq!(
+        state.writings.kind_at("p1", 3),
+        Some(ScreenplayElementKind::Dialogue)
+    );
+}

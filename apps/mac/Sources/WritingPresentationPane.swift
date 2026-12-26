@@ -17,7 +17,6 @@ struct WritingPresentationPane: View {
   let companionLinked: Bool
   let onSplit: (String, PaneSplitAxis) -> Void
   let layoutActionsDisabled: Bool
-  @State private var selectedSlide: UInt32 = 0
   @State private var activeLine: UInt32 = 0
   @State private var showingOptions = false
   @State private var chrome = WritingChromeModel()
@@ -25,6 +24,9 @@ struct WritingPresentationPane: View {
 
   private var context: WritingPaneContext { WritingPaneContext(client: client, pane: pane) }
   private var slides: [WritingSlide] { context.writing?.structure?.slides ?? [] }
+  private var selectedSlide: UInt32 {
+    WritingSlideSelection.selectedIndex(containing: activeLine, in: slides)
+  }
 
   var body: some View {
     WritingPaneChrome(
@@ -178,11 +180,6 @@ struct WritingPresentationPane: View {
         .stroke(MacTheme.well, lineWidth: 1)
     }
     .accessibilityIdentifier("writing-presentation-stage-\(pane.paneId)")
-    .onChange(of: activeLine) { _, line in
-      if let index = WritingSlideSelection.index(containing: line, in: slides) {
-        selectedSlide = index
-      }
-    }
   }
 
   private var footer: some View {
@@ -199,8 +196,6 @@ struct WritingPresentationPane: View {
   }
 
   private func select(_ slide: WritingSlide) {
-    selectedSlide = slide.index
-    activeLine = slide.startLine
     context.jump(toLine: slide.startLine)
   }
 }
@@ -314,6 +309,8 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       if taken != nil || renderedTheme != SoyehtThemeStore.shared.activeTheme {
         renderedTheme = SoyehtThemeStore.shared.activeTheme
         render(selection: taken ?? textView.selectedRange())
+      } else {
+        showCaretLine(in: parent.$activeLine)
       }
       if let landing { textView.showLanding(landing) }
     }
@@ -333,6 +330,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       parent.activeLine =
         change.edit.range.start.line &+ UInt32(clamping: replacement.filter { $0 == "\n" }.count)
       render(selection: NSRange(location: change.cursor, length: 0))
+      textView.scrollRangeToVisible(textView.selectedRange())
     }
 
     private func render(selection: NSRange) {
@@ -341,6 +339,7 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       textView.setSelectedRange(text.clamped(selection))
       textView.needsDisplay = true
       applying = false
+      showCaretLine(in: parent.$activeLine)
     }
 
     private func configure() {

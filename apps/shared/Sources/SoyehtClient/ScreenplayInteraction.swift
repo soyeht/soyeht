@@ -13,6 +13,82 @@ public struct ScreenplayTypingEdit: Sendable {
   public let cursor: Int
   public let activeLine: UInt32
   public let wireEdit: TextEdit
+  /// The element kind newly made on `activeLine` by Return, Tab or the element menu.
+  public let assumedKind: ScreenplayElementKind?
+}
+
+/// What happened to a screenplay's text or structure, for keeping `ScreenplayAssumedKinds` in step.
+public enum ScreenplayAssumedChange: Sendable {
+  case localEdit(TextEdit)
+  case pageChanged
+  case structure(revision: String, pageRevision: String, hasPendingEdits: Bool)
+}
+
+/// Element kinds of lines the person has just created (by Return, Tab or the element menu) before
+/// the engine's next `WritingStructure` arrives.
+public struct ScreenplayAssumedKinds: Equatable, Sendable {
+  public private(set) var kinds: [UInt32: ScreenplayElementKind] = [:]
+
+  public init() {}
+
+  public var isEmpty: Bool { kinds.isEmpty }
+
+  public mutating func assume(_ kind: ScreenplayElementKind, at line: UInt32) {
+    kinds[line] = kind
+  }
+
+  /// Updates assumed kinds for a local edit (moving lines below it and dropping lines taken away),
+  /// a page that changed the text in another way, or a structure from the engine (dropping them
+  /// only when its revision is that of the page and nothing local is waiting).
+  public mutating func apply(_ change: ScreenplayAssumedChange) {
+    switch change {
+    case .localEdit(let edit):
+      guard !kinds.isEmpty else { return }
+      let first = edit.range.start.line
+      let last = edit.range.end.line
+      guard last >= first else { return }
+      let breaks = UInt32(edit.text.utf8.filter { $0 == 10 }.count)
+      let headEmpty = edit.range.start.column == 0
+      var next: [UInt32: ScreenplayElementKind] = [:]
+      next.reserveCapacity(kinds.count)
+      for (line, kind) in kinds {
+        if line < first {
+          next[line] = kind
+        } else if line > last {
+          let moved = Int64(line) + Int64(breaks) - Int64(last - first)
+          if moved >= 0 { next[UInt32(moved)] = kind }
+        }
+      }
+      if breaks == 0 {
+        if let kept = headEmpty && edit.text.isEmpty ? kinds[last] : kinds[first] {
+          next[first] = kept
+        }
+      } else if headEmpty {
+        if edit.text.hasSuffix("\n"), let kept = kinds[last] {
+          next[first + breaks] = kept
+        }
+      } else if let kept = kinds[first] {
+        next[first] = kept
+      }
+      kinds = next
+    case .pageChanged:
+      kinds.removeAll()
+    case .structure(let revision, let pageRevision, let hasPendingEdits):
+      if !hasPendingEdits, revision == pageRevision {
+        kinds.removeAll()
+      }
+    }
+  }
+
+  public func kind(at line: UInt32) -> ScreenplayElementKind? {
+    kinds[line]
+  }
+
+  public func kind(
+    at line: UInt32, in structure: WritingStructureResult
+  ) -> ScreenplayElementKind? {
+    kinds[line] ?? ScreenplayInteraction.element(at: line, in: structure)?.kind
+  }
 }
 
 /// Every edit of a screenplay's text, on each client: what is typed, what Return and Tab make and
@@ -20,19 +96,38 @@ public struct ScreenplayTypingEdit: Sendable {
 /// three are nil while the file takes no edits.
 extension EditorFileView {
   public func screenplayTyping(
-    in text: WritingViewportText, range: NSRange, replacement: String
+    in text: WritingViewportText, range: NSRange, replacement: String, cursorBack: Int = 0,
+    assumedKind: ScreenplayElementKind? = nil
   ) -> ScreenplayTypingEdit? {
     guard takesEdits else { return nil }
     return ScreenplayInteraction.typingEdit(
-      source: text.source, firstLine: text.firstLine, range: range, replacement: replacement)
+      source: text.source, firstLine: text.firstLine, range: range, replacement: replacement,
+      cursorBack: cursorBack, assumedKind: assumedKind)
+  }
+
+  /// Return over `selection` in an element of `kind`: advances at the end of the line, else
+  /// splits the line or replaces the selection.
+  public func screenplayReturn(
+    in text: WritingViewportText, selection: NSRange, kind: ScreenplayElementKind
+  ) -> ScreenplayTypingEdit? {
+    if ScreenplayInteraction.returnAdvances(in: text, selection: selection) {
+      return screenplayAdvance(in: text, cursor: selection.location, kind: kind, tab: false)
+    }
+    return screenplayTyping(in: text, range: selection, replacement: "\n")
   }
 
   /// Return, or Tab, at `cursor` in an element of `kind`.
   public func screenplayAdvance(
     in text: WritingViewportText, cursor: Int, kind: ScreenplayElementKind, tab: Bool
   ) -> ScreenplayTypingEdit? {
-    ScreenplayInteraction.advanceEdit(source: text.source, cursor: cursor, kind: kind, tab: tab)
-      .flatMap { screenplayTyping(in: text, range: $0.range, replacement: $0.replacement) }
+    let next = ScreenplayInteraction.nextKind(after: kind, tab: tab)
+    let back = ScreenplayInteraction.seedCursorBack(for: next, empty: true)
+    return ScreenplayInteraction.advanceEdit(
+      source: text.source, cursor: cursor, kind: kind, tab: tab
+    ).flatMap {
+      screenplayTyping(
+        in: text, range: $0.range, replacement: $0.replacement, cursorBack: back, assumedKind: next)
+    }
   }
 
   /// The line of `range` written as an element of `kind`: with `words`, or with its own.
@@ -41,8 +136,12 @@ extension EditorFileView {
   ) -> ScreenplayTypingEdit? {
     let source = text.source as NSString
     guard NSMaxRange(range) <= source.length else { return nil }
-    let line = ScreenplayInteraction.formattedLine(words ?? source.substring(with: range), as: kind)
-    return screenplayTyping(in: text, range: range, replacement: line)
+    let raw = words ?? source.substring(with: range)
+    let empty = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let line = ScreenplayInteraction.formattedLine(raw, as: kind)
+    let back = ScreenplayInteraction.seedCursorBack(for: kind, empty: empty)
+    return screenplayTyping(
+      in: text, range: range, replacement: line, cursorBack: back, assumedKind: kind)
   }
 }
 
@@ -58,7 +157,8 @@ public struct ScreenplayLineProjection: Equatable, Sendable {
 
 public enum ScreenplayInteraction {
   static func typingEdit(
-    source: String, firstLine: UInt32, range: NSRange, replacement: String
+    source: String, firstLine: UInt32, range: NSRange, replacement: String,
+    cursorBack: Int = 0, assumedKind: ScreenplayElementKind? = nil
   ) -> ScreenplayTypingEdit? {
     let raw = source as NSString
     guard NSMaxRange(range) <= raw.length,
@@ -68,13 +168,26 @@ public enum ScreenplayInteraction {
         text: source, viewportStartLine: firstLine, utf16Offset: NSMaxRange(range))
     else { return nil }
     let updated = raw.replacingCharacters(in: range, with: replacement)
-    let cursor = range.location + replacement.utf16.count
+    let cursor = range.location + max(0, replacement.utf16.count - cursorBack)
     let line =
       EditorEditing.textPosition(
         text: updated, viewportStartLine: firstLine, utf16Offset: cursor)?.line ?? start.line
     return ScreenplayTypingEdit(
       source: updated, range: range, cursor: cursor, activeLine: line,
-      wireEdit: TextEdit(range: .init(start: start, end: end), text: replacement))
+      wireEdit: TextEdit(range: .init(start: start, end: end), text: replacement),
+      assumedKind: assumedKind)
+  }
+
+  /// Whether Return goes on to the next element: only with nothing selected, at the end of a line.
+  static func returnAdvances(in text: WritingViewportText, selection: NSRange) -> Bool {
+    selection.length == 0
+      && selection.location == NSMaxRange(text.contentRange(atLocation: selection.location))
+  }
+
+  /// Empty parentheticals (`()`) and shots (`:`) end with their closing punctuation, so the caret
+  /// starts one UTF-16 unit before the end.
+  static func seedCursorBack(for kind: ScreenplayElementKind, empty: Bool) -> Int {
+    empty && (kind == .parenthetical || kind == .shot) ? 1 : 0
   }
 
   public static func element(

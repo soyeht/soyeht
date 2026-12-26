@@ -225,9 +225,12 @@ extension WritingMarkdownProjection {
       }
     case .codeFence:
       conceal(NSRange(location: 0, length: line.utf16.count), at: globalOffset, in: display)
+      return
+    case .code:
+      return
     case .table:
       renderTableMarkers(line, at: globalOffset, in: display)
-    case .blank, .paragraph, .code, .image:
+    case .blank, .paragraph, .image:
       break
     }
     inlineSpans(line, at: globalOffset, display: display, spans: &spans)
@@ -237,43 +240,58 @@ extension WritingMarkdownProjection {
     _ line: String, at offset: Int, display: NSMutableString,
     spans: inout [WritingMarkdownSpan]
   ) {
-    appendMatches(strong, in: line, at: offset, kind: .strong, display: display, spans: &spans)
+    let codeRanges = appendMatches(
+      code, in: line, at: offset, kind: .inlineCode, display: display, spans: &spans)
     appendMatches(
-      emphasis, in: line, at: offset, kind: .emphasis, display: display, spans: &spans)
-    appendMatches(code, in: line, at: offset, kind: .inlineCode, display: display, spans: &spans)
-    appendLinkMatches(line, at: offset, display: display, spans: &spans)
+      strong, in: line, at: offset, kind: .strong, excluding: codeRanges, display: display,
+      spans: &spans)
+    appendMatches(
+      emphasis, in: line, at: offset, kind: .emphasis, excluding: codeRanges, display: display,
+      spans: &spans)
+    appendLinkMatches(
+      line, at: offset, excluding: codeRanges, display: display, spans: &spans)
   }
 
+  @discardableResult
   fileprivate static func appendMatches(
     _ expression: NSRegularExpression?, in line: String, at offset: Int,
-    kind: WritingMarkdownSpanKind, display: NSMutableString,
+    kind: WritingMarkdownSpanKind, excluding: [NSRange] = [], display: NSMutableString,
     spans: inout [WritingMarkdownSpan]
-  ) {
-    guard let expression else { return }
+  ) -> [NSRange] {
+    guard let expression else { return [] }
     let full = NSRange(location: 0, length: line.utf16.count)
+    var matched: [NSRange] = []
     for match in expression.matches(in: line, range: full) {
+      guard !overlaps(match.range, excluding) else { continue }
       let content = firstCapture(in: match)
       guard content.location != NSNotFound else { continue }
+      matched.append(match.range)
       spans.append(
         WritingMarkdownSpan(location: offset + content.location, length: content.length, kind: kind)
       )
       concealOutside(content, within: match.range, at: offset, in: display)
     }
+    return matched
   }
 
   fileprivate static func appendLinkMatches(
-    _ line: String, at offset: Int, display: NSMutableString,
+    _ line: String, at offset: Int, excluding: [NSRange] = [], display: NSMutableString,
     spans: inout [WritingMarkdownSpan]
   ) {
     guard let link else { return }
     let full = NSRange(location: 0, length: line.utf16.count)
     for match in link.matches(in: line, range: full) {
+      guard !overlaps(match.range, excluding) else { continue }
       let label = match.range(at: 2)
       guard label.location != NSNotFound else { continue }
       spans.append(
         WritingMarkdownSpan(location: offset + label.location, length: label.length, kind: .link))
       concealOutside(label, within: match.range, at: offset, in: display)
     }
+  }
+
+  private static func overlaps(_ range: NSRange, _ excluded: [NSRange]) -> Bool {
+    excluded.contains { NSIntersectionRange(range, $0).length > 0 }
   }
 
   fileprivate static func firstCapture(in match: NSTextCheckingResult) -> NSRange {

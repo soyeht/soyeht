@@ -192,6 +192,150 @@ private func screenplayFile(paused: Bool) -> EditorFileView {
   #expect(later.elementRanges(in: screenplayStructure()).map(\.kind) == [.character])
 }
 
+@Test func screenplayReturnSplitsMidLineAndReplacesSelection() throws {
+  let file = screenplayFile(paused: false)
+  let text = WritingViewportText(source: "Hello world.", firstLine: 0)
+
+  let split = try #require(
+    file.screenplayReturn(in: text, selection: NSRange(location: 5, length: 0), kind: .action))
+  #expect(split.source == "Hello\n world.")
+  #expect(split.cursor == 6)
+
+  let replaced = try #require(
+    file.screenplayReturn(in: text, selection: NSRange(location: 5, length: 6), kind: .action))
+  #expect(replaced.source == "Hello\n.")
+  #expect(replaced.cursor == 6)
+
+  let advanced = try #require(
+    file.screenplayReturn(in: text, selection: NSRange(location: 12, length: 0), kind: .action))
+  #expect(advanced.source == "Hello world.\n\n")
+  #expect(advanced.cursor == 14)
+}
+
+@Test func emptyParentheticalAndShotPlaceCursorBeforeClosingPunctuation() throws {
+  let file = screenplayFile(paused: false)
+  let dialogue = WritingViewportText(source: "Hello.", firstLine: 0)
+  let tabbed = try #require(
+    file.screenplayAdvance(in: dialogue, cursor: 6, kind: .dialogue, tab: true))
+  #expect(tabbed.source == "Hello.\n\n()")
+  #expect(tabbed.cursor == 9)
+  let typedParen = try #require(
+    file.screenplayTyping(
+      in: WritingViewportText(source: tabbed.source, firstLine: 0),
+      range: NSRange(location: tabbed.cursor, length: 0), replacement: "whispering"))
+  #expect(typedParen.source == "Hello.\n\n(whispering)")
+
+  let empty = WritingViewportText(source: "", firstLine: 0)
+  for (kind, typed, expected) in [
+    (ScreenplayElementKind.parenthetical, "whispering", "(whispering)"),
+    (ScreenplayElementKind.shot, "CLOSE ON RING", "CLOSE ON RING:"),
+  ] {
+    let seeded = try #require(
+      file.screenplayLine(in: empty, range: NSRange(location: 0, length: 0), words: nil, as: kind))
+    let filled = try #require(
+      file.screenplayTyping(
+        in: WritingViewportText(source: seeded.source, firstLine: 0),
+        range: NSRange(location: seeded.cursor, length: 0), replacement: typed))
+    #expect(filled.source == expected)
+  }
+}
+
+@Test func assumedKindFollowsReturnAndTabBeforeStructureArrivesAndClearsOnNewStructure() throws {
+  let file = screenplayFile(paused: false)
+  let structure = screenplayStructure()
+  var assumed = ScreenplayAssumedKinds()
+
+  // Line 2 is `@ANA` (character). Return makes empty line 4, assumed to be dialogue.
+  var text = WritingViewportText(source: "INT. KITCHEN - DAY\n\n@ANA", firstLine: 0)
+  let kindBefore = assumed.kind(at: 2, in: structure) ?? .action
+  #expect(kindBefore == .character)
+  let afterReturn = try #require(
+    file.screenplayReturn(
+      in: text, selection: NSRange(location: text.source.utf16.count, length: 0),
+      kind: kindBefore))
+  #expect(afterReturn.source == "INT. KITCHEN - DAY\n\n@ANA\n\n")
+  #expect(afterReturn.activeLine == 4)
+  #expect(afterReturn.assumedKind == .dialogue)
+  assumed.assume(try #require(afterReturn.assumedKind), at: afterReturn.activeLine)
+  text = WritingViewportText(source: afterReturn.source, firstLine: 0)
+
+  // Before structure arrives, line 4 is known as dialogue: Tab seeds `()` with caret inside.
+  let kindOnEmpty = assumed.kind(at: 4, in: structure) ?? .action
+  #expect(kindOnEmpty == .dialogue)
+  let afterTab = try #require(
+    file.screenplayAdvance(
+      in: text, cursor: afterReturn.cursor, kind: kindOnEmpty, tab: true))
+  #expect(afterTab.source == "INT. KITCHEN - DAY\n\n@ANA\n\n()")
+  #expect(afterTab.cursor == afterTab.source.utf16.count - 1)
+  #expect(afterTab.assumedKind == .parenthetical)
+  assumed.assume(try #require(afterTab.assumedKind), at: afterTab.activeLine)
+  text = WritingViewportText(source: afterTab.source, firstLine: 0)
+
+  // Assumed line 4 is included in elementRanges for immediate parenthetical styling.
+  let styled = text.elementRanges(in: structure, assumed: assumed)
+  #expect(styled.last?.kind == .parenthetical)
+  #expect(styled.last?.range == NSRange(location: 26, length: 2))
+
+  // Return from empty dialogue line 4 starts character (`@`) on line 6.
+  var returnAssumed = ScreenplayAssumedKinds()
+  returnAssumed.assume(.dialogue, at: 4)
+  let emptyDialogue = WritingViewportText(source: afterReturn.source, firstLine: 0)
+  let nextChar = try #require(
+    file.screenplayReturn(
+      in: emptyDialogue,
+      selection: NSRange(location: afterReturn.cursor, length: 0),
+      kind: returnAssumed.kind(at: 4, in: structure) ?? .action))
+  #expect(nextChar.source == "INT. KITCHEN - DAY\n\n@ANA\n\n\n\n@")
+  #expect(nextChar.assumedKind == .character)
+
+  // A new structure clears assumed kinds.
+  assumed.apply(.pageChanged)
+  #expect(assumed.isEmpty)
+  #expect(assumed.kind(at: 4, in: structure) == nil)
+}
+
+@Test func assumedKindsFollowLocalEditsDropOnUndoAndIgnoreOlderStructure() {
+  var assumed = ScreenplayAssumedKinds()
+  assumed.assume(.dialogue, at: 4)
+  assumed.assume(.character, at: 7)
+
+  // Insert two lines above line 4: both assumed kinds move down by 2.
+  assumed.apply(
+    .localEdit(
+      TextEdit(
+        range: .init(
+          start: TextPosition(line: 1, column: 0), end: TextPosition(line: 1, column: 0)),
+        text: "first\nsecond\n")))
+  #expect(assumed.kind(at: 4) == nil)
+  #expect(assumed.kind(at: 6) == .dialogue)
+  #expect(assumed.kind(at: 9) == .character)
+
+  // Delete lines 7...9 below line 6: line 6 stays, line 9 is taken away.
+  assumed.apply(
+    .localEdit(
+      TextEdit(
+        range: .init(
+          start: TextPosition(line: 6, column: 5), end: TextPosition(line: 9, column: 4)),
+        text: "")))
+  #expect(assumed.kind(at: 6) == .dialogue)
+  #expect(assumed.kind(at: 9) == nil)
+
+  // An older structure or one while local edits wait keeps assumed kinds.
+  assumed.apply(.structure(revision: "4", pageRevision: "5", hasPendingEdits: false))
+  #expect(assumed.kind(at: 6) == .dialogue)
+  assumed.apply(.structure(revision: "5", pageRevision: "5", hasPendingEdits: true))
+  #expect(assumed.kind(at: 6) == .dialogue)
+
+  // Undo (or another client's page change) drops them.
+  assumed.apply(.pageChanged)
+  #expect(assumed.isEmpty)
+
+  // A structure of the shown revision with nothing local waiting drops them.
+  assumed.assume(.parenthetical, at: 2)
+  assumed.apply(.structure(revision: "5", pageRevision: "5", hasPendingEdits: false))
+  #expect(assumed.isEmpty)
+}
+
 private func screenplayStructure() -> WritingStructureResult {
   let document = WritingDocument(
     file: FileDocument(
