@@ -150,16 +150,23 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   func update(_ view: TerminalView, pane: Pane, connectionRevision: UInt64) {
     let terminal = view.getTerminal()
     let revision = "\(pane.paneId):\(connectionRevision)"
+    let heldElsewhere = isHeldElsewhere(pane)
+    let hasRealSize = view.bounds.width > 0 && view.bounds.height > 0
     let action = TerminalSizePolicy.reconcile(
       mode: sizeMode, pane: grid(of: pane),
       local: TerminalGrid(cols: terminal.cols, rows: terminal.rows),
-      announced: selection == revision, requestInFlight: requestInFlight(for: pane))
-    selection = revision
+      announced: selection == revision, requestInFlight: requestInFlight(for: pane),
+      heldElsewhere: heldElsewhere, hasRealSize: hasRealSize)
+    if hasRealSize || sizeMode == .followMac || heldElsewhere { selection = revision }
     #if os(macOS)
       // Output that arrived for the old grid is read on it.
       if case .adopt = action { (view as? TerminalSurface)?.flushOutput() }
     #endif
     perform(action, on: terminal)
+  }
+
+  private func isHeldElsewhere(_ pane: Pane?) -> Bool {
+    claimedPane == nil && pane?.sizedBy != nil
   }
 
   private func grid(of pane: Pane) -> TerminalGrid {
@@ -172,16 +179,28 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
       break
     case .request(let grid):
       requestedSize = (grid, .now)
-      if let claimedPane {
-        client.paneSizes.report(claimedPane, grid: grid)
-      } else {
-        resizeTerminal(paneId, grid.cols, grid.rows)
-      }
+      sendResize(grid)
     case .adopt(let grid):
-      applyingRemoteSize = true
-      terminal.resize(cols: grid.cols, rows: grid.rows)
-      applyingRemoteSize = false
+      adopt(grid, on: terminal)
+    case .requestAndAdopt(let request, let pane):
+      requestedSize = nil
+      sendResize(request)
+      if terminal.cols != pane.cols || terminal.rows != pane.rows { adopt(pane, on: terminal) }
     }
+  }
+
+  private func sendResize(_ grid: TerminalGrid) {
+    if let claimedPane {
+      client.paneSizes.report(claimedPane, grid: grid)
+    } else {
+      resizeTerminal(paneId, grid.cols, grid.rows)
+    }
+  }
+
+  private func adopt(_ grid: TerminalGrid, on terminal: Terminal) {
+    applyingRemoteSize = true
+    terminal.resize(cols: grid.cols, rows: grid.rows)
+    applyingRemoteSize = false
   }
 
   private func requestInFlight(for pane: Pane) -> Bool {
@@ -205,11 +224,15 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
     // A size the view takes while it draws a history is that of the history, and no pane has it. A
     // program that sets its own terminal to 80 or 132 columns is asked of the engine as before.
     guard !applyingRemoteSize, drawnHistory(of: source)?.isDrawing != true else { return }
-    perform(
-      TerminalSizePolicy.layoutChanged(
-        mode: sizeMode, pane: representedPane.map(grid(of:)),
-        natural: TerminalGrid(cols: newCols, rows: newRows)),
-      on: source.getTerminal())
+    let pane = representedPane
+    let action = TerminalSizePolicy.layoutChanged(
+      mode: sizeMode, pane: pane.map(grid(of:)),
+      natural: TerminalGrid(cols: newCols, rows: newRows),
+      heldElsewhere: isHeldElsewhere(pane))
+    if case .request = action, client.connected, let pane {
+      selection = "\(pane.paneId):\(client.connectionRevision)"
+    }
+    perform(action, on: source.getTerminal())
   }
 
   public func send(source: TerminalView, data: ArraySlice<UInt8>) {
@@ -262,17 +285,27 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
       }
     }
   }
-  public func bell(source: TerminalView) { ringBell() }
+  public func bell(source: TerminalView) {
+    guard !isReplaying(source) else { return }
+    ringBell()
+  }
   public func clipboardCopy(source: TerminalView, content: Data) {
     // A replay plays recorded output again, and its copy requests were answered when they
     // first happened: only what the program writes now may reach the clipboard.
-    guard !isReplaying, let text = TerminalClipboardPolicy.copiedText(content) else { return }
+    guard !isReplaying(source), let text = TerminalClipboardPolicy.copiedText(content) else {
+      return
+    }
     writeClipboard(text, source)
   }
   /// A program in the terminal never reads the clipboard; the person pastes on purpose.
   public func clipboardRead(source: TerminalView) -> Data? { nil }
   public func iTermContent(source: TerminalView, content: ArraySlice<UInt8>) {}
   public func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+
+  /// Whether `view` is being fed recorded output (a replay in flight or a history drawn from one).
+  private func isReplaying(_ view: TerminalView) -> Bool {
+    isReplaying || drawnHistory(of: view)?.isDrawing == true
+  }
 
   private var isReplaying: Bool {
     if let replayOverride { return replayOverride() }

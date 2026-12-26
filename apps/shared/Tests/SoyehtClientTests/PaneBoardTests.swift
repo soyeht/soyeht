@@ -309,7 +309,7 @@ private func terminalPane(_ id: String, cols: UInt32, rows: UInt32) -> Pane {
   let following = host("following", .followMac)
   let fitted = host("fitted", .fitThisScreen)
   let followingView = TerminalView(frame: .zero)
-  let fittedView = TerminalView(frame: .zero)
+  let fittedView = TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
 
   // The board mounts both: the Mac's terminal is shown as it is and only the fitted one asks.
   following.update(

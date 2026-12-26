@@ -90,11 +90,30 @@ private let screen = TerminalGrid(cols: 90, rows: 30)
   #expect(modes.choose(.followMac, for: "pane-b", paneGrid: screen) == nil)
 }
 
-private func terminalPane(cols: UInt32, rows: UInt32) -> Pane {
+private func terminalPane(
+  cols: UInt32, rows: UInt32, sizedBy: PaneSizedBy? = nil
+) -> Pane {
   Pane(
     paneId: "pane-a", workspaceId: "workspace-a", name: "shell", cwd: "/", mode: .terminal,
     state: .idle, source: .none, confidence: 1, phrase: "", generation: 1, cols: cols,
-    rows: rows, record: false)
+    rows: rows, record: false, sizedBy: sizedBy)
+}
+
+private let phoneClaim = PaneSizedBy(
+  deviceId: "phone", name: "Phone", since: "2026-01-01T00:00:00Z", cols: 120, rows: 40)
+
+private func sizedView() -> TerminalView {
+  TerminalView(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
+}
+
+@MainActor private func fittingHost(
+  pane: Pane? = nil, onResize: @escaping (String?, Int, Int) -> Void
+) -> TerminalHost {
+  let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
+  if let pane { client.panes = [pane] }
+  return TerminalHost(
+    client: client, paneId: "pane-a", acceptsInput: true, sizeMode: .fitThisScreen,
+    resizeTerminal: onResize)
 }
 
 @MainActor @Test func aChoiceOfTheSinglePaneScreenNeverChangesACardsMode() {
@@ -135,12 +154,9 @@ private func terminalPane(cols: UInt32, rows: UInt32) -> Pane {
 }
 
 @MainActor @Test func showingAPaneWhileFittingAsksOnceAndWaitsForTheAnswer() {
-  let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
   var resizes: [(String?, Int, Int)] = []
-  let host = TerminalHost(
-    client: client, paneId: "pane-a", acceptsInput: true, sizeMode: .fitThisScreen,
-    resizeTerminal: { resizes.append(($0, $1, $2)) })
-  let view = TerminalView(frame: .zero)
+  let host = fittingHost { resizes.append(($0, $1, $2)) }
+  let view = sizedView()
   let local = view.getTerminal().cols
 
   host.update(view, pane: terminalPane(cols: 200, rows: 50), connectionRevision: 1)
@@ -150,6 +166,57 @@ private func terminalPane(cols: UInt32, rows: UInt32) -> Pane {
   #expect(resizes.count == 1)
   #expect(resizes.first?.1 == local)
   #expect(view.getTerminal().cols == local)
+}
+
+@MainActor @Test func reconnectingWhileAnotherDeviceHoldsTheSizeAdoptsAndSendsNothing() {
+  var resizes: [(String?, Int, Int)] = []
+  let host = fittingHost { resizes.append(($0, $1, $2)) }
+  let view = sizedView()
+  let held = terminalPane(cols: 50, rows: 30, sizedBy: phoneClaim)
+
+  host.update(view, pane: held, connectionRevision: 1)
+  host.update(view, pane: held, connectionRevision: 2)
+  #expect(resizes.isEmpty)
+  #expect(view.getTerminal().cols == 50 && view.getTerminal().rows == 30)
+
+  // When the holder releases, the view adopts the restored Mac size without sending the phone's.
+  host.update(view, pane: terminalPane(cols: 120, rows: 40), connectionRevision: 2)
+  #expect(resizes.isEmpty)
+  #expect(view.getTerminal().cols == 120 && view.getTerminal().rows == 40)
+}
+
+@MainActor @Test func resizingWhileAnotherDeviceHoldsTheSizeSendsNaturalAndReturnsToPaneGrid() {
+  #expect(
+    TerminalSizePolicy.layoutChanged(
+      mode: .fitThisScreen, pane: screen, natural: mac, heldElsewhere: true)
+      == .requestAndAdopt(request: mac, adopt: screen))
+  let held = terminalPane(cols: 50, rows: 30, sizedBy: phoneClaim)
+  var resizes: [(String?, Int, Int)] = []
+  let host = fittingHost(pane: held) { resizes.append(($0, $1, $2)) }
+  let view = sizedView()
+
+  host.sizeChanged(source: view, newCols: 140, newRows: 45)
+  #expect(resizes.count == 1 && resizes[0].1 == 140 && resizes[0].2 == 45)
+  #expect(view.getTerminal().cols == 50 && view.getTerminal().rows == 30)
+
+  // No two-second grace period: an immediate update still follows the holder's grid.
+  let rotated = terminalPane(cols: 40, rows: 60, sizedBy: phoneClaim)
+  host.update(view, pane: rotated, connectionRevision: 1)
+  #expect(view.getTerminal().cols == 40 && view.getTerminal().rows == 60)
+}
+
+@MainActor @Test func anEmptyFrameAnnouncesNothingUntilItHasARealSize() {
+  var resizes: [(String?, Int, Int)] = []
+  let host = fittingHost { resizes.append(($0, $1, $2)) }
+  let view = TerminalView(frame: .zero)
+
+  host.update(view, pane: terminalPane(cols: 200, rows: 50), connectionRevision: 1)
+  #expect(resizes.isEmpty)
+
+  view.frame = CGRect(x: 0, y: 0, width: 640, height: 400)
+  host.update(view, pane: terminalPane(cols: 200, rows: 50), connectionRevision: 1)
+  #expect(resizes.count == 1)
+  #expect(resizes[0].1 == view.getTerminal().cols && resizes[0].2 == view.getTerminal().rows)
 }
 
 @Test func theClipboardIsTouchedOnlyWhenAllowedActiveAndVisible() {
