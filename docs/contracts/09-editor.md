@@ -430,7 +430,9 @@ watches the disk, keeps history); the app renders and edits.
     nothing more.
 15. Reload when the file changes on disk (engine watcher): the view follows
     and marks the changed lines; if you changed the file too, show a conflict
-    with both versions, never overwrite silently. Before choosing, the person can read the disk
+    with both versions, never overwrite silently. Typing and other edits go on in the draft
+    and do not end the conflict; nothing is saved until the person chooses a text or restores a
+    version. Before choosing, the person can read the disk
     version: `file.read` with `source: "disk"` answers it a page at a time (at most
     `editorViewportLines` lines, fewer when long lines fill the answer) and counts no lines of
     that text, so a client asks for the page after the last line it holds and takes the

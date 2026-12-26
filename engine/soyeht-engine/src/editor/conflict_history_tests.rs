@@ -1,11 +1,10 @@
-//! A conflict between a draft and the disk loses no text: whatever ends it puts the text it
-//! replaces in the file's local history first (ADR 0047).
+//! A conflict between a draft and the disk stays until the person chooses, and what they choose
+//! puts the text it replaces in the file's local history first (ADR 0047).
 
 use super::save_failure_tests::{Rig, Scripted, scripted_rig};
 use serde_json::{Value, json};
 use std::{fs, io, sync::Arc};
 
-const ORIGINAL: &str = "fn main() {}\n";
 pub(super) const OUTSIDE: &str = "fn main() {}\nlost-token-42\n";
 pub(super) const DRAFT: &str = "// fn main() {}\n";
 
@@ -44,6 +43,19 @@ impl Rig {
         self.fixture.read(&file_id)["file"]["conflicted"] == true
     }
 
+    /// The conflict stands with `draft`: the disk keeps the outside text, and nothing is saved.
+    fn assert_waiting_with(&mut self, draft: &str) {
+        assert!(self.conflicted());
+        assert_eq!(self.on_disk(), OUTSIDE);
+        assert_eq!(self.text(), draft);
+        assert_eq!(self.history(), []);
+    }
+
+    pub(super) fn text(&mut self) -> String {
+        let file_id = self.file_id.clone();
+        self.fixture.text(&file_id)
+    }
+
     /// The versions of the file, newest first.
     fn versions(&mut self) -> Vec<Value> {
         let file_id = self.file_id.clone();
@@ -77,8 +89,7 @@ impl Rig {
             .as_object_mut()
             .unwrap()
             .extend(more.as_object().unwrap().clone());
-        self.fixture.call(method, params.clone());
-        params
+        self.fixture.call(method, params)
     }
 }
 
@@ -91,59 +102,56 @@ pub(super) fn mine(text: &str) -> (String, String) {
 }
 
 #[tokio::test]
-async fn a_key_after_a_blocked_save_and_an_outside_write_keeps_the_outside_text_in_history() {
+async fn a_key_after_a_blocked_save_and_an_outside_write_does_not_end_the_conflict() {
     let (mut rig, disk) = Rig::in_conflict_after_a_refused_save().await;
+    assert_eq!(
+        rig.save_failure(),
+        Value::Null,
+        "a conflict is not a failed save"
+    );
     disk.fail_with(None);
     rig.tick_for(61_000);
-    assert_eq!(rig.on_disk(), OUTSIDE, "a conflict is not saved over");
+    assert_eq!(rig.on_disk(), OUTSIDE, "no save fires when it could again");
 
     rig.type_text("z");
-    rig.tick_for(2_000);
-
-    assert_eq!(rig.on_disk(), "z// fn main() {}\n");
-    assert_eq!(
-        rig.history(),
-        [mine("z// fn main() {}\n"), outside(OUTSIDE)]
-    );
+    rig.tick_for(61_000);
+    rig.assert_waiting_with("z// fn main() {}\n");
 }
 
 #[tokio::test]
-async fn a_key_after_an_outside_write_under_an_unsaved_draft_keeps_the_outside_text_once() {
+async fn typing_in_a_conflict_changes_the_draft_and_schedules_no_save() {
     let mut rig = Rig::in_conflict().await;
     let author = json!({"actor":{"role":"human_local","client":"editor-test"},"name":"you"});
     let start = json!({"line":0,"column":0});
-    let nothing = json!({"author":author,"edits":[]});
-    rig.change("file.write", "nothing", nothing);
-    assert!(rig.conflicted(), "a write with no edits changes nothing");
-    assert_eq!(rig.history(), []);
-
     let edits = json!([{"range":{"start":start,"end":start},"text":"z"}]);
-    let request = rig.change("file.write", "z", json!({"author":author,"edits":edits}));
-    // The outside text is safe before anything is saved, and a repeated request adds nothing.
-    assert_eq!(rig.history(), [outside(OUTSIDE)]);
-    rig.fixture.call("file.write", request);
-    assert_eq!(rig.history(), [outside(OUTSIDE)]);
-    assert_eq!(rig.on_disk(), OUTSIDE);
+    let reply = rig.change("file.write", "z", json!({"author":author,"edits":edits}));
+    assert_eq!(reply["file"]["conflicted"], true);
+    rig.tick_for(2_000);
+    rig.assert_waiting_with("z// fn main() {}\n");
 }
 
 #[tokio::test]
-async fn undoing_and_redoing_in_a_conflict_keep_the_outside_text() {
+async fn undo_redo_and_replace_in_a_conflict_keep_it_and_schedule_no_save() {
     let mut rig = Rig::in_conflict().await;
-    rig.change("file.undo", "undo", json!({}));
+    let undone = rig.change("file.undo", "undo", json!({}));
+    assert_eq!(undone["file"]["conflicted"], true);
     rig.tick_for(2_000);
-    assert_eq!(rig.on_disk(), ORIGINAL);
-    assert_eq!(rig.history(), [mine(ORIGINAL), outside(OUTSIDE)]);
+    rig.assert_waiting_with("fn main() {}\n");
 
-    // A second outside write under the next draft is a second conflict, ended by a redo.
-    rig.change("file.redo", "redo", json!({}));
-    rig.change("file.undo", "undo-again", json!({}));
-    fs::write(rig.path(), "another\n").unwrap();
+    let redone = rig.change("file.redo", "redo", json!({}));
+    assert_eq!(redone["file"]["conflicted"], true);
     rig.tick_for(2_000);
-    assert!(rig.conflicted());
-    rig.change("file.redo", "redo-again", json!({}));
+    rig.assert_waiting_with(DRAFT);
+
+    let query = json!({"text":"main","caseSensitive":true,"wholeWord":false,"regex":false});
+    let replaced = rig.change(
+        "file.replace",
+        "replace",
+        json!({"query":query,"replacement":"run"}),
+    );
+    assert_eq!(replaced["file"]["conflicted"], true);
     rig.tick_for(2_000);
-    assert_eq!(rig.on_disk(), DRAFT);
-    assert_eq!(rig.history()[..2], [mine(DRAFT), outside("another\n")]);
+    rig.assert_waiting_with("// fn run() {}\n");
 }
 
 #[tokio::test]
@@ -218,14 +226,10 @@ async fn restoring_a_version_in_a_conflict_of_a_large_file_keeps_the_draft() {
 #[tokio::test]
 async fn saving_in_a_conflict_writes_nothing_and_leaves_both_texts() {
     let mut rig = Rig::in_conflict().await;
+    rig.type_text("z");
     let answer = rig.save_again();
     assert_eq!(answer["file"]["conflicted"], true);
     assert_eq!(answer["file"]["dirty"], true);
     rig.tick_for(61_000);
-
-    assert!(rig.conflicted());
-    assert_eq!(rig.on_disk(), OUTSIDE);
-    let file_id = rig.file_id.clone();
-    assert_eq!(rig.fixture.text(&file_id), DRAFT);
-    assert_eq!(rig.history(), []);
+    rig.assert_waiting_with("z// fn main() {}\n");
 }
