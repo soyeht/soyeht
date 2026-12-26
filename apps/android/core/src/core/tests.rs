@@ -343,6 +343,18 @@ const TERMINAL_INPUTS: [fn(&Core); 3] = [
     |core| core.paste("t".to_owned(), "ls".to_owned()),
 ];
 
+/// The terminal pane `t`, connected, which printed `lines` numbered lines and then `more`.
+fn terminal_with(lines: usize, more: &str) -> Arc<Core> {
+    let core = Core::new(Arc::new(Silent));
+    connected_pane(&core, "t", "terminal");
+    let output: String = (0..lines).map(|line| format!("line {line}\r\n")).collect();
+    let mut replica = lock(&core.replica);
+    let screen = replica.state.screen_mut("t").unwrap();
+    screen.feed(format!("{output}{more}").as_bytes());
+    drop(replica);
+    core
+}
+
 #[test]
 fn terminal_input_while_disconnected_is_refused_with_the_clients_words() {
     for action in TERMINAL_INPUTS {
@@ -355,14 +367,7 @@ fn terminal_input_while_disconnected_is_refused_with_the_clients_words() {
 
 #[test]
 fn terminal_input_returns_a_scrolled_back_view_to_the_live_bottom() {
-    let core = Core::new(Arc::new(Silent));
-    connected_pane(&core, "t", "terminal");
-    let output: String = (0..100).map(|line| format!("line {line}\r\n")).collect();
-    lock(&core.replica)
-        .state
-        .screen_mut("t")
-        .unwrap()
-        .feed(output.as_bytes());
+    let core = terminal_with(100, "");
     for action in TERMINAL_INPUTS {
         {
             let mut replica = lock(&core.replica);
@@ -378,4 +383,100 @@ fn terminal_input_returns_a_scrolled_back_view_to_the_live_bottom() {
                 .scrolled_back()
         );
     }
+}
+
+fn frame_text(frame: &TerminalFrame) -> Vec<String> {
+    frame
+        .lines
+        .iter()
+        .map(|runs| runs.iter().map(|run| run.text.as_str()).collect())
+        .collect()
+}
+
+/// The lines the terminal took, and whether it shows history then.
+fn scroll(core: &Core, lines: f32, allow_program: bool) -> (f32, bool) {
+    let scroll = core.scroll_terminal("t".to_owned(), lines, 1, 2, false, allow_program);
+    (scroll.consumed, scroll.scrolled_back)
+}
+
+#[test]
+fn scrolling_shows_history_keeps_place_on_output_and_returns_to_the_end() {
+    let core = terminal_with(60, "");
+
+    let live = core.terminal("t".to_owned()).unwrap();
+    assert!(!live.scrolled_back);
+    assert!(!live.takes_wheel);
+    assert!(live.cursor.is_some());
+
+    // Dragging up at the live bottom of a plain shell takes nothing.
+    assert_eq!(scroll(&core, -2.0, true), (0.0, false));
+
+    // Fractional scroll accumulates until a whole line moves, and counts as taken.
+    assert_eq!(scroll(&core, 0.4, true), (0.4, false));
+    assert_eq!(scroll(&core, 5.6, true), (5.6, true));
+    let scrolled = core.terminal("t".to_owned()).unwrap();
+    assert!(scrolled.scrolled_back);
+    assert!(scrolled.cursor.is_none());
+    let shown = frame_text(&scrolled);
+    assert_ne!(shown, frame_text(&live));
+
+    // New output arriving while scrolled back does not move what is read.
+    lock(&core.replica).take(Event::Terminal(StreamOutput::Bytes {
+        pane_id: "t".to_owned(),
+        bytes: b"after 1\r\nafter 2\r\nafter 3\r\n".to_vec(),
+    }));
+    let after_output = core.terminal("t".to_owned()).unwrap();
+    assert!(after_output.scrolled_back);
+    assert_eq!(frame_text(&after_output), shown);
+
+    // Scrolling back past the live bottom takes only the lines left in history (6 + 3 new lines).
+    assert_eq!(scroll(&core, -5.0, true), (-5.0, true));
+    assert_eq!(scroll(&core, -5.0, true), (-4.0, false));
+
+    // Jumping back to the live end clears scrolled_back and shows the new output.
+    assert!(scroll(&core, 5.0, true).1);
+    assert_eq!(
+        core.scroll_terminal("t".to_owned(), 0.0, 0, 0, true, true),
+        TerminalScroll {
+            consumed: 0.0,
+            scrolled_back: false,
+        }
+    );
+    let back = core.terminal("t".to_owned()).unwrap();
+    assert!(!back.scrolled_back);
+    assert!(back.cursor.is_some());
+    assert!(
+        frame_text(&back)
+            .iter()
+            .any(|line| line.contains("after 3"))
+    );
+}
+
+#[test]
+fn scrolling_a_mouse_program_or_alternate_screen_does_not_enter_history() {
+    for sequence in ["\x1b[?1000h\x1b[?1006hhello", "\x1b[?1049hhello"] {
+        let core = terminal_with(40, sequence);
+        assert!(core.terminal("t".to_owned()).unwrap().takes_wheel);
+        // A drag takes all lines (sent or kept as a fraction); a fling takes nothing.
+        assert_eq!(scroll(&core, 0.4, true), (0.4, false));
+        assert_eq!(scroll(&core, 3.0, true), (3.0, false));
+        assert_eq!(scroll(&core, 3.0, false), (0.0, false));
+        let frame = core.terminal("t".to_owned()).unwrap();
+        assert!(!frame.scrolled_back, "{sequence:?}");
+        assert!(core.overview().problem.is_none(), "{sequence:?}");
+    }
+}
+
+#[test]
+fn scrolling_while_disconnected_sends_nothing_and_does_not_fail() {
+    let core = Core::new(Arc::new(Silent));
+    assert_eq!(scroll(&core, 5.0, true), (0.0, false));
+    assert_eq!(
+        core.scroll_terminal("t".to_owned(), 0.0, 0, 0, true, true),
+        TerminalScroll {
+            consumed: 0.0,
+            scrolled_back: false,
+        }
+    );
+    assert!(core.overview().problem.is_none());
 }

@@ -5,6 +5,7 @@
 //! such an id changes with it, as one piece, and a request is sent on the connection of the
 //! machine in view and on no other.
 
+pub(crate) use form::confirm;
 pub(crate) mod form;
 #[cfg(test)]
 mod listing;
@@ -145,6 +146,8 @@ pub(crate) struct Roster {
     clock: Clock,
     /// What reads the events of each machine into the window.
     listeners: HashMap<MachineId, Task<()>>,
+    /// Saved machines whose removal is in flight.
+    removing: HashSet<MachineId>,
     /// The sheet that adds a machine, while it is open.
     adding: Option<form::AddForm>,
 }
@@ -187,20 +190,21 @@ impl Roster {
             parked,
             clock: Clock::starting(SystemTime::now()),
             listeners: HashMap::new(),
+            removing: HashSet::new(),
             adding: None,
         }
     }
 
-    /// Keeps a machine the person adds by its `ssh` target, or says why it was not added. One that
-    /// could not be written to the file would be gone at the next start: it is taken out again, as
-    /// `Set::keep_paired` does, so that no machine is here for one session only.
+    /// Whether a removal of `id` is already in flight.
+    pub(crate) fn is_removing(&self, id: &MachineId) -> bool {
+        self.removing.contains(id)
+    }
+
+    /// Keeps a machine the person adds by its `ssh` target, or says why it was not added.
     fn keep(&mut self, name: &str, target: Target) -> Result<MachineId, &'static str> {
         match self.set.add(name, Route::Ssh { target }) {
             Ok(id) => Ok(id),
-            Err(NotAdded::Unsaved(id)) => {
-                self.set.remove(&id);
-                Err(MACHINE_NOT_SAVED)
-            }
+            Err(NotAdded::Unsaved(_)) => Err(MACHINE_NOT_SAVED),
             Err(NotAdded::SameEngine(_)) => Err(MACHINE_SAME_ENGINE),
         }
     }
@@ -209,14 +213,14 @@ impl Roster {
     pub(crate) fn engine(&self) -> Option<&Engine> {
         self.set
             .machine(&self.current)
-            .map(|machine| &machine.engine)
+            .map(|machine| machine.engine.as_ref())
     }
 
     /// The engine of this computer, whichever machine is in view.
     pub(crate) fn local_engine(&self) -> Option<&Engine> {
         self.set
             .machine(&MachineId::local())
-            .map(|machine| &machine.engine)
+            .map(|machine| machine.engine.as_ref())
     }
 
     /// The machine in view. Work that finishes later (a picker, files being read) says for which
@@ -477,36 +481,6 @@ pub(crate) fn check_again(window: &mut Workbench, id: &MachineId, cx: &mut Conte
     cx.notify();
 }
 
-/// The person accepts the engine that answered in place of the one the machine had
-/// (`machineEngineChangedConfirm`): nothing kept for the old one is used, and it is dialled.
-pub(crate) fn confirm(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
-    let answered = window
-        .machines
-        .presences
-        .get(id)
-        .and_then(|presence| presence.changed_to().map(str::to_owned));
-    if let Some(answered) = answered {
-        // The replica goes with the old engine, and text only it holds with it.
-        if unsent::change_note(window, id).is_some()
-            && !window.menus.confirm(&unsent::change_key(id))
-        {
-            cx.notify();
-            return;
-        }
-        let replaced = window.machines.set.confirm(id, &answered);
-        end_moves_of(window, id, replaced.as_deref());
-        show_dialling(window, id, cx);
-        // What was kept for the old engine is dropped with its replica, in view or parked.
-        if let Some(parked) = window.machines.parked.get_mut(id) {
-            *parked = Parked::new();
-        } else if id == &window.machines.current {
-            Parked::new().exchange(window);
-        }
-        hand_to_moves(window);
-    }
-    cx.notify();
-}
-
 /// Ends the open moves that have the machine `id` as an end, whose `engine` left the window: their
 /// handle of it reaches the new engine, which knows nothing of them, or none once `id` is removed.
 fn end_moves_of(window: &mut Workbench, id: &MachineId, engine: Option<&str>) {
@@ -588,8 +562,19 @@ pub(crate) mod testing {
     /// Adds a machine reached by `ssh`, which a replayed set runs and does not save.
     pub(super) fn add_ssh(set: &mut Set) -> MachineId {
         let target = Target::parse("ana@box").unwrap();
-        match set.add("box", Route::Ssh { target }) {
-            Ok(id) | Err(NotAdded::Unsaved(id)) => id,
+        match set.add(
+            "box",
+            Route::Ssh {
+                target: target.clone(),
+            },
+        ) {
+            Ok(id) => id,
+            Err(NotAdded::Unsaved(_)) => {
+                let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
+                std::mem::forget(unreached);
+                let (_, events) = async_channel::unbounded();
+                set.replay_beside("box", Route::Ssh { target }, (engine, events))
+            }
             Err(refused) => panic!("{refused:?}"),
         }
     }

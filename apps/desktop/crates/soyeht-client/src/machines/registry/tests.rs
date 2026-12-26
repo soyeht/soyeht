@@ -29,6 +29,13 @@ fn admitted(verdict: &Verdict) -> bool {
     verdict.admission == Admission::Admit
 }
 
+/// A machine reached by `ssh` whose engine is known.
+fn recorded(name: &str, engine_id: &str) -> Saved {
+    let mut machine = ssh(name, name);
+    machine.engine_id = Some(engine_id.to_owned());
+    machine
+}
+
 #[test]
 fn the_first_answer_is_recorded_and_the_same_one_is_admitted_after() {
     let directory = scratch("registry-first");
@@ -46,16 +53,15 @@ fn the_first_answer_is_recorded_and_the_same_one_is_admitted_after() {
 #[test]
 fn an_engine_two_machines_name_is_given_once_by_the_paired_one_and_one_never_met_by_none() {
     let directory = scratch("registry-engines");
-    let (route, pair, unmet) = (ssh("route", "a"), paired("pair"), ssh("unmet", "b"));
+    let (mut route, pair, unmet) = (ssh("route", "a"), paired("pair"), ssh("unmet", "b"));
+    route.engine_id = Some("x".into());
     let ids = (route.id.clone(), pair.id.clone());
     let mut registry = Registry::new(directory.clone(), loaded(vec![route, pair, unmet]));
-    // A paired machine has the engine its link named before it answers.
+    // A paired machine has the engine its link named before it answers, and an `ssh` route that
+    // also recorded it is not a second one.
     let paired_one = (ids.1, "x".to_owned());
     assert_eq!(registry.engines(), std::slice::from_ref(&paired_one));
-    // An `ssh` route that says it is that engine is not a second one, and one of its own is.
-    registry.confirm(&ids.0, "x");
-    assert_eq!(registry.engines(), std::slice::from_ref(&paired_one));
-    registry.confirm(&ids.0, "y");
+    registry.confirm(&ids.0, "y").unwrap();
     assert_eq!(registry.engines(), [(ids.0, "y".to_owned()), paired_one]);
     std::fs::remove_dir_all(directory).unwrap();
 }
@@ -63,8 +69,7 @@ fn an_engine_two_machines_name_is_given_once_by_the_paired_one_and_one_never_met
 #[test]
 fn another_engine_at_a_saved_machine_is_held_as_changed_until_the_person_confirms() {
     let directory = scratch("registry-changed");
-    let mut machine = ssh("box", "box");
-    machine.engine_id = Some("old".into());
+    let machine = recorded("box", "old");
     let id = machine.id.clone();
     let mut registry = Registry::new(directory.clone(), loaded(vec![machine]));
     let verdict = registry.admit(&id, "new");
@@ -80,7 +85,10 @@ fn another_engine_at_a_saved_machine_is_held_as_changed_until_the_person_confirm
         registry.saved().next().unwrap().engine_id.as_deref(),
         Some("old")
     );
-    assert_eq!(registry.confirm(&id, "new").as_deref(), Some("old"));
+    assert_eq!(
+        registry.confirm(&id, "new").unwrap().as_deref(),
+        Some("old")
+    );
     assert!(admitted(&registry.admit(&id, "new")));
     assert_eq!(
         Saved::load(&directory).machines[0].engine_id.as_deref(),
@@ -166,7 +174,7 @@ fn an_engine_at_a_paired_address_is_compared_with_the_link_and_never_recorded_he
     let verdict = registry.admit(&paired_id, "evil");
     assert!(admitted(&verdict));
     assert!(verdict.displaced.is_empty());
-    assert_eq!(registry.confirm(&paired_id, "evil"), None);
+    assert_eq!(registry.confirm(&paired_id, "evil"), Ok(None));
     assert!(admitted(&registry.admit(&paired_id, "x")));
     let _ = std::fs::remove_dir_all(directory);
 }
@@ -189,10 +197,97 @@ fn records_this_version_cannot_read_are_written_back_and_an_unreadable_file_is_n
 
     std::fs::write(directory.join("machines.json"), "{not json").unwrap();
     let mut registry = Registry::new(directory.clone(), Saved::load(&directory));
-    registry.add(ssh("other", "other-box"));
+    assert!(!registry.add(ssh("other", "other-box")));
+    assert_eq!(registry.saved().count(), 0);
     assert_eq!(
         std::fs::read_to_string(directory.join("machines.json")).unwrap(),
         "{not json"
     );
     std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_changed_engine_that_is_already_held_elsewhere_is_same_engine_not_changed() {
+    let directory = scratch("registry-changed-same");
+    let first = recorded("a", "e1");
+    let mut second = ssh("b", "b-box");
+    second.engine_id = Some("e2".into());
+    let (first_id, _) = (first.id.clone(), second.id.clone());
+    let mut registry = Registry::new(directory.clone(), loaded(vec![first, second]));
+    // Answering with another saved machine's engine is SameEngine, not Changed.
+    assert_eq!(
+        registry.admit(&first_id, "e2").admission,
+        Admission::Hold(Held::SameEngine)
+    );
+    // Answering with this computer's own engine is SameEngine, not Changed.
+    assert!(admitted(&registry.admit(&MachineId::local(), "local-e")));
+    assert_eq!(
+        registry.admit(&first_id, "local-e").admission,
+        Admission::Hold(Held::SameEngine)
+    );
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn a_refused_disk_write_leaves_remove_and_confirm_unchanged_in_memory() {
+    let directory = scratch("registry-disk-refused");
+    let machine = recorded("box", "old");
+    let id = machine.id.clone();
+    let mut registry = Registry::new(
+        directory.clone(),
+        Loaded {
+            machines: vec![machine],
+            foreign: Vec::new(),
+            intact: false,
+        },
+    );
+    assert!(!registry.remove(&id));
+    assert_eq!(registry.saved().count(), 1);
+    assert_eq!(registry.confirm(&id, "new"), Err(ConfirmError::NotSaved));
+    assert_eq!(
+        registry.saved().next().unwrap().engine_id.as_deref(),
+        Some("old")
+    );
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn confirm_refuses_an_engine_that_another_member_holds_and_writes_nothing() {
+    let directory = scratch("registry-confirm-same");
+    let first = recorded("a", "e1");
+    let second = ssh("b", "b-box");
+    let (first_id, second_id) = (first.id.clone(), second.id.clone());
+    let mut registry = Registry::new(directory.clone(), loaded(vec![first, second]));
+    // First is held as Changed("e1" -> "e2"), then second claims "e2" before the person confirms.
+    assert_eq!(
+        registry.admit(&first_id, "e2").admission,
+        Admission::Hold(Held::Changed {
+            recorded: "e1".into(),
+            answered: "e2".into()
+        })
+    );
+    assert!(admitted(&registry.admit(&second_id, "e2")));
+    assert_eq!(
+        registry.confirm(&first_id, "e2"),
+        Err(ConfirmError::SameEngine)
+    );
+    assert_eq!(
+        registry.saved().next().unwrap().engine_id.as_deref(),
+        Some("e1")
+    );
+    assert_eq!(
+        Saved::load(&directory).machines[0].engine_id.as_deref(),
+        Some("e1")
+    );
+    // Same when the local engine holds the id.
+    assert!(admitted(&registry.admit(&MachineId::local(), "local-e")));
+    assert_eq!(
+        registry.confirm(&first_id, "local-e"),
+        Err(ConfirmError::SameEngine)
+    );
+    assert_eq!(
+        registry.saved().next().unwrap().engine_id.as_deref(),
+        Some("e1")
+    );
+    let _ = std::fs::remove_dir_all(directory);
 }

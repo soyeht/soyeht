@@ -125,6 +125,24 @@ fn removing_a_paired_machine_revokes_this_computers_device_there_first() {
 }
 
 #[test]
+fn a_paired_machine_whose_removal_did_not_happen_is_dialled_again() {
+    let (session, paired, _asked) = connected_to("paired-kept", Revoke::Fails);
+    let (engine, _) = session.set.prepare_revoke(&paired).unwrap();
+    // The connection ends meanwhile, and nothing is dialled until the machine is kept.
+    engine.resync();
+    std::thread::sleep(Duration::from_millis(300));
+    while let Ok(event) = session.events(&paired).try_recv() {
+        assert!(!matches!(
+            event,
+            Event::Connected(_) | Event::Disconnected(_)
+        ));
+    }
+    session.set.keep(&paired);
+    connected(&session, &paired);
+    session.finish();
+}
+
+#[test]
 fn a_paired_machine_that_cannot_be_reached_is_forgotten_and_still_listed_there() {
     let mut session = session("paired-dead", &[]);
     let paired = session.add_paired("mac", dead_credential("mac"));

@@ -208,6 +208,13 @@ pub(crate) fn cancel_revoke(this: &mut Workbench, cx: &mut Context<Workbench>) {
     });
 }
 
+pub(crate) fn dismiss_revoke_failure(this: &mut Workbench, cx: &mut Context<Workbench>) {
+    act(this, cx, |_, state, _| {
+        state.pairing.dismiss_revoke_failure();
+        Vec::new()
+    });
+}
+
 /// The person confirmed revoking the device, and whether the panes it made are closed with it.
 pub(crate) fn confirm_revoke(this: &mut Workbench, close_panes: bool, cx: &mut Context<Workbench>) {
     if decides_here(this) {

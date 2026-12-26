@@ -379,6 +379,48 @@ impl TerminalScreen {
         self.read(0, |parser| parser.screen().scrollback()) != before
     }
 
+    /// Scrolls history by `lines` (positive toward older lines). Returns how many lines were taken
+    /// (the lines moved, or all of `lines` while a fraction is kept away from an edge) and whether
+    /// the view moved.
+    pub fn scroll_history(&mut self, lines: f32) -> (f32, bool) {
+        self.start_again_if_damaged();
+        if !lines.is_finite() || lines == 0.0 {
+            return (0.0, false);
+        }
+        let before = self.read(0, |parser| parser.screen().scrollback());
+        let at_edge = if lines > 0.0 {
+            before >= self.history
+        } else {
+            before == 0
+        };
+        if at_edge {
+            return (0.0, false);
+        }
+        let whole = self.take_scroll_steps(lines, 1);
+        if whole != 0 {
+            self.scroll(whole);
+        }
+        let after = self.read(0, |parser| parser.screen().scrollback());
+        let moved = after as i64 - before as i64;
+        let hit_edge = if lines > 0.0 {
+            after >= self.history
+        } else {
+            after == 0
+        };
+        let consumed = if hit_edge {
+            self.scroll_remainder = 0.0;
+            let moved_f = moved as f32;
+            if lines > 0.0 {
+                moved_f.clamp(0.0, lines)
+            } else {
+                moved_f.clamp(lines, 0.0)
+            }
+        } else {
+            lines
+        };
+        (consumed, after != before)
+    }
+
     pub fn scroll_to_bottom(&mut self) {
         self.scroll_remainder = 0.0;
         self.contained((), |screen| screen.parser.screen_mut().set_scrollback(0));
@@ -545,6 +587,27 @@ mod tests {
         assert!(!screen.scroll_by(-0.3));
         assert!(screen.scroll_by(-1.0));
         assert!(!screen.scrolled_back());
+    }
+
+    #[test]
+    fn scroll_history_reports_kept_fractions_and_stops_at_edges() {
+        let history: String = (0..10).map(|n| format!("line {n}\r\n")).collect();
+        let mut screen = screen(5, 20, &history);
+        // Already at the live bottom: scrolling down takes nothing and leaves no remainder.
+        assert_eq!(screen.scroll_history(-2.0), (0.0, false));
+        assert_eq!(screen.scroll_history(0.4), (0.4, false));
+        assert_eq!(screen.scroll_history(0.4), (0.4, false));
+        assert_eq!(screen.scroll_history(0.4), (0.4, true));
+        assert!(screen.scrolled_back());
+        // Crossing back to the live bottom consumes only the 1 line in history, not all 5.
+        assert_eq!(screen.scroll_history(-5.0), (-1.0, true));
+        assert!(!screen.scrolled_back());
+        assert_eq!(screen.scroll_history(-1.0), (0.0, false));
+        // Reaching the top edge consumes only the lines that moved, and further scrolling takes 0.
+        let (moved_to_top, changed) = screen.scroll_history(100.0);
+        assert!(changed && moved_to_top > 0.0 && moved_to_top < 100.0);
+        assert_eq!(screen.scroll_history(0.4), (0.0, false));
+        assert_eq!(screen.scroll_history(5.0), (0.0, false));
     }
 
     #[test]

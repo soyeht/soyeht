@@ -390,6 +390,12 @@ impl Engine {
         self.shared.retired.store(true, Ordering::Release);
     }
 
+    /// The machine was not removed after all: it is dialled and told of again.
+    pub(crate) fn reinstate(&self) {
+        self.shared.retired.store(false, Ordering::Release);
+        self.try_again();
+    }
+
     #[cfg(test)]
     pub(crate) fn packages(&self) -> &PackageFolder {
         &self.shared.packages

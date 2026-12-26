@@ -29,7 +29,9 @@ keeps. The application id of the Dev profile is `com.soyeht.next.dev.android`.
   the app's resources at build time, and so are the four providers' logos (the shared package's `ProviderIcons.xcassets`, tinted in a palette color as `ProviderGlyph` does). A logo is in each ring of the rail and leads the harness word of the composer's line, by the core's mapping of a harness to its provider; in the e-ink mode they stay, as content.
 - **Terminal pane.** The screen is the computer's, drawn from the desktop client's screen model: what
   the computer shows is what the phone shows. The phone never resizes the pane (ADR 0013); a pane wider
-  than the phone scrolls sideways. Typing goes through the soft keyboard; a row has Esc, Tab, Ctrl,
+  than the phone scrolls sideways. Dragging down from the top scrolls back into the terminal's history
+  (or sends wheel reports or arrow keys when a program takes them), with a "Latest" pill to jump back to
+  the live screen. Typing goes through the soft keyboard; a row has Esc, Tab, Ctrl,
   the arrows, Backspace and Enter. A hardware keyboard sends Enter, Backspace, Tab, Esc and the arrows.
 - **Agent pane.** The conversation, with an agent's replies and thoughts drawn as the shared Markdown subset
   (ADR 0087, 0139: bold, italic, code, lists, quotes, tables, links, and a Copy button on each code block),

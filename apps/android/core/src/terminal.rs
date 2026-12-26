@@ -50,6 +50,19 @@ pub struct TerminalFrame {
     pub columns: u32,
     pub lines: Vec<Vec<TermRun>>,
     pub cursor: Option<TermCursor>,
+    /// The view is showing history above the live screen.
+    pub scrolled_back: bool,
+    /// A live program takes vertical scrolls (mouse wheel reports or alternate-screen arrows).
+    pub takes_wheel: bool,
+}
+
+/// What a terminal scroll took and whether the view shows history afterward.
+#[derive(uniffi::Record, Clone, Copy, Debug, PartialEq)]
+pub struct TerminalScroll {
+    /// Lines taken by history or by the program (same sign as requested).
+    pub consumed: f32,
+    /// Whether the view shows history above the live screen after the scroll.
+    pub scrolled_back: bool,
 }
 
 fn color(color: CellColor) -> TermColor {
@@ -84,7 +97,7 @@ fn run(run: Run) -> TermRun {
     }
 }
 
-pub(crate) fn frame(screen: &TerminalScreen) -> TerminalFrame {
+pub(crate) fn frame(screen: &TerminalScreen, live: bool) -> TerminalFrame {
     let (rows, columns) = screen.size();
     TerminalFrame {
         dim_opacity: DIM_OPACITY,
@@ -104,6 +117,8 @@ pub(crate) fn frame(screen: &TerminalScreen) -> TerminalFrame {
             column: cursor.column.into(),
             glyph: screen.text_at(cursor.row, cursor.column),
         }),
+        scrolled_back: screen.scrolled_back(),
+        takes_wheel: live && screen.takes_wheel(),
     }
 }
 
@@ -242,12 +257,13 @@ mod tests {
     fn a_frame_carries_the_cursor_glyph_and_the_dim_opacity() {
         let mut screen = TerminalScreen::new(4, 10);
         screen.feed(b"hi\x1b[1D");
-        let frame = frame(&screen);
+        let frame = frame(&screen, true);
         assert_eq!(frame.dim_opacity, DIM_OPACITY);
         assert_eq!(
             frame.cursor.map(|cursor| cursor.glyph),
             Some("i".to_owned())
         );
         assert_eq!(frame.lines.len(), 4);
+        assert!(!frame.takes_wheel);
     }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
@@ -35,6 +36,8 @@ import com.soyeht.next.android.theme.LocalMetrics
 import com.soyeht.next.android.theme.LocalRoles
 import com.soyeht.next.android.theme.PaneInterior
 import com.soyeht.next.android.theme.Radius
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import uniffi.soyeht_android.PaneRow
 import uniffi.soyeht_android.TerminalKey
 
@@ -55,6 +58,8 @@ fun TerminalBody(model: AppModel, row: PaneRow, focused: Boolean, modifier: Modi
     var keyboardRequests by remember { mutableIntStateOf(0) }
     // Like the conversation of an agent: the end stays in view until the person scrolls back, and again once they type.
     val follow = remember(frame == null) { TranscriptFollow() }
+    val vertical = rememberScrollState()
+    val scope = rememberCoroutineScope()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp)) {
         Box(
             Modifier
@@ -68,7 +73,26 @@ fun TerminalBody(model: AppModel, row: PaneRow, focused: Boolean, modifier: Modi
                     }
                 },
         ) {
-            frame?.let { TerminalGrid(it, follow) }
+            frame?.let {
+                TerminalGrid(it, follow, vertical) { lines, cellRow, cellColumn, allowProgram ->
+                    model.scrollTerminal(row.paneId, lines, cellRow, cellColumn, allowProgram = allowProgram)
+                }
+            }
+            if (frame?.scrolledBack == true) {
+                Pill(
+                    label = "Latest",
+                    onClick = {
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { vertical.scrollTo(vertical.value) }
+                        follow.atEnd()
+                        model.scrollTerminal(row.paneId, 0f, toBottom = true)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = PaneInterior.compactSpacing.dp),
+                    tone = Tone.Primary,
+                    textSize = metrics.paneCaption,
+                )
+            }
             if (focused) {
                 KeyCatcher(model, row.paneId, control, keyboardRequests, follow::atEnd) { control = false }
             }
