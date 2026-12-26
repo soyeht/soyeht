@@ -15,7 +15,9 @@ use crate::{
     open_menu::Menu,
     pane_ui::PaneUi,
     rename::RenameTarget,
-    shortcuts, terminal_view,
+    shortcuts,
+    terminal_mouse::attach_terminal_mouse,
+    terminal_view,
     theme::{Palette, desktop, pane_interior, pane_layout, radius, space, type_scale},
     workbench::Workbench,
 };
@@ -23,9 +25,7 @@ use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, ParentElement,
     SharedString, Styled, div, prelude::FluentBuilder, px, rgb,
 };
-use gpui::{
-    InteractiveElement, MouseButton, MouseDownEvent, MouseMoveEvent, StatefulInteractiveElement,
-};
+use gpui::{InteractiveElement, MouseButton, StatefulInteractiveElement};
 use soyeht_client::{
     agent::{TICKER_SEPARATOR, elapsed_text, status_word},
     message_flow::Direction,
@@ -522,43 +522,19 @@ impl Workbench {
                     .map(|notice| banner(notice, palette)),
             )
             .child(
-                column()
-                    .id(super::ui::id("terminal", &pane.pane_id))
-                    .flex_1()
-                    .min_h_0()
-                    .px(px(terminal_view::SCREEN_SIDE))
-                    .pt(px(terminal_view::SCREEN_TOP))
-                    .on_scroll_wheel(cx.listener({
-                        let id = id.clone();
-                        move |this, event, _, cx| this.scroll_terminal(&id, event, cx)
-                    }))
-                    // Select with the primary button, open an address with the link key held,
-                    // and the menu on the secondary one.
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener({
-                            let id = id.clone();
-                            move |this, event, _, cx| this.terminal_mouse_down(&id, event, cx)
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener({
-                            let id = id.clone();
-                            move |this, event: &MouseDownEvent, _, cx| {
-                                this.terminal_context_menu(&id, event.position, cx)
-                            }
-                        }),
-                    )
-                    .on_mouse_move(cx.listener({
-                        let id = id.clone();
-                        move |this, event: &MouseMoveEvent, _, cx| {
-                            this.terminal_hover(&id, (event.position, &event.modifiers), cx)
-                        }
-                    }))
-                    .when(over_link, |screen| screen.cursor_pointer())
-                    .when(!over_link, |screen| screen.cursor_text())
-                    .child(terminal_view::surface(cx.entity(), id, palette, focused)),
+                attach_terminal_mouse(
+                    column()
+                        .id(super::ui::id("terminal", &pane.pane_id))
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(terminal_view::SCREEN_SIDE))
+                        .pt(px(terminal_view::SCREEN_TOP)),
+                    &id,
+                    cx,
+                )
+                .when(over_link, |screen| screen.cursor_pointer())
+                .when(!over_link, |screen| screen.cursor_text())
+                .child(terminal_view::surface(cx.entity(), id, palette, focused)),
             )
             .children(menu)
             .children(gap.map(|notice| {

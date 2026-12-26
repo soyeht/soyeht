@@ -188,9 +188,11 @@ fn follow_drag(workbench: &Entity<Workbench>, pane_id: &str, window: &mut Window
         }
     });
     let (released, pane) = (workbench.clone(), pane_id.to_owned());
-    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
         if phase == DispatchPhase::Bubble {
-            released.update(cx, |workbench, cx| workbench.terminal_release(&pane, cx));
+            released.update(cx, |workbench, cx| {
+                workbench.terminal_release(&pane, event, cx)
+            });
         }
     });
 }
