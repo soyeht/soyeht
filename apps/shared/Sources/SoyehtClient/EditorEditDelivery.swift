@@ -104,8 +104,7 @@ extension EngineClient {
     editorWriteQueues[fileId, default: queue].append(edits, base: base, seenDiskRevision: disk)
     if !connected { editorWriteQueues[fileId]?.waitedForConnection = true }
     if !view.file.dirty { updateEditor(fileId) { $0.file.dirty = true } }
-    // Typing over a conflict on screen is the person's choice of their draft, and a keystroke on a
-    // connection that is up tries again what got no answer on it.
+    // A keystroke on a connection that is up tries again what got no answer on it.
     if editorWriteQueues[fileId]?.halt != .refused {
       editorWriteQueues[fileId]?.halt = connected ? nil : .unanswered
     }
