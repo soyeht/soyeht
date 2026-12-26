@@ -187,13 +187,16 @@ impl Client {
         self.pane(pane)["agent"]["sessionId"].is_string()
     }
     pub fn pane(&mut self, id: &str) -> Value {
+        self.open_pane(id).expect("pane in snapshot")
+    }
+    /// The pane, or nothing once it is closed.
+    pub fn open_pane(&mut self, id: &str) -> Option<Value> {
         self.snapshot()
             .1
             .into_iter()
             .filter(|p| p["section"] == "panes")
             .flat_map(|p| p["data"].as_array().unwrap().clone())
             .find(|p| p["paneId"] == id)
-            .expect("pane in snapshot")
     }
     pub fn create(&mut self, rig: &Rig) -> (String, String) {
         self.create_in(&rig.path, "create-pane")

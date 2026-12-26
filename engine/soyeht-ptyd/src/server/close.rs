@@ -10,6 +10,7 @@ use crate::{
 };
 use soyeht_platform::log;
 use std::{
+    collections::BTreeSet,
     sync::{
         Arc, MutexGuard, Weak,
         atomic::{AtomicBool, Ordering},
@@ -31,54 +32,43 @@ pub(super) fn close_many_answer(state: MutexGuard<'_, State>, instance_ids: &[St
 pub(super) fn close_answer(mut state: MutexGuard<'_, State>, instance_ids: &[String]) -> Response {
     let closing = mark_closed(&mut state, instance_ids);
     drop(state);
-    closing.and_then(end_all).map_or_else(
+    end_all(closing).map_or_else(
         |e| error(wire_kind::OPERATION_FAILED, &e.to_string()),
         |()| Response::Ok,
     )
 }
 
-/// Marks the processes closed in the registry, writes it once, and takes them out of the live
-/// set. A process the registry does not know, or that was closed already, is not an error: a
-/// close is idempotent. One that another request is still ending is returned too, so this close
-/// waits for it as well and does not answer before it is gone (a new engine's close, while the
-/// connection it replaced is still closing). The processes come in the registry's order, which
-/// is the order their locks are taken in, whatever the request.
-fn mark_closed(state: &mut State, instance_ids: &[String]) -> Result<Vec<Arc<Live>>> {
-    let mut newly_closed: Vec<String> = Vec::new();
-    let mut known: Vec<String> = Vec::new();
-    for instance in state.registry.instances.values_mut() {
-        if !instance_ids.contains(&instance.instance_id) {
-            continue;
-        }
-        known.push(instance.instance_id.clone());
-        if !instance.closed {
-            instance.closed = true;
-            newly_closed.push(instance.spawn.instance_key.clone());
-        }
-    }
-    if !newly_closed.is_empty()
+/// Drops the closed processes from the registry, writes it once (logging and continuing if the
+/// disk is full so the processes still end), and takes them out of the live set. A process the
+/// registry does not know, or that was closed already, is not an error: a close is idempotent. One
+/// that another request is still ending is returned too, so this close waits for it as well and
+/// does not answer before it is gone (a new engine's close, while the connection it replaced is
+/// still closing). The processes come in a fixed order, which is the order their locks are taken
+/// in, whatever the request.
+fn mark_closed(state: &mut State, instance_ids: &[String]) -> Vec<Arc<Live>> {
+    let asked: BTreeSet<&str> = instance_ids.iter().map(String::as_str).collect();
+    let before = state.registry.instances.len();
+    state
+        .registry
+        .instances
+        .retain(|_, instance| !asked.contains(instance.instance_id.as_str()));
+    if state.registry.instances.len() != before
         && let Err(failure) = state.registry.save(&state.directory)
     {
-        for key in &newly_closed {
-            state
-                .registry
-                .instances
-                .get_mut(key)
-                .ok_or(Error::RegistryInstanceMissing)?
-                .closed = false;
-        }
-        return Err(failure);
+        // The next write of the registry will reflect the drop, and a restarted supervisor drops
+        // every prior instance anyway; end the processes all the same.
+        log::failure("ptyd.registry_write_failed", &failure);
     }
-    let mut lives = Vec::with_capacity(known.len());
-    for instance_id in known {
-        if let Some(live) = state.live.remove(&instance_id) {
+    let mut lives = Vec::with_capacity(asked.len());
+    for instance_id in asked {
+        if let Some(live) = state.live.remove(instance_id) {
             let closing = Closing {
                 live: Arc::downgrade(&live),
                 held: Arc::downgrade(&live.held),
             };
-            state.closing.insert(instance_id, closing);
+            state.closing.insert(instance_id.to_owned(), closing);
             lives.push(live);
-        } else if let Some(closing) = state.closing.get(&instance_id)
+        } else if let Some(closing) = state.closing.get(instance_id)
             && let Some(live) = closing.live.upgrade()
         {
             lives.push(live);
@@ -88,7 +78,7 @@ fn mark_closed(state: &mut State, instance_ids: &[String]) -> Result<Vec<Arc<Liv
     state
         .closing
         .retain(|_, closing| closing.held.strong_count() > 0);
-    Ok(lives)
+    lives
 }
 
 /// The closed processes whose descriptors are not all given back yet, without those that a start
@@ -199,16 +189,17 @@ mod tests {
         let (mut state, directory) = state_with_one_process(File::open("/dev/null").unwrap(), None);
         let ids = ["one".to_owned()];
 
-        let first = mark_closed(&mut state, &ids).unwrap();
+        let first = mark_closed(&mut state, &ids);
         assert_eq!(first.len(), 1);
-        let second = mark_closed(&mut state, &ids).unwrap();
+        assert!(state.registry.instances.is_empty());
+        let second = mark_closed(&mut state, &ids);
         assert_eq!(second.len(), 1, "the process is still being ended");
         assert!(Arc::ptr_eq(&first[0], &second[0]));
 
         // The close that held it is over, and so is the process.
         end_all(first).unwrap();
         drop(second);
-        assert!(mark_closed(&mut state, &ids).unwrap().is_empty());
+        assert!(mark_closed(&mut state, &ids).is_empty());
         assert!(state.closing.is_empty());
         std::fs::remove_dir_all(directory).unwrap();
     }
@@ -217,7 +208,7 @@ mod tests {
     fn a_closed_process_is_held_until_its_last_descriptor_is_closed() {
         let (mut state, directory) = state_with_one_process(File::open("/dev/null").unwrap(), None);
         assert!(still_held(&state).is_empty(), "nothing is being closed");
-        let closing = mark_closed(&mut state, &["one".to_owned()]).unwrap();
+        let closing = mark_closed(&mut state, &["one".to_owned()]);
         // The thread that reads the output still has the process when the close is over.
         let reading = Arc::clone(&closing[0]);
         end_all(closing).unwrap();

@@ -49,6 +49,15 @@ pub fn candidates(harnesses: &[HarnessInfo]) -> Vec<&HarnessInfo> {
         .unwrap_or_default()
 }
 
+/// The chosen harnesses that are still ready, in the order of `candidates`.
+pub fn selected<'a>(candidates: &[&'a HarnessInfo], chosen: &[String]) -> Vec<&'a HarnessInfo> {
+    candidates
+        .iter()
+        .copied()
+        .filter(|harness| chosen.iter().any(|id| id == &harness.id))
+        .collect()
+}
+
 /// A race needs a prompt and between the least and the most harnesses.
 pub fn can_start(prompt: &str, selected: usize) -> bool {
     let wanted = usize::try_from(RACE_MIN_HARNESSES).unwrap_or(usize::MAX)
@@ -184,18 +193,17 @@ impl State {
     }
 
     /// The pane to close now that the engine moved `task`: the pane of a race task this client
-    /// cancelled.
+    /// cancelled. Events for other states before `Cancelled` keep waiting for `Cancelled`.
     pub(crate) fn race_closes(&mut self, task: &Task) -> Vec<Effect> {
-        // Task ids repeat across workspaces: the key is the pair.
-        match self
-            .race_closing
-            .remove(&(task.workspace_id.clone(), task.task_id.clone()))
-        {
-            Some(pane_id) if task.state == TaskState::Cancelled => {
-                vec![Effect::Send(Command::ClosePane { pane_id })]
-            }
-            _ => Vec::new(),
+        if task.state != TaskState::Cancelled {
+            return Vec::new();
         }
+        // Task ids repeat across workspaces: the key is the pair.
+        self.race_closing
+            .remove(&(task.workspace_id.clone(), task.task_id.clone()))
+            .map(|pane_id| Effect::Send(Command::ClosePane { pane_id }))
+            .into_iter()
+            .collect()
     }
 }
 
@@ -305,20 +313,44 @@ mod tests {
             commands.as_slice(),
             [Command::MoveTask { task_id, state: TaskState::Cancelled, .. }] if task_id == "T2"
         ));
-        let mut refused = task(
+        let mut in_flight = task(
             &json!({"workspaceId": "w", "taskId": "T2", "state": "in_progress", "ownerPaneId": "p2", "raceId": "r"}),
         );
-        assert!(state.race_closes(&refused).is_empty());
-        // The engine told it once and the pane is not asked for again.
-        refused.state = TaskState::Cancelled;
-        assert!(state.race_closes(&refused).is_empty());
-        state.keep_race(&plan);
+        // An event for another state before Cancelled does not make the client forget the pane.
+        assert!(state.race_closes(&in_flight).is_empty());
+        in_flight.state = TaskState::Cancelled;
         assert_eq!(
-            state.race_closes(&refused),
+            state.race_closes(&in_flight),
             [Effect::Send(Command::ClosePane {
                 pane_id: "p2".into()
             })]
         );
+        // Once closed, a repeated Cancelled event does not ask again.
+        assert!(state.race_closes(&in_flight).is_empty());
+    }
+
+    #[test]
+    fn selected_keeps_only_chosen_harnesses_that_are_still_ready() {
+        let harnesses = [
+            harness(&json!({
+                "id": "a", "name": "Alpha", "available": true,
+                "installed": true, "setupState": "ready"
+            })),
+            harness(&json!({
+                "id": "b", "name": "Beta", "available": false,
+                "installed": true, "setupState": "sign_in"
+            })),
+            harness(&json!({
+                "id": "c", "name": "Charlie", "available": true,
+                "installed": true, "setupState": "ready"
+            })),
+        ];
+        let ready = candidates(&harnesses);
+        let chosen = vec!["a".into(), "b".into()];
+        let kept = selected(&ready, &chosen);
+        let ids: Vec<&str> = kept.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, ["a"]);
+        assert!(!can_start("Fix it", kept.len()));
     }
 
     /// A race of two tasks in `workspace`: the first task's pane is `<tag>1`, the second's `<tag>2`.

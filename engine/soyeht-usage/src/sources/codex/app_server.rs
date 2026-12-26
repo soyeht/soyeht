@@ -61,15 +61,47 @@ impl Source for AppServerSource {
             timeout: TIMEOUT,
         };
         match host.json_rpc(&request) {
-            // The last result is the rate limits; a refusal arrives as `null`. The refresh
-            // before it may be refused too (no login to refresh), which is not the end of the read.
-            RpcRun::Results(results) => results
-                .last()
-                .filter(|limits| !limits.is_null())
-                .ok_or(Failure::Failed)
-                .and_then(super::parse_rate_limits),
+            // The last result is the rate limits; an error about authentication means the user
+            // must sign in. The refresh before it may also report that no login is present.
+            RpcRun::Results(results) => match results.last() {
+                Some(Ok(limits)) if !limits.is_null() => super::parse_rate_limits(limits),
+                Some(Err(message)) if is_auth_error(message) => Err(Failure::LoginNeeded),
+                _ if results.get(1).is_some_and(account_needs_login) => Err(Failure::LoginNeeded),
+                _ => Err(Failure::Failed),
+            },
             RpcRun::ToolNotFound => Err(Failure::ToolNotFound),
             RpcRun::Failed => Err(Failure::Failed),
         }
+    }
+}
+
+fn is_auth_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    [
+        "not logged in",
+        "login required",
+        "log in again",
+        "please log in",
+        "sign in",
+        "signed out",
+        "authentication required",
+        "not authenticated",
+        "unauthenticated",
+        // Both spellings.
+        "unauthori",
+        "token expired",
+        "expired token",
+        "refresh token",
+        "invalid_grant",
+        "re-authenticate",
+    ]
+    .iter()
+    .any(|phrase| lower.contains(phrase))
+}
+
+fn account_needs_login(reply: &Result<serde_json::Value, String>) -> bool {
+    match reply {
+        Ok(value) => value["account"].is_null() && value["requiresOpenaiAuth"] == true,
+        Err(message) => is_auth_error(message),
     }
 }

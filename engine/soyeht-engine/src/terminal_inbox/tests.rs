@@ -109,6 +109,32 @@ impl Rig {
             .insert("Reviews-pane".into(), session);
     }
 
+    /// Sets up two panes named `Plans` (the second in `other_workspace`), sends a message from the
+    /// second to `Reviews`, and returns a connection for `Reviews` and the message id.
+    fn two_plans(&mut self, other_workspace: &str) -> (String, String) {
+        let other = self.agent("other");
+        self.rename("sender", "Plans");
+        self.rename("other", "Plans");
+        self.core
+            .panes
+            .get_mut("other")
+            .unwrap()
+            .stored
+            .pane
+            .workspace_id = other_workspace.into();
+        let asked = self
+            .send(&other, json!({"targetName":"Reviews"}), "which one?")
+            .unwrap();
+        let reviews = self.agent("reviews-binding");
+        let actor = self.core.clients.get_mut(&reviews).unwrap().actor.as_mut();
+        actor.unwrap().pane_id = Some("Reviews-pane".into());
+        (reviews, asked.message_id.unwrap())
+    }
+
+    fn queued(&self, id: &str) -> usize {
+        self.core.agents.get(id).unwrap().state.queue.len()
+    }
+
     fn finish(self) {
         crate::test_paths::remove_after(self.core, self.directory);
     }
@@ -206,15 +232,7 @@ async fn a_repeated_request_gives_the_first_answer_after_its_receipt_is_gone_and
 #[tokio::test]
 async fn a_reply_from_a_terminal_goes_to_the_pane_that_wrote_the_message() {
     let mut rig = Rig::new();
-    let other = rig.agent("other");
-    rig.rename("sender", "Plans");
-    rig.rename("other", "Plans");
-    let asked = rig
-        .send(&other, json!({"targetName":"Reviews"}), "which one?")
-        .unwrap();
-    let reviews = rig.agent("reviews-binding");
-    let actor = rig.core.clients.get_mut(&reviews).unwrap().actor.as_mut();
-    actor.unwrap().pane_id = Some("Reviews-pane".into());
+    let (reviews, id) = rig.two_plans(WORKSPACE);
 
     // The name alone is ambiguous, and an id nobody sent decides nothing.
     for hint in [json!({}), json!({"inReplyTo":"m:0"})] {
@@ -224,23 +242,67 @@ async fn a_reply_from_a_terminal_goes_to_the_pane_that_wrote_the_message() {
         let error = rig.send(&reviews, target, "this one").unwrap_err();
         assert_eq!(errors::kind(&error), ErrorKind::InvalidParams);
     }
-    let id = asked.message_id.unwrap();
     rig.send(
         &reviews,
         json!({"targetName":"plans","inReplyTo":id}),
         "this one",
     )
     .unwrap();
-    assert_eq!(rig.core.agents.get("other").unwrap().state.queue.len(), 1);
-    assert!(
-        rig.core
-            .agents
-            .get("sender")
-            .unwrap()
-            .state
-            .queue
-            .is_empty()
-    );
+    assert_eq!(rig.queued("other"), 1);
+    assert_eq!(rig.queued("sender"), 0);
+    rig.finish();
+}
+
+#[tokio::test]
+async fn a_reply_never_goes_silently_to_another_pane_of_the_same_name() {
+    let mut rig = Rig::new();
+    let (reviews, id) = rig.two_plans("workspace-2");
+
+    // Renamed original sender: the reply still reaches it, not the local pane of the old name.
+    rig.rename("other", "Architect");
+    rig.send(
+        &reviews,
+        json!({"targetName":"Plans","inReplyTo":id}),
+        "still you",
+    )
+    .unwrap();
+    assert_eq!(rig.queued("other"), 1);
+    assert_eq!(rig.queued("sender"), 0);
+
+    // Closed original sender: refused instead of falling back to the local pane of the same name.
+    rig.core.panes.get_mut("other").unwrap().stored.closed = true;
+    let closed = rig
+        .send(
+            &reviews,
+            json!({"targetName":"Plans","inReplyTo":id}),
+            "gone",
+        )
+        .unwrap_err();
+    assert_eq!(errors::kind(&closed), ErrorKind::NotFound);
+    assert_eq!(rig.queued("sender"), 0);
+
+    // Unknown/gone message id with ambiguous name across workspaces: refused instead of picking own.
+    rig.core.panes.get_mut("other").unwrap().stored.closed = false;
+    rig.rename("other", "Plans");
+    let stale = rig
+        .send(
+            &reviews,
+            json!({"targetName":"Plans","inReplyTo":"m:0"}),
+            "stale",
+        )
+        .unwrap_err();
+    assert_eq!(errors::kind(&stale), ErrorKind::InvalidParams);
+    assert_eq!(rig.queued("sender"), 0);
+
+    // The name of a third pane is that pane, whoever sent the message.
+    rig.rename("sender", "Livia");
+    rig.send(
+        &reviews,
+        json!({"targetName":"Livia","inReplyTo":id}),
+        "for you",
+    )
+    .unwrap();
+    assert_eq!((rig.queued("sender"), rig.queued("other")), (1, 1));
     rig.finish();
 }
 
