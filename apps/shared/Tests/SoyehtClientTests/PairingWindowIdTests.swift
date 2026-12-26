@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SoyehtProtocol
 import Testing
@@ -30,4 +31,54 @@ import Testing
     #expect(params["code"].string == (code == fromBefore ? code : nil))
     #expect(params["codeId"].string == (code == fromBefore ? nil : vector["pairCodeId"].string))
   }
+}
+
+/// A Linux computer asks the person to type the code only the new device was given (ADR 0164): the
+/// device has it to show from the answer to `pair.prove`. A Mac sends none.
+@Test(arguments: ["482913", nil]) @MainActor
+func theCodeOfTheComputerIsThereToShowWhileItWaits(code: String?) async throws {
+  let key = Curve25519.Signing.PrivateKey()
+  let engine = "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b"
+  let server = try DialedServer(engineId: engine) { request in
+    func result(_ value: JsonValue) -> JsonValue {
+      .object(["jsonrpc": .string("2.0"), "id": request["id"], "result": value])
+    }
+    guard request["method"].string == RequestMethod.pairBegin.rawValue else {
+      var proved: [String: JsonValue] = ["status": .string("pending")]
+      proved["approvalCode"] = code.map(JsonValue.string)
+      let denied: JsonValue = .object([
+        "jsonrpc": .string("2.0"), "method": .string(EventName.pairResult.rawValue),
+        "params": .object(["requestId": .string("request"), "approved": .bool(false)]),
+      ])
+      return [result(.object(proved)), denied]
+    }
+    let challenge = Data(repeating: 3, count: 32)
+    guard
+      let device = request["params"]["devicePublicKey"].string.flatMap({ Data(base64Encoded: $0) }),
+      let proof = try? key.signature(
+        for: Data("soyeht-engine-pair-v1".utf8) + challenge + device + Data("request".utf8))
+    else { return [] }
+    return [
+      result(
+        .object([
+          "requestId": .string("request"),
+          "challenge": .string(challenge.base64EncodedString()),
+          "engineProof": .string(proof.base64EncodedString()),
+        ]))
+    ]
+  }
+  let port = try await server.start()
+  defer { server.stop() }
+  let engineKey = key.publicKey.rawRepresentation.base64EncodedString()
+    .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    .replacingOccurrences(of: "=", with: "")
+  let session = PairingSession()
+  await #expect(throws: ClientFailure.self) {
+    _ = try await session.pair(
+      "soyeht-next://pair?engineId=\(engine)&address=127.0.0.1:\(port)"
+        + "&code=\(String(repeating: "A", count: 43))&engineKey=\(engineKey)",
+      deviceName: "Test phone")
+  }
+  #expect(server.requests.map(\.["method"].string) == ["pair.begin", "pair.prove"])
+  #expect(session.approvalCode == code)
 }

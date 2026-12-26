@@ -390,15 +390,24 @@ struct AddMachineSheet: View {
     .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
   }
 
-  /// The code the other computer shows: the person compares and allows it there.
+  /// The code the other computer shows: the person compares and allows it there. A Linux computer
+  /// also asks for the digits only this one was given (ADR 0164).
   private func comparison(_ session: PairingSession) -> some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x6) {
+      if let code = session.approvalCode {
+        Text(ClientPolicy.pairingCodeTitle).font(
+          MacTheme.chrome(MacTheme.TypeScale.body, weight: .semibold))
+        Text(code).font(MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold))
+          .textSelection(.enabled).accessibilityIdentifier("machine-approval-code")
+        Text(ClientPolicy.pairingCodeInstruction).font(MacTheme.chrome(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+      }
       Text(session.comparisonCode).font(
         MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold)
       )
       .accessibilityIdentifier("machine-comparison-code")
-      Text(session.status).font(MacTheme.chrome(MacTheme.TypeScale.caption))
-        .foregroundStyle(MacTheme.secondary)
+      Text(session.approvalCode == nil ? session.status : ClientPolicy.pairingCodeMismatch)
+        .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
     }
   }
 

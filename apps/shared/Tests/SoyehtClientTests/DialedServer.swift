@@ -5,8 +5,8 @@ import SoyehtProtocol
 @testable import SoyehtClient
 
 /// A server on the loopback address that is not the Mac: it greets with the engine's id, which is
-/// public, keeps what the device sends, and answers each request with `refusal`, or ends the
-/// connection when it has none.
+/// public, keeps what the device sends, and answers each request with what `answer` gives, else with
+/// `refusal`, or ends the connection when it has none.
 final class DialedServer: @unchecked Sendable {
   struct Refusal: Sendable {
     let kind: ErrorKind
@@ -20,11 +20,16 @@ final class DialedServer: @unchecked Sendable {
   private var read: [JsonValue] = []
   private let greeting: JsonValue
   private let refusal: Refusal?
+  private let answer: @Sendable (JsonValue) -> [JsonValue]
 
   var requests: [JsonValue] { lock.withLock { read } }
 
-  init(engineId: String, refusal: Refusal? = .missingCode) throws {
+  init(
+    engineId: String, refusal: Refusal? = .missingCode,
+    answer: @escaping @Sendable (JsonValue) -> [JsonValue] = { _ in [] }
+  ) throws {
     self.refusal = refusal
+    self.answer = answer
     greeting = .object([
       "jsonrpc": .string("2.0"), "method": .string("auth.challenge"),
       "params": .object([
@@ -60,6 +65,11 @@ final class DialedServer: @unchecked Sendable {
         let request = try? JSONDecoder().decode(JsonValue.self, from: data)
       else { return connection.cancel() }
       lock.withLock { read.append(request) }
+      let answers = answer(request)
+      guard answers.isEmpty else {
+        for message in answers { send(message, on: connection) }
+        return receive(on: connection)
+      }
       guard let refusal else { return connection.cancel() }
       send(
         .object([

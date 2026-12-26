@@ -17,6 +17,7 @@ impl Listener for Silent {
 
 impl PairingListener for Silent {
     fn fingerprint(&self, _fingerprint: String) {}
+    fn approval_code(&self, _code: ApprovalCode) {}
     fn waiting_for_approval(&self) {}
 }
 

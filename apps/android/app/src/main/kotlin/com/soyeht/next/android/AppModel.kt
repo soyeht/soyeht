@@ -27,6 +27,7 @@ import uniffi.soyeht_android.HarnessChoices
 import uniffi.soyeht_android.KeyPress
 import uniffi.soyeht_android.Listener
 import uniffi.soyeht_android.PairingListener
+import uniffi.soyeht_android.ApprovalCode
 import uniffi.soyeht_android.Link
 import uniffi.soyeht_android.Overview
 import uniffi.soyeht_android.PaneKind
@@ -51,7 +52,7 @@ sealed interface Pairing {
     /** A link reached the app from outside it: pairing replaces the computer this phone controls, so it asks first. */
     data class Confirm(val link: String, val address: String, val replaces: Boolean) : Pairing
 
-    data class Working(val fingerprint: String?, val waiting: Boolean) : Pairing
+    data class Working(val fingerprint: String?, val waiting: Boolean, val code: ApprovalCode? = null) : Pairing
 
     data class Failed(val message: String) : Pairing
 }
@@ -426,6 +427,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Shows how far a pairing is, while it is the one the person waits for. */
     private inner class PairingSteps(private val attempt: Int) : PairingListener {
         override fun fingerprint(fingerprint: String) = show { Pairing.Working(fingerprint, waiting = false) }
+
+        override fun approvalCode(code: ApprovalCode) = show { it.copy(code = code) }
 
         override fun waitingForApproval() = show { it.copy(waiting = true) }
 
