@@ -52,7 +52,7 @@ final class PhoneModel {
   /// A link that arrives while another question, a pairing or a sheet is up is ignored: it must not
   /// change what the person is deciding.
   func receive(link: String) {
-    guard pairTask == nil, incomingPairing == nil, !sheetPresented else { return }
+    guard pairTask == nil, incomingPairing == nil, problem == nil, !sheetPresented else { return }
     do {
       incomingPairing = try IncomingPairing(link, replacing: credential)
     } catch { problem = error.localizedDescription }
@@ -109,7 +109,7 @@ final class PhoneModel {
     } catch {
       await retry.postUndelivered()
     }
-    if UIApplication.shared.applicationState == .background { client.stop() }
+    if UIApplication.shared.applicationState == .background, !watch.hasSessions { client.stop() }
   }
   func forgetMac() {
     do {

@@ -234,7 +234,7 @@ impl Workbench {
         kind: WritingFormatKind,
         cx: &mut Context<Self>,
     ) {
-        self.menus.close();
+        self.close_menu(cx);
         let selected = self.field_text(pane_id, cx);
         if let Some((text, selection)) = selected.filter(|_| self.require_connection(cx)) {
             let file = self.state.editors.file_of_pane(pane_id);
@@ -323,7 +323,7 @@ impl Workbench {
     /// The "Text", "Presentation" or "Screenplay" entry of the new-pane menu: the section's place, with the form
     /// that makes a document.
     pub(crate) fn open_new_document(&mut self, section: &WritingSection, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if self.require_connection(cx) {
             let place = self.places.of_mut(section);
             place.on_stage = false;

@@ -5,15 +5,15 @@
 use crate::{
     file_open::Files,
     open_menu::Menu,
-    shortcuts,
+    shortcuts, terminal_mouse,
     terminal_view::CellSize,
     workbench::{CopySelection, Workbench},
 };
 use std::time::Duration;
 
 use gpui::{
-    Bounds, ClipboardItem, Context, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels,
-    Point, Window,
+    Bounds, ClipboardItem, Context, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Window,
 };
 use soyeht_client::{
     editor::keys::Action as EditorAction,
@@ -21,6 +21,7 @@ use soyeht_client::{
     screen::{
         TerminalScreen,
         links::Link,
+        mouse,
         selection::{Located, Span, locate},
         settle::Settle,
     },
@@ -51,6 +52,8 @@ pub(crate) struct TerminalUi {
     /// Where the pointer is in the drag, and how far it scrolls each step: what the timer acts on
     /// while the pointer rests past an edge.
     pub drag_point: Option<DragPoint>,
+    /// A button press sent to the terminal program, followed until its release.
+    pub mouse_drag: Option<mouse::ActiveDrag>,
     /// The address under the pointer while the link key is down.
     pub hover: Option<Link>,
     /// Where the context menu was opened, and the address that was under the pointer there.
@@ -90,10 +93,10 @@ impl Workbench {
     pub fn terminal_dragging(&self, pane_id: &str) -> bool {
         self.panes
             .get(pane_id)
-            .is_some_and(|ui| ui.terminal.dragging)
+            .is_some_and(|ui| ui.terminal.dragging || ui.terminal.mouse_drag.is_some())
     }
 
-    fn terminal_cell(&self, pane_id: &str, at: Point<Pixels>) -> Option<Located> {
+    pub(crate) fn terminal_cell(&self, pane_id: &str, at: Point<Pixels>) -> Option<Located> {
         let (bounds, cell) = self.panes.get(pane_id)?.terminal.geometry?;
         // The screen can have more rows or columns than the view shows (see
         // `TerminalScreen::fitted`), and the pointer only reaches what the view draws.
@@ -115,6 +118,9 @@ impl Workbench {
         event: &MouseDownEvent,
         cx: &mut Context<Self>,
     ) {
+        if terminal_mouse::held(self, pane_id, event, cx) {
+            return;
+        }
         let Some(at) = self.terminal_cell(pane_id, event.position) else {
             return;
         };
@@ -124,10 +130,16 @@ impl Workbench {
         {
             return;
         }
+        if terminal_mouse::press(self, pane_id, event, cx) {
+            return;
+        }
+        // Where a program has the mouse, Shift only says that the press is not the program's.
+        let grows =
+            event.modifiers.shift && terminal_mouse::protocol(self, pane_id, false).is_none();
         let Some(screen) = self.state.screen_mut(pane_id) else {
             return;
         };
-        if event.modifiers.shift && screen.has_selection() {
+        if grows && screen.has_selection() {
             screen.extend_selection(at.row, at.column);
         } else {
             screen.begin_selection(at.row, at.column, event.click_count);
@@ -185,12 +197,18 @@ impl Workbench {
         event: &MouseMoveEvent,
         cx: &mut Context<Self>,
     ) {
-        if !self.terminal_dragging(pane_id) {
+        if terminal_mouse::motion(self, pane_id, event, cx) {
+            return;
+        }
+        if !self
+            .panes
+            .get(pane_id)
+            .is_some_and(|ui| ui.terminal.dragging)
+        {
             return;
         }
         if event.pressed_button != Some(MouseButton::Left) {
-            self.terminal_release(pane_id, cx);
-            return;
+            return self.end_terminal_selection(pane_id, cx);
         }
         let Some(at) = self.terminal_cell(pane_id, event.position) else {
             return;
@@ -206,11 +224,31 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn terminal_release(&mut self, pane_id: &str, cx: &mut Context<Self>) {
-        if self.terminal_dragging(pane_id) {
+    pub(crate) fn terminal_release(
+        &mut self,
+        pane_id: &str,
+        event: &MouseUpEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if terminal_mouse::release(self, pane_id, event, cx) {
+            return;
+        }
+        if event.button == MouseButton::Left {
+            self.end_terminal_selection(pane_id, cx);
+        }
+    }
+
+    fn end_terminal_selection(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        if self
+            .panes
+            .get(pane_id)
+            .is_some_and(|ui| ui.terminal.dragging)
+        {
             let ui = &mut self.panes.of(pane_id).terminal;
             ui.dragging = false;
             ui.drag_point = None;
+            #[cfg(target_os = "linux")]
+            terminal_mouse::copy_primary(self, pane_id, cx);
             cx.notify();
         }
     }
@@ -360,28 +398,51 @@ impl Workbench {
         }
     }
 
+    pub(crate) fn terminal_selection(&mut self, pane_id: &str) -> Option<String> {
+        self.state.screen_mut(pane_id)?.selected_text()
+    }
+
     /// Puts the selected text of a terminal on the clipboard. With nothing selected the clipboard
     /// keeps what it has.
     pub(crate) fn copy_terminal(&mut self, pane_id: &str, cx: &mut Context<Self>) {
-        if let Some(text) = self
-            .state
-            .screen_mut(pane_id)
-            .and_then(TerminalScreen::selected_text)
-        {
+        if let Some(text) = self.terminal_selection(pane_id) {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
-    /// Pastes the clipboard's text into a terminal.
-    pub(crate) fn paste_terminal(&mut self, pane_id: &str, cx: &mut Context<Self>) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+    /// Pastes `text` into a terminal, bracketed when the program asked for it.
+    pub(crate) fn paste_terminal_text(
+        &mut self,
+        pane_id: &str,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) {
+        if text.is_empty() {
             return;
-        };
+        }
         let bracketed = self
             .state
             .screen(pane_id)
             .is_some_and(TerminalScreen::bracketed_paste);
-        self.send_input(pane_id, keys::paste(&text, bracketed), cx);
+        self.send_input(pane_id, keys::paste(text, bracketed), cx);
+    }
+
+    /// Pastes the clipboard's text into a terminal.
+    pub(crate) fn paste_terminal(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let item = cx.read_from_clipboard();
+        self.paste_terminal_item(pane_id, item, cx);
+    }
+
+    /// Pastes the text of what was copied, when it has any.
+    pub(crate) fn paste_terminal_item(
+        &mut self,
+        pane_id: &str,
+        item: Option<ClipboardItem>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(text) = item.and_then(|item| item.text()) {
+            self.paste_terminal_text(pane_id, &text, cx);
+        }
     }
 
     /// Opens the link the context menu was opened on.

@@ -159,6 +159,17 @@ byte stream every client reads.
      memory is for a reconnect only, and the first look at a tab gives it back.
 6. **The shell is never resized for a reader.** A list is what was, not a request.
 
+7. **Where a shell was lost, the engine writes the end of its output.** When the supervisor no longer
+   has the process of a terminal pane, a new shell starts behind the old output, and it takes the
+   terminal to be new. The old one had no chance to end what it asked for (a full screen, the mouse, a
+   hidden cursor), and its last prompt has no line feed, so each restart left an inverted `%` there.
+   The engine adds a fixed run of bytes to the log (`terminal_restart.rs`) that ends those modes and
+   starts a line. The new process's position is behind them, so what the supervisor counts for it is
+   unchanged. They are not written for a process that is still there, nor for one that wrote nothing.
+   The line always starts, since the engine does not know the cursor's column: output that ended with
+   a line feed gets one empty line. An engine that ends before the write is made loses the bytes: a
+   gap is noted there, as for any output not yet written, and the history looks as before this point.
+
 ## What this does not do
 
 - **A session moved to another computer** (contract 26) carries no sizes, because it carries no
