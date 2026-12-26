@@ -242,50 +242,18 @@ pub(crate) fn wheel(wb: &mut Workbench, id: &str, event: &ScrollWheelEvent, cx: 
     } else {
         delta.y / line
     };
-    if !event.modifiers.shift {
-        if let Some((mode, encoding)) = protocol(wb, id, false)
-            && mode != mouse::Mode::Press
-        {
-            let steps = wb
-                .state
-                .screen_mut(id)
-                .map_or(0, |screen| screen.take_scroll_steps(lines, 3));
-            if steps != 0
-                && let Some(at) = wb.terminal_cell(id, event.position)
-                && let Some(bytes) = mouse::encode_wheel(
-                    mode,
-                    encoding,
-                    steps > 0,
-                    steps.unsigned_abs() as usize,
-                    key_modifiers(&event.modifiers),
-                    (at.row, at.column),
-                )
-            {
-                wb.send_input(id, bytes, cx);
-            }
-            return;
-        }
-        if accepts_input(wb, id)
-            && let Some(screen) = wb.state.screen_mut(id)
-            && screen.alternate_screen()
-            && !screen.scrolled_back()
-        {
-            let steps = screen.take_scroll_steps(lines, 1);
-            let app_cursor = screen.application_cursor();
-            if steps != 0 {
-                let bytes =
-                    mouse::alternate_scroll(steps > 0, steps.unsigned_abs() as usize, app_cursor);
-                if !bytes.is_empty() {
-                    wb.send_input(id, bytes, cx);
-                }
-            }
-            return;
-        }
-    }
-    if let Some(screen) = wb.state.screen_mut(id)
-        && screen.scroll_by(lines)
-    {
-        cx.notify();
+    let live = !event.modifiers.shift && accepts_input(wb, id);
+    let cell = wb
+        .terminal_cell(id, event.position)
+        .map(|at| (at.row, at.column));
+    let outcome = wb
+        .state
+        .screen_mut(id)
+        .map(|screen| mouse::wheel(screen, lines, live, key_modifiers(&event.modifiers), cell));
+    match outcome {
+        Some(mouse::WheelOutcome::Send(bytes)) => wb.send_input(id, bytes, cx),
+        Some(mouse::WheelOutcome::Redraw) => cx.notify(),
+        Some(mouse::WheelOutcome::None) | None => {}
     }
 }
 
