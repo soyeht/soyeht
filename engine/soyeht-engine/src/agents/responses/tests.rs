@@ -166,3 +166,129 @@ fn a_returned_prompt_that_waits_for_sign_in_gets_the_notice_once_and_no_second_r
     needs_login(&mut state, &mut pane(), &mut changes).unwrap();
     assert!(changes.messages.is_empty());
 }
+
+fn active_prompt(id: &str) -> soyeht_protocol::PromptItem {
+    soyeht_protocol::PromptItem {
+        prompt_id: id.into(),
+        text: "hello".into(),
+        origin: PromptOrigin::Human,
+        status: soyeht_protocol::PromptStatus::Active,
+        queued_at: "now".into(),
+        generation: Some(1),
+        attachments: None,
+        agent_message: None,
+    }
+}
+
+fn rpc_error(message: &str, data: Option<Value>) -> soyeht_acp::RpcError {
+    soyeht_acp::RpcError {
+        code: -32603,
+        message: message.into(),
+        data,
+    }
+}
+
+#[test]
+fn rpc_errors_use_their_cause_in_prompt_auth_and_logout_responses() {
+    let (store, directory) = crate::agents::state::tests::scratch_store();
+    let mut state = offering(json!([{"id": "login", "name": "Login"}]));
+    state.options = Options::from_response(&json!({"configOptions": [{
+        "id": "model",
+        "name": "Model",
+        "category": "model",
+        "type": "select",
+        "currentValue": "model-a",
+        "options": [{"value": "model-a", "name": "Model A"}]
+    }]}))
+    .unwrap();
+
+    state.active = Some(active_prompt("p1"));
+    let refusal = rpc_error(
+        "Internal error",
+        Some(json!({
+            "details": "Your coding plan package has expired and is temporarily unavailable"
+        })),
+    );
+    let mut changes = Changes::default();
+    prompt_response(
+        &store,
+        &mut state,
+        &mut pane(),
+        "p1",
+        &mut changes,
+        Err(refusal),
+        (0, "now"),
+    )
+    .unwrap();
+    assert_eq!(
+        changes.model_refusal.as_ref().map(|r| r.model_id.as_str()),
+        Some("model-a")
+    );
+    assert!(
+        changes.messages[0]
+            .text
+            .contains("Your coding plan package has expired")
+    );
+
+    state.active = Some(active_prompt("p2"));
+    let mut bare_changes = Changes::default();
+    let bare = rpc_error("Internal error", None);
+    prompt_response(
+        &store,
+        &mut state,
+        &mut pane(),
+        "p2",
+        &mut bare_changes,
+        Err(bare),
+        (0, "now"),
+    )
+    .unwrap();
+    assert_eq!(bare_changes.messages[0].text, "Agent error: Internal error");
+
+    let mut auth_changes = Changes::default();
+    let auth_err = rpc_error("Internal error", Some(json!({"details": "Token expired"})));
+    auth_response(&mut state, &pane(), &mut auth_changes, Err(auth_err)).unwrap();
+    assert_eq!(
+        auth_changes.events[0].1["reason"],
+        "Internal error: Token expired"
+    );
+
+    let mut outgoing = Changes::default();
+    call(
+        &mut state,
+        &mut outgoing,
+        "logout",
+        json!({}),
+        &Purpose::Logout,
+        0,
+    )
+    .unwrap();
+    let Message::Request { id, .. } = outgoing.outgoing.remove(0) else {
+        panic!("expected logout request");
+    };
+    let logout_err = rpc_error("Internal error", Some(json!({"errorKind": "rate_limited"})));
+    let runtime = Runtime {
+        data_directory: &directory,
+        now_ms: 0,
+        timestamp: "now",
+    };
+    let mut logout_changes = Changes::default();
+    let reply = Message::Response {
+        id,
+        result: Err(logout_err),
+    };
+    response(
+        &store,
+        &runtime,
+        &mut state,
+        &mut pane(),
+        reply,
+        &mut logout_changes,
+    )
+    .unwrap();
+    assert_eq!(
+        logout_changes.events[0].1["reason"],
+        "Signing out failed: Internal error: rate_limited"
+    );
+    crate::test_paths::remove_after(store, &directory);
+}

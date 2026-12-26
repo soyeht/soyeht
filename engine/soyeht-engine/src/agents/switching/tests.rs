@@ -559,3 +559,117 @@ fn a_switch_never_leaves_an_empty_queue_paused() {
     assert!(state.queue_paused, "the interruption still holds a message");
     assert!(events.is_empty());
 }
+
+fn fail_switch_in_phase(
+    core: &mut Core,
+    phase: Phase,
+    phrase: &str,
+) -> (Pane, State, Value, String) {
+    arm_switch(core, Instant::now() + SWITCH_TIMEOUT);
+    await_switch_result(core);
+    let agent = core.agents.get_mut("agent").unwrap();
+    agent.state.queue_paused = true;
+    agent.state.phase = phase;
+    let stored = &mut core.panes.get_mut("agent").unwrap().stored;
+    stored.pane.phrase = phrase.into();
+    core.restore_failed_switch("agent", "The selected harness exited during startup", None)
+        .unwrap();
+    let pane = core.panes["agent"].stored.pane.clone();
+    let state = core.agents.agent("agent").state.clone();
+    let event = events_named(core, event::PANE_HARNESS_SWITCH_FAILED)
+        .pop()
+        .unwrap()
+        .params;
+    let last_text = core
+        .store
+        .agent_transcript("agent", None, 10)
+        .unwrap()
+        .items
+        .pop()
+        .unwrap()
+        .text;
+    (pane, state, event, last_text)
+}
+
+#[test]
+fn a_failed_switch_keeps_a_faulted_or_starting_pane_in_its_own_state() {
+    let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+    core.agents
+        .get_mut("agent")
+        .unwrap()
+        .state
+        .enqueue("waiting".into(), PromptOrigin::Human, "now".into())
+        .unwrap();
+    let (pane, state, event, text) =
+        fail_switch_in_phase(&mut core, Phase::Faulted, "Agent process exited");
+    assert_eq!(pane.state, PaneState::Dead);
+    assert_eq!(pane.phrase, "Agent process exited");
+    assert_eq!(state.phase, Phase::Faulted);
+    assert!(!state.queue_paused);
+    assert_eq!(state.queue.len(), 1);
+    assert_eq!(event["restored"], false);
+    assert_eq!(
+        text,
+        "The switch to Other failed. The original agent session has stopped."
+    );
+    crate::test_paths::remove_after(core, directory);
+
+    for (phase, expected_phrase, expected_sentence) in [
+        (
+            Phase::NeedsLogin,
+            "Sign-in required",
+            "The original agent session requires sign-in.",
+        ),
+        (
+            Phase::Opening,
+            "Starting agent session",
+            "The original agent session is still starting.",
+        ),
+    ] {
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let (pane, _, event, text) = fail_switch_in_phase(&mut core, phase, "Switching to Other");
+        assert_eq!(pane.state, PaneState::Starting);
+        assert_eq!(pane.phrase, expected_phrase);
+        assert_eq!(event["restored"], false);
+        assert_eq!(
+            text,
+            format!("The switch to Other failed. {expected_sentence}")
+        );
+        crate::test_paths::remove_after(core, directory);
+    }
+}
+
+#[test]
+fn a_switch_waits_for_a_sign_in_terminal_and_the_old_agent_does_not_restart_under_it() {
+    let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+    let params = PaneHarnessSwitchParams {
+        pane_id: "agent".into(),
+        harness: "other".into(),
+        model: None,
+        effort: None,
+        acknowledged_package: None,
+        idempotency_key: "key".into(),
+    };
+    for phase in [Phase::Initializing, Phase::ProbeNew, Phase::Ready] {
+        core.agents.get_mut("agent").unwrap().state.phase = phase;
+        assert!(core.switchable(&params).is_ok());
+    }
+    core.agents.get_mut("agent").unwrap().state.login_pane_id = Some("login".into());
+    let error = core.switchable(&params).unwrap_err();
+    assert_eq!(errors::kind(&error), soyeht_protocol::ErrorKind::PaneBusy);
+
+    core.agents.get_mut("agent").unwrap().state.login_pane_id = None;
+    arm_switch(&mut core, Instant::now() + SWITCH_TIMEOUT);
+    await_switch_result(&mut core);
+    core.agents.get_mut("agent").unwrap().state.phase = Phase::RestartAfterProbe;
+    let generation = core.panes["agent"].stored.pane.generation;
+    core.advance_pass("agent").unwrap();
+    core.panes.get_mut("agent").unwrap().stored.pane.state = PaneState::Dead;
+    core.poll_agent("agent").unwrap();
+    assert_eq!(core.panes["agent"].stored.pane.generation, generation);
+    assert_eq!(
+        core.agents.agent("agent").state.phase,
+        Phase::RestartAfterProbe
+    );
+    crate::test_paths::remove_after(core, directory);
+}
