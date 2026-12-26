@@ -368,6 +368,14 @@ impl Change<'_> {
         Ok(())
     }
 
+    pub fn abandon_file_replacement(&self, operation_id: &str) -> Result<bool> {
+        let removed = self.transaction.execute(
+            "DELETE FROM editor_replace_operations WHERE operation_id=?1",
+            [operation_id],
+        )?;
+        Ok(removed == 1)
+    }
+
     fn stage_replacement_file(&self, file: &EditorFile) -> Result<()> {
         let previous = self
             .transaction
