@@ -31,6 +31,8 @@ fun Workspaces(model: AppModel) {
 
 @Composable
 private fun TabletWorkspaces(model: AppModel) {
+    val shown = model.workspace?.workspaceId
+    LaunchedEffect(shown) { if (shown != null) model.keepWhenNarrow(shown) }
     Column(Modifier.fillMaxSize()) {
         WorkspaceTopBar(model)
         ConnectionNotice(model)

@@ -12,7 +12,7 @@ use crate::{
     wire_kind,
 };
 use soyeht_platform::{
-    fs::{LockError, PTYD_LOCK, lock_singleton},
+    fs::{LockError, PTYD_LOCK, lock_singleton_at_start},
     local::{BindError, ProvedListener, Stream, peer_is_same_user, remove_proved},
     log::{self, repeats::Repeats},
     program::Stop,
@@ -140,7 +140,7 @@ pub fn run(
     when_alone: impl FnOnce(),
     before_exit: impl FnOnce() + Send + 'static,
 ) -> Result<()> {
-    let _lock = match lock_singleton(directory, PTYD_LOCK) {
+    let _lock = match lock_singleton_at_start(directory, PTYD_LOCK) {
         Ok(lock) => lock,
         Err(LockError::Held) => return Err(Error::AlreadyRunning),
         Err(LockError::Io(error)) => return Err(error.into()),

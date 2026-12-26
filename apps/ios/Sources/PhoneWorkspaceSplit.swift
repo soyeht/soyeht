@@ -68,6 +68,9 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
       reconcile(current, previous: previous)
       showRequestedPane()
     }
+    .onChange(of: selection) { _, paneId in
+      if paneId == nil { client.select(nil) }
+    }
     .onChange(of: requestedPaneId) { showRequestedPane() }
     .onChange(of: fillsDetail) { reconcile(order, previous: order) }
     // The state arrives before the connection is declared up: a pane that closed while the

@@ -302,12 +302,7 @@ impl Core {
         )?;
         let released = super::queue_released(pane, &checkpoint, &mut state);
         let mut saved = self.pane(pane)?.stored.clone();
-        saved.pane.state = if state.active.is_some() {
-            PaneState::Working
-        } else {
-            PaneState::Idle
-        };
-        saved.pane.phrase = "Original agent session restored".into();
+        let (outcome, restored) = restore_original_pane(&state, &mut saved);
         let target = if checkpoint.to_name.is_empty() {
             &checkpoint.to_harness
         } else {
@@ -318,7 +313,7 @@ impl Core {
             saved.pane.generation,
             TranscriptRole::System,
             TranscriptKind::System,
-            format!("The switch to {target} failed. The original agent session is still running."),
+            format!("The switch to {target} failed. {outcome}"),
             true,
         )?;
         let mut changes = Changes {
@@ -334,7 +329,7 @@ impl Core {
         changes.events.push((
             event::PANE_HARNESS_SWITCH_FAILED.into(),
             json!({"paneId":pane,"fromHarness":checkpoint.from_harness,
-                "toHarness":checkpoint.to_harness,"reason":reason,"restored":true}),
+                "toHarness":checkpoint.to_harness,"reason":reason,"restored":restored}),
         ));
         self.commit_agent(saved, state, changes, None, json!({}))?;
         Ok(())
@@ -360,6 +355,39 @@ impl Core {
             json!({}),
         )?;
         Ok(())
+    }
+}
+
+/// What becomes of the original pane when a switch fails: its state and phrase, the
+/// sentence that follows "The switch to {target} failed.", and whether its session was restored.
+fn restore_original_pane(
+    state: &State,
+    saved: &mut crate::model::StoredPane,
+) -> (&'static str, bool) {
+    match state.phase {
+        Phase::Ready => {
+            saved.pane.state = if state.active.is_some() {
+                PaneState::Working
+            } else {
+                PaneState::Idle
+            };
+            saved.pane.phrase = "Original agent session restored".into();
+            ("The original agent session is still running.", true)
+        }
+        Phase::Faulted => {
+            saved.pane.state = PaneState::Dead;
+            ("The original agent session has stopped.", false)
+        }
+        Phase::NeedsLogin => {
+            saved.pane.state = PaneState::Starting;
+            saved.pane.phrase = "Sign-in required".into();
+            ("The original agent session requires sign-in.", false)
+        }
+        _ => {
+            saved.pane.state = PaneState::Starting;
+            saved.pane.phrase = "Starting agent session".into();
+            ("The original agent session is still starting.", false)
+        }
     }
 }
 

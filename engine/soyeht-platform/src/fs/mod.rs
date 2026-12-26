@@ -8,6 +8,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Read as _, Write as _},
     path::Path,
+    time::{Duration, Instant},
 };
 
 mod atomic;
@@ -256,6 +257,20 @@ impl From<io::Error> for LockError {
 /// and takes an exclusive lock on `name` inside it. The lock lasts as long as the returned file
 /// stays open, and the system drops it if the process ends.
 pub fn lock_singleton(directory: &Path, name: &str) -> Result<File, LockError> {
+    lock_singleton_within(directory, name, Duration::ZERO)
+}
+
+/// How long a starting program waits for a lock another one still has.
+const LOCK_HANDOVER: Duration = Duration::from_millis(300);
+
+/// [`lock_singleton`] for a program that starts, perhaps in the place of one that has just ended.
+/// A program that is killed while it starts a child leaves its lock with the child until the
+/// child's own program runs, so a lock that is held is tried again for a moment.
+pub fn lock_singleton_at_start(directory: &Path, name: &str) -> Result<File, LockError> {
+    lock_singleton_within(directory, name, LOCK_HANDOVER)
+}
+
+fn lock_singleton_within(directory: &Path, name: &str, wait: Duration) -> Result<File, LockError> {
     std::fs::create_dir_all(directory)?;
     set_private_dir(directory)?;
     let lock = OpenOptions::new()
@@ -265,7 +280,13 @@ pub fn lock_singleton(directory: &Path, name: &str) -> Result<File, LockError> {
         .truncate(false)
         .owner_only()
         .open_no_follow(&directory.join(name))?;
-    if system::try_lock(&lock)? {
+    let deadline = Instant::now() + wait;
+    let mut locked = system::try_lock(&lock)?;
+    while !locked && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+        locked = system::try_lock(&lock)?;
+    }
+    if locked {
         // The record only lets an uninstall find the program; a program that cannot write it
         // still runs, and the uninstall then says it could not end it.
         if let Err(error) = record_process(&lock) {
@@ -657,6 +678,23 @@ mod tests {
         crate::testing::eventually("a program could not take the lock", || {
             lock_singleton(&directory, ENGINE_LOCK).is_ok()
         });
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_starting_program_takes_a_lock_let_go_in_a_moment_and_not_one_that_is_kept() {
+        let _serial = crate::testing::serialize_processes();
+        let directory = scratch("singleton-handover");
+        let lock = lock_singleton(&directory, ENGINE_LOCK).unwrap();
+        let kept = lock_singleton_at_start(&directory, ENGINE_LOCK);
+        assert!(matches!(kept, Err(LockError::Held)));
+        let next = directory.clone();
+        let starting = std::thread::spawn(move || {
+            lock_singleton_within(&next, ENGINE_LOCK, Duration::from_secs(60)).is_ok()
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        drop(lock);
+        assert!(starting.join().unwrap());
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
