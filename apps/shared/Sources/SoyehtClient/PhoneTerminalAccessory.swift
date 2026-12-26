@@ -58,6 +58,11 @@
       CGSize(width: UIView.noIntrinsicMetric, height: PaneInteriorMetrics.touchTarget)
     }
 
+    override func willMove(toWindow newWindow: UIWindow?) {
+      super.willMove(toWindow: newWindow)
+      if newWindow == nil { stopRepeating() }
+    }
+
     func apply(_ colors: PhoneTerminalAccessoryColors) {
       self.colors = colors
       backgroundColor = colors.bar
@@ -160,7 +165,9 @@
       case .mouseReporting:
         terminal.allowMouseReporting.toggle()
         button.isSelected = !terminal.allowMouseReporting
-      case .dismissKeyboard: _ = terminal.resignFirstResponder()
+      case .dismissKeyboard:
+        stopRepeating()
+        _ = terminal.resignFirstResponder()
       case .arrow(let direction):
         let send: () -> Void = { [weak terminal] in
           guard let terminal else { return }
