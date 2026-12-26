@@ -29,8 +29,33 @@ pub(super) fn path_to_uri(path: &Path) -> Option<String> {
     }
 }
 
-/// The path a `file:` URI names, or `None` when the URI is not a plain local file URI.
-pub(super) fn uri_to_path(uri: &str) -> Option<PathBuf> {
+/// Whether two document URIs name the same local file, regardless of drive-letter case,
+/// percent-encoded colons, or the case of percent-encoding hex digits.
+pub(super) fn same_uri(left: &str, right: &str) -> bool {
+    if left == right {
+        return true;
+    }
+    matches!(
+        (canonical_uri(left), canonical_uri(right)),
+        (Some(a), Some(b)) if a == b
+    )
+}
+
+fn canonical_uri(uri: &str) -> Option<String> {
+    let text = decoded_path(uri)?;
+    let rest = text.strip_prefix('/')?;
+    let mut chars = rest.chars();
+    if let Some(drive) = chars.next().filter(char::is_ascii_alphabetic)
+        && let Some(after) = chars.as_str().strip_prefix(':')
+        && (after.is_empty() || after.starts_with('/'))
+    {
+        return Some(format!("/{}:{after}", drive.to_ascii_uppercase()));
+    }
+    Some(text)
+}
+
+/// The path text of a plain local file URI, with its percent-encoding undone.
+fn decoded_path(uri: &str) -> Option<String> {
     let encoded = uri.strip_prefix("file://")?;
     if !encoded.starts_with('/') || encoded.contains(['?', '#']) {
         return None;
@@ -42,7 +67,12 @@ pub(super) fn uri_to_path(uri: &str) -> Option<PathBuf> {
     if text.contains('\0') {
         return None;
     }
-    native_path(&text)
+    Some(text)
+}
+
+/// The path a `file:` URI names, or `None` when the URI is not a plain local file URI.
+pub(super) fn uri_to_path(uri: &str) -> Option<PathBuf> {
+    native_path(&decoded_path(uri)?)
 }
 
 #[cfg(not(windows))]
@@ -141,6 +171,32 @@ mod tests {
         ] {
             assert_eq!(uri_to_path(invalid), None);
         }
+    }
+
+    #[test]
+    fn same_uri_matches_across_drive_case_encoded_colon_and_hex_case() {
+        assert!(same_uri(
+            "file:///C:/work/main.rs",
+            "file:///c:/work/main.rs"
+        ));
+        assert!(same_uri(
+            "file:///C:/work/main.rs",
+            "file:///c%3A/work/main.rs"
+        ));
+        assert!(same_uri(
+            "file:///C:/work/main.rs",
+            "file:///c%3a/work/main.rs"
+        ));
+        assert!(same_uri(
+            "file:///tmp/caf%C3%A9.rs",
+            "file:///tmp/caf%c3%a9.rs"
+        ));
+        assert!(same_uri(
+            "file:///C:/caf%C3%A9/a%20b.rs",
+            "file:///c%3a/caf%c3%a9/a%20b.rs"
+        ));
+        assert!(!same_uri("file:///C:/work/a.rs", "file:///C:/work/b.rs"));
+        assert!(!same_uri("https:///tmp/a.rs", "file:///tmp/a.rs"));
     }
 
     #[test]

@@ -45,5 +45,8 @@ pub(crate) fn due(core: &Core, next: &mut Next) {
         if let Some(due) = parking::due_ms(core, server) {
             next.at_ms(core.now_ms(), due);
         }
+        if let Some(due) = server.next_request_timeout_ms() {
+            next.at_ms(core.now_ms(), due);
+        }
     }
 }

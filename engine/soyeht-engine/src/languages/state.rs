@@ -14,6 +14,9 @@ const REQUEST_LIMIT: usize = 128;
 /// The pending writes of one server that are stored, and that wait with no supervisor: half of
 /// what the store takes for its checkpoint.
 pub(super) const PENDING_WRITE_BYTES: usize = soyeht_protocol::limits::JSON_BYTES / 2;
+/// How long an unanswered LSP request may wait before the engine gives up on it: longer than a
+/// server takes to read a large project, during which some answer nothing.
+pub(super) const REQUEST_TIMEOUT_MS: i64 = 120_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenDocument {
@@ -79,6 +82,10 @@ pub struct Server {
     /// the log has it. At most one entry for each file of `diagnostics`: they go together.
     #[serde(skip)]
     pub(super) lost_diagnostics: BTreeMap<String, (usize, usize)>,
+    /// When each in-flight LSP request (by context, or `"initialize"`) was sent, by the engine's
+    /// clock. Not stored: an adopted process seeds deadlines on reconciliation.
+    #[serde(skip)]
+    pub(super) request_sent_ms: BTreeMap<String, i64>,
     /// Set only in the store: the checkpoint was too large, and is without what the server said.
     #[serde(default)]
     pub(super) cut: bool,
@@ -109,6 +116,8 @@ pub struct Completed {
     pub result: Value,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub transient: bool,
     #[serde(default)]
     pub public_result: Option<Value>,
 }
@@ -152,6 +161,7 @@ impl Server {
             held_receipts: BTreeSet::new(),
             skipped: Streak::once(),
             lost_diagnostics: BTreeMap::new(),
+            request_sent_ms: BTreeMap::new(),
             cut: false,
         })
     }
@@ -182,6 +192,7 @@ impl Server {
         self.detail = Some(detail.into());
         self.client = Client::default();
         self.decoder = Decoder::default();
+        self.request_sent_ms.clear();
         self.cut = false;
         self.skipped.succeed();
         self.forget_writes();
@@ -203,7 +214,68 @@ impl Server {
             .collect();
         self.requests
             .retain(|context, _| !dropped.contains(context));
+        for context in &dropped {
+            self.client.forget_context(context);
+            self.request_sent_ms.remove(context);
+        }
         dropped
+    }
+
+    pub(super) fn note_request_sent(&mut self, context: &str, now_ms: i64) {
+        self.request_sent_ms.insert(context.to_owned(), now_ms);
+    }
+
+    pub(super) fn next_request_timeout_ms(&self) -> Option<i64> {
+        self.request_sent_ms
+            .values()
+            .min()
+            .map(|sent| sent.saturating_add(REQUEST_TIMEOUT_MS))
+    }
+
+    /// Seeds deadlines for in-flight requests of an adopted process after an engine restart.
+    pub(super) fn seed_request_timeouts(&mut self, now_ms: i64) {
+        if self.state != LspState::Ready && self.client.has_context("initialize") {
+            self.request_sent_ms
+                .entry("initialize".into())
+                .or_insert(now_ms);
+        }
+        for context in self.requests.keys() {
+            if !self.completed.contains_key(context) && self.client.has_context(context) {
+                self.request_sent_ms
+                    .entry(context.clone())
+                    .or_insert(now_ms);
+            }
+        }
+    }
+
+    /// Gives up on requests that have waited past `REQUEST_TIMEOUT_MS`, freeing their client
+    /// slots. Returns whether `initialize` timed out and the expired request contexts.
+    pub(super) fn expire_requests(&mut self, now_ms: i64) -> (bool, Vec<String>) {
+        let init_expired = self.state != LspState::Ready
+            && self
+                .request_sent_ms
+                .get("initialize")
+                .is_some_and(|sent| now_ms.saturating_sub(*sent) >= REQUEST_TIMEOUT_MS);
+        if init_expired {
+            self.request_sent_ms.remove("initialize");
+            self.client.forget_context("initialize");
+            return (true, Vec::new());
+        }
+        let expired: Vec<_> = self
+            .request_sent_ms
+            .iter()
+            .filter(|(context, sent)| {
+                context.as_str() != "initialize"
+                    && now_ms.saturating_sub(**sent) >= REQUEST_TIMEOUT_MS
+            })
+            .map(|(context, _)| context.clone())
+            .collect();
+        for context in &expired {
+            self.request_sent_ms.remove(context);
+            self.requests.remove(context);
+            self.client.forget_context(context);
+        }
+        (false, expired)
     }
 
     pub fn status(&self) -> LspServerStatus {
@@ -277,6 +349,10 @@ impl Server {
             .map(|(context, _)| context.clone())
             .collect();
         self.requests.retain(|context, _| !stale.contains(context));
+        for context in &stale {
+            self.client.forget_context(context);
+            self.request_sent_ms.remove(context);
+        }
         self.completed
             .retain(|context, _| self.requests.contains_key(context));
         self.completed_order
@@ -317,6 +393,8 @@ impl Server {
         self.requests.remove(context);
         self.completed.remove(context);
         self.completed_order.retain(|item| item != context);
+        self.client.forget_context(context);
+        self.request_sent_ms.remove(context);
     }
 
     pub(super) fn save_completed(
@@ -325,7 +403,9 @@ impl Server {
         kind: RequestKind,
         result: Value,
         error: Option<String>,
+        transient: bool,
     ) {
+        self.request_sent_ms.remove(&context);
         if self
             .completed
             .insert(
@@ -334,6 +414,7 @@ impl Server {
                     kind,
                     result,
                     error,
+                    transient,
                     public_result: None,
                 },
             )

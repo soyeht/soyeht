@@ -146,7 +146,7 @@ impl Call<'_> {
     /// `GIT_ALLOW_PROTOCOL` takes, so a program-backed transport (`ext::`) is never spoken.
     /// `GIT_SSH_COMMAND` replaces the person's `core.sshCommand`: ssh keeps its own configuration
     /// and agent, and only its questions are gone. One place for every command that reaches a
-    /// remote: the clone of a target and the push of a source.
+    /// remote: the clone of a target, the fetch of a target, and the push of a source.
     pub(super) fn remote_access(self, protocols: &str) -> Self {
         self.env("GIT_ALLOW_PROTOCOL", protocols)
             .env("GCM_INTERACTIVE", "never")
