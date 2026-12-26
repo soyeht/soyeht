@@ -248,17 +248,18 @@ private final class RateLimitRetryProbe {
   #expect(UsagePresentation(reading).unavailableMessage == "Codex not found on the computer.")
 }
 
-@MainActor @Test func usageRefreshCoalescesConcurrentCallsAndHonorsTheWireInterval() async throws {
+@MainActor @Test func usageRefreshCoalescesConcurrentCallsAndLeavesTheRateLimitToTheEngine()
+  async throws
+{
   let fetchedAt = "2026-09-15T12:00:00Z"
   let refreshed = reading(.claude, used: 0.6, fetchedAt: fetchedAt)
   let probe = UsageRefreshProbe(result: UsageRefreshResult(providers: [refreshed]))
   let usage = UsageReplica()
-  let now = try #require(UsageTimestamp.date(from: fetchedAt))
 
-  async let first: Void = usage.refresh(.claude, now: now) { provider in
+  async let first: Void = usage.refresh(.claude) { provider in
     try await probe.run(provider)
   }
-  async let second: Void = usage.refresh(.claude, now: now) { provider in
+  async let second: Void = usage.refresh(.claude) { provider in
     try await probe.run(provider)
   }
   _ = try await (first, second)
@@ -266,15 +267,32 @@ private final class RateLimitRetryProbe {
   #expect(probe.calls == 1)
   #expect(usage.readings.first?.primary?.used == 0.6)
 
-  try await usage.refresh(.claude, now: now.addingTimeInterval(29)) { provider in
-    try await probe.run(provider)
-  }
-  #expect(probe.calls == 1)
-
-  try await usage.refresh(.claude, now: now.addingTimeInterval(30)) { provider in
+  // A recent background reading does not block a manual refresh on the client.
+  try await usage.refresh(.claude) { provider in
     try await probe.run(provider)
   }
   #expect(probe.calls == 2)
+}
+
+@Test func refreshNoticeExplainsEngineRefusalsInPlainWords() {
+  let limited = ClientFailure.remote(ErrorKind.rate_limited.rawValue, "limit", retryAfterSec: 12)
+  #expect(UsageReplica.refreshNotice(for: limited) == "Wait 12s before refreshing again.")
+  let limitedNoSeconds = ClientFailure.remote(
+    ErrorKind.rate_limited.rawValue, "limit", retryAfterSec: nil)
+  #expect(
+    UsageReplica.refreshNotice(for: limitedNoSeconds) == "Wait a moment before refreshing again.")
+  #expect(
+    UsageReplica.refreshNotice(for: ClientFailure.disconnected) == "Not connected to the engine.")
+}
+
+@Test func readingAgeUsesUpdatedForCurrentAndAsOfForStale() throws {
+  let fetchedAt = "2026-09-12T12:00:00Z"
+  let base = try #require(UsageTimestamp.date(from: fetchedAt))
+  let ok = reading(.claude, state: .ok, fetchedAt: fetchedAt)
+  let stale = reading(.claude, state: .stale, fetchedAt: fetchedAt)
+  #expect(UsageTimeText.age(of: ok, now: base.addingTimeInterval(5)) == "updated just now")
+  #expect(UsageTimeText.age(of: ok, now: base.addingTimeInterval(900)) == "updated 15m ago")
+  #expect(UsageTimeText.age(of: stale, now: base.addingTimeInterval(5)).hasPrefix("as of "))
 }
 
 @MainActor @Test func usageRefreshWaitsForAnAuthorizedConnection() async {
@@ -309,6 +327,43 @@ private final class RateLimitRetryProbe {
   #expect(probe.waits == [17])
 }
 
+@MainActor @Test func repeatedDetailsRefreshesQueueAtMostOneDelayedRetryPerProvider() async {
+  let probe = RateLimitRetryProbe()
+  let client = EngineClient(socket: "/tmp/sn-usage-retry-coalesce/engine.sock")
+  var releaseWait: CheckedContinuation<Void, Never>?
+
+  let wait: @MainActor @Sendable (UInt32) async throws -> Void = { seconds in
+    try await probe.wait(seconds)
+    await withCheckedContinuation { continuation in
+      releaseWait = continuation
+    }
+  }
+  let first = Task { @MainActor in
+    do {
+      try await client.refreshUsageAfterRateLimitOnce(.claude, wait: wait) {
+        try await probe.fail(17)
+      }
+    } catch {}
+  }
+  while releaseWait == nil { await Task.yield() }
+
+  let second = Task { @MainActor in
+    do {
+      try await client.refreshUsageAfterRateLimitOnce(.claude, wait: wait) {
+        try await probe.fail(17)
+      }
+    } catch {}
+  }
+  await Task.yield()
+  #expect(probe.waits == [17])
+  #expect(probe.calls == 1)
+
+  releaseWait?.resume()
+  _ = await (first.value, second.value)
+  #expect(probe.waits == [17])
+  #expect(probe.calls == 2)
+}
+
 @MainActor @Test func resettingTheReplicaForgetsEveryReading() {
   let usage = UsageReplica()
   usage.load([reading(.claude), reading(.codex)])
@@ -332,13 +387,12 @@ private final class RateLimitRetryProbe {
   async throws
 {
   let fetchedAt = "2026-09-15T12:00:00Z"
-  let now = try #require(UsageTimestamp.date(from: fetchedAt))
   let result = UsageRefreshResult(providers: [reading(.claude, fetchedAt: fetchedAt)])
   let usage = UsageReplica()
   let probe = UsageRefreshProbe(result: result)
 
   let old = Task { @MainActor in
-    try await usage.refresh(.claude, now: now) { _ in
+    try await usage.refresh(.claude) { _ in
       try await Task.sleep(for: .seconds(30))
       return result
     }
@@ -346,12 +400,12 @@ private final class RateLimitRetryProbe {
   await Task.yield()
   usage.cancelInFlight()
   let newer = Task { @MainActor in
-    try await usage.refresh(.claude, now: now) { provider in try await probe.run(provider) }
+    try await usage.refresh(.claude) { provider in try await probe.run(provider) }
   }
   await Task.yield()
   _ = await old.result
   // The cancelled refresh has finished; the newer one still holds the key, so this joins it.
-  try await usage.refresh(.claude, now: now) { provider in try await probe.run(provider) }
+  try await usage.refresh(.claude) { provider in try await probe.run(provider) }
   _ = try await newer.value
 
   #expect(probe.calls == 1)

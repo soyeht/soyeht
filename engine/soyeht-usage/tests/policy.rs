@@ -103,3 +103,17 @@ fn a_changed_follow_is_read_ahead_of_the_interval_but_not_faster_than_a_click() 
     assert!(!policy.changed_due(&CODEX, 1_029));
     assert!(policy.changed_due(&CODEX, 1_030));
 }
+
+#[test]
+fn a_clock_that_goes_backwards_counts_as_due_and_marks_future_readings_stale() {
+    let mut policy = RefreshPolicy::default();
+    policy.record_manual(&CODEX, 1_000);
+    policy.record(&CODEX, 1_000, None);
+    assert_eq!(policy.manual(&CODEX, 999), ManualRefresh::Ready);
+    assert!(policy.automatic_due(&CODEX, 999, None));
+    assert!(policy.changed_due(&CODEX, 999));
+
+    let shown = reading("later");
+    assert_eq!(shown.for_display(940).state, UsageState::Ok);
+    assert_eq!(shown.for_display(939).state, UsageState::Stale);
+}

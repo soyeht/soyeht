@@ -43,9 +43,10 @@ fn reconnect_adopts_the_same_shell_and_spawn_and_close_are_idempotent() {
     wait_text(&mut client, &instance.instance_id, &mut offset, "31 92");
     close(&mut client, &instance);
     close(&mut client, &instance);
-    let closed = spawn(&mut client, config);
-    assert!(closed.closed);
-    assert_eq!(closed.instance_id, instance.instance_id);
+    let registry: serde_json::Value =
+        serde_json::from_slice(&fs::read(daemon.directory.join("ptyd-registry.json")).unwrap())
+            .unwrap();
+    assert!(registry["instances"].as_object().unwrap().is_empty());
     let Response::Instances(instances) = client.request(Request::List).unwrap() else {
         panic!("expected list");
     };
@@ -153,45 +154,39 @@ fn output_overflow_is_explicit_and_does_not_block_the_child() {
 }
 
 #[test]
-fn registry_write_failure_does_not_close_a_live_process_or_advance_authority() {
+fn registry_write_failure_refuses_hello_with_an_error_frame_and_still_closes_live_processes() {
     let (daemon, mut client) = Daemon::start();
     let config = daemon.shell();
-    let instance = spawn(&mut client, config.clone());
+    let instance = spawn(&mut client, config);
     // A directory in the registry's place: the rename of a save over it fails.
     let blocked = daemon.directory.join("ptyd-registry.json");
     fs::remove_file(&blocked).unwrap();
     fs::create_dir(&blocked).unwrap();
+    // A new engine's Hello gets an error frame rather than a dropped connection, and does not
+    // advance authority.
+    assert!(matches!(
+        Client::connect(&daemon.directory.join("ptyd.sock"), 2),
+        Err(soyeht_ptyd::Error::Remote { ref kind, .. })
+            if kind == soyeht_ptyd::wire_kind::OPERATION_FAILED
+    ));
+    // Closing still ends the process and answers Ok even when the registry cannot be written.
     assert!(matches!(
         client
             .request(Request::Close {
                 instance_id: instance.instance_id.clone()
             })
             .unwrap(),
-        Response::Error { .. }
-    ));
-    assert!(!spawn(&mut client, config).closed);
-    assert!(Client::connect(&daemon.directory.join("ptyd.sock"), 2).is_err());
-    input(
-        &mut client,
-        &instance.instance_id,
-        "printf 'still:%s\\n' $$\n",
-    );
-    wait_text(
-        &mut client,
-        &instance.instance_id,
-        &mut 0,
-        &format!("still:{}", instance.pid),
-    );
-    fs::remove_dir(blocked).unwrap();
-    let mut newer = daemon.connect(2);
-    assert!(matches!(
-        newer
-            .request(Request::Close {
-                instance_id: instance.instance_id
-            })
-            .unwrap(),
         Response::Ok
     ));
+    wait_until_ended(instance.pid);
+    fs::remove_dir(&blocked).unwrap();
+    let mut newer = daemon.connect(2);
+    let Response::Instances(instances) = newer.request(Request::List).unwrap() else {
+        panic!("expected list");
+    };
+    assert!(instances.is_empty());
+    let registry: serde_json::Value = serde_json::from_slice(&fs::read(&blocked).unwrap()).unwrap();
+    assert!(registry["instances"].as_object().unwrap().is_empty());
 }
 
 fn assert_private_diagnostic(daemon: &Daemon, instance_id: &str) {

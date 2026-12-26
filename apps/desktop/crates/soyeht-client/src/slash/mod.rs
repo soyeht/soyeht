@@ -120,8 +120,8 @@ impl<'a> Catalog<'a> {
             .collect()
     }
 
-    /// The prompt to send for composer text. Only `/skill arguments` for a skill the harness
-    /// does not advertise under its own name changes.
+    /// The prompt to send for composer text. A `/skill` for a Soyeht skill uses the harness's
+    /// `$name` copy first, then its bare `name`, otherwise points the agent at `SKILL.md`.
     pub fn prompt(&self, text: &str) -> String {
         let Some(rest) = text.strip_prefix('/') else {
             return text.to_owned();
@@ -136,22 +136,25 @@ impl<'a> Catalog<'a> {
             }
             None => (rest, ""),
         };
-        if name.is_empty() || self.commands.iter().any(|command| command.name == name) {
+        if name.is_empty() {
             return text.to_owned();
         }
         let Some(skill) = self.skills.iter().find(|skill| skill.name == name) else {
             return text.to_owned();
         };
-        let harness_copy = self
+        if self
             .commands
             .iter()
-            .any(|command| command.name.strip_prefix('$') == Some(name));
-        if harness_copy {
+            .any(|command| command.name.strip_prefix('$') == Some(name))
+        {
             return if arguments.is_empty() {
                 format!("${name}")
             } else {
                 format!("${name} {arguments}")
             };
+        }
+        if self.commands.iter().any(|command| command.name == name) {
+            return text.to_owned();
         }
         let request = format!(
             "Use the Soyeht skill \"{name}\": read {} and follow it.",

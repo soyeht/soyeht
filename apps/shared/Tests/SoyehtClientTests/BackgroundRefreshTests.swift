@@ -113,10 +113,10 @@ private let refused: @MainActor (RequestMethod) throws -> JsonValue = { _ in
 }
 
 @MainActor @Test func theSlashSourcesOfAComposerThatTimeOutRaiseNoAlert() async {
-  // The skills fail.
+  // The skills fail, and the commands, which are asked for all the same.
   let skills = engine(Asked(), answer: timesOut)
   await skills.loadSlashSources(paneId: "a")
-  #expect(skills.quietFailures == 1)
+  #expect(skills.quietFailures == 2)
   #expect(skills.problem == nil)
   // The skills load and the commands fail.
   let commands = engine(Asked()) { method in

@@ -104,9 +104,15 @@ impl<C: Commands> Manager<'_, C> {
     }
 
     pub(super) fn launchd_stop(&self, component: Component) -> Result<()> {
-        let target = self.launchd_target(component)?;
-        if self.launchd_job(&target)?.is_some() {
-            self.require("launchctl bootout", LAUNCHCTL, &["bootout", &target])?;
+        // An agent installed over SSH runs in `user/<uid>`, while one from a desktop login runs in
+        // `gui/<uid>`. Stop and uninstall take it out of both.
+        let label = self.name(component);
+        let uid = &self.layout.user_id;
+        for domain in [format!("gui/{uid}"), format!("user/{uid}")] {
+            let target = format!("{domain}/{label}");
+            if self.launchd_job(&target)?.is_some() {
+                self.require("launchctl bootout", LAUNCHCTL, &["bootout", &target])?;
+            }
         }
         Ok(())
     }
