@@ -18,12 +18,11 @@ use crate::{
     views::selectable::clear_selection,
 };
 use gpui::{
-    App, AppContext, Bounds, ClipboardEntry, ClipboardItem, Context, Div, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, Focusable, HighlightStyle,
-    InteractiveElement, IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement, Pixels, Render, SharedString, Styled, StyledText, TextLayout,
-    UTF16Selection, Window, canvas, combine_highlights, div, fill, point, prelude::FluentBuilder,
-    px, rgb, size,
+    App, AppContext, Bounds, ClipboardItem, Context, Div, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, HighlightStyle, InteractiveElement,
+    IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
+    ParentElement, Pixels, Render, SharedString, Styled, StyledText, TextLayout, UTF16Selection,
+    Window, canvas, combine_highlights, div, fill, point, prelude::FluentBuilder, px, rgb, size,
 };
 use soyeht_client::{
     editor::{keys::Chord, selection::Motion},
@@ -283,7 +282,7 @@ impl ComposerField {
     /// Pastes the clipboard's text; files and pictures are for the owner, who may attach them.
     fn paste(&mut self, cx: &mut Context<Self>) {
         match cx.read_from_clipboard() {
-            Some(item) if carries_files(&item) => cx.emit(ComposerEvent::Attach),
+            Some(item) if crate::attach::carries_files(&item) => cx.emit(ComposerEvent::Attach),
             Some(item) => {
                 if let Some(text) = item.text() {
                     self.draft.insert(&text);
@@ -291,6 +290,21 @@ impl ComposerField {
             }
             None => {}
         }
+    }
+
+    fn paste_action(
+        &mut self,
+        _: &crate::workbench::Paste,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.draft.is_composing() {
+            return;
+        }
+        self.goal_x = None;
+        self.paste(cx);
+        self.edited(true, cx);
+        cx.notify();
     }
 
     /// The offset of the text under a window position.
@@ -439,6 +453,7 @@ impl Render for ComposerField {
             .relative()
             .track_focus(&self.focus)
             .key_context("ComposerField")
+            .on_action(cx.listener(Self::paste_action))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .child(text)
@@ -647,16 +662,6 @@ impl EntityInputHandler for ComposerField {
     }
 }
 
-/// Whether a paste is files or a picture rather than text.
-fn carries_files(item: &ClipboardItem) -> bool {
-    item.entries().iter().any(|entry| {
-        matches!(
-            entry,
-            ClipboardEntry::ExternalPaths(_) | ClipboardEntry::Image(_)
-        )
-    })
-}
-
 /// The edit a key press asks of a text field, if it asks one.
 pub(crate) fn edit_of(keystroke: &Keystroke) -> Option<Edit> {
     edit(&chord_of(keystroke), shortcuts::ON_MAC)
@@ -755,5 +760,23 @@ mod tests {
         let flat = Bounds::new(point(px(10.0), px(10.0)), size(px(100.0), px(0.0)));
         assert!(!on_field(Some(flat), point(px(50.0), px(10.0))));
         assert!(!on_field(None, point(px(50.0), px(10.0))));
+    }
+
+    #[gpui::test]
+    fn pasting_text_with_an_image_inserts_text_into_a_field(cx: &mut gpui::TestAppContext) {
+        let palette = crate::theme::ThemeName::DEFAULT.palette();
+        let field = cx.new(|cx| ComposerField::new(palette, cx));
+        let image = gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1, 2, 3]);
+        let text = ClipboardItem::new_string("cell".into())
+            .entries
+            .pop()
+            .unwrap();
+        field.update(cx, |field, cx| {
+            cx.write_to_clipboard(ClipboardItem {
+                entries: vec![gpui::ClipboardEntry::Image(image), text],
+            });
+            field.paste(cx);
+        });
+        cx.read(|cx| assert_eq!(field.read(cx).draft().text(), "cell"));
     }
 }

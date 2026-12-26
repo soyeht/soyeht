@@ -194,6 +194,10 @@ impl Core {
         let pane = params.pane_id.as_str();
         let state = self.agent_state(pane)?;
         crate::moves::refuse_busy(&self.pane(pane)?.stored.pane)?;
+        if state.login_pane_id.is_some() {
+            // Its terminal is the pane's: the person finishes the sign-in or cancels it first.
+            return Err(errors::pane_busy("Sign-in is still pending"));
+        }
         if self.agents.switch(pane).is_some()
             || state.harness_switch.is_some()
             || !state.retired_processes.is_empty()
