@@ -40,10 +40,18 @@ case "$programs" in
 esac
 prefix=${programs%/lib/soyeht-next}
 
-# A refused or cancelled --delete-data leaves the programs in place, so it can be run again.
-# $data holds only the two flags accepted above, so it is split on purpose.
-"$programs/soyeht" uninstall $data >/dev/null ||
+# A refused or cancelled --delete-data, or a hand-over from a Soyeht terminal, leaves the
+# programs in place. $data holds only the two flags accepted above, so it is split on purpose.
+output=$("$programs/soyeht" uninstall $data) ||
     fail "'soyeht uninstall' failed (see above); the programs were left in place"
+case "$output" in
+*'"handedOver": true'*)
+    echo "The programs stay for that run; run the same command again from a terminal outside Soyeht to remove them." >&2
+    exit 0
+    ;;
+*'"dataDeleted":'*) ;;
+*) fail "'soyeht uninstall' did not finish here; the programs were left in place" ;;
+esac
 
 if [ -f "$programs/.linger-turned-on" ] && [ "$linger" = restore ]; then
     user=$(id -un)

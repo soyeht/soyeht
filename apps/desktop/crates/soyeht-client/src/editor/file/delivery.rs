@@ -35,7 +35,7 @@ impl EditorFile {
     }
 
     fn send_after(&mut self, after: Duration) -> Vec<Effect> {
-        if self.offline || self.refusal.is_some() || self.waits_for_choice() {
+        if self.offline || self.refusal.is_some() || self.holds_for_choice() {
             return Vec::new();
         }
         let Some(out) = self.queue.send() else {
@@ -135,7 +135,7 @@ impl EditorFile {
         }
         // An answer the engine kept for a write sent twice can be older than what is known.
         if at_least(&result.file.revision, &self.doc.revision) {
-            self.doc = result.file;
+            self.adopt_doc(result.file);
         }
         self.changed_lines = result.changed_lines;
         // The engine took after all what it had refused, and nothing is left to decide.
@@ -144,6 +144,7 @@ impl EditorFile {
             self.kept = None;
         }
         let mut effects = self.flush();
+        effects.extend(self.send_held_choice());
         if !self.has_unsent() {
             self.lines = self.doc.line_count;
             effects.extend(self.settled());
@@ -193,6 +194,7 @@ impl EditorFile {
             }
             Unsent::Disconnected | Unsent::Refused(_) => Vec::new(),
         });
+        effects.extend(self.send_held_choice());
         let ended = if *why == Unsent::Disconnected {
             Ended::Lost
         } else {
@@ -211,9 +213,15 @@ impl EditorFile {
         self.pending = None;
         self.replaying = false;
         self.abandon();
-        // A format carries the range of text the discarded edits had changed: it is not made.
-        self.deferred
-            .retain(|step| !matches!(step, Deferred::Reload | Deferred::Format { .. }));
+        // A choice that waited for the discarded edits is not made. A format carries the range of
+        // text they had changed: it is not made either.
+        self.abandon_choice();
+        self.deferred.retain(|step| {
+            !matches!(
+                step,
+                Deferred::Reload | Deferred::Keep { .. } | Deferred::Format { .. }
+            )
+        });
         let mut effects = self.settled();
         effects.extend(self.reload());
         effects
@@ -243,6 +251,7 @@ impl EditorFile {
             self.search_held();
         }
         self.queue.stop();
+        self.abandon_choice();
         let gave_up = self.give_up_commands();
         self.discard_not_loaded();
         gave_up
@@ -289,11 +298,31 @@ impl EditorFile {
         self.deferred.clear();
         self.closes = Default::default();
         self.pin_asked = false;
+        self.abandon_choice();
+        self.drop_left_over_page();
+        self.restart_compare();
         if !self.has_unsent() {
             self.lines = doc.line_count;
         }
+        // A new connection takes the engine's word outright: it may count from lower than
+        // before, as after its database was restored.
+        let was_conflicted = self.doc.conflicted;
         self.doc = doc;
-        let mut effects = self.reload();
+        if !self.doc.conflicted {
+            self.say_nothing();
+        }
+        // What waits to be sent was typed on that page, and goes on being typed there.
+        let behind = !self.has_unsent()
+            && self
+                .page
+                .as_ref()
+                .is_some_and(|page| page.revision != self.doc.revision);
+        let mut effects = if behind {
+            self.page_fell_behind(was_conflicted);
+            self.reread()
+        } else {
+            self.reload()
+        };
         effects.extend(self.flush());
         effects
     }

@@ -179,6 +179,11 @@ impl WriteQueue {
         self.seen_disk == disk
     }
 
+    /// The person chose the draft over the disk version `disk`.
+    pub fn saw(&mut self, disk: &str) {
+        disk.clone_into(&mut self.seen_disk);
+    }
+
     /// The engine will not take what waits.
     pub fn discard(&mut self) {
         self.batches.clear();

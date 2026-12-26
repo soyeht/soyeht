@@ -103,7 +103,8 @@ The newer installer runs over the older one. The install folder, the tasks and t
   are renamed back (`DeinitializeSetup`), so a failed upgrade leaves the old build as it was. A copy that
   still runs stays, and the next install or the uninstall removes it.
 - **The supervisor is never ended**, since it holds the terminals (contract 07). When something was running
-  the installer compares `soyeht-ptyd --protocol-version` of the moved copy and of the new one:
+  the installer compares `soyeht-ptyd --protocol-version` of the oldest moved copy that could not be
+  deleted and of the new one:
   - *Same protocol* (the usual case), and no window left open: the old engine is ended. The terminals stay
     in the supervisor (contract 07: an engine restart loses nothing), and the new engine is started by the
     next window (ADR 0102) or by its login task (Task Scheduler restarts it at once). A window-started
@@ -148,10 +149,11 @@ question, "Also delete your data?", with No as the default (a silent removal kee
 the lid action, keeps the data; ADR 0118, skipped when `soyeht.exe` is gone); if it fails, the programs of
 the folder that still run are ended by process identifier, the engine first because it would start a lost
 supervisor again (ADR 0108), twice in case something restarted, `soyeht uninstall` is run again, and only
-then are the tasks removed by name; the programs that still run are ended, since they would lock their
-files (the window's engine and supervisor are in no task); with "delete", `soyeht uninstall --delete-data
---yes`, which keeps the project folders (ADR 0118; the question says where they are); then Inno removes the
-programs, the shortcut and the registry key. The data directory is deleted only through `soyeht uninstall`,
+then are the tasks removed by name (and also when `soyeht.exe` is gone); the programs that still run are
+ended, since they would lock their files (the window's engine and supervisor are in no task); with "delete",
+`soyeht uninstall --delete-data --yes`, which keeps the project folders (ADR 0118; the question says where
+they are; when `soyeht.exe` is gone the person is told the data was not deleted and where it is); then Inno
+removes the programs, the shortcut and the registry key. The data directory is deleted only through `soyeht uninstall`,
 which already refuses anything but the profile's own folder.
 
 One case leaves the lid action as keep-awake set it: both runs of `soyeht uninstall` fail for another

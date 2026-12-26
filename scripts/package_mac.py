@@ -64,6 +64,7 @@ from package_common import (
     info_problems,
     license_document,
     release_environment,
+    remove_outputs,
     run,
     signature_details,
     stream,
@@ -628,30 +629,34 @@ def package(options, environment):
         notarize_and_staple_app(app, signing, WORK)
     problems = verify_bundle(app, signing, made)
     image = artifact_path(folder, made.version, OPERATING_SYSTEM, ARTIFACT_ARCHITECTURE, "dmg")
-    make_image(app, image, WORK)
-    # Before the image is signed and sent to be notarized, which is the slow and paid part: a stapled
-    # ticket and a signature only add to the size, so an image over its ceiling now is over it then.
     try:
+        make_image(app, image, WORK)
+        # Before the image is signed and sent to be notarized, which is the slow and paid part: a stapled
+        # ticket and a signature only add to the size, so an image over its ceiling now is over it then.
         check_sizes([image], reserve=0 if signing.ad_hoc else SIGNATURE_RESERVE, warn=False)
-    except PackagingError:
-        image.unlink(missing_ok=True)  # the unsigned image must not be left where a release is collected from
+        sign_file(image, signing)
+        if signing.notarizes:
+            notarize_and_staple_image(image, signing)
+        problems += verify_image(image, signing, made)
+        # The signed and stapled image is the one that is published. The ceilings are of signed images, so
+        # an ad-hoc image far under one says nothing (it is over it only when it truly is).
+        check_sizes([image], warn=not signing.ad_hoc)
+        report(image, app, signing, problems, symbols)
+        if problems:
+            remove_outputs([image])
+            return 1
+        checksum = write_checksum(image)
+        print(f"Checksum  {checksum}")
+    except Exception:
+        remove_outputs([image])
         raise
-    sign_file(image, signing)
-    if signing.notarizes:
-        notarize_and_staple_image(image, signing)
-    problems += verify_image(image, signing, made)
-    checksum = write_checksum(image)
-    report(image, checksum, app, signing, problems, symbols)
-    # The signed and stapled image is the one that is published. The ceilings are of signed images, so
-    # an ad-hoc image far under one says nothing (it is over it only when it truly is).
-    check_sizes([image], warn=not signing.ad_hoc)
-    return 1 if problems else 0
+    return 0
 
 
-def report(image, checksum, app, signing, problems, symbols):
+def report(image, app, signing, problems, symbols):
     accepted, text = assess(app, "app")
     image_accepted, image_text = assess(image, "image")
-    print(f"\nImage     {image}\nChecksum  {checksum}")
+    print(f"\nImage     {image}")
     print(f"Symbols   {symbols}  (keep it with the release; it is not part of the package)")
     print(f"Signing   {'ad hoc' if signing.ad_hoc else 'Developer ID, team ' + str(signing.team)}")
     print(f"Gatekeeper, app    {'accepted' if accepted else 'rejected'}: {text}")

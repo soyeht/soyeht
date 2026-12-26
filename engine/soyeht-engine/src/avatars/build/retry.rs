@@ -43,11 +43,14 @@ const FIXABLE: [&str; 3] = ["frame_size", "no_face", "lips_outside"];
 /// How a remake names its stage: the frame follows.
 pub(crate) const REMAKE_STAGE: &str = "remake:";
 
-/// Whether the build can run on this computer, which is asked before the first picture so that a
-/// person is not made to wait for sixteen pictures and then told the models are not there: the
-/// failure is the kind of what is missing (`model_missing`) or the reason it cannot be installed here
-/// (`unsupported`).
-fn can_build(builder: &dyn AvatarBuilder, data: &Path) -> std::result::Result<(), &'static str> {
+/// Whether the build can run on this computer, which is asked off the Core lock before the build
+/// starts so that an earlier working package is not overwritten and a person is not made to wait
+/// for sixteen pictures when the models are not there: the failure is the kind of what is missing
+/// (`model_missing`) or the reason it cannot be installed here (`unsupported`).
+pub(super) fn can_build(
+    builder: &dyn AvatarBuilder,
+    data: &Path,
+) -> std::result::Result<(), &'static str> {
     let models = builder.models(data)?;
     match models.iter().find(|model| !model.installed) {
         None => Ok(()),
@@ -66,8 +69,8 @@ fn in_time(ends_at: Instant) -> std::result::Result<(), &'static str> {
 }
 
 /// The frames are made first when the job asked for them, and the package is built from them,
-/// again after a remake. `clear` removes the package of an earlier build, once the models are found
-/// to be there. A job with no frames to make builds once.
+/// again after a remake. `clear` removes the package of an earlier build once the job is under way.
+/// A job with no frames to make builds once.
 pub(in crate::avatars) fn produce(
     builder: &dyn AvatarBuilder,
     job: &BuildJob,
@@ -75,9 +78,7 @@ pub(in crate::avatars) fn produce(
     step: &(dyn Fn(Step) + Sync),
     clear: &dyn Fn(),
 ) -> std::result::Result<BuildReport, &'static str> {
-    // The package of an earlier build is the person's until the engine knows this job can run: a
-    // job that is refused for what is missing leaves it, and `clear` takes it away once it cannot be.
-    can_build(builder, &job.data)?;
+    in_time(job.ends_at)?;
     clear();
     let Some(frames) = made else {
         return builder.build(job, step).map_err(|error| error.kind);

@@ -175,6 +175,15 @@ def write_checksum(path):
     return checksum
 
 
+def remove_outputs(paths):
+    """Remove packages of a failed run and any checksum beside them, so nothing broken stays where
+    a release is collected from."""
+    for path in paths:
+        path = Path(path)
+        path.unlink(missing_ok=True)
+        path.with_name(path.name + ".sha256").unlink(missing_ok=True)
+
+
 def _words(command):
     return [str(part) for part in command]
 
