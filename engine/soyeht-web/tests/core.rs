@@ -22,6 +22,17 @@ fn urls_normalize_bare_hosts_and_keep_only_http_schemes() {
         let local = NormalizedUrl::parse(input).unwrap();
         assert!(local.as_str().starts_with("http://"));
     }
+    for (input, expected) in [
+        ("localhost:5173/app", "http://localhost:5173/app"),
+        ("localhost:3000/", "http://localhost:3000/"),
+        ("example.com:8080/docs", "https://example.com:8080/docs"),
+        ("devbox:3000/app", "https://devbox:3000/app"),
+    ] {
+        assert_eq!(NormalizedUrl::parse(input).unwrap().as_str(), expected);
+    }
+    for bad in ["javascript:alert(1)", "data:text/html,x", "file:/etc/hosts"] {
+        assert_eq!(NormalizedUrl::parse(bad), Err(Error::UnsupportedScheme));
+    }
     assert_eq!(
         NormalizedUrl::parse("https://localhost:5173/")
             .unwrap()

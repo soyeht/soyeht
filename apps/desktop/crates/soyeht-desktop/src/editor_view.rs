@@ -197,7 +197,7 @@ fn draw(
             match &frame.preedit {
                 Some(text) => paint_preedit(
                     text,
-                    (caret.origin, cell),
+                    (caret.origin, cell, text_area),
                     (editor::FONT_POINT_SIZE, palette.ink, palette.face),
                     (window, cx),
                 ),

@@ -80,14 +80,25 @@ impl Workbench {
         (rows, cols): (u16, u16),
         cx: &mut Context<Self>,
     ) {
-        let Some(current) = self.state.shown_screen(pane_id).map(TerminalScreen::size) else {
+        if rows == 0 || cols == 0 {
             return;
-        };
+        }
+        if self.state.shown_screen(pane_id).is_none() {
+            return;
+        }
         // A view smaller than the least screen the parser holds asks for that screen, so it is
         // not offered again at every frame.
         let (rows, cols) = TerminalScreen::fitted(rows, cols);
+        let announced = self.state.announced_size(pane_id);
         let settle = &mut self.panes.of(pane_id).terminal.settle;
-        match settle.offer((rows, cols), current, Instant::now()) {
+        let step = match announced {
+            Some(current) => settle.offer((rows, cols), current, Instant::now()),
+            None => {
+                settle.offer((rows, cols), (rows, cols), Instant::now());
+                Fit::Now
+            }
+        };
+        match step {
             Fit::Nothing => {}
             Fit::Wait { ask_again } => {
                 if ask_again {

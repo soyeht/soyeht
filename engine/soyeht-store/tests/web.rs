@@ -202,16 +202,7 @@ fn pending_web_permission_survives_reopen_enters_snapshot_and_accepts_one_answer
 
     let mut store = profile.store();
     assert_eq!(
-        store
-            .open_web_permission(
-                "web-pane-1",
-                &PermissionRequestKind::WebSession,
-                "example.test",
-                Some("WS-1"),
-            )
-            .unwrap()
-            .unwrap()
-            .request_id,
+        store.open_web_permissions().unwrap()[0].request_id,
         "request-1"
     );
     let snapshot = store.snapshot().unwrap();
@@ -248,7 +239,7 @@ fn pending_web_permission_survives_reopen_enters_snapshot_and_accepts_one_answer
 }
 
 #[test]
-fn permission_operation_identity_and_expiry_are_durable_and_bounded() {
+fn permission_site_and_expiry_are_durable_and_bounded() {
     let profile = Profile::new();
     let mut store = profile.store();
     seed_workspace(&mut store);
@@ -261,37 +252,13 @@ fn permission_operation_identity_and_expiry_are_durable_and_bounded() {
     drop(store);
 
     let store = profile.store();
-    let restored = store
-        .web_permission_for_operation(
-            "web-pane-1",
-            &PermissionRequestKind::WebSession,
-            "web-operation-1",
-        )
-        .unwrap()
-        .unwrap();
-    assert_eq!(restored.request_id, "operation-request");
-    assert!(
+    let open = |domain: &str| {
         store
-            .open_web_permission(
-                "web-pane-1",
-                &PermissionRequestKind::WebSession,
-                "example.test",
-                Some("WS-1"),
-            )
+            .open_web_session_permissions_for_site(&pending.workspace_id, domain)
             .unwrap()
-            .is_some()
-    );
-    assert!(
-        store
-            .open_web_permission(
-                "web-pane-1",
-                &PermissionRequestKind::WebSession,
-                "example.test",
-                None,
-            )
-            .unwrap()
-            .is_none()
-    );
+    };
+    assert_eq!(open("example.test")[0].request_id, "operation-request");
+    assert!(open("other.test").is_empty());
     assert!(store.expired_web_permissions(999).unwrap().is_empty());
     assert_eq!(store.expired_web_permissions(1_000).unwrap().len(), 1);
     assert!(matches!(
@@ -330,17 +297,7 @@ fn web_permission_identity_is_validated_before_sql() {
             "unexpected validation error at case {index}: {error:?}"
         );
     }
-    assert!(
-        store
-            .open_web_permission(
-                "web-pane-1",
-                &PermissionRequestKind::WebSession,
-                "example.test",
-                None,
-            )
-            .unwrap()
-            .is_none()
-    );
+    assert!(store.open_web_permissions().unwrap().is_empty());
 }
 
 #[test]
@@ -520,14 +477,5 @@ fn migration_from_populated_v17_preserves_permissions_and_adds_operation_identit
             .unwrap(),
         soyeht_store::database::SCHEMA_VERSION
     );
-    assert!(
-        store
-            .web_permission_for_operation(
-                "web-pane-1",
-                &PermissionRequestKind::WebSession,
-                "web-operation-1"
-            )
-            .unwrap()
-            .is_some()
-    );
+    assert_eq!(store.open_web_permissions().unwrap().len(), 1);
 }

@@ -95,7 +95,8 @@ and named elements only); `web_click {paneId, ref}`; `web_type {paneId, ref,
 text, submit?}`; `web_press {paneId, key}`; `web_hover`; `web_select {ref,
 value}`; `web_scroll {ref? | dx, dy}`; `web_wait {text? | selector? |
 networkIdle? , timeoutMs}`; `web_evaluate {paneId, js}` (behind a permission
-request; never granted by an agent permission mode); `web_screenshot {paneId, fullPage?}`;
+request; never granted by an agent permission mode; "allow once" covers only that one request —
+the same caller, code and site, for one use — and shows the code in `presentation.command`); `web_screenshot {paneId, fullPage?}`;
 `web_read {paneId, screens?}` (§5a);
 `web_console {paneId, since?}` (level, text, source and time; never request
 or response bodies); `web_network {paneId, since?}` (method, URL, status,
@@ -246,8 +247,8 @@ is back at every login and update with no new pane. A file that is no longer the
 **Who can load it.** The page is served on the loopback interface of the computer that runs the engine, so
 only a client on that computer loads it. A paired phone, which is remote, shows a card with the pane's title
 and `projectPath` and the button "open on the Mac", and never the address with its token; it does not render
-the page. The `web_open` of an agent for a project page makes the pane with its address at once, as a person's, and asks no
-question about the session of `127.0.0.1`: the sandboxed page never has one. Without a web host connected it is
+the page. The `web_open` and all agent commands on a project page ask no
+question about the session of `127.0.0.1` and never probe or grant it: the sandboxed page never has one. Without a web host connected it is
 `WEB_HOST_UNAVAILABLE`, as for any agent's pane.
 
 **Not verified.** Windows: the file, the server and the watch are written for it and the path rules have
@@ -275,7 +276,15 @@ systems with symbolic links.
   joins it. A second `web_open` of the same address before the host has
   reported the first pane's address opens a second pane. A pane a person
   opens loads the address at once, and so does an incognito pane, which has no
-  session to protect.
+  session to protect. An answer counts only for the site it named: if the pane
+  moves to another site before the person answers, the waiting command fails
+  without running and nothing is granted for the new site, while "always in
+  this workspace" is still recorded for the named site only. An agent's back
+  or forward goes to a page this pane already showed, and the address is known
+  only on arrival: the next command there asks for that site.
+  Answering "always in this workspace" also answers any other open session
+  questions for that site in the same workspace, and a later "deny" of another
+  question never removes an existing grant from what the pane shows.
 - No cookie import from other browsers in v1. Only `http` and `https`
   navigations; everything else is refused with an explicit message.
 - Console and network readings are kept in memory only (rings of 500 and

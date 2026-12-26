@@ -1,5 +1,6 @@
 use crate::{Error, Result};
 use soyeht_protocol::{ScreenplayElement, ScreenplayElementKind, ScreenplayScene, limits};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Screenplay {
@@ -14,6 +15,7 @@ pub fn parse_screenplay(source: &str) -> Result<Screenplay> {
     let lines: Vec<&str> = source.lines().collect();
     let mut elements = Vec::new();
     let mut scenes = Vec::new();
+    let mut heading_counts: HashMap<&str, u32> = HashMap::new();
     let mut current_scene = None;
     let mut previous_kind = None;
     for (line_index, raw) in lines.iter().enumerate() {
@@ -27,14 +29,19 @@ pub fn parse_screenplay(source: &str) -> Result<Screenplay> {
             }
             continue;
         }
+        let after_blank = line_index == 0 || lines[line_index - 1].trim().is_empty();
         let kind = classify(
             text,
             previous_kind.as_ref(),
+            after_blank,
             next_nonempty(&lines, line_index + 1),
         );
         let line = u32::try_from(line_index).map_err(|_| Error::DocumentTooLarge)?;
         if kind == ScreenplayElementKind::SceneHeading {
-            let scene_id = format!("scene-{}-{line}", scenes.len());
+            let heading = text.trim_start_matches('.');
+            let occurrence = heading_counts.entry(heading).or_insert(0);
+            let scene_id = scene_id(heading, *occurrence);
+            *occurrence = occurrence.saturating_add(1);
             scenes.push(scene(scene_id.clone(), scenes.len(), line, text)?);
             current_scene = Some(scene_id);
         }
@@ -57,6 +64,15 @@ pub fn parse_screenplay(source: &str) -> Result<Screenplay> {
     Ok(Screenplay { elements, scenes })
 }
 
+fn scene_id(heading: &str, occurrence: u32) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in heading.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("scene-{hash:016x}-{occurrence}")
+}
+
 pub fn advance_after(kind: &ScreenplayElementKind, tab: bool) -> ScreenplayElementKind {
     match (kind, tab) {
         (ScreenplayElementKind::SceneHeading, _) => ScreenplayElementKind::Action,
@@ -76,17 +92,22 @@ pub fn advance_after(kind: &ScreenplayElementKind, tab: bool) -> ScreenplayEleme
 fn classify(
     text: &str,
     previous: Option<&ScreenplayElementKind>,
+    after_blank: bool,
     next: Option<&str>,
 ) -> ScreenplayElementKind {
     if scene_heading(text) {
         ScreenplayElementKind::SceneHeading
+    } else if centered(text) {
+        ScreenplayElementKind::Action
     } else if transition(text) {
         ScreenplayElementKind::Transition
     } else if text.starts_with("[action]") {
         ScreenplayElementKind::Action
     } else if text.starts_with('(') && text.ends_with(')') {
         ScreenplayElementKind::Parenthetical
-    } else if colon_character(text, next) || character(text, next) {
+    } else if colon_character(text, next)
+        || (after_blank || text.starts_with('@')) && character(text, next)
+    {
         ScreenplayElementKind::Character
     } else if matches!(
         previous,
@@ -111,6 +132,10 @@ fn scene_heading(text: &str) -> bool {
         .any(|prefix| upper.starts_with(prefix))
 }
 
+fn centered(text: &str) -> bool {
+    text.starts_with('>') && text.ends_with('<') && text.len() >= 2
+}
+
 fn transition(text: &str) -> bool {
     let clean = text.trim_matches('>');
     text.starts_with('>')
@@ -123,7 +148,8 @@ fn character(text: &str, next: Option<&str>) -> bool {
     let forced = text.starts_with('@');
     !clean.is_empty()
         && clean.len() <= 80
-        && clean == clean.to_ascii_uppercase()
+        && clean.chars().any(char::is_alphabetic)
+        && (forced || clean == clean.to_ascii_uppercase())
         && (forced || next.is_some())
         && !clean.ends_with(':')
         && !scene_heading(clean)
@@ -141,6 +167,7 @@ fn colon_character(text: &str, next: Option<&str>) -> bool {
     next.is_some()
         && !name.is_empty()
         && name.len() <= 80
+        && name.chars().any(char::is_alphabetic)
         && name == name.to_ascii_uppercase()
         && name
             .chars()

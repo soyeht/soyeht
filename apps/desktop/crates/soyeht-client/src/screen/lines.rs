@@ -23,11 +23,22 @@ pub(crate) struct Lines<'a> {
 
 impl<'a> Lines<'a> {
     pub fn new(parser: &'a mut vt100::Parser) -> Self {
+        Self::with_history(parser, None)
+    }
+
+    /// Reuses a known history count without unpacking the top of the scrollback.
+    pub fn with_history(parser: &'a mut vt100::Parser, known: Option<usize>) -> Self {
         let screen = parser.screen_mut();
         let saved = screen.scrollback();
-        screen.set_scrollback(usize::MAX);
-        let history = screen.scrollback();
-        screen.set_scrollback(saved);
+        let history = match known {
+            Some(history) => history,
+            None => {
+                screen.set_scrollback(usize::MAX);
+                let history = screen.scrollback();
+                screen.set_scrollback(saved);
+                history
+            }
+        };
         let (rows, cols) = screen.size();
         Self {
             parser,
@@ -37,6 +48,11 @@ impl<'a> Lines<'a> {
             cols,
             top: history.saturating_sub(saved),
         }
+    }
+
+    /// The line shown in `row` of the view when this was created.
+    pub fn line_at(&self, row: u16) -> usize {
+        self.top + usize::from(row)
     }
 
     /// The number of lines above the live screen.
@@ -98,7 +114,7 @@ impl Drop for Lines<'_> {
     fn drop(&mut self) {
         // A panic in the parser is on its way to the screen that catches it and starts again; a
         // second one raised here, while it unwinds, would end the program.
-        if !std::thread::panicking() {
+        if !std::thread::panicking() && self.parser.screen().scrollback() != self.saved {
             self.parser.screen_mut().set_scrollback(self.saved);
         }
     }
@@ -119,10 +135,9 @@ impl Glyph {
         self.column + self.columns - 1
     }
 
-    /// The character, when the cell holds one (a cell of combining marks holds several).
+    /// The first character of the cell: a cell with combining marks counts as its base character.
     pub fn character(&self) -> Option<char> {
-        let mut characters = self.text.chars();
-        characters.next().filter(|_| characters.next().is_none())
+        self.text.chars().next()
     }
 }
 

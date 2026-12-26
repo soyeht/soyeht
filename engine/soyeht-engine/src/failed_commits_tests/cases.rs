@@ -695,11 +695,7 @@ const REST: Cases = &[
     ),
     (
         method::WEB_HOST_CONSOLE_COUNTS,
-        OutOfSight("its answer alone; the clients are told the counts", |rig| {
-            let pane = rig.web_pane();
-            rig.asked_by_the_web_host();
-            json!({"paneId":pane,"warnings":1,"errors":2})
-        }),
+        NotSent("it stores nothing: the clients are told the counts of the page they show"),
     ),
     (method::WEB_NAVIGATE, NotSent(OF_THE_WEB_HOST)),
     (method::WEB_CLICK, NotSent(OF_THE_WEB_HOST)),

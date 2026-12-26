@@ -112,7 +112,11 @@ fn validate(variants: &WritingLineVariants) -> Result<()> {
 }
 
 fn validate_text(text: &str) -> Result<()> {
-    if text.is_empty() || text.len() > limits::WRITING_VARIANT_BYTES || text.contains('\n') {
+    if text.is_empty()
+        || text.len() > limits::WRITING_VARIANT_BYTES
+        || text.contains('\n')
+        || text.contains('\r')
+    {
         return Err(Error::VariantTooLarge);
     }
     Ok(())

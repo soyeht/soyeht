@@ -19,7 +19,7 @@ impl Core {
         self.require_web_host(connection)?;
         match method {
             method::WEB_HOST_NAVIGATED => self.web_host_navigated(connection, params),
-            method::WEB_HOST_CONSOLE_COUNTS => self.web_host_console_counts(connection, params),
+            method::WEB_HOST_CONSOLE_COUNTS => self.web_host_console_counts(params),
             _ => Err(errors::internal("Unknown web host update")),
         }
     }
@@ -49,9 +49,25 @@ impl Core {
         if generation < saved.pane.generation {
             return Err(errors::invalid("Web navigation generation moved backwards"));
         }
+        let old_host = saved
+            .pane
+            .url
+            .as_deref()
+            .and_then(|value| {
+                // ignored: an unparseable stored URL has no host for site matching.
+                NormalizedUrl::parse(value).ok()
+            })
+            .map(|value| value.host().to_owned());
         saved.pane.generation = generation;
         saved.pane.url = Some(url.as_str().into());
         saved.pane.title = Some(request.title.clone());
+        if saved.pane.incognito != Some(true)
+            && saved.pane.project_path.is_none()
+            && saved.pane.web_session != Some(soyeht_protocol::WebSessionState::PermissionRequired)
+            && old_host.as_deref() != Some(url.host())
+        {
+            saved.pane.web_session = Some(self.site_session(&saved.pane.workspace_id, url.host())?);
+        }
         let result = serde_json::to_value(WebHostNavigatedResult { accepted: true })
             .map_err(|_| errors::internal("Web navigation update result serialization failed"))?;
         let event = serde_json::json!({
@@ -60,9 +76,13 @@ impl Core {
             "url": url.as_str(),
             "title": request.title,
         });
+        let mut events = vec![(event::WEB_NAVIGATED.into(), event)];
+        if saved.pane.web_session != self.live_web_pane(&request.pane_id)?.pane.web_session {
+            events.push(crate::model::pane_updated(&saved.pane)?);
+        }
         let mutation = self.mutate(connection, method::WEB_HOST_NAVIGATED, params, |change| {
             write_pane(change, &saved)?;
-            Ok((result, vec![(event::WEB_NAVIGATED.into(), event)]))
+            Ok((result, events))
         })?;
         if !mutation.repeated {
             self.live_web_pane_mut(&request.pane_id)?.stored = saved;
@@ -70,7 +90,7 @@ impl Core {
         Ok(mutation.result)
     }
 
-    fn web_host_console_counts(&mut self, connection: &str, params: &Value) -> Result<Value> {
+    fn web_host_console_counts(&mut self, params: &Value) -> Result<Value> {
         let request: WebHostConsoleCountsParams = serde_json::from_value(params.clone())
             .map_err(|_| errors::invalid("Invalid web console count update"))?;
         self.live_web_pane(&request.pane_id)?;
@@ -82,13 +102,8 @@ impl Core {
             errors: request.errors,
         })
         .map_err(|_| errors::internal("Web console count event serialization failed"))?;
-        let mutation = self.mutate(connection, method::WEB_HOST_CONSOLE_COUNTS, params, |_| {
-            Ok((result, Vec::new()))
-        })?;
-        if !mutation.repeated {
-            self.transient_event(event::WEB_CONSOLE_COUNTS, event)?;
-        }
-        Ok(mutation.result)
+        self.transient_event(event::WEB_CONSOLE_COUNTS, event)?;
+        Ok(result)
     }
 
     fn require_web_host(&self, connection: &str) -> Result<()> {
@@ -245,13 +260,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn console_counts_are_host_only_live_only_and_idempotent() {
+    async fn console_counts_are_host_only_live_only_and_write_nothing_durable() {
         let root = temp_root();
         let mut core = Core::open(&root).unwrap();
         let (host, _host_receiver) = connect(&mut core, "host", true).await;
         let (viewer, mut viewer_receiver) = connect(&mut core, "viewer", false).await;
         let pane = workspace_and_pane(&mut core, &viewer, &root);
         core.clients.get_mut(&viewer).unwrap().events = true;
+        let changes_before = core.store.change_counter();
         let params = json!({"paneId":pane,"warnings":2,"errors":1,
             "idempotencyKey":"console"});
         assert_eq!(
@@ -266,18 +282,13 @@ mod tests {
         assert_eq!(event["method"], "web.console_counts");
         assert!(event["params"].get("eventId").is_none());
         assert_eq!(event["params"]["warnings"], 2);
-        assert_eq!(
-            reply(
-                &mut core,
-                &host,
-                request(5, "web.host.console_counts", params),
-            ),
-            json!({"accepted":true})
-        );
+        assert_eq!(core.store.change_counter(), changes_before);
+        let scope = core.clients[&host].scope.clone();
         assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(10), viewer_receiver.next(),)
-                .await
-                .is_err()
+            core.store
+                .idempotency_receipt(&scope, "console")
+                .unwrap()
+                .is_none()
         );
         assert!(
             core.store

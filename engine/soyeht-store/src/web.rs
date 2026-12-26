@@ -116,48 +116,37 @@ impl Store {
             .transpose()
     }
 
-    pub fn open_web_permission(
-        &self,
-        pane_id: &str,
-        kind: &PermissionRequestKind,
-        domain: &str,
-        task_id: Option<&str>,
-    ) -> Result<Option<WebPermissionRequest>> {
-        validate_id(pane_id)?;
-        validate_domain(domain)?;
-        if let Some(task_id) = task_id {
-            validate_id(task_id)?;
-        }
-        let kind = encode_permission_kind(kind)?;
-        self.connection
-            .query_row(
-                "SELECT request_id,pane_id,workspace_id,generation,task_id,kind,domain,public,expires_ms,result FROM web_permission_requests WHERE pane_id=?1 AND kind=?2 AND domain=?3 AND task_id IS ?4 AND result IS NULL",
-                params![pane_id, kind, domain, task_id],
-                permission_row,
-            )
-            .optional()?
-            .map(valid_permission)
-            .transpose()
+    pub fn open_web_permissions(&self) -> Result<Vec<WebPermissionRequest>> {
+        self.permission_rows(
+            "SELECT request_id,pane_id,workspace_id,generation,task_id,kind,domain,public,expires_ms,result FROM web_permission_requests WHERE result IS NULL ORDER BY expires_ms,request_id",
+            [],
+        )
     }
 
-    pub fn web_permission_for_operation(
+    pub fn open_web_session_permissions_for_site(
         &self,
-        pane_id: &str,
-        kind: &PermissionRequestKind,
-        operation_key: &str,
-    ) -> Result<Option<WebPermissionRequest>> {
-        validate_id(pane_id).map_err(|_| Error::InvalidWebPermission)?;
-        validate_id(operation_key).map_err(|_| Error::InvalidWebPermission)?;
-        let kind = encode_permission_kind(kind)?;
+        workspace_id: &str,
+        domain: &str,
+    ) -> Result<Vec<WebPermissionRequest>> {
+        validate_id(workspace_id)?;
+        validate_domain(domain)?;
+        self.permission_rows(
+            "SELECT request_id,pane_id,workspace_id,generation,task_id,kind,domain,public,expires_ms,result FROM web_permission_requests WHERE workspace_id=?1 AND kind='web_session' AND domain=?2 AND result IS NULL ORDER BY request_id",
+            params![workspace_id, domain],
+        )
+    }
+
+    fn permission_rows(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<Vec<WebPermissionRequest>> {
         self.connection
-            .query_row(
-                "SELECT request_id,pane_id,workspace_id,generation,task_id,kind,domain,public,expires_ms,result FROM web_permission_requests WHERE pane_id=?1 AND kind=?2 AND json_extract(public,'$.promptId')=?3",
-                params![pane_id, kind, operation_key],
-                permission_row,
-            )
-            .optional()?
-            .map(valid_permission)
-            .transpose()
+            .prepare(sql)?
+            .query_map(params, permission_row)?
+            .map(|row| row.and_then(|request| valid_permission(request).map_err(to_sql_error)))
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(Into::into)
     }
 
     pub fn expired_web_permissions(&self, now_ms: i64) -> Result<Vec<WebPermissionRequest>> {

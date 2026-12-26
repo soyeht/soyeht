@@ -10,9 +10,9 @@ use crate::{
     workbench::Workbench,
 };
 use gpui::{
-    App, BorderStyle, Bounds, DispatchPhase, Entity, Hsla, IntoElement, MouseMoveEvent,
-    MouseUpEvent, Pixels, ShapedLine, Styled, TextAlign, TextRun, UnderlineStyle, Window, canvas,
-    fill, font, outline, point, px, rgb, size,
+    App, BorderStyle, Bounds, ContentMask, DispatchPhase, Entity, Hsla, IntoElement,
+    MouseMoveEvent, MouseUpEvent, Pixels, ShapedLine, Styled, TextAlign, TextRun, UnderlineStyle,
+    Window, canvas, fill, font, outline, point, px, rgb, size,
 };
 use soyeht_client::screen::{CellColor, Cursor, DIM_OPACITY, Run, TerminalScreen};
 use soyeht_protocol::limits;
@@ -55,9 +55,12 @@ impl CellSize {
         }
     }
 
-    /// `(rows, columns)` that fit in `bounds`: one of each at least, and no more than a pane is
-    /// sized to.
+    /// `(rows, columns)` that fit in `bounds`: `(0, 0)` when either extent is zero or negative,
+    /// otherwise one of each at least and no more than a pane is sized to.
     pub fn grid(self, bounds: Bounds<Pixels>) -> (u16, u16) {
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return (0, 0);
+        }
         let fit = |extent: Pixels, cell: Pixels| {
             (extent / cell)
                 .floor()
@@ -88,7 +91,7 @@ pub(crate) fn grid_in_card(cell: CellSize, (width, height): (f64, f64)) -> (u16,
 struct Frame {
     cell: CellSize,
     rows: Vec<Vec<Run>>,
-    cursor: Option<(Cursor, String)>,
+    cursor: Option<(Cursor, String, u16)>,
     /// For each row, the columns that are selected, and the ones of the address under the
     /// pointer: from the first to one past the last.
     selected: Vec<Option<(u16, u16)>>,
@@ -134,9 +137,17 @@ pub fn surface(
         move |bounds, cx| {
             let cell = CellSize::measure(cx);
             let (rows, cols) = cell.grid(bounds);
+            if rows == 0 || cols == 0 {
+                return None;
+            }
             workbench.update(cx, |workbench, cx| {
                 workbench.fit_terminal(&pane_id, (rows, cols), cx);
                 workbench.record_terminal_geometry(&pane_id, bounds, cell);
+                if workbench.hovered_link(&pane_id).is_some()
+                    && let Some(screen) = workbench.state.screen_mut(&pane_id)
+                {
+                    screen.ensure_history();
+                }
             });
             let workbench = workbench.read(cx);
             let screen = workbench.screen(&pane_id)?;
@@ -152,7 +163,12 @@ pub fn surface(
                 cursor: screen
                     .cursor()
                     .filter(|cursor| cursor.row < rows && cursor.column < cols)
-                    .map(|cursor| (cursor, screen.text_at(cursor.row, cursor.column))),
+                    .map(|cursor| {
+                        let columns = screen
+                            .cell_columns(cursor.row, cursor.column)
+                            .min(cols - cursor.column);
+                        (cursor, screen.text_at(cursor.row, cursor.column), columns)
+                    }),
                 selected: (0..shown_rows)
                     .map(|row| within(screen.selection_columns(row), cols))
                     .collect(),
@@ -232,13 +248,16 @@ fn paint(
             if run.text.trim().is_empty() && !run.underline {
                 continue;
             }
+            let layout = if run.natural {
+                Layout::Natural(cell.height)
+            } else {
+                Layout::Grid(cell)
+            };
             draw_text(
                 &run.text,
                 run_style(run, palette),
-                point(x, y),
-                cell,
-                window,
-                cx,
+                (point(x, y), layout),
+                (window, cx),
             );
         }
         // The address under the pointer, while the key that opens it is down.
@@ -254,17 +273,25 @@ fn paint(
             window.paint_quad(fill(area, rgb(palette.accent)));
         }
     }
-    if let Some((cursor, glyph)) = &frame.cursor {
+    if let Some((cursor, glyph, columns)) = &frame.cursor {
         let x = origin.x + cell.width * f32::from(cursor.column);
         let y = origin.y + cell.height * f32::from(cursor.row);
-        let area = Bounds::new(point(x, y), size(cell.width, cell.height));
+        let area = Bounds::new(
+            point(x, y),
+            size(cell.width * f32::from(*columns), cell.height),
+        );
         if focused {
             window.paint_quad(fill(area, rgb(palette.accent)));
             let style = TextStyle {
                 color: rgb(palette.on_accent).into(),
                 ..TextStyle::default()
             };
-            draw_text(glyph, style, point(x, y), cell, window, cx);
+            let layout = if *columns > 1 || glyph.chars().nth(1).is_some() {
+                Layout::Natural(cell.height)
+            } else {
+                Layout::Grid(cell)
+            };
+            draw_text(glyph, style, (point(x, y), layout), (window, cx));
         } else {
             window.paint_quad(outline(area, rgb(palette.accent), BorderStyle::Solid));
         }
@@ -279,7 +306,7 @@ fn paint(
         let background = palette.terminal(CellColor::DefaultBg);
         paint_preedit(
             text,
-            (origin, cell),
+            (origin, cell, bounds),
             (TERMINAL_FONT_SIZE, ink, background),
             (window, cx),
         );
@@ -335,17 +362,15 @@ fn run_style(run: &Run, palette: &Palette) -> TextStyle {
 fn draw_text(
     text: &str,
     style: TextStyle,
-    at: gpui::Point<Pixels>,
-    cell: CellSize,
-    window: &mut Window,
-    cx: &mut App,
+    (at, layout): (gpui::Point<Pixels>, Layout),
+    (window, cx): (&mut Window, &mut App),
 ) {
     paint_runs(
         text,
         &[style.run(text.len())],
         TERMINAL_FONT_SIZE,
         at,
-        Layout::Grid(cell),
+        layout,
         window,
         cx,
     );
@@ -406,11 +431,16 @@ fn paint_line(
     );
 }
 
+/// Keeps a composition of `width` inside `[left, right]`, shifting it left before clipping.
+fn preedit_left(at: Pixels, width: Pixels, left: Pixels, right: Pixels) -> Pixels {
+    (right - width).min(at).max(left)
+}
+
 /// The text an input method is composing, painted underlined from `at` over what is there: in
-/// `(font_size, ink, background)`, each character as wide as its glyphs.
+/// `(font_size, ink, background)`, each character as wide as its glyphs, kept within `bounds`.
 pub fn paint_preedit(
     text: &str,
-    (at, cell): (gpui::Point<Pixels>, CellSize),
+    (at, cell, bounds): (gpui::Point<Pixels>, CellSize, Bounds<Pixels>),
     (font_size, ink, background): (f32, u32, u32),
     (window, cx): (&mut Window, &mut App),
 ) {
@@ -421,11 +451,18 @@ pub fn paint_preedit(
     }
     .run(text.len());
     let shaped = shape(text, (font_size, &[run], None), window);
-    window.paint_quad(fill(
-        Bounds::new(at, size(shaped.width, cell.height)),
-        rgb(background),
-    ));
-    paint_line(&shaped, (at, cell.height), window, cx);
+    let at = point(
+        preedit_left(at.x, shaped.width, bounds.left(), bounds.right()),
+        at.y,
+    );
+    let width = shaped.width.min((bounds.right() - at.x).max(px(0.0)));
+    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+        window.paint_quad(fill(
+            Bounds::new(at, size(width, cell.height)),
+            rgb(background),
+        ));
+        paint_line(&shaped, (at, cell.height), window, cx);
+    });
 }
 
 /// Records whether a run of text painted. A failure that lasts is logged once, not on every
@@ -435,5 +472,35 @@ pub fn report_paint(failed: bool) {
         PAINT_FAILING.store(false, Ordering::Relaxed);
     } else if !PAINT_FAILING.swap(true, Ordering::Relaxed) {
         soyeht_platform::log::event("desktop.text_paint_failed", &[]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zero_extent_bounds_produce_zero_grid_and_preedit_stays_inside_bounds() {
+        let cell = CellSize {
+            width: px(8.0),
+            height: px(16.0),
+        };
+        let bounds = |w: f32, h: f32| Bounds::new(point(px(0.0), px(0.0)), size(px(w), px(h)));
+        assert_eq!(cell.grid(bounds(0.0, 0.0)), (0, 0));
+        assert_eq!(cell.grid(bounds(0.0, 480.0)), (0, 0));
+        assert_eq!(cell.grid(bounds(800.0, 0.0)), (0, 0));
+        assert_eq!(cell.grid(bounds(80.0, 32.0)), (2, 10));
+        assert_eq!(
+            preedit_left(px(40.0), px(30.0), px(10.0), px(100.0)),
+            px(40.0)
+        );
+        assert_eq!(
+            preedit_left(px(85.0), px(30.0), px(10.0), px(100.0)),
+            px(70.0)
+        );
+        assert_eq!(
+            preedit_left(px(85.0), px(120.0), px(10.0), px(100.0)),
+            px(10.0)
+        );
     }
 }
