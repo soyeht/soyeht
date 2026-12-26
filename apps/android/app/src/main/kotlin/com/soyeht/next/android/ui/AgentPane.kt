@@ -3,6 +3,7 @@ package com.soyeht.next.android.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,7 +17,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
@@ -32,40 +37,109 @@ import com.soyeht.next.android.theme.*
 import uniffi.soyeht_android.*
 
 /**
- * The inside of an agent pane, flat as the approved interior is: the conversation (the person's messages in a
- * balloon, the agent's in plain text, tool calls as ruled rows), the question the agent waits on, and the composer.
- * What the transcript holds and what a question offers are the core's; this draws them.
+ * Whether the conversation keeps its end in view: until the person scrolls back to read, and again
+ * once they return to the end or send a message.
+ */
+internal class TranscriptFollow : NestedScrollConnection {
+    var follows = true
+        private set
+    private var sent: String? = null
+
+    /** A hand or a wheel moved the list; what the app scrolls itself does not come here. */
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (consumed.y > 0f) follows = false
+        return Offset.Zero
+    }
+
+    fun atEnd() {
+        follows = true
+    }
+
+    fun sent(message: String?) {
+        if (message != null && message != sent) follows = true
+        sent = message
+    }
+}
+
+/**
+ * The inside of an agent pane, flat as the approved interior is: the conversation (the person's
+ * messages in a balloon, the agent's in plain text, tool calls as ruled rows), the question the
+ * agent waits on, and the composer. What the transcript holds and what a question offers are the
+ * core's; this draws them.
  */
 @Composable
 fun AgentBody(model: AppModel, row: PaneRow, modifier: Modifier = Modifier) {
     val data = model.data(row.paneId)
     val conversation = data.conversation
+    val items = conversation?.items.orEmpty()
+    val sent = remember(items) {
+        items.lastOrNull { it.speaker == Speaker.PERSON && it.fromAgent == null }?.id
+    }
+    val list = rememberLazyListState()
+    val follow = remember { TranscriptFollow() }
+    // The keyboard and a question make the list shorter from below.
+    val height by remember { derivedStateOf { list.layoutInfo.viewportSize.height } }
+    LaunchedEffect(list) {
+        snapshotFlow { list.canScrollForward }.collect { more -> if (!more) follow.atEnd() }
+    }
+
     Column(modifier) {
-        val list = rememberLazyListState()
-        val count = conversation?.items?.size ?: 0
-        val last = conversation?.items?.lastOrNull()
-        LaunchedEffect(count, last?.revision) {
-            if (count > 0) list.scrollToItem(count - 1)
-        }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth(),
-            state = list,
-            flingBehavior = flingBehavior(),
-            contentPadding = PaddingValues(vertical = PaneInterior.rowSpacing.dp),
-            verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
-        ) {
-            items(conversation?.items ?: emptyList(), key = { it.id }) { item ->
-                if (item.kind == ItemKind.TOOL) ToolRow(item) else Message(item)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            val notice = conversation?.notice
+            val noticeMax = maxHeight * NOTICE_MAX_SHARE
+            val questionMax = if (notice != null) {
+                maxHeight * QUESTION_WITH_NOTICE_SHARE
+            } else {
+                maxHeight
             }
-            conversation?.notice?.let { notice ->
-                item { Text(notice, color = LocalRoles.current.secondary, fontSize = LocalMetrics.current.paneCaption.sp) }
+            val detailMax = maxHeight * DETAIL_MAX_SHARE
+            Column(Modifier.fillMaxSize()) {
+                LazyColumn(
+                    Modifier.weight(1f).fillMaxWidth().nestedScroll(follow),
+                    state = list,
+                    flingBehavior = flingBehavior(),
+                    contentPadding = PaddingValues(vertical = PaneInterior.rowSpacing.dp),
+                    verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        if (item.kind == ItemKind.TOOL) ToolRow(item) else Message(item)
+                    }
+                }
+                // Beside the list, so that it runs once the list knows its new items.
+                val last = items.lastOrNull()
+                LaunchedEffect(items.size, last?.id, last?.revision, sent, height) {
+                    follow.sent(sent)
+                    // The last item can be taller than the screen: past its end is its end.
+                    if (last != null && follow.follows) {
+                        list.scrollToItem(items.lastIndex, PAST_ANY_ITEM)
+                    }
+                }
+                if (notice != null) Notice(notice, noticeMax)
+                conversation?.question?.let { question ->
+                    key(question.requestId) {
+                        Question(question, row.name, questionMax, detailMax) { option ->
+                            model.answer(row.paneId, question.requestId, option)
+                        }
+                    }
+                }
             }
-        }
-        conversation?.question?.let { question ->
-            Question(question, row.name) { option -> model.answer(row.paneId, question.requestId, option) }
-            Spacer(Modifier.height(PaneInterior.rowSpacing.dp))
         }
         MessageComposer(model, row, working = conversation?.working == true)
+    }
+}
+
+@Composable
+private fun Notice(text: String, maxHeight: Dp) {
+    val roles = LocalRoles.current
+    val metrics = LocalMetrics.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(max = maxHeight)
+            .padding(bottom = PaneInterior.rowSpacing.dp)
+            .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior()),
+    ) {
+        Text(text, color = roles.secondary, fontSize = metrics.paneCaption.sp)
     }
 }
 
@@ -141,28 +215,53 @@ private fun ToolRow(item: ConversationItem) {
     }
 }
 
-/** What the agent asks to run: the command in a well, and the options as pills: the allowing one in ink, a refusal in red. */
+/**
+ * What the agent asks to run: the command in a well, and the options as pills: the allowing one
+ * in ink, a refusal in red.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Question(question: PermissionQuestion, agent: String, answer: (String) -> Unit) {
+private fun Question(
+    question: PermissionQuestion,
+    agent: String,
+    maxHeight: Dp,
+    detailMaxHeight: Dp,
+    answer: (String) -> Unit,
+) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     Column(
         Modifier
             .fillMaxWidth()
+            .heightIn(max = maxHeight)
+            .padding(bottom = PaneInterior.rowSpacing.dp)
             .panel(roles.canvas, RoundedCornerShape(Radius.control.dp))
+            .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())
             .padding(PaneInterior.cardPadding.dp),
         verticalArrangement = Arrangement.spacedBy(PaneInterior.rowSpacing.dp),
     ) {
-        Text(question.title.ifBlank { "$agent asks" }, color = roles.ink, fontWeight = FontWeight.Bold, fontSize = metrics.paneBody.sp)
+        Text(
+            question.title.ifBlank { "$agent asks" },
+            color = roles.ink,
+            fontWeight = FontWeight.Bold,
+            fontSize = metrics.paneBody.sp,
+        )
         if (question.detail.isNotBlank()) {
-            Text(
-                question.detail,
-                color = roles.ink,
-                fontFamily = Faces.mono,
-                fontSize = metrics.paneMono.sp,
-                modifier = Modifier.fillMaxWidth().panel(roles.well, RoundedCornerShape(PaneInterior.wellRadius.dp)).padding(PaneInterior.rowSpacing.dp),
-            )
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = detailMaxHeight)
+                    .panel(roles.well, RoundedCornerShape(PaneInterior.wellRadius.dp))
+                    .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())
+                    .padding(PaneInterior.rowSpacing.dp),
+            ) {
+                Text(
+                    question.detail,
+                    color = roles.ink,
+                    fontFamily = Faces.mono,
+                    fontSize = metrics.paneMono.sp,
+                )
+            }
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp),
@@ -175,7 +274,12 @@ private fun Question(question: PermissionQuestion, agent: String, answer: (Strin
                     OptionKind.REJECT -> Tone.Danger
                     OptionKind.OTHER -> Tone.Neutral
                 }
-                Pill(option.name, { answer(option.optionId) }, tone = tone, enabled = !question.answered)
+                Pill(
+                    option.name,
+                    { answer(option.optionId) },
+                    tone = tone,
+                    enabled = !question.answered,
+                )
             }
         }
     }
@@ -263,6 +367,13 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
 
 /** The rows of touch targets the field has while the pen writes on it. */
 private const val INK_ROWS = 3
+
+/** Pixels: the list stops at its end. */
+private const val PAST_ANY_ITEM = 1_000_000
+
+private const val NOTICE_MAX_SHARE = 0.25f
+private const val QUESTION_WITH_NOTICE_SHARE = 0.75f
+private const val DETAIL_MAX_SHARE = 0.35f
 
 @Composable
 private fun SendButton(onClick: () -> Unit) {

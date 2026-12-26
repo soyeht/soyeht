@@ -2,7 +2,9 @@ package com.soyeht.next.android.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -28,19 +30,40 @@ import uniffi.soyeht_android.HarnessChoice
  * of the session, each opening its menu. What each menu lists and when it may open are the core's; this draws them.
  */
 @Composable
-fun ComposerControlsLine(model: AppModel, paneId: String, controls: ComposerControls, modifier: Modifier = Modifier) {
+fun ComposerControlsLine(
+    model: AppModel,
+    paneId: String,
+    controls: ComposerControls,
+    modifier: Modifier = Modifier,
+) {
     var restart: HarnessChoice? by remember { mutableStateOf(null) }
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     val menus = listOfNotNull(controls.model, controls.effort, controls.permission)
+    LaunchedEffect(controls.harness.canSwitch) {
+        if (!controls.harness.canSwitch) restart = null
+    }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         HarnessMenu(model, paneId, controls, onChoose = { restart = it })
         menus.forEachIndexed { index, menu ->
-            Text(" · ", color = roles.muted, fontFamily = Faces.mono, fontSize = metrics.paneMonoSmall.sp)
-            ChoiceMenuText(menu, enabled = !controls.configuring, last = index == menus.lastIndex) { value -> model.choose(paneId, menu.configId, value) }
+            key(menu.configId) {
+                Text(
+                    " · ",
+                    color = roles.muted,
+                    fontFamily = Faces.mono,
+                    fontSize = metrics.paneMonoSmall.sp,
+                )
+                ChoiceMenuText(
+                    menu,
+                    enabled = !controls.configuring,
+                    last = index == menus.lastIndex,
+                ) { value -> model.choose(paneId, menu.configId, value) }
+            }
         }
     }
-    restart?.let { target -> RestartDialog(model, paneId, target) { restart = null } }
+    if (controls.harness.canSwitch) {
+        restart?.let { target -> RestartDialog(model, paneId, target) { restart = null } }
+    }
 }
 
 /** One mono word of the line, which opens [content] as a menu. */
@@ -56,6 +79,12 @@ private fun MenuText(
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     var open by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) {
+        if (!enabled && open) {
+            open = false
+            onClose()
+        }
+    }
     Box {
         Row(
             Modifier
@@ -76,17 +105,26 @@ private fun MenuText(
             )
         }
         val close = { open = false; onClose() }
+        val shown = open && enabled
         if (metrics.eink) {
             // Material's menu fades and scales in; on e-ink it appears in one frame, with an edge.
-            if (open) {
-                Popup(popupPositionProvider = MenuPosition, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
+            if (shown) {
+                Popup(
+                    popupPositionProvider = MenuPosition,
+                    onDismissRequest = close,
+                    properties = PopupProperties(focusable = true),
+                ) {
                     Column(
-                        Modifier.widthIn(min = MenuWidth.dp, max = MenuMaxWidth.dp).panel(roles.face, RoundedCornerShape(Radius.control.dp)).padding(vertical = PaneInterior.compactSpacing.dp),
+                        Modifier
+                            .widthIn(min = MenuWidth.dp, max = MenuMaxWidth.dp)
+                            .panel(roles.face, RoundedCornerShape(Radius.control.dp))
+                            .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())
+                            .padding(vertical = PaneInterior.compactSpacing.dp),
                     ) { content(close) }
                 }
             }
         } else {
-            DropdownMenu(open, close, containerColor = roles.face) { content(close) }
+            DropdownMenu(shown, close, containerColor = roles.face) { content(close) }
         }
     }
 }
