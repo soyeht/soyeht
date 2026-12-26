@@ -73,8 +73,18 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 /// Notification authorization and the APNs token registered with the paired Mac.
 @MainActor
 final class PhonePush {
+  @MainActor
+  private struct Registration {
+    weak var client: EngineClient?
+    let revision: UInt64
+
+    func matches(_ client: EngineClient) -> Bool {
+      self.client === client && revision == client.connectionRevision
+    }
+  }
+
   private var token: String?
-  private var registeredConnection: UInt64?
+  private var registration: Registration?
 
   static func allowed(_ status: UNAuthorizationStatus) -> Bool {
     [.authorized, .provisional, .ephemeral].contains(status)
@@ -104,13 +114,13 @@ final class PhonePush {
   func received(token: String, client: EngineClient?) {
     guard token != self.token else { return }
     self.token = token
-    registeredConnection = nil
+    registration = nil
     if let client { Task { await register(client) } }
   }
 
   private func register(_ client: EngineClient) async {
     guard let token, client.connected, client.engineOffers(.push),
-      registeredConnection != client.connectionRevision
+      registration?.matches(client) != true
     else { return }
     #if targetEnvironment(simulator)
       let simulator = true
@@ -123,9 +133,10 @@ final class PhonePush {
       )
       .flatMap { try? Data(contentsOf: $0) },
       simulator: simulator)
+    let current = Registration(client: client, revision: client.connectionRevision)
     do {
       try await client.registerPush(token: token, environment: environment)
-      registeredConnection = client.connectionRevision
+      registration = current
     } catch {
       pushLogger.error("push registration failed: \(error.localizedDescription)")
     }

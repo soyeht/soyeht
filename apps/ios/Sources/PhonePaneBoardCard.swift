@@ -85,9 +85,7 @@ struct PhonePaneBoardCard: View {
     case .web:
       PhoneWebPane(client: client, pane: pane)
     case .editor, .writing:
-      ContentUnavailableView(
-        "Open on the computer", systemImage: "macbook",
-        description: Text("This pane is shown on the computer for now."))
+      PhoneComputerOnlyPane()
     }
   }
 }
