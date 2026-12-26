@@ -101,4 +101,27 @@ extension MachineHandle {
 
   /// The name the person gave the machine; what the machine calls itself is only a hint.
   public var displayName: String { machine.name }
+
+  /// Where this machine is reached: the SSH target, or the paired engine's `host:port`.
+  public var address: String? {
+    switch machine.route {
+    case .ssh(let target): target.text
+    case .paired: client.credential.map { IncomingPairing.hostAndPort($0.address) }
+    }
+  }
+}
+
+extension MachineRegistry {
+  /// The secondary line of `handle`'s row in the machine switcher: its state while not connected,
+  /// with its address whenever another saved machine (or `localName`) shares its display name.
+  public func switcherDetail(for handle: MachineHandle, localName: String? = nil) -> String? {
+    let status = handle.status
+    let stateText = status.state == .connected ? nil : status.text
+    let sharedName =
+      handle.displayName == localName
+      || handles.contains { $0.id != handle.id && $0.displayName == handle.displayName }
+    let address = sharedName ? handle.address : nil
+    let parts = [address, stateText].compactMap { $0 }
+    return parts.isEmpty ? nil : parts.joined(separator: " \u{B7} ")
+  }
 }

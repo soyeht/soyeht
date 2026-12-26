@@ -26,6 +26,22 @@ public enum EngineInView: Sendable, Equatable {
     }
     return .answers(needsSetup: !setupComplete)
   }
+
+  /// One-line status of the engine in view, for Preferences. Only says "reconnecting" while the
+  /// client is dialling or retrying.
+  public var statusLine: String {
+    switch self {
+    case .answers: "Engine connected · ACP v1"
+    case .thisComputerDown: "Engine reconnecting · ACP v1"
+    case .machineAway(_, let status):
+      switch status.state {
+      case .connected: "Engine connected · ACP v1"
+      case .connecting, .notReachable: "Engine reconnecting · ACP v1"
+      case .needsPerson, .changed, .sameEngine, .revoked:
+        status.isDialling ? "Engine reconnecting · ACP v1" : "Engine disconnected · ACP v1"
+      }
+    }
+  }
 }
 
 extension MachineRegistry {

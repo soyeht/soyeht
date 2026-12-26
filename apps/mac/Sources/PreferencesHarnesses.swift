@@ -184,8 +184,8 @@ private struct HarnessPreferenceRow: View {
   /// The model, the effort and the permission mode. A name that does not fit is cut at its tail.
   private var settings: some View {
     HStack(spacing: MacTheme.Space.x8) {
-      PreferenceChip(icon: "cpu", text: modelLabel)
-      PreferenceChip(icon: "gauge.with.dots.needle.50percent", text: effortLabel)
+      PreferenceChip(icon: "cpu", text: modelLabel, opensMenu: false)
+      PreferenceChip(icon: "gauge.with.dots.needle.50percent", text: effortLabel, opensMenu: false)
       FloatingMenuPopover {
         PreferenceChip(
           icon: "checkmark.shield",
@@ -446,9 +446,12 @@ private struct RawTerminalPreferenceRow: View {
           .foregroundStyle(MacTheme.muted)
       }
       .frame(width: 200, alignment: .leading)
-      PreferenceChip(icon: "waveform.path.ecg", text: "Detect agent state heuristically")
+      PreferenceChip(
+        icon: "waveform.path.ecg", text: "Detect agent state heuristically", opensMenu: false)
       Spacer()
-      PreferenceToggle(isOn: true)
+      Text("Always on")
+        .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
+        .foregroundStyle(MacTheme.secondary)
     }
     .preferenceRowSurface()
   }

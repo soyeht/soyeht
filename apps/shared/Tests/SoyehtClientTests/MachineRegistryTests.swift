@@ -410,5 +410,54 @@
       #expect(engine.lines == ["one!"])
       #expect(registry.handles.isEmpty)
     }
+
+    @Test func twoMachinesWithTheSameNameOrTheLocalNameShowTheirAddress() throws {
+      let store = MemoryStore()
+      try store.save([SavedMachine(id: "p1", name: "Solo", route: .paired, engineId: "e9")])
+      let vault = MemoryVault()
+      try vault.save(savedAccess(engineId: "e9"), machineId: "p1")
+      let launcher = PerMachineLauncher([
+        "ana@box1": claiming("e1"), "ana@box2": claiming("e2"),
+        "ana@solo": claiming("e3"), "ana@other": claiming("e4"),
+      ])
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: store, launcher: launcher, vault: vault)
+      let box1 = try registry.add(name: "Box", target: "ana@box1")
+      let box2 = try registry.add(name: "Box", target: "ana@box2")
+      let solo = try registry.add(name: "Solo", target: "ana@solo")
+      let likeLocal = try registry.add(name: "This Mac", target: "ana@other")
+      let unique = try registry.add(name: "Unique", target: "ana@box1")
+      let paired = try #require(registry.handles.first { $0.id == "p1" })
+      registry.stop()
+      for handle in registry.handles { handle.client.connected = true }
+
+      #expect(registry.switcherDetail(for: unique, localName: "This Mac") == nil)
+      #expect(registry.switcherDetail(for: box1, localName: "This Mac") == "ana@box1")
+      #expect(registry.switcherDetail(for: box2, localName: "This Mac") == "ana@box2")
+      #expect(registry.switcherDetail(for: likeLocal, localName: "This Mac") == "ana@other")
+      #expect(registry.switcherDetail(for: solo, localName: "This Mac") == "ana@solo")
+      #expect(registry.switcherDetail(for: paired, localName: "This Mac") == paired.address)
+      #expect(paired.address != nil)
+
+      box1.client.connected = false
+      #expect(
+        registry.switcherDetail(for: box1, localName: "This Mac")
+          == "ana@box1 \u{B7} \(box1.status.text)")
+    }
+
+    @Test func preferencesFooterSaysReconnectingOnlyWhileDialling() {
+      func away(_ state: MachineStatus.State, dialling: Bool = false) -> String {
+        let status = MachineStatus(state: state, text: "", command: nil, isDialling: dialling)
+        return EngineInView.machineAway(name: "Box", status: status).statusLine
+      }
+      #expect(EngineInView.answers(needsSetup: false).statusLine == "Engine connected · ACP v1")
+      #expect(EngineInView.thisComputerDown.statusLine == "Engine reconnecting · ACP v1")
+      #expect(away(.connecting) == "Engine reconnecting · ACP v1")
+      #expect(away(.notReachable) == "Engine reconnecting · ACP v1")
+      #expect(away(.needsPerson, dialling: true) == "Engine reconnecting · ACP v1")
+      for stopped: MachineStatus.State in [.needsPerson, .changed, .sameEngine, .revoked] {
+        #expect(away(stopped) == "Engine disconnected · ACP v1")
+      }
+    }
   }
 #endif

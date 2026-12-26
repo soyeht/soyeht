@@ -1,3 +1,4 @@
+import Observation
 import SoyehtTheme
 import SwiftUI
 
@@ -52,15 +53,71 @@ private struct FloatingMenuColumn: Layout {
 }
 
 /// The keys a menu answers to, by the hardware key code of the arrows, Return and the keypad's.
+/// A key held with Command, Control, Option or Shift is not the menu's.
 enum FloatingMenuKey: Equatable, Sendable {
   case up, down, choose
 
-  init?(keyCode: UInt16) {
+  init?(keyCode: UInt16, hasModifiers: Bool = false) {
+    guard !hasModifiers else { return nil }
     switch keyCode {
     case 126: self = .up
     case 125: self = .down
     case 36, 76: self = .choose
     default: return nil
+    }
+  }
+}
+
+#if os(macOS)
+  extension FloatingMenuKey {
+    static let ignoredModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
+
+    init?(event: NSEvent) {
+      self.init(
+        keyCode: event.keyCode,
+        hasModifiers: !event.modifierFlags.intersection(Self.ignoredModifiers).isEmpty)
+    }
+  }
+#endif
+
+/// The live highlight and choices of a floating menu, kept in a reference so the key monitor
+/// always acts on the choices currently on screen.
+@MainActor @Observable
+final class FloatingMenuKeyboard {
+  var highlighted: Int?
+  @ObservationIgnored private(set) var choices: [FloatingMenuChoice]
+
+  init(choices: [FloatingMenuChoice]) {
+    self.choices = choices
+    self.highlighted = FloatingMenuHighlight.initial(
+      chosen: choices.firstIndex { $0.selected }, count: choices.count)
+  }
+
+  func setChoices(_ choices: [FloatingMenuChoice]) {
+    self.choices = choices
+  }
+
+  func clampHighlight() {
+    if choices.isEmpty {
+      highlighted = nil
+    } else if let current = highlighted, current >= choices.count {
+      highlighted = choices.count - 1
+    } else if highlighted == nil {
+      highlighted = FloatingMenuHighlight.initial(
+        chosen: choices.firstIndex { $0.selected }, count: choices.count)
+    }
+  }
+
+  func handle(_ key: FloatingMenuKey) {
+    switch key {
+    case .up:
+      highlighted = FloatingMenuHighlight.moved(from: highlighted, by: -1, count: choices.count)
+    case .down:
+      highlighted = FloatingMenuHighlight.moved(from: highlighted, by: 1, count: choices.count)
+    case .choose:
+      if let highlighted, choices.indices.contains(highlighted), choices[highlighted].enabled {
+        choices[highlighted].action()
+      }
     }
   }
 }
@@ -106,7 +163,7 @@ public struct FloatingMenu: View {
   let width: CGFloat?
   let casts: Bool
   let choices: [FloatingMenuChoice]
-  @State private var highlighted: Int?
+  @State private var keyboard: FloatingMenuKeyboard
   @Environment(\.dismiss) private var dismiss
   #if os(macOS)
     @State private var keys: Any?
@@ -117,9 +174,7 @@ public struct FloatingMenu: View {
     self.width = width
     self.casts = casts
     self.choices = choices
-    _highlighted = State(
-      initialValue: FloatingMenuHighlight.initial(
-        chosen: choices.firstIndex { $0.selected }, count: choices.count))
+    _keyboard = State(initialValue: FloatingMenuKeyboard(choices: choices))
   }
 
   #if os(macOS)
@@ -128,11 +183,12 @@ public struct FloatingMenu: View {
     /// `onKeyPress` and `onMoveCommand` did not fire in it.
     private func startKeys() {
       let window = window
+      let keyboard = keyboard
       keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-        guard let key = FloatingMenuKey(keyCode: event.keyCode),
+        guard let key = FloatingMenuKey(event: event),
           let source = event.window.map(ObjectIdentifier.init)
         else { return event }
-        let own = MainActor.assumeIsolated { window.take(source) { handle(key) } }
+        let own = MainActor.assumeIsolated { window.take(source) { keyboard.handle(key) } }
         return own ? nil : event
       }
     }
@@ -141,22 +197,10 @@ public struct FloatingMenu: View {
       if let keys { NSEvent.removeMonitor(keys) }
       keys = nil
     }
-
-    private func handle(_ key: FloatingMenuKey) {
-      switch key {
-      case .up:
-        highlighted = FloatingMenuHighlight.moved(from: highlighted, by: -1, count: choices.count)
-      case .down:
-        highlighted = FloatingMenuHighlight.moved(from: highlighted, by: 1, count: choices.count)
-      case .choose:
-        if let highlighted, choices.indices.contains(highlighted), choices[highlighted].enabled {
-          choices[highlighted].action()
-        }
-      }
-    }
   #endif
 
   public var body: some View {
+    let _ = keyboard.setChoices(choices)
     FloatingMenuColumn(width: width) {
       ScrollViewReader { proxy in
         ScrollView {
@@ -174,8 +218,8 @@ public struct FloatingMenu: View {
               FloatingMenuRow(
                 choice.title, detail: choice.detail, systemImage: choice.systemImage,
                 imageColor: choice.imageColor, selected: choice.selected, reservesCheck: true,
-                destructive: choice.destructive, highlighted: highlighted == index,
-                onHover: { highlighted = index }, action: choice.action
+                destructive: choice.destructive, highlighted: keyboard.highlighted == index,
+                onHover: { keyboard.highlighted = index }, action: choice.action
               )
               .disabled(!choice.enabled)
               .id(index)
@@ -186,9 +230,10 @@ public struct FloatingMenu: View {
         .scrollIndicators(.automatic)
         .frame(maxHeight: DesignTokens.Menu.maxHeight - 2 * DesignTokens.Menu.padding)
         .fixedSize(horizontal: false, vertical: true)
-        .onChange(of: highlighted) { _, index in
+        .onChange(of: keyboard.highlighted) { _, index in
           if let index { proxy.scrollTo(index) }
         }
+        .onChange(of: choices.count) { _, _ in keyboard.clampHighlight() }
       }
       .padding(DesignTokens.Menu.padding)
     }

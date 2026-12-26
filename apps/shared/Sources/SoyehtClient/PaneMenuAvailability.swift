@@ -88,6 +88,8 @@ public final class PaneMenuAvailability {
   public private(set) var overlay: WindowOverlay?
   /// The form of a new pane is up, among the panes; an overlay may come over it.
   public private(set) var newPaneForm = false
+  /// The form of a new pane is waiting for the engine and cannot be closed yet.
+  public private(set) var newPaneCreating = false
   /// The person clicked in a pane beside the form: the keyboard is there until they go back.
   private var formGaveKeyboard = false
   /// The pane that was selected when each overlay opened.
@@ -210,6 +212,7 @@ public final class PaneMenuAvailability {
       overlay = wanted
     } else {
       newPaneForm = true
+      newPaneCreating = false
       formGaveKeyboard = false
     }
     keyboard?.overlayOpened(wanted)
@@ -221,10 +224,24 @@ public final class PaneMenuAvailability {
   /// it, also when nothing had it before.
   public func close(_ closing: WindowOverlay, choosing paneId: String? = nil) {
     guard isUp(closing) else { return }
-    if closing.coversWindow { overlay = nil } else { newPaneForm = false }
+    if closing.coversWindow {
+      overlay = nil
+    } else {
+      newPaneForm = false
+      newPaneCreating = false
+    }
     let selected = paneId ?? window.facts?.selectedPaneId
     keyboard?.overlayClosed(
       closing, returning: selected == paneUnder.removeValue(forKey: closing), choosing: paneId)
+  }
+
+  public func setNewPaneCreating(_ creating: Bool) {
+    newPaneCreating = newPaneForm && creating
+  }
+
+  /// Whether the person may close `overlay` (Escape, Command-W, or its close button).
+  public func canClose(_ overlay: WindowOverlay) -> Bool {
+    overlay != .newPane || !newPaneCreating
   }
 
   /// The person clicked in a pane beside the form of a new one, or went back into the form.

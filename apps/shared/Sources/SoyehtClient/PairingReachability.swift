@@ -51,21 +51,25 @@ extension EngineClient {
     return (PairingCopy.scanInstruction, false)
   }
 
-  /// Asks for a pairing window. A later call supersedes this one, whose answer is then dropped.
+  /// Asks for a pairing window. A later call supersedes this one, whose answer is then dropped, and
+  /// so is a code that comes after the sheet closed.
   /// The task ends once the answer was applied or dropped.
   @discardableResult
   public func beginPairing() -> Task<Void, Never> {
     pairingStarts += 1
-    let start = pairingStarts
+    let (start, showing) = (pairingStarts, pairingClosings)
+    dropPairCode()
+    pairCodeExpired = false
     return pairingStart.run(in: self, saying: ClientPolicy.pairingUnavailable) {
       do {
         let code = try await self.mutation(
           .devicePairStart,
           DevicePairStartParams(idempotencyKey: UUID().uuidString)
         ).decoded(DevicePairStartResult.self)
-        guard start == self.pairingStarts else { return }
+        guard start == self.pairingStarts, showing == self.pairingClosings else { return }
         self.pairCode = code
         if let reachability = code.reachability { self.reachability = reachability }
+        self.schedulePairCodeExpiry()
       } catch {
         if start == self.pairingStarts { throw error }
       }
@@ -80,6 +84,10 @@ extension EngineClient {
   }
   /// The pairing sheet is closing: a call that fails from here on is the window's to say.
   public func closePairingSheet() {
+    pairingClosings += 1
+    pairCodeExpiry?.cancel()
+    pairCodeExpiry = nil
+    pairCodeExpired = false
     pairingStart.close()
     pairingFailure.close()
   }
@@ -92,13 +100,37 @@ extension EngineClient {
   public func decidePairing(
     _ request: PairPrompt, approve: Bool, from sheet: SheetFailure? = nil
   ) {
+    guard decidingPairRequests.insert(request.requestId).inserted else { return }
+    let start = pairingStarts
     pairingCall(from: sheet) {
+      defer { self.decidingPairRequests.remove(request.requestId) }
       _ = try await self.mutation(
         .devicePairDecide,
         DevicePairDecideParams(
           requestId: request.requestId, approve: approve, idempotencyKey: UUID().uuidString))
-      self.pairRequests.removeAll { $0.requestId == request.requestId }
-      if approve { self.pairCode = nil }
+      self.storedPairRequests.removeAll { $0.requestId == request.requestId }
+      // A code asked for in the meantime is another window's.
+      if approve, start == self.pairingStarts { self.dropPairCode() }
+    }
+  }
+
+  func expirePairCode() {
+    dropPairCode()
+    pairCodeExpired = true
+    pairingStart.show(SheetNotice(message: PairingCopy.codeExpired))
+  }
+
+  private func dropPairCode() {
+    pairCodeExpiry?.cancel()
+    pairCodeExpiry = nil
+    pairCode = nil
+  }
+
+  /// The engine closes the window by its own clock, which may differ from this computer's: the time
+  /// is counted from the answer, not read from its `expiresAt`.
+  private func schedulePairCodeExpiry() {
+    pairCodeExpiry = Task { [weak self, wait = waitForPairingExpiry] in
+      if await wait(.seconds(ProtocolLimits.pairingWindowSeconds)) { self?.expirePairCode() }
     }
   }
 

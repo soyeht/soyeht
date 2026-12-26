@@ -78,7 +78,8 @@ struct MachineSwitcher: View {
       ForEach(machines.handles) { handle in
         let status = handle.status
         row(
-          name: handle.displayName, detail: status.state == .connected ? nil : status.text,
+          name: handle.displayName,
+          detail: machines.switcherDetail(for: handle, localName: thisMac),
           color: dot(status.state), selected: machines.selection == .machine(handle.id),
           id: handle.id
         ) { choose(.machine(handle.id)) }
@@ -134,16 +135,60 @@ struct MachineSwitcher: View {
 /// connected, or the machine would stop its engine when the person logs out.
 struct MachineStripOverlay: View {
   let machines: MachineRegistry
+  /// Kept here so the confirmation sheet stays up if the machine connects while asked.
+  @State private var removal: (handle: MachineHandle, kind: MachineRemoval)?
 
   var body: some View {
-    if let handle = machines.machineInView,
-      handle.status.state != .connected || handle.lingerWarning != nil
-    {
-      MachineStrip(machines: machines, handle: handle)
-        .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
-        .coversPanes("machine-strip")
-        .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
-        .zIndex(20)
+    ZStack {
+      if let handle = machines.machineInView,
+        handle.status.state != .connected || handle.lingerWarning != nil
+      {
+        MachineStrip(machines: machines, handle: handle) { askRemoval(of: handle) }
+          .frame(maxWidth: DesignTokens.Layout.machineStripMaxWidth)
+          .coversPanes("machine-strip")
+          .padding(.top, DesignTokens.Layout.topBarHeight + MacTheme.Space.x16)
+      }
+    }
+    .zIndex(20)
+    .questionSheet(removal.map(question)) { answer in
+      if answer == .confirm, let removal {
+        remove(removal.handle.id, leavingMoveOpen: removal.kind == .asksAboutTheMove)
+      }
+      removal = nil
+    }
+  }
+
+  /// The question is not asked about a machine that would not be removed.
+  private func askRemoval(of handle: MachineHandle) {
+    let kind = machines.removal(of: handle.id)
+    if kind == .refuses {
+      machines.active.problem = MachineError.moveOpen.localizedDescription
+    } else {
+      removal = (handle, kind)
+    }
+  }
+
+  /// The removal's question, with what would be lost of what was typed here.
+  private func question(
+    _ removal: (handle: MachineHandle, kind: MachineRemoval)
+  ) -> QuestionPresentation {
+    let notes: [String?] = [
+      removal.kind.note,
+      removal.handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
+    ]
+    return .removingMachine(
+      removal.handle.displayName,
+      notes: notes.compactMap { $0 } + removal.handle.removalNotes,
+      about: removal.handle.id)
+  }
+
+  private func remove(_ id: String, leavingMoveOpen: Bool) {
+    Task { @MainActor in
+      do {
+        let result = try await machines.remove(id, leavingMoveOpen: leavingMoveOpen)
+        // The window shows the engine in view: this machine's, if it could not be removed.
+        if let text = result.text { machines.active.problem = text }
+      } catch { machines.active.problem = error.localizedDescription }
     }
   }
 }
@@ -153,10 +198,9 @@ struct MachineStripOverlay: View {
 struct MachineStrip: View {
   @Bindable var machines: MachineRegistry
   let handle: MachineHandle
+  let onRemove: () -> Void
   /// The question before a changed engine is accepted, while it is on screen.
   @State private var changeAsked: QuestionPresentation?
-  /// While the removal is asked about: what its question says about a move of the machine.
-  @State private var removal: MachineRemoval?
 
   var body: some View {
     let status = handle.status
@@ -189,12 +233,6 @@ struct MachineStrip: View {
     .neoRaised(radius: MacTheme.Radius.card, elevation: .panel)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("machine-strip")
-    .questionSheet(removal.map(question)) { answer in
-      if answer == .confirm, let removal {
-        remove(leavingMoveOpen: removal == .asksAboutTheMove)
-      }
-      removal = nil
-    }
   }
 
   @ViewBuilder private func actions(_ status: MachineStatus) -> some View {
@@ -212,7 +250,7 @@ struct MachineStrip: View {
           .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       }
-      Button("Remove") { askRemoval() }.buttonStyle(.paneSecondary)
+      Button("Remove", action: onRemove).buttonStyle(.paneSecondary)
         .accessibilityIdentifier("machine-remove")
     }
     .questionSheet(changeAsked) { answer in
@@ -251,36 +289,6 @@ struct MachineStrip: View {
   private func confirm() {
     do { try machines.confirmChange(of: handle.id) } catch {
       handle.client.problem = error.localizedDescription
-    }
-  }
-
-  /// The question is not asked about a machine that would not be removed.
-  private func askRemoval() {
-    let removal = machines.removal(of: handle.id)
-    if removal == .refuses {
-      machines.active.problem = MachineError.moveOpen.localizedDescription
-    } else {
-      self.removal = removal
-    }
-  }
-
-  /// The removal's question, with what would be lost of what was typed here.
-  private func question(_ removal: MachineRemoval) -> QuestionPresentation {
-    let notes: [String?] = [
-      removal.note, handle.client.unsentEditsNote(ClientPolicy.machineRemoveUnsentLoss),
-    ]
-    return .removingMachine(
-      handle.displayName, notes: notes.compactMap { $0 } + handle.removalNotes, about: handle.id)
-  }
-
-  private func remove(leavingMoveOpen: Bool) {
-    let id = handle.id
-    Task { @MainActor in
-      do {
-        let removal = try await machines.remove(id, leavingMoveOpen: leavingMoveOpen)
-        // The window shows the engine in view: this machine's, if it could not be removed.
-        if let text = removal.text { machines.active.problem = text }
-      } catch { machines.active.problem = error.localizedDescription }
     }
   }
 }
@@ -348,7 +356,7 @@ struct AddMachineSheet: View {
         field("The link the other computer shows", text: $link, id: "machine-link")
           .focused($focused).disabled(pairing != nil)
       }
-      field("Name (optional)", text: $name, id: "machine-name")
+      field("Name (optional)", text: $name, id: "machine-name").disabled(pairing != nil)
       if way == .ssh && !target.isEmpty && !valid {
         Text("That is not a host the SSH route can use. Write user@host, host:port or a name.")
           .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.danger)

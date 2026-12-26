@@ -4,6 +4,10 @@ import Testing
 
 @testable import SoyehtClient
 
+#if os(macOS)
+  import AppKit
+#endif
+
 private func harness(_ id: String, name: String? = nil, available: Bool = true) -> HarnessInfo {
   HarnessInfo(
     id: id, name: name ?? id, available: available, capabilities: [], options: [],
@@ -295,4 +299,53 @@ private func vectorHarnesses(_ vector: JsonValue, _ item: JsonValue) throws -> [
   #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: narrowest) == room)
   #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: narrowest - 1) == nil)
   #expect(NewPanePromptLayout.shortcutHintRoom(fieldWidth: 0) == nil)
+}
+
+@MainActor @Test func aCreatingNewPaneFormSaysSoAndBlocksCloseUntilDone() {
+  let form = NewPaneForm(kind: .terminal, directory: "/w")
+  #expect(
+    form.refusal(
+      harnesses: [], engineAnswers: true, choosesFolders: true, submitting: true)
+      == NewPaneForm.creatingText)
+  let menu = PaneMenuAvailability(wait: { _ in })
+  menu.open(.newPane)
+  #expect(menu.canClose(.newPane))
+  menu.setNewPaneCreating(true)
+  #expect(!menu.canClose(.newPane))
+  #expect(menu.canClose(.preferences))
+  menu.setNewPaneCreating(false)
+  #expect(menu.canClose(.newPane))
+  menu.setNewPaneCreating(true)
+  menu.close(.newPane)
+  #expect(!menu.newPaneCreating)
+}
+
+@MainActor @Test func floatingMenuIgnoresModifiedKeysAndActsOnLiveChoices() {
+  for code: UInt16 in [126, 125, 36, 76] {
+    #expect(FloatingMenuKey(keyCode: code) != nil)
+    #expect(FloatingMenuKey(keyCode: code, hasModifiers: true) == nil)
+  }
+  #if os(macOS)
+    #expect(FloatingMenuKey.ignoredModifiers == [.command, .control, .option, .shift])
+    #expect(FloatingMenuKey.ignoredModifiers.isDisjoint(with: [.numericPad, .function]))
+  #endif
+  var chosen: [String] = []
+  let keyboard = FloatingMenuKeyboard(choices: [
+    FloatingMenuChoice("old-a") { chosen.append("old-a") },
+    FloatingMenuChoice("old-b") { chosen.append("old-b") },
+  ])
+  keyboard.setChoices([
+    FloatingMenuChoice("new-a") { chosen.append("new-a") },
+    FloatingMenuChoice("new-b") { chosen.append("new-b") },
+    FloatingMenuChoice("new-c") { chosen.append("new-c") },
+  ])
+  keyboard.clampHighlight()
+  keyboard.handle(.down)
+  keyboard.handle(.choose)
+  #expect(chosen == ["new-b"])
+  keyboard.setChoices([FloatingMenuChoice("only") { chosen.append("only") }])
+  keyboard.clampHighlight()
+  #expect(keyboard.highlighted == 0)
+  keyboard.handle(.choose)
+  #expect(chosen == ["new-b", "only"])
 }
