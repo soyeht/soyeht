@@ -110,6 +110,13 @@ private let sentence = SynthesizedSpeech(samples: [0, 0, 0, 0], sampleRate: 8_00
 
   /// Everything the session asked of the system is over.
   func idle() async throws { try await waitUntil { line.isIdle } }
+
+  func dictation(_ supply: Supply<FakeAudioEngine>) -> (MicrophoneCapture, Ended, Tally) {
+    let capture = MicrophoneCapture(line: line) { supply.next() }
+    let (ended, heard) = (Ended(capture), Tally())
+    capture.start { _ in heard.add() }
+    return (capture, ended, heard)
+  }
 }
 
 /// The main actor does other work now: it is not what waits for the system.
@@ -688,7 +695,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     let bench = Bench()
     let (held, next) = (FakeAudioEngine(starting: gate), FakeAudioEngine())
     let engines = Supply(held, next)
-    let (capture, ended, heard) = bench.dictation(on: engines)
+    let (capture, ended, heard) = bench.dictation(engines)
     try await bench.isHeld(at: gate)
     await mainActorRuns()
     #expect(ended.reasons.isEmpty)
@@ -728,7 +735,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
       FakeAudioEngine(), FakeAudioEngine(), FakeAudioEngine(starting: gate)
     )
     let engines = Supply(first, second, broken)
-    let (capture, ended, heard) = bench.dictation(on: engines)
+    let (capture, ended, heard) = bench.dictation(engines)
     #expect(await capture.opened())
     try first.deliver()
     #expect(heard.count == 1)
@@ -754,7 +761,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     let bench = Bench()
     let engines = (0..<6).map { _ in FakeAudioEngine() }
     let supply = Supply(engines[0], engines[1], engines[2], engines[3], engines[4], engines[5])
-    let (capture, ended, _) = bench.dictation(on: supply)
+    let (capture, ended, _) = bench.dictation(supply)
     #expect(await capture.opened())
     // Two silent changes, then audio arrives on engine 2 and resets the count.
     engines[0].change()
@@ -775,15 +782,6 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     try await ended.forWantOfAMicrophone()
     #expect(supply.taken == 6)
     try await bench.idle()
-  }
-}
-
-extension Bench {
-  fileprivate func dictation(on engines: Supply) -> (MicrophoneCapture, Ended, Tally) {
-    let capture = MicrophoneCapture(line: line) { engines.next() }
-    let (ended, heard) = (Ended(capture), Tally())
-    capture.start { _ in heard.add() }
-    return (capture, ended, heard)
   }
 }
 
