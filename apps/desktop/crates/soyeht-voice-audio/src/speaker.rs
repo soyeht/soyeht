@@ -1,6 +1,6 @@
 //! The loudspeaker: the default output device of the system, playing one sentence at a time.
 
-use crate::device::{ends_stream, open_error, open_stream};
+use crate::device::{ends_output_stream, open_error, open_stream};
 use crate::line::OpenStream;
 use crate::playback::Player;
 use crate::resample::Resampler;
@@ -122,7 +122,7 @@ where
                 }
             },
             move |error| {
-                if ends_stream(&error) {
+                if ends_output_stream(&error) {
                     failing.fail(AudioError::Stream);
                 }
             },

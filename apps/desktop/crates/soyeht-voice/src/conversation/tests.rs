@@ -3,6 +3,7 @@ use serde_json::json;
 use std::{cell::RefCell, rc::Rc};
 
 mod stop;
+mod voice;
 
 /// What a test sees of the loop the conversation made, and drives.
 #[derive(Default)]
@@ -11,6 +12,7 @@ struct Probe {
     stops: usize,
     replies: Vec<(String, bool, String)>,
     ended: usize,
+    awaiting_answers: Vec<bool>,
     interrupts: usize,
     phase: Option<VoiceTurnPhase>,
     failure: Option<String>,
@@ -57,6 +59,9 @@ impl VoiceSession for FakeLoop {
     }
     fn reply_ended(&mut self) {
         self.0.borrow_mut().ended += 1;
+    }
+    fn set_awaiting_answer(&mut self, awaiting: bool) {
+        self.0.borrow_mut().awaiting_answers.push(awaiting);
     }
     fn interrupt(&mut self) {
         self.0.borrow_mut().interrupts += 1;
@@ -127,6 +132,8 @@ fn look<'a>(messages: &'a [TranscriptMessage], active: Option<&'a str>) -> Look<
         current: true,
         epoch: 0,
         active_prompt: active,
+        queued_prompts: false,
+        awaiting_answer: false,
         config: &PLAIN,
     }
 }

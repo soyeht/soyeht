@@ -75,8 +75,6 @@ struct Devices {
     /// How many loops have ports that are alive.
     loops: Arc<AtomicUsize>,
     synthesized: Arc<AtomicUsize>,
-    /// The starts of the loudspeaker that were answered with an error.
-    refused: Arc<AtomicUsize>,
 }
 
 impl Devices {
@@ -89,7 +87,6 @@ impl Devices {
             sinks: Arc::default(),
             loops: Arc::default(),
             synthesized: Arc::default(),
-            refused: Arc::default(),
         };
         (devices, clock)
     }
@@ -126,7 +123,7 @@ impl Devices {
     fn speaker(&self, player: Arc<crate::playback::Player>) -> Result<OpenStream, AudioError> {
         let open = self.holds.lock().unwrap().open_speaker.take();
         let calls = self.calls.clone();
-        let opened = self.line.open(
+        self.line.open(
             AudioError::NoOutput,
             || true,
             move || {
@@ -138,10 +135,7 @@ impl Devices {
                 Ok(FakeStream::new("speaker", &calls))
             },
             |_| Ok(()),
-        );
-        opened.inspect_err(|_| {
-            self.refused.fetch_add(1, Ordering::Relaxed);
-        })
+        )
     }
 
     /// The microphone of the app over these devices.
@@ -188,6 +182,8 @@ fn look(conversation: &RefCell<Conversation>, current: bool) {
         current,
         epoch: 0,
         active_prompt: None,
+        queued_prompts: false,
+        awaiting_answer: false,
         config: &config,
     }));
 }
@@ -294,7 +290,8 @@ fn a_held_microphone_stops_at_once_and_pressing_again_does_not_pile_up() {
 #[test]
 fn a_held_loudspeaker_is_told_and_the_turn_goes_on_without_a_word_of_speaking() {
     let (devices, clock, system) = holding(AudioError::NoOutput);
-    let mut session = waiting(&devices, VoiceSession::speak_only);
+    let mut session = waiting(&devices, VoiceSession::listen);
+    clock.next();
     session.reply_updated(
         "The first sentence of this reply is here. And the second sentence follows it.",
         true,
@@ -306,11 +303,9 @@ fn a_held_loudspeaker_is_told_and_the_turn_goes_on_without_a_word_of_speaking() 
     assert_eq!(session.phase(), VoiceTurnPhase::Waiting);
     assert!(session.heard().is_none());
     start.expire();
-    // Both sentences were asked of the loudspeaker: the first past its deadline, the second refused.
-    eventually(|| devices.refused.load(Ordering::Relaxed) == 2);
     eventually(|| session.failure() == Some(AudioError::NoOutput.to_string()));
     assert_eq!(session.phase(), VoiceTurnPhase::Waiting);
-    // The second sentence was refused at once: one call of the system for both.
+    // The rest of the reply is dropped: the system is asked once.
     assert_eq!(devices.calls.count("make speaker"), 1);
     assert!(clock.none());
 
@@ -320,6 +315,18 @@ fn a_held_loudspeaker_is_told_and_the_turn_goes_on_without_a_word_of_speaking() 
     session.reply_updated("And this is the reply that comes after it.", true, "m2");
     clock.next();
     eventually(|| session.phase() == VoiceTurnPhase::Playing);
+}
+
+#[test]
+fn reading_aloud_ends_when_the_system_holds_the_loudspeaker() {
+    let (devices, clock, system) = holding(AudioError::NoOutput);
+    let mut session = waiting(&devices, VoiceSession::speak_only);
+    session.reply_updated("A reply whose loudspeaker the system holds.", true, "m1");
+    system.entered();
+    clock.next().expire();
+    eventually(|| session.phase() == VoiceTurnPhase::Off);
+    assert_eq!(session.failure(), Some(AudioError::NoOutput.to_string()));
+    system.release();
 }
 
 #[test]

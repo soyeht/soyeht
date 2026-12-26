@@ -22,6 +22,7 @@ const SUMMARY: &str = "What the avatar uses to hear you and to speak, on this de
 const NO_MODELS: &str =
     "Voice models are not available: this window has no folder of its own to keep them in.";
 const NOT_COMMERCIAL: &str = "Research use only";
+pub(super) const WAITING: &str = "Another download is running. Install it when that one ends.";
 
 /// The Voice page: the groups of voice settings, the models first.
 pub(super) fn voice_page(
@@ -201,7 +202,8 @@ fn failed(
     )
 }
 
-/// What a model that is not installed offers: its size and where it comes from, then the button.
+/// What a model that is not installed offers: its size and where it comes from, then the button, or
+/// the wait while another download writes the runtime folder.
 fn offer(
     model: &Row,
     label: &'static str,
@@ -210,20 +212,25 @@ fn offer(
     cx: &mut Context<Workbench>,
 ) -> Div {
     let entry = model.entry;
-    let install = action_button(
-        id("voice-install", entry.model.id),
-        role,
-        label,
-        palette,
-        cx,
-        move |models| models.install(entry),
-    );
+    let end = if model.busy {
+        caption(WAITING, palette.secondary)
+    } else {
+        let install = action_button(
+            id("voice-install", entry.model.id),
+            role,
+            label,
+            palette,
+            cx,
+            move |models| models.install(entry),
+        );
+        row().child(install)
+    };
     stacked(
         caption(
             &offer_line(entry.model, model.runtime.as_ref()),
             palette.secondary,
         ),
-        row().child(install),
+        end,
     )
 }
 

@@ -432,3 +432,20 @@ fn a_pane_says_how_the_avatars_face_is_being_made_and_why_it_was_not() {
     });
     assert_eq!(state.avatar_face_caption("a1"), "Making the face");
 }
+
+#[test]
+fn an_agent_waits_while_its_own_permission_has_no_answer() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    let waits = |state: &State| state.agent("c1").is_some_and(crate::attention::waits);
+    assert!(!waits(&state));
+    let params = json!({
+        "paneId": "c1", "eventId": "9", "at": "2026-12-05T10:00:00Z", "generation": 1,
+        "promptId": "p1", "requestId": "r1", "toolCallId": "t1", "title": "Run",
+        "detail": "", "expiresAt": "2026-12-05T10:05:00Z", "options": []
+    });
+    state.apply(Event::Notification {
+        name: EventName::PanePermissionRequested,
+        params,
+    });
+    assert!(waits(&state));
+}

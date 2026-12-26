@@ -139,7 +139,7 @@ impl LoopCore {
         let speech = match result {
             Ok(speech) => speech,
             Err(error) => {
-                self.publish(|status| status.fail(error.0));
+                self.fail(error.0);
                 self.advance();
                 return;
             }
@@ -158,25 +158,42 @@ impl LoopCore {
     /// Plays the sentence. The avatar speaks from the moment the loudspeaker has started it, and
     /// never for one that did not start: a device may take until its deadline to answer.
     pub(super) fn play(&mut self, sentence: String, speech: Arc<SynthesizedSpeech>) {
-        self.speaking = Speaking::Playing {
-            sentence: sentence.clone(),
-            speech: speech.clone(),
-        };
+        let length_ms = (speech.seconds() * 1_000.0) as i64;
+        let start_deadline_ms =
+            i64::try_from(soyeht_protocol::client_policy::VOICE_START_DEADLINE_MS)
+                .unwrap_or(i64::MAX);
         let epoch = self.speech_epoch;
         let mailbox = self.mailbox.clone();
         let done = PlaybackDone::new(move |result| {
             mailbox.post(Event::PlaybackEnded { epoch, result });
         });
         if let Err(error) = self.speaker.play(speech.clone(), done) {
-            self.clear_current();
-            self.speaking = Speaking::Idle;
-            self.publish(|status| status.fail(error.to_string()));
-            // A loudspeaker that could not play is closed, so that the next sentence opens it again.
+            if !self.listening {
+                self.audio_error(error);
+                return;
+            }
+            // In a conversation, tell the person once and drop the rest of this reply so the
+            // microphone keeps listening; the next reply tries the speaker again.
+            self.cut_speaking();
+            self.replies.cancel();
+            self.sentences.clear();
+            self.held = None;
             self.speaker.stop();
-            self.advance();
+            self.fail_speaker(error);
+            self.pump();
             return;
         }
+        self.speaking = Speaking::Playing {
+            sentence: sentence.clone(),
+            speech: speech.clone(),
+            started_ms: self.clock.now_ms(),
+            deadline_ms: length_ms.saturating_add(start_deadline_ms),
+        };
+        let clear_speaker_failure = std::mem::take(&mut self.speaker_failed);
         self.publish(|status| {
+            if clear_speaker_failure {
+                status.clear_failure();
+            }
             status.current_sentence = Some(sentence.clone());
             status.current_speech = Some(speech);
             status.playback_position = 0.0;
@@ -193,15 +210,86 @@ impl LoopCore {
         else {
             return;
         };
+        self.speech_epoch += 1;
         self.clear_current();
         match result {
             Ok(()) => self.played.push(sentence),
             Err(error) => {
-                self.publish(|status| status.fail(error.to_string()));
+                self.fail_speaker(error);
                 self.speaker.stop();
             }
         }
         self.advance();
+    }
+
+    pub(super) fn fail(&mut self, reason: String) {
+        self.fail_with(reason, None);
+    }
+
+    pub(super) fn fail_with(&mut self, reason: String, help: Option<Help>) {
+        self.speaker_failed = false;
+        self.publish(|status| status.fail_with(reason, help));
+    }
+
+    pub(super) fn fail_speaker(&mut self, error: AudioError) {
+        self.speaker_failed = true;
+        let (reason, help) = (error.to_string(), error.help());
+        self.publish(|status| status.fail_with(reason, help));
+    }
+
+    pub(super) fn audio_failed(&mut self, reason: &str) {
+        self.stop();
+        self.fail(reason.to_owned());
+    }
+
+    /// The device failed with `error`: the loop ended, and the person is told what they can do.
+    pub(super) fn audio_error(&mut self, error: AudioError) {
+        self.stop();
+        self.fail_with(error.to_string(), error.help());
+    }
+
+    pub(super) fn set_awaiting_answer(&mut self, awaiting: bool) {
+        self.awaiting_answer = awaiting;
+        if awaiting && (self.machine.is_voiced() || self.is_probing()) {
+            self.probe_awaiting_answer = true;
+        }
+    }
+
+    pub(super) fn is_probing(&self) -> bool {
+        matches!(
+            self.machine.phase(),
+            VoiceTurnPhase::Probing | VoiceTurnPhase::ProbingWait
+        )
+    }
+
+    /// The message `id` of the avatar has grown to `markdown`, whole when final. Its sentences are
+    /// spoken once the person is not talking; nothing is spoken for a message that was cancelled.
+    pub(super) fn reply_updated(&mut self, markdown: &str, is_final: bool, id: &str) {
+        if self.machine.phase() == VoiceTurnPhase::Off {
+            return;
+        }
+        let update = self.replies.update(id, markdown, is_final);
+        // The late words of a cancelled reply say nothing of the agent's current turn.
+        if !update.accepted {
+            return;
+        }
+        self.awaiting_reply = false;
+        self.sentences.extend(update.sentences);
+        self.pump();
+    }
+
+    pub(super) fn check_playback_flows(&mut self, now: i64) {
+        let Speaking::Playing {
+            started_ms,
+            deadline_ms,
+            ..
+        } = self.speaking
+        else {
+            return;
+        };
+        if now.saturating_sub(started_ms) > deadline_ms {
+            self.playback_ended(self.speech_epoch, Err(AudioError::Stream));
+        }
     }
 
     pub(super) fn clear_current(&self) {
@@ -257,7 +345,9 @@ impl LoopCore {
     pub(super) fn heard_now(&self) -> String {
         let position = self.speaker.position();
         let (current, seconds, timings) = match &self.speaking {
-            Speaking::Playing { sentence, speech } => (
+            Speaking::Playing {
+                sentence, speech, ..
+            } => (
                 Some(sentence.as_str()),
                 speech.seconds(),
                 Some(speech.timings.as_slice()),
