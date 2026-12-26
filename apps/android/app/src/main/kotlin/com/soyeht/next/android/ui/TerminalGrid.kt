@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -83,7 +84,7 @@ private fun paintOf(size: Float, face: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG).
  * changed and not the whole text block.
  */
 @Composable
-fun TerminalGrid(frame: TerminalFrame) {
+internal fun TerminalGrid(frame: TerminalFrame, follow: TranscriptFollow) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     val density = LocalDensity.current
@@ -117,13 +118,28 @@ fun TerminalGrid(frame: TerminalFrame) {
             )
         }
         val cursorRow = frame.cursor?.row?.toInt() ?: (frame.rows.toInt() - 1)
-        LaunchedEffect(cursorRow, frame.rows, style.cellHeight) {
-            // Keep the line being typed in view: scroll down to it when it is below the screen.
-            val bottom = ((cursorRow + 1) * style.cellHeight).toInt()
-            if (bottom > vertical.value + vertical.viewportSize) vertical.scrollTo(bottom - vertical.viewportSize)
+        val cursorTop = (cursorRow * style.cellHeight).toInt()
+        val cursorBottom = ((cursorRow + 1) * style.cellHeight).toInt()
+        LaunchedEffect(vertical, cursorBottom, follow) {
+            snapshotFlow { vertical.value + vertical.viewportSize >= cursorBottom }.collect { shown -> if (shown) follow.atEnd() }
+        }
+        LaunchedEffect(cursorTop, cursorBottom, vertical.viewportSize, follow.follows) {
+            // Keep the line being typed in view, unless the person has scrolled away from it.
+            if (!follow.follows || vertical.viewportSize == 0) return@LaunchedEffect
+            if (cursorBottom > vertical.value + vertical.viewportSize) {
+                vertical.scrollTo(cursorBottom - vertical.viewportSize)
+            } else if (cursorTop < vertical.value) {
+                vertical.scrollTo(cursorTop)
+            }
         }
         val fling = flingBehavior()
-        Box(Modifier.fillMaxSize().verticalScroll(vertical, flingBehavior = fling).horizontalScroll(horizontal, flingBehavior = fling)) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .nestedScroll(follow)
+                .verticalScroll(vertical, flingBehavior = fling)
+                .horizontalScroll(horizontal, flingBehavior = fling),
+        ) {
             val width = with(density) { (style.cellWidth * columns).toDp() }
             val height = with(density) { style.cellHeight.toDp() }
             Column(Modifier.width(width)) {
