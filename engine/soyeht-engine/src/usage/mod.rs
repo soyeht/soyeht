@@ -157,13 +157,13 @@ impl Core {
         })
         .map_err(|_| errors::internal("Usage refresh serialization failed"))?;
         let events = change_events(&readings)?;
-        let fresh = fresh_readings(&committed);
+        let to_store = readings_to_store(&committed);
         let mutation = self.mutate(
             &finish.connection,
             method::USAGE_REFRESH,
             &finish.params,
             |change| {
-                for (reading, observed_at) in &fresh {
+                for (reading, observed_at) in &to_store {
                     change.save_usage_reading(reading, *observed_at)?;
                 }
                 Ok((result, events))
@@ -171,6 +171,19 @@ impl Core {
         );
         let mutation = mutation.inspect_err(|_| self.usage.put_back(before))?;
         Ok(mutation.result)
+    }
+
+    /// Marks readings that passed the age limit as `stale` and publishes `usage.changed` once,
+    /// with no provider read.
+    pub(crate) fn usage_expire_stale(&mut self) -> Result<()> {
+        let now_sec = nonnegative_time(self.clock.now_unix());
+        let before = self.usage.before();
+        let expired = self.usage.expire_stale(now_sec);
+        if expired.is_empty() {
+            return Ok(());
+        }
+        let wire: Vec<UsageReading> = expired.iter().map(wire_reading).collect();
+        self.usage_commit_scheduled(before, "usage.stale", &[], &wire)
     }
 
     /// The providers the background schedule reads now, if any.
@@ -190,18 +203,30 @@ impl Core {
             .filter(|item| item.changed || item.fresh)
             .map(|item| wire_reading(&item.shown.for_display(now_sec)))
             .collect();
-        let fresh = fresh_readings(&committed);
-        if changed.is_empty() && fresh.is_empty() {
+        let to_store = readings_to_store(&committed);
+        if changed.is_empty() && to_store.is_empty() {
             return Ok(());
         }
-        let events = change_events(&changed)?;
+        self.usage_commit_scheduled(before, "usage.schedule", &to_store, &changed)
+    }
+
+    /// Stores and publishes what the schedule changed. A failed commit gives back the readings of
+    /// `before`, so the next tick finds the same change again.
+    fn usage_commit_scheduled(
+        &mut self,
+        before: service::Before,
+        kind: &str,
+        to_store: &[(UsageReading, i64)],
+        changed: &[UsageReading],
+    ) -> Result<()> {
+        let events = change_events(changed)?;
         let mutation = StorePort::mutate(
             &mut self.store,
             "engine",
             &uuid::Uuid::new_v4().to_string(),
-            "usage.schedule",
+            kind,
             |change| {
-                for (reading, observed_at) in &fresh {
+                for (reading, observed_at) in to_store {
                     change.save_usage_reading(reading, *observed_at)?;
                 }
                 Ok((json!({}), events))
@@ -230,16 +255,26 @@ pub async fn schedule(core: Shared) -> Result<()> {
             _ = ticks.tick() => {}
             () = woken.notified() => {}
         }
-        let prepared = core_lock::with(&core, "usage_schedule", |core| {
-            Ok(core
-                .usage
-                .schedules()
-                .then(|| core.usage_automatic_prepare()))
+        let step = core_lock::with(&core, "usage_schedule", |core| {
+            if !core.usage.schedules() {
+                return Ok(None);
+            }
+            let stale_err = core
+                .usage_expire_stale()
+                .err()
+                .map(|error| error.failure_kind());
+            let prepared = core.usage_automatic_prepare();
+            Ok(Some((stale_err, prepared)))
         })
         .await?;
-        let Some(prepared) = prepared else {
+        let Some((stale_err, prepared)) = step else {
             return Ok(());
         };
+        if let Some(kind) = stale_err
+            && failures.fail(&kind)
+        {
+            log::event("engine.usage_schedule_error", &[("kind", &kind)]);
+        }
         let Some(prepared) = prepared else {
             continue;
         };
@@ -301,11 +336,12 @@ fn log_streaks(committed: &[Committed]) {
     }
 }
 
-/// Fresh successes to store, with the time they were read.
-fn fresh_readings(committed: &[Committed]) -> Vec<(UsageReading, i64)> {
+/// Readings to store on disk, with the time they were read: fresh successes and states that
+/// clear the previous reading across a restart.
+fn readings_to_store(committed: &[Committed]) -> Vec<(UsageReading, i64)> {
     committed
         .iter()
-        .filter(|item| item.fresh)
+        .filter(|item| item.persist)
         .map(|item| {
             (
                 wire_reading(&item.shown),

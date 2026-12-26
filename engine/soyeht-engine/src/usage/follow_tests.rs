@@ -162,3 +162,182 @@ fn an_abandoned_batch_records_nothing_so_the_next_refresh_still_follows_the_chan
     let after = service.shown(&UsageProvider::Opencode, 1_100);
     assert_eq!(after.state, UsageState::Unavailable);
 }
+
+fn open_core(host: Arc<ScriptedHost>, now: i64) -> (crate::core::Core, std::path::PathBuf) {
+    let directory = std::env::temp_dir().join(format!("sn-usage-follow-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let mut core = crate::core::Core::open(&directory).unwrap();
+    core.clock = Arc::new(crate::ports::testing::FixedClock(now));
+    core.usage = Service::restore(Vec::new(), host, true);
+    (core, directory)
+}
+
+fn run_background(core: &mut crate::core::Core) {
+    let batch = core.usage_automatic_prepare().unwrap().read();
+    core.usage_automatic_commit(batch).unwrap();
+}
+
+#[test]
+fn sign_out_has_one_failure_grace_and_expired_plan_clears_at_once() {
+    use crate::ports::testing::FixedClock;
+    use soyeht_protocol::UsageUnavailableReason;
+    use soyeht_usage::host::{HttpResult, LocalUsageRead};
+
+    let unauthorized = || HttpResult::Response {
+        status: 401,
+        retry_after_sec: None,
+        body: Vec::new(),
+    };
+    let host = Arc::new(ScriptedHost::new(vec![
+        usage_answer(40),
+        unauthorized(),
+        unauthorized(),
+    ]));
+    host.record_opencode(LocalUsageRead::NoDatabase);
+    let (mut core, directory) = open_core(host.clone(), 100_000_000);
+
+    // First refresh gets a good Codex reading and stores it.
+    run_background(&mut core);
+    assert_eq!(
+        core.usage_list().unwrap()["providers"][1]["primary"]["used"],
+        0.4
+    );
+
+    // First 401 keeps the current reading (and disk) unchanged.
+    core.clock = Arc::new(FixedClock(100_300_000));
+    run_background(&mut core);
+    let codex = &core.usage_list().unwrap()["providers"][1];
+    assert_eq!(codex["state"], "ok");
+    assert_eq!(codex["primary"]["used"], 0.4);
+    assert_eq!(
+        core.store
+            .usage_reading(&UsageProvider::Codex)
+            .unwrap()
+            .unwrap()
+            .reading
+            .primary
+            .unwrap()
+            .used,
+        0.4
+    );
+
+    // Second 401 in a row (after the 10-minute signed-out hold, still inside the 15-minute
+    // freshness window) clears the numbers and persists the clearing across restart.
+    core.clock = Arc::new(FixedClock(100_900_000));
+    run_background(&mut core);
+    let codex = &core.usage_list().unwrap()["providers"][1];
+    assert_eq!(codex["state"], "login_needed");
+    assert!(codex.get("primary").is_none());
+
+    drop(core);
+    let restored = crate::core::Core::open(&directory).unwrap();
+    let codex = &restored.usage_list().unwrap()["providers"][1];
+    assert_eq!(codex["state"], "login_needed");
+    assert!(codex.get("primary").is_none());
+    drop(restored);
+    std::fs::remove_dir_all(directory).unwrap();
+
+    // Plan expired still clears the last reading immediately on the first failure.
+    let current = soyeht_usage::Reading {
+        provider: UsageProvider::Opencode,
+        state: UsageState::Ok,
+        unavailable_reason: None,
+        primary: Some(soyeht_usage::Window {
+            used: 0.3,
+            resets_at: String::new(),
+            label: "Weekly".into(),
+        }),
+        secondary: None,
+        activity: None,
+        source: soyeht_protocol::UsageSource::OpencodeZaiPlan,
+        fetched_at: "t".into(),
+        observed_at_sec: 1_000,
+    };
+    let expired = soyeht_usage::Reading {
+        state: UsageState::Unavailable,
+        unavailable_reason: Some(UsageUnavailableReason::PlanExpired),
+        primary: None,
+        fetched_at: "t2".into(),
+        observed_at_sec: 1_100,
+        ..current.clone()
+    };
+    assert_eq!(
+        super::service::kept_or_failed(Some(&current), expired.clone(), 1, 1_100),
+        expired
+    );
+}
+
+#[test]
+fn a_current_reading_that_passes_the_age_limit_is_published_as_stale_once() {
+    use crate::ports::testing::FixedClock;
+
+    let host = Arc::new(ScriptedHost::new(vec![usage_answer(40), usage_answer(50)]));
+    let (mut core, directory) = open_core(host, 100_000_000);
+
+    run_background(&mut core);
+    assert_eq!(core.usage_list().unwrap()["providers"][1]["state"], "ok");
+
+    let from = core.store.replay(0).unwrap().0;
+    // At the 15-minute limit it is still current.
+    core.clock = Arc::new(FixedClock(100_900_000));
+    core.usage_expire_stale().unwrap();
+    assert!(core.store.replay(from).unwrap().1.is_empty());
+
+    // Past the 15-minute limit it becomes stale and goes out once as usage.changed.
+    core.clock = Arc::new(FixedClock(100_901_000));
+    core.usage_expire_stale().unwrap();
+    assert_eq!(core.usage_list().unwrap()["providers"][1]["state"], "stale");
+    let events = core.store.replay(from).unwrap().1;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].method, "usage.changed");
+    assert_eq!(events[0].params["provider"], "codex");
+    assert_eq!(events[0].params["state"], "stale");
+
+    // Calling again emits nothing more.
+    let after = core.store.replay(0).unwrap().0;
+    core.usage_expire_stale().unwrap();
+    assert!(core.store.replay(after).unwrap().1.is_empty());
+
+    // A fresh reading whose clock is set back more than a minute also expires once.
+    run_background(&mut core);
+    let before_jump = core.store.replay(0).unwrap().0;
+    core.clock = Arc::new(FixedClock(100_840_000));
+    core.usage_expire_stale().unwrap();
+    assert_eq!(core.usage_list().unwrap()["providers"][1]["state"], "stale");
+    assert_eq!(core.store.replay(before_jump).unwrap().1.len(), 1);
+
+    drop(core);
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_panicking_reader_shows_its_kept_reading_as_stale_after_fifteen_minutes() {
+    let host = Arc::new(ScriptedHost::new(vec![usage_answer(25)]));
+    let mut service = Service::restore(Vec::new(), host.clone(), true);
+    let start = 1_000_000;
+    let prepared = service
+        .prepare_automatic(start, "t", ReadHints::default())
+        .unwrap();
+    service.commit(prepared.read());
+    assert_eq!(
+        service.shown(&UsageProvider::Codex, start).state,
+        UsageState::Ok
+    );
+
+    host.set_panic_http(true);
+    let later = start + 901;
+    let prepared = service
+        .prepare_automatic(later, "t2", ReadHints::default())
+        .unwrap();
+    let committed = service.commit(prepared.read());
+    let codex = committed
+        .iter()
+        .find(|item| item.shown.provider == UsageProvider::Codex)
+        .unwrap();
+    assert_eq!(codex.shown.state, UsageState::Stale);
+    assert!(codex.changed);
+    assert_eq!(
+        service.shown(&UsageProvider::Codex, later).state,
+        UsageState::Stale
+    );
+}

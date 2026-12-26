@@ -39,8 +39,15 @@ pub struct RefreshOutcome {
 
 struct Cooldown {
     source: UsageSource,
+    started_at_sec: u64,
     until_sec: u64,
     failure: Failure,
+}
+
+impl Cooldown {
+    fn active(&self, now_sec: u64) -> bool {
+        now_sec >= self.started_at_sec && now_sec < self.until_sec
+    }
 }
 
 struct Reuse {
@@ -128,10 +135,15 @@ impl Planner {
                 Err(failure) => {
                     self.remember_failure(source.as_ref(), &failure, trigger, now_sec);
                     let continues = source.falls_back(&failure);
-                    // A source that answered with no usage yet is the answer: a later source
-                    // that is missing or fails must not turn it into a tool or login error.
-                    let answered_empty = matches!(last, Some((_, Failure::NoData)));
-                    if failure.attempted() && !answered_empty {
+                    // A source that answered with no usage yet is the answer, and so is a sign-in
+                    // that is needed when a later tool is not installed. A later source that was
+                    // tried and failed, or that the person declined, replaces the sign-in.
+                    let keep_previous = matches!(
+                        (&last, &failure),
+                        (Some((_, Failure::NoData)), _)
+                            | (Some((_, Failure::LoginNeeded)), Failure::ToolNotFound)
+                    );
+                    if failure.attempted() && !keep_previous {
                         last = Some((id, failure));
                     }
                     if !continues {
@@ -157,7 +169,7 @@ impl Planner {
         if let Some(cooldown) = memory
             .cooldowns
             .iter()
-            .find(|cooldown| &cooldown.source == source && cooldown.until_sec > now_sec)
+            .find(|cooldown| &cooldown.source == source && cooldown.active(now_sec))
         {
             return Some(Held::CoolingDown(cooldown.failure.clone()));
         }
@@ -171,7 +183,11 @@ impl Planner {
             .reuse
             .iter()
             .find(|reuse| &reuse.source == source)
-            .filter(|reuse| now_sec.saturating_sub(reuse.read_at_sec) < window)
+            .filter(|reuse| {
+                now_sec
+                    .checked_sub(reuse.read_at_sec)
+                    .is_some_and(|elapsed| elapsed < window)
+            })
             .filter(|reuse| !reset_passed(&reuse.reading, now_sec))
             .map(|reuse| Held::Reused(reuse.reading.clone(), reuse.read_at_sec))
     }
@@ -204,7 +220,7 @@ impl Planner {
             && memory
                 .cooldowns
                 .iter()
-                .any(|cooldown| cooldown.source == id && cooldown.until_sec > now_sec)
+                .any(|cooldown| cooldown.source == id && cooldown.active(now_sec))
         {
             return;
         }
@@ -212,6 +228,7 @@ impl Planner {
         if let Some(seconds) = source.automatic_cooldown_sec(failure) {
             memory.cooldowns.push(Cooldown {
                 source: id,
+                started_at_sec: now_sec,
                 until_sec: now_sec.saturating_add(seconds),
                 failure: failure.clone(),
             });

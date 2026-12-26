@@ -2,6 +2,8 @@ use soyeht_protocol::{UsageProvider, UsageSource, UsageState, UsageUnavailableRe
 
 /// The longest reset time or label the wire accepts.
 const MAX_TEXT: usize = 128;
+/// A reading further in the future than this is stale (clock jumped backwards).
+const FUTURE_TOLERANCE_SEC: u64 = 60;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Window {
@@ -79,13 +81,15 @@ impl Reading {
         self.primary.is_some() || self.activity.is_some()
     }
 
-    /// A reading older than the freshness window shows as last known.
+    /// A reading older than the freshness window, or more than a minute in the future, shows as
+    /// last known.
     pub fn for_display(&self, now_sec: u64) -> Self {
         let mut reading = self.clone();
-        if self.state == UsageState::Ok
-            && now_sec.saturating_sub(self.observed_at_sec)
-                > soyeht_protocol::limits::USAGE_STALE_AFTER_SEC as u64
-        {
+        let stale_by_age = match now_sec.checked_sub(self.observed_at_sec) {
+            Some(age) => age > soyeht_protocol::limits::USAGE_STALE_AFTER_SEC as u64,
+            None => self.observed_at_sec - now_sec > FUTURE_TOLERANCE_SEC,
+        };
+        if self.state == UsageState::Ok && stale_by_age {
             reading.state = UsageState::Stale;
         }
         reading

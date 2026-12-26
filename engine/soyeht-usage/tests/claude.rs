@@ -346,8 +346,8 @@ fn a_screen_with_new_wording_gets_no_key_and_the_read_fails_without_a_browser() 
             "Sign in to continue\n ❯ 1. Use your Claude subscription\n".to_owned(),
         ],
     ] {
-        let mut host = FakeHost::new(Platform::Windows)
-            .file(".claude/.credentials.json", &login(NOW * 1000 - 1));
+        let mut host =
+            FakeHost::new(Platform::Windows).file(".claude/.credentials.json", &valid_login());
         host.screens = Some(screens);
         let host = Arc::new(host);
         let outcome = refresh(&host, Trigger::Manual, NOW);
@@ -472,6 +472,23 @@ fn rate_limit_cools_the_oauth_source_and_reuses_the_cli_reading_until_a_click() 
 }
 
 #[test]
+fn a_clock_jump_backwards_does_not_reuse_a_future_cli_reading() {
+    let mut host = FakeHost::new(Platform::Linux)
+        .file(".claude/.credentials.json", &valid_login())
+        .respond(USAGE, 401, b"{}")
+        .respond(USAGE, 401, b"{}");
+    host.screens = Some(panel());
+    let host = Arc::new(host);
+    let planner = Planner::new(host.clone());
+    assert_eq!(
+        again(&planner, Trigger::Automatic, NOW, "a").reading.source,
+        UsageSource::ClaudeCliUsage
+    );
+    again(&planner, Trigger::Automatic, NOW - 10, "b");
+    assert_eq!(host.terminal_runs(), 2);
+}
+
+#[test]
 fn every_source_failing_reports_the_last_attempt_and_no_values() {
     let mut host = FakeHost::new(Platform::MacOs)
         .file(".claude/.credentials.json", &valid_login())
@@ -540,6 +557,16 @@ fn empty_windows_are_no_data_not_invalid_data() {
             String::from_utf8_lossy(body)
         );
     }
+}
+
+#[test]
+fn a_sign_in_answer_is_kept_when_the_tool_is_not_installed() {
+    let host = FakeHost::new(Platform::MacOs)
+        .file(".claude/.credentials.json", &valid_login())
+        .respond(USAGE, 401, b"{}");
+    let outcome = refresh(&Arc::new(host), Trigger::Manual, NOW);
+    assert_eq!(outcome.reading.state, UsageState::LoginNeeded);
+    assert_eq!(outcome.reading.source, UsageSource::ClaudeOauthEndpoint);
 }
 
 #[test]

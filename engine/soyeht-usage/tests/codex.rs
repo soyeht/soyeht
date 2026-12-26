@@ -250,9 +250,9 @@ fn personal_access_token_asks_whoami_first() {
 #[test]
 fn a_login_codex_must_refresh_goes_to_the_app_server() {
     let (host, reading) = app_server_reading(vec![
-        json!({}),
-        json!({"account": null, "requiresOpenaiAuth": true}),
-        rate_limits(),
+        Ok(json!({})),
+        Ok(json!({"account": null, "requiresOpenaiAuth": true})),
+        Ok(rate_limits()),
     ]);
     assert_eq!(reading.source, UsageSource::CodexAppServer);
     assert_eq!(reading.primary.unwrap().used, 0.08);
@@ -281,7 +281,9 @@ fn a_login_codex_must_refresh_goes_to_the_app_server() {
 
 /// The Codex reading after an expiring login sent the planner to the app server, which answers
 /// with `results`; the host, to see what was asked.
-fn app_server_reading(results: Vec<serde_json::Value>) -> (Arc<FakeHost>, soyeht_usage::Reading) {
+fn app_server_reading(
+    results: Vec<Result<serde_json::Value, String>>,
+) -> (Arc<FakeHost>, soyeht_usage::Reading) {
     let host = FakeHost::new(Platform::Linux).file(".codex/auth.json", &login(NOW + 60));
     host.rpc.lock().unwrap().push_back(RpcRun::Results(results));
     let host = Arc::new(host);
@@ -299,7 +301,7 @@ fn the_app_server_reset_time_as_a_string_of_unix_seconds_reaches_the_wire_as_iso
         let seconds = limits["rateLimits"][window]["resetsAt"].to_string();
         limits["rateLimits"][window]["resetsAt"] = json!(seconds);
     }
-    let (_, reading) = app_server_reading(vec![json!({}), json!({}), limits]);
+    let (_, reading) = app_server_reading(vec![Ok(json!({})), Ok(json!({})), Ok(limits)]);
     assert_eq!(reading.primary.unwrap().resets_at, "2026-10-03T21:20:00Z");
     assert_eq!(reading.secondary.unwrap().resets_at, "2026-10-08T12:00:00Z");
 }
@@ -308,7 +310,7 @@ fn the_app_server_reset_time_as_a_string_of_unix_seconds_reaches_the_wire_as_iso
 /// token the usage endpoint refused is renewed by the refresh and not by the read.
 #[test]
 fn the_app_server_refreshes_its_login_before_reading_the_limits() {
-    let (host, _) = app_server_reading(vec![json!({}), json!({}), rate_limits()]);
+    let (host, _) = app_server_reading(vec![Ok(json!({})), Ok(json!({})), Ok(rate_limits())]);
     let calls = host.rpc_calls();
     assert_eq!(calls[2].method, "account/read");
     assert_eq!(calls[2].params, json!({"refreshToken": true}));
@@ -316,23 +318,102 @@ fn the_app_server_refreshes_its_login_before_reading_the_limits() {
     assert!(calls[2].id < calls[3].id, "the refresh is answered first");
 }
 
-/// A token still refused after the refresh (`null` is how an error answer reaches the source)
-/// gives no limits: the reading says the app server failed.
+/// An expired login is replaced when the app server is tried and fails, and kept when the app
+/// server is absent.
 #[test]
-fn an_expired_token_answer_to_the_limits_is_an_app_server_failure() {
-    let null = serde_json::Value::Null;
-    let (_, reading) = app_server_reading(vec![json!({}), null.clone(), null]);
-    assert_eq!(reading.state, UsageState::Unavailable);
+fn an_expired_login_is_replaced_by_a_failed_app_server_and_kept_when_absent() {
+    let (_, failed) = app_server_reading(vec![
+        Ok(json!({})),
+        Err("internal failure".into()),
+        Err("internal failure".into()),
+    ]);
+    assert_eq!(failed.state, UsageState::Unavailable);
     assert_eq!(
-        reading.unavailable_reason,
+        failed.unavailable_reason,
         Some(UsageUnavailableReason::AppServerFailed)
     );
+
+    let host = FakeHost::new(Platform::Linux).file(".codex/auth.json", &login(NOW + 60));
+    host.rpc.lock().unwrap().push_back(RpcRun::ToolNotFound);
+    let absent = support::read_once(
+        &Arc::new(host),
+        UsageProvider::Codex,
+        Trigger::Automatic,
+        NOW,
+        "now",
+    )
+    .reading;
+    assert_eq!(absent.state, UsageState::LoginNeeded);
+    assert_eq!(
+        absent.unavailable_reason,
+        Some(UsageUnavailableReason::LoginNeeded)
+    );
+}
+
+/// Only messages that explicitly say a sign-in is needed become `login_needed`; rate limits,
+/// certificate errors, JSON syntax errors and host names stay ordinary app-server failures.
+#[test]
+fn an_app_server_auth_error_is_a_needed_sign_in() {
+    let read = |message: &str| {
+        let host = FakeHost::new(Platform::Linux);
+        host.rpc.lock().unwrap().push_back(RpcRun::Results(vec![
+            Ok(json!({})),
+            Ok(json!({})),
+            Err(message.into()),
+        ]));
+        support::read_once(
+            &Arc::new(host),
+            UsageProvider::Codex,
+            Trigger::Automatic,
+            NOW,
+            "now",
+        )
+        .reading
+    };
+    for message in [
+        "not logged in",
+        "login required",
+        "please log in again",
+        "sign in to continue",
+        "user signed out",
+        "authentication required",
+        "unauthorized",
+        "token expired",
+        "invalid refresh token",
+    ] {
+        let reading = read(message);
+        assert_eq!(reading.state, UsageState::LoginNeeded, "{message}");
+        assert_eq!(
+            reading.unavailable_reason,
+            Some(UsageUnavailableReason::LoginNeeded),
+            "{message}"
+        );
+    }
+    for message in [
+        "rate limit exceeded: token bucket empty",
+        "x509: certificate signed by unknown authority",
+        "JSON parse error: unexpected token '}' at line 401",
+        "failed to connect to auth.openai.com:443",
+        "internal server error",
+    ] {
+        let reading = read(message);
+        assert_eq!(reading.state, UsageState::Unavailable, "{message}");
+        assert_eq!(
+            reading.unavailable_reason,
+            Some(UsageUnavailableReason::AppServerFailed),
+            "{message}"
+        );
+    }
 }
 
 /// A refused refresh does not stop the limits from being read.
 #[test]
 fn a_refused_refresh_still_reads_the_limits() {
-    let (_, reading) = app_server_reading(vec![json!({}), serde_json::Value::Null, rate_limits()]);
+    let (_, reading) = app_server_reading(vec![
+        Ok(json!({})),
+        Err("token expired".into()),
+        Ok(rate_limits()),
+    ]);
     assert_eq!(reading.state, UsageState::Ok);
     assert_eq!(reading.source, UsageSource::CodexAppServer);
 }
@@ -354,8 +435,8 @@ fn a_network_error_does_not_start_an_app_server() {
     assert_eq!(host.rpc_runs(), 0);
 }
 
-#[test]
-fn a_failed_app_server_is_not_restarted_by_the_background_for_thirty_minutes() {
+/// A computer with no login file, whose app server fails twice.
+fn failing_app_server() -> (Arc<FakeHost>, Planner) {
     let host = FakeHost::new(Platform::Linux);
     host.rpc
         .lock()
@@ -363,6 +444,12 @@ fn a_failed_app_server_is_not_restarted_by_the_background_for_thirty_minutes() {
         .extend([RpcRun::Failed, RpcRun::Failed]);
     let host = Arc::new(host);
     let planner = Planner::new(host.clone());
+    (host, planner)
+}
+
+#[test]
+fn a_failed_app_server_is_not_restarted_by_the_background_for_thirty_minutes() {
+    let (host, planner) = failing_app_server();
     let first = again(&planner, Trigger::Automatic, NOW, "a");
     assert_eq!(
         first.reading.unavailable_reason,
@@ -371,5 +458,13 @@ fn a_failed_app_server_is_not_restarted_by_the_background_for_thirty_minutes() {
     again(&planner, Trigger::Automatic, NOW + 1_799, "b");
     assert_eq!(host.rpc_runs(), 1);
     again(&planner, Trigger::Manual, NOW + 1_800, "c");
+    assert_eq!(host.rpc_runs(), 2);
+}
+
+#[test]
+fn a_clock_jump_backwards_clears_a_cooldown() {
+    let (host, planner) = failing_app_server();
+    again(&planner, Trigger::Automatic, NOW, "a");
+    again(&planner, Trigger::Automatic, NOW - 10, "b");
     assert_eq!(host.rpc_runs(), 2);
 }
