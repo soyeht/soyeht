@@ -100,14 +100,26 @@ impl Action {
 }
 
 impl EditorFile {
-    /// Does `action`, or keeps it until the caret that is on its way has landed.
+    /// Does `action`, or keeps it until the caret that is on its way has landed, or until the
+    /// choice of a conflict that is on its way is answered: the text it would edit may be
+    /// replaced by it.
     pub fn act(&mut self, action: Action) -> Vec<Effect> {
+        // The disk text is shown, read-only: nothing done now reaches the draft behind it.
+        if self.compare.is_some() && action != Action::Save {
+            return Vec::new();
+        }
+        if self.awaits_disk_text() {
+            if action.types() {
+                self.dropped_keys = self.dropped_keys.saturating_add(1);
+            }
+            return Vec::new();
+        }
         // Said when the key is pressed: one that waits for a jump was pressed before a close
         // that comes after it, and doing it later calls nothing off.
         if action.types() {
             self.closes.typed();
         }
-        if self.is_landing() || !self.held.is_empty() {
+        if self.is_landing() || self.choice.sending || !self.held.is_empty() {
             self.hold(action);
             return Vec::new();
         }
@@ -164,7 +176,7 @@ impl EditorFile {
     pub(super) fn release(&mut self) -> Vec<Effect> {
         let mut effects = Vec::new();
         let mut released = false;
-        while !self.is_landing() {
+        while !self.is_landing() && !self.choice.sending {
             let Some(action) = self.held.pop_front() else {
                 break;
             };

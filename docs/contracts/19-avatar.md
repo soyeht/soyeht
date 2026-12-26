@@ -260,8 +260,8 @@ avatar when it is deleted.
   folder and a person starts the engine's build). `framesFolder` is an absolute path that is a folder, or
   `invalid_params`; an unknown avatar is `not_found`; a build while any build is running (the engine builds one avatar at a time) is
   `pane_busy`, as is `avatar.delete` of the avatar being built. The build runs as a background job of its own, never under the Core lock, in the
-  `soyeht-avatar-build` program that is next to the engine (a program that is not there fails the build with
-  `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds. There is no
+  `soyeht-avatar-build` program that is next to the engine (a program that is not there refuses the call before the build
+  starts, or fails a running build with `build_program_missing`), with a deadline of ten minutes (`timed_out`). It takes a few seconds. There is no
   cancel: a build that hangs keeps the slot, and blocks deleting its avatar, until that deadline.
   The result and the end of the build are `avatar.changed` events; a build can be started again whatever
   its state but `building`, and a build that starts removes the package of the one before, so a build that fails leaves
@@ -408,11 +408,12 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
   minutes for each edit), into `<avatar>/frames.building-<id>/`. Then it builds exactly as section 7 says from that
   folder, and removes the folder when the build ends, whether it worked or not: the frames are only what the package was
   built from, and a package is the whole or nothing.
-- **Checked before the first picture.** The engine reads the face models (section 9, off the Core lock, in the job)
-  before it asks the provider for anything, so that a person is not made to wait for sixteen pictures and then told the
-  build cannot run: a model that is not installed fails the job at once with `model_missing`, one that cannot be
-  installed here with its reason (`unsupported`), and a status that cannot be read with the kind of why. The package of
-  an earlier build is not touched until this check has passed: a job that is refused leaves it.
+- **Checked before the build starts.** Both `avatar.build` and `avatar.frames.generate` read the face models (section 9,
+  off the Core lock) before recording `building` or asking the provider for anything, so that a person is not made to
+  wait for sixteen pictures and an earlier working face is not overwritten when the build cannot run: a model that is not
+  installed refuses the call (`transition_refused`), one that cannot be installed here refuses it
+  (`platform_unsupported`), and a status that cannot be read refuses it (`internal_error`). The earlier build and its
+  package are left as they were.
 - **One deadline for the whole job, made of the deadlines of its parts.** A picture has twenty minutes (the slowest
   provider of the catalogue takes fifteen, and a catalogue entry may not take longer), a build ten, and the job has
   `(F + 6) x 20 + (1 + 6) x 10` minutes, with `F` the most frames a frame spec may list (24; a list with more is not

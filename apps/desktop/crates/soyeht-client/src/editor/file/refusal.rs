@@ -136,6 +136,7 @@ impl EditorFile {
         self.pending = None;
         self.replaying = false;
         self.abandon();
+        self.abandon_choice();
         // Nothing asked before is done later either; the page is still read once the engine has
         // the edits.
         self.deferred.retain(|step| *step == Deferred::Reload);

@@ -43,10 +43,12 @@ from package_common import (
     built_programs,
     cargo_build,
     check_sizes,
+    checked_release,
     host_arch,
     license_document,
     make_plan,
     privacy_document,
+    remove_outputs,
     run,
     stream,
 )
@@ -349,14 +351,19 @@ def find_inno(given, environment):
 
 def build_installer(plan, out, inno, signing, signtool):
     staging = stage(plan, out)
-    if signing:
-        for path in sorted(staging.glob("*.exe")):
-            sign_file(signtool, signing, path)
-    stream([inno, *inno_arguments(plan, staging, out, signing, signtool)])
     target = plan.artifact(out)
-    if signing:
-        verify(signtool, target)
-    shutil.rmtree(staging)
+    try:
+        if signing:
+            for path in sorted(staging.glob("*.exe")):
+                sign_file(signtool, signing, path)
+        stream([inno, *inno_arguments(plan, staging, out, signing, signtool)])
+        if signing:
+            verify(signtool, target)
+    except Exception:
+        remove_outputs([target])
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return target
 
 
@@ -376,6 +383,7 @@ def parse(argv):
 def main(argv=None):
     args = parse(argv)
     check_names()
+    checked_release(APP_ID)
     args.engine_target = absolute(args.engine_target)
     args.desktop_target = absolute(args.desktop_target)
     out = Path(args.out).resolve()
@@ -389,20 +397,24 @@ def main(argv=None):
         print(loud_unsigned(), file=sys.stderr)
     out.mkdir(parents=True, exist_ok=True)
     written = []
-    for arch in arches:
-        triple = ARCHITECTURES[arch][0]
-        if not args.skip_build:
-            check_build_tools()
-            cargo_build(args.engine_target, args.desktop_target, triple)
-        programs = built_programs(
-            args.engine_target, args.desktop_target, ENGINE_PROGRAMS, DESKTOP_PROGRAMS, triple, ".exe"
-        )
-        plan = make_plan(Plan, arch, programs)
-        check_programs(programs, plan)
-        written.append(build_installer(plan, out, inno, signing, signtool))
-    for path in written:
-        print(f"{path} ({path.stat().st_size} bytes, {'signed' if signing else 'UNSIGNED'})")
-    check_sizes(written)
+    try:
+        for arch in arches:
+            triple = ARCHITECTURES[arch][0]
+            if not args.skip_build:
+                check_build_tools()
+                cargo_build(args.engine_target, args.desktop_target, triple)
+            programs = built_programs(
+                args.engine_target, args.desktop_target, ENGINE_PROGRAMS, DESKTOP_PROGRAMS, triple, ".exe"
+            )
+            plan = make_plan(Plan, arch, programs)
+            check_programs(programs, plan)
+            written.append(build_installer(plan, out, inno, signing, signtool))
+        for path in written:
+            print(f"{path} ({path.stat().st_size} bytes, {'signed' if signing else 'UNSIGNED'})")
+        check_sizes(written)
+    except Exception:
+        remove_outputs(written)
+        raise
 
 
 if __name__ == "__main__":

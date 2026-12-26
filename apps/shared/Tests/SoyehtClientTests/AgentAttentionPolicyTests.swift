@@ -83,18 +83,18 @@ private func summaryOf(_ panes: [Pane], _ views: [String: AgentPaneView]) -> Age
   let before = summaryOf([pane], ["one": view])
   let after = summaryOf([pane], ["one": view])
   var cursor = AgentAttentionNotificationCursor()
-  #expect(cursor.newRequests(in: before.requests, connected: false).isEmpty)
-  #expect(cursor.newRequests(in: before.requests, connected: true).isEmpty)
-  #expect(cursor.newRequests(in: after.requests, connected: true).isEmpty)
-  #expect(cursor.newRequests(in: after.requests, connected: false).isEmpty)
-  #expect(cursor.newRequests(in: after.requests, connected: true).isEmpty)
+  #expect(cursor.update(in: before.requests, connected: false).new.isEmpty)
+  #expect(cursor.update(in: before.requests, connected: true).new.isEmpty)
+  #expect(cursor.update(in: after.requests, connected: true).new.isEmpty)
+  #expect(cursor.update(in: after.requests, connected: false).new.isEmpty)
+  #expect(cursor.update(in: after.requests, connected: true).new.isEmpty)
 
   view.permission = PermissionRequest(
     requestId: "next", paneId: "one", generation: 1, promptId: "prompt",
     title: "Write", detail: "", options: [], expiresAt: "later")
   let next = summaryOf([pane], ["one": view])
-  #expect(cursor.newRequests(in: next.requests, connected: true).map(\.requestId) == ["next"])
-  #expect(cursor.newRequests(in: next.requests, connected: true).isEmpty)
+  #expect(cursor.update(in: next.requests, connected: true).new.map(\.requestId) == ["next"])
+  #expect(cursor.update(in: next.requests, connected: true).new.isEmpty)
 }
 
 @Test @MainActor func attentionNotificationsAreOnUntilTurnedOffAndNeedAnInactiveApp() throws {
@@ -125,6 +125,43 @@ private func summaryOf(_ panes: [Pane], _ views: [String: AgentPaneView]) -> Age
   #expect(settings.delivery(appIsActive: true, permission: .notDetermined) == .skip)
   settings.setEnabled(false)
   #expect(settings.delivery(appIsActive: false, permission: .notDetermined) == .skip)
+}
+
+@Test func attentionCursorReportsSettledRequestsOnlyWhileConnected() {
+  var cursor = AgentAttentionNotificationCursor()
+  let first = request("a:1:p")
+  let second = request("b:1:q")
+
+  let seed = cursor.update(in: [first], connected: true)
+  #expect(seed.new.isEmpty && seed.settled.isEmpty)
+  #expect(cursor.isActive(first.identity))
+
+  // A lost connection takes nothing away.
+  let disconnected = cursor.update(in: [], connected: false)
+  #expect(disconnected.new.isEmpty && disconnected.settled.isEmpty)
+  #expect(cursor.isActive(first.identity))
+
+  // Reconnecting with a new request and the first one gone reports both.
+  let reconnected = cursor.update(in: [second], connected: true)
+  #expect(reconnected.new.map(\.identity) == [second.identity])
+  #expect(reconnected.settled == [first.identity])
+  #expect(!cursor.isActive(first.identity) && cursor.isActive(second.identity))
+
+  // Answering the remaining request settles it once.
+  let cleared = cursor.update(in: [], connected: true)
+  #expect(cleared.new.isEmpty && cleared.settled == [second.identity])
+  #expect(!cursor.isActive(second.identity))
+  let quiet = cursor.update(in: [], connected: true)
+  #expect(quiet.new.isEmpty && quiet.settled.isEmpty)
+}
+
+@Test @MainActor func attentionSettingsReportSystemRefusalOnlyWhenEnabled() {
+  let settings = AgentAttentionNotificationSettings(preferences: MemoryPreferenceStore())
+  #expect(!settings.isBlockedBySystem(permission: .notDetermined))
+  #expect(!settings.isBlockedBySystem(permission: .granted))
+  #expect(settings.isBlockedBySystem(permission: .denied))
+  settings.setEnabled(false)
+  #expect(!settings.isBlockedBySystem(permission: .denied))
 }
 
 // MARK: - contracts/vectors/agent-attention.json
@@ -190,7 +227,7 @@ private func request(_ identity: String, workspaceId: String = "w") -> AgentAtte
     var cursor = AgentAttentionNotificationCursor()
     for (index, step) in (item["steps"].array ?? []).enumerated() {
       let requests = (step["identities"].array ?? []).compactMap(\.string).map { request($0) }
-      let new = cursor.newRequests(in: requests, connected: step["connected"].bool ?? false)
+      let new = cursor.update(in: requests, connected: step["connected"].bool ?? false).new
       #expect(
         new.map(\.identity) == (step["new"].array ?? []).compactMap(\.string),
         "\(item["name"].string ?? "") step \(index)")

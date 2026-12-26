@@ -5650,6 +5650,7 @@ dependencies = [
  "async-channel",
  "base64",
  "embed-resource",
+ "futures-lite",
  "gpui",
  "gpui_platform",
  "image",
