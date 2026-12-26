@@ -5,7 +5,7 @@ use super::{Connection, Effect, State};
 use crate::{
     avatar_settings::{
         AvatarPicture, Choices, Command as AvatarCommand, Event, Facts, Intake, PictureFailure,
-        Saving, Sheet, Step,
+        STALE_VERSION, Saving, Sheet, Step,
     },
     commands::Command,
     pairing::Refusal,
@@ -114,41 +114,26 @@ impl State {
         })
     }
 
-    /// The person chose Save: the avatar is renamed when its name changed, then the workspace is
-    /// given the avatar with everything chosen. Nothing is sent when Save is off.
+    /// The person chose Save: the workspace is given the avatar with everything chosen first, then
+    /// the avatar is renamed when its name changed. Nothing is sent when Save is off.
     pub fn save_avatar_settings(&mut self, choices: &Choices) -> Vec<Effect> {
         let facts = self.avatar_facts(choices);
-        let Some(sheet) = self
+        if self
             .avatar_sheet
             .as_ref()
-            .filter(|sheet| sheet.can_save(&facts))
-        else {
+            .is_none_or(|sheet| !sheet.can_save(&facts))
+        {
+            return Vec::new();
+        }
+        let Some(assign) = self.assign_command() else {
             return Vec::new();
         };
-        let name = sheet.name(&facts).trim().to_owned();
-        let rename = sheet
-            .selected(&facts)
-            .filter(|avatar| avatar.name != name)
-            .map(|avatar| AvatarCommand::Rename {
-                avatar_id: avatar.avatar_id.clone(),
-                name,
-            });
-        let assign = self.assign_command();
         let Some(sheet) = self.avatar_sheet.as_mut() else {
             return Vec::new();
         };
         sheet.failure = None;
-        match (rename, assign) {
-            (Some(rename), _) => {
-                sheet.saving = Saving::Renaming;
-                vec![send(rename)]
-            }
-            (None, Some(assign)) => {
-                sheet.saving = Saving::Assigning;
-                vec![send(assign)]
-            }
-            (None, None) => Vec::new(),
-        }
+        sheet.saving = Saving::Assigning;
+        vec![send(assign)]
     }
 
     /// The call that gives the workspace the avatar, naming the revision of the binding held so an
@@ -183,11 +168,18 @@ impl State {
         let Some(picture) = sheet.intake.picture.as_ref() else {
             return Vec::new();
         };
+        let name = sheet.intake.name.trim().to_owned();
+        let idempotency_key = match &sheet.intake.attempt {
+            Some((sent_as, key)) if *sent_as == name => key.clone(),
+            _ => uuid::Uuid::new_v4().to_string(),
+        };
         let command = AvatarCommand::Create {
-            name: sheet.intake.name.trim().to_owned(),
+            name: name.clone(),
             picture: picture.png.clone(),
             face: sheet.intake.face.clone(),
+            idempotency_key: idempotency_key.clone(),
         };
+        sheet.intake.attempt = Some((name, idempotency_key));
         sheet.intake.working = true;
         sheet.intake.failure = None;
         vec![send(command)]
@@ -211,26 +203,40 @@ impl State {
             }
             Event::Renamed(avatar) => {
                 self.avatars.record_avatar(avatar);
-                match self.assign_command() {
-                    Some(assign) if self.avatar_sheet.is_some() => {
-                        if let Some(sheet) = self.avatar_sheet.as_mut() {
-                            sheet.saving = Saving::Assigning;
-                        }
-                        vec![send(assign)]
-                    }
-                    _ => Vec::new(),
-                }
-            }
-            Event::Assigned(binding) => {
-                self.avatars.record_binding(binding);
                 // The screen closes when its save went through; one that was closed meanwhile has
                 // nothing to close.
                 self.avatar_sheet = None;
                 Vec::new()
             }
+            Event::Assigned(binding) => {
+                self.avatars.record_binding(binding.clone());
+                let rename = self.avatar_sheet.as_ref().and_then(|sheet| {
+                    let typed = sheet.draft.edited_name.as_deref()?.trim().to_owned();
+                    let avatar = self.avatars.avatar(&sheet.draft.avatar_id)?;
+                    (avatar.name != typed).then(|| AvatarCommand::Rename {
+                        avatar_id: avatar.avatar_id.clone(),
+                        name: typed,
+                    })
+                });
+                if let Some(rename) = rename {
+                    if let Some(sheet) = self.avatar_sheet.as_mut() {
+                        let kept_name = sheet.draft.edited_name.clone();
+                        let saved = crate::avatar_settings::Draft::of_binding(&binding);
+                        sheet.saved = saved.clone();
+                        sheet.draft = saved;
+                        sheet.draft.edited_name = kept_name;
+                        sheet.has_binding = true;
+                        sheet.saving = Saving::Renaming;
+                    }
+                    vec![send(rename)]
+                } else {
+                    self.avatar_sheet = None;
+                    Vec::new()
+                }
+            }
             Event::Failed { step, refusal } => {
                 if !self.avatar_face_failed(step, &refusal) {
-                    self.avatar_failed(step, &refusal);
+                    return self.avatar_failed(step, &refusal);
                 }
                 Vec::new()
             }
@@ -242,7 +248,7 @@ impl State {
         }
     }
 
-    fn avatar_failed(&mut self, step: Step, refusal: &Refusal) {
+    fn avatar_failed(&mut self, step: Step, refusal: &Refusal) -> Vec<Effect> {
         let stale = refusal.kind == Some(ErrorKind::StaleVersion);
         let binding = self
             .avatar_sheet
@@ -250,27 +256,30 @@ impl State {
             .and_then(|sheet| self.avatars.binding_for(&sheet.workspace_id))
             .cloned();
         let Some(sheet) = self.avatar_sheet.as_mut() else {
-            return;
+            return Vec::new();
         };
         sheet.saving = Saving::No;
         if step == Step::Create {
             sheet.intake.working = false;
             sheet.intake.failure = Some(refusal.message.clone());
-            return;
+            return Vec::new();
+        }
+        if step == Step::Rename {
+            sheet.failure = Some(format!(
+                "The settings were saved, but the avatar could not be renamed: {}",
+                refusal.message
+            ));
+            return Vec::new();
         }
         if stale && step == Step::Assign {
-            // The workspace's avatar was changed elsewhere: the screen shows the new settings.
             if let Some(binding) = &binding {
-                let draft = crate::avatar_settings::Draft::of_binding(binding);
-                sheet.saved = draft.clone();
-                sheet.draft = draft;
+                sheet.merge_remote(binding);
             }
-            sheet.failure = Some(
-                "This workspace's avatar was changed elsewhere. The screen shows the new settings: make your change again."
-                    .to_owned(),
-            );
-        } else {
-            sheet.failure = Some(refusal.message.clone());
+            sheet.stale_reload = true;
+            sheet.failure = Some(STALE_VERSION.to_owned());
+            return vec![Effect::LoadAvatars];
         }
+        sheet.failure = Some(refusal.message.clone());
+        Vec::new()
     }
 }

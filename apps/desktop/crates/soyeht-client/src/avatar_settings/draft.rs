@@ -59,6 +59,46 @@ impl Draft {
         }
     }
 
+    /// Keeps every field changed from `base`, and takes `remote` for every field left alone.
+    /// Coupled fields stay together when their provider changed.
+    pub fn merged(&self, base: &Self, remote: &Self) -> Self {
+        let mut result = remote.clone();
+        if self.avatar_id != base.avatar_id {
+            result.avatar_id.clone_from(&self.avatar_id);
+            result.edited_name.clone_from(&self.edited_name);
+        } else if self.edited_name != base.edited_name && remote.avatar_id == base.avatar_id {
+            result.edited_name.clone_from(&self.edited_name);
+        }
+        if self.harness != base.harness {
+            result.harness.clone_from(&self.harness);
+            result.model.clone_from(&self.model);
+            result.effort.clone_from(&self.effort);
+        } else {
+            if self.model != base.model {
+                result.model.clone_from(&self.model);
+            }
+            if self.effort != base.effort {
+                result.effort.clone_from(&self.effort);
+            }
+        }
+        if self.hearing_provider != base.hearing_provider {
+            result.hearing_provider.clone_from(&self.hearing_provider);
+            result.hearing_language.clone_from(&self.hearing_language);
+        } else if self.hearing_language != base.hearing_language {
+            result.hearing_language.clone_from(&self.hearing_language);
+        }
+        if self.voice_provider != base.voice_provider {
+            result.voice_provider.clone_from(&self.voice_provider);
+            result.voice_id.clone_from(&self.voice_id);
+        } else if self.voice_id != base.voice_id {
+            result.voice_id.clone_from(&self.voice_id);
+        }
+        if self.persona != base.persona {
+            result.persona.clone_from(&self.persona);
+        }
+        result
+    }
+
     /// The call `avatar.assign` takes for `workspace_id`.
     pub fn assignment(&self, workspace_id: &str, base_revision: &str) -> Assignment {
         let set = |text: &str| (!text.is_empty()).then(|| text.to_owned());

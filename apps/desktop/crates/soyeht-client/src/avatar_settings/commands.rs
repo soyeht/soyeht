@@ -45,6 +45,8 @@ pub enum Command {
         name: String,
         picture: Vec<u8>,
         face: Option<Vec<u8>>,
+        /// The same for a retry of the same name and picture, so it makes no second avatar.
+        idempotency_key: String,
     },
     Rename {
         avatar_id: String,
@@ -140,7 +142,14 @@ pub(crate) fn run(rpc: &Rpc, command: &Command) -> Result<Option<ClientEvent>> {
             name,
             picture,
             face,
-        } => Event::Created(create(rpc, name, picture, face.as_deref())?),
+            idempotency_key,
+        } => Event::Created(create(
+            rpc,
+            name,
+            picture,
+            face.as_deref(),
+            idempotency_key,
+        )?),
         Command::Rename { avatar_id, name } => {
             let renamed: AvatarRenameResult =
                 serde_json::from_value(rpc.call(&Request::AvatarRename(AvatarRenameParams {
@@ -230,7 +239,13 @@ fn face_read(rpc: &Rpc) -> Result<Event> {
     })
 }
 
-fn create(rpc: &Rpc, name: &str, picture: &[u8], face: Option<&[u8]>) -> Result<Avatar> {
+fn create(
+    rpc: &Rpc,
+    name: &str,
+    picture: &[u8],
+    face: Option<&[u8]>,
+    idempotency_key: &str,
+) -> Result<Avatar> {
     let reference = AttachmentRef {
         attachment_id: Uuid::new_v4().to_string(),
         mime_type: "image/png".to_owned(),
@@ -244,7 +259,7 @@ fn create(rpc: &Rpc, name: &str, picture: &[u8], face: Option<&[u8]>) -> Result<
         image_provider: None,
         image_model: None,
         voice: None,
-        idempotency_key: key(),
+        idempotency_key: idempotency_key.to_owned(),
     });
     let upload = Upload {
         reference,

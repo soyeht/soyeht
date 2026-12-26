@@ -8,6 +8,8 @@ import Testing
 // MARK: - Fixtures
 
 private struct Echo: SpeechSynthesizing {
+  let id: String
+  init(_ id: String = "echo") { self.id = id }
   func synthesize(_ text: String, options: SpeechSynthesisOptions) async throws
     -> SynthesizedSpeech
   {
@@ -34,7 +36,7 @@ private func provider(
         sizeDescription: "about 9 MB", licenseName: "Terms of \(id)", install: { _ in },
         isInstalled: { flag }, remove: {})
     },
-    cloud: cloud, availability: { availability }, make: { Echo() })
+    cloud: cloud, availability: { availability }, make: { Echo(id) })
 }
 
 private func harness(_ id: String, available: Bool = true) -> HarnessInfo {
@@ -65,6 +67,9 @@ private func binding(
   var methods: [RequestMethod] = []
   var params: [RequestMethod: JsonValue] = [:]
   var refuseAssign: ClientFailure?
+  var refuseRename: ClientFailure?
+  var refuseCreate: ClientFailure?
+  var listed: AvatarListResult?
 }
 
 @MainActor private struct Bench {
@@ -103,10 +108,18 @@ private func binding(
       calls.methods.append(method)
       calls.params[method] = params
       switch method {
+      case .avatarList:
+        if let listed = calls.listed { return try .encoded(listed) }
+        return try .encoded(
+          AvatarListResult(
+            avatars: client.avatars.avatars,
+            bindings: Array(client.avatars.bindings.values)))
       case .avatarCreate:
+        if let refusal = calls.refuseCreate { throw refusal }
         return try .encoded(
           AvatarCreateResult(avatar: avatar("new", params["name"].string ?? "")))
       case .avatarRename:
+        if let refusal = calls.refuseRename { throw refusal }
         return try .encoded(
           AvatarRenameResult(
             avatar: avatar(params["avatarId"].string ?? "", params["name"].string ?? "")))
@@ -206,7 +219,7 @@ private func binding(
   #expect(model.hasBinding && !model.hasChanges && !model.canSave)
 }
 
-@MainActor @Test func aRenamedAvatarIsRenamedBeforeItIsAssignedAndTheNextSaveNamesTheNewRevision()
+@MainActor @Test func aRenamedAvatarIsAssignedBeforeItIsRenamedAndTheNextSaveNamesTheNewRevision()
   async
 {
   let bench = Bench(bound: binding())
@@ -218,7 +231,7 @@ private func binding(
   model.persona = "Be brief and warm."
   #expect(await model.save())
 
-  #expect(bench.calls.methods == [.avatarRename, .avatarAssign])
+  #expect(bench.calls.methods == [.avatarAssign, .avatarRename])
   #expect(bench.calls.params[.avatarRename]?["name"].string == "Maya Rose")
   #expect(bench.calls.params[.avatarAssign]?["baseRevision"].string == "1")
   #expect(bench.client.avatars.avatar("a1")?.name == "Maya Rose")
@@ -226,6 +239,29 @@ private func binding(
   model.persona = "Be warm."
   #expect(await model.save())
   #expect(bench.calls.params[.avatarAssign]?["baseRevision"].string == "2")
+}
+
+@MainActor @Test func aRefusedSaveRenamesNothingAndAFailedRenameKeepsTheTypedName() async {
+  let bench = Bench(bound: binding())
+  let model = bench.model
+  model.name = "Maya Rose"
+  model.persona = "Be warm."
+  bench.calls.refuseAssign = .remote(ErrorKind.pane_busy.rawValue, "Busy")
+
+  #expect(!(await model.save()))
+  #expect(bench.calls.methods == [.avatarAssign])
+  #expect(bench.client.avatars.avatar("a1")?.name == "Maya")
+
+  bench.calls.refuseAssign = nil
+  bench.calls.refuseRename = .remote(ErrorKind.internal_error.rawValue, "Rename failed")
+  #expect(!(await model.save()))
+  #expect(bench.calls.methods == [.avatarAssign, .avatarAssign, .avatarRename])
+  #expect(model.name == "Maya Rose" && model.persona == "Be warm." && model.hasChanges)
+  #expect(model.failure?.contains("settings were saved") == true)
+
+  bench.calls.refuseRename = nil
+  #expect(await model.save())
+  #expect(bench.client.avatars.avatar("a1")?.name == "Maya Rose")
 }
 
 @MainActor @Test func aNameTypedBackToTheOldOneIsNotAChange() {
@@ -236,18 +272,29 @@ private func binding(
   #expect(!bench.model.hasChanges)
 }
 
-@MainActor @Test func aSaveAnotherDeviceOutdatedShowsTheNewSettingsAndSaysSo() async {
+@MainActor @Test func aSaveAnotherDeviceOutdatedKeepsEditsTakesNewSettingsAndSavesAtOnce() async {
   let bench = Bench(bound: binding())
   let model = bench.model
   model.persona = "Mine."
   bench.calls.refuseAssign = .remote(ErrorKind.stale_version.rawValue, "stale")
-  // The other device's binding arrives by event while the call is refused.
-  bench.client.avatars.record(binding(revision: "2", persona: "Theirs."))
+  // The other device changed the harness and persona, and `avatar.changed` has not landed yet.
+  bench.calls.listed = AvatarListResult(
+    avatars: bench.client.avatars.avatars,
+    bindings: [binding(revision: "2", harness: "codex", persona: "Theirs.")])
 
   #expect(!(await model.save()))
 
-  #expect(model.persona == "Theirs." && !model.hasChanges)
-  #expect(model.failure?.contains("changed elsewhere") == true)
+  #expect(bench.calls.methods == [.avatarAssign, .avatarList])
+  #expect(model.harnessId == "codex", "untouched field comes from the engine")
+  #expect(model.persona == "Mine.", "touched field is kept")
+  #expect(model.hasChanges && model.canSave)
+  #expect(model.failure == AvatarSettingsText.staleVersion)
+
+  bench.calls.refuseAssign = nil
+  #expect(await model.save())
+  #expect(bench.calls.params[.avatarAssign]?["baseRevision"].string == "2")
+  #expect(bench.calls.params[.avatarAssign]?["harness"].string == "codex")
+  #expect(bench.calls.params[.avatarAssign]?["persona"].string == "Mine.")
 }
 
 @MainActor @Test func anotherFailureKeepsTheDraftAndSaysWhy() async {
@@ -372,7 +419,7 @@ private func binding(
 @MainActor @Test func aProviderSetUpOnAnotherDeviceIsShownAsSuchBlocksNothingAndIsKept() async {
   var elsewhere = binding()
   elsewhere.voice = AvatarVoice(providerId: "cloud.mine-1a2b3c", voiceId: "river")
-  elsewhere.hearing = AvatarHearing(providerId: "cloud.mine-1a2b3c", language: nil)
+  elsewhere.hearing = AvatarHearing(providerId: "cloud.mine-1a2b3c", language: "pt-BR")
   let bench = Bench(bound: elsewhere)
   let model = bench.model
 
@@ -383,11 +430,78 @@ private func binding(
   #expect(await model.save())
   let sent = bench.calls.params[.avatarAssign]
   #expect(sent?["voice"]["providerId"].string == "cloud.mine-1a2b3c")
+  #expect(sent?["voice"]["voiceId"].string == "river")
   #expect(sent?["hearing"]["providerId"].string == "cloud.mine-1a2b3c")
+  #expect(sent?["hearing"]["language"].string == "pt-BR")
 
   model.chooseVoiceProvider("local")
   #expect(model.voiceProviderId == "local")
   #expect(!model.voiceChoices.contains { $0.name == "Set up on another device" })
+}
+
+@MainActor @Test func retryingAddToLibraryReusesItsKeyAndAChangeMintsANewOne() async throws {
+  let bench = Bench()
+  let intake = bench.model.intake
+  await intake.choose(data: encodedImage(width: 40, height: 40), suggestedName: "Ana")
+  bench.calls.refuseCreate = .disconnected
+
+  #expect(await intake.add() == nil)
+  let first = try #require(bench.calls.params[.avatarCreate]?["idempotencyKey"].string)
+
+  #expect(await intake.add() == nil)
+  let retry = try #require(bench.calls.params[.avatarCreate]?["idempotencyKey"].string)
+  #expect(retry == first)
+
+  intake.name = "Ana 2"
+  #expect(await intake.add() == nil)
+  let renamed = try #require(bench.calls.params[.avatarCreate]?["idempotencyKey"].string)
+  #expect(renamed != first)
+
+  await intake.choose(data: encodedImage(width: 30, height: 30), suggestedName: "Ana 2")
+  bench.calls.refuseCreate = nil
+  #expect(await intake.add() != nil)
+  let newPicture = try #require(bench.calls.params[.avatarCreate]?["idempotencyKey"].string)
+  #expect(newPicture != renamed)
+}
+
+@MainActor @Test func speechFallsBackWithoutAForeignVoiceWhenTheProviderCannotBeUsed() {
+  var kit = AvatarVoiceKit()
+  kit.synthesis = SpeechSynthesisRegistry(
+    fallback: provider("local"),
+    others: [
+      provider("uninstalled", installed: false),
+      provider("offline", availability: .unavailable("No key")),
+    ])
+  let bound = binding()
+  for (providerId, voiceId) in [
+    ("uninstalled", "uninstalled-1"), ("offline", "offline-1"), ("unknown", "foreign-voice"),
+  ] {
+    let (synth, options) = kit.speech(
+      binding: bound, voice: AvatarVoice(providerId: providerId, voiceId: voiceId))
+    #expect((synth as? Echo)?.id == "local", "\(providerId)")
+    #expect(options.voice == nil, "\(providerId)")
+    #expect(options.language == "pt-BR", "\(providerId)")
+  }
+  let (usable, usableOptions) = kit.speech(
+    binding: bound, voice: AvatarVoice(providerId: "local", voiceId: "local-2"))
+  #expect((usable as? Echo)?.id == "local")
+  #expect(usableOptions.voice == "local-2")
+}
+
+@MainActor @Test func unknownModelEffortAndVoiceAreShownByTheirOwnId() {
+  var custom = binding()
+  custom.model = "retired-model"
+  custom.effort = "ultra"
+  custom.voice = AvatarVoice(providerId: "local", voiceId: "missing-voice")
+  let bench = Bench(bound: custom)
+  let model = bench.model
+  #expect(model.modelName == "retired-model")
+  #expect(model.effortName == "ultra")
+  #expect(model.voiceName == "missing-voice")
+  model.modelId = ""
+  model.effortId = ""
+  model.voiceId = ""
+  #expect(model.modelName == nil && model.effortName == nil && model.voiceName == nil)
 }
 
 @MainActor @Test func deletingAnAvatarTakesItOutOfTheLibraryAndAsksTheEngineOnce() async throws {

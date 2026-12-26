@@ -8,7 +8,9 @@ import UniformTypeIdentifiers
 @testable import SoyehtClient
 
 /// A picture of `width` by `height` in the given format, drawn by the system.
-func encodedImage(width: Int, height: Int, as type: UTType = .png) -> Data {
+func encodedImage(
+  width: Int, height: Int, as type: UTType = .png, orientation: CGImagePropertyOrientation? = nil
+) -> Data {
   let context = CGContext(
     data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
     space: CGColorSpaceCreateDeviceRGB(),
@@ -18,7 +20,8 @@ func encodedImage(width: Int, height: Int, as type: UTType = .png) -> Data {
   let output = NSMutableData()
   let destination = CGImageDestinationCreateWithData(
     output as CFMutableData, type.identifier as CFString, 1, nil)!
-  CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+  let properties = orientation.map { [kCGImagePropertyOrientation: $0.rawValue] as CFDictionary }
+  CGImageDestinationAddImage(destination, context.makeImage()!, properties)
   CGImageDestinationFinalize(destination)
   return output as Data
 }
@@ -28,6 +31,15 @@ func encodedImage(width: Int, height: Int, as type: UTType = .png) -> Data {
   let picture = try AvatarPicture.prepare(from: png)
   #expect(picture.png == png)
   #expect((picture.width, picture.height) == (64, 48))
+}
+
+@Test func aPNGTurnedByMetadataIsStoredUpright() throws {
+  let rotated = encodedImage(width: 64, height: 48, orientation: .right)
+  #expect(AvatarPicture.acceptedPNGSize(rotated)! == (64, 48))
+  let picture = try AvatarPicture.prepare(from: rotated)
+  #expect(picture.png != rotated)
+  #expect((picture.width, picture.height) == (48, 64))
+  #expect(AvatarPicture.acceptedPNGSize(picture.png)! == (48, 64))
 }
 
 @Test func aJPEGBecomesAPNGTheEngineTakes() throws {

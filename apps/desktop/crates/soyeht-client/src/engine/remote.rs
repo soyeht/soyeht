@@ -49,13 +49,17 @@ fn decided_by_the_signed_app(command: &Command) -> bool {
 /// not make files here: the avatar is made on that engine and no copy of its face is kept.
 pub(super) fn without_local_face(command: Command) -> Command {
     match command {
-        Command::Avatar(avatar_settings::Command::Create { name, picture, .. }) => {
-            Command::Avatar(avatar_settings::Command::Create {
-                name,
-                picture,
-                face: None,
-            })
-        }
+        Command::Avatar(avatar_settings::Command::Create {
+            name,
+            picture,
+            idempotency_key,
+            face: _,
+        }) => Command::Avatar(avatar_settings::Command::Create {
+            name,
+            picture,
+            face: None,
+            idempotency_key,
+        }),
         other => other,
     }
 }
@@ -121,6 +125,7 @@ mod tests {
                 name: "Ana".to_owned(),
                 picture: vec![1],
                 face,
+                idempotency_key: "k".to_owned(),
             })
         };
         assert_eq!(without_local_face(create(Some(vec![2]))), create(None));

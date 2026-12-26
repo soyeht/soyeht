@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SoyehtProtocol
 import Testing
 
@@ -70,14 +71,22 @@ private func clock(_ text: String) throws -> Date {
   }
 }
 
+/// A store that shows the message of the vector from `pane-a` to `pane-b`, and that message.
+@MainActor private func shown(wait: @escaping @MainActor (Duration) async throws -> Void) throws
+  -> (AgentMessageFlowStore, PaneQueuedEvent)
+{
+  let now = try clock("2026-12-14T10:00:00Z")
+  let store = AgentMessageFlowStore(now: { now }, wait: wait)
+  let vector = try ContractVector.load("agent-message-flow")
+  let event = try queuedEvent(ContractVector.cases(vector, "ends")[0]["event"])
+  store.note(event)
+  return (store, event)
+}
+
 @MainActor
 @Test func aMessageLightsBothPanesAndEachFlowEndsOnItsOwn() async throws {
   let holds = Holds()
-  let store = AgentMessageFlowStore(
-    now: { (try? clock("2026-12-14T10:00:00Z")) ?? .now }, wait: { await holds.wait($0) })
-  let vector = try ContractVector.load("agent-message-flow")
-  let first = try queuedEvent(ContractVector.cases(vector, "ends")[0]["event"])
-  store.note(first)
+  let (store, first) = try shown { await holds.wait($0) }
   #expect(store.flow(for: "pane-a")?.text == "→ Builder")
   #expect(store.flow(for: "pane-a")?.direction == .sent)
   #expect(store.flow(for: "pane-b")?.text == "← Planner")
@@ -109,4 +118,23 @@ private func clock(_ text: String) throws -> Date {
   store.note(old)
   #expect(store.flow(for: "pane-a") == nil)
   #expect(store.flow(for: "pane-b") == nil)
+}
+
+@MainActor
+@Test func forgetAndRemoveAllClearObservedCellsBeforeDroppingThem() throws {
+  let (store, _) = try shown { _ in throw CancellationError() }
+
+  for (paneId, drop) in [
+    ("pane-a", { store.forget("pane-a") }), ("pane-b", { store.removeAll() }),
+  ] {
+    nonisolated(unsafe) var told = false
+    withObservationTracking {
+      #expect(store.flow(for: paneId) != nil)
+    } onChange: {
+      told = true
+    }
+    drop()
+    #expect(told)
+    #expect(store.flow(for: paneId) == nil)
+  }
 }

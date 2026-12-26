@@ -60,7 +60,7 @@ public struct AvatarPicture: Equatable, Sendable {
   /// time, until it fits the byte limit.
   public static func prepare(from data: Data) throws(AvatarPictureFailure) -> AvatarPicture {
     guard data.count <= maxFileBytes else { throw .fileTooLarge }
-    if let size = acceptedPNGSize(data), readable(data) {
+    if let size = acceptedPNGSize(data), readableUpright(data) {
       return AvatarPicture(png: data, width: size.width, height: size.height)
     }
     guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -86,10 +86,16 @@ public struct AvatarPicture: Equatable, Sendable {
     return encode(image)
   }
 
-  /// Whether the system can decode the whole PNG: a header the engine takes says nothing about the
-  /// rest, and the screens draw the picture.
-  private static func readable(_ png: Data) -> Bool {
+  /// Whether the system can decode the whole PNG and its metadata does not turn it: a header the
+  /// engine takes says nothing about the rest, and a rotated PNG must be written upright.
+  private static func readableUpright(_ png: Data) -> Bool {
     guard let source = CGImageSourceCreateWithData(png as CFData, nil) else { return false }
+    let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any]
+    if let orientation = properties?[kCGImagePropertyOrientation] as? Int,
+      orientation != Int(CGImagePropertyOrientation.up.rawValue)
+    {
+      return false
+    }
     return CGImageSourceCreateImageAtIndex(source, 0, nil) != nil
   }
 

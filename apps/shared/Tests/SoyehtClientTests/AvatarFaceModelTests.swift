@@ -195,3 +195,25 @@ private func avatar(build: AvatarBuild? = nil) -> Avatar {
         == entry["text"].string)
   }
 }
+
+@MainActor @Test func emptyModelsWithAFailureIsNotInstalledAndOffersNoBuild() async {
+  let (client, model, _) = await bench()
+  client.avatarFace.apply(
+    AvatarModelsStatus(models: [], installing: false, failure: "build_program_missing"))
+  #expect(model.state.caption == AvatarBuildText.failure("build_program_missing"))
+  #expect(model.state.action != .makeFace && model.state.action != .tryAgain)
+}
+
+@MainActor @Test func removingTheKeyAtTheDefaultAddressSendsThatAddress() async {
+  let (client, model, engine) = await bench()
+  let defaultEndpoint = "https://images.example.com/v1"
+  engine.providers = [
+    imageProvider(
+      "cloud", needsKey: true, endpoint: defaultEndpoint,
+      keyHosts: ["images.example.com:443", "custom.example.com:443"])
+  ]
+  await model.refresh()
+  #expect(model.hasKey)
+  await model.clearKey()
+  #expect(engine.params(.avatarProviderKeyClear)?["endpoint"].string == defaultEndpoint)
+}

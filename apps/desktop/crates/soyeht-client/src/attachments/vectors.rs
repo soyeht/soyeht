@@ -64,6 +64,10 @@ fn a_paste_attaches_files_and_pictures_but_leaves_text_to_the_field() {
 fn the_image_policy_is_the_shared_one() {
     let policy = vector("attachments")["imagePolicy"].clone();
     assert_eq!(policy["maximumPixels"], prep::IMAGE_MAXIMUM_PIXELS);
+    assert_eq!(
+        policy["maximumDecodePixels"],
+        prep::IMAGE_MAXIMUM_DECODE_PIXELS
+    );
     assert_eq!(policy["maximumBytes"], prep::IMAGE_MAXIMUM_BYTES);
     assert_eq!(policy["thumbnailPixels"], prep::THUMBNAIL_PIXELS);
     assert_eq!(policy["fallbackName"], prep::IMAGE_FALLBACK_NAME);
@@ -228,8 +232,8 @@ fn picture(width: u32, height: u32, format: image::ImageFormat) -> Vec<u8> {
 #[test]
 fn a_small_picture_goes_as_it_is_with_a_preview() {
     let data = picture(64, 48, image::ImageFormat::Png);
-    let draft = stage_image(&data, "image/png", Some("shot.png")).unwrap();
-    assert_eq!(draft.name, "shot.png");
+    let draft = stage_image(&data).unwrap();
+    assert_eq!(draft.name, "Pasted image.png");
     assert_eq!(draft.mime_type, "image/png");
     assert_eq!(draft.source, Source::Bytes(data));
     assert!(
@@ -242,7 +246,7 @@ fn a_small_picture_goes_as_it_is_with_a_preview() {
 #[test]
 fn a_type_the_agents_do_not_take_or_a_large_picture_is_reencoded_to_fit() {
     let tiff = picture(100, 80, image::ImageFormat::Tiff);
-    let draft = stage_image(&tiff, "image/tiff", Some("scan.tiff")).unwrap();
+    let draft = stage_image(&tiff).unwrap();
     assert!(matches!(
         draft.mime_type.as_str(),
         "image/png" | "image/jpeg"
@@ -250,7 +254,7 @@ fn a_type_the_agents_do_not_take_or_a_large_picture_is_reencoded_to_fit() {
     assert_eq!(
         draft.name,
         format!(
-            "scan.{}",
+            "Pasted image.{}",
             if draft.mime_type == "image/png" {
                 "png"
             } else {
@@ -259,7 +263,7 @@ fn a_type_the_agents_do_not_take_or_a_large_picture_is_reencoded_to_fit() {
         )
     );
     let large = picture(3_000, 1_500, image::ImageFormat::Png);
-    let draft = stage_image(&large, "image/png", None).unwrap();
+    let draft = stage_image(&large).unwrap();
     let Source::Bytes(bytes) = &draft.source else {
         panic!("a picture is sent as bytes");
     };
@@ -277,7 +281,10 @@ fn a_type_the_agents_do_not_take_or_a_large_picture_is_reencoded_to_fit() {
         )
     );
     assert_eq!(draft.byte_count, bytes.len());
-    assert!(stage_image(b"not a picture", "image/png", None).is_none());
+    assert!(matches!(
+        stage_image(b"not a picture"),
+        Err(Rejection::Unreadable { .. })
+    ));
 }
 
 fn scratch(name: &str) -> std::path::PathBuf {
@@ -364,4 +371,31 @@ fn a_refused_file_leaves_a_notice_that_the_next_attachment_or_removal_clears() {
     assert_eq!((staged.items().len(), staged.notice()), (1, None));
     assert_eq!(staged.take().len(), 1);
     assert!(!staged.is_shown());
+}
+
+#[test]
+fn preparing_attachments_is_tracked_until_every_batch_finishes_or_cancels() {
+    let mut staged = Staged::default();
+    assert!(!staged.is_preparing());
+    assert!(!staged.is_shown());
+    staged.begin_preparing();
+    staged.begin_preparing();
+    assert!(staged.is_preparing());
+    assert!(staged.is_shown());
+    staged.finish_preparing(vec![Err(Rejection::Empty {
+        name: "empty.txt".into(),
+    })]);
+    assert!(staged.is_preparing());
+    assert_eq!(staged.notice(), Some("empty.txt is empty."));
+    // A second batch finishing with a valid file must not wipe the first batch's refusal.
+    staged.finish_preparing(vec![Ok(bytes_draft("ok.bin", 4))]);
+    assert!(!staged.is_preparing());
+    assert_eq!(staged.items().len(), 1);
+    assert_eq!(staged.notice(), Some("empty.txt is empty."));
+    // Starting a new addition when none is under way clears the previous notice.
+    staged.begin_preparing();
+    assert_eq!(staged.notice(), None);
+    staged.cancel_preparing();
+    assert!(!staged.is_preparing());
+    assert!(staged.is_shown());
 }

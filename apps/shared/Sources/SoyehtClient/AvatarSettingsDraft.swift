@@ -61,6 +61,11 @@ public enum AvatarSettingsText {
   /// A chosen provider whose model is not loaded.
   public static let modelNotReady = "Its model is not ready. Install it below, or choose another."
 
+  /// Shown when another device updated the binding while this screen was open.
+  public static let staleVersion =
+    "This workspace's avatar was changed elsewhere; the new settings were loaded and your "
+    + "changes were kept, so you can save again."
+
   /// What the test button says, in the avatar's own name when it has one.
   public static func sample(name: String) -> String {
     name.isEmpty
@@ -107,6 +112,40 @@ struct AvatarSettingsDraft: Equatable, Sendable {
     harness = id
     model = ""
     effort = ""
+  }
+
+  /// Keeps every field changed from `base`, and takes `remote` for every field left alone.
+  /// Coupled fields stay together when their provider changed.
+  func merged(base: Self, remote: Self) -> Self {
+    var result = remote
+    if avatarId != base.avatarId {
+      result.avatarId = avatarId
+      result.editedName = editedName
+    } else if editedName != base.editedName, remote.avatarId == base.avatarId {
+      result.editedName = editedName
+    }
+    if harness != base.harness {
+      result.harness = harness
+      result.model = model
+      result.effort = effort
+    } else {
+      if model != base.model { result.model = model }
+      if effort != base.effort { result.effort = effort }
+    }
+    if hearingProvider != base.hearingProvider {
+      result.hearingProvider = hearingProvider
+      result.hearingLanguage = hearingLanguage
+    } else if hearingLanguage != base.hearingLanguage {
+      result.hearingLanguage = hearingLanguage
+    }
+    if voiceProvider != base.voiceProvider {
+      result.voiceProvider = voiceProvider
+      result.voiceId = voiceId
+    } else if voiceId != base.voiceId {
+      result.voiceId = voiceId
+    }
+    if persona != base.persona { result.persona = persona }
+    return result
   }
 
   /// The call `avatar.assign` takes for `workspaceId`, with `languageTag` as the hearing language

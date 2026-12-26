@@ -13,14 +13,14 @@ extension AvatarReplica {
   /// face on this device for the picker.
   public func create(
     name: String, picture: AvatarPicture, cache: AvatarPictureCache = AvatarPictureCache(),
-    through client: EngineClient
+    idempotencyKey: String = UUID().uuidString, through client: EngineClient
   ) async throws -> Avatar {
     let reference = AttachmentRef(
       attachmentId: UUID().uuidString.lowercased(), mimeType: "image/png", name: "face.png",
       bytes: String(picture.png.count))
     let params = AvatarCreateParams(
       name: name, kind: Self.uploadedAvatarKind, picture: reference,
-      idempotencyKey: UUID().uuidString)
+      idempotencyKey: idempotencyKey)
     let created = try await client.mutation(
       .avatarCreate, params,
       attachments: [WebHostAttachment(reference: reference, bytes: picture.png)]
