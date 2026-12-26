@@ -55,9 +55,10 @@ private struct PhonePane: View {
   var body: some View {
     VStack(spacing: 0) {
       if client.connected, let pane = client.pane(paneId) {
-        if pane.mode == .web {
+        switch pane.mode {
+        case .web:
           PhoneWebPane(client: client, pane: pane)
-        } else if pane.mode == .agent {
+        case .agent:
           PhoneAgentTicker(client: client, pane: pane)
           PhoneAgentEndedNotice(pane: pane)
           if let session = client.avatarPanes.session(for: pane, in: client) {
@@ -69,12 +70,14 @@ private struct PhonePane: View {
           AgentConversationView(
             client: client, paneId: paneId,
             harnessControl: { PhoneHarnessMenu(client: client, paneId: paneId) })
-        } else {
+        case .terminal:
           PhoneTerminalPane(
             client: client, pane: pane, face: face(of: pane),
             claimsKeyboard: terminalClaimsKeyboard, openTerminal: { latch.choose(.terminal) }
           )
           .onChange(of: offeredFace(of: pane), initial: true) { _, offered in latch.take(offered) }
+        case .editor, .writing:
+          PhoneComputerOnlyPane()
         }
       } else {
         ContentUnavailableView(
@@ -389,6 +392,14 @@ struct PhoneWebPane: View {
         client.problem = error.localizedDescription
       }
     }
+  }
+}
+
+struct PhoneComputerOnlyPane: View {
+  var body: some View {
+    ContentUnavailableView(
+      "Open on the computer", systemImage: "macbook",
+      description: Text("This pane is shown on the computer for now."))
   }
 }
 
