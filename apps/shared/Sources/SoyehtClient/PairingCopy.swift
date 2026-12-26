@@ -44,6 +44,15 @@ public enum PairingCopy {
       .map { String(capitals[$0..<($0 + comparisonGroup)]) }
       .joined(separator: " ")
   }
+  /// The six digits of a computer that asks the person to type them there (ADR 0164), as a device
+  /// shows them: three, a space and three. `nil` when `text` is no code.
+  /// `contracts/vectors/pairing-approval.json` holds the cases; the Rust client passes them too.
+  public static func approvalCode(_ text: String) -> String? {
+    let digits = text.utf8.filter { $0 != 0x20 }
+    guard digits.count == 6, digits.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
+    let shown = String(decoding: digits, as: UTF8.self)
+    return "\(shown.prefix(3)) \(shown.suffix(3))"
+  }
   private static func isAsciiHexDigit(_ byte: UInt8) -> Bool {
     (0x30...0x39).contains(byte) || (0x41...0x46).contains(byte) || (0x61...0x66).contains(byte)
   }

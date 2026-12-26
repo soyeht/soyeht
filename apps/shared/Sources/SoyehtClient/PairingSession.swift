@@ -7,6 +7,9 @@ public final class PairingSession {
   public private(set) var fingerprint = ""
   /// The short code to compare with the one the Mac shows (ADR 0152).
   public var comparisonCode: String { PairingCopy.comparisonCode(fingerprint) ?? fingerprint }
+  /// The six digits a computer that cannot recognise its own app asks the person to type there
+  /// (ADR 0164), while the pairing waits. None from a Mac.
+  public private(set) var approvalCode: String?
   public private(set) var status = PairingCopy.connecting
   @ObservationIgnored private var wire: Wire?
   @ObservationIgnored private var earlyResult: PairResultEvent?
@@ -49,6 +52,7 @@ public final class PairingSession {
     defer {
       watchdog.cancel()
       cancel()
+      approvalCode = nil
     }
     for attempt in 0..<5 {
       try Task.checkCancellation()
@@ -82,7 +86,8 @@ public final class PairingSession {
             idempotencyKey: UUID().uuidString)
         }
         guard prove?.requestId == result.requestId else { throw ClientFailure.invalidFrame }
-        _ = try await request(.pairProve, .encoded(prove!))
+        approvalCode = try await request(.pairProve, .encoded(prove!))
+          .decoded(PairProveResult.self).approvalCode.flatMap(PairingCopy.approvalCode)
         status = PairingCopy.waitingForTheComputer
         while earlyResult == nil {
           guard Date() < deadline else { throw ClientFailure.timeout }

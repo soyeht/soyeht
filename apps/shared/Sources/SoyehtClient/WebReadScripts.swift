@@ -47,10 +47,27 @@
           pageHeight: scroller ? scroller.scrollHeight : Math.max(doc.scrollHeight, root.scrollHeight || 0),
           inner: scroller !== null, box, topBand: 0, bottomBand: 0, cut: false, blocks: [], links: []
         };
+        if (!collect && !bands) return JSON.stringify(state);
+        const hidden = new Map();
+        const isHidden = element => {
+          if (!hidden.has(element)) hidden.set(element, getComputedStyle(element).visibility !== "visible");
+          return hidden.get(element);
+        };
+        let examined = 0;
+        for (const element of document.querySelectorAll("body *")) {
+          if (++examined > 20000) { state.cut = true; break; }
+          const position = getComputedStyle(element).position;
+          if (position !== "fixed" && position !== "sticky") continue;
+          const rect = element.getBoundingClientRect();
+          if (rect.width < box.width / 2 || rect.height <= 0 || isHidden(element)) continue;
+          if (rect.top <= box.y + 1 && rect.bottom <= box.y + box.height / 2)
+            state.topBand = Math.max(state.topBand, rect.bottom - box.y);
+          if (rect.bottom >= box.y + box.height - 1 && rect.top >= box.y + box.height / 2)
+            state.bottomBand = Math.max(state.bottomBand, box.y + box.height - rect.top);
+        }
         if (!collect) return JSON.stringify(state);
         const skipped = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE"]);
         const displays = new Map();
-        const hidden = new Map();
         const pins = new Map();
         const displayOf = element => {
           if (!displays.has(element)) displays.set(element, getComputedStyle(element).display);
@@ -62,10 +79,6 @@
             if (!display.startsWith("inline") && display !== "contents") return element;
           }
           return root;
-        };
-        const isHidden = element => {
-          if (!hidden.has(element)) hidden.set(element, getComputedStyle(element).visibility !== "visible");
-          return hidden.get(element);
         };
         const pinned = element => {
           const path = [];
@@ -81,18 +94,6 @@
         };
         const onScreen = rect => rect.bottom > box.y && rect.top < box.y + box.height &&
           rect.right > box.x && rect.left < box.x + box.width;
-        let examined = 0;
-        for (const element of document.querySelectorAll("body *")) {
-          if (++examined > 20000) { state.cut = true; break; }
-          const position = getComputedStyle(element).position;
-          if (position !== "fixed" && position !== "sticky") continue;
-          const rect = element.getBoundingClientRect();
-          if (rect.width < box.width / 2 || rect.height <= 0 || isHidden(element)) continue;
-          if (rect.top <= box.y + 1 && rect.bottom <= box.y + box.height / 2)
-            state.topBand = Math.max(state.topBand, rect.bottom - box.y);
-          if (rect.bottom >= box.y + box.height - 1 && rect.top >= box.y + box.height / 2)
-            state.bottomBand = Math.max(state.bottomBand, box.y + box.height - rect.top);
-        }
         const groups = new Map();
         const range = document.createRange();
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);

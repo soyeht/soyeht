@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.*
 import com.soyeht.next.android.*
 import com.soyeht.next.android.theme.*
 import androidx.compose.ui.text.TextStyle
+import uniffi.soyeht_android.ApprovalCode
 
 /**
  * What the pairing screens tell the person about the computer. The Mac's button is “Pair iPhone or
@@ -120,9 +121,13 @@ fun PairingDialogs(model: AppModel) {
             containerColor = roles.face,
             modifier = dialog,
             shape = dialogShape,
-            title = { Text(if (state.waiting) "Allow access on the computer" else "Connecting…", color = roles.ink) },
+            title = {
+                val title = state.code?.title ?: if (state.waiting) "Allow access on the computer" else "Connecting…"
+                Text(title, color = roles.ink)
+            },
             text = {
-                Text(
+                val code = state.code
+                if (code != null) TypedCode(code, state.fingerprint.orEmpty()) else Text(
                     if (state.fingerprint != null) {
                         "Check that the computer shows this code, then allow it there. " +
                             "If it shows another code or none, tap Cancel.\n\n" +
@@ -144,5 +149,15 @@ fun PairingDialogs(model: AppModel) {
             text = { Text(state.message, color = roles.secondary) },
             confirmButton = { TextButton(model::dismissPairing) { Text("OK", color = roles.accent) } },
         )
+    }
+}
+
+/** The code to type on the computer, and the one to compare with what it shows. */
+@Composable
+private fun TypedCode(code: ApprovalCode, comparison: String) {
+    val roles = LocalRoles.current
+    Column {
+        Text(code.code, color = roles.ink, fontFamily = Faces.mono, fontSize = LocalMetrics.current.title.sp)
+        Text("${code.instruction}\n\n$comparison\n\n${code.mismatch}", color = roles.secondary)
     }
 }

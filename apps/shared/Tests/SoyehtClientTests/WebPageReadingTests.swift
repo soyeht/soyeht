@@ -165,17 +165,40 @@
   @Test @MainActor func aStickyBarTallerThanTheNativeJointLeavesNoBandInThePicture() async throws {
     let fixture = await WebPageFixture.loaded(WebTestPages.tall(barHeight: 90))
 
-    let capture = try await fixture.read(screens: ProtocolLimits.webReadScreens)
+    for collectsContent in [true, false] {
+      let capture = try await fixture.read(
+        screens: ProtocolLimits.webReadScreens, collectsContent: collectsContent)
 
-    #expect(capture.endOfPage)
-    // Within 4 pixels: the two sides are rounded down apart from each other. A band is 50 points.
-    #expect(abs(capture.image.size.height - 3_090 * pixelsPerPoint(capture.image)) < 4)
-    var dark: [Int] = []
-    for row in stride(from: 100, to: 3_085, by: 5) {
-      let brightness = color(of: capture.image, x: 700, y: Double(row))?.brightnessComponent
-      if (brightness ?? 0) < 0.5 { dark.append(row) }
+      #expect(capture.endOfPage, "collectsContent=\(collectsContent)")
+      // Within 4 pixels: the two sides are rounded down apart from each other. A band is 50 points.
+      #expect(
+        abs(capture.image.size.height - 3_090 * pixelsPerPoint(capture.image)) < 4,
+        "collectsContent=\(collectsContent)")
+      var dark: [Int] = []
+      for row in stride(from: 100, to: 3_085, by: 5) {
+        let brightness = color(of: capture.image, x: 700, y: Double(row))?.brightnessComponent
+        if (brightness ?? 0) < 0.5 { dark.append(row) }
+      }
+      #expect(dark.isEmpty, "collectsContent=\(collectsContent) dark rows at \(dark)")
     }
-    #expect(dark.isEmpty, "dark rows at \(dark)")
+  }
+
+  @Test @MainActor func aReadStopsAsStaleAndSkipsRestoreWhenThePageNavigatesMidRead() async throws {
+    let fixture = await WebPageFixture.loaded()
+    try await scroll(fixture, to: 900)
+
+    let failure = await fixture.read(failingAtCall: 4) {
+      fixture.webView.loadHTMLString(
+        WebTestPages.tall(), baseURL: URL(string: "https://other.example/"))
+    }
+
+    if case .webHost(.stale_reference, _)? = failure as? ClientFailure {
+      // Expected: the read stopped as soon as the page navigated.
+    } else {
+      Issue.record("expected stale_reference, got \(String(describing: failure))")
+    }
+    try await Task.sleep(for: .milliseconds(300))
+    #expect(try await scrollOffset(fixture) < 1)
   }
 
   /// What a snapshot of a view of `size` points gives on a screen of `scale` pixels per point.

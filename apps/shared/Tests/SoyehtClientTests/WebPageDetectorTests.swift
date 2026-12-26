@@ -135,6 +135,18 @@
     #expect(result.findings.isEmpty, "\(result.findings)")
   }
 
+  private func snapshotRef(in snapshot: JsonValue, matching key: String, value: String) -> String? {
+    guard case .object(let fields) = snapshot, case .array(let nodes)? = fields["nodes"] else {
+      return nil
+    }
+    return nodes.compactMap { node -> String? in
+      guard case .object(let values) = node, case .string(let found)? = values[key], found == value,
+        case .string(let ref)? = values["ref"]
+      else { return nil }
+      return ref
+    }.first
+  }
+
   @Test @MainActor func anAgentActionIsTheOneThingTheDetectorSeesBecauseItIsAnEvent() async throws {
     let fixture = WebPageFixture()
     await fixture.load(
@@ -142,22 +154,45 @@
       baseURL: "https://detector.example/")
 
     let snapshot = try await fixture.actions.snapshot(generation: 1)
-    guard case .object(let fields) = snapshot, case .array(let nodes)? = fields["nodes"],
-      let button = nodes.compactMap({ node -> String? in
-        guard case .object(let values) = node, case .string("Go")? = values["name"],
-          case .string(let ref)? = values["ref"]
-        else { return nil }
-        return ref
-      }).first
-    else {
-      Issue.record("the snapshot has no button")
-      return
-    }
+    let button = try #require(snapshotRef(in: snapshot, matching: "name", value: "Go"))
     try await fixture.actions.perform(
       .click, args: .object(["ref": .string(button)]), generation: 1)
 
     let result = try await report(fixture)
     #expect(result.findings == ["untrusted-event:click"])
+  }
+
+  @Test @MainActor func anAgentActionRejectsDetachedElementsAsStaleWithoutNavigation() async throws
+  {
+    let fixture = await WebPageFixture.loaded(
+      WebTestPages.page(
+        body: """
+          <button id=btn>Go</button>
+          <input id=inp value='a'>
+          <select id=sel><option value='x'>X</option></select>
+          """, script: ""))
+    let snapshot = try await fixture.actions.snapshot(generation: 1)
+    let button = try #require(snapshotRef(in: snapshot, matching: "role", value: "button"))
+    let input = try #require(snapshotRef(in: snapshot, matching: "role", value: "textbox"))
+    let select = try #require(snapshotRef(in: snapshot, matching: "role", value: "combobox"))
+
+    _ = try await fixture.pageValue(
+      "['btn','inp','sel'].forEach(id => document.getElementById(id).remove()); return ''")
+
+    let cases: [(WebCommandKind, JsonValue)] = [
+      (.click, .object(["ref": .string(button)])),
+      (.hover, .object(["ref": .string(button)])),
+      (.type, .object(["ref": .string(input), "text": .string("hi")])),
+      (.select, .object(["ref": .string(select), "value": .string("x")])),
+    ]
+    for (command, args) in cases {
+      do {
+        try await fixture.actions.perform(command, args: args, generation: 1)
+        Issue.record("\(command.rawValue) unexpectedly succeeded on a detached element")
+      } catch let ClientFailure.webHost(kind, _) {
+        #expect(kind == .stale_reference, "\(command.rawValue) threw \(kind)")
+      }
+    }
   }
 
   @Test @MainActor func theDetectorSeesAGlobalAndANodeAddedToThePage() async throws {

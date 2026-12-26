@@ -11,6 +11,7 @@ import uniffi.soyeht_android.Link
 import uniffi.soyeht_android.Listener
 import uniffi.soyeht_android.MarkdownBlock
 import uniffi.soyeht_android.PairingListener
+import uniffi.soyeht_android.ApprovalCode
 import uniffi.soyeht_android.codeCopy
 import uniffi.soyeht_android.markdownBlocks
 import uniffi.soyeht_android.pairingOffer
@@ -23,6 +24,8 @@ class CoreBindingsTest {
 
     private class SilentPairing : PairingListener {
         override fun fingerprint(fingerprint: String) = Unit
+
+        override fun approvalCode(code: ApprovalCode) = Unit
 
         override fun waitingForApproval() = Unit
     }

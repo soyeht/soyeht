@@ -1,11 +1,32 @@
 import SoyehtProtocol
 
+#if os(macOS)
+  import CoreGraphics
+#endif
+
 /// The scripts of Pick element, which run in the isolated world of a web pane (ADR 0109). They
 /// live here, not in the Mac target, so a test loads them into a real web view.
 ///
 /// The picker highlights the element under the pointer with an inline outline. That outline is the
 /// picker's own and never part of what a person picked: the element is read as the page has it.
 public enum WebElementPickerScripts {
+  #if os(macOS)
+    /// The view-point crop around a picked element's CSS-pixel viewport rectangle, clipped to
+    /// `bounds`.
+    public static func cropRect(
+      for viewportRect: WebRect, zoom: Double, in bounds: CGRect, padding: CGFloat = 16
+    ) -> CGRect? {
+      let scale = CGFloat(zoom)
+      let requested = CGRect(
+        x: CGFloat(viewportRect.x) * scale - padding,
+        y: CGFloat(viewportRect.y) * scale - padding,
+        width: CGFloat(viewportRect.width) * scale + padding * 2,
+        height: CGFloat(viewportRect.height) * scale + padding * 2)
+      let rect = requested.intersection(bounds)
+      return !rect.isNull && rect.width > 0 && rect.height > 0 ? rect : nil
+    }
+  #endif
+
   public static let componentScript = #"""
     let element = null;
     try { element = document.querySelector(selector); } catch (_) { return null; }
