@@ -625,15 +625,15 @@ mod tests {
             this.dismiss_menu(cx);
             assert!(!this.prefs_open());
             assert_eq!(name.read(cx).draft().text(), "review");
-            // Return in the instructions was a new line.
-            assert_eq!(instructions.read(cx).draft().text(), "\n");
             assert_eq!(cloud_name.read(cx).draft().text(), "Speech");
             assert_eq!(key(this).read(cx).draft().text(), "");
         });
-        // Re-opening Preferences kept the draft and did not clear it.
+        // An event reaches its listener after the update: Return in the instructions was a new line,
+        // and the skill was not sent.
         workbench.read_with(cx, |this, cx| {
-            let form = this.prefs.cloud.form.as_ref().unwrap();
-            assert_eq!(form.name.read(cx).draft().text(), "Speech");
+            let form = this.prefs.skill_form.as_ref().unwrap();
+            assert_eq!(form.instructions.read(cx).draft().text(), "\n");
+            assert!(form.submitting.is_none());
         });
     }
 
