@@ -58,8 +58,10 @@ pub(super) struct Work {
 /// What the open requests of a pane that waits say of the person.
 #[derive(Debug)]
 struct Asks {
-    /// When the oldest open question was asked, if one is open.
+    /// When the newest open question was asked, never later than the clock as last seen.
     asked_ms: Option<i64>,
+    /// The same as the store has it, which tells whether it is still that question.
+    stored_ms: Option<i64>,
     /// The sessions, the pane's own or a helper's, that have a question open.
     sessions: BTreeSet<String>,
 }
@@ -83,6 +85,15 @@ impl Work {
         }
     }
 
+    /// Drops remembered signs of work when the mode is not followed, so stale signs do not hold
+    /// the computer awake when it is switched back on.
+    pub(super) fn reset(&mut self) {
+        self.last_ms = None;
+        self.unended_ms = None;
+        self.working = false;
+        self.waiting.clear();
+    }
+
     /// When each reason to keep the computer awake runs out if nothing changes.
     fn ends(&self) -> impl Iterator<Item = i64> + '_ {
         let signs = self.last_ms.into_iter().chain(self.unended_ms);
@@ -95,6 +106,11 @@ impl Work {
     /// Takes what was just seen and says what the agents are at. `answered` says that a pane
     /// stopped waiting while it still kept the computer awake, which the grace follows.
     fn see(&mut self, working: bool, answered: bool, now: i64) -> Agents {
+        // A sign from the future counts as now, so a clock set back never lengthens a hold.
+        let asked = self.waiting.values_mut().map(|asks| &mut asks.asked_ms);
+        for sign in asked.chain([&mut self.last_ms, &mut self.unended_ms]) {
+            *sign = sign.map(|at| at.min(now));
+        }
         if working || self.working || answered {
             self.last_ms = Some(now);
         }
@@ -192,19 +208,24 @@ fn read_asks(core: &Core, id: &str) -> Result<Asks> {
         .agent_open_requests(id)
         .map_err(errors::storage)?;
     // The store gives them in the order they were asked.
-    let mut questions = open
+    let questions: Vec<_> = open
         .iter()
         .filter(|request| questions::asks_the_person(&request.method))
-        .peekable();
-    let asked_ms = questions.peek().map(|oldest| {
-        oldest
+        .collect();
+    let asked_ms = questions.last().map(|newest| {
+        newest
             .expires_ms
             .saturating_sub(questions::QUESTION_TIMEOUT_MS)
     });
     let sessions = questions
+        .iter()
         .filter_map(|request| Some(request.params.get("sessionId")?.as_str()?.to_owned()))
         .collect();
-    Ok(Asks { asked_ms, sessions })
+    Ok(Asks {
+        asked_ms,
+        stored_ms: asked_ms,
+        sessions,
+    })
 }
 
 /// Notes what the open requests of each agent pane that waits say, and says whether a question was
@@ -229,7 +250,13 @@ fn note_waiting(core: &mut Core, now: i64) -> Result<bool> {
     }
     let mut waiting = BTreeMap::new();
     for id in panes {
-        waiting.insert(id.clone(), read_asks(core, id)?);
+        let mut asks = read_asks(core, id)?;
+        if let Some(previous) = core.host.power.work.waiting.get(id)
+            && previous.stored_ms == asks.stored_ms
+        {
+            asks.asked_ms = previous.asked_ms;
+        }
+        waiting.insert(id.clone(), asks);
     }
     let work = &mut core.host.power.work;
     #[cfg(test)]
@@ -239,7 +266,7 @@ fn note_waiting(core: &mut Core, now: i64) -> Result<bool> {
     let answered = work.waiting.iter().any(|(id, asks)| {
         asks.asked_ms.is_some_and(|asked| {
             now.saturating_sub(asked) < work.waiting_hold_ms
-                && waiting.get(id).and_then(|asks| asks.asked_ms) != Some(asked)
+                && waiting.get(id).and_then(|next| next.stored_ms) != asks.stored_ms
         })
     });
     work.waiting = waiting;
@@ -265,8 +292,7 @@ pub(super) fn at_work(core: &mut Core) -> Result<Agents> {
 /// watch is woken to make one.
 pub(crate) fn observe(core: &mut Core) -> Result<()> {
     if !core.host.power.work.followed {
-        core.host.power.work.working = false;
-        core.host.power.work.waiting.clear();
+        core.host.power.work.reset();
         return Ok(());
     }
     if at_work(core)? != core.host.power.work.planned {
@@ -279,11 +305,16 @@ pub(crate) fn observe(core: &mut Core) -> Result<()> {
 /// between two of them. It reads as work for the grace, so that the steps of one move change what
 /// the clients are told once, not once each.
 pub(crate) fn note_work(core: &mut Core) {
-    core.host.power.work.unended_ms = Some(core.now_ms());
+    if core.host.power.work.followed {
+        core.host.power.work.unended_ms = Some(core.now_ms());
+    }
 }
 
 /// Pane `id` printed: a sign of work when it is a terminal that runs a harness.
 pub(crate) fn note_output(core: &mut Core, id: &str) {
+    if !core.host.power.work.followed {
+        return;
+    }
     let harness = core.terminal_harnesses.contains_key(id)
         || core
             .panes

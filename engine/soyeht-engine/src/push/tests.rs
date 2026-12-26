@@ -384,3 +384,30 @@ async fn a_token_is_refused_and_not_stored_while_the_engine_cannot_send_alerts()
     assert_eq!(errors::kind(&refused), ErrorKind::PushUnavailable);
     assert!(rig.core.store.push_registrations().unwrap().is_empty());
 }
+
+#[tokio::test(start_paused = true)]
+async fn retries_stop_when_the_device_unregisters_or_is_revoked() {
+    for revoke in [false, true] {
+        let mut rig = Rig::new(vec![response(503, "ServiceUnavailable")]);
+        rig.register();
+        rig.ask();
+        assert!(rig.next_request().await.is_some());
+        if revoke {
+            let local = rig.local.clone();
+            rig.call(
+                &local,
+                "device.revoke",
+                json!({"deviceId":DEVICE,"idempotencyKey":"revoke"}),
+            )
+            .unwrap();
+        } else {
+            let device = rig.device.clone();
+            rig.call(&device, "push.unregister", json!({"idempotencyKey":"off"}))
+                .unwrap();
+        }
+        assert!(
+            rig.next_request().await.is_none(),
+            "no retry after revoke={revoke}"
+        );
+    }
+}
