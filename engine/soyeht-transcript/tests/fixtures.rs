@@ -97,3 +97,33 @@ fn a_harness_answers_only_the_tools_of_the_dialog_it_was_seen_to_show() {
         assert_eq!(harness.answers("run_shell_command").len(), shell, "{id}");
     }
 }
+
+#[test]
+fn a_user_message_without_text_gives_no_empty_bubble() {
+    let cases = [
+        (
+            "registry.codex-acp",
+            json!({"type": "response_item", "payload": {
+                "type": "message", "role": "user",
+                "content": [{"type": "input_image", "image_url": "data:image/png;base64,AA=="}]
+            }}),
+        ),
+        (
+            "registry.claude-acp",
+            json!({"type": "user", "uuid": "u1", "message": {"role": "user", "content": ""}}),
+        ),
+        (
+            "registry.claude-acp",
+            json!({"type": "user", "uuid": "u2", "message": {
+                "role": "user",
+                "content": [{"type": "image", "source": {}}, {"type": "text", "text": "  "}]
+            }}),
+        ),
+    ];
+    for (id, record) in cases {
+        let mut decoder = (soyeht_transcript::harness(id).unwrap().decoder)();
+        let mut drafts = Vec::new();
+        assert!(decoder.record(0, &record, &mut drafts), "{id}");
+        assert!(drafts.is_empty(), "{id}");
+    }
+}

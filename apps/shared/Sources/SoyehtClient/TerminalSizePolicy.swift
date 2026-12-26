@@ -32,32 +32,42 @@ public enum TerminalSizeAction: Equatable, Sendable {
   case request(TerminalGrid)
   /// Show the terminal at the pane's grid; send nothing.
   case adopt(TerminalGrid)
+  /// Ask the engine to keep `request` for when another device releases, and show `adopt` now.
+  case requestAndAdopt(request: TerminalGrid, adopt: TerminalGrid)
 }
 
 public enum TerminalSizePolicy {
   /// The view was shown or its state changed. `announced` says that this pane has already been
   /// sized from here for this connection and mode. `requestInFlight` says that a size asked of
   /// the engine has not come back yet, so the pane's current size is about to change.
+  /// `heldElsewhere` says another device holds the pane's size, so this host only adopts it.
+  /// `hasRealSize` says the view has been laid out to a non-empty frame.
   public static func reconcile(
     mode: TerminalSizeMode, pane: TerminalGrid, local: TerminalGrid, announced: Bool,
-    requestInFlight: Bool
+    requestInFlight: Bool, heldElsewhere: Bool = false, hasRealSize: Bool = true
   ) -> TerminalSizeAction {
+    if heldElsewhere { return adoptIfDifferent(pane, local: local) }
     switch mode {
     case .followMac:
       return adoptIfDifferent(pane, local: local)
     case .fitThisScreen:
-      if !announced { return local.isUsable ? .request(local) : .none }
+      if !announced { return hasRealSize && local.isUsable ? .request(local) : .none }
       return requestInFlight ? .none : adoptIfDifferent(pane, local: local)
     }
   }
 
   /// The view's own layout produced a new grid (rotation, split resize, text size).
   public static func layoutChanged(
-    mode: TerminalSizeMode, pane: TerminalGrid?, natural: TerminalGrid
+    mode: TerminalSizeMode, pane: TerminalGrid?, natural: TerminalGrid,
+    heldElsewhere: Bool = false
   ) -> TerminalSizeAction {
     switch mode {
     case .fitThisScreen:
-      return natural.isUsable ? .request(natural) : .none
+      guard natural.isUsable else { return .none }
+      if heldElsewhere, let pane, pane.isUsable {
+        return .requestAndAdopt(request: natural, adopt: pane)
+      }
+      return .request(natural)
     case .followMac:
       guard let pane, pane.isUsable else { return .none }
       return .adopt(pane)

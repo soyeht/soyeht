@@ -144,6 +144,14 @@ impl Core {
         self.forget_reads(&crate::read_ahead::language(key));
         self.languages.retries.forget(key);
         language_mut(&mut self.languages, key)?.set_trusted(trusted)?;
+        if !trusted {
+            let reason = language(&self.languages, key)?
+                .refusal()
+                .unwrap_or("The folder is no longer trusted");
+            let dropped = language_mut(&mut self.languages, key)?.drop_unanswered(|_| true);
+            let failed = self.fail_language_contexts(&dropped, errors::harness_unavailable(reason));
+            errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
+        }
         self.persist_language_server(key, Vec::new())?;
         self.confirm_language_writes(pending);
         Ok(true)

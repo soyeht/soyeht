@@ -134,7 +134,7 @@ impl Server {
         let document = OpenDocument {
             file_id: file.file_id.clone(),
             revision: file.revision,
-            generation: known.map_or(0, |document| document.generation),
+            generation: 0,
         };
         self.documents.insert(uri, document);
         true

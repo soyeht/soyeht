@@ -11,7 +11,6 @@ use sha2::{Digest, Sha256};
 use soyeht_lsp::RequestKind;
 use soyeht_protocol::{FileFormatParams, FileFormatResult, TextEdit, method};
 use soyeht_store::editor::document;
-use std::path::Path;
 
 impl Core {
     pub fn language_format(
@@ -82,7 +81,7 @@ impl Core {
             .map_err(|_| errors::invalid("File revision is invalid"))?;
         let file = self.current_language_file(&request.file_id, revision)?;
         let workspace = crate::model::workspace(&self.store, &file.workspace_id)?;
-        let uri = super::runtime::file_uri(Path::new(&workspace.path), &file.relative_path)?;
+        let uri = super::runtime::workspace_file_uri(&workspace, &file.relative_path)?;
         let client = self
             .clients
             .get(connection)

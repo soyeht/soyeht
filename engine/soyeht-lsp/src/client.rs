@@ -202,6 +202,14 @@ impl Client {
     pub fn has_context(&self, context: &str) -> bool {
         self.pending.values().any(|call| call.context == context)
     }
+
+    /// Gives up on every pending request with `context`, freeing its slot. A late answer is
+    /// skipped as unmatched.
+    pub fn forget_context(&mut self, context: &str) -> bool {
+        let before = self.pending.len();
+        self.pending.retain(|_, call| call.context != context);
+        self.pending.len() != before
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -408,6 +416,24 @@ mod tests {
             matches!(&incoming, Incoming::Failure { code: -32001, message, .. } if *message == cut),
             "{incoming:?}"
         );
+    }
+
+    #[test]
+    fn forgetting_a_context_frees_its_slot_and_drops_a_late_answer() {
+        let mut client = waiting();
+        assert!(client.forget_context("first"));
+        assert!(!client.forget_context("first"));
+        assert_eq!(client.pending(), 1);
+        assert!(matches!(
+            client.read(Message::Value(json!({"jsonrpc":"2.0","id":1,"result":[]}))),
+            Incoming::Skipped("unmatched_answer")
+        ));
+        assert!(matches!(
+            client.read(Message::Value(
+                json!({"jsonrpc":"2.0","id":1,"error":{"code":-32001,"message":"late"}})
+            )),
+            Incoming::Skipped("unmatched_answer")
+        ));
     }
 
     #[test]

@@ -174,6 +174,48 @@ fn no_hook_filter_monitor_or_signing_program_runs_during_a_move() {
     );
 }
 
+#[test]
+fn receive_fetch_does_not_run_ssh_command_or_ext_protocol() {
+    let pair = pair();
+    let markers = pair.lab.path("fetch-markers");
+    fs::create_dir_all(&markers).unwrap();
+    let trap = pair.lab.path("ssh-trap.sh");
+    script(&trap, &mark(&markers, "ssh-command"));
+    // Commit on source only so target's receive must try fetching from origin.
+    write(&pair.source, "new.txt", "new\n");
+    commit_all(&pair.source, "unseen");
+    let head = git(&pair.source, &["rev-parse", "HEAD"]);
+    let manifest = carry::Manifest {
+        branch: "main".into(),
+        head,
+        staged: None,
+        work: None,
+    };
+    git(
+        &pair.target,
+        &["config", "core.sshCommand", trap.to_str().unwrap()],
+    );
+    git(
+        &pair.target,
+        &["remote", "set-url", "origin", "ssh://127.0.0.1:1/repo.git"],
+    );
+    assert_eq!(
+        carry::receive(&pair.target, &rules(), MOVE_ID, &manifest, None),
+        Err(carry::Error::BaseMissing)
+    );
+    let ext = format!("ext::sh -c '{}'", mark(&markers, "ext-protocol"));
+    git(&pair.target, &["remote", "set-url", "origin", &ext]);
+    assert_eq!(
+        carry::receive(&pair.target, &rules(), MOVE_ID, &manifest, None),
+        Err(carry::Error::BaseMissing)
+    );
+    assert!(
+        markers_are_empty(&markers),
+        "receive fetch ran a configured command: {:?}",
+        marks(&markers)
+    );
+}
+
 fn markers_are_empty(markers: &Path) -> bool {
     marks(markers).is_empty()
 }

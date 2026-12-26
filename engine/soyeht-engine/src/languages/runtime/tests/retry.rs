@@ -66,9 +66,7 @@ fn a_server_that_exits_at_once_is_started_again_with_a_growing_wait() {
     run_ticks(&mut core);
     assert_eq!(spawns.load(Ordering::SeqCst), 2);
     assert_eq!(status(&core, &key), (LspState::Unavailable, 3));
-    let mut next = crate::tick_due::Next::default();
-    crate::languages::watching::due(&core, &mut next);
-    assert_eq!(next.soonest(), Some(std::time::Duration::from_secs(1)));
+    assert_eq!(next_due(&core), Some(std::time::Duration::from_secs(1)));
     assert!(matches!(
         crate::languages::retry::require_process(&core, &key),
         Err(errors::Error::HarnessUnavailable(_))

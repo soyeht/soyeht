@@ -73,4 +73,14 @@ private func expectPolicyScrollback(_ terminal: Terminal) throws {
     let surface = PhoneTerminalSurface(font: PhoneTerminal.font(TerminalFontSizePolicy.defaultSize))
     #expect(surface.getTerminal().options.scrollback == ClientPolicy.terminalScrollbackLines)
   }
+
+  @MainActor @Test func thePhoneTerminalSurfaceKeepsItsThemeUntilThePaletteChanges() {
+    let surface = PhoneTerminalSurface(font: PhoneTerminal.font(TerminalFontSizePolicy.defaultSize))
+    let first = SoyehtThemeColorSet(palette: SoyehtThemeStore.shared.activeTheme.palette)
+    surface.applyTheme(first)
+    surface.nativeBackgroundColor = .clear
+    surface.applyTheme(first)
+    // A repeat with the same palette does not touch the surface again.
+    #expect(surface.nativeBackgroundColor == .clear)
+  }
 #endif

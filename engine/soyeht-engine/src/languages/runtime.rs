@@ -254,6 +254,8 @@ impl Core {
                     }
                     continue;
                 }
+                let now = self.now_ms();
+                language_mut(&mut self.languages, &key)?.seed_request_timeouts(now);
                 self.persist_language_server(&key, Vec::new())?;
                 self.resume_language_writes(&key)?;
                 self.publish_language_completions(&key)?;
@@ -288,6 +290,7 @@ impl Core {
 
     pub(crate) fn advance_language_servers(&mut self) {
         for key in self.languages.keys() {
+            self.expire_language_requests(&key);
             parking::park_when_due(self, &key);
             retry::start_when_due(self, &key);
             if !super::watching::has_work(self, &key) {
@@ -373,11 +376,44 @@ impl Core {
         language_mut(&mut self.languages, key)?.adopt(instance, &launch.spawn)?;
         self.persist_language_server(key, Vec::new())?;
         let root = root_uri(Path::new(&language(&self.languages, key)?.root))?;
-        let initialize = language_mut(&mut self.languages, key)?
-            .client
-            .initialize(&root, launch.options.as_ref())
-            .map_err(errors::lsp)?;
+        let now = self.now_ms();
+        let initialize = {
+            let server = language_mut(&mut self.languages, key)?;
+            let value = server
+                .client
+                .initialize(&root, launch.options.as_ref())
+                .map_err(errors::lsp)?;
+            server.note_request_sent("initialize", now);
+            value
+        };
         self.send_language_value(key, &initialize)
+    }
+
+    fn expire_language_requests(&mut self, key: &str) {
+        let now = self.now_ms();
+        let Some((init_expired, expired)) = self
+            .languages
+            .get_mut(key)
+            .map(|server| server.expire_requests(now))
+        else {
+            return;
+        };
+        if init_expired {
+            let error = errors::harness_unavailable("The language server did not respond in time");
+            retry::failed(self, key, &error);
+            return;
+        }
+        if expired.is_empty() {
+            return;
+        }
+        let stored = self.persist_language_server(key, Vec::new());
+        errors::log_if_failed("engine.lsp_expire_requests_failed", stored);
+        let failed = self.fail_language_contexts(
+            &expired,
+            errors::harness_unavailable("The language server did not respond in time"),
+        );
+        errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
+        parking::release_idle(self, key);
     }
 
     fn activate_language_server(&mut self, key: &str) -> Result<()> {
@@ -436,19 +472,28 @@ impl Core {
             }
             return Ok(());
         }
-        if current
-            .as_ref()
-            .is_some_and(|item| item.revision == file.revision && item.generation == generation)
-        {
+        if current.as_ref().is_some_and(|item| {
+            item.file_id == file.file_id
+                && item.revision == file.revision
+                && item.generation == generation
+        }) {
             return Ok(());
         }
         let config = soyeht_lsp::config(&file.language)
             .ok_or_else(|| errors::invalid("File language has no language server"))?;
         let version = i64::try_from(file.revision)
             .map_err(|_| errors::internal("File revision exceeds the language protocol"))?;
-        let value = if current
-            .as_ref()
-            .is_none_or(|item| item.generation != generation)
+        let reopen = current.as_ref().is_some_and(|item| {
+            item.generation == generation
+                && (item.file_id != file.file_id || file.revision < item.revision)
+        });
+        if reopen {
+            self.close_language_document(key, &uri)?;
+        }
+        let value = if reopen
+            || current
+                .as_ref()
+                .is_none_or(|item| item.generation != generation)
         {
             soyeht_lsp::did_open(&uri, config.language_id, version, text)
         } else {
@@ -466,9 +511,9 @@ impl Core {
         )
     }
 
-    /// A document that outgrew what a server is told is closed there: the text the server has is not
-    /// the file's any more. It is opened again when it is small enough.
-    fn close_language_document(&mut self, key: &str, uri: &str) -> Result<()> {
+    /// A document that closed or outgrew what a server is told is closed there: the text the
+    /// server has is not the file's any more. It is opened again when it is open and small enough.
+    pub(super) fn close_language_document(&mut self, key: &str, uri: &str) -> Result<()> {
         let server = language_mut(&mut self.languages, key)?;
         let Some(document) = server.documents.remove(uri) else {
             return Ok(());
@@ -478,6 +523,8 @@ impl Core {
             && server.state == soyeht_protocol::LspState::Ready
         {
             self.send_language_value(key, &soyeht_lsp::did_close(uri))?;
+        } else {
+            self.persist_language_server(key, Vec::new())?;
         }
         Ok(())
     }
@@ -520,6 +567,8 @@ impl Core {
                 .cloned()
                 .ok_or_else(|| errors::internal("Language request disappeared"))?;
             if let Some(value) = language_mut(&mut self.languages, key)?.queue(&context, query)? {
+                let now = self.now_ms();
+                language_mut(&mut self.languages, key)?.note_request_sent(&context, now);
                 self.send_language_value(key, &value)?;
             }
         }
@@ -734,6 +783,14 @@ fn root_uri(root: &Path) -> Result<String> {
 pub(crate) fn file_uri(root: &Path, relative: &str) -> Result<String> {
     let path = root.join(relative);
     root_uri(&path)
+}
+
+pub(super) fn workspace_file_uri(
+    workspace: &soyeht_protocol::Workspace,
+    relative: &str,
+) -> Result<String> {
+    let root = crate::project_trust::root_of(&workspace.path);
+    file_uri(Path::new(&root), relative)
 }
 
 #[cfg(test)]
