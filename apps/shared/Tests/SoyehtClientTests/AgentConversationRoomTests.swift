@@ -78,7 +78,8 @@
         PaneInteriorRendering.bitmap(
           conversation(
             sent: sent, silent: silent, queued: queued, switchFailed: switchFailed, state: state),
-          size: CGSize(width: Self.width, height: height), turns: 2))
+          size: CGSize(width: Self.width, height: height), turns: 2,
+          same: { (try? self.difference($0, $1)) == 0 }))
       Self.drawn[key] = drawn
       return drawn
     }
