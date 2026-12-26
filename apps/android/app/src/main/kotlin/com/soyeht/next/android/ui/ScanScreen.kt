@@ -66,7 +66,9 @@ private fun CameraPreview(onText: (String) -> Unit, onFailure: () -> Unit) {
         val repeats = RepeatFilter()
         val providerFuture = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
+        var active = true
         providerFuture.addListener({
+            if (!active) return@addListener
             // No camera on the device (an e-reader), the camera in use, or a camera that broke: the person is told
             // in words, never a crash. Everything the provider can refuse is raised here, so it is caught here.
             try {
@@ -84,21 +86,24 @@ private fun CameraPreview(onText: (String) -> Unit, onFailure: () -> Unit) {
                 frames.setAnalyzer(analysis) { frame ->
                     val text = read(decoder, frame)
                     if (text != null && repeats.accept(text, System.currentTimeMillis())) {
-                        ContextCompat.getMainExecutor(context).execute { latest(text) }
+                        ContextCompat.getMainExecutor(context).execute {
+                            if (active) latest(text)
+                        }
                     }
                 }
                 val view = Preview.Builder().build().also { it.surfaceProvider = preview.surfaceProvider }
                 camera.unbindAll()
                 camera.bindToLifecycle(lifecycle, CameraSelector.DEFAULT_BACK_CAMERA, view, frames)
             } catch (failure: ExecutionException) {
-                failed()
+                if (active) failed()
             } catch (failure: IllegalArgumentException) {
-                failed()
+                if (active) failed()
             } catch (failure: IllegalStateException) {
-                failed()
+                if (active) failed()
             }
         }, ContextCompat.getMainExecutor(context))
         onDispose {
+            active = false
             provider?.unbindAll()
             analysis.shutdown()
         }

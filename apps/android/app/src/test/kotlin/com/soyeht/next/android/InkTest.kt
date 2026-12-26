@@ -107,6 +107,14 @@ class InkTest {
     }
 
     @Test
+    fun scratchingOutStopsAtNewlinesAndOtherWhitespace() {
+        assertEquals("hello\n", TextEdits.deleteWordBefore(TextFieldValue("hello\nworld", TextRange(11))).text)
+        assertEquals(TextRange(6), TextEdits.deleteWordBefore(TextFieldValue("hello\nworld", TextRange(11))).selection)
+        assertEquals("first line\n", TextEdits.deleteWordBefore(TextFieldValue("first line\nsecond", TextRange(17))).text)
+        assertEquals("hello\t", TextEdits.deleteWordBefore(TextFieldValue("hello\tworld", TextRange(11))).text)
+    }
+
+    @Test
     fun theModelFollowsTheSystemLanguageThenItsBaseThenEnglish() {
         assertEquals(listOf("pt-PT", "pt", "en"), HandwritingLanguage.tags(Locale.forLanguageTag("pt-PT")))
         assertEquals(listOf("en-US", "en"), HandwritingLanguage.tags(Locale.forLanguageTag("en-US")))
@@ -169,8 +177,8 @@ class InkTest {
         val reader = GatedReader()
         val refresh = Recorder()
         var field = TextFieldValue()
-        val focused = CompletableDeferred<Unit>()
-        val w = writing(this, reader, refresh, read = { field }, write = { field = it }, focus = { focused.complete(Unit) })
+        var focused = false
+        val w = writing(this, reader, refresh, read = { field }, write = { field = it }, focus = { focused = true })
         val (entered, gate) = reader.next()
         w.down(InkPoint(0f, 0f, 0L))
         w.up(InkPoint(60f, 20f, 100L))
@@ -181,10 +189,11 @@ class InkTest {
         yield()
         assertEquals(1, reader.calls)
         gate.complete("hello")
-        focused.await()
+        while (w.active) yield()
         assertEquals("hello", field.text)
         assertEquals(1, reader.calls)
         assertFalse(w.active)
+        assertFalse(focused)
         assertEquals(listOf("fast", "text", "full"), refresh.calls)
     }
 
@@ -194,8 +203,8 @@ class InkTest {
         suspend fun runTwo(firstResult: String?, secondResult: String?, afterFirst: (String, GatedReader) -> Unit): Pair<String, GatedReader> {
             val reader = GatedReader()
             var field = TextFieldValue()
-            val focused = CompletableDeferred<Unit>()
-            val w = writing(scope, reader, Recorder(), read = { field }, write = { field = it }, focus = { focused.complete(Unit) })
+            var focused = false
+            val w = writing(scope, reader, Recorder(), read = { field }, write = { field = it }, focus = { focused = true })
             val (firstEntered, firstGate) = reader.next()
             val (secondEntered, secondGate) = reader.next()
             w.down(InkPoint(0f, 0f, 0L))
@@ -212,7 +221,8 @@ class InkTest {
             secondEntered.await()
             afterFirst(field.text, reader)
             secondGate.complete(secondResult)
-            focused.await()
+            while (w.active) yield()
+            assertFalse(focused)
             return field.text to reader
         }
 
@@ -226,6 +236,40 @@ class InkTest {
         // When the first recognition gives nothing, newer strokes are still kept and recognized.
         val (kept, _) = runTwo(null, "kept") { text, _ -> assertEquals("", text) }
         assertEquals("kept", kept)
+    }
+
+    @Test
+    fun aCancelledStrokeEndsLikeALiftedOneAndOnlyAnEmptyTapOpensTheKeyboard() = runBlocking {
+        val reader = GatedReader()
+        var written = ""
+        var focused = false
+        val w = writing(this, reader, Recorder(), read = { TextFieldValue() }, write = { written = it.text }, focus = { focused = true })
+
+        // A tap on an empty ink area ends writing and opens the keyboard.
+        w.down(InkPoint(10f, 10f, 0L))
+        w.up(InkPoint(10f, 10f, 10L))
+        while (w.active) yield()
+        assertTrue(focused)
+
+        // One the system took away ends the writing too, and opens nothing.
+        focused = false
+        w.down(InkPoint(10f, 10f, 20L))
+        w.cancel()
+        while (w.active) yield()
+        assertFalse(focused)
+
+        // A cancelled stroke with movement is kept and recognized, and a tap after it closes without opening the keyboard.
+        val (_, gate) = reader.next()
+        gate.complete("word")
+        w.down(InkPoint(0f, 0f, 100L))
+        w.move(InkPoint(60f, 20f, 150L))
+        w.cancel()
+        assertTrue(w.active)
+        w.down(InkPoint(500f, 500f, 200L))
+        w.up(InkPoint(501f, 500f, 210L))
+        while (w.active) yield()
+        assertEquals("word", written)
+        assertFalse(focused)
     }
 
     @Test

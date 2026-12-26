@@ -4,6 +4,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.soyeht.next.android.eink.OutputBurst
 import com.soyeht.next.android.eink.ScreenRefresh
+import com.soyeht.next.android.eink.SharedRefresh
 import com.soyeht.next.android.theme.Eink
 import com.soyeht.next.android.theme.MINIMUM_CONTRAST
 import com.soyeht.next.android.theme.Palettes
@@ -131,5 +132,34 @@ class EinkTest {
         burst.frame()
         burst.quiet()
         assertEquals(3, recorder.calls.size)
+    }
+
+    @Test
+    fun aTerminalLosingFocusDoesNotUndoThePensFastModeAndStartsFreshOnRefocus() {
+        val recorder = Recorder()
+        val shared = SharedRefresh(recorder)
+        val burst = OutputBurst(shared)
+
+        // Terminal streams, then pen starts writing, then terminal loses focus: panel stays in fast mode.
+        shared.ensureTextMode()
+        burst.frame()
+        burst.frame()
+        shared.fastMode()
+        burst.quiet()
+        assertEquals(listOf("text", "fast"), recorder.calls)
+
+        // Pen finishes: the panel returns to text mode, and the full refresh the terminal asked for is made.
+        shared.textMode()
+        assertEquals(listOf("text", "fast", "text", "full"), recorder.calls)
+
+        // Terminal regains focus and streams again: starts from a known state and re-enters fast mode.
+        shared.ensureTextMode()
+        burst.frame()
+        burst.frame()
+        assertEquals(listOf("text", "fast", "text", "full", "text", "fast"), recorder.calls)
+
+        // Ensuring text mode while fast mode is held does not undo fast mode.
+        shared.ensureTextMode()
+        assertEquals(listOf("text", "fast", "text", "full", "text", "fast"), recorder.calls)
     }
 }

@@ -38,10 +38,10 @@ import uniffi.soyeht_android.*
 
 /**
  * Whether the conversation keeps its end in view: until the person scrolls back to read, and again
- * once they return to the end or send a message.
+ * once they return to the end or send a message. A terminal keeps its cursor in view by the same rule.
  */
 internal class TranscriptFollow : NestedScrollConnection {
-    var follows = true
+    var follows by mutableStateOf(true)
         private set
     private var sent: String? = null
 
@@ -356,7 +356,12 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (controls != null) {
                 // A line longer than the room scrolls under the finger; the send button keeps its place.
-                ComposerControlsLine(model, paneId, controls, Modifier.weight(1f).horizontalScroll(rememberScrollState()))
+                ComposerControlsLine(
+                    model,
+                    paneId,
+                    controls,
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState(), flingBehavior = flingBehavior()),
+                )
             } else {
                 Spacer(Modifier.weight(1f))
             }
