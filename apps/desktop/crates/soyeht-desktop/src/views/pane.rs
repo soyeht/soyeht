@@ -201,6 +201,7 @@ impl Workbench {
         Some(close_question_strip(
             &format!("workspace-close-{workspace_id}"),
             &closing,
+            None,
             palette,
             cx,
             |this, close, cx| this.answer_workspace_close(close, cx),

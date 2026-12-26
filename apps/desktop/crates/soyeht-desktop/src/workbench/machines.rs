@@ -544,7 +544,10 @@ fn machine_task(
 pub(crate) mod testing {
     use super::*;
     use serde_json::{Value, json};
-    use soyeht_client::Snapshot;
+    use soyeht_client::{
+        Command, Snapshot,
+        editor::{EditorCommand, EditorEvent},
+    };
     use soyeht_protocol::{EngineCapability, EventName};
     use std::path::PathBuf;
 
@@ -587,6 +590,19 @@ pub(crate) mod testing {
         set.replay_engine(&MachineId::local(), ("e-this", "here"), Vec::new());
         set.replay_engine(&id, ("e-box", "box"), Vec::new());
         id
+    }
+
+    /// The engine took the write of the file `f` that was sent last, with this answer.
+    pub(crate) fn write_taken(window: &Workbench, answer: Value) -> Event {
+        let key = window.sent.iter().rev().find_map(|command| match command {
+            Command::Editor(EditorCommand::Write { key, .. }) => Some(key.clone()),
+            _ => None,
+        });
+        Event::Editor(EditorEvent::Written {
+            file_id: "f".into(),
+            key: key.expect("a write was sent"),
+            result: Box::new(typed(answer)),
+        })
     }
 
     pub(crate) fn typed<T: serde::de::DeserializeOwned>(value: Value) -> T {
