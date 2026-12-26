@@ -101,8 +101,9 @@ there before stays open without the task. A dispatch made while the engine has n
 supervisor (it has just started, or is reconnecting) is accepted like the opening of any pane:
 the task is claimed, and its pane starts when the link is back. Until then the pane shows as
 starting and can be closed. If the task is taken back before the first prompt (the pane is closed,
-or the task is moved), the dispatch ends there: the task is not claimed again and the pane gets no
-prompt.
+or the task is moved), the dispatch ends there: the task is not claimed again, the pane gets no
+prompt, and a pane that the dispatch made for the task and that did nothing closes then. One that a
+person wrote in starts as an ordinary pane.
 
 **A task moved off its pane.** When a person moves a task to `todo`, `completed` or `cancelled` while
 prompts of the engine for that task still wait in the queue of its pane, those prompts leave the queue:
@@ -279,7 +280,7 @@ sub-subitems; PR contract (if Q4 = later); agent review (if Q3 = later).
 
 **R21 · durable prompt queue and human draft.** Every prompt source (you, loop, CI feedback, lead, continuation package) enters a durable per-pane queue with origin, priority (human > feedback > loop) and `promptId`. The client sends `pane.draft {active: true|false}` with a 10 s validity while you type; the engine injects no automatic prompt while a draft is active or a permission dialog is open. A report that renews a running hold is silent: nothing is stored or published, so `pane.queued` says only that the hold began or ended (by `active: false`, or because the reports stopped), and a restarted engine holds a stored draft for one more 10 s. Sending the typed text as a human prompt ends the draft in the same commit, so a held automatic prompt, including a message from another agent, follows it as its own turn. The Mac app and the Windows and Linux app keep unsent draft text of this computer's own engine across restarts (excluding attachments, remote machines, and drafts over the prompt limit). Loop ticks do not accumulate while busy or while the engine is stopped; rounds count on actual dispatch; feedback counters and fingerprints are persisted; the “3 empty results” counter resets when a task is claimed.
 
-**R22 · attempt end and worktree.** Every attempt closes with a result (`completed | returned | failed | cancelled`) and unbinds the pane. An `in_review` task whose pane died keeps its card, marks “no executor”, and accepts new dispatch or correction by another pane (attempt n+1). Worktree cleanup in v1 is MANUAL (“clean worktree” button), with checks: no process using it, clean tree, and HEAD reachable from a branch outside the worktree; otherwise refuse with a reason. Branches are never deleted automatically.
+**R22 · attempt end and worktree.** Every attempt closes with a result (`completed | returned | failed | cancelled`) and unbinds the pane. An `in_review` task whose pane died keeps its card, marks “no executor”, and accepts new dispatch or correction by another pane (attempt n+1). Worktree cleanup in v1 is MANUAL (“clean worktree” button), with checks: the task is not in progress and its pane is not open, no process using it, clean tree, and HEAD reachable from a branch outside the worktree; otherwise refuse with a reason. Branches are never deleted automatically.
 
 **R23 · dependencies and concurrent editing.** Dependencies only within the same workspace; no self-reference or cycles (creation refused). Only `completed` satisfies a dependency; a `cancelled` dependency leaves the dependent task “blocked: dependency cancelled”, requiring a decision. Changing dependencies of an `in_progress` task blocks it until you confirm. `task_update` requires the current `version` (conflict = `stale_version`). “Planned owner” (who you want to do it) is separate from “active executor” (who reserved it): the planned owner does not prevent another pane with the same harness from claiming, only orders preference.
 

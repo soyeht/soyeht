@@ -206,3 +206,47 @@ fn only_a_received_branch_is_checked_out_with_every_filter_off() {
     let inherited = std::env::var("GIT_LFS_SKIP_SMUDGE").unwrap_or_else(|_| "unset".into());
     assert_eq!(skips, inherited);
 }
+
+#[cfg(unix)]
+#[test]
+fn lsof_warnings_without_a_process_do_not_refuse_while_errors_and_pids_still_do() {
+    use std::os::unix::process::ExitStatusExt;
+    let output = |code: i32, stdout: &[u8], stderr: &[u8]| soyeht_process::Output {
+        status: std::process::ExitStatus::from_raw(code << 8),
+        stdout: stdout.to_vec(),
+        stderr: stderr.to_vec(),
+    };
+    let warning = b"lsof: WARNING: can't stat() fuse file system /run/user/1000/gvfs\n      Output information may be incomplete.\n";
+    assert!(!super::lsof_uses(&output(1, b"", warning)).unwrap());
+    assert!(super::lsof_uses(&output(0, b"p12345\n", warning)).unwrap());
+    assert!(
+        super::lsof_uses(&output(1, b"", b"lsof: status error on /missing: ENOENT\n")).is_err()
+    );
+    assert!(super::lsof_uses(&output(2, b"", warning)).is_err());
+}
+
+#[test]
+fn rename_probe_restores_an_unused_folder_and_recognizes_in_use_errors() {
+    let root = std::env::temp_dir().join(format!("sn-probe-{}", uuid::Uuid::new_v4()));
+    let worktree = root.join("tree");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join("marker.txt"), "ok").unwrap();
+
+    assert!(!super::rename_probe_in_use(&worktree).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(worktree.join("marker.txt")).unwrap(),
+        "ok"
+    );
+    assert!(super::is_in_use_error(&std::io::Error::from(
+        std::io::ErrorKind::PermissionDenied
+    )));
+    assert!(super::is_in_use_error(&std::io::Error::from_raw_os_error(
+        32
+    )));
+    assert!(!super::is_in_use_error(&std::io::Error::from(
+        std::io::ErrorKind::NotFound
+    )));
+
+    // ignored: temporary test directory cleanup
+    let _ = std::fs::remove_dir_all(&root);
+}

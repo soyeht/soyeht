@@ -6,14 +6,20 @@ use crate::{
     errors::{self, Result},
     model,
     offload::{Done, SharedPort},
-    tasks::worktree::{PreparedWorktree, WorktreePort},
+    ports::StorePort,
+    tasks::{
+        api, events, next_version,
+        worktree::{self, PreparedWorktree, WorktreePort},
+    },
 };
-use soyeht_protocol::{RpcError, Task};
+use serde_json::json;
+use soyeht_protocol::{RpcError, Task, TaskWorktree};
 use soyeht_store::tasks::DispatchCheckpoint;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
+use uuid::Uuid;
 
 /// A reserved dispatch whose worktree `wt` creates off the Core lock.
 pub(super) struct WorktreeRequest {
@@ -23,11 +29,55 @@ pub(super) struct WorktreeRequest {
     worktrees: SharedPort<dyn WorktreePort>,
 }
 
+/// The worktree that `wt` created and the folder its pane starts in.
+pub(super) struct ReadyWorktree {
+    worktree: PreparedWorktree,
+    pane_folder: String,
+}
+
 impl WorktreeRequest {
-    pub(super) fn prepare(&self) -> Result<PreparedWorktree> {
-        self.worktrees
-            .with(|port| port.prepare(&self.repository, &self.branch))
+    pub(super) fn prepare(&self) -> Result<ReadyWorktree> {
+        let worktree = self
+            .worktrees
+            .with(|port| port.prepare(&self.repository, &self.branch))?;
+        let pane_folder = pane_folder(&self.repository, Path::new(&worktree.path));
+        Ok(ReadyWorktree {
+            worktree,
+            pane_folder,
+        })
     }
+}
+
+/// The folder a pane starts in for `worktree`: when `workspace` is a subfolder of a git
+/// repository, that same subfolder inside `worktree` if it exists there, else `worktree` itself.
+pub(super) fn pane_folder(workspace: &Path, worktree: &Path) -> String {
+    let fallback = worktree.to_string_lossy().into_owned();
+    let Ok(workspace) = soyeht_platform::fs::canonicalize(workspace) else {
+        return fallback;
+    };
+    let Some(root) = workspace
+        .ancestors()
+        .find(|directory| directory.join(".git").exists())
+    else {
+        return fallback;
+    };
+    let Ok(relative) = workspace.strip_prefix(root) else {
+        return fallback;
+    };
+    if relative.as_os_str().is_empty() {
+        return fallback;
+    }
+    let candidate = worktree.join(relative);
+    if !candidate.is_dir() {
+        return fallback;
+    }
+    let Ok(canonical) = soyeht_platform::fs::canonicalize(&candidate) else {
+        return fallback;
+    };
+    if !canonical.starts_with(worktree::named(worktree)) {
+        return fallback;
+    }
+    canonical.to_str().map_or(fallback, str::to_owned)
 }
 
 /// Creates the task's worktree off the Core lock, records it, and continues the dispatch under
@@ -101,7 +151,7 @@ fn finish(
     core: &mut Core,
     claimed: &Task,
     reserved: DispatchCheckpoint,
-    prepared: Result<PreparedWorktree>,
+    prepared: Result<ReadyWorktree>,
     outcome: &WorktreeOutcome,
 ) -> Result<()> {
     let recorded = record(core, claimed, reserved, prepared);
@@ -151,13 +201,14 @@ pub(super) fn request(
     }))
 }
 
-/// Records a created worktree unless the dispatch moved on meanwhile. A failure to create it is
-/// a failed try of the claim `claimed` (`retry`), and comes back as a client is told of it.
+/// Records a created worktree on the task as soon as it exists, and advances the checkpoint
+/// unless the dispatch moved on meanwhile. A failure to create it is a failed try of the claim
+/// `claimed` (`retry`), and comes back as a client is told of it.
 pub(super) fn record(
     core: &mut Core,
     claimed: &Task,
     reserved: DispatchCheckpoint,
-    prepared: Result<PreparedWorktree>,
+    prepared: Result<ReadyWorktree>,
 ) -> Result<std::result::Result<Option<DispatchCheckpoint>, RpcError>> {
     let prepared = match prepared {
         Ok(prepared) => prepared,
@@ -169,15 +220,53 @@ pub(super) fn record(
         .store
         .dispatch_checkpoint(workspace, task_id)
         .map_err(errors::storage)?;
-    if current.as_ref() != Some(&reserved) {
+    let worktree = TaskWorktree {
+        path: prepared.worktree.path,
+        branch: prepared.worktree.branch,
+    };
+    let still_reserved = current.as_ref() == Some(&reserved);
+    let checkpoint = still_reserved.then(|| DispatchCheckpoint {
+        stage: "worktree_created".into(),
+        worktree_path: Some(prepared.pane_folder),
+        branch: Some(worktree.branch.clone()),
+        ..reserved
+    });
+    let task = api::task(&core.store, workspace, task_id)?;
+    let record_task = if still_reserved {
+        task.worktree.as_ref() != Some(&worktree)
+    } else {
+        task.worktree.is_none()
+    };
+    if !record_task && checkpoint.is_none() {
         return Ok(Ok(None));
     }
-    let mut checkpoint = reserved;
-    checkpoint.stage = "worktree_created".into();
-    checkpoint.worktree_path = Some(prepared.path);
-    checkpoint.branch = Some(prepared.branch);
-    core.store
-        .record_dispatch_checkpoint(workspace, task_id, &checkpoint)
-        .map_err(errors::storage)?;
-    Ok(Ok(Some(checkpoint)))
+    let updated_task = if record_task {
+        let mut updated = task.clone();
+        updated.version = next_version(&updated)?;
+        updated.worktree = Some(worktree);
+        Some((task.version, updated))
+    } else {
+        None
+    };
+    let saved_checkpoint = checkpoint.clone();
+    let mutation = StorePort::mutate(
+        &mut core.store,
+        "engine-dispatch",
+        &Uuid::new_v4().to_string(),
+        "task-worktree-recorded",
+        |change| {
+            let mut published = Vec::new();
+            if let Some((expected_version, updated)) = &updated_task {
+                change.replace_task(updated, *expected_version)?;
+                published.push(events::updated(updated));
+            }
+            if let Some(checkpoint) = &saved_checkpoint {
+                change.save_dispatch_checkpoint(workspace, task_id, checkpoint)?;
+            }
+            Ok((json!({}), published))
+        },
+    )
+    .map_err(errors::storage)?;
+    core.publish(&mutation.events)?;
+    Ok(Ok(checkpoint))
 }

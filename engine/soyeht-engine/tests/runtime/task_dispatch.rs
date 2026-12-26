@@ -135,11 +135,25 @@ fn worktree_cleanup_refuses_process_dirty_and_unreachable_then_keeps_the_branch(
 
     let active = clean(&mut client, "cleanup-active");
     assert_eq!(active["cleaned"], false);
-    assert!(active["reason"].as_str().unwrap().contains("process"));
+    assert!(active["reason"].as_str().unwrap().contains("in progress"));
 
     client.call(
         "pane.close",
         json!({"paneId":pane,"idempotencyKey":"cleanup-close-pane"}),
+    );
+    // A shell that the person has open in the folder.
+    let mut inside = std::process::Command::new("sleep")
+        .arg("120")
+        .current_dir(&path)
+        .spawn()
+        .unwrap();
+    let used = clean(&mut client, "cleanup-used");
+    inside.kill().unwrap();
+    inside.wait().unwrap();
+    assert_eq!(used["cleaned"], false);
+    assert!(
+        used["reason"].as_str().unwrap().contains("process"),
+        "{used}"
     );
     fs::write(path.join(".dirty"), "dirty").unwrap();
     let dirty = clean(&mut client, "cleanup-dirty");

@@ -366,27 +366,103 @@ fn head_reachable(listing: &Value, target: &Value, branch: &str) -> bool {
     })
 }
 
-/// Windows has no way to ask which processes sit in a folder, so a cleanup there stops with a
-/// clear answer instead of removing a folder a process may be using.
+/// On Windows, renaming the worktree folder to a sibling name and back fails while any process
+/// holds the folder as its current directory or keeps a file inside it open.
 #[cfg(windows)]
-fn process_uses(_worktree: &Path) -> Result<bool> {
-    Err(errors::worktree_unavailable(
-        "Finding the processes that use a worktree is not supported on Windows",
-    ))
+fn process_uses(worktree: &Path) -> Result<bool> {
+    rename_probe_in_use(worktree)
+}
+
+#[cfg(any(windows, test))]
+fn rename_probe_in_use(worktree: &Path) -> Result<bool> {
+    let parent = worktree
+        .parent()
+        .ok_or_else(|| errors::worktree_unavailable("Worktree has no parent directory"))?;
+    let name = worktree
+        .file_name()
+        .ok_or_else(|| errors::worktree_unavailable("Worktree has no directory name"))?;
+    let mut probe_name = name.to_os_string();
+    probe_name.push(format!(".soyeht-clean-probe-{}", uuid::Uuid::new_v4()));
+    let probe = parent.join(probe_name);
+    match std::fs::rename(worktree, &probe) {
+        Ok(()) => rename_back(&probe, worktree).map(|()| false),
+        Err(error) if is_in_use_error(&error) => Ok(true),
+        Err(error) => Err(errors::worktree_unavailable(error.to_string())),
+    }
+}
+
+/// Gives the worktree its name again. A program that looks into every new folder (a virus scanner,
+/// the search index) can hold it for a moment, so this tries for about two seconds.
+#[cfg(any(windows, test))]
+fn rename_back(probe: &Path, worktree: &Path) -> Result<()> {
+    let mut tries = 0;
+    loop {
+        match std::fs::rename(probe, worktree) {
+            Ok(()) => return Ok(()),
+            Err(error) if is_in_use_error(&error) && tries < 20 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) => {
+                return Err(errors::worktree_unavailable(format!(
+                    "The worktree folder is now {} and could not get its name back: {error}",
+                    probe.display()
+                )));
+            }
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+fn is_in_use_error(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ResourceBusy
+    ) || matches!(error.raw_os_error(), Some(5 | 32))
 }
 
 #[cfg(unix)]
 fn process_uses(worktree: &Path) -> Result<bool> {
     let mut command = Command::new(crate::web::lsof_program());
     command.args(["-a", "-d", "cwd", "-Fp", "+D"]).arg(worktree);
-    let output = bounded_command(command, PROCESS_SCAN_TIMEOUT)?;
-    if output.stdout.contains(&b'p') {
+    lsof_uses(&bounded_command(command, PROCESS_SCAN_TIMEOUT)?)
+}
+
+#[cfg(unix)]
+fn lsof_uses(output: &Output) -> Result<bool> {
+    let has_process = output.stdout.split(|byte| *byte == b'\n').any(|line| {
+        line.strip_prefix(b"p")
+            .is_some_and(|rest| !rest.is_empty() && rest.iter().all(u8::is_ascii_digit))
+    });
+    if has_process {
         return Ok(true);
     }
-    if output.stdout.is_empty() && output.stderr.is_empty() {
+    if !output.stdout.is_empty() {
+        return Err(errors::worktree_unavailable("Unexpected lsof output"));
+    }
+    if matches!(output.status.code(), Some(0 | 1)) && lsof_stderr_is_only_warnings(&output.stderr) {
         return Ok(false);
     }
     Err(errors::worktree_unavailable(bounded_reason(&output.stderr)))
+}
+
+#[cfg(unix)]
+fn lsof_stderr_is_only_warnings(stderr: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(stderr);
+    let mut in_warning = false;
+    for line in text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        if line.starts_with("lsof: WARNING:") {
+            in_warning = true;
+        } else if in_warning && line.starts_with(char::is_whitespace) {
+            continue;
+        } else {
+            return false;
+        }
+    }
+    true
 }
 
 /// `listed` is the worktree as `wt` spelled it when it was still there.

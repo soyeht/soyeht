@@ -8,7 +8,7 @@ use crate::{
     offload::Offload,
 };
 use serde_json::Value;
-use soyeht_protocol::{TaskWorktreeCleanParams, TaskWorktreeCleanResult, method};
+use soyeht_protocol::{TaskState, TaskWorktreeCleanParams, TaskWorktreeCleanResult, method};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
@@ -32,6 +32,18 @@ impl crate::core::Core {
             return Err(errors::forbidden_role("Worktree cleanup requires a person"));
         }
         let task = crate::tasks::api::task(&self.store, &params.workspace_id, &params.task_id)?;
+        if let Some(reason) = self.active_worktree_refusal(&task) {
+            return self
+                .persist_clean_result(
+                    connection,
+                    raw,
+                    CleanOutcome {
+                        cleaned: false,
+                        reason: Some(reason.into()),
+                    },
+                )
+                .map(Outcome::Reply);
+        }
         let Some(worktree) = task.worktree else {
             return self
                 .persist_clean_result(
@@ -64,6 +76,21 @@ impl crate::core::Core {
         )))
     }
 
+    fn active_worktree_refusal(&self, task: &soyeht_protocol::Task) -> Option<&'static str> {
+        if task.state == TaskState::InProgress {
+            return Some("Task is still in progress");
+        }
+        let pane_open = task.owner_pane_id.as_deref().is_some_and(|pane_id| {
+            self.panes
+                .get(pane_id)
+                .is_some_and(|pane| !pane.stored.closed)
+        });
+        if pane_open {
+            return Some("Task pane is still open");
+        }
+        None
+    }
+
     fn persist_clean_result(
         &mut self,
         connection: &str,
@@ -80,5 +107,53 @@ impl crate::core::Core {
             Ok((stored, Vec::new()))
         })?;
         Ok(mutation.result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        dispatch::Outcome,
+        ports::StorePort,
+        tasks::rules::tests::task_fixture,
+        test_panes::{connect_as, core_with_workspace, insert_agent_pane},
+    };
+    use serde_json::json;
+    use soyeht_protocol::{Role, TaskState, TaskWorktree};
+
+    fn refusal(state: TaskState, pane: Option<&str>) -> Option<String> {
+        let (mut core, directory) = core_with_workspace("ws-clean");
+        if let Some(pane_id) = pane {
+            insert_agent_pane(&mut core, &directory, pane_id, "ws-clean");
+        }
+        StorePort::mutate(&mut core.store, "test", "seed", "seed-clean", |change| {
+            let mut task = task_fixture(state);
+            task.workspace_id = "ws-clean".into();
+            task.task_id = "WS-1".into();
+            task.owner_pane_id = pane.map(Into::into);
+            task.worktree = Some(TaskWorktree {
+                path: directory.to_string_lossy().into(),
+                branch: "task/ws-1".into(),
+            });
+            change.insert_task(&task)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+        let person = connect_as(&mut core, Role::HumanLocal, None);
+        let raw = json!({"workspaceId":"ws-clean","taskId":"WS-1","idempotencyKey":"k"});
+        let Outcome::Reply(reply) = core.task_worktree_clean(&person, &raw).unwrap() else {
+            panic!("expected synchronous refusal")
+        };
+        crate::test_paths::remove_after(core, directory);
+        assert_eq!(reply["cleaned"], false);
+        reply["reason"].as_str().map(str::to_owned)
+    }
+
+    #[test]
+    fn clean_refuses_an_in_progress_task_or_one_with_an_open_pane() {
+        let running = refusal(TaskState::InProgress, None);
+        assert_eq!(running.as_deref(), Some("Task is still in progress"));
+        let open = refusal(TaskState::InReview, Some("pane-1"));
+        assert_eq!(open.as_deref(), Some("Task pane is still open"));
     }
 }

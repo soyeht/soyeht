@@ -15,7 +15,7 @@ struct HarnessRaceSheet: View {
   @State private var starting = false
 
   private var candidates: [HarnessInfo] { HarnessRace.candidates(client.harnesses) }
-  private var selected: [HarnessInfo] { candidates.filter { chosen.contains($0.id) } }
+  private var selected: [HarnessInfo] { HarnessRace.selected(chosen, among: candidates) }
   private var canStart: Bool {
     !starting && HarnessRace.canStart(prompt: prompt, selected: selected.count)
   }
@@ -39,8 +39,9 @@ struct HarnessRaceSheet: View {
       }
       HStack(spacing: PaneInteriorMetrics.rowSpacing) {
         Spacer()
-        Button("Cancel") { dismiss() }
+        Button("Cancel") { if !starting { dismiss() } }
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+          .disabled(starting)
         Button("Start race") { start() }
           .buttonStyle(PanePillButtonStyle(.primary, style: style))
           .disabled(!canStart).keyboardShortcut(.defaultAction)
@@ -50,14 +51,20 @@ struct HarnessRaceSheet: View {
     .padding(PaneInteriorMetrics.cardPadding)
     .frame(minWidth: DesignTokens.Layout.raceSheetMinWidth)
     .background(style.face)
-    .closesOnEscape { dismiss() }
+    .interactiveDismissDisabled(starting)
+    .closesOnEscape { if !starting { dismiss() } }
   }
 
   private func row(_ harness: HarnessInfo) -> some View {
     let isChosen = chosen.contains(harness.id)
-    let full = !isChosen && chosen.count >= ClientPolicy.raceMaxHarnesses
+    let full = !isChosen && selected.count >= ClientPolicy.raceMaxHarnesses
+    let disabled = starting || full
     return Button {
-      if isChosen { chosen.remove(harness.id) } else { chosen.insert(harness.id) }
+      if isChosen {
+        chosen.remove(harness.id)
+      } else if selected.count < ClientPolicy.raceMaxHarnesses {
+        chosen.insert(harness.id)
+      }
     } label: {
       HStack(spacing: PaneInteriorMetrics.rowSpacing) {
         Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
@@ -71,8 +78,8 @@ struct HarnessRaceSheet: View {
       .background(style.canvas, in: RoundedRectangle(cornerRadius: PaneInteriorMetrics.wellRadius))
       .contentShape(Rectangle())
     }
-    .buttonStyle(.plain).disabled(full)
-    .opacity(full ? PaneInteriorMetrics.disabledOpacity : 1)
+    .buttonStyle(.plain).disabled(disabled)
+    .opacity(disabled ? PaneInteriorMetrics.disabledOpacity : 1)
     .accessibilityAddTraits(isChosen ? .isSelected : [])
     .accessibilityIdentifier("harness-race-\(harness.id)")
   }
