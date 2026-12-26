@@ -233,8 +233,10 @@ pub struct Pairing {
     devices: Vec<Device>,
     /// The device the person is asked to confirm revoking.
     revoking: Option<String>,
-    /// Why the last revocation failed.
-    revoke_failure: Option<String>,
+    /// Why the last revocation failed, or a note left after one that worked ("panes left open",
+    /// "could not be listed"). Only a failed revocation carries its device id, so only it clears
+    /// when that device is found revoked or gone.
+    revoke_failure: Option<(Option<String>, String)>,
     /// A pairing was refused because the tailnet changed, and the person has not confirmed it.
     tailnet: Option<TailnetChange>,
     /// What is known of the panes the device being revoked made.
@@ -364,6 +366,14 @@ impl Pairing {
     ) -> Option<Command> {
         self.offers_code = crate::snapshot::offers(capabilities, EngineCapability::PairingCode);
         self.devices = devices;
+        if let Some((Some(id), _)) = &self.revoke_failure
+            && !self
+                .devices
+                .iter()
+                .any(|device| &device.device_id == id && !device.revoked)
+        {
+            self.revoke_failure = None;
+        }
         // A request the engine lists in a form this build does not know is not a pairing to show.
         self.requests.clear();
         for value in requests {
@@ -456,6 +466,13 @@ impl Pairing {
         if self.revoking.as_deref() == Some(device_id) {
             self.revoking = None;
         }
+        if self
+            .revoke_failure
+            .as_ref()
+            .is_some_and(|(id, _)| id.as_deref() == Some(device_id))
+        {
+            self.revoke_failure = None;
+        }
         // A revoked device is no longer news.
         self.notice.retain(|device| device.device_id != device_id);
     }
@@ -512,7 +529,11 @@ impl Pairing {
     }
 
     pub fn revoke_failure(&self) -> Option<&str> {
-        self.revoke_failure.as_deref()
+        self.revoke_failure.as_ref().map(|(_, text)| text.as_str())
+    }
+
+    pub fn dismiss_revoke_failure(&mut self) {
+        self.revoke_failure = None;
     }
 
     pub fn cancel_revoke(&mut self) {
@@ -542,8 +563,11 @@ impl Pairing {
             } => {
                 self.requests.retain(|r| r.request_id != request_id);
                 // The person allowed it: the sheet has done its work, as the Mac's does.
-                if approved && self.requests.is_empty() && self.shown() {
-                    self.phase = Phase::Closed;
+                if approved {
+                    self.requests.retain(|r| !r.closed);
+                    if self.requests.is_empty() && self.shown() {
+                        self.phase = Phase::Closed;
+                    }
                 }
             }
             Event::DecideFailed {
@@ -555,14 +579,20 @@ impl Pairing {
                 left_open,
             } => {
                 self.revoked(&device_id);
-                self.revoke_failure = left_open.and_then(copy::panes_left_open).or_else(|| {
+                let note = left_open.and_then(copy::panes_left_open).or_else(|| {
                     left_open
                         .is_none()
                         .then(|| copy::PANES_NOT_LISTED.to_owned())
                 });
+                self.revoke_failure = note.map(|text| (None, text));
             }
-            Event::RevokeFailed { refusal, .. } => {
-                self.revoke_failure = Some(format!("{} {}", copy::REVOKE_FAILED, refusal.message));
+            Event::RevokeFailed {
+                device_id, refusal, ..
+            } => {
+                self.revoke_failure = Some((
+                    Some(device_id),
+                    format!("{} {}", copy::REVOKE_FAILED, refusal.message),
+                ));
             }
             Event::Noticed { devices } => self.notice_listed(devices),
             Event::NoticeDismissed { through } => self.notice_dismissed(&through),

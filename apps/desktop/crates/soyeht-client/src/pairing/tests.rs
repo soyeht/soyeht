@@ -240,14 +240,20 @@ fn the_request_closes_on_the_engines_denial_and_on_no_refusal_of_a_code() {
     }
 }
 
-/// A denial with no refusal of a code to go with it (a window of another request, or one this
-/// sheet never saw) closes only the request it names, and shows the engine's reason.
-#[test]
-fn a_denial_closes_the_request_it_names_and_an_unknown_or_allowed_result_changes_nothing() {
+/// A window with two devices that ask to pair.
+fn two_requests() -> Pairing {
     let mut pairing = adopted(true);
     showing(&mut pairing, 1000.0);
     requested(&mut pairing, "r1", FINGERPRINT);
     requested(&mut pairing, "r2", "other");
+    pairing
+}
+
+/// A denial with no refusal of a code to go with it (a window of another request, or one this
+/// sheet never saw) closes only the request it names, and shows the engine's reason.
+#[test]
+fn a_denial_closes_the_request_it_names_and_an_unknown_or_allowed_result_changes_nothing() {
+    let mut pairing = two_requests();
     denied_by_the_engine(&mut pairing, "unknown");
     let allowed = json!({"requestId": "r1", "approved": true, "deviceId": "d1"});
     assert!(pairing.notified(&EventName::PairResult, allowed).unwrap());

@@ -4,8 +4,11 @@
 //! anything is said to an engine, which engine it is.
 
 use super::{
-    Gate, Held, MachineId, Route, Saved, THIS_COMPUTER, Target, registry::Registry, revoke,
-    saved::Loaded, scrub,
+    Gate, Held, MachineId, Route, Saved, THIS_COMPUTER, Target,
+    registry::{ConfirmError, Registry},
+    revoke,
+    saved::Loaded,
+    scrub,
 };
 use crate::{
     autostart::Autostart,
@@ -29,7 +32,7 @@ use std::{
 pub struct Machine {
     pub id: MachineId,
     pub name: String,
-    pub engine: Engine,
+    pub engine: Arc<Engine>,
     pub events: async_channel::Receiver<Event>,
 }
 
@@ -133,7 +136,7 @@ impl NotKept {
             Removal::StillListed => {
                 format!("{why} {}", client_policy::MACHINE_REMOVE_STILL_LISTED)
             }
-            Removal::Removed | Removal::NotRemovable => why.to_owned(),
+            Removal::Removed | Removal::NotRemovable | Removal::NotSaved => why.to_owned(),
         }
     }
 }
@@ -153,6 +156,8 @@ pub enum Removal {
     Removed,
     /// This computer's own engine is not a machine that is removed: nothing was done.
     NotRemovable,
+    /// The updated list could not be written to disk, so the machine was not removed.
+    NotSaved,
     /// A paired machine that could not be asked to revoke this computer: the device stays in
     /// that machine's list until it is revoked there.
     StillListed,
@@ -274,7 +279,7 @@ impl Set {
     ) -> MachineId {
         let record = Saved::new(name, route);
         // Nothing of a replay is kept, so there is nothing to say of it not being saved.
-        lock(&self.shared.registry).add(record.clone());
+        lock(&self.shared.registry).push(record.clone());
         self.attach(record.id.clone(), name, engine, events);
         record.id
     }
@@ -365,13 +370,17 @@ impl Set {
             // machine off.
             let again = registry.saved().any(|kept| kept.route == record.route);
             drop(registry);
-            let revoked = again || revoke::own_device(None, credential);
-            return Err(NotAdded::SameEngine(left_by(revoked)));
+            let removal = if again {
+                Removal::Removed
+            } else {
+                Self::revoke_paired(None, credential)
+            };
+            return Err(NotAdded::SameEngine(removal));
         }
         let kept = registry.add(record.clone());
         drop(registry);
-        self.start(&record);
         if kept {
+            self.start(&record);
             Ok(record.id)
         } else {
             Err(NotAdded::Unsaved(record.id))
@@ -380,20 +389,24 @@ impl Set {
 
     /// Keeps the machine a pairing made. The device is already in that machine's list, so a
     /// credential this computer could not save is of no use and leaves a device there that the
-    /// person cannot see: the machine is removed again, which revokes the device
-    /// (`Set::remove`), and the answer says what that left ([`NotKept`]). The same goes for one
-    /// whose engine the client holds by now (see [`add`](Self::add)). It waits for the engine
-    /// like `remove`, so it is not for the interface's own thread.
+    /// person cannot see: the device is revoked and the answer says what that left ([`NotKept`]).
+    /// The same goes for one whose engine the client holds by now (see [`add`](Self::add)). It
+    /// waits for the engine like `remove`, so it is not for the interface's own thread.
     pub fn keep_paired(
         &mut self,
         machine_name: &str,
         credential: crate::device::Credential,
     ) -> Result<MachineId, NotKept> {
-        match self.add(machine_name, Route::Paired { credential }) {
+        match self.add(
+            machine_name,
+            Route::Paired {
+                credential: credential.clone(),
+            },
+        ) {
             Ok(id) => Ok(id),
-            Err(NotAdded::Unsaved(id)) => Err(NotKept {
+            Err(NotAdded::Unsaved(_)) => Err(NotKept {
                 cause: Cause::NotSaved,
-                removal: self.remove(&id),
+                removal: Self::revoke_paired(None, &credential),
             }),
             Err(NotAdded::SameEngine(removal)) => Err(NotKept {
                 cause: Cause::SameEngine,
@@ -402,45 +415,82 @@ impl Set {
         }
     }
 
-    /// Forgets a machine: its engine is stopped and nothing is kept for it. A paired machine is
-    /// first asked to revoke this computer's device (contract 22, section 5); one that cannot be
-    /// reached, or that answers with an error, is forgotten all the same, and the answer says
+    /// Forgets a machine: a paired machine is first asked to revoke this computer's device
+    /// (contract 22, section 5), then the machine is taken off disk and stopped. One that cannot
+    /// be reached, or that answers with an error, is forgotten all the same, and the answer says
     /// that this computer stays in that machine's list of devices (`machineRemoveStillListed`).
+    /// If the updated list cannot be written to disk, nothing is removed ([`Removal::NotSaved`]).
     /// It waits for the engine: up to `machineProbeMs` for the answer, and when the connection
     /// ends with none, for each of up to two new connections too, so a machine that is slow to
     /// answer can take tens of seconds. It is not for the interface's own thread. The local
     /// engine is not a machine that is removed ([`Removal::NotRemovable`]).
     pub fn remove(&mut self, id: &MachineId) -> Removal {
+        let revocation = match self.prepare_revoke(id) {
+            None => Removal::Removed,
+            Some((engine, credential)) => Self::revoke_paired(Some(&engine), &credential),
+        };
+        match self.finish_remove(id) {
+            Removal::Removed => revocation,
+            other => other,
+        }
+    }
+
+    /// Prepares a paired machine for revocation while keeping it in the set and on disk so that
+    /// quitting in between leaves it in the list. Returns the retired engine handle and credential
+    /// to pass to [`revoke_paired`](Self::revoke_paired) off the interface's thread, or `None` for
+    /// a non-paired or absent machine.
+    pub fn prepare_revoke(
+        &self,
+        id: &MachineId,
+    ) -> Option<(Arc<Engine>, crate::device::Credential)> {
+        let credential = lock(&self.shared.registry)
+            .saved()
+            .find(|record| &record.id == id)
+            .and_then(|record| match &record.route {
+                Route::Paired { credential } => Some(credential.clone()),
+                Route::Ssh { .. } => None,
+            })?;
+        let machine = self.machine(id)?;
+        // The revocation ends the connection, and a new one would be refused: the route is
+        // not dialled again, and says nothing of it.
+        machine.engine.retire();
+        Some((Arc::clone(&machine.engine), credential))
+    }
+
+    /// Revokes this computer's device on a paired machine. Blocks on the network, so it is not for
+    /// the interface's own thread.
+    pub fn revoke_paired(
+        engine: Option<&Engine>,
+        credential: &crate::device::Credential,
+    ) -> Removal {
+        left_by(revoke::own_device(engine, credential))
+    }
+
+    /// The machine stays after [`prepare_revoke`](Self::prepare_revoke): it is dialled again.
+    pub fn keep(&self, id: &MachineId) {
+        if let Some(machine) = self.machine(id) {
+            machine.engine.reinstate();
+        }
+    }
+
+    /// Removes `id` from disk first and then from this set, stopping its engine. Returns
+    /// [`Removal::NotSaved`] when the disk refuses, leaving the machine in place.
+    pub fn finish_remove(&mut self, id: &MachineId) -> Removal {
         if id == &MachineId::local() {
             return Removal::NotRemovable;
         }
-        // The revocation ends the connection, and a new one would be refused: the route is not
-        // dialled again, and says nothing of it.
-        if let Some(machine) = self.machine(id) {
-            machine.engine.retire();
+        if !lock(&self.shared.registry).remove(id) {
+            self.keep(id);
+            return Removal::NotSaved;
         }
-        let revoked = self.revoke_own_device(id);
-        if let Some(position) = self.machines.iter().position(|machine| &machine.id == id) {
-            self.machines.remove(position).engine.stop();
-        }
-        lock(&self.shared.registry).remove(id);
         let mut holders = lock(&self.shared.holders);
         holders.live.remove(id);
         holders.pending.remove(id);
-        left_by(revoked)
-    }
-
-    /// Whether this computer's device is no longer on the paired machine `id`: always so for a
-    /// machine that was not paired.
-    fn revoke_own_device(&self, id: &MachineId) -> bool {
-        let route = lock(&self.shared.registry)
-            .saved()
-            .find(|record| &record.id == id)
-            .map(|record| record.route.clone());
-        let Some(Route::Paired { credential }) = route else {
-            return true;
-        };
-        revoke::own_device(self.machine(id).map(|machine| &machine.engine), &credential)
+        drop(holders);
+        if let Some(position) = self.machines.iter().position(|machine| &machine.id == id) {
+            self.machines.remove(position).engine.stop();
+        }
+        Removal::Removed
     }
 
     /// What to tell the person before the paired machine `id` is removed, when there is something:
@@ -456,13 +506,23 @@ impl Set {
 
     /// The person confirms the machine that answered `answered` (`machineEngineChangedConfirm`):
     /// that is its engine now, what was kept for the old one is dropped, and the route is dialled.
-    /// Returns the engine id it held before.
-    pub fn confirm(&self, id: &MachineId, answered: &str) -> Option<String> {
-        let old = lock(&self.shared.registry).confirm(id, answered);
-        let engine = &self.machine(id)?.engine;
-        engine.forget_said();
-        engine.try_again();
-        old
+    /// Returns the engine id it held before, or `Err` when another member holds that engine or the
+    /// disk refused the change.
+    pub fn confirm(&self, id: &MachineId, answered: &str) -> Result<Option<String>, &'static str> {
+        match lock(&self.shared.registry).confirm(id, answered) {
+            Ok(old) => {
+                if let Some(machine) = self.machine(id) {
+                    machine.engine.forget_said();
+                    machine.engine.try_again();
+                }
+                Ok(old)
+            }
+            Err(ConfirmError::SameEngine) => {
+                lock(&self.shared.holders).hold(id, Held::SameEngine);
+                Err(client_policy::MACHINE_SAME_ENGINE)
+            }
+            Err(ConfirmError::NotSaved) => Err(client_policy::MACHINE_NOT_SAVED),
+        }
     }
 
     /// The system woke, or says that its network path changed: every route follows the rule of
@@ -499,7 +559,7 @@ impl Set {
         self.machines.push(Machine {
             id,
             name: name.to_owned(),
-            engine,
+            engine: Arc::new(engine),
             events,
         });
     }

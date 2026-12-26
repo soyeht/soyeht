@@ -152,7 +152,9 @@ struct MachineStripOverlay: View {
     .zIndex(20)
     .questionSheet(removal.map(question)) { answer in
       if answer == .confirm, let removal {
-        remove(removal.handle.id, leavingMoveOpen: removal.kind == .asksAboutTheMove)
+        remove(
+          removal.handle.id, name: removal.handle.displayName,
+          leavingMoveOpen: removal.kind == .asksAboutTheMove)
       }
       removal = nil
     }
@@ -160,6 +162,7 @@ struct MachineStripOverlay: View {
 
   /// The question is not asked about a machine that would not be removed.
   private func askRemoval(of handle: MachineHandle) {
+    guard !machines.removing.contains(handle.id) else { return }
     let kind = machines.removal(of: handle.id)
     if kind == .refuses {
       machines.active.problem = MachineError.moveOpen.localizedDescription
@@ -182,12 +185,12 @@ struct MachineStripOverlay: View {
       about: removal.handle.id)
   }
 
-  private func remove(_ id: String, leavingMoveOpen: Bool) {
+  private func remove(_ id: String, name: String, leavingMoveOpen: Bool) {
     Task { @MainActor in
       do {
         let result = try await machines.remove(id, leavingMoveOpen: leavingMoveOpen)
         // The window shows the engine in view: this machine's, if it could not be removed.
-        if let text = result.text { machines.active.problem = text }
+        if let text = result.text { machines.active.problem = "\(name): \(text)" }
       } catch { machines.active.problem = error.localizedDescription }
     }
   }
@@ -250,7 +253,9 @@ struct MachineStrip: View {
           .disabled(status.isDialling)
           .accessibilityIdentifier("machine-try-again")
       }
-      Button("Remove", action: onRemove).buttonStyle(.paneSecondary)
+      let removing = machines.removing.contains(handle.id)
+      Button(removing ? "Removing…" : "Remove", action: onRemove).buttonStyle(.paneSecondary)
+        .disabled(removing)
         .accessibilityIdentifier("machine-remove")
     }
     .questionSheet(changeAsked) { answer in
@@ -378,6 +383,9 @@ struct AddMachineSheet: View {
     .padding(MacTheme.Space.x18)
     .closesOnEscape(cancel)
     .macSheetSurface(.addMachine).background(MacTheme.canvas).foregroundStyle(MacTheme.ink)
+    .onChange(of: way) { failure = nil }
+    .onChange(of: target) { failure = nil }
+    .onChange(of: link) { failure = nil }
     .onAppear { focused = true }
   }
 

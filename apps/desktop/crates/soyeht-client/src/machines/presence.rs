@@ -96,6 +96,7 @@ impl Presence {
                 self.holding = None;
                 // The engine says what its machine is after this, or not at all, and is asked again
                 // whether it goes on after a logout.
+                self.named = None;
                 self.dialect = None;
                 self.keeps_running = None;
                 self.pressed = None;
@@ -123,6 +124,13 @@ impl Presence {
             } => self.keeps_running = *keeps_running_after_logout,
             _ => {}
         }
+    }
+
+    /// Drops what the previous engine said of itself, when the person confirms a changed engine.
+    pub fn forget_engine(&mut self) {
+        self.named = None;
+        self.dialect = None;
+        self.keeps_running = None;
     }
 
     /// The person asked to dial again: it is no longer the answer of the last try.
@@ -156,6 +164,11 @@ impl Presence {
 
     pub fn is_connected(&self) -> bool {
         self.status() == &Status::Connected
+    }
+
+    /// Whether the paired machine has already revoked this computer's access.
+    pub fn is_revoked(&self) -> bool {
+        matches!(self.status(), Status::Away(end) if end.reason == Reason::Revoked)
     }
 
     /// What the machine calls itself, when its engine said.
@@ -197,11 +210,21 @@ impl Presence {
         }
     }
 
-    /// Whether the window offers "Try again" (and, for a changed engine, to use it): a reason that
-    /// needs the person or a held connection, which nothing else dials again, and an engine that is
-    /// down, which a timer may dial too (this computer's) but the person need not wait for.
+    /// Whether the window offers "Try again" in the menu: only where trying again can help and no
+    /// timer already dials (so not for `Revoked`, `SameEngine`, or timer-retried reasons).
     pub fn offers_try_again(&self) -> bool {
-        self.waits_for_person() || matches!(self.status(), Status::Down(_))
+        match self.status() {
+            Status::Away(end) => !end.reason.retried_by_timer() && end.reason != Reason::Revoked,
+            Status::Held(Held::Changed { .. }) | Status::Down(_) => true,
+            Status::Held(Held::SameEngine) | Status::Connecting | Status::Connected => false,
+        }
+    }
+
+    /// Whether trying again can help at all, including while a timer already dials (used on the
+    /// away stage, where the person need not wait for the timer).
+    pub fn can_try_again(&self) -> bool {
+        self.offers_try_again()
+            || matches!(self.status(), Status::Away(end) if end.reason.retried_by_timer())
     }
 
     /// The engine id the person is asked to accept in place of the one recorded.
@@ -438,5 +461,35 @@ mod tests {
         presence.apply(&Event::Held(Held::SameEngine));
         presence.apply(&Event::Disconnected("held".into()));
         assert!(presence.waits_for_person());
+    }
+
+    #[test]
+    fn try_again_is_not_offered_for_revoked_or_same_engine() {
+        let mut presence = Presence::default();
+        lost(&mut presence, Reason::Revoked);
+        assert!(presence.waits_for_person());
+        assert!(!presence.offers_try_again());
+        assert!(!presence.can_try_again());
+        presence.apply(&Event::Held(Held::SameEngine));
+        presence.apply(&Event::Disconnected("held".into()));
+        assert!(presence.waits_for_person());
+        assert!(!presence.offers_try_again());
+        assert!(!presence.can_try_again());
+        lost(&mut presence, Reason::Unreachable);
+        assert!(!presence.offers_try_again());
+        assert!(presence.can_try_again());
+    }
+
+    #[test]
+    fn confirming_or_reconnecting_forgets_the_previous_engines_name_and_user() {
+        let mut presence = Presence::default();
+        presence.apply(&Event::Connected(Snapshot::default()));
+        presence.apply(&machine("old-box", Some("ana")));
+        assert!(presence.named().is_some());
+        presence.forget_engine();
+        assert!(presence.named().is_none());
+        presence.apply(&machine("old-box", Some("ana")));
+        presence.apply(&Event::Connected(Snapshot::default()));
+        assert!(presence.named().is_none());
     }
 }

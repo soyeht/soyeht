@@ -282,16 +282,88 @@ fn a_confirmation_of_what_is_not_waiting_any_more_forgets_what_was_shown() {
     assert_eq!(pairing.confirm_tailnet(true), None);
 }
 
-#[test]
-fn panes_that_could_not_be_listed_after_the_revocation_are_said() {
+/// The device `d1` was revoked from here, and `left_open` of its panes stay.
+fn revoked_leaving(left_open: Option<usize>) -> Pairing {
     let mut pairing = adopted(true);
     pairing.adopt(&[json!("pairing-code")], vec![device("d1")], &[], true);
     pairing.apply(Event::Revoked {
         device_id: "d1".to_owned(),
-        left_open: None,
+        left_open,
     });
+    pairing
+}
+
+fn told_revoked(pairing: &mut Pairing) {
+    let params = json!({"eventId": "4", "at": "now", "deviceId": "d1"});
+    pairing.notified(&EventName::DeviceRevoked, params).unwrap();
+}
+
+#[test]
+fn panes_that_could_not_be_listed_after_the_revocation_are_said() {
+    let pairing = revoked_leaving(None);
     assert_eq!(
         pairing.revoke_failure(),
         Some("The device was revoked, but its panes could not be listed to close them.")
     );
+}
+
+#[test]
+fn a_note_after_a_revocation_that_worked_stays_until_dismissed() {
+    for left_open in [Some(2), None] {
+        let mut pairing = revoked_leaving(left_open);
+        assert!(pairing.revoke_failure().is_some());
+        // The engine's DeviceRevoked notification does not clear the note.
+        told_revoked(&mut pairing);
+        assert!(pairing.revoke_failure().is_some());
+        // Reconnecting with the device revoked or gone does not clear the note either.
+        let mut gone = device("d1");
+        gone.revoked = true;
+        pairing.adopt(&[json!("pairing-code")], vec![gone], &[], true);
+        assert!(pairing.revoke_failure().is_some());
+        pairing.adopt(&[json!("pairing-code")], vec![], &[], true);
+        assert!(pairing.revoke_failure().is_some());
+        // Dismissing clears it.
+        pairing.dismiss_revoke_failure();
+        assert!(pairing.revoke_failure().is_none());
+    }
+}
+
+#[test]
+fn a_failed_revocation_clears_when_revoked_gone_or_dismissed() {
+    let mut pairing = adopted(true);
+    pairing.adopt(&[json!("pairing-code")], vec![device("d1")], &[], true);
+    let fail = |pairing: &mut Pairing| {
+        pairing.apply(Event::RevokeFailed {
+            device_id: "d1".to_owned(),
+            refusal: refusal(ErrorKind::DiskFull, "disk full"),
+        });
+    };
+    // Cleared by dismiss.
+    fail(&mut pairing);
+    assert!(pairing.revoke_failure().is_some());
+    pairing.dismiss_revoke_failure();
+    assert!(pairing.revoke_failure().is_none());
+
+    // Cleared when DeviceRevoked arrives for that device.
+    fail(&mut pairing);
+    told_revoked(&mut pairing);
+    assert!(pairing.revoke_failure().is_none());
+
+    // Cleared on reconnect when the device is gone from the list.
+    fail(&mut pairing);
+    pairing.adopt(&[json!("pairing-code")], vec![], &[], true);
+    assert!(pairing.revoke_failure().is_none());
+}
+
+#[test]
+fn approving_one_request_closes_the_sheet_when_other_requests_were_refused() {
+    let mut pairing = two_requests();
+    // The engine refuses r2 when r1 is approved, sending PairResult before the RPC reply.
+    denied_by_the_engine(&mut pairing, "r2");
+    pairing.apply(Event::Decided {
+        request_id: "r1".to_owned(),
+        approved: true,
+    });
+    assert!(!pairing.shown());
+    assert!(pairing.requests().is_empty());
 }
