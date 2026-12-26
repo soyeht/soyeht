@@ -74,6 +74,46 @@ impl ProjectRoot {
         Ok(path)
     }
 
+    /// The workspace-relative path of `relative` with its existing parent
+    /// folder canonicalized and its final name kept, so a file reached through
+    /// a symlinked folder inside the workspace matches its open path while a
+    /// symlink entry itself keeps its own name.
+    pub fn canonical_parent_relative(&self, relative: &str) -> io::Result<String> {
+        let (parent, name) = split(relative)?;
+        let mut current = self.root.clone();
+        let mut rest = Vec::new();
+        let mut missing = false;
+        for part in names(&parent, true)? {
+            if missing {
+                rest.push(part.to_os_string());
+                continue;
+            }
+            match self.contained(&current.join(part)) {
+                Ok(canonical) => current = canonical,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    missing = true;
+                    rest.push(part.to_os_string());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        for part in rest {
+            current.push(part);
+        }
+        current.push(name);
+        let stripped = current.strip_prefix(&self.root).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "project path leaves the workspace",
+            )
+        })?;
+        Ok(stripped
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/"))
+    }
+
     /// Lists one directory level, folders first, ignoring `.gitignore`d
     /// entries unless `show_ignored` is set.
     pub fn list(&self, relative: &str, show_ignored: bool, limit: usize) -> io::Result<Listing> {

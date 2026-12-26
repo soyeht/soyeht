@@ -287,7 +287,9 @@ impl Core {
         if current.revision != base || review.revision != base {
             return Err(errors::stale_version("Agent review revision changed"));
         }
-        if current.draft_text.is_some() || current.conflict_text.is_some() {
+        if current.conflict_text.is_some()
+            || (current.draft_text.is_some() && !self.editor.is_review_draft(&current))
+        {
             return Err(errors::stale_version("Agent review file is not clean"));
         }
         let resolved =
@@ -304,6 +306,11 @@ impl Core {
         })?;
         if !mutation.repeated {
             self.editor.replace(resolved.file.clone(), self.now_ms());
+            if method == method::EDITOR_REVIEW_REJECT {
+                self.editor
+                    .mark_review_draft(&resolved.file.file_id, resolved.file.revision);
+                self.start_pending_save(&resolved.file.file_id);
+            }
             self.track_language_file(&resolved.file);
         }
         Ok(mutation.result)
@@ -381,10 +388,13 @@ impl Core {
         if review.revision != file.revision {
             return Err(errors::stale_version("Agent review revision changed"));
         }
-        if file.draft_text.is_some() || file.conflict_text.is_some() {
+        if file.conflict_text.is_some()
+            || (file.draft_text.is_some() && !self.editor.is_review_draft(file))
+        {
             return Err(errors::stale_version("Agent review file is not clean"));
         }
-        validate_comment_range(file.disk_text.clone(), &request.range)?;
+        let text = file.draft_text.as_ref().unwrap_or(&file.disk_text).clone();
+        validate_comment_range(text, &request.range)?;
         let location = line_location(&file.relative_path, &request.range.start)?;
         let text = format!("Change request at {location}\n\n{body}");
         if text.len() > soyeht_protocol::limits::PROMPT_BYTES {
@@ -424,7 +434,7 @@ impl Core {
         mut review: EditorAgentReview,
         hunk_id: &str,
     ) -> Result<ResolvedReview> {
-        let current = file.disk_text.clone();
+        let current = file.draft_text.as_ref().unwrap_or(&file.disk_text).clone();
         if method == method::EDITOR_REVIEW_ACCEPT {
             review.baseline_text =
                 self.vcs
