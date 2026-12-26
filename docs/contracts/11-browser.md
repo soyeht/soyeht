@@ -54,6 +54,12 @@ that type no character: in a page that already holds the keyboard, plain typing,
 paste from its menu and committed text are not counted yet. The pane's own back, forward, reload and
 address are the person's input too. What each client counts is `contracts/vectors/person-input.json`.
 
+A page whose process ended says so in the pane, with Reload. On the Mac a page that does not open (no
+server, no network, a certificate that is not trusted) does too, and Reload asks for the address that
+failed; a server that asks for a name and a password cannot get them here, and the pane says that. A
+link to a new window opens in the same page, and never from a project's page. A download is refused,
+and on the Mac a line says so. The dialogs of a page (`alert`, `confirm`, `prompt`) are closed at once.
+
 In the Web place, which shows web panes alone, the header's split opens another web pane beside the
 one it is on, private if that one is and at its address (blank for a project's file, §5b). A split
 asks for the address again, so a page reached by a form post or a one-time link is fetched anew. It

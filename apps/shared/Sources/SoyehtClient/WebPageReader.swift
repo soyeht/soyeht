@@ -29,8 +29,11 @@
     /// Rows of one screen that the next screen repeats, so no row is lost at a joint.
     private static let jointOverlap = 8.0
     private let webView: WKWebView
+    private var navigationGeneration: UInt64 = 0
 
     public init(webView: WKWebView) { self.webView = webView }
+
+    public func navigationStarted() { navigationGeneration &+= 1 }
 
     public static func deadline(forTimeoutMs timeoutMs: UInt32) -> ContinuousClock.Instant {
       // A read spends the policy's share of the command's time; the rest is left for the answer.
@@ -47,20 +50,25 @@
       screens requested: Int, collectsContent: Bool, deadline: ContinuousClock.Instant,
       between: @escaping () throws -> Void
     ) async throws -> WebReadCapture {
+      let startGeneration = navigationGeneration
       let origin = try await pageState(collect: false)
+      try requireSamePage(generation: startGeneration)
       let walk = Walk(
         limit: min(max(1, requested), ProtocolLimits.webReadScreens), collects: collectsContent,
-        deadline: deadline, size: webView.bounds.size, zoom: webView.pageZoom, between: between)
+        deadline: deadline, size: webView.bounds.size, zoom: webView.pageZoom,
+        generation: startGeneration, between: between)
       let capture: WebReadCapture
       do {
         capture = try await walk.run(self, inner: origin.inner)
       } catch let stop as Walk.PersonTookOver {
         throw stop.reason
       } catch {
-        await restore(origin)
+        if samePage(generation: startGeneration) { await restore(origin) }
         throw error
       }
-      if !walk.personIsAway() { await restore(origin) }
+      if !walk.personIsAway(), samePage(generation: startGeneration) {
+        await restore(origin)
+      }
       return capture
     }
 
@@ -83,6 +91,7 @@
       let deadline: ContinuousClock.Instant
       let size: CGSize
       let zoom: Double
+      let generation: UInt64
       let between: () throws -> Void
       var tiles: [WebReadTile] = []
       var images: [CGImage] = []
@@ -90,13 +99,14 @@
 
       init(
         limit: Int, collects: Bool, deadline: ContinuousClock.Instant, size: CGSize, zoom: Double,
-        between: @escaping () throws -> Void
+        generation: UInt64, between: @escaping () throws -> Void
       ) {
         self.limit = limit
         self.collects = collects
         self.deadline = deadline
         self.size = size
         self.zoom = zoom
+        self.generation = generation
         self.between = between
       }
 
@@ -118,18 +128,22 @@
         var endOfPage = false
         var previousOffset = -1.0
         try checkpoint()
+        try reader.requireSamePage(generation: generation)
         if inner {
           try await reader.scroll(by: nil, to: 0)
         } else {
           reader.webView.scrollToBeginningOfDocument(nil)
         }
-        try await reader.settle()
+        try await reader.settle(generation: generation)
         for index in 0..<limit {
           try checkpoint()
-          let state = try await reader.pageState(collect: collects)
+          try reader.requireSamePage(generation: generation)
+          let state = try await reader.pageState(collect: collects, bands: true)
+          try reader.requireSamePage(generation: generation)
           try reader.requireSameSize(size, zoom)
           if index > 0, state.scrollY <= previousOffset + 0.5 { break }
           let tile = try await reader.tile(state.box, zoom: zoom)
+          try reader.requireSamePage(generation: generation)
           try reader.requireSameSize(size, zoom)
           images.append(tile.image)
           pointsWidth = pointsWidth == 0 ? tile.points.width : pointsWidth
@@ -158,18 +172,20 @@
         let step = max(
           1, state.viewHeight - state.topBand - state.bottomBand - WebPageReader.jointOverlap)
         try checkpoint()
+        try reader.requireSamePage(generation: generation)
         if state.inner {
           try await reader.scroll(by: step, to: nil)
-          try await reader.settle()
+          try await reader.settle(generation: generation)
           return
         }
         reader.webView.scrollPageDown(nil)
-        try await reader.settle()
+        try await reader.settle(generation: generation)
         let moved = try await reader.pageState(collect: false).scrollY - state.scrollY
+        try reader.requireSamePage(generation: generation)
         if moved > step {
           try checkpoint()
           try await reader.scroll(by: step - moved, to: nil)
-          try await reader.settle()
+          try await reader.settle(generation: generation)
         }
       }
     }
@@ -187,22 +203,34 @@
       }
     }
 
+    private func samePage(generation: UInt64) -> Bool {
+      navigationGeneration == generation
+    }
+
+    private func requireSamePage(generation: UInt64) throws {
+      guard samePage(generation: generation) else {
+        throw ClientFailure.webHost(.stale_reference, "The page navigated during the read.")
+      }
+    }
+
     /// Waits for the animated scroll and for content the scroll loaded to stop moving.
-    private func settle() async throws {
+    private func settle(generation: UInt64? = nil) async throws {
       var previous: PageState?
       var steady = 0
       for _ in 0..<20 {
         try await Task.sleep(for: .milliseconds(ClientPolicy.webReadSettlePollMs))
+        if let generation { try requireSamePage(generation: generation) }
         let state = try await pageState(collect: false)
+        if let generation { try requireSamePage(generation: generation) }
         steady = state.sameGeometry(as: previous) ? steady + 1 : 0
         if steady >= 2 { return }
         previous = state
       }
     }
 
-    private func pageState(collect: Bool) async throws -> PageState {
+    private func pageState(collect: Bool, bands: Bool = false) async throws -> PageState {
       let raw = try await webView.callAsyncJavaScript(
-        WebReadScripts.state, arguments: ["collect": collect], in: nil,
+        WebReadScripts.state, arguments: ["collect": collect, "bands": bands], in: nil,
         contentWorld: WebPageWorld.isolated)
       let failure = ClientFailure.webHost(.internal_error, "The page returned an invalid state.")
       guard let json = raw as? String, let data = json.data(using: .utf8) else { throw failure }

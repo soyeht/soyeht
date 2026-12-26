@@ -131,7 +131,7 @@ struct WebPaneKey: Hashable {
   }
 }
 
-@MainActor @Observable final class MacWebSession: NSObject, WKNavigationDelegate {
+@MainActor @Observable final class MacWebSession: NSObject {
   let paneId: String
   let incognito: Bool
   @ObservationIgnored
@@ -140,20 +140,37 @@ struct WebPaneKey: Hashable {
   private let onNavigated: (UInt64, String, String) async -> Void
   // Not observed: no view draws it, and `loadIfNeeded` writes it from `updateNSView`.
   @ObservationIgnored
-  private var requestedURL: URL?
+  var requestedURL: URL?
   /// Whether the pane shows a project file as a page, and the address the engine holds for it
   /// (nil until the engine has served it): the only origin the pane may go to. A project page
   /// with no address yet loads nothing (contract 11, section 5b).
   @ObservationIgnored
-  private var isProjectPage = false
+  var isProjectPage = false
   @ObservationIgnored
-  private var projectPageAddress: String?
-  private var navigationGeneration: UInt64 = 0
+  var projectPageAddress: String?
+  var navigationGeneration: UInt64 = 0
   private(set) var viewport: WebViewport?
+  private(set) var canGoBack = false
+  private(set) var canGoForward = false
+  private(set) var zoomPercent: UInt32 = 100
+  var loadFailure: WebLoadFailure?
+  var notice: String?
   @ObservationIgnored
-  private let structuredActions: WebStructuredActions
+  private var observations: [NSKeyValueObservation] = []
   @ObservationIgnored
-  private let pageObservation: WebPageObservation
+  private var lastReportedURL: String?
+  @ObservationIgnored
+  private var lastReportedTitle: String?
+  @ObservationIgnored
+  private var navigationThrottle = WebNavigationThrottle()
+  @ObservationIgnored
+  private var navigationReportTask: Task<Void, Never>?
+  @ObservationIgnored
+  var openPanel: NSOpenPanel?
+  @ObservationIgnored
+  let structuredActions: WebStructuredActions
+  @ObservationIgnored
+  let pageObservation: WebPageObservation
   @ObservationIgnored
   private var inputMonitor: Any?
   @ObservationIgnored
@@ -161,10 +178,15 @@ struct WebPaneKey: Hashable {
   /// Whether the page is drawn where the person sees it. A pane behind another in a tab group
   /// stays mounted at the same place, and takes no input.
   @ObservationIgnored
-  var onScreen = false
+  var onScreen = false {
+    didSet {
+      // A file panel goes with the page that asked for it, after the view update that says so.
+      if !onScreen, let openPanel { Task { openPanel.cancel(nil) } }
+    }
+  }
   let elementPicker: WebElementPicker
   @ObservationIgnored
-  private let reader: WebPageReader
+  let reader: WebPageReader
   private var control = WebControlHandoff()
   @ObservationIgnored
   private let agentHasDriven: () -> Bool
@@ -205,15 +227,11 @@ struct WebPaneKey: Hashable {
     }
     pageObservation.bind(view)
     webView.navigationDelegate = self
+    webView.uiDelegate = self
     webView.allowsMagnification = true
     webView.isInspectable = true
+    observeWebView()
   }
-
-  var canGoBack: Bool { webView.canGoBack }
-
-  var canGoForward: Bool { webView.canGoForward }
-
-  var zoomPercent: UInt32 { UInt32((webView.pageZoom * 100).rounded()) }
 
   var humanHasControl: Bool { control.humanHasControl }
 
@@ -233,10 +251,47 @@ struct WebPaneKey: Hashable {
   func setZoomPercent(_ percent: UInt32) {
     let bounded = min(200, max(50, percent))
     webView.pageZoom = Double(bounded) / 100
+    zoomPercent = bounded
     if let viewport {
       self.viewport = WebViewport(
         width: viewport.width, height: viewport.height, preset: viewport.preset,
         zoomPercent: bounded)
+    }
+  }
+
+  func dismissLoadFailure() { loadFailure = nil }
+
+  func dismissNotice() { notice = nil }
+
+  /// The person's Reload over a page that did not open or that stopped.
+  func reloadFailed() {
+    noteHumanInput()
+    reload(ignoringCache: false)
+  }
+
+  /// Opens `request`: what the pane said about the page before goes with it.
+  func open(_ request: URLRequest) {
+    loadFailure = nil
+    notice = nil
+    requestedURL = request.url
+    webView.load(request)
+  }
+
+  private func open(_ url: URL, cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy) {
+    open(URLRequest(url: url, cachePolicy: cachePolicy))
+  }
+
+  /// Loads the page again. One that failed is not what the web view holds, so it is asked for by
+  /// its address.
+  private func reload(ignoringCache: Bool) {
+    let failed = loadFailure?.url ?? (webView.url == nil ? requestedURL?.absoluteString : nil)
+    if let failed, allowsNavigation(to: failed, isMainFrame: true), let url = allowedURL(failed) {
+      open(
+        url, cachePolicy: ignoringCache ? .reloadIgnoringLocalCacheData : .useProtocolCachePolicy)
+    } else if ignoringCache {
+      webView.reloadFromOrigin()
+    } else {
+      webView.reload()
     }
   }
 
@@ -266,6 +321,7 @@ struct WebPaneKey: Hashable {
     guard webView.url == nil, requestedURL == nil, let rawURL,
       allowsNavigation(to: rawURL, isMainFrame: true), let url = allowedURL(rawURL)
     else { return }
+    // The first page of the session: there is nothing to clear, and a view update calls this.
     requestedURL = url
     webView.load(URLRequest(url: url))
   }
@@ -281,8 +337,7 @@ struct WebPaneKey: Hashable {
       let showing = (requestedURL ?? webView.url)?.absoluteString,
       !ProjectPageOrigin.sameOrigin(page: showing, target: address)
     else { return }
-    requestedURL = url
-    webView.load(URLRequest(url: url))
+    open(url)
   }
 
   func advanceMinimumGeneration(_ generation: UInt32) {
@@ -319,6 +374,10 @@ struct WebPaneKey: Hashable {
   }
 
   private func perform(_ command: WebCommandParams) async throws -> WebHostOutput {
+    if loadFailure != nil, !WebNavigationPolicy.allowsCommandDuringFailure(command.command) {
+      throw ClientFailure.webHost(
+        .internal_error, "The page did not open; navigate or reload before using it.")
+    }
     switch command.command {
     case .navigate:
       try navigate(command.args)
@@ -378,6 +437,9 @@ struct WebPaneKey: Hashable {
   private func read(_ command: WebCommandParams) async throws -> WebHostOutput {
     let screens =
       unsigned(command.args, "screens").map(Int.init) ?? ProtocolLimits.webReadScreensDefault
+    let generation = navigationGeneration
+    let title = webView.title ?? ""
+    let url = webView.url?.absoluteString ?? ""
     let capture = try await reader.read(
       screens: screens, collectsContent: true,
       deadline: WebPageReader.deadline(forTimeoutMs: command.timeoutMs),
@@ -386,8 +448,7 @@ struct WebPaneKey: Hashable {
     let value = try WebReadAssembly.value(
       text: capture.text, links: capture.links, screens: capture.screens,
       endOfPage: capture.endOfPage, truncated: capture.truncated,
-      generation: navigationGeneration, title: webView.title ?? "",
-      url: webView.url?.absoluteString ?? "", image: attachment.reference)
+      generation: generation, title: title, url: url, image: attachment.reference)
     return output(value, attachments: [attachment])
   }
 
@@ -408,6 +469,11 @@ struct WebPaneKey: Hashable {
   }
 
   func stop() {
+    navigationReportTask?.cancel()
+    navigationReportTask = nil
+    openPanel?.cancel(nil)
+    for observation in observations { observation.invalidate() }
+    observations.removeAll()
     if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
     inputMonitor = nil
     if let menuObserver { NotificationCenter.default.removeObserver(menuObserver) }
@@ -415,54 +481,70 @@ struct WebPaneKey: Hashable {
     elementPicker.navigationStarted()
     webView.stopLoading()
     webView.navigationDelegate = nil
+    webView.uiDelegate = nil
     pageObservation.stop()
   }
 
-  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
-    navigationGeneration &+= 1
-    structuredActions.navigationStarted()
-    elementPicker.navigationStarted()
-  }
-
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) {
-    reportCurrentNavigation()
+  private func observeWebView() {
+    observations = [
+      webView.observe(\.canGoBack, options: [.initial, .new]) { [weak self] view, _ in
+        MainActor.assumeIsolated { self?.canGoBack = view.canGoBack }
+      },
+      webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] view, _ in
+        MainActor.assumeIsolated { self?.canGoForward = view.canGoForward }
+      },
+      webView.observe(\.url, options: [.new]) { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.reportNavigationIfChanged() }
+      },
+      webView.observe(\.title, options: [.new]) { [weak self] _, _ in
+        MainActor.assumeIsolated { self?.reportNavigationIfChanged() }
+      },
+    ]
   }
 
   func reportCurrentNavigation() {
+    navigationReportTask?.cancel()
+    navigationReportTask = nil
+    navigationThrottle.markSent(at: .now)
+    sendCurrentNavigation()
+  }
+
+  private func sendCurrentNavigation() {
     guard let url = webView.url?.absoluteString else { return }
     requestedURL = webView.url
-    let generation = navigationGeneration
+    lastReportedURL = url
     let title = webView.title ?? ""
+    lastReportedTitle = title
+    let generation = navigationGeneration
     Task { await onNavigated(generation, url, title) }
   }
 
-  func webView(
-    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation?,
-    withError error: any Error
-  ) {
-    requestedURL = nil
+  /// A page that changes its own address or title. While a page loads, `url` is only the address
+  /// asked for: `didFinish` reports where it went.
+  private func reportNavigationIfChanged() {
+    guard hasPendingNavigationChange() else { return }
+    switch navigationThrottle.recordChange(at: .now) {
+    case .sendNow:
+      sendCurrentNavigation()
+    case .schedule(let delay):
+      navigationReportTask?.cancel()
+      navigationReportTask = Task { [weak self] in
+        do { try await Task.sleep(for: delay) } catch { return }
+        guard let self, self.navigationThrottle.flush(at: .now) else { return }
+        self.navigationReportTask = nil
+        if self.hasPendingNavigationChange() { self.sendCurrentNavigation() }
+      }
+    case .alreadyScheduled:
+      break
+    }
   }
 
-  func webView(
-    _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction
-  ) async -> WKNavigationActionPolicy {
-    guard let url = navigationAction.request.url else { return .cancel }
-    if isProjectPage {
-      // A project page goes only where its own address does; a frame may also load what the
-      // page makes itself. A new window (no target frame) is never opened.
-      guard
-        ProjectPageNavigation.allows(
-          isProjectPage: true, pageAddress: projectPageAddress, target: url.absoluteString,
-          isMainFrame: navigationAction.targetFrame?.isMainFrame == true,
-          hasTargetFrame: navigationAction.targetFrame != nil)
-      else { return .cancel }
-    } else if allowedURL(url.absoluteString) == nil {
-      return .cancel
-    }
-    if navigationAction.targetFrame?.isMainFrame == true {
-      pageObservation.navigationWillStart(to: url)
-    }
-    return .allow
+  private func hasPendingNavigationChange() -> Bool {
+    guard !webView.isLoading, let url = webView.url?.absoluteString,
+      WebNavigationPolicy.allowedWebURL(url) != nil
+    else { return false }
+    let title = webView.title ?? ""
+    return url != lastReportedURL || title != lastReportedTitle
   }
 
   /// Whether a project page may load `target`; true for any other pane, whose scheme policy is
@@ -482,13 +564,11 @@ struct WebPaneKey: Hashable {
         throw ClientFailure.webHost(
           .navigation_refused, "A page of a project file stays on its own address.")
       }
-      requestedURL = url
-      webView.load(URLRequest(url: url))
+      open(url)
       return
     }
     if let rawURL = value(args, "url"), let url = allowedURL(rawURL) {
-      requestedURL = url
-      webView.load(URLRequest(url: url))
+      open(url)
       return
     }
     guard let rawAction = value(args, "action"),
@@ -497,10 +577,16 @@ struct WebPaneKey: Hashable {
       throw ClientFailure.webHost(.navigation_refused, "The navigation target is invalid.")
     }
     switch action {
-    case .back where webView.canGoBack: webView.goBack()
-    case .forward where webView.canGoForward: webView.goForward()
-    case .reload: webView.reload()
-    case .reload_ignoring_cache: webView.reloadFromOrigin()
+    case .back where webView.canGoBack:
+      loadFailure = nil
+      notice = nil
+      webView.goBack()
+    case .forward where webView.canGoForward:
+      loadFailure = nil
+      notice = nil
+      webView.goForward()
+    case .reload: reload(ignoringCache: false)
+    case .reload_ignoring_cache: reload(ignoringCache: true)
     default:
       throw ClientFailure.webHost(.navigation_refused, "The navigation action is unavailable.")
     }
@@ -594,11 +680,7 @@ struct WebPaneKey: Hashable {
   }
 
   private func allowedURL(_ raw: String) -> URL? {
-    guard let components = URLComponents(string: raw),
-      let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
-      components.host?.isEmpty == false
-    else { return nil }
-    return components.url
+    WebNavigationPolicy.allowedWebURL(raw)
   }
 
   private func observeHumanInput(_ event: NSEvent, in view: WKWebView?) {
