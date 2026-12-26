@@ -51,6 +51,7 @@ pub(crate) enum Event {
     /// The avatar's messages grew: read what the mailbox holds of them.
     Replies,
     ReplyEnded,
+    AwaitingAnswer(bool),
     /// From the microphone that was started as `generation`: what a microphone that was stopped
     /// says late is not the one running now.
     Samples {
@@ -156,6 +157,8 @@ enum Speaking {
     Playing {
         sentence: String,
         speech: Arc<SynthesizedSpeech>,
+        started_ms: i64,
+        deadline_ms: i64,
     },
 }
 
@@ -215,10 +218,15 @@ pub(crate) struct LoopCore {
     played: Vec<String>,
     /// A turn was sent and its reply has not begun: the loop is still thinking, not done.
     awaiting_reply: bool,
+    /// The agent is waiting for the person's answer (a permission or a question).
+    awaiting_answer: bool,
+    /// The agent waited for an answer while this speech was heard: do not cancel its turn.
+    probe_awaiting_answer: bool,
     speaking: Speaking,
-    /// Counts the times speaking was cut off, so a sentence that ended after it was cut does not
-    /// undo its successor.
+    /// Counts each sentence and cut, so an end of a sentence no longer playing changes nothing.
     speech_epoch: u64,
+    /// The current failure line is from the loudspeaker; cleared once a later sentence plays.
+    speaker_failed: bool,
     heard_on_interruption: Option<String>,
 }
 
@@ -272,8 +280,11 @@ impl LoopCore {
             job_count: 0,
             played: Vec::new(),
             awaiting_reply: false,
+            awaiting_answer: false,
+            probe_awaiting_answer: false,
             speaking: Speaking::Idle,
             speech_epoch: 0,
+            speaker_failed: false,
             heard_on_interruption: None,
         }
     }
@@ -324,6 +335,7 @@ impl LoopCore {
                 self.awaiting_reply = false;
                 self.pump();
             }
+            Event::AwaitingAnswer(awaiting) => self.set_awaiting_answer(awaiting),
             Event::Samples {
                 generation,
                 samples,
@@ -353,8 +365,7 @@ impl LoopCore {
     pub(super) fn begin(&mut self, listening: bool, stops: u64) -> Result<(), VoiceLoopError> {
         let result = self.start(listening, stops);
         if let Err(error) = &result {
-            let (reason, help) = (error.to_string(), error.help());
-            self.publish(|status| status.fail_with(reason, help));
+            self.fail_with(error.to_string(), error.help());
         }
         result
     }
@@ -368,6 +379,8 @@ impl LoopCore {
         if !listening {
             self.listening = false;
             self.mic_ms = 0;
+            self.last_watch_ms = self.clock.now_ms();
+            self.speaker_failed = false;
             self.publish(|status| status.clear_failure());
             self.send(VoiceTurnInput::Start);
             return Ok(());
@@ -419,6 +432,7 @@ impl LoopCore {
         self.mic_ms = 0;
         self.started_ms = self.clock.now_ms();
         self.last_watch_ms = self.started_ms;
+        self.speaker_failed = false;
         self.recognizer = None;
         self.feeding = false;
         self.fed_until = 0;
@@ -438,25 +452,14 @@ impl LoopCore {
         self.held = None;
         self.played.clear();
         self.awaiting_reply = false;
+        self.probe_awaiting_answer = false;
+        self.speaker_failed = false;
         self.speaker.stop();
         self.microphone.stop();
         self.publish(|status| {
             status.input_level = 0.0;
             status.partial_transcript.clear();
         });
-    }
-
-    fn audio_failed(&mut self, reason: &str) {
-        self.stop();
-        let reason = reason.to_owned();
-        self.publish(|status| status.fail(reason));
-    }
-
-    /// The device failed with `error`: the loop ended, and the person is told what they can do.
-    fn audio_error(&mut self, error: AudioError) {
-        self.stop();
-        let (reason, help) = (error.to_string(), error.help());
-        self.publish(|status| status.fail_with(reason, help));
     }
 
     /// The wake-up of the loop's clock: the output level of what plays, and the watch over the
@@ -485,8 +488,12 @@ impl LoopCore {
             } else {
                 self.started_ms = now;
             }
+            if let Speaking::Playing { started_ms, .. } = &mut self.speaking {
+                *started_ms = now;
+            }
         } else {
             self.check_audio_flows(now);
+            self.check_playback_flows(now);
         }
     }
 
@@ -534,7 +541,7 @@ impl LoopCore {
         }
         let result = self.front_end.process(samples);
         if let Some(error) = result.failure {
-            self.publish(|status| status.fail(error.to_string()));
+            self.fail(error.to_string());
         }
         for frame in result.frames {
             self.mic_ms = frame.at;
@@ -569,6 +576,7 @@ impl LoopCore {
                 VoiceTurnPhase::Finalizing | VoiceTurnPhase::Probing | VoiceTurnPhase::ProbingWait
             )
             && matches!(input, VoiceTurnInput::Frame { .. });
+        let from_transcript = matches!(input, VoiceTurnInput::Transcript { .. });
         let actions = self.machine.handle(input, self.mic_ms);
         let dropped = actions.iter().any(|action| {
             matches!(
@@ -580,12 +588,27 @@ impl LoopCore {
             .iter()
             .any(|action| matches!(action, VoiceTurnAction::Submit { .. }));
         if waiting && dropped && !sent {
-            self.publish(|status| status.fail(RECOGNIZER_TOO_SLOW.to_owned()));
+            self.fail(RECOGNIZER_TOO_SLOW.to_owned());
         }
+        let suppress_cancel = from_transcript && self.probe_awaiting_answer;
         for action in actions {
+            if suppress_cancel
+                && matches!(
+                    action,
+                    VoiceTurnAction::CancelReply | VoiceTurnAction::StopPlayback
+                )
+            {
+                continue;
+            }
             self.perform(action);
         }
         let phase = self.machine.phase();
+        let active_probe = self.machine.is_voiced() || self.is_probing();
+        if self.awaiting_answer && active_probe {
+            self.probe_awaiting_answer = true;
+        } else if !active_probe {
+            self.probe_awaiting_answer = false;
+        }
         self.publish(|status| {
             status.phase = phase;
             status.state = phase.state();
@@ -612,6 +635,7 @@ impl LoopCore {
         self.cancel_recognition();
         self.last_partial.clear();
         if !probe {
+            self.speaker_failed = false;
             self.publish(|status| {
                 status.partial_transcript.clear();
                 status.clear_failure();
@@ -628,7 +652,7 @@ impl LoopCore {
                 let from = usize::try_from(from_ms.max(0)).unwrap_or(0) * SAMPLE_RATE / 1_000;
                 self.fed_until = from;
             }
-            Err(error) => self.publish(|status| status.fail(error.0)),
+            Err(error) => self.fail(error.0),
         }
     }
 
@@ -671,7 +695,7 @@ impl LoopCore {
             SpeechEvent::Partial(text) => self.hear(&text, false),
             SpeechEvent::Final(text) => self.hear(&text, true),
             SpeechEvent::Failed(reason) => {
-                self.publish(|status| status.fail(reason));
+                self.fail(reason);
                 let text = self.last_partial.clone();
                 self.hear(&text, true);
             }
@@ -730,7 +754,7 @@ impl LoopCore {
         let complete = match result {
             Ok(complete) => complete,
             Err(error) => {
-                self.publish(|status| status.fail(error.to_string()));
+                self.fail(error.to_string());
                 true
             }
         };
@@ -750,23 +774,5 @@ impl LoopCore {
             text,
             heard_of_interrupted_reply: heard,
         });
-    }
-
-    // The avatar's replies
-
-    /// The message `id` of the avatar has grown to `markdown`, whole when final. Its sentences are
-    /// spoken once the person is not talking; nothing is spoken for a message that was cancelled.
-    fn reply_updated(&mut self, markdown: &str, is_final: bool, id: &str) {
-        if self.machine.phase() == VoiceTurnPhase::Off {
-            return;
-        }
-        let update = self.replies.update(id, markdown, is_final);
-        // The late words of a cancelled reply say nothing of the agent's current turn.
-        if !update.accepted {
-            return;
-        }
-        self.awaiting_reply = false;
-        self.sentences.extend(update.sentences);
-        self.pump();
     }
 }

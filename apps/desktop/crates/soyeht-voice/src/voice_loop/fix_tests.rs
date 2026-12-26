@@ -1,0 +1,134 @@
+//! Regression tests for voice loop playback epochs, awaiting-answer speech, speaker errors, and
+//! slow output device opens.
+
+use super::core::Event;
+use super::fakes::Rig;
+use super::tests::advance;
+use super::*;
+use soyeht_protocol::client_policy::{VOICE_FRAME_MS, VOICE_START_DEADLINE_MS};
+use std::sync::atomic::Ordering;
+
+#[test]
+fn a_stale_playback_end_after_a_deadline_timeout_leaves_the_next_sentence_playing() {
+    let deadline = VOICE_START_DEADLINE_MS as i64;
+    let mut rig = Rig::started();
+    rig.replied(
+        "First sentence is long enough. Second sentence is long enough.",
+        true,
+        "m1",
+    );
+    assert_eq!(rig.played(), 1);
+    assert_eq!(rig.voice.spoken.lock().unwrap().len(), 2);
+    // Keep sentence 1's PlaybackDone to fire late, after the deadline ends sentence 1.
+    let stale_done = rig.speaker.lock().unwrap().done.remove(0);
+    advance(&mut rig, 1_000 + deadline + 1_000);
+    // Sentence 2 started from the already-prepared prefetch without synthesizing it again.
+    assert_eq!(rig.played(), 2);
+    assert_eq!(rig.voice.spoken.lock().unwrap().len(), 2);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    let stopped_before = rig.speaker.lock().unwrap().stopped;
+    // The stale PlaybackEnded from sentence 1 changes nothing.
+    stale_done.finish(Ok(()));
+    rig.pump();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    assert_eq!(rig.speaker.lock().unwrap().stopped, stopped_before);
+    assert_eq!(
+        rig.status.lock().unwrap().current_sentence.as_deref(),
+        Some("Second sentence is long enough.")
+    );
+    // Sentence 2's own end finishes the reply.
+    rig.finish_playback();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+}
+
+#[test]
+fn speaking_while_a_permission_waited_and_was_answered_before_recognition_ends_never_cancels() {
+    let mut rig = Rig::started();
+    rig.say("run the build");
+    assert_eq!(rig.phase(), VoiceTurnPhase::WaitingReply);
+    // Reply m1 begins streaming (registered in ReplyFeed) before the agent waits for permission.
+    rig.replied("Starting", false, "m1");
+    assert_eq!(rig.phase(), VoiceTurnPhase::WaitingReply);
+    rig.core.handle(Event::AwaitingAnswer(true));
+    // Person speaks while the permission waits; recognizer starts probing and finishes on pause.
+    let barge_frames = usize::try_from(400 / VOICE_FRAME_MS).unwrap_or(15);
+    rig.hear(barge_frames, 0.9);
+    assert_eq!(rig.phase(), VoiceTurnPhase::ProbingWait);
+    rig.hear(11, 0.1);
+    assert!(rig.recognizer().lock().unwrap().finished);
+    // Person clicks Allow while the recognizer is still decoding.
+    rig.core.handle(Event::AwaitingAnswer(false));
+    rig.recognized(SpeechEvent::Final("also run the tests".to_owned()));
+    // Finish the turn so it submits as a normal message.
+    rig.hear(11, 0.1);
+    assert_eq!(rig.cancelled.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        rig.turns().last(),
+        Some(&VoiceTurn {
+            text: "also run the tests".to_owned(),
+            heard_of_interrupted_reply: None,
+        })
+    );
+    // Reply m1 was not dropped inside the loop: its sentences still play when they arrive.
+    rig.replied("Starting the build. All green now.", true, "m1");
+    assert_eq!(rig.played(), 1);
+    rig.finish_playback();
+    assert_eq!(rig.played(), 2);
+}
+
+#[test]
+fn a_recovered_loudspeaker_does_not_clear_an_unrelated_error_shown_since() {
+    let mut rig = Rig::started();
+    rig.speaker.lock().unwrap().fail_to_play = Some(AudioError::NoOutput);
+    rig.replied("First reply cannot play.", true, "m1");
+    assert_eq!(rig.failure().as_deref(), Some("There is no loudspeaker."));
+    // Speaker recovers, then a synthesis error happens before the next sentence plays.
+    rig.speaker.lock().unwrap().fail_to_play = None;
+    *rig.voice.fail_on.lock().unwrap() = Some("Broken sentence here.".to_owned());
+    rig.replied(
+        "Broken sentence here. Next sentence plays fine.",
+        true,
+        "m2",
+    );
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    assert_eq!(rig.failure().as_deref(), Some("scripted"));
+}
+
+#[test]
+fn a_stream_error_clears_when_a_later_sentence_plays() {
+    let mut rig = Rig::new();
+    rig.start_as(false).unwrap();
+    rig.replied("First sentence stops mid-stream.", true, "m1");
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    let done = rig.speaker.lock().unwrap().done.remove(0);
+    done.finish(Err(AudioError::Stream));
+    rig.pump();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    assert_eq!(rig.failure().as_deref(), Some("The audio device stopped."));
+    // A later sentence plays cleanly on the new device and clears the speaker error.
+    rig.replied("Second reply plays cleanly.", true, "m2");
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    assert_eq!(rig.failure(), None);
+}
+
+#[test]
+fn a_slow_speaker_open_does_not_eat_the_sentence_playback_deadline() {
+    let deadline = VOICE_START_DEADLINE_MS as i64;
+    let mut rig = Rig::started();
+    // Opening the device blocks for less than 2 * beat (so tick does not treat it as a sleep).
+    let open_delay = 1_500;
+    rig.speaker.lock().unwrap().play_delay_ms = open_delay;
+    rig.voice.sample_count.store(2 * 16_000, Ordering::Relaxed);
+    rig.replied("A two second sentence on a slow device.", true, "m1");
+    assert_eq!(rig.clock.0.load(Ordering::Relaxed), open_delay);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    // Matches `run()` calling `tick_if_due()` right after handling the event (< 2 * beat, not late).
+    rig.core.tick();
+    // Past (0 + 2_000 + deadline), the sentence is still within (open_delay + 2_000 + deadline).
+    advance(&mut rig, open_delay + 2_000 + deadline);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    // Once past (open_delay + 2_000 + deadline), the deadline fires.
+    advance(&mut rig, open_delay + 2_000 + deadline + 1_000);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    assert_eq!(rig.failure().as_deref(), Some("The audio device stopped."));
+}

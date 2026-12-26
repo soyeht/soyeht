@@ -48,15 +48,26 @@ pub(crate) fn settle_avatars(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     for avatar in &found {
         ensure_avatar(wb, avatar, cx);
         crate::avatar::pane::load_face(wb, &avatar.pane_id, &avatar.avatar_id, cx);
-        let shown = selected.as_deref() == Some(avatar.workspace_id.as_str());
-        let Some(conversation) = conversation_of(wb, &avatar.pane_id) else {
-            continue;
-        };
-        // What the stage being shown asks (to follow the pane) is done before the look: the
-        // look must see the view as the follow left it, not current until its page has landed.
+    }
+    let talks: Vec<_> = found
+        .iter()
+        .filter_map(|avatar| Some((avatar, conversation_of(wb, &avatar.pane_id)?)))
+        .collect();
+    let any_voice_on = talks.iter().any(|(_, talk)| talk.borrow().voice_on());
+    // Set stage visibility first so a hidden workspace stops reading aloud before the newly
+    // selected one starts, and reading aloud stays muted while another workspace listens.
+    for (avatar, conversation) in &talks {
+        let shown = selected.as_deref() == Some(avatar.workspace_id.as_str())
+            && (!any_voice_on || conversation.borrow().voice_on());
         let steps = conversation.borrow_mut().set_stage_shown(shown);
         carry_out(wb, &avatar.pane_id, steps, cx);
-        let steps = observe_avatar(wb, avatar, &conversation);
+    }
+    for (avatar, conversation) in &talks {
+        let was_aloud = conversation.borrow().speak_replies();
+        let steps = observe_avatar(wb, avatar, conversation);
+        if was_aloud && !conversation.borrow().speak_replies() {
+            save_read_aloud(wb, &avatar.workspace_id, false);
+        }
         carry_out(wb, &avatar.pane_id, steps, cx);
     }
 }
@@ -94,18 +105,21 @@ fn observe_avatar(
     conversation: &RefCell<Conversation>,
 ) -> Vec<Step> {
     let view = wb.state.agent(&avatar.pane_id);
-    let active = wb
+    let agent = wb
         .state
         .panes()
         .iter()
         .find(|pane| pane.pane_id == avatar.pane_id)
-        .and_then(|pane| pane.agent.as_ref())
-        .and_then(|agent| agent.active_prompt_id.as_deref());
+        .and_then(|pane| pane.agent.as_ref());
+    let active = agent.and_then(|agent| agent.active_prompt_id.as_deref());
+    let queued = agent.is_some_and(|agent| !agent.queue.is_empty());
     conversation.borrow_mut().observe(Look {
         messages: view.map_or(&[], |view| view.messages()),
         current: view.is_some_and(soyeht_client::agent::AgentView::is_current),
         epoch: view.map_or(0, soyeht_client::agent::AgentView::read_epoch),
         active_prompt: active,
+        queued_prompts: queued,
+        awaiting_answer: view.is_some_and(soyeht_client::attention::waits),
         config: &avatar.config,
     })
 }
@@ -204,36 +218,81 @@ pub(crate) fn open_avatar_settings_of(
     pane_id: &str,
     cx: &mut Context<Workbench>,
 ) {
-    let workspace = wb
-        .state
-        .panes()
-        .iter()
-        .find(|pane| pane.pane_id == pane_id)
-        .map(|pane| pane.workspace_id.clone());
-    if let Some(workspace_id) = workspace {
+    if let Some(workspace_id) = workspace_of(wb, pane_id) {
         crate::avatar_settings_ui::open(wb, &workspace_id, cx);
     }
 }
 
-/// The microphone button.
+/// Turns off voice on every pane other than `keep`, returning what the window must do for each.
+fn silence_other_voices(
+    keep: &str,
+    conversations: impl IntoIterator<Item = (String, Rc<RefCell<Conversation>>)>,
+) -> Vec<(String, Vec<Step>)> {
+    let mut out = Vec::new();
+    for (pane_id, conversation) in conversations {
+        if pane_id == keep || !conversation.borrow().voice_on() {
+            continue;
+        }
+        let steps = conversation.borrow_mut().toggle_voice();
+        out.push((pane_id, steps));
+    }
+    out
+}
+
+fn silence_others(wb: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
+    let talks: Vec<_> = wb
+        .state
+        .panes()
+        .iter()
+        .filter_map(|pane| {
+            let conversation = conversation_of(wb, &pane.pane_id)?;
+            Some((pane.pane_id.clone(), conversation))
+        })
+        .collect();
+    for (other, steps) in silence_other_voices(pane_id, talks) {
+        carry_out(wb, &other, steps, cx);
+    }
+}
+
+fn workspace_of(wb: &Workbench, pane_id: &str) -> Option<String> {
+    let mut panes = wb.state.panes().iter();
+    let pane = panes.find(|pane| pane.pane_id == pane_id)?;
+    Some(pane.workspace_id.clone())
+}
+
+fn save_read_aloud(wb: &Workbench, workspace_id: &str, chosen: bool) {
+    if let Some(directory) = wb.preferences.as_deref()
+        && let Err(error) = LocalPreferences::change(directory, |saved| {
+            saved.set_reads_aloud(workspace_id, chosen);
+        })
+    {
+        soyeht_platform::log::failure("desktop.read_aloud_not_saved", &error);
+    }
+}
+
+/// The microphone button. Only one voice runs in the window: turning one on ends any other.
 pub(crate) fn toggle_avatar_voice(wb: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
+    let turning_on = conversation_of(wb, pane_id)
+        .is_some_and(|c| !c.borrow().voice_on() && c.borrow().can_talk());
+    if turning_on {
+        silence_others(wb, pane_id, cx);
+    }
     with_conversation(wb, pane_id, cx, Conversation::toggle_voice);
 }
 
 /// The speaker button: remembered for the workspace on this device.
 pub(crate) fn toggle_read_aloud(wb: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) {
+    let turning_on = conversation_of(wb, pane_id).is_some_and(|c| !c.borrow().speak_replies());
+    if turning_on {
+        silence_others(wb, pane_id, cx);
+    }
     let mut chosen = false;
     with_conversation(wb, pane_id, cx, |conversation| {
         chosen = !conversation.speak_replies();
         conversation.set_speak_replies(chosen)
     });
-    if let (Some(directory), Some(pane)) = (
-        wb.preferences.as_deref(),
-        wb.state.panes().iter().find(|pane| pane.pane_id == pane_id),
-    ) && let Err(error) = LocalPreferences::change(directory, |saved| {
-        saved.set_reads_aloud(&pane.workspace_id, chosen);
-    }) {
-        soyeht_platform::log::failure("desktop.read_aloud_not_saved", &error);
+    if let Some(workspace_id) = workspace_of(wb, pane_id) {
+        save_read_aloud(wb, &workspace_id, chosen);
     }
 }
 
@@ -265,5 +324,25 @@ mod tests {
         wake();
         assert_eq!(looks.try_recv(), Ok(()));
         assert!(looks.try_recv().is_err());
+    }
+
+    #[test]
+    fn turning_voice_on_in_one_pane_turns_it_off_in_another_and_keeps_reading_aloud() {
+        let factory: soyeht_voice::SessionFactory =
+            Rc::new(|_, _| Box::new(soyeht_voice::RefusedSession(String::new())));
+        let wake: soyeht_voice::Wake = std::sync::Arc::new(|| {});
+        let a = Rc::new(RefCell::new(Conversation::new(
+            Some(Rc::clone(&factory)),
+            std::sync::Arc::clone(&wake),
+            true,
+        )));
+        let b = Rc::new(RefCell::new(Conversation::new(Some(factory), wake, false)));
+        a.borrow_mut().toggle_voice();
+        assert!(a.borrow().voice_on() && a.borrow().speak_replies());
+        let silenced =
+            silence_other_voices("b", [("a".to_owned(), Rc::clone(&a)), ("b".to_owned(), b)]);
+        assert_eq!(silenced, [("a".to_owned(), vec![Step::Follow(false)])]);
+        assert!(!a.borrow().voice_on());
+        assert!(a.borrow().speak_replies());
     }
 }

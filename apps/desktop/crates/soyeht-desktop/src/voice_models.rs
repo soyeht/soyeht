@@ -98,6 +98,8 @@ pub(crate) struct Row {
     pub(crate) state: State,
     /// The runtime this model's install fetches too, until one is on disk.
     pub(crate) runtime: Option<RuntimeDownload>,
+    /// Another download that writes the runtime folder is running, so this install waits.
+    pub(crate) busy: bool,
     /// Why the last removal failed, until the next change.
     pub(crate) removal_failure: Option<String>,
 }
@@ -192,6 +194,14 @@ impl VoiceModels {
         lock(&self.catalogue).is_some()
     }
 
+    /// Whether a model being installed brings the runtime too, which is not on disk yet: a second
+    /// install would write the same folder beside it.
+    fn runtime_comes_with(&self, jobs: &HashMap<&'static str, Job>) -> bool {
+        jobs.values()
+            .any(|job| matches!(job.phase, Phase::Installing(_)))
+            && !matches!(self.runtime_card.standing(), runtime::Standing::Installed)
+    }
+
     /// The rows as they stand now, from what the last look and the running jobs say; it reads no
     /// disk.
     pub(crate) fn rows(&self) -> Vec<Row> {
@@ -199,6 +209,7 @@ impl VoiceModels {
         let jobs = lock(&self.jobs);
         let failures = lock(&self.removal_failures);
         let runtime = lock(&self.runtime);
+        let busy = self.runtime_card.installing() || self.runtime_comes_with(&jobs);
         ENTRIES
             .iter()
             .map(|entry| {
@@ -218,6 +229,7 @@ impl VoiceModels {
                     entry,
                     state,
                     runtime: runtime.clone(),
+                    busy,
                     removal_failure: failures.get(id).cloned(),
                 }
             })
@@ -275,6 +287,9 @@ impl VoiceModels {
                     ..
                 })
             ) {
+                return;
+            }
+            if self.runtime_comes_with(&jobs) {
                 return;
             }
             jobs.insert(

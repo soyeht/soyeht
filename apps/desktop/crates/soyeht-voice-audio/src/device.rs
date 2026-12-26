@@ -42,6 +42,12 @@ pub(crate) fn ends_stream(error: &cpal::Error) -> bool {
     )
 }
 
+/// Whether a failure that a running output stream reports ends it. A route change ends the output
+/// stream so the next sentence opens a fresh one on the new default device.
+pub(crate) fn ends_output_stream(error: &cpal::Error) -> bool {
+    ends_stream(error) || error.kind() == ErrorKind::DeviceChanged
+}
+
 /// A stream is opened on one thread and closed on another (`line`). cpal's stream is another type
 /// on every system: this fails the build for any on which it cannot move between threads.
 const _: () = {
@@ -101,5 +107,13 @@ mod tests {
             open_error(&gone, AudioError::NoOutput),
             AudioError::NoOutput
         );
+    }
+
+    #[test]
+    fn a_route_change_ends_an_output_stream_so_the_next_sentence_reopens_on_the_new_device() {
+        let changed = cpal::Error::new(ErrorKind::DeviceChanged);
+        assert!(!ends_stream(&changed));
+        assert!(ends_output_stream(&changed));
+        assert!(!ends_output_stream(&cpal::Error::new(ErrorKind::Xrun)));
     }
 }
