@@ -57,7 +57,10 @@ import Testing
 extension AvatarPaneFakeHost: WatchRelayHost {
   var engine: WatchEngineStatus { online ? .online : .offline }
   func avatarWorkspaces() -> [WatchRelayWorkspace] {
-    [WatchRelayWorkspace(workspaceId: "w", name: "Reading", avatarId: "a1")]
+    [
+      WatchRelayWorkspace(
+        workspaceId: "w", name: "Reading", avatarId: "a1", faceVersion: faceVersion)
+    ]
   }
   func session(forWorkspace workspaceId: String) -> AvatarPaneSession? {
     workspaceId == "w" ? avatarSession : nil
@@ -76,8 +79,9 @@ extension AvatarPaneFakeHost: WatchRelayHost {
   }
 }
 
-private struct RelayFaces: WatchFaceSource {
+private final class RelayFaces: WatchFaceSource, @unchecked Sendable {
   var folder: URL?
+  init(folder: URL? = nil) { self.folder = folder }
   func faceFolder(for avatarId: String) -> URL? { folder }
 }
 
@@ -89,10 +93,12 @@ private struct RelayRefused: LocalizedError {
   let link = RelayLink()
   let host = AvatarPaneFakeHost()
   let voice = RelayVoice()
+  let faces: RelayFaces
   let box = ClockBox()
   let relay: WatchRelay
 
   init(folder: URL? = nil, outstanding: Set<String> = []) {
+    faces = RelayFaces(folder: folder)
     link.outstandingFaceIds = outstanding
     host.avatarSession = AvatarPaneSession(
       paneId: "p", workspaceId: "w", avatarId: "a1", host: host, stage: nil,
@@ -100,7 +106,7 @@ private struct RelayRefused: LocalizedError {
     )
     let box = box
     relay = WatchRelay(
-      transport: link, host: host, faces: RelayFaces(folder: folder), speech: voice,
+      transport: link, host: host, faces: faces, speech: voice,
       now: { box.now }, sleep: { _ in try await Task.sleep(for: .seconds(3600)) },
       faceDirectory: FileManager.default.temporaryDirectory.appending(
         path: "relay-\(UUID().uuidString)"))
@@ -254,13 +260,19 @@ private let twoSentences = "The first sentence is long enough. The second senten
   #expect(bench.link.sentences.map(\.n) == [1, 2, 3])
 }
 
-@MainActor @Test func stoppingCancelsTheTurnSilencesTheWatchAndDropsTheRestOfTheTurn() async throws
-{
+/// A phone in a turn whose two sentences were sent to the watch.
+@MainActor private func speakingBench() async throws -> Bench {
   let bench = Bench()
   _ = try await bench.hello()
   bench.host.active = "prompt-1"
   bench.say(twoSentences)
   try await bench.eventually { bench.link.sentences.count == 2 }
+  return bench
+}
+
+@MainActor @Test func stoppingCancelsTheTurnSilencesTheWatchAndDropsTheRestOfTheTurn() async throws
+{
+  let bench = try await speakingBench()
   #expect(try await bench.ask(.stop(WatchSelect(workspaceId: "w"))) == .ack(.accepted))
   #expect(bench.host.cancels == 1)
   try await bench.eventually {
@@ -586,4 +598,45 @@ func speechGoesToTheWatchThatSpokeLastAndAnotherSessionOfTheSameWatchReplacesThe
   let fitted = bench.relay.fitted(welcome)
   #expect(fits(fitted))
   #expect(fits(welcome) || fitted.more == true)
+}
+
+@MainActor @Test func aFaceThatArrivesOrChangesPublishesTheListToAnActiveWatch() async throws {
+  let bench = Bench()
+  _ = try await bench.hello()
+  bench.link.sent = []
+  let (folder, faceId) = try faceFolder()
+  defer {
+    // ignored: temporary test folder cleaned up on exit
+    try? FileManager.default.removeItem(at: folder)
+  }
+  bench.faces.folder = folder
+  bench.host.faceVersion += 1
+  try await bench.eventually {
+    bench.link.sent.contains {
+      if case .workspaces(let list) = $0 { list.workspaces.first?.faceId == faceId } else { false }
+    }
+  }
+}
+
+@MainActor @Test func theLatestReplyAppearsOnceThePaneLoadsWithoutBeingSpoken() async throws {
+  let bench = Bench()
+  bench.host.onRefresh = {
+    bench.host.messages = [transcriptMessage("m1", twoSentences)]
+  }
+  let welcome = try await bench.hello()
+  #expect(welcome.reply == nil)
+  try await bench.eventually { bench.link.replies.last?.text == twoSentences }
+  try await Task.sleep(for: .milliseconds(60))
+  #expect(bench.link.sentences.isEmpty)
+}
+
+@MainActor @Test func replyingStopsSpeechOnThePhoneWithoutCancellingTheTurn() async throws {
+  let bench = try await speakingBench()
+  let prompt = WatchPrompt(workspaceId: "w", key: "k1", text: "Next question")
+  #expect(try await bench.ask(.prompt(prompt)) == .ack(.accepted))
+  try await bench.eventually {
+    bench.link.sent.contains(.speechStop(WatchSpeechStop(upTo: 2)))
+  }
+  #expect(bench.host.cancels == 0)
+  #expect(bench.relay.peers["s1"]?.speech.unplayed.isEmpty == true)
 }

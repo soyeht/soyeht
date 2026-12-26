@@ -11,7 +11,8 @@ extension AvatarClientHost: WatchRelayHost {
     return client.workspaces.compactMap { workspace in
       client.avatars.binding(for: workspace.workspaceId).map {
         WatchRelayWorkspace(
-          workspaceId: workspace.workspaceId, name: workspace.name, avatarId: $0.avatarId)
+          workspaceId: workspace.workspaceId, name: workspace.name, avatarId: $0.avatarId,
+          faceVersion: client.avatarPackages.faceVersion(for: $0.avatarId))
       }
     }
   }

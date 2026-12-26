@@ -24,6 +24,12 @@ final class WatchStage {
           speakingInterval: ClientPolicy.watchFaceSpeakingSeconds))
     }
   }
+
+  func reload() {
+    let current = folder
+    folder = nil
+    show(current)
+  }
 }
 
 /// The face: it follows the companion's mood, hears the sentence that plays, holds still when it
@@ -36,21 +42,31 @@ struct WatchFaceView: View {
   var body: some View {
     Group {
       if let model = stage.model {
-        AvatarStageView(model: model, visible: !dimmed)
-          .onAppear {
-            model.voice = {
-              companion.voiceHeard().map {
-                AvatarStageVoice(position: $0.position, level: $0.level)
+        if let failure = model.failureText {
+          VStack(spacing: DesignTokens.Space.x4) {
+            Text(failure)
+              .font(.footnote)
+              .foregroundStyle(SoyehtThemeColors.secondary)
+              .multilineTextAlignment(.center)
+            Button("Try again") { stage.reload() }.buttonStyle(WatchButtonStyle())
+          }
+        } else {
+          AvatarStageView(model: model, visible: !dimmed)
+            .onAppear {
+              model.voice = {
+                companion.voiceHeard().map {
+                  AvatarStageVoice(position: $0.position, level: $0.level)
+                }
               }
             }
-          }
-          .onChange(of: companion.mood, initial: true) { _, mood in
-            model.state = AvatarState(rawValue: mood.rawValue) ?? .idle
-          }
-          .onChange(of: companion.isStill, initial: true) { _, still in model.holdsStill = still }
-          // A new model is a new view: the stage starts, and the old one stops, in its own
-          // appearance, and the voice, the state and the stillness are set for it.
-          .id(ObjectIdentifier(model))
+            .onChange(of: companion.mood, initial: true) { _, mood in
+              model.state = AvatarState(rawValue: mood.rawValue) ?? .idle
+            }
+            .onChange(of: companion.isStill, initial: true) { _, still in model.holdsStill = still }
+            // A new model is a new view: the stage starts, and the old one stops, in its own
+            // appearance, and the voice, the state and the stillness are set for it.
+            .id(ObjectIdentifier(model))
+        }
       } else {
         Text("No face yet").font(.footnote).foregroundStyle(SoyehtThemeColors.secondary)
       }

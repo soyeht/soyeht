@@ -20,6 +20,8 @@ import Testing
   // What the watch relay asks of it besides (`WatchRelayTests`).
   var online = true
   var permission: PermissionRequest?
+  var faceVersion: UInt64 = 0
+  @ObservationIgnored var onRefresh: (@MainActor () -> Void)?
   @ObservationIgnored var answers: [String] = []
   @ObservationIgnored var avatarSession: AvatarPaneSession?
 
@@ -28,6 +30,7 @@ import Testing
   func readEpoch(of paneId: String) -> AvatarReadEpoch { epoch }
   func refresh(_ paneId: String) async -> Bool {
     refreshes += 1
+    onRefresh?()
     if holdRefreshes { await withCheckedContinuation { held.append($0) } }
     return refreshLands
   }
