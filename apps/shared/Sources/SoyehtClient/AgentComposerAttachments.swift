@@ -8,11 +8,15 @@ import UniformTypeIdentifiers
 @MainActor @Observable public final class AgentComposerAttachments {
   public private(set) var list = AgentAttachmentList()
   public private(set) var notice: String?
+  private var preparingCount = 0
+  /// How long a dropped item or picked photo may take before counting as unreadable.
+  @ObservationIgnored let loadTimeout: Duration
   /// True on the engine's Mac, where a non-image file is linked in place.
   let linkHostFiles: Bool
 
-  public init(linkHostFiles: Bool) {
+  public init(linkHostFiles: Bool, loadTimeout: Duration = .seconds(60)) {
     self.linkHostFiles = linkHostFiles
+    self.loadTimeout = loadTimeout
   }
 
   /// What a drop may carry: files, images and PDFs. Not plain data or text, so
@@ -20,6 +24,7 @@ import UniformTypeIdentifiers
   public static let droppedTypes: [UTType] = [.fileURL, .image, .pdf]
 
   public var items: [AgentAttachmentDraft] { list.items }
+  public var isPreparing: Bool { preparingCount > 0 }
 
   public func remove(_ id: UUID) {
     list.remove(id)
@@ -43,13 +48,21 @@ import UniformTypeIdentifiers
     var restored = AgentAttachmentList()
     notice = nil
     for draft in drafts + list.items {
-      do { try restored.add(draft) } catch { notice = error.message }
+      do {
+        try restored.add(draft)
+      } catch {
+        notice = error.message
+      }
     }
     list = restored
   }
 
   public func add(_ results: [AgentAttachmentResult]) {
-    notice = nil
+    if preparingCount == 0 { notice = nil }
+    apply(results)
+  }
+
+  private func apply(_ results: [AgentAttachmentResult]) {
     for result in results {
       do {
         try list.add(result.get())
@@ -59,7 +72,25 @@ import UniformTypeIdentifiers
     }
   }
 
+  /// Handles the result of the system file picker; a failure is shown, the person's cancel is not.
+  public func handleImport(_ result: Result<[URL], any Error>) {
+    switch result {
+    case .success(let urls):
+      attach(urls: urls)
+    case .failure(let error):
+      guard !Self.isUserCancelled(error) else { return }
+      notice = "The file picker could not open: \(error.localizedDescription)"
+    }
+  }
+
+  static func isUserCancelled(_ error: any Error) -> Bool {
+    if error is CancellationError { return true }
+    let nsError = error as NSError
+    return nsError.domain == NSCocoaErrorDomain && nsError.code == NSUserCancelledError
+  }
+
   public func attach(urls: [URL]) {
+    guard !urls.isEmpty else { return }
     let link = linkHostFiles
     stage {
       urls.map { url in
@@ -71,15 +102,7 @@ import UniformTypeIdentifiers
   }
 
   public func attach(data: Data, type: UTType, name: String?) {
-    stage {
-      if AgentAttachmentStaging.kind(of: type) == .image {
-        guard let draft = AgentAttachmentStaging.image(data, type: type, name: name) else {
-          return [.failure(.unreadable(name: name ?? AgentAttachmentStaging.fallbackImageName))]
-        }
-        return [.success(draft)]
-      }
-      return [.success(AgentAttachmentStaging.bytes(data, name: name ?? "Attachment", type: type))]
-    }
+    stage { [Self.stageData(data, type: type, name: name)] }
   }
 
   /// Attaches a paste of files or an image; false leaves it to the text view.
@@ -90,7 +113,8 @@ import UniformTypeIdentifiers
     return true
   }
 
-  /// Accepts dropped files and images; false when nothing in the drop is attachable.
+  /// Accepts dropped files and images as one ordered batch; false when nothing in the drop is
+  /// attachable.
   public func attach(providers: [NSItemProvider]) -> Bool {
     let attachable = providers.filter { provider in
       Self.droppedTypes.contains { type in
@@ -98,36 +122,103 @@ import UniformTypeIdentifiers
       }
     }
     guard !attachable.isEmpty else { return false }
-    Task {
+    let link = linkHostFiles
+    let timeout = loadTimeout
+    stageBatch {
+      var results: [AgentAttachmentResult] = []
       for provider in attachable {
-        await load(provider)
+        results.append(await Self.stageProvider(provider, linkHostFiles: link, timeout: timeout))
       }
+      return results
     }
     return true
   }
 
-  private func load(_ provider: NSItemProvider) async {
+  /// Runs an async batch while marking the composer as preparing, then applies all results in
+  /// order in one step so chips stay ordered and a refusal notice is preserved.
+  func stageBatch(_ work: @escaping @MainActor () async -> [AgentAttachmentResult]) {
+    if preparingCount == 0 { notice = nil }
+    preparingCount += 1
+    Task { [weak self] in
+      let results = await work()
+      guard let self else { return }
+      self.preparingCount = max(0, self.preparingCount - 1)
+      self.apply(results)
+    }
+  }
+
+  private static func stageProvider(
+    _ provider: NSItemProvider, linkHostFiles: Bool, timeout: Duration
+  ) async -> AgentAttachmentResult {
     if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-      guard let data = await Self.data(provider, type: .fileURL),
-        let url = URL(dataRepresentation: data, relativeTo: nil)
-      else { return add([.failure(.unreadable(name: provider.suggestedName ?? "File"))]) }
-      return attach(urls: [url])
+      guard let data = await Self.data(provider, type: .fileURL, timeout: timeout),
+        let rawURL = URL(dataRepresentation: data, relativeTo: nil)
+      else { return .failure(.unreadable(name: provider.suggestedName ?? "File")) }
+      let url = (rawURL as NSURL).filePathURL ?? rawURL
+      return await Task.detached(priority: .userInitiated) {
+        Result { () throws(AgentAttachmentRejection) in
+          try AgentAttachmentStaging.file(at: url, linkHostFiles: linkHostFiles)
+        }
+      }.value
     }
     let type =
       provider.registeredContentTypes.first { type in
         Self.droppedTypes.contains { type.conforms(to: $0) }
       } ?? .data
-    guard let data = await Self.data(provider, type: type) else {
-      return add([.failure(.unreadable(name: provider.suggestedName ?? "File"))])
+    guard let data = await Self.data(provider, type: type, timeout: timeout) else {
+      return .failure(.unreadable(name: provider.suggestedName ?? "File"))
     }
-    attach(data: data, type: type, name: provider.suggestedName)
+    let name = provider.suggestedName
+    return await Task.detached(priority: .userInitiated) {
+      Self.stageData(data, type: type, name: name)
+    }.value
   }
 
-  private static func data(_ provider: NSItemProvider, type: UTType) async -> Data? {
-    await withCheckedContinuation { continuation in
-      _ = provider.loadDataRepresentation(for: type) { data, _ in
-        continuation.resume(returning: data)
+  private nonisolated static func stageData(
+    _ data: Data, type: UTType, name: String?
+  ) -> AgentAttachmentResult {
+    Result { () throws(AgentAttachmentRejection) in
+      if AgentAttachmentStaging.kind(of: type) == .image, name == nil {
+        return try AgentAttachmentStaging.stageImage(data, name: nil)
       }
+      return try AgentAttachmentStaging.bytes(data, name: name ?? "Attachment", type: type)
+    }
+  }
+
+  private static func data(
+    _ provider: NSItemProvider, type: UTType, timeout: Duration
+  ) async -> Data? {
+    await loadWithin(timeout) { finish, setCancel in
+      nonisolated(unsafe) let progress = provider.loadDataRepresentation(for: type) { data, _ in
+        finish(data)
+      }
+      setCancel { progress.cancel() }
+    }
+  }
+
+  /// Awaits a callback- or task-driven load with a deadline, returning `nil` on timeout.
+  static func loadWithin<T: Sendable>(
+    _ timeout: Duration,
+    _ start: (
+      @escaping @Sendable (T?) -> Void, @escaping @Sendable (@escaping @Sendable () -> Void) -> Void
+    ) -> Void
+  ) async -> T? {
+    await withCheckedContinuation { continuation in
+      let gate = LoadGate(continuation)
+      let timer = Task {
+        do {
+          try await Task.sleep(for: timeout)
+        } catch {
+          return
+        }
+        gate.timeout()
+      }
+      start(
+        { value in
+          timer.cancel()
+          gate.finish(value)
+        },
+        { cancel in gate.setCancel(cancel) })
     }
   }
 
@@ -135,9 +226,45 @@ import UniformTypeIdentifiers
   private func stage(
     _ work: @escaping @Sendable () -> [AgentAttachmentResult]
   ) {
-    Task {
-      let results = await Task.detached(priority: .userInitiated) { work() }.value
-      add(results)
+    stageBatch {
+      await Task.detached(priority: .userInitiated) { work() }.value
+    }
+  }
+}
+
+private final class LoadGate<T: Sendable>: @unchecked Sendable {
+  private let lock = NSLock()
+  private var continuation: CheckedContinuation<T?, Never>?
+  private var cancelAction: (@Sendable () -> Void)?
+
+  init(_ continuation: CheckedContinuation<T?, Never>) {
+    self.continuation = continuation
+  }
+
+  func setCancel(_ action: @escaping @Sendable () -> Void) {
+    lock.withLock { cancelAction = action }
+  }
+
+  func finish(_ value: T?) {
+    end().continuation?.resume(returning: value)
+  }
+
+  func timeout() {
+    let ended = end()
+    ended.cancel?()
+    ended.continuation?.resume(returning: nil)
+  }
+
+  /// What is still to be answered and stopped, once: whoever comes second gets nothing.
+  private func end() -> (
+    continuation: CheckedContinuation<T?, Never>?, cancel: (@Sendable () -> Void)?
+  ) {
+    lock.withLock {
+      defer {
+        continuation = nil
+        cancelAction = nil
+      }
+      return (continuation, cancelAction)
     }
   }
 }

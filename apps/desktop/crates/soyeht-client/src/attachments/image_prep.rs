@@ -11,12 +11,17 @@ use image::{
 use soyeht_protocol::{
     client_policy::INLINE_IMAGE_TYPES, limits::PROMPT_ATTACHMENT_THUMBNAIL_BYTES,
 };
-use std::io::Cursor;
+use std::{
+    fs::File,
+    io::{BufRead, BufReader, Cursor, Read, Seek},
+};
 
 /// Providers downscale larger images anyway, and the limit keeps an image inside the one-line
 /// message once encoded as base64.
 pub const IMAGE_MAXIMUM_PIXELS: u32 = 2_048;
 pub const IMAGE_MAXIMUM_BYTES: usize = 700 * 1_024;
+/// Maximum decoded pixel count (width × height) read from an image header before decoding.
+pub const IMAGE_MAXIMUM_DECODE_PIXELS: u64 = 50_000_000;
 pub const IMAGE_FALLBACK_NAME: &str = "Pasted image";
 pub(super) const THUMBNAIL_PIXELS: u32 = 160;
 /// The longest sides an image is scaled to, the largest that fits first.
@@ -71,44 +76,88 @@ pub(super) struct Prepared {
     pub thumbnail: Option<Vec<u8>>,
 }
 
-/// An image ready for the agent with its preview, or `None` when the bytes are not an image.
-pub(super) fn prepare(data: &[u8], mime_type: &str) -> Option<Prepared> {
-    let image = decode(data)?;
-    let (width, height) = (image.width(), image.height());
-    let thumbnail = thumbnail(&image);
-    if keeps_original(mime_type, data.len(), width, height) {
-        let mime_type = INLINE_IMAGE_TYPES
-            .iter()
-            .find(|inline| **inline == mime_type)?;
-        return Some(Prepared {
+/// Why the bytes named as an image were not prepared as one.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Refusal {
+    TooManyPixels,
+    NotDecodable,
+}
+
+impl From<image::ImageError> for Refusal {
+    fn from(error: image::ImageError) -> Self {
+        match error {
+            image::ImageError::Limits(_) => Self::TooManyPixels,
+            _ => Self::NotDecodable,
+        }
+    }
+}
+
+/// An image ready for the agent with its preview. Its type is what its bytes say, not its name.
+pub(super) fn prepare(data: &[u8]) -> Result<Prepared, Refusal> {
+    let reader = guessed(Cursor::new(data))?;
+    let format = reader.format();
+    let image = decoded(reader)?;
+    if let Some(mime_type) = format.as_ref().map(ImageFormat::to_mime_type)
+        && keeps_original(mime_type, data.len(), image.width(), image.height())
+    {
+        return Ok(Prepared {
             bytes: data.to_vec(),
             mime_type,
-            thumbnail,
+            thumbnail: thumbnail(&image),
         });
     }
-    let (bytes, mime_type) = reencode(&image)?;
-    Some(Prepared {
+    encoded_again(&image)
+}
+
+/// The image in an open file of `size` bytes. One of more bytes than an attachment holds is
+/// encoded again to fit; its pixels are counted before any is decoded.
+pub(super) fn prepare_from_file(file: &mut File, size: usize) -> Result<Prepared, Refusal> {
+    if size <= IMAGE_MAXIMUM_BYTES {
+        let mut data = Vec::new();
+        let read = file
+            .by_ref()
+            .take(IMAGE_MAXIMUM_BYTES as u64 + 1)
+            .read_to_end(&mut data);
+        if read.is_ok() && data.len() <= IMAGE_MAXIMUM_BYTES {
+            return prepare(&data);
+        }
+        file.rewind().map_err(|_| Refusal::NotDecodable)?;
+    }
+    encoded_again(&decoded(guessed(BufReader::new(file))?)?)
+}
+
+fn encoded_again(image: &DynamicImage) -> Result<Prepared, Refusal> {
+    let (bytes, mime_type) = reencode(image).ok_or(Refusal::NotDecodable)?;
+    Ok(Prepared {
         bytes,
         mime_type,
-        thumbnail,
+        thumbnail: thumbnail(image),
     })
 }
 
 /// The picture in `data` as the person sees it (turned as its metadata says), or `None` when the
-/// bytes are not one: the caller says the file could not be read.
+/// bytes are not one or have too many pixels: the caller says the file could not be read.
 pub(crate) fn decode(data: &[u8]) -> Option<DynamicImage> {
-    let Ok(reader) = ImageReader::new(Cursor::new(data)).with_guessed_format() else {
-        return None;
-    };
-    let Ok(mut decoder) = reader.into_decoder() else {
-        return None;
-    };
+    // ignored: the caller has one sentence for both refusals.
+    guessed(Cursor::new(data)).and_then(decoded).ok()
+}
+
+fn guessed<R: BufRead + Seek>(source: R) -> Result<ImageReader<R>, Refusal> {
+    ImageReader::new(source)
+        .with_guessed_format()
+        .map_err(|_| Refusal::NotDecodable)
+}
+
+fn decoded<R: BufRead + Seek>(reader: ImageReader<R>) -> Result<DynamicImage, Refusal> {
+    let mut decoder = reader.into_decoder()?;
+    let (width, height) = decoder.dimensions();
+    if u64::from(width) * u64::from(height) > IMAGE_MAXIMUM_DECODE_PIXELS {
+        return Err(Refusal::TooManyPixels);
+    }
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-    let Ok(mut image) = DynamicImage::from_decoder(decoder) else {
-        return None;
-    };
+    let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
-    Some(image)
+    Ok(image)
 }
 
 /// PNG for a picture with transparency when it fits, else the best JPEG that fits at the
@@ -200,4 +249,25 @@ fn log_encode_failure(format: &str, error: &image::ImageError) {
         "desktop.image_encode_failed",
         &[("format", format), ("kind", kind)],
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_decode_refused_by_image_limits_counts_as_too_many_pixels() {
+        let pixels = image::RgbImage::from_pixel(16, 16, image::Rgb([1, 2, 3]));
+        let mut png = Vec::new();
+        DynamicImage::ImageRgb8(pixels)
+            .write_to(&mut Cursor::new(&mut png), ImageFormat::Png)
+            .unwrap();
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(16);
+        let mut reader = ImageReader::new(Cursor::new(png))
+            .with_guessed_format()
+            .unwrap();
+        reader.limits(limits);
+        assert_eq!(decoded(reader).err(), Some(Refusal::TooManyPixels));
+    }
 }
