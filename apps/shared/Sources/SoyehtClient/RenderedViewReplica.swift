@@ -439,8 +439,9 @@ public final class RenderedViewReplica: ClientReplica {
     }
     if changed { outdate(event.paneId) }
     if messages[event.paneId]?.state == .sending { changedUnderWay.insert(event.paneId) }
-    // The event of a harness back at its prompt says nothing but that the view changed.
+    // The event of a harness found or back at its prompt says nothing but that the view changed.
     return changed || messages[event.paneId]?.state == .waiting
+      || (view.reportsQuestions && !view.started)
   }
 
   /// The engine refused to read `paneId`'s view (it has none: not a terminal pane, or not a pane).

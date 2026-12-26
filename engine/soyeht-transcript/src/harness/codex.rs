@@ -190,9 +190,10 @@ fn message(offset: u64, at: Option<String>, payload: &Value, out: &mut Vec<Draft
         .join("\n");
     match role {
         "user"
-            if !INJECTED
-                .iter()
-                .any(|mark| text.trim_start().starts_with(mark)) =>
+            if !text.trim().is_empty()
+                && !INJECTED
+                    .iter()
+                    .any(|mark| text.trim_start().starts_with(mark)) =>
         {
             out.push(Draft::User { id, at, text });
         }

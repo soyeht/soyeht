@@ -57,11 +57,16 @@ impl Decoder for OpenCode {
             return false;
         };
         match record["type"].as_str().unwrap_or("") {
-            "user" => out.push(Draft::User {
-                id: id.to_owned(),
-                at: None,
-                text: record["text"].as_str().unwrap_or("").to_owned(),
-            }),
+            "user" => {
+                let text = record["text"].as_str().unwrap_or("");
+                if !text.trim().is_empty() {
+                    out.push(Draft::User {
+                        id: id.to_owned(),
+                        at: None,
+                        text: text.to_owned(),
+                    });
+                }
+            }
             "assistant" => return assistant(id, record, out),
             "idle" => out.push(Draft::TurnEnd {
                 id: id.to_owned(),
@@ -84,6 +89,7 @@ fn assistant(id: &str, record: &Value, out: &mut Vec<Draft>) -> bool {
     let Some(blocks) = record["content"].as_array() else {
         return false;
     };
+    let mut used = true;
     for (place, block) in blocks.iter().enumerate() {
         match block["type"].as_str().unwrap_or("") {
             "text" => out.push(Draft::Assistant {
@@ -94,10 +100,10 @@ fn assistant(id: &str, record: &Value, out: &mut Vec<Draft>) -> bool {
             "tool" => tool(block, out),
             // Its thinking is not shown; any other block is one this decoder was not taught.
             "reasoning" => {}
-            _ => return false,
+            _ => used = false,
         }
     }
-    true
+    used
 }
 
 fn tool(block: &Value, out: &mut Vec<Draft>) {
