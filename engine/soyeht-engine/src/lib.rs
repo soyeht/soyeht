@@ -93,6 +93,7 @@ mod terminal_foreground;
 mod terminal_harness;
 mod terminal_inbox;
 pub mod terminal_projection;
+mod terminal_restart;
 mod terminal_sizes;
 mod terminal_status;
 mod terminal_writes;

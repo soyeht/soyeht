@@ -76,6 +76,11 @@ agent works.
   not a link. What a reference is: `soyeht_client::file_links`, the Mac's `FilePathLinks`, both
   passing `contracts/vectors/file-paths.json` for the dialects they read. The selection and the address
   rules are `soyeht_client::screen`'s, with unit tests; the painter only draws them.
+- A program that asks for the mouse (vim, tmux, htop) gets the presses, drags, releases and wheel turns
+  over its terminal (`soyeht_client::screen::mouse`); with Shift held they select, scroll and open
+  the menu here. The wheel sends arrow keys to a full-screen program that did not ask for it. On
+  Linux a finished selection is the primary selection and a middle click pastes it. Left out: motion
+  with no button held (mode 1003).
 - Agent panes show the transcript (the person's messages, replies drawn as Markdown, thoughts, tool rows, plans,
   command output in a mono well, hand-overs), take a
   message from the composer (text comes through GPUI's input handler, so dead keys, input
