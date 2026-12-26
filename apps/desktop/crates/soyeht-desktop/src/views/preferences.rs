@@ -76,9 +76,7 @@ impl Workbench {
                                 space::X16 + (control::HEIGHT - sheet_tokens::CLOSE_SIZE) / 2.0
                             ))
                             .right(px(desktop::PREFERENCES_SIDE_PADDING))
-                            .on_click(
-                                cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss_menu(cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, _, cx| this.close_menu(cx))),
                     ),
             )
             .into_any_element()
@@ -127,7 +125,7 @@ impl Workbench {
         let engine = if self.state.connection == Connection::Connected {
             "Engine connected"
         } else {
-            "Engine reconnecting"
+            super::machines::waiting_words(self).unwrap_or("Engine reconnecting")
         };
         column()
             .w(px(preferences::SIDEBAR_WIDTH))

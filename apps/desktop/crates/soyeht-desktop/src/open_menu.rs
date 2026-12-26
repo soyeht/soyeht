@@ -59,7 +59,7 @@ fn opened_from(panel: &Menu, menu: &Menu) -> bool {
 
 /// A click that closes a menu from outside lands before the click on its button. Within this
 /// time the button's click is the same click and must not open the menu again.
-const SAME_CLICK: Duration = Duration::from_millis(350);
+pub(crate) const SAME_CLICK: Duration = Duration::from_millis(350);
 
 /// The folded entries of the open menu that the person opened.
 #[derive(Debug, Default)]
@@ -89,6 +89,11 @@ impl OpenMenu {
     /// Whether any menu is open.
     pub fn any_open(&self) -> bool {
         self.open.is_some()
+    }
+
+    /// The open menu, if any.
+    pub fn current(&self) -> Option<&Menu> {
+        self.open.as_ref()
     }
 
     /// The pane the open menu belongs to, if any.

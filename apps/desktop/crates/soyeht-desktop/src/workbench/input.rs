@@ -21,7 +21,7 @@ impl Workbench {
         // A sheet has the keyboard: nothing is pasted into a pane under it. The field of the
         // pairing sheet takes its own paste before this action is reached, so this is the paste of
         // a key or a menu item with no field in front.
-        if self.sheet_is_modal() {
+        if self.sheet_is_modal() || self.menus.any_open() {
             return;
         }
         let Some(item) = cx.read_from_clipboard() else {
@@ -76,8 +76,9 @@ impl Workbench {
         if self.rename.is_some() {
             return;
         }
-        // Escape closes an open menu, as on the Mac, and is not typed into the terminal.
-        if keystroke.key == "escape" && self.escape_menu(cx) {
+        // Escape closes an open menu, as on the Mac, and is not typed into the terminal. A menu
+        // opens over a sheet; Preferences lie under one, so they wait until the sheets had the key.
+        if keystroke.key == "escape" && !self.prefs_open() && self.escape_menu(cx) {
             cx.stop_propagation();
             return;
         }
@@ -117,6 +118,10 @@ impl Workbench {
                 crate::pairing_ui::close(self, cx);
                 cx.stop_propagation();
             }
+            return;
+        }
+        if keystroke.key == "escape" && self.escape_menu(cx) {
+            cx.stop_propagation();
             return;
         }
         // Escape leaves the zoom, unless the keyboard needs it (a terminal gets every Escape).
@@ -207,7 +212,8 @@ impl Workbench {
             (self.destination, start_shown),
             self.field_request.is_some(),
             pane_takes_keys(window.focused(cx), self.focus.clone()),
-        ) && !self.sheet_is_modal();
+        ) && !self.sheet_is_modal()
+            && !self.menus.any_open();
         let pane = self.state.focused_pane()?;
         match pane.mode {
             PaneMode::Editor if free => Some(KeyTarget::Editor(pane.pane_id.clone())),
@@ -405,6 +411,43 @@ mod tests {
         window.dispatch_action(Paste);
         workbench.read_with(window, |this, cx| {
             assert_eq!(composer_text(this, cx), "pasted", "once");
+        });
+    }
+
+    #[gpui::test]
+    fn preferences_and_open_menus_keep_keys_and_paste_from_the_pane_behind(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{open_menu::Menu, workbench::machines::testing};
+
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("secret".into()));
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            let editor = testing::snapshot("editor");
+            testing::tell(this, vec![soyeht_client::Event::Connected(editor)], cx);
+            this.state.focus_pane("t");
+        });
+        let window = testing::draw(cx, &workbench);
+        workbench.update_in(window, |this, window, cx| {
+            window.focus(&this.focus, cx);
+            assert_eq!(
+                this.keys_target(window, cx),
+                Some(KeyTarget::Editor("t".into()))
+            );
+            assert!(this.pane_keys_enabled());
+
+            this.toggle_menu(Menu::Settings, cx);
+            assert!(this.sheet_is_modal() && !this.pane_keys_enabled());
+            assert_eq!(this.keys_target(window, cx), None);
+            let before = this.sent.len();
+            this.paste(&Paste, window, cx);
+            assert_eq!(this.sent.len(), before);
+
+            this.toggle_menu(Menu::NewPane, cx);
+            assert!(!this.sheet_is_modal() && this.pane_keys_enabled());
+            assert_eq!(this.keys_target(window, cx), None);
+            this.paste(&Paste, window, cx);
+            assert_eq!(this.sent.len(), before);
         });
     }
 }

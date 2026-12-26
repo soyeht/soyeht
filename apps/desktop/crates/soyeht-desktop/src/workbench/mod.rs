@@ -34,6 +34,8 @@ mod effects;
 mod focus;
 mod forms;
 mod input;
+#[cfg(test)]
+mod keyboard_tests;
 mod lifecycle;
 mod login_start;
 pub(crate) mod machines;
@@ -109,7 +111,8 @@ pub struct Workbench {
     /// The first field of a form that just opened, which takes the keyboard on the next frame
     /// before any pane does.
     pub(crate) field_request: Option<FocusHandle>,
-    /// Whether a sheet that owns the keys holds the keyboard (`hold_sheet_keys`).
+    /// Whether the window holds the keyboard for a sheet, or for a menu that a click has just
+    /// closed (`hold_sheet_keys`).
     pub(crate) sheet_holds_keys: bool,
     /// Where a request to quit stands.
     pub(crate) quit: quit::QuitUi,

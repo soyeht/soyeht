@@ -10,7 +10,7 @@ use crate::{
 use gpui::{Context, Entity};
 use soyeht_client::{Command, local_preferences::LocalPreferences};
 use soyeht_protocol::UsageProvider;
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 /// A panel of Preferences, in the order of the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +66,8 @@ pub struct Prefs {
     /// The harness whose list of permission modes is open. It is not a menu of the window: the
     /// panel stays open under it.
     pub mode_menu: Option<String>,
+    /// The permission mode list a click outside just closed, and when.
+    mode_menu_dismissed: Option<(String, Instant)>,
     /// The width of the open panel's page, as the last frame laid it out.
     pub detail_width: f32,
     /// The form that makes a skill, while it is open.
@@ -114,6 +116,29 @@ fn remember_theme(directory: &Path, theme: ThemeName) -> std::io::Result<()> {
 impl Prefs {
     pub fn section(&self) -> Section {
         self.section.unwrap_or(Section::Harnesses)
+    }
+
+    /// Opens or closes `harness`'s permission mode list at `now`. A click that is the second half
+    /// of the click that dismissed it leaves it closed.
+    pub(crate) fn toggle_mode_menu(&mut self, harness: &str, now: Instant) -> bool {
+        if let Some((closed, at)) = self.mode_menu_dismissed.take()
+            && closed == harness
+            && now.saturating_duration_since(at) < crate::open_menu::SAME_CLICK
+        {
+            return false;
+        }
+        let open = self.mode_menu.as_deref() == Some(harness);
+        self.mode_menu = (!open).then(|| harness.to_owned());
+        true
+    }
+
+    /// A click outside the open permission mode list closed it at `now`.
+    pub(crate) fn dismiss_mode_menu(&mut self, now: Instant) -> bool {
+        let Some(harness) = self.mode_menu.take() else {
+            return false;
+        };
+        self.mode_menu_dismissed = Some((harness, now));
+        true
     }
 }
 
@@ -188,9 +213,9 @@ impl Workbench {
     }
 
     pub(crate) fn toggle_mode_menu(&mut self, harness: &str, cx: &mut Context<Self>) {
-        let open = self.prefs.mode_menu.as_deref() == Some(harness);
-        self.prefs.mode_menu = (!open).then(|| harness.to_owned());
-        cx.notify();
+        if self.prefs.toggle_mode_menu(harness, Instant::now()) {
+            cx.notify();
+        }
     }
 
     pub(crate) fn make_default_harness(&mut self, harness: &str, cx: &mut Context<Self>) {
@@ -251,7 +276,7 @@ impl Workbench {
             let field = new_form_field(palette, cx);
             cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| {
                 if *event == ComposerEvent::Dismiss {
-                    this.close_menu(cx);
+                    this.cancel_skill(cx);
                 }
             })
             .detach();
@@ -270,6 +295,9 @@ impl Workbench {
 
     pub(crate) fn cancel_skill(&mut self, cx: &mut Context<Self>) {
         self.prefs.skill_form = None;
+        if self.prefs_open() {
+            self.field_request = Some(self.focus.clone());
+        }
         cx.notify();
     }
 
@@ -404,6 +432,25 @@ mod tests {
     #[test]
     fn the_harnesses_open_first() {
         assert_eq!(Prefs::default().section(), Section::Harnesses);
+    }
+
+    #[test]
+    fn clicking_an_open_mode_chip_closes_it_instead_of_reopening_it() {
+        let start = Instant::now();
+        let mut prefs = Prefs::default();
+        assert!(prefs.toggle_mode_menu("claude", start));
+        assert_eq!(prefs.mode_menu.as_deref(), Some("claude"));
+        assert!(prefs.dismiss_mode_menu(start));
+        assert_eq!(prefs.mode_menu, None);
+        let same_click = start + std::time::Duration::from_millis(50);
+        assert!(!prefs.toggle_mode_menu("claude", same_click));
+        assert_eq!(prefs.mode_menu, None);
+        // The next click opens it again, and clicking another harness opens that one at once.
+        let next = start + std::time::Duration::from_millis(60);
+        assert!(prefs.toggle_mode_menu("claude", next));
+        assert!(prefs.dismiss_mode_menu(next));
+        assert!(prefs.toggle_mode_menu("codex", next));
+        assert_eq!(prefs.mode_menu.as_deref(), Some("codex"));
     }
 
     #[test]

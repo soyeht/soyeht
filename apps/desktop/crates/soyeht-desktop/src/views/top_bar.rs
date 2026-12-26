@@ -64,7 +64,10 @@ impl Workbench {
             notify_after_draw(cx);
         }
         let connected = self.state.connection == Connection::Connected;
-        let reconnecting = !connected && !matches!(self.state.connection, Connection::Connecting);
+        let note = super::machines::waiting_words(self).or_else(|| {
+            (!connected && !matches!(self.state.connection, Connection::Connecting))
+                .then_some("Reconnecting")
+        });
 
         row()
             .w_full()
@@ -89,7 +92,7 @@ impl Workbench {
             .child(inbox_button(self, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
             .child(keep_awake::button(palette, self, cx))
-            .children(reconnecting.then(|| reconnecting_note(palette)))
+            .children(note.map(|text| reconnecting_note(palette, text)))
             .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
     }
 
@@ -734,18 +737,24 @@ enum Beside {
 /// The room a strip that clips its tabs leaves around them.
 const TAB_CLEARANCE: f32 = space::X2;
 
-fn reconnecting_note(palette: &Palette) -> AnyElement {
+fn reconnecting_note(palette: &'static Palette, text: &'static str) -> AnyElement {
     row()
+        .id("connection-note")
         .flex_none()
+        .min_w_0()
+        .max_w(px(layout::WORKSPACE_TAB_MAXIMUM_WIDTH))
         .gap(px(space::X6))
+        .tooltip(hint(text, palette))
         .child(status_dot(palette))
         .child(
             div()
+                .min_w_0()
+                .truncate()
                 .mono()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(type_scale::MICRO))
                 .text_color(rgb(palette.secondary))
-                .child("Reconnecting"),
+                .child(text),
         )
         .into_any_element()
 }

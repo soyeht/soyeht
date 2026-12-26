@@ -188,15 +188,20 @@ impl Presence {
         }
     }
 
+    /// Whether this machine has stopped dialling on its own and waits for the person.
+    pub fn waits_for_person(&self) -> bool {
+        match self.status() {
+            Status::Away(end) => !end.reason.retried_by_timer(),
+            Status::Held(_) => true,
+            Status::Connecting | Status::Connected | Status::Down(_) => false,
+        }
+    }
+
     /// Whether the window offers "Try again" (and, for a changed engine, to use it): a reason that
     /// needs the person or a held connection, which nothing else dials again, and an engine that is
     /// down, which a timer may dial too (this computer's) but the person need not wait for.
     pub fn offers_try_again(&self) -> bool {
-        match self.status() {
-            Status::Away(end) => !end.reason.retried_by_timer(),
-            Status::Held(_) | Status::Down(_) => true,
-            Status::Connecting | Status::Connected => false,
-        }
+        self.waits_for_person() || matches!(self.status(), Status::Down(_))
     }
 
     /// The engine id the person is asked to accept in place of the one recorded.
@@ -419,5 +424,19 @@ mod tests {
         presence.apply(&Event::Disconnected("closed".into()));
         assert_eq!(presence.words(), Some(policy::MACHINE_UNREACHABLE));
         assert!(presence.offers_try_again());
+        assert!(!presence.waits_for_person());
+    }
+
+    #[test]
+    fn a_machine_waits_for_the_person_only_when_no_timer_dials_it_again() {
+        let mut presence = Presence::default();
+        assert!(!presence.waits_for_person());
+        lost(&mut presence, Reason::Unreachable);
+        assert!(!presence.waits_for_person());
+        lost(&mut presence, Reason::NeedsLogin);
+        assert!(presence.waits_for_person());
+        presence.apply(&Event::Held(Held::SameEngine));
+        presence.apply(&Event::Disconnected("held".into()));
+        assert!(presence.waits_for_person());
     }
 }

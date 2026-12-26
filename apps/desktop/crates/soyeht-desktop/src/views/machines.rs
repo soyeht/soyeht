@@ -101,18 +101,11 @@ fn machine_rows(
             let machine = row.id.clone();
             let chosen = row.in_view
                 && window.state.selected_workspace_id().as_deref() == Some(&workspace_id);
+            let kind = workspace_kind(&workspace_id);
             let open = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
                 machines::open_workspace(this, &machine, &workspace_id, cx)
             };
-            rows.push(pick(
-                palette,
-                "workspace",
-                &row,
-                name,
-                Some(chosen),
-                cx,
-                open,
-            ));
+            rows.push(pick(palette, &kind, &row, name, Some(chosen), cx, open));
         }
         rows.extend(machine_notes(&row, window, cx));
     }
@@ -229,6 +222,16 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
     notes
 }
 
+/// Why the machine in view is not connected, when it has stopped dialling on its own and waits
+/// for the person.
+pub(super) fn waiting_words(window: &Workbench) -> Option<&'static str> {
+    window
+        .machines
+        .presence()
+        .filter(|presence| presence.waits_for_person())
+        .and_then(Presence::words)
+}
+
 /// What a machine that is not connected says of itself: why, or that it is being dialled.
 fn state_words(presence: &Presence) -> Option<&'static str> {
     let dialling = (!presence.is_connected()).then_some(ENGINE_CONNECTING);
@@ -305,6 +308,14 @@ pub(super) fn away_lines(window: &Workbench, palette: &Palette) -> Div {
         .children(command.map(|command| command_line(palette, &command)))
 }
 
+fn pick_key(kind: &str, machine: &MachineId) -> SharedString {
+    id(&format!("machine-{kind}"), machine.as_str())
+}
+
+fn workspace_kind(workspace_id: &str) -> String {
+    format!("workspace-{workspace_id}")
+}
+
 /// A row of a machine's list that runs `run` when it is picked: a choice of the list, checked or
 /// not, when `chosen` is given, else a plain row.
 fn pick(
@@ -316,7 +327,7 @@ fn pick(
     cx: &mut Context<Workbench>,
     run: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
-    let key = id(&format!("machine-{kind}"), row.id.as_str());
+    let key = pick_key(kind, &row.id);
     let frame = match chosen {
         Some(chosen) => menus::choice(palette, &key, text, chosen),
         None => menus::item(palette, &key, text),
@@ -413,5 +424,32 @@ mod tests {
             });
             assert_eq!(testing::draws(cx, &workbench, "machine-away"), remote);
         }
+    }
+
+    #[test]
+    fn every_workspace_of_a_machine_has_its_own_row_key() {
+        let local = MachineId::local();
+        let first = super::pick_key(&super::workspace_kind("w1"), &local);
+        let second = super::pick_key(&super::workspace_kind("w2"), &local);
+        assert_ne!(first, second);
+    }
+
+    #[gpui::test]
+    fn a_machine_that_waits_for_the_person_gives_its_words_instead_of_reconnecting(
+        cx: &mut TestAppContext,
+    ) {
+        let workbench = testing::window(cx, true);
+        let end = |reason| {
+            vec![
+                Event::RouteEnded(RouteEnd { reason, kind: None }),
+                Event::Disconnected("ended".into()),
+            ]
+        };
+        workbench.update(cx, |this, cx| {
+            testing::tell(this, end(Reason::Unreachable), cx);
+            assert_eq!(super::waiting_words(this), None);
+            testing::tell(this, end(Reason::NeedsLogin), cx);
+            assert_eq!(super::waiting_words(this), Some(Reason::NeedsLogin.text()));
+        });
     }
 }

@@ -24,6 +24,8 @@ impl Workbench {
         self.preedit = None;
         self.announce_focus();
         self.close_menu(cx);
+        self.focus_request = None;
+        self.field_request = None;
         self.stage.reveal = Some(pane_id.to_owned());
         self.focus_input(pane_id, window, cx);
         cx.notify();
@@ -199,13 +201,48 @@ impl Workbench {
                 window.focus(&self.focus, cx);
             }
             self.sheet_holds_keys = true;
-        } else if std::mem::take(&mut self.sheet_holds_keys) {
-            match self.start.as_ref().filter(|start| start.shown) {
-                Some(start) => self.field_request = Some(start.field.focus_handle(cx)),
-                None => {
-                    let pane = self.state.focused_pane().map(|pane| pane.pane_id.clone());
-                    self.focus_request = pane;
-                }
+        } else if std::mem::take(&mut self.sheet_holds_keys)
+            && !self.menus.any_open()
+            && window.focused(cx).is_none_or(|held| held == self.focus)
+        {
+            self.focus_pane_or_window(cx);
+        }
+    }
+
+    /// Gives the keyboard back to what is on top on the next frame: the open Add a machine sheet,
+    /// the pairing sheet, Preferences, the Start form, the pane in front, or the window.
+    pub(crate) fn focus_pane_or_window(&mut self, cx: &mut Context<Self>) {
+        if self.machines.adding().is_some() {
+            return;
+        }
+        if self.state.pairing.shown() {
+            self.focus_request = None;
+            self.field_request = Some(crate::pairing_ui::sheet_focus(self, cx));
+            return;
+        }
+        if self.prefs_open() {
+            self.focus_request = None;
+            self.field_request = Some(self.focus.clone());
+            return;
+        }
+        if let Some(start) = self.start.as_ref().filter(|start| start.shown) {
+            self.focus_request = None;
+            self.field_request = Some(start.field.focus_handle(cx));
+            return;
+        }
+        let pane = self
+            .state
+            .focused_pane()
+            .filter(|pane| self.destination.shows(&pane.mode))
+            .map(|pane| pane.pane_id.clone());
+        match pane {
+            Some(pane_id) => {
+                self.field_request = None;
+                self.focus_request = Some(pane_id);
+            }
+            None => {
+                self.focus_request = None;
+                self.field_request = Some(self.focus.clone());
             }
         }
     }
@@ -230,6 +267,7 @@ impl Workbench {
             || self.window_sheet_open()
             || crate::move_ui::has_keys(self)
             || self.quit.asks()
+            || self.prefs_open()
     }
 
     /// A sheet the window keeps itself is open: the folder picker or Add a machine.

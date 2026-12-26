@@ -88,7 +88,7 @@ impl Workbench {
     pub(crate) fn close_start(&mut self, cx: &mut Context<Self>) {
         self.close_menu(cx);
         if self.start.take().is_some() {
-            self.field_request = None;
+            self.focus_pane_or_window(cx);
             cx.notify();
         }
     }

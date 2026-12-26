@@ -8,7 +8,7 @@ use crate::{
     theme::Palette,
     workbench::Workbench,
 };
-use gpui::{App, ClipboardItem, Context, Entity};
+use gpui::{App, ClipboardItem, Context, Entity, FocusHandle, Focusable};
 use soyeht_client::{Effect, State, pairing::Rejected, timestamp};
 use soyeht_protocol::client_policy::COPIED_FEEDBACK_MS;
 use std::{collections::HashMap, time::Duration};
@@ -22,6 +22,8 @@ pub(crate) struct PairingUi {
     codes: HashMap<String, Entity<ComposerField>>,
     /// The link was copied a moment ago.
     link_copied: bool,
+    /// Whether the sheet was open at the last check, to restore focus when an event closes it.
+    was_shown: bool,
 }
 
 impl PairingUi {
@@ -122,10 +124,35 @@ pub(crate) fn closes_sheet(key: &str) -> bool {
     key == "escape"
 }
 
+/// The focus handle of the open pairing sheet: the first waiting request's code field, or the
+/// window so Escape reaches the sheet.
+pub(crate) fn sheet_focus(this: &mut Workbench, cx: &mut Context<Workbench>) -> FocusHandle {
+    let waiting = this.state.pairing.offers_code().then(|| {
+        this.state
+            .pairing
+            .requests()
+            .iter()
+            .find(|request| !request.closed && request.comparison.is_some())
+            .map(|request| request.request_id.clone())
+    });
+    match waiting.flatten() {
+        Some(id) => this
+            .pairing_ui
+            .code_field(&id, this.theme.palette(), cx)
+            .focus_handle(cx),
+        None => this.focus.clone(),
+    }
+}
+
 /// The person chose "Pair a phone", or asked for a new window.
 pub(crate) fn open(this: &mut Workbench, cx: &mut Context<Workbench>) {
     if decides_here(this) {
-        act(this, cx, |_, state, _| state.open_pairing());
+        act(this, cx, |ui, state, _| {
+            let effects = state.open_pairing();
+            ui.was_shown = state.pairing.shown();
+            effects
+        });
+        this.focus_pane_or_window(cx);
     }
 }
 
@@ -141,8 +168,10 @@ pub(crate) fn close(this: &mut Workbench, cx: &mut Context<Workbench>) {
     act(this, cx, |ui, state, _| {
         state.pairing.close();
         ui.link_copied = false;
+        ui.was_shown = false;
         Vec::new()
     });
+    this.focus_pane_or_window(cx);
 }
 
 pub(crate) fn decide(
@@ -204,14 +233,18 @@ pub(crate) fn copy_link(this: &mut Workbench, link: String, cx: &mut Context<Wor
 pub(crate) fn settle(this: &mut Workbench, cx: &mut Context<Workbench>) {
     this.state.pairing.tick(timestamp::now());
     let live = |id: &str| {
-        this.state
-            .pairing
-            .requests()
-            .iter()
-            .any(|request| request.request_id == id)
+        this.state.pairing.requests().iter().any(|request| {
+            request.request_id == id && !request.closed && request.comparison.is_some()
+        })
     };
+    let before = this.pairing_ui.codes.len();
     this.pairing_ui.codes.retain(|id, _| live(id));
-    if !this.state.pairing.shown() || !this.state.pairing.offers_code() {
+    let shown = this.state.pairing.shown();
+    let closed = std::mem::replace(&mut this.pairing_ui.was_shown, shown) && !shown;
+    if closed || (shown && this.pairing_ui.codes.len() < before) {
+        this.focus_pane_or_window(cx);
+    }
+    if !shown || !this.state.pairing.offers_code() {
         return;
     }
     let waiting = this
@@ -219,7 +252,11 @@ pub(crate) fn settle(this: &mut Workbench, cx: &mut Context<Workbench>) {
         .pairing
         .requests()
         .iter()
-        .find(|request| !request.closed && !this.pairing_ui.codes.contains_key(&request.request_id))
+        .find(|request| {
+            !request.closed
+                && request.comparison.is_some()
+                && !this.pairing_ui.codes.contains_key(&request.request_id)
+        })
         .map(|request| request.request_id.clone());
     if let Some(id) = waiting {
         let palette = this.theme.palette();
