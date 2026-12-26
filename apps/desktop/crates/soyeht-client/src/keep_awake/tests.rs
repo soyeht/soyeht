@@ -178,12 +178,35 @@ fn an_event_heard_while_the_state_was_being_read_is_not_overwritten_by_the_older
 }
 
 #[test]
-fn the_wish_in_a_settings_change_moves_the_switch_and_ends_its_wait() {
+fn a_settings_change_does_not_end_the_switch_wait_before_the_power_event() {
+    let mut power = loaded(status(PowerState::Held, true), 20);
+    power.ask(false);
+    assert!(power.setting_changed(setting::POWER_KEEP_AWAKE, &json!(false)));
+    let waiting = power.view();
+    assert_eq!(
+        (waiting.busy, waiting.on),
+        (true, false),
+        "must stay pending and not jump back while the lock is still held"
+    );
+    power.changed(status(PowerState::Off, false));
+    let settled = power.view();
+    assert_eq!(
+        (settled.busy, settled.on, settled.look),
+        (false, false, Look::Off)
+    );
+}
+
+#[test]
+fn a_fresh_status_after_reconnect_is_not_dropped_when_a_settings_change_arrived_first() {
     let mut power = loaded(status(PowerState::Off, false), 20);
-    power.ask(true);
+    power.begin_load();
     assert!(power.setting_changed(setting::POWER_KEEP_AWAKE, &json!(true)));
+    power.apply(Event::Loaded {
+        status: status(PowerState::Held, true),
+        floor: 30,
+    });
     let view = power.view();
-    assert_eq!((view.busy, view.on), (false, true));
+    assert_eq!((view.look, view.floor), (Look::On, 30));
 }
 
 #[test]
@@ -274,10 +297,15 @@ fn the_requests_are_settings_under_the_keys_the_engine_names() {
 }
 
 #[test]
-fn a_read_that_fails_is_silent_and_a_change_that_fails_ends_the_wait() {
+fn a_read_that_fails_is_silent_and_only_a_switch_refusal_ends_the_wait() {
     assert_eq!(Command::Load.failure(), None);
     assert!(Command::Load.failure_is_shown_in_place());
     assert_eq!(Command::SetKeepAwake(true).failure(), Some(Event::Refused));
+    assert_eq!(
+        Command::SetBatteryFloor(50).failure(),
+        None,
+        "a refused battery floor change does not end the switch wait"
+    );
     assert!(!Command::SetBatteryFloor(50).failure_is_shown_in_place());
 }
 

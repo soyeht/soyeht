@@ -25,6 +25,8 @@ public struct AgentPaneView: Sendable {
   public var authMethods: [AuthMethod] = []
   /// Why the last sign-in did not finish; cleared when the next one starts or succeeds.
   public var signInFailure: String?
+  /// Whether a sign-in or sign-out request is in flight for this pane.
+  public internal(set) var accountRequestUnderWay = false
   public var harnessSwitch: AgentHarnessSwitchView?
   /// How many switches of the pane were started while it was held here.
   public internal(set) var switchesStarted = 0

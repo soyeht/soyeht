@@ -484,3 +484,52 @@ private func statusValue(_ state: PowerState, asked: Bool) -> JsonValue {
   #expect(client.problem == nil)
   #expect(client.power.pendingKeepAwake == nil)
 }
+
+@MainActor @Test func aFloorEventHeardDuringLoadIsNotOverwrittenByTheOlderReply() async {
+  let client = EngineClient(socket: "/tmp/power-replica.sock")
+  let newer = Setting.powerBatteryFloorPercentChoices[3]
+  let older = Setting.powerBatteryFloorPercentChoices[0]
+  client.requestStub = { method, params in
+    switch method {
+    case .powerStatus: return statusValue(.off, asked: false)
+    case .settingsGet:
+      client.applySettingsChanged(
+        SettingsChangedEvent(
+          eventId: "1", at: "2026-12-18T00:00:00Z", key: Setting.powerBatteryFloorPercent,
+          value: .integer(Int64(newer))))
+      return .object(["key": params["key"], "value": .integer(Int64(older))])
+    default: throw ClientFailure.invalidFrame
+    }
+  }
+
+  await client.power.load(through: client)
+
+  #expect(client.power.batteryFloorPercent == newer)
+}
+
+@MainActor @Test func anOlderFloorAnswerDoesNotOverwriteANewerChoiceOrEvent() async {
+  let client = EngineClient(socket: "/tmp/power-replica.sock")
+  let first = Setting.powerBatteryFloorPercentChoices[3]
+  let second = Setting.powerBatteryFloorPercentChoices[1]
+  var firstContinuation: CheckedContinuation<JsonValue, Error>?
+  client.requestStub = { _, params in
+    if params["value"] == .integer(Int64(first)) {
+      return try await withCheckedThrowingContinuation { firstContinuation = $0 }
+    }
+    return .object(["key": params["key"], "value": params["value"]])
+  }
+
+  let slow = Task { await client.power.setBatteryFloor(first, through: client) }
+  while firstContinuation == nil { await Task.yield() }
+
+  _ = await client.power.setBatteryFloor(second, through: client)
+  #expect(client.power.batteryFloorPercent == second)
+
+  firstContinuation?.resume(
+    returning: .object([
+      "key": .string(Setting.powerBatteryFloorPercent), "value": .integer(Int64(first)),
+    ]))
+  _ = await slow.value
+
+  #expect(client.power.batteryFloorPercent == second)
+}

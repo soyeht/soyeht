@@ -43,7 +43,10 @@ struct SkillsPreferencesPanel: View {
         }
       }
     }
-    .task { await run { try await client.loadSkills(workspaceId: nil) } }
+    .task(id: client.connected) {
+      guard client.connected || listing == nil else { return }
+      await run { try await client.loadSkills(workspaceId: nil) }
+    }
     .appSheet(isPresented: $drafting) { SkillDraftSheet(client: client, isPresented: $drafting) }
     .questionSheet(
       pendingDelete.map { .deletingSkill(name: $0.name, about: $0.path) }
@@ -110,8 +113,9 @@ private struct SkillDraftSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       PreferenceSheetHeader(
-        title: "New skill", summary: "Reusable instructions every agent in Soyeht can load."
-      ) { isPresented = false }
+        title: "New skill", summary: "Reusable instructions every agent in Soyeht can load.",
+        canCancel: !submitting
+      ) { if !submitting { isPresented = false } }
       PreferenceSheetField(client, "Name · required", text: $name, prompt: "lowercase-with-hyphens")
       PreferenceSheetField(
         client, "When to use it · required", text: $summary,
@@ -131,11 +135,13 @@ private struct SkillDraftSheet: View {
     .padding(MacTheme.Space.x24)
     .macSheetSurface(.skillDraft)
     .foregroundStyle(MacTheme.ink)
-    .closesOnEscape { isPresented = false }
+    .interactiveDismissDisabled(submitting)
+    .closesOnEscape { if !submitting { isPresented = false } }
     .accessibilityIdentifier("skill-draft")
   }
 
   private func create() {
+    guard !submitting else { return }
     submitting = true
     failure = nil
     Task {
