@@ -180,6 +180,14 @@
       var opened = [try await window(of: shown)]
       while opened.count < windows { opened.append(try await window(of: shown)) }
       defer { for (window, _) in opened { window.close() } }
+      func shownNow() -> Testing.Comment {
+        let fields = opened.map { (window: NSWindow, field: NSTextField) -> String in
+          let editor = field.currentEditor()?.string ?? "none"
+          let first = window.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+          return "\(field.stringValue), editor \(editor), keyboard \(first)"
+        }
+        return Testing.Comment(rawValue: "seen \(model.seen), text \(model.text), fields \(fields)")
+      }
       var field = try typing(into: opened[0].1, of: opened[0].0)
       field.insertText("ask", replacementRange: field.selectedRange())
       #expect(await settles(within: 10000) { model.seen.last == "ask" })
@@ -190,7 +198,7 @@
         await settles(within: 10000) {
           !(model.taken.isEmpty && remote.problem == nil) && model.text == "ask"
             && opened.allSatisfy { $0.1.stringValue == "ask" }
-        }, "\(model.seen)")
+        }, shownNow())
       // A view that was not drawn meanwhile never sees the path, but every view sees a text that
       // stays. Its guard is an `onChange` of the same update as the one that records the text, so
       // no guard has the path still to come.
@@ -199,7 +207,7 @@
         await settles(within: 10000) {
           model.seen.filter { $0 == "ask again" }.count >= windows
             && opened.allSatisfy { $0.1.stringValue == "ask again" }
-        }, "\(model.seen)")
+        }, shownNow())
       #expect(model.text == "ask again")
       if sendsBytes {
         #expect(model.taken.map(\.path) == [path] && remote.problem == nil, "\(model.seen)")
