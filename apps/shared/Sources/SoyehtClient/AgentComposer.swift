@@ -120,7 +120,7 @@ struct AgentComposer<HarnessControl: View>: View {
       if plan.showsDictation {
         AgentDictationButton(dictation: dictation, style: style)
       }
-      sendButton(controls.action)
+      sendButton(controls)
     }
   }
 
@@ -188,12 +188,20 @@ struct AgentComposer<HarnessControl: View>: View {
 
   /// On a paired device Return adds a line to the multi-line prompt, so Command-Return
   /// sends from a hardware keyboard. The Mac keeps Return to send.
-  @ViewBuilder private func sendButton(_ action: AgentComposerAction) -> some View {
+  @ViewBuilder private func sendButton(_ controls: AgentComposerControls) -> some View {
     let button = AgentComposerActionButton(
-      action: action, style: style, send: submit, stop: { client.cancelAgent(paneId) }
+      action: controls.action, style: style, send: submit, stop: { client.cancelAgent(paneId) }
     )
     #if os(iOS)
-      button.keyboardShortcut(.return, modifiers: .command)
+      button.background {
+        // Of two composers side by side, the one that is typed in.
+        if focus.wrappedValue {
+          Button("Send message", action: submit)
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(!controls.canSend)
+            .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+        }
+      }
     #else
       // Racing a prompt is the Mac's for now; the phone's composer is unchanged (contract 30).
       button.contextMenu {
@@ -315,7 +323,7 @@ struct AgentComposer<HarnessControl: View>: View {
     /// taking the keyboard left the cursor. So it is put there at once, as a click would, and again
     /// a turn later: the field can take the keyboard, and select its text, after this is told.
     func giveBack(_ offset: Int, in text: String) {
-      guard offset <= text.count else { return }
+      guard !text.isEmpty, offset <= text.count else { return }
       place(at: offset, in: text)
       given = (offset, text)
       put(offset, in: text)

@@ -230,7 +230,7 @@ fn auth_response(
     changes.clear_failed_probes = ok;
     let reason = result
         .err()
-        .map(|error| error.message)
+        .map(|error| error.cause())
         .unwrap_or_else(|| "Sign-in completed".into());
     changes.events.push(super::authentication::auth_finished(
         &saved.pane.pane_id,
@@ -549,7 +549,7 @@ pub(crate) fn prompt_response(
             }
         }
         Err(error) => {
-            let clean = prompt_errors::clean_agent_error(&error.message);
+            let clean = prompt_errors::reason(&error);
             let failure = prompt_errors::Failure::Rpc(error.code);
             prompt_errors::report(store, saved, state, changes, &clean, failure, timestamp)?;
             TurnStopReason::Error
@@ -621,7 +621,7 @@ pub fn response(
                 state,
                 saved,
                 changes,
-                result.map(|_| ()).map_err(|error| error.message),
+                result.map(|_| ()).map_err(|error| error.cause()),
             );
         }
         Purpose::Initialize => {

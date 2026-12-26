@@ -181,14 +181,16 @@ public final class AgentPromptDrafts {
     beforeSend()
     let sent = (
       prompt: expanding(text),
-      files: attachments(for: paneId, linkHostFiles: client.sharesHostFiles).take()
+      files: attachments(for: paneId, linkHostFiles: client.sharesHostFiles).take(),
+      web: client.agentWebDrafts.removeValue(forKey: paneId)
     )
     Task {
       do {
-        try await client.deliverPrompt(paneId, text: sent.prompt, attachments: sent.files)
+        try await client.deliverPrompt(
+          paneId, text: sent.prompt, attachments: sent.files, web: sent.web)
       } catch {
         finishFlight(flight, for: paneId)
-        restore(typed: typed, files: sent.files, to: paneId, client: client)
+        restore(typed: typed, files: sent.files, web: sent.web, to: paneId, client: client)
         client.tell(error)
         return
       }
@@ -212,13 +214,15 @@ public final class AgentPromptDrafts {
 
   /// Puts a refused prompt back in its composer, in front of whatever was typed since.
   private func restore(
-    typed: String, files: [AgentAttachmentDraft], to paneId: String, client: EngineClient
+    typed: String, files: [AgentAttachmentDraft], web: AgentWebAttachmentDraft?,
+    to paneId: String, client: EngineClient
   ) {
     guard client.panes.contains(where: { $0.paneId == paneId }) else { return }
     let since = text(for: paneId)
     let blank = since.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     set(blank ? typed : typed + "\n\n" + since, for: paneId)
     attachments(for: paneId, linkHostFiles: client.sharesHostFiles).restore(files)
+    client.restoreWebAttachmentDraft(web, for: paneId)
   }
 
   func discard(_ paneId: String) {

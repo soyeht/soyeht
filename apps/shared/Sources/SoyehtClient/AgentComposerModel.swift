@@ -76,6 +76,8 @@ public struct AgentComposerControls: Equatable, Sendable {
   /// Share of the context window in use, 0...1, when the harness reported it.
   public let contextFraction: Double?
   public let action: AgentComposerAction
+  /// A message can be sent or queued right now.
+  public let canSend: Bool
   /// Return queues the message behind the running turn.
   public let queuesOnSubmit: Bool
   public let placeholder: String
@@ -106,15 +108,24 @@ public struct AgentComposerControls: Equatable, Sendable {
     contextFraction = usage.flatMap(Self.fraction)
     let running = state?.isTurnRunning ?? false
     let starting = switching.flatMap { $0.kind == .starting ? $0.title : nil }
+    canSend = hasDraft && connected && starting == nil
     action =
       running && starting == nil
       ? .stop(enabled: state != .cancelling && connected)
-      : .send(enabled: hasDraft && connected && starting == nil)
+      : .send(enabled: canSend)
     queuesOnSubmit = running && starting == nil
     placeholder =
       starting
       ?? (running ? "Queue a message for \(harnessName)…" : "Message \(harnessName)…")
-    configurable = operation == nil && connected && starting == nil
+    configurable = Self.isConfigurable(
+      connected: connected, operation: operation, switching: starting != nil)
+  }
+
+  /// Whether the composer's menus and Shift-Tab accept a configuration change.
+  public static func isConfigurable(
+    connected: Bool, operation: ConfigOperation?, switching: Bool
+  ) -> Bool {
+    connected && operation == nil && !switching
   }
 
   /// The rounded percentage the ring's label shows ("18%").

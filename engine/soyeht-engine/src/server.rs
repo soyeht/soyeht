@@ -17,7 +17,7 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_platform::{
-    fs::{ENGINE_LOCK, LockError, lock_singleton},
+    fs::{ENGINE_LOCK, LockError, lock_singleton_at_start},
     local::{BindError, asynchronous::Listener},
     log,
     shutdown::Stop,
@@ -85,7 +85,7 @@ pub struct Config {
 }
 
 fn singleton(directory: &Path) -> crate::errors::Result<File> {
-    match lock_singleton(directory, ENGINE_LOCK) {
+    match lock_singleton_at_start(directory, ENGINE_LOCK) {
         Ok(lock) => Ok(lock),
         Err(LockError::Held) => Err(Error::AlreadyRunning),
         Err(LockError::Io(error)) => Err(error.into()),
