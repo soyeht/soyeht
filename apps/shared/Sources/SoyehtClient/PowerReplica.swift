@@ -47,6 +47,9 @@ public final class PowerReplica: ClientReplica {
   /// How many `power.changed` events were applied. A reply to `power.status` that was asked for
   /// before the latest of them is older than what the replica holds and is dropped.
   private(set) var eventsApplied: UInt64 = 0
+  /// How many battery-floor events or newer choices have occurred. A reply asked for before the
+  /// latest of them is older than what the replica holds and is dropped.
+  private(set) var floorEventsApplied: UInt64 = 0
 
   /// What the "approve" button does, from the person's click: registers the helper when the
   /// system does not know it yet (the system shows its notice of a background item), then opens
@@ -149,6 +152,27 @@ public final class PowerReplica: ClientReplica {
     batteryFloorPercent = percent
   }
 
+  /// The floor an event brought: the engine's newest word.
+  func applyFloorEvent(_ value: JsonValue) {
+    guard let percent = value.int, Setting.powerBatteryFloorPercentChoices.contains(percent) else {
+      return
+    }
+    floorEventsApplied &+= 1
+    batteryFloorPercent = percent
+  }
+
+  /// Marks a newer floor choice so an older in-flight reply cannot overwrite it.
+  func beginFloorChange() -> UInt64 {
+    floorEventsApplied &+= 1
+    return floorEventsApplied
+  }
+
+  /// A reply to `settings.get` or `settings.set` for the battery floor asked for at `askedAt`.
+  func applyFloorReply(_ value: JsonValue, askedAt: UInt64) {
+    guard floorEventsApplied == askedAt else { return }
+    applyFloor(value)
+  }
+
   func beginChange(keepAwake wish: Bool) -> Bool {
     guard pendingKeepAwake == nil else { return false }
     pendingKeepAwake = wish
@@ -171,6 +195,8 @@ public final class PowerReplica: ClientReplica {
     forgetHelper()
     batteryFloorPercent = Self.defaultBatteryFloorPercent
     pendingKeepAwake = nil
+    eventsApplied &+= 1
+    floorEventsApplied &+= 1
   }
 
   func cancelInFlight() {

@@ -356,6 +356,9 @@ impl Workbench {
             self.settle_switch(cx);
             self.choose_first_harness(cx);
         }
+        if self.prefs_open() {
+            self.sync_harness_loads(false);
+        }
         if repaint {
             cx.notify();
         }

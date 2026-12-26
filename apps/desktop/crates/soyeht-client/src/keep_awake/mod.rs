@@ -52,11 +52,11 @@ pub struct KeepAwake {
     floor: Option<i64>,
     /// The position of the switch the person asked for, until the engine answers.
     pending: Option<bool>,
-    /// The engine has told the state (`power.changed`, or the wish in `settings.changed`) since the
-    /// connection was made. Every state a read answers was sent as an event on the same ordered
-    /// connection before the answer, so an event heard in that window is the answer or newer than
-    /// it. The engine sends an event only when the state really changes, so a state taken from an
-    /// older reply would never be put right.
+    /// The engine has told the state (`power.changed`) since the connection was made. Every state
+    /// a read answers was sent as an event on the same ordered connection before the answer, so an
+    /// event heard in that window is the answer or newer than it. The engine sends an event only
+    /// when the state really changes, so a state taken from an older reply would never be put
+    /// right.
     heard_status: bool,
     /// The same for the floor, from `settings.changed`.
     heard_floor: bool,
@@ -126,13 +126,11 @@ impl KeepAwake {
             }
             setting::POWER_KEEP_AWAKE => {
                 // The wish changed, here or on another device: follow it, whatever the state
-                // that goes with it is, which `power.changed` brings.
+                // that goes with it is, which `power.changed` brings. The switch keeps waiting
+                // for `power.changed` or its own answer, and a `power.status` read is still
+                // needed for the rest of the state.
                 if let (Some(status), Some(wish)) = (self.status.as_mut(), value.as_bool()) {
                     status.keep_awake = wish;
-                    self.heard_status = true;
-                    if self.pending == Some(wish) {
-                        self.pending = None;
-                    }
                 }
                 true
             }

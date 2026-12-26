@@ -76,6 +76,10 @@ pub struct Prefs {
     pub skill_to_delete: Option<String>,
     /// The cloud provider forms of the Voice panel.
     pub(crate) cloud: crate::cloud_form::CloudUi,
+    /// Harnesses for which `LoadPreferences` has been asked while Preferences is open.
+    loaded_preference_harnesses: Vec<String>,
+    /// Available harnesses for which `LoadCatalogue` has been asked while Preferences is open.
+    loaded_catalogue_harnesses: Vec<String>,
 }
 
 /// How wide the sheet of Preferences is in a window of `window` points: as wide as the Mac's,
@@ -140,6 +144,21 @@ impl Prefs {
         self.mode_menu_dismissed = Some((harness, now));
         true
     }
+
+    /// Closes the lists and questions inside Preferences.
+    fn close_popups(&mut self) {
+        self.status_open = None;
+        self.mode_menu = None;
+        self.mode_menu_dismissed = None;
+        self.skill_to_delete = None;
+    }
+
+    /// The sheet closed: what is typed in a form stays, all else goes.
+    pub(crate) fn close(&mut self) {
+        self.close_popups();
+        self.loaded_preference_harnesses.clear();
+        self.loaded_catalogue_harnesses.clear();
+    }
 }
 
 impl Workbench {
@@ -154,23 +173,10 @@ impl Workbench {
     }
 
     pub(crate) fn begin_prefs(&mut self, cx: &mut Context<Self>) {
-        self.prefs.cloud = crate::cloud_form::CloudUi::default();
+        self.prefs.loaded_preference_harnesses.clear();
+        self.prefs.loaded_catalogue_harnesses.clear();
         self.send(Command::LoadHarnesses { rescan: false });
-        let harnesses: Vec<String> = self
-            .state
-            .harnesses()
-            .iter()
-            .map(|harness| harness.id.clone())
-            .collect();
-        self.send(Command::LoadPreferences { harnesses });
-        let available: Vec<String> = self
-            .state
-            .available_harnesses()
-            .map(|harness| harness.id.clone())
-            .collect();
-        for harness in available {
-            self.send(Command::LoadCatalogue { harness });
-        }
+        self.sync_harness_loads(true);
         self.send(Command::LoadUsage);
         self.send(Command::LoadSkills { workspace_id: None });
         self.send(Command::LoadReadiness);
@@ -178,15 +184,51 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Loads saved permission modes and catalogues for any harnesses that arrived or became
+    /// available while Preferences is open.
+    pub(crate) fn sync_harness_loads(&mut self, initial: bool) {
+        let harnesses: Vec<String> = self
+            .state
+            .harnesses()
+            .iter()
+            .map(|harness| harness.id.clone())
+            .collect();
+        if initial
+            || harnesses
+                .iter()
+                .any(|id| !self.prefs.loaded_preference_harnesses.contains(id))
+        {
+            self.send(Command::LoadPreferences {
+                harnesses: harnesses.clone(),
+            });
+            self.prefs.loaded_preference_harnesses = harnesses;
+        }
+        let available: Vec<String> = self
+            .state
+            .available_harnesses()
+            .map(|harness| harness.id.clone())
+            .collect();
+        for harness in available {
+            if !self.prefs.loaded_catalogue_harnesses.contains(&harness) {
+                self.send(Command::LoadCatalogue {
+                    harness: harness.clone(),
+                });
+                self.prefs.loaded_catalogue_harnesses.push(harness);
+            }
+        }
+    }
+
     pub(crate) fn select_section(&mut self, section: Section, cx: &mut Context<Self>) {
         // Choosing the panel that is open keeps what is half typed in it.
-        if self.prefs.section != Some(section) {
-            self.prefs.cloud = crate::cloud_form::CloudUi::default();
+        if self.prefs.section() != section {
+            self.prefs.close_popups();
+            crate::cloud_form::forget_keys(self, cx);
+        } else {
+            self.prefs.status_open = None;
+            self.prefs.mode_menu = None;
+            self.prefs.skill_to_delete = None;
         }
         self.prefs.section = Some(section);
-        self.prefs.status_open = None;
-        self.prefs.mode_menu = None;
-        self.prefs.skill_to_delete = None;
         if section == Section::Voice {
             self.look_at_voice_models();
         }
@@ -272,20 +314,24 @@ impl Workbench {
     /// Opens the form that makes a skill.
     pub(crate) fn begin_skill(&mut self, cx: &mut Context<Self>) {
         let palette = self.theme.palette();
-        let field = |cx: &mut Context<Self>| {
+        // Return creates the skill, but adds a line in its instructions.
+        let field = |many_lines: bool, cx: &mut Context<Self>| {
             let field = new_form_field(palette, cx);
-            cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| {
-                if *event == ComposerEvent::Dismiss {
-                    this.cancel_skill(cx);
+            cx.subscribe(&field, move |this, field, event, cx| match event {
+                ComposerEvent::Submit if many_lines => {
+                    field.update(cx, |field, cx| field.insert("\n", cx));
                 }
+                ComposerEvent::Submit => this.create_skill(cx),
+                ComposerEvent::Dismiss => this.cancel_skill(cx),
+                ComposerEvent::Attach => {}
             })
             .detach();
             field
         };
         let form = SkillForm {
-            name: field(cx),
-            description: field(cx),
-            instructions: field(cx),
+            name: field(false, cx),
+            description: field(false, cx),
+            instructions: field(true, cx),
             submitting: None,
         };
         self.focus_field_when_drawn(&form.name, cx);
@@ -497,5 +543,140 @@ mod tests {
             },
             |ticket| soyeht_client::Event::SkillCreated { ticket },
         );
+    }
+
+    /// A window with Preferences open and nothing chosen in them.
+    fn opened(cx: &mut gpui::TestAppContext) -> gpui::Entity<Workbench> {
+        let workbench = crate::workbench::machines::testing::agent_window(cx);
+        workbench.update(cx, |this, cx| this.toggle_menu(Menu::Settings, cx));
+        workbench
+    }
+
+    /// Starts a skill with a name typed, and gives the field of the name.
+    fn named_skill(
+        this: &mut Workbench,
+        cx: &mut Context<Workbench>,
+    ) -> gpui::Entity<crate::composer_field::ComposerField> {
+        this.select_section(Section::Skills, cx);
+        this.begin_skill(cx);
+        let name = this.prefs.skill_form.as_ref().unwrap().name.clone();
+        name.update(cx, |field, cx| field.replace("review", cx));
+        name
+    }
+
+    #[gpui::test]
+    fn closing_preferences_closes_its_permission_menu(cx: &mut gpui::TestAppContext) {
+        let workbench = opened(cx);
+        workbench.update(cx, |this, cx| {
+            this.toggle_mode_menu("claude", cx);
+            assert_eq!(this.prefs.mode_menu.as_deref(), Some("claude"));
+            this.close_menu(cx);
+            assert_eq!(this.prefs.mode_menu, None);
+
+            this.toggle_menu(Menu::Overflow, cx);
+            assert!(this.escape_menu(cx));
+            assert!(!this.menus.any_open(), "Escape was not eaten");
+
+            this.toggle_menu(Menu::Overflow, cx);
+            this.dismiss_menu(cx);
+            assert!(!this.menus.any_open(), "outside click was not eaten");
+        });
+    }
+
+    #[gpui::test]
+    fn escape_on_another_section_keeps_the_hidden_skill_draft(cx: &mut gpui::TestAppContext) {
+        let workbench = opened(cx);
+        workbench.update(cx, |this, cx| {
+            let name = named_skill(this, cx);
+            this.select_section(Section::Harnesses, cx);
+            assert!(this.escape_menu(cx));
+            assert!(!this.prefs_open());
+            assert!(this.prefs.skill_form.is_some());
+            assert_eq!(name.read(cx).draft().text(), "review");
+        });
+    }
+
+    #[gpui::test]
+    fn drafts_survive_section_change_and_outside_click_without_secret_key(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let workbench = opened(cx);
+        workbench.update(cx, |this, cx| {
+            let name = named_skill(this, cx);
+            let form = this.prefs.skill_form.as_ref().unwrap();
+            let instructions = form.instructions.clone();
+            instructions.update(cx, |_, cx| cx.emit(ComposerEvent::Submit));
+
+            this.select_section(Section::Voice, cx);
+            crate::cloud_form::begin(this, cx);
+            let cloud_name = this.prefs.cloud.form.as_ref().unwrap().name.clone();
+            // The field itself, as its undo history holds the key too.
+            let key = |this: &Workbench| this.prefs.cloud.form.as_ref().unwrap().key.clone();
+            let typed = key(this);
+            cloud_name.update(cx, |field, cx| field.replace("Speech", cx));
+            typed.update(cx, |field, cx| field.replace("sk-secret", cx));
+
+            this.select_section(Section::Harnesses, cx);
+            assert_eq!(cloud_name.read(cx).draft().text(), "Speech");
+            assert_ne!(key(this), typed);
+            assert_eq!(key(this).read(cx).draft().text(), "");
+
+            key(this).update(cx, |field, cx| field.replace("sk-secret", cx));
+            this.dismiss_menu(cx);
+            assert!(!this.prefs_open());
+            assert_eq!(name.read(cx).draft().text(), "review");
+            // Return in the instructions was a new line.
+            assert_eq!(instructions.read(cx).draft().text(), "\n");
+            assert_eq!(cloud_name.read(cx).draft().text(), "Speech");
+            assert_eq!(key(this).read(cx).draft().text(), "");
+        });
+        // Re-opening Preferences kept the draft and did not clear it.
+        workbench.read_with(cx, |this, cx| {
+            let form = this.prefs.cloud.form.as_ref().unwrap();
+            assert_eq!(form.name.read(cx).draft().text(), "Speech");
+        });
+    }
+
+    #[gpui::test]
+    fn preferences_loads_modes_and_catalogues_when_harnesses_arrive_or_grow(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let harness = |id: &str, available: bool| -> soyeht_protocol::HarnessInfo {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "available": available,
+                "capabilities": [], "options": [], "authMethods": []
+            }))
+            .unwrap()
+        };
+        let workbench = opened(cx);
+        workbench.update(cx, |this, cx| {
+            assert!(this.prefs.loaded_preference_harnesses.is_empty());
+            assert!(this.prefs.loaded_catalogue_harnesses.is_empty());
+
+            for _ in 0..10 {
+                if this.state.harness_list(None) == soyeht_client::HarnessList::Failed {
+                    break;
+                }
+                this.apply(vec![soyeht_client::Event::HarnessesFailed], cx);
+            }
+            this.apply(
+                vec![soyeht_client::Event::Harnesses(
+                    vec![harness("claude", true), harness("codex", false)],
+                    None,
+                )],
+                cx,
+            );
+            assert_eq!(this.prefs.loaded_preference_harnesses, ["claude", "codex"]);
+            assert_eq!(this.prefs.loaded_catalogue_harnesses, ["claude"]);
+
+            this.apply(
+                vec![soyeht_client::Event::Harnesses(
+                    vec![harness("claude", true), harness("codex", true)],
+                    None,
+                )],
+                cx,
+            );
+            assert_eq!(this.prefs.loaded_catalogue_harnesses, ["claude", "codex"]);
+        });
     }
 }

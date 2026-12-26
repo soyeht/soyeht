@@ -44,18 +44,23 @@ impl Workbench {
     /// Escape: closes a list or form inside Preferences first, else the open menu. Returns
     /// whether anything closed, so the key is not passed on.
     pub(crate) fn escape_menu(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.prefs.mode_menu.take().is_some() {
-            cx.notify();
-            return true;
-        }
-        if self.prefs_open() && self.prefs.skill_form.is_some() {
-            self.cancel_skill(cx);
-            return true;
-        }
-        if self.prefs_open() && (self.prefs.cloud.form.is_some() || self.prefs.cloud.key.is_some())
-        {
-            crate::cloud_form::cancel(self, cx);
-            return true;
+        if self.prefs_open() {
+            if self.prefs.mode_menu.take().is_some() {
+                cx.notify();
+                return true;
+            }
+            if self.prefs.section() == crate::prefs::Section::Skills
+                && self.prefs.skill_form.is_some()
+            {
+                self.cancel_skill(cx);
+                return true;
+            }
+            if self.prefs.section() == crate::prefs::Section::Voice
+                && (self.prefs.cloud.form.is_some() || self.prefs.cloud.key.is_some())
+            {
+                crate::cloud_form::cancel(self, cx);
+                return true;
+            }
         }
         if !self.menus.any_open() {
             return false;
@@ -77,12 +82,12 @@ impl Workbench {
         }
     }
 
-    /// Drops state that belongs only to a menu once that menu is no longer open: the cloud forms
-    /// of Preferences (typed keys, undo history, armed buttons) and the harness switch draft.
+    /// Drops state that belongs only to a menu once that menu is no longer open: the transient
+    /// popups and secret keys of Preferences and the harness switch draft.
     fn on_menu_changed(&mut self, restore: bool, cx: &mut Context<Self>) {
         if !self.prefs_open() {
-            self.prefs.cloud = crate::cloud_form::CloudUi::default();
-            self.prefs.skill_form = None;
+            self.prefs.close();
+            crate::cloud_form::forget_keys(self, cx);
         }
         if self.switch.as_ref().is_some_and(|draft| {
             !self
@@ -100,7 +105,7 @@ impl Workbench {
     pub(crate) fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
         let now = Instant::now();
         // A list inside Preferences closes before the panel does.
-        if self.prefs.dismiss_mode_menu(now) {
+        if self.prefs_open() && self.prefs.dismiss_mode_menu(now) {
             cx.notify();
             return;
         }

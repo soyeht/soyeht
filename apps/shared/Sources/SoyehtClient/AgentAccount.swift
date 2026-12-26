@@ -141,12 +141,25 @@ public struct AgentAccountItem: Equatable, Identifiable, Sendable {
 }
 
 extension EngineClient {
+  private func runAccountRequest(
+    _ paneId: String,
+    clearFailure: Bool = false,
+    _ work: @escaping @MainActor () async throws -> Void
+  ) {
+    guard agentPanes[paneId]?.accountRequestUnderWay != true else { return }
+    agentPanes[paneId, default: AgentPaneView()].accountRequestUnderWay = true
+    if clearFailure { agentPanes[paneId]?.signInFailure = nil }
+    perform {
+      defer { self.agentPanes[paneId]?.accountRequestUnderWay = false }
+      try await work()
+    }
+  }
+
   /// Starts a sign-in. A pane that is already signed in switches to the account the person
   /// chooses; the engine restarts its session afterwards and keeps the conversation.
   public func startAgentAuthentication(_ paneId: String, methodId: String?) {
-    agentPanes[paneId, default: AgentPaneView()].signInFailure = nil
     let (asked, workspaceId) = (shownWorkspaceId, pane(paneId)?.workspaceId)
-    perform {
+    runAccountRequest(paneId, clearFailure: true) {
       let result = try await self.mutation(
         .paneAuthStart,
         PaneAuthStartParams(
@@ -182,7 +195,7 @@ extension EngineClient {
 
   /// Asks the agent to forget its account; it then asks for a sign-in again.
   public func signOutAgent(_ paneId: String) {
-    perform {
+    runAccountRequest(paneId) {
       _ = try await self.mutation(
         .paneAuthLogout,
         PaneAuthLogoutParams(paneId: paneId, idempotencyKey: UUID().uuidString))
