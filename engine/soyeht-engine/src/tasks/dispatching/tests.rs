@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    tasks::rules::tests::task_fixture,
+    tasks::rules::tests::{attempt_fixture, task_fixture},
     test_panes::{Answering, connect_as, core_with_workspace, insert_agent_pane},
 };
 use soyeht_protocol::{Attempt, Comment, TaskMove, TaskState, event, limits};
@@ -36,12 +36,7 @@ fn open_attempt(n: u32, pane: Option<&str>) -> Attempt {
     Attempt {
         n,
         pane_id: pane.unwrap_or("none").into(),
-        harness: "test".into(),
-        model: "model".into(),
-        start: "2026-09-11T00:00:00Z".into(),
-        end: None,
-        result: None,
-        summary: None,
+        ..attempt_fixture(&task_fixture(TaskState::InProgress))
     }
 }
 

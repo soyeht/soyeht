@@ -1,16 +1,19 @@
 //! The worktree of a dispatched task, which `wt` creates off the Core lock (ADR 0079).
 
-use super::retry::{self, Step};
+use super::retry::{self, Step, WorktreeOutcome};
 use crate::{
     core::Core,
     errors::{self, Result},
     model,
-    offload::SharedPort,
+    offload::{Done, SharedPort},
     tasks::worktree::{PreparedWorktree, WorktreePort},
 };
 use soyeht_protocol::{RpcError, Task};
 use soyeht_store::tasks::DispatchCheckpoint;
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+};
 
 /// A reserved dispatch whose worktree `wt` creates off the Core lock.
 pub(super) struct WorktreeRequest {
@@ -37,22 +40,94 @@ pub(super) fn prepare(core: &mut Core, task: &Task) -> Result<()> {
     let retries = &core.supervisor_retry.dispatch_retries;
     let (due, last) = retries.last(Step::Worktree, task, core.now_ms());
     if due {
-        let claimed = task.clone();
-        let reserved = wanted.reserved.clone();
-        core.spawn_background(
-            Step::Worktree.job(task),
-            move || wanted.prepare(),
-            move |core, prepared| {
-                // A failed try is on the task already, so the job has nothing to report.
-                let Ok(Some(checkpoint)) = record(core, &claimed, reserved, prepared)? else {
-                    return Ok(());
-                };
-                let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
-                core.advance_task_dispatch(workspace, task_id, checkpoint, None)
-            },
-        )?;
+        start(core, task, wanted)?;
     }
     last
+}
+
+/// Runs one worktree job per attempt of `task`, or joins the one already running, and returns
+/// its completion signal (when still running off the lock) and settled outcome handle.
+pub(super) fn start(
+    core: &mut Core,
+    task: &Task,
+    wanted: WorktreeRequest,
+) -> Result<(Option<Arc<Done>>, WorktreeOutcome)> {
+    let job = Step::Worktree.job(task);
+    if let Some(done) = core.background.done_of(&job) {
+        let outcome = core
+            .supervisor_retry
+            .dispatch_retries
+            .in_flight(task)
+            .ok_or_else(|| errors::internal("Running worktree job has no outcome handle"))?;
+        return Ok((Some(done), outcome));
+    }
+    let outcome: WorktreeOutcome = Arc::new(Mutex::new(None));
+    core.supervisor_retry
+        .dispatch_retries
+        .track_in_flight(task, Arc::clone(&outcome));
+    let claimed = task.clone();
+    let reserved = wanted.reserved.clone();
+    let settled = Arc::clone(&outcome);
+    // Only a job on a thread of its own has a signal a request can wait for.
+    core.background.run_alone(&job);
+    if let Err(error) = core.spawn_background(
+        job.clone(),
+        move || wanted.prepare(),
+        move |core, prepared| finish(core, &claimed, reserved, prepared, &settled),
+    ) {
+        core.supervisor_retry.dispatch_retries.clear_in_flight(task);
+        return Err(error);
+    }
+    Ok((core.background.done_of(&job), outcome))
+}
+
+pub(super) fn outcome(outcome: &WorktreeOutcome) -> Result<()> {
+    let settled = outcome
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    match settled {
+        Some(Ok(())) => Ok(()),
+        Some(Err(rpc)) => Err(errors::Error::RecordedRpc(rpc)),
+        None => Err(errors::internal("Task worktree creation timed out")),
+    }
+}
+
+fn set_outcome(outcome: &WorktreeOutcome, value: std::result::Result<(), RpcError>) {
+    *outcome.lock().unwrap_or_else(PoisonError::into_inner) = Some(value);
+}
+
+fn finish(
+    core: &mut Core,
+    claimed: &Task,
+    reserved: DispatchCheckpoint,
+    prepared: Result<PreparedWorktree>,
+    outcome: &WorktreeOutcome,
+) -> Result<()> {
+    let recorded = record(core, claimed, reserved, prepared);
+    core.supervisor_retry
+        .dispatch_retries
+        .clear_in_flight(claimed);
+    match recorded {
+        Ok(Ok(checkpoint)) => {
+            set_outcome(outcome, Ok(()));
+            if let Some(checkpoint) = checkpoint {
+                let (workspace, task_id) = (&claimed.workspace_id, &claimed.task_id);
+                core.advance_task_dispatch(workspace, task_id, checkpoint, None)?;
+            }
+            Ok(())
+        }
+        Ok(Err(rpc)) => {
+            set_outcome(outcome, Err(rpc));
+            // A failed try is on the task already, so the job has nothing to report.
+            Ok(())
+        }
+        Err(error) => {
+            let rpc = errors::wire(error);
+            set_outcome(outcome, Err(rpc.clone()));
+            Err(errors::Error::RecordedRpc(rpc))
+        }
+    }
 }
 
 /// The worktree a dispatch still waits for, if its checkpoint is reserved.
