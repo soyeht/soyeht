@@ -36,24 +36,28 @@ private func streamInfo() -> StreamInfo {
   #expect(!streams.isReplaying("pane-a"))
 }
 
-@MainActor @Test func aReplayedCopyRequestNeverReachesTheClipboard() {
+@MainActor @Test func aReplayedCopyRequestAndBellNeverFireWhileLiveOnesDo() {
   let client = EngineClient(socket: "/tmp/sn-render-only/engine.sock")
   var copied: [String] = []
+  var bells = 0
   var replaying = true
   let host = TerminalHost(
-    client: client, acceptsInput: true,
+    client: client, acceptsInput: true, ringBell: { bells += 1 },
     writeClipboard: { text, _ in copied.append(text) }, isReplaying: { replaying })
   let view = TerminalView(frame: .zero)
   host.attach(view, refresh: false)
-  // The same bytes, as an OSC 52 write the program sent: base64("copied text") then BEL.
-  let sequence = Array("\u{1b}]52;c;Y29waWVkIHRleHQ=\u{07}".utf8)
+  // OSC 52 write of base64("copied text") terminated by BEL, plus a standalone BEL.
+  let copySeq = Array("\u{1b}]52;c;Y29waWVkIHRleHQ=\u{07}".utf8)
+  let bellSeq = Array("\u{07}".utf8)
 
   host.clipboardCopy(source: view, content: Data("direct".utf8))
-  view.feed(byteArray: sequence[...])
-  #expect(copied.isEmpty)
+  view.feed(byteArray: copySeq[...])
+  view.feed(byteArray: bellSeq[...])
+  #expect(copied.isEmpty && bells == 0)
 
   replaying = false
   host.clipboardCopy(source: view, content: Data("direct".utf8))
-  view.feed(byteArray: sequence[...])
-  #expect(copied == ["direct", "copied text"])
+  view.feed(byteArray: copySeq[...])
+  view.feed(byteArray: bellSeq[...])
+  #expect(copied == ["direct", "copied text"] && bells == 1)
 }

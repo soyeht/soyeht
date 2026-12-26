@@ -724,6 +724,9 @@ fn what_the_terminal_answers_on_its_own_does_not_end_a_question_but_a_key_does()
         b"\x1b]10;rgb:ffff/ffff/ffff\x07",
         b"\x1b]11;rgb:0000/0000/0000\x1b\\",
         b"\x1b[I\x1b[24;80R\x1b[?62;c",
+        b"\x1b[<35;10;20M",
+        b"\x1b[<64;10;20M",
+        b"\x1b[<65;10;20M",
     ] {
         input_sent(&mut rig.core, &pane, &typed(report));
         assert!(
@@ -731,8 +734,15 @@ fn what_the_terminal_answers_on_its_own_does_not_end_a_question_but_a_key_does()
             "{report:?}"
         );
     }
-    // A key of a person, alone or after a report, ends it.
-    for key in [&b"\x1b"[..], b"\x1b[A", b"y", b"\x1b[1;1Rn", b"\x1b[1;1"] {
+    // A key or a click of a person, alone or after a report, ends it.
+    for key in [
+        &b"\x1b"[..],
+        b"\x1b[A",
+        b"y",
+        b"\x1b[1;1Rn",
+        b"\x1b[1;1",
+        b"\x1b[<0;10;20M",
+    ] {
         let (mut rig, _, _) = asking();
         let pane = rig.pane.clone();
         input_sent(&mut rig.core, &pane, &typed(key));

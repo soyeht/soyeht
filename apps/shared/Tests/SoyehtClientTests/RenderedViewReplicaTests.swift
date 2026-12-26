@@ -275,6 +275,16 @@ private typealias Fixture = RenderedViewFixture
   #expect(!replica.noteChange(PaneViewChangedEvent(paneId: "p", state: .live, lastSeq: "4")))
 }
 
+@MainActor @Test func aChangeForAViewThatIsNotStartedReadsOnceAndNotAgainOnceStarted() throws {
+  let (replica, _) = shown()
+  let same = PaneViewChangedEvent(paneId: "p", state: .live, lastSeq: "3")
+  _ = try replica.apply(
+    Fixture.page(items: [Fixture.item("a", seq: 3)], started: false, idle: false))
+  #expect(replica.noteChange(same), "a view not started yet reads once when the prompt is found")
+  _ = try replica.apply(Fixture.page(items: [], lastSeq: 3, started: true, idle: true))
+  #expect(!replica.noteChange(same), "a view that is started does not read for every event")
+}
+
 // MARK: The beat
 
 @MainActor @Test func theBeatReadsWhileTheViewIsShownAndStopsWhenItIsNot() async throws {

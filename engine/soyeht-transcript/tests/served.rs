@@ -410,3 +410,31 @@ fn a_server_that_answers_with_an_error_is_told_apart_by_its_http_status() {
 fn a_session_id_of_the_server_is_a_session_id() {
     assert!(soyeht_transcript::is_session_id(SESSION));
 }
+
+#[test]
+fn an_unknown_block_in_an_opencode_reply_does_not_drop_the_rest() {
+    let mut source = listing("unused");
+    let message = json!({
+        "id": "msg_1", "type": "assistant", "time": {"created": 2},
+        "content": [
+            {"type": "text", "text": "Before."},
+            {"type": "patch", "files": ["a.rs"]},
+            {"type": "text", "text": "After."}
+        ]
+    });
+    let step = source.read(&page(&[message]));
+    assert_eq!(step.ignored, 1);
+    let ids: Vec<_> = step.drafts.iter().filter_map(|d| d.item_id()).collect();
+    assert_eq!(ids, ["msg_1#0", "msg_1#2"]);
+}
+
+#[test]
+fn an_opencode_user_message_without_text_gives_no_empty_bubble() {
+    let mut source = listing("unused");
+    let image_only = json!({
+        "id": "msg_1", "type": "user", "text": "", "files": [{"path": "a.png"}],
+        "time": {"created": 1}
+    });
+    let step = source.read(&page(&[image_only]));
+    assert!(step.drafts.is_empty() && step.ignored == 0);
+}

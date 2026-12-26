@@ -9,10 +9,19 @@
 use soyeht_platform::fs::OpenOptionsPrivateExt as _;
 use soyeht_transcript::is_session_id;
 use std::{
-    fs::{File, OpenOptions},
+    fs::{File, Metadata, OpenOptions},
     io::{self, Read, Seek, SeekFrom},
     path::Path,
+    time::SystemTime,
 };
+
+/// The length and modification time of the log at the last read, so an unchanged log is not read
+/// and scanned again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Seen {
+    len: u64,
+    modified: SystemTime,
+}
 
 /// How much of the end of a log is read: the newest lines, never the whole file.
 const TAIL_BYTES: u64 = 256 * 1024;
@@ -36,36 +45,51 @@ const MARKERS: &[&str] = &[
 /// Opens `log` to read, and to empty it when it has grown too much, as a file and nothing else: a
 /// link is not followed, and a pipe or a device is refused after it is opened without waiting for a
 /// writer (a pipe at the log's path would otherwise hold the step for ever).
-fn open(log: &Path) -> io::Result<File> {
+fn open(log: &Path) -> io::Result<(File, Metadata)> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .open_no_follow(log)?;
-    if !file.metadata()?.is_file() {
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "A harness log is not a file",
         ));
     }
-    Ok(file)
+    Ok((file, metadata))
 }
 
 /// The conversation the newest message of the log that names one is about. A log that is not there
-/// yet, or says none, gives `None`. A log grown past its cap is emptied after it is read, through
-/// the handle it was read with.
-pub(super) fn conversation(log: &Path) -> io::Result<Option<String>> {
-    let mut file = match open(log) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+/// yet, has not changed since `seen`, or says none gives `None`. A log grown past its cap is
+/// emptied after it is read, through the handle it was read with.
+pub(super) fn conversation(log: &Path, seen: &mut Option<Seen>) -> io::Result<Option<String>> {
+    let (mut file, metadata) = match open(log) {
+        Ok(opened) => opened,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            *seen = None;
+            return Ok(None);
+        }
         Err(error) => return Err(error),
     };
-    let length = file.metadata()?.len();
+    let length = metadata.len();
+    // ignored: a filesystem with no modification time reads the log each time.
+    let current = metadata.modified().ok().map(|modified| Seen {
+        len: length,
+        modified,
+    });
+    if current.is_some() && current == *seen {
+        return Ok(None);
+    }
     file.seek(SeekFrom::Start(length.saturating_sub(TAIL_BYTES)))?;
     let mut bytes = Vec::new();
     (&file).take(TAIL_BYTES).read_to_end(&mut bytes)?;
     let found = newest(&String::from_utf8_lossy(&bytes));
     if length > LOG_CAP_BYTES {
         file.set_len(0)?;
+        *seen = None;
+    } else {
+        *seen = current;
     }
     Ok(found)
 }
@@ -154,7 +178,7 @@ mod tests {
         std::fs::write(&real, line(&format!("Created conversation {A}"))).unwrap();
         let link = folder.join("link.log");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(conversation(&link).is_err());
+        assert!(conversation(&link, &mut None).is_err());
         let pipe = folder.join("pipe.log");
         let made = std::process::Command::new("mkfifo")
             .arg(&pipe)
@@ -162,12 +186,12 @@ mod tests {
             .unwrap();
         assert!(made.success());
         // It returns at once: a pipe nobody writes to would hold a blocking open for ever.
-        assert!(conversation(&pipe).is_err());
-        assert_eq!(conversation(&real).unwrap().as_deref(), Some(A));
+        assert!(conversation(&pipe, &mut None).is_err());
+        assert_eq!(conversation(&real, &mut None).unwrap().as_deref(), Some(A));
         let big = folder.join("big.log");
         let file = std::fs::File::create(&big).unwrap();
         file.set_len(LOG_CAP_BYTES + 1).unwrap();
-        assert_eq!(conversation(&big).unwrap(), None);
+        assert_eq!(conversation(&big, &mut None).unwrap(), None);
         assert_eq!(std::fs::metadata(&big).unwrap().len(), 0);
     }
 
@@ -182,13 +206,31 @@ mod tests {
     fn a_log_that_is_not_there_yet_says_none_and_a_long_one_is_read_from_its_end() {
         let folder = crate::test_paths::scratch_folder("logtold");
         let log = folder.join("agy.log");
-        assert_eq!(conversation(&log).unwrap(), None);
+        assert_eq!(conversation(&log, &mut None).unwrap(), None);
         let filler = line("Language server listening on random port at 49843 for HTTPS (gRPC)");
         let mut text = line(&format!("Created conversation {B}"));
         text.push_str(&filler.repeat((TAIL_BYTES as usize / filler.len()) + 2));
         text.push_str(&line(&format!("Created conversation {A}")));
         std::fs::write(&log, text).unwrap();
-        assert_eq!(conversation(&log).unwrap().as_deref(), Some(A));
+        assert_eq!(conversation(&log, &mut None).unwrap().as_deref(), Some(A));
+    }
+
+    #[test]
+    fn an_unchanged_log_is_not_read_again_until_its_length_or_time_changes() {
+        let folder = crate::test_paths::scratch_folder("logskip");
+        let log = folder.join("agy.log");
+        let first = line(&format!("Created conversation {A}"));
+        std::fs::write(&log, &first).unwrap();
+        let mut seen = None;
+        assert_eq!(conversation(&log, &mut seen).unwrap().as_deref(), Some(A));
+        assert!(seen.is_some());
+        // Unchanged length and mtime: skipped.
+        assert_eq!(conversation(&log, &mut seen).unwrap(), None);
+        // Changed length: read again.
+        let second = format!("{first}{}", line(&format!("Streaming conversation {B}")));
+        std::fs::write(&log, &second).unwrap();
+        assert_eq!(conversation(&log, &mut seen).unwrap().as_deref(), Some(B));
+        assert_eq!(conversation(&log, &mut seen).unwrap(), None);
     }
 
     /// A step for a pane whose harness names its conversation in its log (the harness of the step
@@ -205,6 +247,7 @@ mod tests {
             path: None,
             follower: None,
             log: Some(log.to_path_buf()),
+            log_seen: None,
         }
     }
 

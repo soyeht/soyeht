@@ -202,6 +202,22 @@ public final class PaneSizeClaims: ClientReplica {
   }
 }
 
+extension PaneSizeClaims {
+  /// Header chip of a terminal pane while another device holds its size (contract 28, section 6).
+  public struct Chip: Equatable, Sendable {
+    public let title, help, accessibilityLabel, accessibilityHint: String
+    public let releasing: Bool
+
+    public init(device: String, releasing: Bool = false) {
+      title = "Sized by \(device)"
+      help = "\(device) shows this terminal at its own size. Click to take the size back."
+      accessibilityLabel = title
+      accessibilityHint = "Takes the size back"
+      self.releasing = releasing
+    }
+  }
+}
+
 extension TerminalGrid {
   /// Within what the engine sizes a pane to.
   var clamped: TerminalGrid {

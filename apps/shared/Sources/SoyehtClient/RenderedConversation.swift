@@ -62,6 +62,7 @@ enum RenderedRow: Identifiable, Sendable {
     case .cancelled: "Stopped"
     case .max_tokens: "The reply reached its length limit"
     case .refusal: "The model declined to answer"
+    case .error: "The reply ended with an error"
     default: nil
     }
   }
