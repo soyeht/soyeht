@@ -14,7 +14,7 @@ use serde_json::Value;
 use soyeht_protocol::{
     Device, DevicePairDecideParams, DevicePairDecideResult, DevicePairStartParams,
     DevicePairStartResult, DevicePairedDraft, DeviceRevokeParams, DeviceRevokeResult,
-    DeviceRevokedDraft, Role, limits, method, pairing_link,
+    DeviceRevokedDraft, Role, event, limits, method, pairing_link,
 };
 use uuid::Uuid;
 
@@ -217,6 +217,8 @@ fn device_revoke(core: &mut Core, connection: &str, method: &str, params: &Value
     Ok(result)
 }
 
+pub(super) const WINDOW_USED: &str = "Pairing code already used";
+
 fn device_pair_decide(
     core: &mut Core,
     connection: &str,
@@ -240,37 +242,27 @@ fn device_pair_decide(
             "A pairing request is decided in the window that opened it",
         ));
     }
+    let now = core.now_unix();
+    let mut refused = Vec::new();
     let held = pending.clone();
     pending.approved = Some(approve);
     if approve {
-        let available = StorePort::pair_window_active(&core.store, &pending.code, core.now_unix())
-            .map_err(errors::storage)?;
-        if !available {
+        if !StorePort::pair_window_active(&core.store, &pending.code, now)
+            .map_err(errors::storage)?
+        {
             return Err(errors::unauthorized("Pairing code expired or already used"));
         }
         if asks_for_code {
             core.check_approval_code(&held, decide.approval_code.as_deref())?;
         }
         pending.token = Some(auth::token().map_err(|error| errors::internal(error.to_string()))?);
-        pending.device = Some(Device {
-            device_id: Uuid::new_v4().to_string(),
-            name: pending.shown_name(),
-            fingerprint: auth::fingerprint(&public),
-            revoked: false,
-            kind: pending.kind.clone(),
-            // Where the person's code is asked for, a device is dated and named for where it
-            // came from, so that adding one is not silent (ADR 0164). The Mac writes neither.
-            added_at: asks_for_code
-                .then(|| crate::device_notices::time_text(core.now_unix()))
-                .transpose()?,
-            node: asks_for_code.then(|| pending.node_name.clone()).flatten(),
-        });
+        pending.device = Some(approved_device(core, &pending, &public, asks_for_code)?);
+        refused = other_window_requests(core, &pending.code, id, now)?;
     }
     let decided = model::to_value(&DevicePairDecideResult {
         request_id: decide.request_id.clone(),
         approved: approve,
     })?;
-    let now = core.now_unix();
     let paired = pending
         .device
         .as_ref()
@@ -303,16 +295,200 @@ fn device_pair_decide(
                 events.extend(paired);
             }
             tx.update_pair_request(id, &pending)?;
+            for other in &refused {
+                tx.update_pair_request(&other.id, other)?;
+            }
             Ok((decided, events))
         })?
         .result;
-    core.pairing.codes.forget(id);
-    for (connection, _) in core
-        .clients
-        .iter()
-        .filter(|(_, c)| c.pair_request.as_deref() == Some(id))
-    {
-        core.send_pair_result(connection, &pending)?;
-    }
+    notify_pair_decision(core, &pending, &refused)?;
     Ok(result)
+}
+
+fn approved_device(
+    core: &Core,
+    pending: &Pending,
+    public: &ed25519_dalek::VerifyingKey,
+    asks_for_code: bool,
+) -> Result<Device> {
+    Ok(Device {
+        device_id: Uuid::new_v4().to_string(),
+        name: pending.shown_name(),
+        fingerprint: auth::fingerprint(public),
+        revoked: false,
+        kind: pending.kind.clone(),
+        // Where the person's code is asked for, a device is dated and named for where it
+        // came from, so that adding one is not silent (ADR 0164). The Mac writes neither.
+        added_at: asks_for_code
+            .then(|| crate::device_notices::time_text(core.now_unix()))
+            .transpose()?,
+        node: asks_for_code.then(|| pending.node_name.clone()).flatten(),
+    })
+}
+
+/// Every other undecided request on `code`, marked denied because the window has been consumed.
+fn other_window_requests(
+    core: &Core,
+    code: &str,
+    approved_id: &str,
+    now: i64,
+) -> Result<Vec<Pending>> {
+    let active: Vec<Pending> =
+        StorePort::active_pair_requests(&core.store, now).map_err(errors::storage)?;
+    let mut refused = Vec::new();
+    for mut other in active {
+        if other.code == code && other.id != approved_id && other.approved.is_none() {
+            other.approved = Some(false);
+            refused.push(other);
+        }
+    }
+    Ok(refused)
+}
+
+/// Tells the device of `decided` its answer, and those of `refused` that the code is used up; the
+/// windows that show a refused one are told too.
+fn notify_pair_decision(core: &mut Core, decided: &Pending, refused: &[Pending]) -> Result<()> {
+    let used = refused.iter().map(|other| (other, Some(WINDOW_USED)));
+    for (request, reason) in std::iter::once((decided, None)).chain(used) {
+        core.pairing.codes.forget(&request.id);
+        for (connection, _) in core
+            .clients
+            .iter()
+            .filter(|(_, client)| client.pair_request.as_deref() == Some(request.id.as_str()))
+        {
+            core.send_pair_result_with(connection, request, reason)?;
+        }
+        if reason.is_some() && request.proved {
+            let payload = model::to_value(&core.pair_result_event(request, reason))?;
+            core.transient_event(event::PAIR_RESULT, payload)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{dispatch::Outcome, outbox};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use ed25519_dalek::SigningKey;
+    use serde_json::{Value, json};
+    use soyeht_protocol::{device_auth, frame::Frame};
+
+    fn fresh_key() -> String {
+        Uuid::new_v4().to_string()
+    }
+
+    /// A device that asked to pair with the code of one window.
+    struct Asking {
+        connection: String,
+        told: outbox::Receiver,
+        request: String,
+        proof: String,
+    }
+
+    impl Asking {
+        fn begin(core: &mut Core, code: &str, name: &str) -> Self {
+            let (outbox, told) = outbox::channel();
+            let connection = core.connect(false, false, outbox).unwrap();
+            let public = SigningKey::from_bytes(&seed(name)).verifying_key();
+            let params = json!({"code": code, "deviceName": name, "idempotencyKey": fresh_key(),
+                "devicePublicKey": STANDARD.encode(public.as_bytes())});
+            let begun = core
+                .pair_serve(&connection, method::PAIR_BEGIN, &params, None)
+                .unwrap();
+            let challenge = STANDARD
+                .decode(begun["challenge"].as_str().unwrap())
+                .unwrap();
+            let challenge = challenge.try_into().unwrap();
+            Self {
+                connection,
+                told,
+                request: begun["requestId"].as_str().unwrap().to_owned(),
+                proof: device_auth::pair_proof(code, public.as_bytes(), &challenge, name).unwrap(),
+            }
+        }
+
+        fn prove(&self, core: &mut Core) -> Value {
+            let params = json!({"requestId": self.request, "proof": self.proof,
+                "idempotencyKey": fresh_key()});
+            core.pair_serve(&self.connection, method::PAIR_PROVE, &params, None)
+                .unwrap()
+        }
+    }
+
+    fn seed(name: &str) -> [u8; 32] {
+        [name.as_bytes()[0]; 32]
+    }
+
+    async fn drain(told: &mut outbox::Receiver) -> Vec<String> {
+        let mut messages = Vec::new();
+        let wait = std::time::Duration::from_millis(20);
+        while let Ok(Ok(Some(message))) = tokio::time::timeout(wait, told.next()).await {
+            if let Frame::Json(bytes) = message.frame {
+                messages.push(String::from_utf8_lossy(&bytes).into_owned());
+            }
+        }
+        messages
+    }
+
+    fn says_used(messages: &[String], request: &str) -> bool {
+        messages.iter().any(|message| {
+            [event::PAIR_RESULT, request, WINDOW_USED]
+                .iter()
+                .all(|part| message.contains(part))
+        })
+    }
+
+    fn waiting(core: &Core, window: &str) -> usize {
+        let view = core.pending_pair_view(window).unwrap();
+        view.as_array().unwrap().len()
+    }
+
+    #[tokio::test]
+    async fn approving_one_request_refuses_the_others_of_its_window_now_and_when_they_prove() {
+        let directory = std::env::temp_dir().join(format!("soyeht-pair-two-{}", fresh_key()));
+        std::fs::create_dir(&directory).unwrap();
+        let mut core = Core::open(&directory).unwrap();
+        let (outbox, mut window_told) = outbox::channel();
+        let window = core.connect(true, true, outbox).unwrap();
+        let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
+            "client":"pair-test","clientVersion":"1","protocolVersion":1}});
+        assert!(matches!(
+            core.dispatch(&window, hello),
+            Ok(Outcome::Reply(_))
+        ));
+        core.clients.get_mut(&window).unwrap().events = true;
+        let start = json!({"idempotencyKey": fresh_key()});
+        let started = core
+            .device_request(&window, method::DEVICE_PAIR_START, &start)
+            .unwrap();
+        let code = started["code"].as_str().unwrap();
+
+        let allowed = Asking::begin(&mut core, code, "allowed");
+        let mut proved = Asking::begin(&mut core, code, "proved");
+        let mut late = Asking::begin(&mut core, code, "late");
+        let digits = allowed.prove(&mut core)["approvalCode"].clone();
+        proved.prove(&mut core);
+        assert_eq!(waiting(&core, &window), 2);
+
+        let mut decide = json!({"requestId": allowed.request, "approve": true,
+            "idempotencyKey": fresh_key()});
+        if digits.is_string() {
+            decide["approvalCode"] = digits;
+        }
+        core.device_request(&window, method::DEVICE_PAIR_DECIDE, &decide)
+            .unwrap();
+        assert_eq!(waiting(&core, &window), 0);
+        assert!(says_used(&drain(&mut proved.told).await, &proved.request));
+        assert!(says_used(&drain(&mut window_told).await, &proved.request));
+
+        // One that proves itself only now is told the same, and no window is asked about it.
+        drain(&mut late.told).await;
+        assert!(late.prove(&mut core)["approvalCode"].is_null());
+        assert!(says_used(&drain(&mut late.told).await, &late.request));
+        assert!(drain(&mut window_told).await.is_empty());
+        assert_eq!(waiting(&core, &window), 0);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 }

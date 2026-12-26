@@ -183,30 +183,41 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
         };
         notes.push(pick(palette, "linger", row, "Check again", None, cx, check));
     }
-    if row.target.is_some() {
-        let machine = row.id.clone();
-        let rule = machines::form::removal(wb, &row.id);
-        let pressed = wb
-            .menus
-            .is_armed(&machines::form::removal_key(&row.id, rule));
-        let text = if pressed && rule != RemovalRule::Refuse {
-            "Press again to remove"
+    if !row.local {
+        if wb.machines.is_removing(&row.id) {
+            notes.push(
+                menus::note(palette, "Removing\u{2026}")
+                    .debug_selector(|| format!("machine-remove-{}", row.id.as_str()))
+                    .into_any_element(),
+            );
         } else {
-            "Remove this machine"
-        };
-        let frame = menus::item(palette, &id("machine-remove", row.id.as_str()), text)
-            .debug_selector(|| format!("machine-remove-{}", row.id.as_str()));
-        notes.push(menus::on_click(frame, cx, move |this, click, cx| {
-            machines::form::remove(this, &machine, click.click_count(), cx)
-        }));
-        if let Some(words) = rule.note().filter(|_| pressed) {
-            notes.push(menus::note(palette, words).into_any_element());
-        }
-        if pressed
-            && rule != RemovalRule::Refuse
-            && let Some(words) = unsent::removal_note(wb, &row.id)
-        {
-            notes.push(menus::note(palette, words).into_any_element());
+            let machine = row.id.clone();
+            let rule = machines::form::removal(wb, &row.id);
+            let pressed = wb
+                .menus
+                .is_armed(&machines::form::removal_key(&row.id, rule));
+            let text = if pressed && rule != RemovalRule::Refuse {
+                "Press again to remove"
+            } else {
+                "Remove this machine"
+            };
+            let frame = menus::item(palette, &id("machine-remove", row.id.as_str()), text)
+                .debug_selector(|| format!("machine-remove-{}", row.id.as_str()));
+            notes.push(menus::on_click(frame, cx, move |this, click, cx| {
+                machines::form::remove(this, &machine, click.click_count(), cx)
+            }));
+            if let Some(words) = rule.note().filter(|_| pressed) {
+                notes.push(menus::note(palette, words).into_any_element());
+            }
+            if pressed && rule != RemovalRule::Refuse {
+                let warnings = [
+                    wb.machines.removal_warning(&row.id).map(str::to_owned),
+                    unsent::removal_note(wb, &row.id),
+                ];
+                for words in warnings.into_iter().flatten() {
+                    notes.push(menus::note(palette, words).into_any_element());
+                }
+            }
         }
     }
     if row.presence.changed_to().is_some() {
@@ -265,7 +276,7 @@ pub(super) fn away_stage(
         );
     }
     // Offered while a timer dials too: the person need not wait for it.
-    if presence.is_some_and(|presence| presence.words().is_some()) {
+    if presence.is_some_and(Presence::can_try_again) {
         let id = machine.clone();
         buttons = buttons.child(
             button("again", Role::Secondary, TRY_AGAIN)

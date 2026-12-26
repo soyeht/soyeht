@@ -68,6 +68,18 @@
       return (registry, launcher)
     }
 
+    /// A registry with one paired machine, `m1`, on the engine `e1`.
+    private func pairedMachine() throws -> (MachineRegistry, MachineHandle) {
+      let store = MemoryStore()
+      try store.save([SavedMachine(id: "m1", name: "Me", route: .paired, engineId: "e1")])
+      let vault = MemoryVault()
+      try vault.save(savedAccess(engineId: "e1"), machineId: "m1")
+      let registry = MachineRegistry(
+        local: EngineClient(socket: ""), store: store, launcher: nil, vault: vault)
+      let handle = try #require(registry.handles.first)
+      return (registry, handle)
+    }
+
     @Test func aMachineIsSavedWithItsFirstIdAndAnotherIdLaterIsAChangedEngine() async throws {
       let store = MemoryStore()
       let (registry, _) = try registry(
@@ -85,6 +97,12 @@
       #expect(await settles(within: 3000) { handle.client.routeProblem != nil })
       #expect(handle.client.connectionText == ClientPolicy.machineEngineChanged)
       #expect(handle.machine.engineId == "e1")
+      // Confirming changes nothing when the file cannot be written.
+      store.failing = true
+      #expect(throws: CocoaError.self) { try registry.confirmChange(of: handle.id) }
+      #expect(handle.client === first && handle.machine.engineId == "e1")
+      #expect(handle.client.connectionText == ClientPolicy.machineEngineChanged)
+      store.failing = false
       // Confirming records the new id, with a client that holds nothing of the old engine's.
       try registry.confirmChange(of: handle.id)
       #expect(handle.client !== first)
@@ -133,13 +151,7 @@
     }
 
     @Test func aPairedRouteToTheLocalEngineGivesWayAndTheLocalOneIsAdmitted() throws {
-      let store = MemoryStore()
-      try store.save([SavedMachine(id: "m1", name: "Me", route: .paired, engineId: "e1")])
-      let vault = MemoryVault()
-      try vault.save(savedAccess(engineId: "e1"), machineId: "m1")
-      let registry = MachineRegistry(
-        local: EngineClient(socket: ""), store: store, launcher: nil, vault: vault)
-      let handle = try #require(registry.handles.first)
+      let (registry, handle) = try pairedMachine()
       #expect(registry.local.identityGate?("e1") == .admitted)
       #expect(handle.status.state == .sameEngine)
       #expect(handle.status.text == ClientPolicy.machineSameEngine)
@@ -245,11 +257,36 @@
       let handle = try registry.add(name: "", target: "ana@box")
       store.failing = true
       await #expect(throws: CocoaError.self) { try await registry.remove(handle.id) }
+      #expect(!registry.removing.contains(handle.id))
       #expect(registry.handles.map(\.id) == [handle.id])
       store.failing = false
       try await registry.remove(handle.id)
-      #expect(registry.handles.isEmpty)
+      #expect(registry.handles.isEmpty && registry.removing.isEmpty)
       #expect(try store.load().isEmpty)
+    }
+
+    @Test func removingAMachineMarksItInFlightAndIgnoresDuplicateRemoval() async throws {
+      let (registry, handle) = try pairedMachine()
+      handle.client.connected = true
+      var reply: CheckedContinuation<JsonValue, any Error>?
+      var started: CheckedContinuation<Void, Never>?
+      var calls = 0
+      handle.client.requestStub = { method, _ in
+        guard method == .deviceRevoke else { throw ClientFailure.invalidFrame }
+        calls += 1
+        started?.resume()
+        started = nil
+        return try await withCheckedThrowingContinuation { reply = $0 }
+      }
+      let first = Task { try await registry.remove("m1") }
+      if reply == nil { await withCheckedContinuation { started = $0 } }
+      #expect(registry.removing.contains("m1"))
+      // A second concurrent removal does nothing and does not send another revoke.
+      let duplicate = try await registry.remove("m1")
+      #expect(duplicate == .removed && calls == 1)
+      reply?.resume(returning: .object(["deviceId": .string("d1")]))
+      let result = try await first.value
+      #expect(result == .removed && !registry.removing.contains("m1") && registry.handles.isEmpty)
     }
 
     @Test func aMachineThatCannotBeSavedIsNotHalfAdded() async throws {

@@ -386,7 +386,7 @@ impl Core {
         let scope = format!("pair:{}", auth::fingerprint(&public));
         let was_proved = pending.proved;
         pending.proved = true;
-        let events = if was_proved {
+        let events = if was_proved || pending.approved.is_some() {
             vec![]
         } else {
             vec![model::pending(&DevicePairRequestedDraft {
@@ -407,7 +407,11 @@ impl Core {
         .map_err(errors::storage)?;
         self.publish(&mutation.events)?;
         if pending.approved.is_some() {
-            self.send_pair_result(connection, &pending)?;
+            let reason = (pending.approved == Some(false)
+                && !StorePort::pair_window_active(&self.store, &pending.code, self.now_unix())
+                    .map_err(errors::storage)?)
+            .then_some(devices::WINDOW_USED);
+            self.send_pair_result_with(connection, &pending, reason)?;
         }
         // Added after the stored result is made, as `device.pair.start` adds `reachability`: a
         // replay is given the code from memory and the store never holds it.
@@ -435,17 +439,38 @@ impl Core {
         )
     }
 
-    fn send_pair_result(&self, connection: &str, pending: &Pending) -> Result<()> {
+    pub(crate) fn pair_result_event(
+        &self,
+        pending: &Pending,
+        reason: Option<&str>,
+    ) -> PairResultEvent {
         let approved = pending.approved == Some(true);
-        let result = PairResultEvent {
+        PairResultEvent {
             request_id: pending.id.clone(),
             approved,
             device_token: approved.then(|| pending.token.clone()).flatten(),
             device_id: approved
                 .then(|| pending.device.as_ref().map(|d| d.device_id.clone()))
                 .flatten(),
-            reason: (!approved).then(|| denial_text(self.approval()).into()),
-        };
+            reason: (!approved).then(|| {
+                reason
+                    .unwrap_or_else(|| denial_text(self.approval()))
+                    .into()
+            }),
+        }
+    }
+
+    pub(crate) fn send_pair_result(&self, connection: &str, pending: &Pending) -> Result<()> {
+        self.send_pair_result_with(connection, pending, None)
+    }
+
+    pub(crate) fn send_pair_result_with(
+        &self,
+        connection: &str,
+        pending: &Pending,
+        reason: Option<&str>,
+    ) -> Result<()> {
+        let result = self.pair_result_event(pending, reason);
         if let Some(client) = self.clients.get(connection) {
             client.outbox.send(model::notification(
                 event::PAIR_RESULT,

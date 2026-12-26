@@ -186,7 +186,10 @@ fn a_machine_that_answers_as_another_engine_reuses_nothing_until_the_person_conf
     std::thread::sleep(Duration::from_millis(1500));
     assert!(events.try_recv().is_err());
 
-    assert_eq!(session.set.confirm(&id, "new").as_deref(), Some("old"));
+    assert_eq!(
+        session.set.confirm(&id, "new").unwrap().as_deref(),
+        Some("old")
+    );
     let mut third = FakeEngine::greeting(session.pipes[0].open(), "new");
     // A new connection starts from a handshake and a snapshot of its own.
     third.handshake();
@@ -257,8 +260,54 @@ fn a_move_starts_from_the_machine_in_view_and_is_given_the_others_the_window_has
     assert_eq!(given, [mine.clone(), other]);
 
     // What the old engine offered is not the word of the one the person accepts in its place.
-    session.set.confirm(&id, "box-2");
+    session.set.confirm(&id, "box-2").unwrap();
     let given = told(&session.set.computers(&local));
     assert_eq!(given, [mine, ("gpu-box".into(), "box-2".into(), None)]);
+    session.finish();
+}
+
+#[test]
+fn confirming_an_engine_another_member_holds_writes_nothing_and_holds_it_as_same_engine() {
+    let mut session = session("confirm-same", &["a-box", "b-box"]);
+    let (first, second) = (session.add("a-box"), session.add("b-box"));
+    let (first_events, second_events) = (session.events(&first), session.events(&second));
+    let mut one = FakeEngine::greeting(session.pipes[0].open(), "e1");
+    one.handshake();
+    wait_for(&first_events, |e| matches!(e, Event::Connected(_)));
+    drop(one);
+    wait_for(&first_events, |e| matches!(e, Event::Disconnected(_)));
+    // First answers as "e2" and is held as Changed.
+    let mut changed = FakeEngine::greeting(session.pipes[0].open(), "e2");
+    assert!(
+        read_json::<serde_json::Value>(&mut changed.0)
+            .unwrap()
+            .is_none()
+    );
+    drop(changed);
+    wait_for(&first_events, |e| {
+        matches!(e, Event::Held(Held::Changed { .. }))
+    });
+    // Before the person confirms, second claims "e2".
+    let mut two = FakeEngine::greeting(session.pipes[1].open(), "e2");
+    two.handshake();
+    wait_for(&second_events, |e| matches!(e, Event::Connected(_)));
+    // Confirming first for "e2" is refused, writes nothing, and holds first as SameEngine.
+    assert_eq!(
+        session.set.confirm(&first, "e2"),
+        Err(soyeht_protocol::client_policy::MACHINE_SAME_ENGINE)
+    );
+    assert_eq!(session.set.saved()[0].engine_id.as_deref(), Some("e1"));
+    session.set.machine(&first).unwrap().engine.try_again();
+    let mut again = FakeEngine::greeting(session.pipes[0].open(), "e2");
+    assert!(
+        read_json::<serde_json::Value>(&mut again.0)
+            .unwrap()
+            .is_none()
+    );
+    drop(again);
+    wait_for(&first_events, |e| {
+        matches!(e, Event::Held(Held::SameEngine))
+    });
+    drop(two);
     session.finish();
 }
