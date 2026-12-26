@@ -49,7 +49,7 @@ public enum PairingCopy {
   /// `contracts/vectors/pairing-approval.json` holds the cases; the Rust client passes them too.
   public static func approvalCode(_ text: String) -> String? {
     let digits = text.utf8.filter { $0 != 0x20 }
-    guard digits.count == 6, digits.allSatisfy((0x30...0x39).contains) else { return nil }
+    guard digits.count == 6, digits.allSatisfy({ (0x30...0x39).contains($0) }) else { return nil }
     let shown = String(decoding: digits, as: UTF8.self)
     return "\(shown.prefix(3)) \(shown.suffix(3))"
   }
