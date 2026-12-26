@@ -685,16 +685,18 @@ impl Core {
         let mut updated = current.clone();
         updated.version = next_version(&updated)?;
         updated.executor = Some(request.preset);
-        updated.worktree = Some(TaskWorktree {
-            path: checkpoint
-                .worktree_path
-                .clone()
-                .ok_or_else(|| errors::internal("Dispatch checkpoint has no worktree"))?,
-            branch: checkpoint
-                .branch
-                .clone()
-                .ok_or_else(|| errors::internal("Dispatch checkpoint has no branch"))?,
-        });
+        if updated.worktree.is_none() {
+            updated.worktree = Some(TaskWorktree {
+                path: checkpoint
+                    .worktree_path
+                    .clone()
+                    .ok_or_else(|| errors::internal("Dispatch checkpoint has no worktree"))?,
+                branch: checkpoint
+                    .branch
+                    .clone()
+                    .ok_or_else(|| errors::internal("Dispatch checkpoint has no branch"))?,
+            });
+        }
         checkpoint.stage = "prompt_accepted".into();
         let movement = self
             .store

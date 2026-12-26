@@ -223,9 +223,9 @@ public enum UsageTimeText {
     return "Resets in \(duration(seconds))"
   }
 
-  public static func fetched(_ value: String) -> String {
+  public static func fetched(_ value: String, now: Date = Date()) -> String {
     guard let date = UsageTimestamp.date(from: value) else { return "time unavailable" }
-    let seconds = max(0, Date().timeIntervalSince(date))
+    let seconds = now.timeIntervalSince(date)
     if seconds < 60 { return "updated just now" }
     return "updated \(duration(seconds)) ago"
   }
@@ -239,8 +239,8 @@ public enum UsageTimeText {
   }
 
   /// "updated … ago" for a current reading, "as of HH:mm" for a stale one.
-  public static func age(of reading: UsageReading) -> String {
-    reading.state == .stale ? asOf(reading.fetchedAt) : fetched(reading.fetchedAt)
+  public static func age(of reading: UsageReading, now: Date = Date()) -> String {
+    reading.state == .stale ? asOf(reading.fetchedAt) : fetched(reading.fetchedAt, now: now)
   }
 
   static func duration(_ seconds: TimeInterval) -> String {

@@ -36,14 +36,16 @@ impl RaceUi {
         Some((&draft.prompt, &draft.chosen))
     }
 
-    /// A harness of the list was picked or put back. One past the most a race takes is refused.
-    pub fn toggle(&mut self, harness: &str) {
+    /// A harness of the list was picked or put back. Any previously chosen harness that is no
+    /// longer in `ready` is dropped so stale choices never count toward the limit.
+    pub fn toggle(&mut self, harness: &str, ready: &[&str]) {
         let Some(draft) = self.draft.as_mut() else {
             return;
         };
+        draft.chosen.retain(|id| ready.contains(&id.as_str()));
         if let Some(at) = draft.chosen.iter().position(|chosen| chosen == harness) {
             draft.chosen.remove(at);
-        } else if draft.chosen.len() < race::most_harnesses() {
+        } else if ready.contains(&harness) && draft.chosen.len() < race::most_harnesses() {
             draft.chosen.push(harness.to_owned());
         }
     }
@@ -73,17 +75,31 @@ mod tests {
     #[test]
     fn a_race_takes_the_most_harnesses_and_a_second_pick_puts_one_back() {
         let mut ui = RaceUi::default();
+        let all = ["a", "b", "c", "d", "e"];
         ui.begin("p", "Fix it".into());
-        for harness in ["a", "b", "c", "d", "e"] {
-            ui.toggle(harness);
+        for harness in all {
+            ui.toggle(harness, &all);
         }
         let (prompt, chosen) = ui.choices("p").unwrap();
         assert_eq!((prompt, chosen.len()), ("Fix it", race::most_harnesses()));
         assert!(!chosen.contains(&"e".to_owned()));
-        ui.toggle("b");
+        ui.toggle("b", &all);
         assert_eq!(ui.choices("p").unwrap().1, ["a", "c", "d"]);
         assert!(ui.choices("other").is_none());
         ui.end();
         assert!(ui.choices("p").is_none());
+    }
+
+    #[test]
+    fn toggle_drops_harnesses_that_are_no_longer_ready() {
+        let all = ["a", "b", "c", "d", "e"];
+        let mut ui = RaceUi::default();
+        ui.begin("p", "Fix it".into());
+        for id in ["a", "b", "c", "d"] {
+            ui.toggle(id, &all);
+        }
+        // `b` is no longer ready; picking `e` drops `b` and succeeds within the limit.
+        ui.toggle("e", &["a", "c", "d", "e"]);
+        assert_eq!(ui.choices("p").unwrap().1, ["a", "c", "d", "e"]);
     }
 }

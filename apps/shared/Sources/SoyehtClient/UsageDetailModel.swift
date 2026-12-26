@@ -44,11 +44,12 @@ public struct UsageDetailModel: Sendable {
   }
 
   /// `onThisMac` is false on a phone or tablet, where granting access means going to the Mac.
-  public init(_ reading: UsageReading, onThisMac: Bool) {
+  public init(_ reading: UsageReading, onThisMac: Bool, now: Date = Date()) {
     let presentation = UsagePresentation(reading)
+    let isStale = presentation.isStale
     providerName = reading.provider.displayName
     isCurrent = reading.state == .ok
-    footer = "Source: \(reading.source.displayName) · \(UsageTimeText.age(of: reading))"
+    footer = "Source: \(reading.source.displayName) · \(UsageTimeText.age(of: reading, now: now))"
     if let line = Self.activityLine(reading) {
       // A count of what the device recorded: no window, so no percentage and no bar.
       reset = UsageActivityText.reset
@@ -59,8 +60,7 @@ public struct UsageDetailModel: Sendable {
           symbol: "chart.bar"))
       return
     }
-    reset = UsageTimeText.reset(presentation.displayedWindow?.resetsAt)
-    let isStale = reading.state == .stale
+    reset = UsageTimeText.reset(presentation.displayedWindow?.resetsAt, now: now)
     switch (reading.state, reading.primary) {
     case (.login_needed, _):
       content = .notice(
@@ -74,7 +74,7 @@ public struct UsageDetailModel: Sendable {
           symbol: "lock"))
     case (_, let primary?):
       let rows = [primary, reading.secondary].compactMap { $0 }.map {
-        Row(window: $0, isStale: isStale)
+        Row(window: $0, isStale: isStale, now: now)
       }
       content = .windows(rows, hint: presentation.staleHint)
     default:
@@ -98,12 +98,12 @@ public struct UsageDetailModel: Sendable {
 }
 
 extension UsageDetailModel.Row {
-  fileprivate init(window: UsageWindow, isStale: Bool) {
+  fileprivate init(window: UsageWindow, isStale: Bool, now: Date) {
     let fraction = min(max(window.used, 0), 1)
     label = window.label
     self.fraction = fraction
     percentage = "\(Int((fraction * 100).rounded()))%"
-    reset = UsageTimeText.reset(window.resetsAt)
+    reset = UsageTimeText.reset(window.resetsAt, now: now)
     band = UsageBand(usedFraction: fraction)
     self.isStale = isStale
   }
