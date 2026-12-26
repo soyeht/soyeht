@@ -324,7 +324,7 @@ impl Workbench {
         if let Some(change) = self.state.config_change(pane_id, config_id, value) {
             self.send(change);
         }
-        self.menus.close();
+        self.close_menu(cx);
         cx.notify();
     }
 
@@ -385,7 +385,7 @@ impl Workbench {
             field.update(cx, |field, cx| field.clear(cx));
         }
         self.race.end();
-        self.menus.close();
+        self.close_menu(cx);
         cx.notify();
     }
 

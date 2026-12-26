@@ -105,6 +105,9 @@ struct PaneCard: View {
       }
     }
     .zIndex(showingAutomation || actionsMenu != nil ? 20 : 0)
+    .onChange(of: isVisible) { _, visible in
+      if !visible { actionsMenu = nil }
+    }
   }
 
   /// A panel a header control opens, over the card and inside it, under the header's trailing edge.

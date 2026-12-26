@@ -449,7 +449,8 @@ struct WorkspaceWindow: View {
     do {
       let companionWritingPaneId: String?
       if kind == .agent, case .split(let anchorPaneId, _) = draft.insertion.placement,
-        client.panes.first(where: { $0.paneId == anchorPaneId })?.mode == .writing
+        client.panes.first(where: { $0.paneId == anchorPaneId })?.mode == .writing,
+        draft.insertion.baseTree?.companion(ofWritingPane: anchorPaneId) == nil
       {
         companionWritingPaneId = anchorPaneId
       } else {

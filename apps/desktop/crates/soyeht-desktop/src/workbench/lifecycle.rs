@@ -13,7 +13,7 @@ impl Workbench {
         self.hide_start();
         self.state.select_workspace(workspace_id);
         self.announce_focus();
-        self.menus.close();
+        self.close_menu(cx);
         self.focus_request = self.state.focused_pane().map(|pane| pane.pane_id.clone());
         self.stage.reveal.clone_from(&self.focus_request);
         cx.notify();
@@ -22,7 +22,7 @@ impl Workbench {
     /// The close button of a workspace tab: it asks first when the workspace holds a pane, since
     /// they close with it, as the Mac and the iPhone do (`pane_close::workspace_confirmation`).
     pub(crate) fn request_close_workspace(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         // The files whose edits the close would lose, which the question names.
         let losing = self.state.panes_asked_about(workspace_id);
         match self.state.workspace_close_question(workspace_id, &losing) {
@@ -144,7 +144,7 @@ impl Workbench {
     /// the rail's Editor opens it. The tab that shows takes the keyboard; a workspace with no
     /// file open shows the project panel to pick one from.
     pub(crate) fn open_editor_place(&mut self, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if let Some(workspace_id) = self.state.selected_workspace_id() {
             let effects = self.state.editor_place(&workspace_id);
             self.select_destination(Destination::Editor, cx);
@@ -211,7 +211,7 @@ impl Workbench {
     /// Sends the command that opens the pane `ticket` waits for. A queue that refuses it releases
     /// the ticket at once.
     pub(crate) fn send_open(&mut self, command: Command, ticket: u64, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if !self.send(command) {
             self.state.apply(Event::OpenFailed { ticket });
         }
