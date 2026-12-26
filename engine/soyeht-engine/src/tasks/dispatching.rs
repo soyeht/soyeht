@@ -151,15 +151,16 @@ impl Core {
             return Ok(Outcome::Reply(result));
         };
         let claimed = super::api::task(&self.store, workspace, task_id)?;
-        let reserved = request.reserved.clone();
+        let (done, outcome) = worktree_step::start(self, &claimed, request)?;
         Ok(Outcome::Offload(Offload::new(
             "Task worktree creation timed out",
             WORKTREE_TIMEOUT,
-            move || request.prepare(),
-            move |core, prepared| {
-                worktree_step::record(core, &claimed, reserved, prepared)?
-                    .map_err(errors::Error::RecordedRpc)?;
+            move || Ok(done.map(|done| done.wait(WORKTREE_TIMEOUT))),
+            move |core, _| {
+                core.apply_background();
+                worktree_step::outcome(&outcome)?;
                 core.advance_dispatches_for(&claimed.workspace_id, &claimed.task_id)?;
+                retry::failure(core, &claimed.workspace_id, &claimed.task_id)?;
                 Ok(Outcome::Reply(result))
             },
         )))

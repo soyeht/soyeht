@@ -626,11 +626,11 @@ mod tests {
     use crate::{
         tasks::{
             revision::{ChangedSurface, SurfaceKind},
-            rules::tests::task_fixture,
+            rules::tests::{attempt_fixture, task_fixture},
         },
         test_panes::{core_with_workspace, insert_agent_pane},
     };
-    use soyeht_protocol::{Attempt, DriftLabel, TaskCheckState, TaskReviewState};
+    use soyeht_protocol::{DriftLabel, TaskCheckState, TaskReviewState};
 
     fn seed_review(
         change: &Change<'_>,
@@ -646,20 +646,7 @@ mod tests {
         task.owner_pane_id = Some(pane.into());
         change.insert_task(&task).unwrap();
         change
-            .insert_attempt(
-                "ws",
-                id,
-                &Attempt {
-                    n: task.current_attempt,
-                    pane_id: pane.into(),
-                    harness: "test".into(),
-                    model: "model".into(),
-                    start: "2026-09-11T00:00:00Z".into(),
-                    end: None,
-                    result: None,
-                    summary: None,
-                },
-            )
+            .insert_attempt("ws", id, &attempt_fixture(&task))
             .unwrap();
         let findings: Vec<_> = surfaces
             .iter()

@@ -394,7 +394,7 @@ pub(crate) fn next_version(task: &Task) -> Result<u32> {
 pub(crate) mod tests {
     use super::*;
     use crate::{errors, tasks::ports::testing::MemoryTaskStore};
-    use soyeht_protocol::{TaskCreateParams, TaskPriority, TaskUpdateParams};
+    use soyeht_protocol::{Attempt, TaskCreateParams, TaskPriority, TaskUpdateParams};
 
     pub(crate) fn task_fixture(state: TaskState) -> Task {
         Task {
@@ -424,6 +424,20 @@ pub(crate) mod tests {
             summary: None,
             contract_changes: None,
             out_of_scope_edits: None,
+        }
+    }
+
+    /// The running attempt of `task`, held by its owner.
+    pub(crate) fn attempt_fixture(task: &Task) -> Attempt {
+        Attempt {
+            n: task.current_attempt,
+            pane_id: task.owner_pane_id.clone().unwrap(),
+            harness: "test".into(),
+            model: "model".into(),
+            start: "2026-09-11T00:00:00Z".into(),
+            end: None,
+            result: None,
+            summary: None,
         }
     }
 

@@ -241,6 +241,10 @@ impl Core {
         let sender = self.agent_sender(connection)?;
         let sender_id = sender.pane_id.clone();
         let target_id = self.peer_target(&sender, params)?;
+        let text = peer::message_text(params)?;
+        if let Some(result) = self.repeated_mutation(connection, method, params)? {
+            return Ok(result);
+        }
         let target_id = target_id.as_str();
         let target = self.peer_pane(&sender_id, target_id)?;
         if target.pane.mode == PaneMode::Terminal {
@@ -260,7 +264,6 @@ impl Core {
         }
         let window = message_rate::admit_message(self, &sender_id, target_id)?;
         let message_rate::Window { now_ms, since_ms } = window;
-        let text = peer::message_text(params)?;
         let source = self.peer_source(&sender)?;
         let prompt_id = {
             let open: Vec<&PromptItem> = state.queue.iter().chain(&state.active).collect();
