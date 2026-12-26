@@ -33,6 +33,7 @@ import uniffi.soyeht_android.Overview
 import uniffi.soyeht_android.PaneKind
 import uniffi.soyeht_android.WorkspaceRow
 import uniffi.soyeht_android.TerminalKey
+import uniffi.soyeht_android.TerminalScroll
 import uniffi.soyeht_android.UsageGauge
 import uniffi.soyeht_android.deviceName
 import uniffi.soyeht_android.pairingOffer
@@ -493,6 +494,22 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     fun press(paneId: String, key: TerminalKey, control: Boolean = false, alt: Boolean = false, shift: Boolean = false) =
         core.pressKey(paneId, KeyPress(key, control, alt, shift))
+
+    fun scrollTerminal(
+        paneId: String,
+        lines: Float,
+        row: Int = 0,
+        column: Int = 0,
+        toBottom: Boolean = false,
+        allowProgram: Boolean = true,
+    ): TerminalScroll = core.scrollTerminal(
+        paneId,
+        lines,
+        row.coerceAtLeast(0).toUInt(),
+        column.coerceAtLeast(0).toUInt(),
+        toBottom,
+        allowProgram,
+    )
 
     fun markDraftsLoaded() {
         draftsLoaded = true
