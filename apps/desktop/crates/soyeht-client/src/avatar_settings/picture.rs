@@ -2,7 +2,7 @@
 //! (contract 19 section 2), and the small copy of it this device keeps to draw the picker.
 
 use crate::attachments::image_prep::{decode, encode_png, scaled};
-use image::imageops::FilterType;
+use image::{ImageDecoder, ImageReader, imageops::FilterType, metadata::Orientation};
 use soyeht_protocol::limits;
 use std::path::{Path, PathBuf};
 
@@ -57,7 +57,9 @@ impl AvatarPicture {
             return Err(PictureFailure::FileTooLarge);
         }
         let image = decode(data).ok_or(PictureFailure::Unreadable)?;
-        if let Some((width, height)) = accepted_png_size(data) {
+        if let Some((width, height)) = accepted_png_size(data)
+            && is_upright(data)
+        {
             return Ok(Self {
                 png: data.to_vec(),
                 width,
@@ -86,6 +88,17 @@ impl AvatarPicture {
         let image = decode(&self.png)?;
         encode_png(&scaled(&image, FACE_SIDE, FilterType::Triangle))
     }
+}
+
+/// Whether the picture carries no EXIF orientation that turns it.
+fn is_upright(data: &[u8]) -> bool {
+    let Ok(reader) = ImageReader::new(std::io::Cursor::new(data)).with_guessed_format() else {
+        return false;
+    };
+    let Ok(mut decoder) = reader.into_decoder() else {
+        return false;
+    };
+    matches!(decoder.orientation(), Ok(Orientation::NoTransforms))
 }
 
 /// The PNG header's size when `data` is a PNG the engine accepts as it is: the signature, then the

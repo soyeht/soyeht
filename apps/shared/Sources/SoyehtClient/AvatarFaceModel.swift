@@ -136,8 +136,10 @@ import SoyehtProtocol
     facts.busy = busy
     if let status = replica.models {
       let missing = status.models.filter { !$0.installed }
+      // An empty list with a failure means the builder could not report what is installed.
+      let unread = status.models.isEmpty && status.failure != nil
       facts.models = .init(
-        known: true, installed: missing.isEmpty, installing: status.installing,
+        known: true, installed: !unread && missing.isEmpty, installing: status.installing,
         failure: status.failure ?? missing.compactMap(\.reason).first, step: replica.modelStep,
         bytes: missing.reduce(0) { $0 + (Int($1.bytes ?? "0") ?? 0) })
     }
@@ -167,9 +169,11 @@ import SoyehtProtocol
 
   public func clearKey() async {
     guard let provider else { return }
+    // Send the address in use even when it is the provider's default: omitting it clears all keys.
+    let endpoint = address
     await run {
       try await self.replica.clearKey(
-        for: provider.id, endpoint: self.chosenEndpoint, through: self.client)
+        for: provider.id, endpoint: endpoint, through: self.client)
     }
   }
 

@@ -286,26 +286,31 @@ fn an_avatar_with_a_voice_of_its_own_brings_it_to_a_workspace_that_has_none_yet(
     assert_eq!(sheet(&state).draft.avatar_id, "a2");
 }
 
-#[test]
-fn a_save_renames_the_avatar_when_its_name_changed_and_then_gives_the_workspace_the_avatar() {
+/// The screen of `w`, its avatar given another name and another persona.
+fn renamed_with_persona() -> State {
     let mut state = replica(true);
     state.open_avatar_settings("w", &choices());
     edit(&mut state, |sheet, facts| {
         sheet.set_name("Ada Lovelace", facts);
         sheet.draft.persona = "Be warm.".to_owned();
     });
-    assert!(can_save(&state));
+    state
+}
+
+/// Saves, which first gives the workspace the avatar and sends nothing else.
+fn assigned_by_save(state: &mut State) -> commands::Assignment {
     let effects = state.save_avatar_settings(&choices());
-    assert!(matches!(
-        sent(&effects).as_slice(),
-        [Command::Rename { avatar_id, name }] if avatar_id == "a1" && name == "Ada Lovelace"
-    ));
-    assert!(sheet(&state).is_saving() && !can_save(&state));
-    let renamed = avatar("a1", "Ada Lovelace");
-    let effects = state.apply(crate::Event::Avatar(Event::Renamed(renamed)));
     let [Command::Assign(assignment)] = sent(&effects).as_slice() else {
-        panic!("the workspace is given the avatar next: {effects:?}");
+        panic!("the workspace is given the avatar first: {effects:?}");
     };
+    (**assignment).clone()
+}
+
+#[test]
+fn a_save_assigns_the_workspace_first_and_then_renames_the_avatar_when_its_name_changed() {
+    let mut state = renamed_with_persona();
+    assert!(can_save(&state));
+    let assignment = assigned_by_save(&mut state);
     assert_eq!(assignment.base_revision, "3");
     assert_eq!(assignment.persona, "Be warm.");
     assert_eq!(
@@ -319,16 +324,62 @@ fn a_save_renames_the_avatar_when_its_name_changed_and_then_gives_the_workspace_
         assignment.voice.as_ref().map(|v| v.voice_id.as_str()),
         Some("af_heart")
     );
-    // The engine's answer is kept at once and closes the screen.
-    let bound = serde_json::from_value(json!({"workspaceId": "w", "avatarId": "a1",
-        "harness": "claude", "persona": "Be warm.", "revision": "4"}))
-    .unwrap();
-    state.apply(crate::Event::Avatar(Event::Assigned(bound)));
-    assert!(state.avatar_settings().is_none());
+    assert!(sheet(&state).is_saving() && !can_save(&state));
+    let bound = binding("4", "Be warm.");
+    let effects = state.apply(crate::Event::Avatar(Event::Assigned(bound)));
+    assert!(matches!(
+        sent(&effects).as_slice(),
+        [Command::Rename { avatar_id, name }] if avatar_id == "a1" && name == "Ada Lovelace"
+    ));
     assert_eq!(
         state.avatars.binding_for("w").map(|b| b.revision.as_str()),
         Some("4")
     );
+    // The rename finishes and closes the screen.
+    let renamed = avatar("a1", "Ada Lovelace");
+    state.apply(crate::Event::Avatar(Event::Renamed(renamed)));
+    assert!(state.avatar_settings().is_none());
+    assert_eq!(
+        state.avatars.avatar("a1").map(|a| a.name.as_str()),
+        Some("Ada Lovelace")
+    );
+}
+
+#[test]
+fn a_refused_save_renames_nothing_and_a_failed_rename_keeps_the_typed_name() {
+    let mut state = renamed_with_persona();
+    state.save_avatar_settings(&choices());
+    let refused = Command::Assign(Box::new(sheet(&state).assignment("3")))
+        .failure(&crate::Error::Disconnected);
+    let effects = state.apply(crate::Event::Avatar(refused));
+    assert!(effects.is_empty());
+    assert_eq!(
+        state.avatars.avatar("a1").map(|a| a.name.as_str()),
+        Some("Ada")
+    );
+
+    state.save_avatar_settings(&choices());
+    state.apply(crate::Event::Avatar(Event::Assigned(binding(
+        "4", "Be warm.",
+    ))));
+    let rename_failed = Command::Rename {
+        avatar_id: "a1".into(),
+        name: "Ada Lovelace".into(),
+    }
+    .failure(&crate::Error::Disconnected);
+    state.apply(crate::Event::Avatar(rename_failed));
+    assert_eq!(
+        sheet(&state).draft.edited_name.as_deref(),
+        Some("Ada Lovelace")
+    );
+    assert!(
+        sheet(&state)
+            .failure
+            .as_deref()
+            .unwrap()
+            .contains("settings were saved")
+    );
+    assert!(can_save(&state));
 }
 
 #[test]
@@ -354,10 +405,8 @@ fn saved_with_persona(persona: &str) -> State {
 }
 
 #[test]
-fn a_binding_changed_elsewhere_is_taken_and_the_person_makes_the_change_again() {
+fn a_binding_changed_elsewhere_keeps_edits_reloads_and_saves_at_once() {
     let mut state = saved_with_persona("Mine.");
-    // Another device bound the workspace meanwhile.
-    state.avatars.record_binding(binding("4", "Theirs."));
     let stale = Command::Assign(Box::new(sheet(&state).assignment("3"))).failure(
         &crate::Error::Remote(soyeht_protocol::RpcError {
             code: -32000,
@@ -371,16 +420,29 @@ fn a_binding_changed_elsewhere_is_taken_and_the_person_makes_the_change_again() 
             },
         }),
     );
-    state.apply(crate::Event::Avatar(stale));
-    assert_eq!(sheet(&state).draft.persona, "Theirs.");
-    assert!(!sheet(&state).has_changes() && !sheet(&state).is_saving());
-    assert!(
-        sheet(&state)
-            .failure
-            .as_deref()
-            .unwrap()
-            .contains("changed elsewhere")
-    );
+    let effects = state.apply(crate::Event::Avatar(stale));
+    assert!(effects.contains(&Effect::LoadAvatars));
+    assert_eq!(sheet(&state).failure.as_deref(), Some(STALE_VERSION));
+    assert_eq!(sheet(&state).draft.persona, "Mine.");
+
+    // `avatar.list` lands with the other device's newer binding.
+    let mut remote = binding("4", "Theirs.");
+    remote.avatar_id = "a2".to_owned();
+    state.apply(crate::Event::Avatars(
+        serde_json::from_value(json!({
+            "avatars": [avatar("a1", "Ada"), avatar("a2", "Bo")],
+            "bindings": [remote],
+        }))
+        .unwrap(),
+    ));
+    assert_eq!(sheet(&state).draft.avatar_id, "a2");
+    assert_eq!(sheet(&state).draft.persona, "Mine.");
+    assert!(can_save(&state));
+
+    let assignment = assigned_by_save(&mut state);
+    assert_eq!(assignment.base_revision, "4");
+    assert_eq!(assignment.avatar_id, "a2");
+    assert_eq!(assignment.persona, "Mine.");
 }
 
 #[test]
@@ -427,6 +489,45 @@ fn a_png_the_engine_takes_is_kept_as_it_is_and_another_picture_becomes_one() {
     );
 }
 
+/// Inserts a PNG `eXIf` chunk with big-endian TIFF orientation `orientation` right after `IHDR`.
+fn png_with_orientation(width: u32, height: u32, orientation: u16) -> Vec<u8> {
+    let mut bytes = png(width, height);
+    let mut payload = vec![
+        b'M', b'M', 0, 42, 0, 0, 0, 8, // TIFF header, IFD0 at offset 8
+        0, 1, // 1 entry
+        0x01, 0x12, 0, 3, 0, 0, 0, 1, // tag 0x0112 (Orientation), SHORT, count 1
+    ];
+    payload.extend_from_slice(&orientation.to_be_bytes());
+    payload.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+    let mut crc: u32 = 0xFFFF_FFFF;
+    for &byte in b"eXIf".iter().chain(&payload) {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    let mut chunk = Vec::new();
+    chunk.extend_from_slice(&(u32::try_from(payload.len()).unwrap()).to_be_bytes());
+    chunk.extend_from_slice(b"eXIf");
+    chunk.extend_from_slice(&payload);
+    chunk.extend_from_slice(&(!crc).to_be_bytes());
+    // Insert right after the 8-byte signature and 25-byte IHDR chunk.
+    bytes.splice(33..33, chunk);
+    bytes
+}
+
+#[test]
+fn a_png_turned_by_metadata_is_stored_upright() {
+    let rotated = png_with_orientation(60, 40, 6);
+    let upright = AvatarPicture::prepare(&rotated).unwrap();
+    assert_ne!(upright.png, rotated);
+    assert_eq!((upright.width, upright.height), (40, 60));
+}
+
 #[test]
 fn a_picture_taller_than_the_limit_is_made_smaller() {
     let shrunk = AvatarPicture::prepare(&png(5_000, 8)).unwrap();
@@ -450,6 +551,7 @@ fn a_picture_is_added_with_a_name_and_then_chosen_for_the_workspace() {
             name,
             picture,
             face,
+            ..
         },
     ] = sent(&effects).as_slice()
     else {
@@ -483,6 +585,7 @@ fn a_picture_that_cannot_be_read_or_added_says_so_and_the_screen_stays() {
         name: "x".into(),
         picture: Vec::new(),
         face: None,
+        idempotency_key: String::new(),
     }
     .failure(&crate::Error::Disconnected);
     state.apply(crate::Event::Avatar(refused));
@@ -491,6 +594,38 @@ fn a_picture_that_cannot_be_read_or_added_says_so_and_the_screen_stays() {
         sheet(&state).intake.picture.is_some(),
         "the picture stays to try again"
     );
+}
+
+#[test]
+fn adding_again_repeats_the_request_and_another_name_or_picture_is_a_new_one() {
+    let mut state = replica(false);
+    state.open_avatar_settings("w", &choices());
+    state.avatar_picture_chosen(AvatarPicture::prepare(&png(8, 8)), "x");
+    let mut add = |change: &dyn Fn(&mut State)| {
+        change(&mut state);
+        let effects = state.add_avatar_picture();
+        let commands = sent(&effects);
+        let [
+            command @ Command::Create {
+                idempotency_key, ..
+            },
+        ] = commands.as_slice()
+        else {
+            panic!("one picture is added: {effects:?}");
+        };
+        state.apply(crate::Event::Avatar(
+            command.failure(&crate::Error::Disconnected),
+        ));
+        idempotency_key.clone()
+    };
+    let first = add(&|_| ());
+    assert_eq!(add(&|_| ()), first);
+    let renamed = add(&|state| {
+        state.edit_avatar_settings(&choices(), |sheet, _| sheet.intake.name = "y".into());
+    });
+    assert_ne!(renamed, first);
+    let other = add(&|state| state.avatar_picture_chosen(AvatarPicture::prepare(&png(9, 9)), "x"));
+    assert_ne!(other, renamed);
 }
 
 #[test]

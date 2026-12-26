@@ -18,6 +18,11 @@ public final class AvatarReplica: ClientReplica {
   /// Reads the library and the bindings from an engine that offers `avatars`.
   func load(from client: EngineClient) async throws {
     guard client.engineOffers(.avatars) else { return }
+    try await refresh(from: client)
+  }
+
+  /// Reads the library and the bindings directly from the engine.
+  func refresh(from client: EngineClient) async throws {
     load(
       try await client.request(.avatarList, .encoded(AvatarListParams()))
         .decoded(AvatarListResult.self))

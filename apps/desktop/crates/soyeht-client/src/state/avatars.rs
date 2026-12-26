@@ -18,6 +18,20 @@ impl State {
     /// The engine's answer to `avatar.list`.
     pub(super) fn adopt_avatar_list(&mut self, list: AvatarListResult) -> Vec<Effect> {
         self.avatars.adopt(list);
+        if let Some(workspace_id) = self
+            .avatar_sheet
+            .as_ref()
+            .filter(|sheet| sheet.stale_reload)
+            .map(|sheet| sheet.workspace_id.clone())
+        {
+            let binding = self.avatars.binding_for(&workspace_id).cloned();
+            if let Some(sheet) = self.avatar_sheet.as_mut() {
+                sheet.stale_reload = false;
+                if let Some(binding) = &binding {
+                    sheet.merge_remote(binding);
+                }
+            }
+        }
         // The whole library has been read: the packages of avatars that are gone are forgotten.
         let mut effects = vec![Effect::KeepAvatarPackages(self.avatars.library_ids())];
         effects.extend(self.avatar_package_effects());
