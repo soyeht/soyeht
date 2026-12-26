@@ -14,7 +14,7 @@ pub enum Mode {
     PressRelease,
     /// Button-event (`?1002h`): presses, releases and drags while a button is held.
     ButtonMotion,
-    /// Any-event (`?1003h`): like `ButtonMotion` (motion without a button is not sent).
+    /// Any-event (`?1003h`): like `ButtonMotion`, plus pointer motion with no button held.
     AnyMotion,
 }
 
@@ -120,6 +120,29 @@ pub fn encode(
             Encoding::Default | Encoding::Utf8 => RELEASE_CODE | mods,
         },
     };
+    encode_cb(encoding, cb, action == Action::Release, (row, column))
+}
+
+/// Encodes pointer motion with no button held at 0-based `(row, column)` for `?1003h` (`AnyMotion`).
+pub fn encode_motion(
+    mode: Mode,
+    encoding: Encoding,
+    modifiers: Modifiers,
+    cell: (u16, u16),
+) -> Option<Vec<u8>> {
+    if mode != Mode::AnyMotion {
+        return None;
+    }
+    let cb = RELEASE_CODE | MOTION_BIT | modifier_bits(modifiers);
+    encode_cb(encoding, cb, false, cell)
+}
+
+fn encode_cb(
+    encoding: Encoding,
+    cb: u8,
+    release: bool,
+    (row, column): (u16, u16),
+) -> Option<Vec<u8>> {
     let col = u32::from(column) + 1;
     let row = u32::from(row) + 1;
     match encoding {
@@ -150,7 +173,7 @@ pub fn encode(
             Some(bytes)
         }
         Encoding::Sgr => {
-            let suffix = if action == Action::Release { 'm' } else { 'M' };
+            let suffix = if release { 'm' } else { 'M' };
             Some(format!("\x1b[<{cb};{col};{row}{suffix}").into_bytes())
         }
     }
@@ -608,5 +631,30 @@ mod tests {
             WheelOutcome::Redraw
         );
         assert!(alt_offline.scrolled_back());
+    }
+
+    #[test]
+    fn any_motion_encodes_no_button_movement_only_in_1003() {
+        for mode in [
+            Mode::None,
+            Mode::Press,
+            Mode::PressRelease,
+            Mode::ButtonMotion,
+        ] {
+            assert_eq!(encode_motion(mode, Encoding::Sgr, NONE, (1, 2)), None);
+        }
+        let alt = Modifiers { alt: true, ..NONE };
+        assert_eq!(
+            encode_motion(Mode::AnyMotion, Encoding::Sgr, NONE, (1, 2)),
+            Some(b"\x1b[<35;3;2M".to_vec())
+        );
+        assert_eq!(
+            encode_motion(Mode::AnyMotion, Encoding::Sgr, alt, (1, 2)),
+            Some(b"\x1b[<43;3;2M".to_vec())
+        );
+        assert_eq!(
+            encode_motion(Mode::AnyMotion, Encoding::Default, NONE, (0, 0)),
+            Some(vec![0x1b, b'[', b'M', 67, 33, 33])
+        );
     }
 }

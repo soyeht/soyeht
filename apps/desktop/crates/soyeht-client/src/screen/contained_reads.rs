@@ -104,8 +104,9 @@ mod during_a_write {
     #[test]
     fn a_panic_counting_the_history_starts_the_screen_again() {
         let mut screen = TerminalScreen::new(4, 12);
-        screen.fault_after.set(Some(0));
         screen.feed(b"hello");
+        screen.fault_after.set(Some(0));
+        assert_eq!(screen.ensure_history(), 0);
         assert_started_again(&screen);
         screen.feed(b"back");
         assert!(screen.contents().contains("back"));
@@ -124,12 +125,31 @@ mod during_a_write {
     #[test]
     fn a_panic_comparing_the_selection_after_the_write_starts_the_screen_again() {
         let mut screen = with_a_selection();
-        // The fingerprint before and the count of the history come first.
-        screen.fault_after.set(Some(2));
+        // The fingerprint before the write comes first (history is counted lazily).
+        screen.fault_after.set(Some(1));
         screen.feed(b"!");
         assert_started_again(&screen);
         assert!(screen.contents().trim().is_empty());
         screen.feed(b"back");
         assert!(screen.contents().contains("back"));
+    }
+
+    #[test]
+    fn feeding_output_does_not_count_history_until_needed() {
+        let mut screen = TerminalScreen::new(3, 12);
+        let lines: String = (0..10).map(|n| format!("line {n}\r\n")).collect();
+        screen.feed(lines.as_bytes());
+        assert_eq!(screen.history, None);
+        let counted = screen.ensure_history();
+        assert!(counted > 0);
+        // Cached until the next output: a second read does not enter the parser.
+        screen.fault_after.set(Some(0));
+        assert_eq!(screen.ensure_history(), counted);
+        assert!(!screen.parser_failed.get());
+        screen.fault_after.set(None);
+        screen.feed(b"more\r\n");
+        assert_eq!(screen.history, None);
+        assert!(screen.scroll_history(1.0).1);
+        assert_eq!(screen.history, Some(counted + 1));
     }
 }
