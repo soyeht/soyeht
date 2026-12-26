@@ -23,7 +23,7 @@ impl Workbench {
         self.state.focus_pane(pane_id);
         self.preedit = None;
         self.announce_focus();
-        self.menus.close();
+        self.close_menu(cx);
         self.stage.reveal = Some(pane_id.to_owned());
         self.focus_input(pane_id, window, cx);
         cx.notify();

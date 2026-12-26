@@ -527,6 +527,7 @@ private struct WebStatusBar: View {
       if let server {
         Text("Local server · port \(identifier: server.port) · pid \(identifier: server.pid)")
           .font(MacTheme.mono(MacTheme.TypeScale.micro))
+          .layoutPriority(-1)
       }
       if let viewport {
         Text("\(identifier: viewport.width) × \(identifier: viewport.height)")
@@ -543,6 +544,8 @@ private struct WebStatusBar: View {
         }
       }
       .buttonStyle(.plain)
+      // In a narrow pane the server's name gives way first: the counts say that something is wrong.
+      .layoutPriority(1)
       .help("Console and network activity")
       .popover(isPresented: $observationsPresented) {
         WebObservationPanel(session: session).overlayScrollersWithin()
@@ -550,6 +553,7 @@ private struct WebStatusBar: View {
       Text(sessionLabel)
         .font(MacTheme.ui(MacTheme.TypeScale.micro))
     }
+    .lineLimit(1)
     .foregroundStyle(MacTheme.muted)
     .padding(.horizontal, MacTheme.Space.x12)
     .frame(height: PaneLayoutContentMetrics.webStatusHeight)

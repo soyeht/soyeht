@@ -341,6 +341,7 @@ impl Workbench {
             self.sync_web();
         }
         self.forget_closed_panes();
+        self.close_menu_of_gone_pane(cx);
         self.raise_alerts(cx);
         self.restore_failed_start(cx);
         self.restore_returned_prompts(cx);
@@ -349,7 +350,7 @@ impl Workbench {
         }
         crate::pairing_ui::settle(self, cx);
         if self.switch.is_some() {
-            self.settle_switch();
+            self.settle_switch(cx);
             self.choose_first_harness(cx);
         }
         if repaint {
