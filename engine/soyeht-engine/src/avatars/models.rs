@@ -40,9 +40,9 @@ pub(crate) const JOB_KEY: &str = "avatar-models-install";
 /// The file the program writes its steps to, in the data directory.
 const PROGRESS_FILE: &str = "avatar-models-progress.json";
 /// How long the reading of what is installed may take before the request is answered with an error.
-const READ_TIMEOUT: Duration = Duration::from_secs(90);
+pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(90);
 
-fn builder_of(core: &Core) -> Arc<dyn AvatarBuilder> {
+pub(super) fn builder_of(core: &Core) -> Arc<dyn AvatarBuilder> {
     core.hooks
         .avatar_builder()
         .unwrap_or_else(|| Arc::new(super::build::CliBuilder::default()))

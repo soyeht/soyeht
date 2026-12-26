@@ -19,7 +19,11 @@
 //!   attachment, under the hash the caller read, so a phone that fetches the package never mixes
 //!   two builds.
 
-use super::{avatar_directory, changed, engine_change, stored_avatar};
+use super::{
+    avatar_directory, changed, engine_change,
+    models::{READ_TIMEOUT, builder_of},
+    stored_avatar,
+};
 use crate::{
     avatar_builder::{AvatarBuilder, BuildJob, BuildReport, FramesJob, Step},
     core::Core,
@@ -27,6 +31,7 @@ use crate::{
     errors::{self, Result},
     immutable_file::hex_digest,
     model,
+    offload::Offload,
 };
 use serde_json::Value;
 use soyeht_platform::fs::{read_regular_range_under, read_regular_under};
@@ -39,7 +44,6 @@ use soyeht_store::avatars as library;
 use std::{
     fs,
     path::{Component, Path, PathBuf},
-    sync::Arc,
     time::Instant,
 };
 use uuid::Uuid;
@@ -105,7 +109,7 @@ pub(crate) fn is_building(avatar: &soyeht_protocol::Avatar) -> bool {
 }
 
 /// `avatar.build`: starts the build of the avatar's package from a folder of frames.
-pub(crate) fn avatar_build(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
+pub(crate) fn avatar_build(core: &mut Core, connection: &str, params: &Value) -> Result<Outcome> {
     let request: AvatarBuildParams = model::typed_params(params)?;
     let frames = PathBuf::from(&request.frames_folder);
     if !frames.is_absolute() {
@@ -115,7 +119,7 @@ pub(crate) fn avatar_build(core: &mut Core, connection: &str, params: &Value) ->
         Ok(path) if path.is_dir() => path,
         _ => return Err(errors::invalid("The frames folder is not a folder")),
     };
-    begin(
+    prepare(
         core,
         connection,
         method::AVATAR_BUILD,
@@ -131,7 +135,7 @@ pub(crate) fn avatar_frames_generate(
     core: &mut Core,
     connection: &str,
     params: &Value,
-) -> Result<Value> {
+) -> Result<Outcome> {
     let request: AvatarFramesGenerateParams = model::typed_params(params)?;
     let made = Frames::Made {
         provider: request.provider_id,
@@ -139,7 +143,7 @@ pub(crate) fn avatar_frames_generate(
         model: request.model,
         seed_key: request.idempotency_key,
     };
-    begin(
+    prepare(
         core,
         connection,
         method::AVATAR_FRAMES_GENERATE,
@@ -166,7 +170,66 @@ enum Frames {
     },
 }
 
-/// Records the build as running, tells the clients, and starts the job.
+/// One build at a time: it is CPU work of seconds, and a second would only slow the first. A key
+/// that is held back (a job of it failed to apply a moment ago) would drop the job without a word.
+fn refuse_when_busy(core: &Core, avatar_id: &str) -> Result<()> {
+    let avatars = library::list(&core.store).map_err(errors::storage)?;
+    if avatars.iter().any(is_building) {
+        return Err(errors::pane_busy("A build is already running"));
+    }
+    if !core.background.accepts(&job_key(avatar_id)) {
+        soyeht_platform::log::event("engine.avatar_build_not_started", &[("kind", "held_back")]);
+        return Err(errors::pane_busy(
+            "A build for this avatar cannot start right now",
+        ));
+    }
+    Ok(())
+}
+
+fn cannot_build(kind: &'static str) -> errors::Error {
+    match kind {
+        "unsupported" => {
+            errors::platform_unsupported("This system is not supported for avatar builds")
+        }
+        "model_missing" => {
+            errors::transition_refused("Install the face models before building an avatar")
+        }
+        "build_program_missing" => errors::internal("The avatar build program is missing"),
+        "timed_out" => errors::internal("Reading the face models took too long"),
+        other => errors::internal(format!("The avatar build cannot start ({other})")),
+    }
+}
+
+/// Checks off the Core lock that the build can run here before recording `building`, so a refused
+/// pre-check leaves any earlier build and package as they were.
+fn prepare(
+    core: &mut Core,
+    connection: &str,
+    called: &'static str,
+    params: &Value,
+    avatar_id: &str,
+    frames: Frames,
+) -> Result<Outcome> {
+    stored_avatar(core, avatar_id)?;
+    refuse_when_busy(core, avatar_id)?;
+    let (builder, data) = (builder_of(core), core.directory.clone());
+    let (connection, params, avatar_id) =
+        (connection.to_owned(), params.clone(), avatar_id.to_owned());
+    Ok(Outcome::Offload(Offload::new(
+        "Reading the face models took too long",
+        READ_TIMEOUT,
+        move || Ok(retry::can_build(builder.as_ref(), &data)),
+        move |core, ready| {
+            if let Err(kind) = ready? {
+                return Err(cannot_build(kind));
+            }
+            begin(core, &connection, called, &params, &avatar_id, frames).map(Outcome::Reply)
+        },
+    )))
+}
+
+/// Records the build as running, tells the clients, and starts the job when the mutation was
+/// actually applied (not replayed from an earlier idempotency receipt).
 fn begin(
     core: &mut Core,
     connection: &str,
@@ -176,25 +239,23 @@ fn begin(
     frames: Frames,
 ) -> Result<Value> {
     let avatar = stored_avatar(core, avatar_id)?;
-    // One build at a time: it is CPU work of seconds, and a second would only slow the first.
-    if library::list(&core.store)
-        .map_err(errors::storage)?
-        .iter()
-        .any(is_building)
-    {
-        return Err(errors::pane_busy("A build is already running"));
-    }
+    refuse_when_busy(core, avatar_id)?;
+    let before = avatar.build.clone().unwrap_or_else(none);
     let started = changed_with(&avatar, building());
     let result = model::to_value(&AvatarBuildResult {
         avatar: started.clone(),
     })?;
     let event = changed(&started)?;
-    core.mutate(connection, called, params, |tx| {
+    let mut applied = false;
+    let mutation = core.mutate(connection, called, params, |tx| {
         library::set_build_in(tx, &started.avatar_id, &building())?;
-        Ok((result.clone(), vec![event]))
+        applied = true;
+        Ok((result, vec![event]))
     })?;
-    start(core, &avatar.avatar_id, frames);
-    Ok(result)
+    if applied {
+        start(core, &avatar.avatar_id, frames, before)?;
+    }
+    Ok(mutation.result)
 }
 
 fn changed_with(avatar: &soyeht_protocol::Avatar, build: AvatarBuild) -> soyeht_protocol::Avatar {
@@ -209,8 +270,9 @@ fn job_key(avatar_id: &str) -> String {
     format!("avatar-build:{avatar_id}")
 }
 
-/// Starts the job that builds. A job that cannot start fails the build at once.
-fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
+/// Starts the job that builds. A job that cannot start restores the earlier build and returns the
+/// error, since the old package was never cleared.
+fn start(core: &mut Core, avatar_id: &str, frames: Frames, before: AvatarBuild) -> Result<()> {
     let directory = avatar_directory(core, avatar_id);
     let id = Uuid::new_v4();
     let ends_at = Instant::now() + retry::JOB_DEADLINE;
@@ -245,21 +307,11 @@ fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
         out: directory.join(format!("{BUILDING}-{id}")),
         progress_file: directory.join(format!("{PROGRESS_PREFIX}{id}.json")),
     };
-    let builder = core
-        .hooks
-        .avatar_builder()
-        .unwrap_or_else(|| Arc::new(CliBuilder::default()));
+    let builder = builder_of(core);
     let posts = core.posts();
     let id = avatar_id.to_owned();
     let (worker_id, applied_id) = (id.clone(), id.clone());
     let key = job_key(avatar_id);
-    // A key that is held back (a job of it failed to apply a moment ago) would drop the job without
-    // a word, and the state would say `building` for ever.
-    if !core.background.accepts(&key) {
-        soyeht_platform::log::event("engine.avatar_build_not_started", &[("kind", "held_back")]);
-        record(core, &id, failed("build_failed"));
-        return;
-    }
     core.background.run_alone(&key);
     let started = core.spawn_background(
         key,
@@ -294,8 +346,10 @@ fn start(core: &mut Core, avatar_id: &str, frames: Frames) {
     );
     if let Err(error) = started {
         soyeht_platform::log::failure("engine.avatar_build_not_started", &error);
-        record(core, &id, failed("build_failed"));
+        record(core, &id, before);
+        return Err(error);
     }
+    Ok(())
 }
 
 /// `finish`, with a failure to record it logged.
