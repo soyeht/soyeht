@@ -35,10 +35,8 @@ impl Registry {
             .supervisor_generation
             .checked_add(1)
             .ok_or(Error::SupervisorGenerationExhausted)?;
-        // Never signal or adopt a process by a PID from a prior supervisor.
-        for instance in registry.instances.values_mut() {
-            instance.closed = true;
-        }
+        // Never signal or adopt a process from a prior supervisor; none of them are needed again.
+        registry.instances.clear();
         registry.save(directory)?;
         Ok(registry)
     }

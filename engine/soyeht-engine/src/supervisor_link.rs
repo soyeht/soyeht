@@ -45,6 +45,8 @@ const CONNECT_JOB: &str = "supervisor.connect";
 
 /// Why a pane that could not be restarted says it stopped; it names no path or command.
 const NOT_RESTARTED: &str = "The pane's working folder or command is missing";
+/// What the person sees when the running supervisor refused this engine's protocol version.
+const VERSION_UNSUPPORTED_REASON: &str = "The terminal supervisor that runs is from another version of Soyeht; restart the computer to update it";
 
 /// What the tick does about the supervisor.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -71,6 +73,8 @@ pub(crate) struct Retry {
     /// The consecutive failures of each action the engine takes on the supervisor without
     /// being able to return the error (see [`Core::settle_supervisor_call`]), by event name.
     call_failures: BTreeMap<&'static str, Streak>,
+    /// The last failed connect was refused because the supervisor speaks another protocol version.
+    pub(crate) version_unsupported: bool,
     /// The panes whose process failed to start on a link that stays up, and when each is tried
     /// again (see `spawn_retry`).
     pub(crate) spawn_retries: crate::spawn_retry::SpawnRetries,
@@ -90,9 +94,21 @@ impl Default for Retry {
             start_due_ms: 0,
             start_streak: Streak::once(),
             call_failures: BTreeMap::new(),
+            version_unsupported: false,
             spawn_retries: Default::default(),
             close_retries: Default::default(),
             dispatch_retries: Default::default(),
+        }
+    }
+}
+
+impl Retry {
+    /// The plain sentence returned when a request needs the supervisor while there is no link.
+    pub(crate) fn unavailable_reason(&self) -> &'static str {
+        if self.version_unsupported {
+            VERSION_UNSUPPORTED_REASON
+        } else {
+            soyeht_protocol::SUPERVISOR_DISCONNECTED
         }
     }
 }
@@ -245,8 +261,7 @@ impl Core {
         let started = self.spawn_background(
             CONNECT_JOB.into(),
             move || {
-                let client = Client::connect(&socket, generation)
-                    .map_err(|_| errors::ptyd_unavailable("Supervisor unavailable"))?;
+                let client = Client::connect(&socket, generation).map_err(Error::Supervisor)?;
                 // The registry is read here, with the link not yet the engine's, so the
                 // reconciliation under the lock sends the supervisor nothing it waits for.
                 let supervisor = Supervisor::new(hooks.supervisor_port(Box::new(client)));
@@ -270,6 +285,7 @@ impl Core {
         match connected.and_then(|(link, registry)| self.adopt_registry(link, registry)) {
             Ok(()) => {
                 // The reconciliation that made the link starts every pane that has no process.
+                self.supervisor_retry.version_unsupported = false;
                 self.supervisor_retry.spawn_retries.clear();
                 self.supervisor_retry.close_retries.clear();
                 self.supervisor_retry.connected_ms = Some(now);
@@ -280,8 +296,16 @@ impl Core {
 
     fn connect_failed(&mut self, error: &Error) {
         let now = self.now_ms();
-        if self.supervisor_retry.streak.fail(&error.failure_kind()) {
-            log::failure("engine.supervisor_unavailable", error);
+        self.supervisor_retry.version_unsupported = matches!(
+            error,
+            Error::Supervisor(soyeht_ptyd::Error::VersionUnsupported)
+        );
+        let kind = match error {
+            Error::Supervisor(supervisor) => supervisor.failure_kind(),
+            other => other.failure_kind(),
+        };
+        if self.supervisor_retry.streak.fail(&kind) {
+            log::event("engine.supervisor_unavailable", &[("kind", &kind)]);
         }
         self.supervisor_retry.due_ms =
             now.saturating_add(self.supervisor_retry.streak.next_delay_ms());

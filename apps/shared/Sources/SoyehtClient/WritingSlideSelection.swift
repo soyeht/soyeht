@@ -14,4 +14,14 @@ public enum WritingSlideSelection {
   public static func selectedIndex(containing line: UInt32, in slides: [WritingSlide]) -> UInt32 {
     index(containing: line, in: slides) ?? slides.last?.index ?? 0
   }
+
+  /// Keeps the chosen slide index when slides are added or removed elsewhere (or when the view
+  /// appears again), falling back to the nearest valid slide index (or `0` when empty).
+  public static func reconciled(_ current: UInt32, in slides: [WritingSlide]) -> UInt32 {
+    guard !slides.isEmpty else { return 0 }
+    if slides.contains(where: { $0.index == current }) { return current }
+    return slides.min {
+      abs(Int64($0.index) - Int64(current)) < abs(Int64($1.index) - Int64(current))
+    }?.index ?? slides[0].index
+  }
 }

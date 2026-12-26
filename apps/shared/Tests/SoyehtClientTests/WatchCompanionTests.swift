@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 import Testing
 
 @testable import SoyehtClient
@@ -19,6 +20,8 @@ import Testing
   var sequence = 0
   /// What the phone answers to each message of the watch.
   var answer: (WatchMessage) -> WatchMessage? = { _ in .ack(.accepted) }
+  /// Optional sequence number for the phone's reply envelope.
+  var replySequence: (WatchMessage) -> Int? = { _ in nil }
   /// Waited for before a prompt is answered, when set: what the phone takes to answer.
   var beforeAnswering: ((WatchMessage) async -> Void)?
   /// How many messages did not go because the phone was not reachable.
@@ -33,7 +36,9 @@ import Testing
     let message = try WatchMessage(envelope: envelope, versions: 1...Int.max)
     sent.append(message)
     await beforeAnswering?(message)
-    return try answer(message).map { try $0.envelope(session: envelope.session) }
+    return try answer(message).map {
+      try $0.envelope(session: envelope.session, sequence: replySequence(message))
+    }
   }
 
   /// The phone says something to the watch.
@@ -80,6 +85,7 @@ private let welcomeList = [
   init(
     state: WatchState? = nil, engine: WatchEngineStatus = .online,
     list: [WatchWorkspace] = welcomeList, memory: WatchTransientSelection = .init(),
+    validateFace: (@Sendable (URL) throws -> Void)? = { _ in },
     sleep: @escaping @Sendable (Int) async throws -> Void = { _ in
       try await Task.sleep(for: .seconds(3600))
     }
@@ -97,8 +103,12 @@ private let welcomeList = [
       default: .ack(.accepted)
       }
     }
+    let folder = folder
+    let installer =
+      validateFace.map { WatchFaceInstaller(directory: folder, validate: $0) }
+      ?? WatchFaceInstaller(directory: folder)
     model = WatchCompanion(
-      link: phone, player: speaker, installer: WatchFaceInstaller(directory: folder),
+      link: phone, player: speaker, installer: installer,
       watchId: "watch-1", memory: memory, now: { 1_000 }, sleep: sleep)
   }
 
@@ -218,7 +228,8 @@ private let welcomeList = [
   try await watch.eventually { !watch.model.speaking }
 }
 
-@MainActor @Test func stoppingSilencesTheWatchAndTellsThePhone() async throws {
+/// A watch whose first sentence is announced and whose audio is on the way.
+@MainActor private func speakingWatch() async throws -> Companion {
   let watch = Companion()
   try await watch.start()
   try await watch.phone.say(
@@ -226,6 +237,11 @@ private let welcomeList = [
       WatchSentence(
         workspaceId: "w1", replyId: "m", n: 1, text: "One.",
         speech: WatchSpeech(codec: "wav", sampleRate: 16_000, bytes: 40_000, chunks: 2))))
+  return watch
+}
+
+@MainActor @Test func stoppingSilencesTheWatchAndTellsThePhone() async throws {
+  let watch = try await speakingWatch()
   await watch.model.stop()
   #expect(watch.phone.sent.contains(.stop(WatchSelect(workspaceId: "w1"))))
   #expect(watch.speaker.stops > 0 && !watch.model.speaking)
@@ -273,7 +289,8 @@ private func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
 
 @Test func aFacePackageIsCheckedAndUnpackedInsideItsFolderOnly() throws {
   let installer = WatchFaceInstaller(
-    directory: FileManager.default.temporaryDirectory.appending(path: "faces-\(UUID().uuidString)"))
+    directory: FileManager.default.temporaryDirectory.appending(path: "faces-\(UUID().uuidString)"),
+    validate: { _ in })
   let good = [
     WatchFaceFile(path: "avatar.json", bytes: Data("{}".utf8)),
     WatchFaceFile(path: "frames/blink.png", bytes: Data([1, 2])),
@@ -597,4 +614,186 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   await watch.model.resend()
   #expect(watch.model.connection == .ready && watch.model.statusLine == nil)
   #expect(watch.model.unsent == nil)
+}
+
+private func sayAudio(_ watch: Companion, n: Int, workspace: String = "w1") async throws {
+  let bytes = Data(repeating: UInt8(n), count: 100)
+  try await watch.phone.say(
+    .sentence(
+      WatchSentence(
+        workspaceId: workspace, replyId: "m", n: n, text: "Say \(n).",
+        speech: WatchSpeech(codec: "wav", sampleRate: 16_000, bytes: bytes.count, chunks: 1))))
+  try await watch.phone.say(.speechChunk(WatchSpeechChunk(n: n, index: 0, bytes: bytes)))
+}
+
+@MainActor @Test func aNewWelcomeResetsSpeechNumberingSoTheNewSessionPlaysFromOne() async throws {
+  let watch = Companion()
+  try await watch.start()
+  try await sayAudio(watch, n: 1)
+  try await sayAudio(watch, n: 2)
+  try await watch.eventually { watch.phone.played == [1, 2] }
+  watch.model.becameInactive()
+  watch.model.becameActive()
+  try await watch.eventually { watch.model.connection == .ready }
+  try await sayAudio(watch, n: 1)
+  try await watch.eventually { watch.phone.played == [1, 2, 1] }
+  #expect(watch.speaker.heard.count == 3)
+}
+
+@MainActor @Test func fallingBackWhenTheSelectedWorkspaceDisappearsTellsThePhone() async throws {
+  let watch = Companion()
+  try await watch.start()
+  await watch.model.choose("w2")
+  watch.phone.sent = []
+  try await watch.phone.say(
+    .workspaces(WatchWorkspaceList(engine: .online, workspaces: [welcomeList[0]])))
+  try await watch.eventually { watch.phone.sent.contains(.select(WatchSelect(workspaceId: "w1"))) }
+  #expect(watch.model.selected == "w1")
+}
+
+@MainActor @Test func renewingASessionKeepsTheShownWorkspaceAndNeverSendsForAnother() async throws {
+  let watch = Companion()
+  try await watch.start()
+  await watch.model.choose("w2")
+  watch.phone.answer = { _ in .ack(.refused(WatchAck.Code.engineOffline)) }
+  await watch.model.send("For Money")
+  #expect(watch.model.unsent == "For Money")
+  var prompts = 0
+  watch.phone.answer = { message in
+    switch message {
+    case .hello:
+      return .welcome(
+        WatchWelcome(
+          version: 1, codec: "wav", engine: .online, workspaces: welcomeList, selected: "w1",
+          state: WatchState(workspaceId: "w1", working: false)))
+    case .select(let v):
+      return .state(WatchState(workspaceId: v.workspaceId, working: false))
+    case .prompt:
+      prompts += 1
+      return prompts == 1 ? .ack(.refused(WatchAck.Code.helloNeeded)) : .ack(.accepted)
+    default: return .ack(.accepted)
+    }
+  }
+  await watch.model.resend()
+  #expect(watch.model.selected == "w2" && watch.model.unsent == nil)
+  try await watch.eventually { watch.phone.sent.contains(.select(WatchSelect(workspaceId: "w2"))) }
+  // When w2 is gone on renewal, the prompt is never sent for w2 while showing w1.
+  watch.phone.sent = []
+  watch.phone.answer = { message in
+    switch message {
+    case .hello:
+      .welcome(
+        WatchWelcome(
+          version: 1, codec: "wav", engine: .online, workspaces: [welcomeList[0]], selected: "w1",
+          state: WatchState(workspaceId: "w1", working: false)))
+    case .prompt: .ack(.refused(WatchAck.Code.helloNeeded))
+    default: .ack(.accepted)
+    }
+  }
+  await watch.model.send("Gone")
+  #expect(watch.model.selected == "w1" && watch.model.connection == .ready)
+  #expect(watch.phone.sent.filter(isPrompt).count == 1)
+}
+
+@MainActor @Test func switchingToAnAvatarWithoutAFaceClearsTheOldFace() async throws {
+  let (url, faceId) = try bundle([WatchFaceFile(path: "avatar.json", bytes: Data("{}".utf8))])
+  let withFace = [
+    WatchWorkspace(
+      workspaceId: "w1", name: "Reading", avatarId: "a1", faceId: faceId, faceBytes: 20)
+  ]
+  let watch = Companion(list: withFace)
+  try await watch.start()
+  let meta = try WatchMessage.face(WatchFace(faceId: faceId, avatarId: "a1", bytes: 20))
+    .envelope(session: "s")
+  watch.phone.onFile?(url, meta)
+  try await watch.eventually { watch.model.faceFolder != nil }
+  try await watch.phone.say(
+    .workspaces(
+      WatchWorkspaceList(
+        engine: .online,
+        workspaces: [WatchWorkspace(workspaceId: "w1", name: "Reading", avatarId: "a2")])))
+  #expect(watch.model.faceFolder == nil)
+}
+
+@MainActor @Test func anOverlongPromptSaysSoWithoutMarkingThePhoneUnreachable() async throws {
+  let watch = Companion()
+  try await watch.start()
+  await watch.model.send(String(repeating: "a", count: ClientPolicy.watchPromptChars + 1))
+  #expect(watch.model.notice == WatchWording.promptTooLong)
+  #expect(watch.model.connection == .ready && watch.model.unsent == nil)
+  #expect(!watch.phone.sent.contains(where: isPrompt))
+}
+
+@MainActor @Test func aStaleStateAnswerToSelectDoesNotOverwriteANewerPushedState() async throws {
+  let watch = Companion()
+  try await watch.start()
+  var held: CheckedContinuation<Void, Never>?
+  watch.phone.replySequence = { if case .select = $0 { 1 } else { nil } }
+  watch.phone.answer = { message in
+    if case .select(let v) = message {
+      return .state(WatchState(workspaceId: v.workspaceId, working: true))
+    }
+    return .ack(.accepted)
+  }
+  watch.phone.beforeAnswering = { message in
+    if case .select = message { await withCheckedContinuation { held = $0 } }
+  }
+  let picking = Task { await watch.model.choose("w2") }
+  try await watch.eventually { held != nil }
+  watch.phone.sequence = 1
+  try await watch.phone.say(.state(WatchState(workspaceId: "w2", working: false)))
+  held?.resume()
+  await picking.value
+  #expect(!watch.model.working)
+}
+
+@MainActor @Test func aSecondChoiceIsToldAsSoonAsTheFirstIsAnswered() async throws {
+  let watch = Companion()
+  try await watch.start()
+  watch.phone.beforeAnswering = { [model = watch.model] message in
+    guard message == .select(WatchSelect(workspaceId: "w2")) else { return }
+    await model.choose("w1")
+  }
+  await watch.model.choose("w2")
+  #expect(watch.phone.sent.last == .select(WatchSelect(workspaceId: "w1")))
+}
+
+@MainActor @Test func replyingStopsPlaybackOnTheWatch() async throws {
+  let watch = try await speakingWatch()
+  #expect(watch.model.speaking)
+  watch.model.inputOpen = true
+  #expect(!watch.model.speaking && watch.speaker.stops > 0)
+  try await watch.eventually { watch.phone.played == [1] }
+}
+
+@MainActor @Test func aFaceIsValidatedBeforeInstallPrunesUnusedFacesAndCanBeRetried() async throws {
+  let (badUrl, badId) = try bundle([WatchFaceFile(path: "avatar.json", bytes: Data("{}".utf8))])
+  let list = [
+    WatchWorkspace(
+      workspaceId: "w1", name: "Reading", avatarId: "a1", faceId: badId, faceBytes: 20)
+  ]
+  // Use the real AvatarPackageFolder validator (validateFace: nil).
+  let watch = Companion(list: list, validateFace: nil)
+  let unused = watch.folder.appending(path: "unused-face", directoryHint: .isDirectory)
+  try FileManager.default.createDirectory(at: unused, withIntermediateDirectories: true)
+  try Data("{}".utf8).write(to: unused.appending(path: "avatar.json"))
+  try await watch.start()
+  let meta = try WatchMessage.face(WatchFace(faceId: badId, avatarId: "a1", bytes: 20))
+    .envelope(session: "s")
+  let copy1 = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try Data(contentsOf: badUrl).write(to: copy1)
+  watch.phone.onFile?(copy1, meta)
+  // Unused face was pruned before install, and first failure asks once more.
+  try await watch.eventually { !FileManager.default.fileExists(atPath: unused.path) }
+  let copy2 = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+  try Data(contentsOf: badUrl).write(to: copy2)
+  watch.phone.onFile?(copy2, meta)
+  try await watch.eventually { watch.model.faceNotice != nil }
+  #expect(watch.model.faceFolder == nil)
+  watch.phone.sent = []
+  watch.model.retryFace()
+  #expect(watch.model.faceNotice == nil)
+  try await watch.eventually {
+    watch.phone.sent.contains(.faceRequest(WatchFaceRequest(faceId: badId)))
+  }
 }

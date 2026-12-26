@@ -312,22 +312,31 @@ fn a_dispatch_without_a_supervisor_link_is_taken_and_starts_its_pane_once_there_
 
 #[test]
 fn a_task_taken_back_while_its_dispatch_waits_for_a_link_is_not_given_to_its_pane() {
-    let (mut core, directory) = core_with_dispatch_waiting_for_a_link();
-    let back = take_back(
-        &mut core,
-        method::TASK_MOVE,
-        json!({"workspaceId":WORKSPACE,"taskId":"A-1","state":"todo","reason":"not now"}),
-    );
+    for written_to in [false, true] {
+        let (mut core, directory) = core_with_dispatch_waiting_for_a_link();
+        let back = take_back(
+            &mut core,
+            method::TASK_MOVE,
+            json!({"workspaceId":WORKSPACE,"taskId":"A-1","state":"todo","reason":"not now"}),
+        );
+        if written_to {
+            let running = core.agents.get_mut("pane-1").unwrap();
+            running.state.next_message_seq = 1;
+        }
 
-    let started = link_starting_supervisor(&mut core);
-    advance_twice(&mut core);
+        let started = link_starting_supervisor(&mut core);
+        advance_twice(&mut core);
 
-    assert_eq!(claimed(&core), back, "the task stays as the person left it");
-    assert!(core.agents.agent("pane-1").state.queue.is_empty());
-    // The pane is still open, so it starts, in its own folder and with nothing to do.
-    assert_eq!(*started.lock().unwrap(), [directory.to_string_lossy()]);
-    assert_eq!(stage(&core, "A-1"), "prompt_accepted", "the row is done");
-    crate::test_paths::remove_after(core, directory);
+        assert_eq!(claimed(&core), back, "the task stays as the person left it");
+        assert!(core.agents.agent("pane-1").state.queue.is_empty());
+        // The pane was only for the task and closes. One a person wrote in starts in its own folder.
+        assert_eq!(core.panes["pane-1"].stored.closed, !written_to);
+        let folders = started.lock().unwrap().clone();
+        let own = written_to.then(|| directory.to_string_lossy().into_owned());
+        assert_eq!(folders, Vec::from_iter(own));
+        assert_eq!(stage(&core, "A-1"), "prompt_accepted", "the row is done");
+        crate::test_paths::remove_after(core, directory);
+    }
 }
 
 #[test]

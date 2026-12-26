@@ -8,6 +8,8 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::Command,
+    sync::mpsc,
+    time::Duration,
 };
 
 /// A directory of the test, with the program that is its `ssh`.
@@ -71,7 +73,11 @@ pub fn bridges(name: &str, hosts: &[&str]) -> (Fake, Vec<Pipes>) {
             directory.join(format!("from-client-{index}")),
         );
         for pipe in [&to_client, &from_client] {
-            assert!(Command::new("mkfifo").arg(pipe).status().unwrap().success());
+            // Started like every other program: one started beside the lock could hold a script
+            // of another test open, and the system refuses to run a file that is being written.
+            let made =
+                soyeht_process::starting("mkfifo", || Command::new("mkfifo").arg(pipe).status());
+            assert!(made.unwrap().unwrap().success());
         }
         cases.push_str(&format!(
             "*{host}*) printf 'motd\\n\\nsoyeht-connect 1\\n'; cat '{}' & exec cat > '{}';; ",
@@ -106,11 +112,16 @@ impl Pipes {
     }
 }
 
+/// Opens an end of a pipe, which waits for the program at the other one: a program that never
+/// started fails the test instead of holding it for ever.
 fn open(path: &Path, write: bool) -> File {
-    OpenOptions::new()
-        .write(write)
-        .read(!write)
-        .open(path)
+    let (opened, end) = mpsc::channel();
+    let path = path.to_owned();
+    std::thread::spawn(move || {
+        let _ = opened.send(OpenOptions::new().write(write).read(!write).open(path));
+    });
+    end.recv_timeout(Duration::from_secs(60))
+        .expect("the client did not start its ssh")
         .unwrap()
 }
 

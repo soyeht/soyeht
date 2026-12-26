@@ -396,3 +396,60 @@ fn an_uninstall_that_failed_leaves_no_record() {
         None
     );
 }
+
+#[test]
+fn macos_stop_and_uninstall_remove_jobs_from_both_gui_and_user_domains() {
+    let (_scratch, layout) = installed(
+        System::Macos,
+        "mac-both-domains",
+        &tests::launchd(true, false),
+        &BOTH,
+    );
+    let engine = layout.profile.engine_launchd_label;
+    let ptyd = layout.profile.ptyd_launchd_label;
+    // Installed over SSH in `user/501`, stopped and uninstalled from a desktop with `gui/501`.
+    let loaded_in = |targets: Vec<String>| {
+        Recorder::answering(move |call| match call {
+            ["launchctl", "print", target] if targets.iter().any(|t| t == target) => {
+                ok("state = running\n")
+            }
+            ["launchctl", "print", _] => no(),
+            _ => ok(""),
+        })
+    };
+    let stop_targets = vec![
+        format!("user/501/{engine}"),
+        format!("gui/501/{ptyd}"),
+        format!("user/501/{ptyd}"),
+    ];
+    let stop_rec = loaded_in(stop_targets);
+    Manager::new(&layout, &stop_rec).stop(&BOTH).unwrap();
+    let bootouts = |rec: &Recorder| -> Vec<String> {
+        rec.lines()
+            .into_iter()
+            .filter(|line| line.contains("bootout"))
+            .collect()
+    };
+    assert_eq!(
+        bootouts(&stop_rec),
+        [
+            format!("launchctl bootout user/501/{engine}"),
+            format!("launchctl bootout gui/501/{ptyd}"),
+            format!("launchctl bootout user/501/{ptyd}"),
+        ]
+    );
+    let uninstall_rec = loaded_in(vec![
+        format!("user/501/{engine}"),
+        format!("user/501/{ptyd}"),
+    ]);
+    Manager::new(&layout, &uninstall_rec)
+        .uninstall(&BOTH)
+        .unwrap();
+    assert_eq!(
+        bootouts(&uninstall_rec),
+        [
+            format!("launchctl bootout user/501/{engine}"),
+            format!("launchctl bootout user/501/{ptyd}"),
+        ]
+    );
+}

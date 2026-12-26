@@ -1,3 +1,4 @@
+import Foundation
 import SoyehtProtocol
 import Testing
 
@@ -164,3 +165,156 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
     document: document, slides: [], scenes: [], elements: [], variants: [], beats: [],
     wordCount: 0, truncated: false)
 }
+
+@Test func lineSpanCoversOnlyTheLinesTouchedByAnEdit() {
+  let text = WritingViewportText(source: "INT. CAFE\nMARA\nHello there.")
+  #expect(
+    text.lineSpan(covering: NSRange(location: 12, length: 0)) == NSRange(location: 10, length: 4))
+  #expect(
+    text.lineSpan(covering: NSRange(location: 8, length: 4)) == NSRange(location: 0, length: 14))
+  let empty = WritingViewportText(source: "")
+  #expect(
+    empty.lineSpan(covering: NSRange(location: 0, length: 0)) == NSRange(location: 0, length: 0))
+}
+
+@Test func slideSelectionStaysOnChosenSlideOrNearestIndexAndPlayerClamps() {
+  let five: [WritingSlide] = (0..<UInt32(5)).map { idx in
+    let start = idx * 2
+    return WritingSlide(
+      index: idx, startLine: start, endLine: start + 1,
+      heading: "Slide \(idx + 1)", notes: "", imagePaths: [])
+  }
+  var six = five
+  six.append(
+    WritingSlide(
+      index: 5, startLine: 10, endLine: 11, heading: "Slide 6", notes: "", imagePaths: []))
+  #expect(WritingSlideSelection.reconciled(2, in: five) == 2)
+  #expect(WritingSlideSelection.reconciled(2, in: six) == 2)
+  #expect(WritingSlideSelection.reconciled(2, in: Array(five.prefix(2))) == 1)
+  #expect(WritingSlideSelection.reconciled(2, in: []) == 0)
+
+  var show = WritingSlideShowState(index: 4, slideCount: 5)
+  let empty = show.reconcile(slideCount: 3)
+  #expect(!empty)
+  #expect(show.index == 2)
+}
+
+@MainActor @Test func staleSidecarRevisionNeverReplacesNewerDocument() async throws {
+  let (client, original) = loadedWritingClient(kind: .text)
+  let fileId = original.file.fileId
+  var newer = original
+  newer.sidecarRevision = "3"
+  newer.font = .sans
+  newer.focusMode = true
+  newer.fullWidth = true
+  client.writingDocuments[fileId]?.document = newer
+
+  var olderSidecar = original
+  olderSidecar.sidecarRevision = "1"
+  olderSidecar.font = .reading_serif
+  olderSidecar.focusMode = false
+  olderSidecar.fullWidth = false
+  var structure = writingStructure(olderSidecar)
+  structure.wordCount = 42
+
+  client.acceptWritingStructure(structure)
+
+  let kept = try #require(client.writingDocuments[fileId])
+  #expect(kept.document.sidecarRevision == "3")
+  #expect(kept.document.font == .sans)
+  #expect(kept.document.focusMode == true)
+  #expect(kept.document.fullWidth == true)
+  #expect(kept.structure?.wordCount == 42)
+}
+
+#if os(macOS)
+  @MainActor @Test func formatRefusesWhenStaleVersionChangedSelectedTextAndAppliesWhenUnchanged()
+    async throws
+  {
+    let engine = try TextEngine("first line\ntarget phrase")
+    let client = engine.client
+    var currentFile = try #require(engine.view?.file)
+    let fileId = currentFile.fileId
+    let firstLines = [
+      EditorLine(line: 0, text: "first line", highlights: []),
+      EditorLine(line: 1, text: "target phrase", highlights: []),
+    ]
+    var currentLines = firstLines
+    func showCurrentPage() {
+      client.editorFiles[fileId] = EditorFileView(
+        file: currentFile,
+        viewport: FileReadResult(
+          file: currentFile, source: .buffer, fromLine: 0, toLine: 2, lines: currentLines))
+    }
+    client.writingDocuments[fileId] = WritingDocumentView(
+      document: WritingDocument(
+        file: currentFile, kind: .text, section: .texts, sidecarRevision: "1",
+        font: .reading_serif, focusMode: false, fullWidth: false))
+    showCurrentPage()
+
+    let range = SoyehtProtocol.TextRange(
+      start: TextPosition(line: 1, column: 0), end: TextPosition(line: 1, column: 6))
+    #expect(
+      WritingViewportText.text(in: range, of: try #require(client.editorFiles[fileId]?.viewport))
+        == "target")
+
+    var formatAttempts = 0
+    var shiftLinesOnStale = true
+    client.requestStub = { method, _ in
+      switch method {
+      case .writingFormat:
+        formatAttempts += 1
+        if formatAttempts == 1 {
+          currentFile.revision = "2"
+          if shiftLinesOnStale {
+            currentLines = [
+              EditorLine(line: 0, text: "inserted above", highlights: []),
+              EditorLine(line: 1, text: "first line", highlights: []),
+              EditorLine(line: 2, text: "target phrase", highlights: []),
+            ]
+          } else {
+            currentLines.append(EditorLine(line: 2, text: "appended below", highlights: []))
+          }
+          throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "stale")
+        }
+        currentFile.revision = "3"
+        return try .encoded(WritingFormatResult(file: currentFile))
+      case .fileRead:
+        return try .encoded(
+          FileReadResult(
+            file: currentFile, source: .buffer, fromLine: 0, toLine: UInt32(currentLines.count),
+            lines: currentLines))
+      default:
+        throw ClientFailure.invalidFrame
+      }
+    }
+
+    let error = await #expect(throws: ClientFailure.self) {
+      _ = try await client.formatWritingDocument(fileId: fileId, range: range, kind: .bold)
+    }
+    #expect(error?.localizedDescription == WritingDisplayText.formatTextChanged)
+    #expect(formatAttempts == 1, "must not retry format on shifted text")
+
+    // An edit below the selection leaves the selected text intact, so retry applies.
+    formatAttempts = 0
+    shiftLinesOnStale = false
+    currentFile.revision = "1"
+    currentLines = firstLines
+    client.writingDocuments[fileId]?.document.file = currentFile
+    showCurrentPage()
+
+    let result = try await client.formatWritingDocument(fileId: fileId, range: range, kind: .bold)
+    #expect(result.file.revision == "3")
+    #expect(formatAttempts == 2)
+
+    // Sheet case: expectedText differs from current viewport, so format refuses before sending.
+    formatAttempts = 0
+    let sheetError = await #expect(throws: ClientFailure.self) {
+      _ = try await client.formatWritingDocument(
+        fileId: fileId, range: range, kind: .link, value: "https://example.com",
+        expectedText: "different")
+    }
+    #expect(sheetError?.localizedDescription == WritingDisplayText.formatTextChanged)
+    #expect(formatAttempts == 0)
+  }
+#endif

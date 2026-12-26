@@ -79,6 +79,13 @@ impl Notifier {
             log::event("engine.push_dropped", &[("reason", "worker_stopped")]);
         }
     }
+
+    /// Drops any retries waiting for `device_id` after it unregisters or is revoked.
+    pub(crate) fn drop_device(&self, device_id: &str) {
+        self.submit(Job::DropDevice {
+            device_id: device_id.to_owned(),
+        });
+    }
 }
 
 /// Shares the engine state and starts push delivery. A token APNs reports
@@ -210,7 +217,7 @@ impl Core {
             None
         };
         let now = self.now_unix();
-        Ok(self
+        let result = self
             .mutate(connection, method, params, |change| {
                 match &register {
                     Some(register) => change.register_push(
@@ -223,7 +230,11 @@ impl Core {
                 }
                 Ok((json!({"deviceId":device}), vec![]))
             })?
-            .result)
+            .result;
+        if register.is_none() {
+            self.push.drop_device(&device);
+        }
+        Ok(result)
     }
 
     /// Drops a token APNs reported as no longer valid for this app.

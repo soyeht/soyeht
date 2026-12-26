@@ -47,10 +47,11 @@ struct PhoneWritingTextSurface: View {
             onSelectionActivity: onSelectionActivity,
             onScrollActivity: onScrollActivity,
             onFormat: { kind, range in apply(kind, range: range) },
-            onDestination: { kind, range in
+            onDestination: { kind, range, selectedText in
               sheetFailure.close()
               destination = ""
-              destinationRequest = PhoneWritingDestinationRequest(kind: kind, range: range)
+              destinationRequest = PhoneWritingDestinationRequest(
+                kind: kind, range: range, selectedText: selectedText)
             }
           )
           .writingFrame(textPlan.columnRect)
@@ -106,10 +107,12 @@ struct PhoneWritingTextSurface: View {
   }
 
   private func format(
-    _ kind: WritingFormatKind, range: SoyehtProtocol.TextRange, value: String? = nil
+    _ kind: WritingFormatKind, range: SoyehtProtocol.TextRange, value: String? = nil,
+    expectedText: String? = nil
   ) async throws {
     _ = try await client.formatWritingDocument(
-      fileId: writing.document.file.fileId, range: range, kind: kind, value: value)
+      fileId: writing.document.file.fileId, range: range, kind: kind, value: value,
+      expectedText: expectedText)
   }
 
   private func apply(
@@ -130,7 +133,8 @@ struct PhoneWritingTextSurface: View {
     applyingDestination = request.id
     sheetFailure.run(in: client) {
       do {
-        try await format(request.kind, range: request.range, value: value)
+        try await format(
+          request.kind, range: request.range, value: value, expectedText: request.selectedText)
         if destinationRequest?.id == request.id {
           sheetFailure.close { destinationRequest = nil }
         }
@@ -147,4 +151,5 @@ struct PhoneWritingDestinationRequest: Identifiable {
   let id = UUID()
   let kind: WritingFormatKind
   let range: SoyehtProtocol.TextRange
+  let selectedText: String
 }

@@ -13,7 +13,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
   let onSelectionActivity: (Bool) -> Void
   let onScrollActivity: () -> Void
   let onFormat: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
-  let onDestination: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
+  let onDestination: (WritingFormatKind, SoyehtProtocol.TextRange, String) -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -36,6 +36,8 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     private var rendering = false
     private var renderedFont: WritingFont?
     private var renderedTheme: TerminalColorTheme?
+    private var renderedFocusMode: Bool?
+    private var renderedActiveLine: UInt32?
 
     init(_ parent: PhoneWritingTextEditor) {
       self.parent = parent
@@ -64,27 +66,86 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       // This pane does not page as it is scrolled, so it shows the page of the caret.
       if taken != nil { caret.bringBack() }
       let needsStyle = renderedFont != parent.document.font || renderedTheme != theme
-      guard taken != nil || needsStyle else { return }
-      render(selection: taken ?? textView.selectedRange)
-      textView.accessibilityLabel = "\(parent.accessibilityName), text document"
-      renderedFont = parent.document.font
-      renderedTheme = theme
+      let needsFocus =
+        renderedFocusMode != parent.document.focusMode
+        || (parent.document.focusMode && renderedActiveLine != caretLine)
+      if taken != nil || needsStyle {
+        render(selection: taken ?? textView.selectedRange)
+        textView.accessibilityLabel = "\(parent.accessibilityName), text document"
+        renderedFont = parent.document.font
+        renderedTheme = theme
+      } else if needsFocus {
+        applyFocusAttributes()
+      }
       if landing != nil { textView.showLanding() }
     }
 
     func render(selection: NSRange) {
+      let clamped = text.clamped(selection)
+      let activeLine = text.line(utf16Offset: clamped.location)
+      let attributed = NSMutableAttributedString(string: text.source, attributes: attributes())
+      if parent.document.focusMode {
+        let dimmed = UIColor(PhonePalette.ink).withAlphaComponent(
+          CGFloat(WritingChromeMetrics.standard.dimmedOpacity))
+        for range in text.inactiveLineRanges(activeLine: activeLine) {
+          attributed.addAttribute(.foregroundColor, value: dimmed, range: range)
+        }
+      }
       rendering = true
-      textView.attributedText = NSAttributedString(string: text.source, attributes: attributes())
-      textView.selectedRange = text.clamped(selection)
+      textView.attributedText = attributed
+      textView.selectedRange = clamped
       textView.typingAttributes = attributes()
       rendering = false
+      renderedFocusMode = parent.document.focusMode
+      renderedActiveLine = activeLine
+    }
+
+    private func applyFocusAttributes() {
+      guard !textView.hasComposition, showsDocument else { return }
+      let length = textView.textStorage.length
+      let activeLine = caretLine
+      guard length > 0 else {
+        renderedFocusMode = parent.document.focusMode
+        renderedActiveLine = activeLine
+        return
+      }
+      let ink = UIColor(PhonePalette.ink)
+      let dimmed = ink.withAlphaComponent(CGFloat(WritingChromeMetrics.standard.dimmedOpacity))
+      let savedSelection = textView.selectedRange
+      let savedOffset = textView.contentOffset
+      rendering = true
+      textView.textStorage.beginEditing()
+      textView.textStorage.addAttribute(
+        .foregroundColor, value: ink, range: NSRange(location: 0, length: length))
+      if parent.document.focusMode {
+        for range in text.inactiveLineRanges(activeLine: activeLine)
+        where NSMaxRange(range) <= length {
+          textView.textStorage.addAttribute(.foregroundColor, value: dimmed, range: range)
+        }
+      }
+      textView.textStorage.endEditing()
+      if textView.selectedRange != savedSelection {
+        textView.selectedRange = text.clamped(savedSelection)
+      }
+      if textView.contentOffset != savedOffset {
+        textView.contentOffset = savedOffset
+      }
+      textView.typingAttributes = attributes()
+      rendering = false
+      renderedFocusMode = parent.document.focusMode
+      renderedActiveLine = activeLine
     }
 
     func edit(_ range: NSRange, _ replacement: String) {
       guard let change = type(replacement, over: range) else { return }
       parent.onEditingActivity()
       // The text view has what it changed itself.
-      guard !showsDocument else { return }
+      if showsDocument {
+        if parent.document.focusMode, renderedActiveLine != caretLine {
+          applyFocusAttributes()
+        }
+        return
+      }
       render(selection: NSRange(location: change.cursor, length: 0))
       textView.scrollRangeToVisible(textView.selectedRange)
     }
@@ -103,7 +164,12 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     func textViewDidEndEditing(_ textView: UITextView) { endEditing() }
 
     func textViewDidChangeSelection(_ textView: UITextView) {
-      if !rendering { placeCaret() }
+      if !rendering {
+        placeCaret()
+        if parent.document.focusMode, renderedActiveLine != caretLine {
+          applyFocusAttributes()
+        }
+      }
       parent.onSelectionActivity(textView.selectedRange.length > 0)
     }
 
@@ -118,24 +184,30 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       guard range.length > 0, let wireRange = text.wireRange(range) else {
         return UIMenu(children: suggestedActions)
       }
+      let selectedText = (text.source as NSString).substring(with: text.clamped(range))
       let actions = PhoneWritingMetrics.chromePolicy.plan(
         kind: .text, hasSelection: true
       ).selectionActions
       let format = UIMenu(
         title: "Format", options: .displayInline,
-        children: actions.compactMap { menuElement(for: $0, range: wireRange) })
+        children: actions.compactMap {
+          menuElement(for: $0, range: wireRange, selectedText: selectedText)
+        })
       return UIMenu(children: suggestedActions + [format])
     }
 
     private func menuElement(
-      for chromeAction: WritingChromeAction, range: SoyehtProtocol.TextRange
+      for chromeAction: WritingChromeAction, range: SoyehtProtocol.TextRange,
+      selectedText: String
     ) -> UIMenuElement? {
       let title = chromeAction.title()
       if let kind = chromeAction.directFormat {
         return action(title, image: chromeAction.systemImage, kind: kind, range: range)
       }
       if let kind = chromeAction.destinationFormat {
-        return destinationAction(title, image: chromeAction.systemImage, kind: kind, range: range)
+        return destinationAction(
+          title, image: chromeAction.systemImage, kind: kind, range: range,
+          selectedText: selectedText)
       }
       guard !chromeAction.formatChoices.isEmpty else { return nil }
       return UIMenu(
@@ -157,11 +229,11 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
 
     private func destinationAction(
       _ title: String, image: String, kind: WritingFormatKind,
-      range: SoyehtProtocol.TextRange
+      range: SoyehtProtocol.TextRange, selectedText: String
     ) -> UIAction {
       UIAction(title: title, image: UIImage(systemName: image)) { [weak self] _ in
         guard let self else { return }
-        Task { @MainActor in self.parent.onDestination(kind, range) }
+        Task { @MainActor in self.parent.onDestination(kind, range, selectedText) }
       }
     }
 

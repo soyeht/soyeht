@@ -156,13 +156,13 @@ impl Decoder for Claude {
 
 fn user(id: &str, at: Option<String>, content: &Value, out: &mut Vec<Draft>) -> bool {
     match content {
-        Value::String(text) => out.push(person(id, at, text)),
+        Value::String(text) => person(id, at, text, out),
         Value::Array(blocks) => {
             for (index, block) in blocks.iter().enumerate() {
                 match block["type"].as_str() {
                     Some("text") => {
                         let text = block["text"].as_str().unwrap_or("");
-                        out.push(person(&numbered(id, index), at.clone(), text));
+                        person(&numbered(id, index), at.clone(), text, out);
                     }
                     Some("tool_result") => {
                         if let Some(call) = block["tool_use_id"].as_str() {
@@ -183,19 +183,23 @@ fn user(id: &str, at: Option<String>, content: &Value, out: &mut Vec<Draft>) -> 
 }
 
 /// What the person typed, or the end of a turn they interrupted.
-fn person(id: &str, at: Option<String>, text: &str) -> Draft {
+fn person(id: &str, at: Option<String>, text: &str, out: &mut Vec<Draft>) {
+    if text.trim().is_empty() {
+        return;
+    }
     if text.starts_with(INTERRUPTED) {
-        return Draft::TurnEnd {
+        out.push(Draft::TurnEnd {
             id: format!("{id}#end"),
             at,
             reason: TurnStopReason::Cancelled,
-        };
+        });
+        return;
     }
-    Draft::User {
+    out.push(Draft::User {
         id: id.to_owned(),
         at,
         text: text.to_owned(),
-    }
+    });
 }
 
 fn assistant(id: &str, at: Option<String>, message: &Value, out: &mut Vec<Draft>) -> bool {

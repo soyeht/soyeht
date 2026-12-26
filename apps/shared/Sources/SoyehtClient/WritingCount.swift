@@ -116,8 +116,7 @@ struct WritingCountClock: Equatable {
       !client.holdsRefusedEdits(fileId),
       client.writingDocuments[fileId]?.document.file.revision == revision
     else { return }
-    client.writingDocuments[fileId] = WritingDocumentView(
-      document: result.document, structure: result)
+    client.acceptWritingStructure(result)
   }
 
   /// A text that changed before it was counted is no failure, and neither is one past what the

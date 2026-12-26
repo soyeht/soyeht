@@ -9,13 +9,17 @@ import SwiftUI
 struct PhonePaneDetail: View {
   let client: EngineClient
   let paneId: String
+  var onReturnToList: () -> Void = {}
 
   var body: some View {
     if let pane = client.pane(paneId), pane.mode == .writing {
       PhoneWritingWorkspace(
-        client: client, workspaceId: pane.workspaceId, initialPaneId: pane.paneId)
+        client: client, workspaceId: pane.workspaceId, initialPaneId: pane.paneId
+      )
+      // Each workspace has its own layout and sheets: none is carried into another.
+      .id(pane.workspaceId)
     } else {
-      PhonePane(client: client, paneId: paneId)
+      PhonePane(client: client, paneId: paneId, onReturnToList: onReturnToList)
     }
   }
 }
@@ -23,6 +27,7 @@ struct PhonePaneDetail: View {
 private struct PhonePane: View {
   let client: EngineClient
   let paneId: String
+  let onReturnToList: () -> Void
   @State private var avatarWorkspaceId: String?
   @Environment(\.horizontalSizeClass) private var sizeClass
   private let fontStore = TerminalFontSizeStore.shared
@@ -78,6 +83,17 @@ private struct PhonePane: View {
           .onChange(of: offeredFace(of: pane), initial: true) { _, offered in latch.take(offered) }
         case .editor, .writing:
           PhoneComputerOnlyPane()
+        }
+      } else if client.connected {
+        // The panes arrive before the connection is declared up, so this one is not there.
+        ContentUnavailableView {
+          Label("Pane closed", systemImage: "xmark.rectangle")
+        } description: {
+          Text("This pane is no longer open on the computer.")
+        } actions: {
+          Button("Back to panes", action: onReturnToList)
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("phone-pane-closed-back")
         }
       } else {
         ContentUnavailableView(

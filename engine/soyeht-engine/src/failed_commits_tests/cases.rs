@@ -454,11 +454,10 @@ const FILES: Cases = &[
     ),
     (
         method::PROJECT_ENTRY_RENAME,
-        ChangesAFile(
-            &[],
-            Refused(ErrorKind::NotFound),
-            |rig| json!({"workspaceId":rig.workspace,"from":"notes.txt","to":"renamed.txt"}),
-        ),
+        Commits(|rig| {
+            rig.file();
+            json!({"workspaceId":rig.workspace,"from":"notes.txt","to":"renamed.txt"})
+        }),
     ),
     (
         method::PROJECT_ENTRY_DELETE,
