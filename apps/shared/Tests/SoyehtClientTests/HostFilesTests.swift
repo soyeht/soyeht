@@ -157,6 +157,11 @@
       try await puttingAPathIn(sendsBytes: true, windows: 2)
     }
 
+    /// The other window may be drawn first and take the file before this one knew of the path.
+    @Test func aPathTakenByTheOtherWindowLeavesTheFieldItWasPutInto() async throws {
+      try await puttingAPathIn(sendsBytes: true, windows: 2, otherFirst: true)
+    }
+
     /// Another `onChange` may write over the text the path came in with.
     @Test func aPathIsTakenOutOfATextAnotherChangeWroteOver() async throws {
       try await puttingAPathIn(sendsBytes: true, rewritten: true)
@@ -166,9 +171,10 @@
       for sendsBytes in [false, true] { try await puttingAPathIn(sendsBytes: sendsBytes) }
     }
 
-    private func puttingAPathIn(sendsBytes: Bool, windows: Int = 1, rewritten: Bool = false)
-      async throws
-    {
+    private func puttingAPathIn(
+      sendsBytes: Bool, windows: Int = 1, rewritten: Bool = false,
+      otherFirst: Bool = false
+    ) async throws {
       try await LentFieldEditor.take()
       defer { LentFieldEditor.giveBack() }
       let path = "/Users/ana/secret.txt"
@@ -194,6 +200,7 @@
       field = try typing(into: opened[0].1, of: opened[0].0)
       field.moveToEndOfDocument(nil)
       field.insertText(path, replacementRange: field.selectedRange())
+      if otherFirst { opened[1].0.contentView?.layoutSubtreeIfNeeded() }
       #expect(
         await settles(within: 10000) {
           !(model.taken.isEmpty && remote.problem == nil) && model.text == "ask"
