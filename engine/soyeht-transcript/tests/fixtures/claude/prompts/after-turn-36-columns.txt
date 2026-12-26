@@ -1,0 +1,30 @@
+
+           Claude Code v2.1.354
+ ▐▛███▛█   Opus 5.6
+▝▜██████▀  API Usage Billing
+ ▝▝   ▝▝   /…/work
+
+
+❯ scenario-one
+
+● Done.
+
+  1. first
+  2. second
+
+  Press enter to confirm or esc to
+  cancel
+
+✻ Cogitated for 0s · done 11:32 AM
+
+
+
+
+
+
+
+
+────────────────────────────────────
+❯
+────────────────────────────────────
+  ⏵⏵ auto mode on

@@ -19,6 +19,15 @@ pub const FALSE: GBool = 0;
 pub const TRUE: GBool = 1;
 pub const PRIORITY_DEFAULT: c_int = 0;
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct GdkRectangle {
+    pub x: c_int,
+    pub y: c_int,
+    pub width: c_int,
+    pub height: c_int,
+}
+
 /// The libraries, by the names a distribution installs them under. The first that loads is used.
 const GTK: &[&str] = &["libgtk-3.so.0"];
 const GDK: &[&str] = &["libgdk-3.so.0"];
@@ -191,7 +200,15 @@ symbols! {
         webkit_permission_request_deny(Ptr);
         webkit_script_dialog_get_dialog_type(Ptr) -> c_int;
         webkit_script_dialog_confirm_set_confirmed(Ptr, GBool);
+        webkit_option_menu_get_n_items(Ptr) -> c_uint;
+        webkit_option_menu_get_item(Ptr, c_uint) -> Ptr;
+        webkit_option_menu_activate_item(Ptr, c_uint);
         webkit_option_menu_close(Ptr);
+        webkit_option_menu_item_get_label(Ptr) -> *const c_char;
+        webkit_option_menu_item_is_group_label(Ptr) -> GBool;
+        webkit_option_menu_item_is_group_child(Ptr) -> GBool;
+        webkit_option_menu_item_is_enabled(Ptr) -> GBool;
+        webkit_option_menu_item_is_selected(Ptr) -> GBool;
         webkit_file_chooser_request_cancel(Ptr);
         soup_cookie_free(Ptr);
     }

@@ -20,7 +20,7 @@
         ComposerShot.size
       ),
       ("composer-claude-idle", AnyView(ComposerShot.host(.claudeIdle, style)), ComposerShot.size),
-      // An iPhone's compact width: the chips scroll sideways, ring, mic and send stay put.
+      // An iPhone's compact width: the selectors that do not fit are behind "more".
       (
         "composer-codex-running-compact", AnyView(ComposerShot.host(.codexRunning, style)),
         ComposerShot.compactSize

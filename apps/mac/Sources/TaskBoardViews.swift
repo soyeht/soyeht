@@ -5,14 +5,14 @@ import SwiftUI
 struct TaskBoard: View {
   @Bindable var client: EngineClient
   let tasks: [TaskRecord]
+  /// The columns to draw.
+  let states: [TaskState]
   let open: (TaskRecord) -> Void
-
-  private var visibleStates: [TaskState] { TaskPresentation.boardStates(tasks) }
 
   var body: some View {
     ScrollView([.horizontal, .vertical]) {
       HStack(alignment: .top, spacing: MacTheme.Space.x16) {
-        ForEach(visibleStates, id: \.rawValue) { state in
+        ForEach(states, id: \.rawValue) { state in
           TaskColumn(
             client: client, state: state, tasks: tasks.filter { $0.state == state }, open: open)
         }
@@ -31,8 +31,8 @@ struct TaskColumn: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       HStack(spacing: MacTheme.Space.x8) {
         Text(state.title.uppercased())
-          .font(MacTheme.chrome(MacTheme.TypeScale.control, weight: .bold)).tracking(0.8)
-        Text("\(tasks.count)").font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .bold)).tracking(0.8)
+        Text("\(tasks.count)").font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
           .padding(.horizontal, MacTheme.Space.x7).padding(.vertical, MacTheme.Space.x1)
           .background(MacTheme.well, in: Capsule())
         Spacer()
@@ -73,17 +73,17 @@ struct TaskCard: View {
           .foregroundStyle(MacTheme.muted)
         Spacer()
         Text(task.priority.title.lowercased())
-          .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+          .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
           .foregroundStyle(MacTheme.secondary).padding(.horizontal, MacTheme.Space.x7)
           .padding(.vertical, MacTheme.Space.x2).background(MacTheme.well, in: Capsule())
       }
-      Text(task.title).font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .semibold))
+      Text(task.title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
         .foregroundStyle(MacTheme.ink).lineSpacing(3.9)
         .fixedSize(horizontal: false, vertical: true)
       HStack(spacing: MacTheme.Space.x6) {
         Circle().fill(indicatorColor).frame(
           width: DesignTokens.Layout.taskDot, height: DesignTokens.Layout.taskDot)
-        Text(statusLine).font(MacTheme.chrome(MacTheme.TypeScale.small, weight: .semibold))
+        Text(statusLine).font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
           .foregroundStyle(MacTheme.secondary).lineLimit(2)
       }
       HStack(spacing: MacTheme.Space.x8) {
@@ -104,12 +104,12 @@ struct TaskCard: View {
         }
         Spacer()
         Label("\(commentCount)", systemImage: "message")
-          .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .semibold))
+          .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .semibold))
       }.foregroundStyle(MacTheme.muted)
     }
     .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
     .frame(maxWidth: .infinity, alignment: .leading)
-    .neoRaised(radius: MacTheme.Radius.control, elevation: .taskCard)
+    .paneCard()
   }
 
   private var statusLine: String { TaskPresentation.statusLine(task) }

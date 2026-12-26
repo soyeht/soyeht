@@ -17,22 +17,24 @@ pub(crate) const QUIET_MS: i64 = 75;
 /// ... or once it has lasted this long, so a steady stream still shows up.
 pub(crate) const BURST_LIMIT_MS: i64 = 500;
 
-/// Makes starting an event stream slow, as the system's file-event service is on a busy
+/// Makes starting an event stream wait, as the system's file-event service does on a busy
 /// machine, so a test can show what waits for it. Compiled only with `test-hooks`.
 #[cfg(feature = "test-hooks")]
 pub mod slow_start {
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::{path::PathBuf, sync::OnceLock};
 
-    static PAUSE_MS: AtomicU64 = AtomicU64::new(0);
+    static HOLD: OnceLock<PathBuf> = OnceLock::new();
 
-    pub fn set(milliseconds: u64) {
-        PAUSE_MS.store(milliseconds, Ordering::Relaxed);
+    /// From now on no stream starts while the file `marker` exists.
+    pub fn hold_while(marker: PathBuf) {
+        // A program has one data directory and so one marker.
+        HOLD.get_or_init(|| marker);
     }
 
     pub(super) fn wait() {
-        std::thread::sleep(std::time::Duration::from_millis(
-            PAUSE_MS.load(Ordering::Relaxed),
-        ));
+        if let Some(marker) = HOLD.get() {
+            soyeht_platform::testing::wait_while_held(marker, "start");
+        }
     }
 }
 

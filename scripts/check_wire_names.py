@@ -23,12 +23,12 @@ checked for the other kinds only. Run the script to list every offending literal
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import re
 from pathlib import Path
 
 from check_swallowed_errors import IGNORED_FILES, IGNORED_PARTS
+from generated_outputs import is_generated
 from hardening_gate import (
     is_rust_production_source,
     mask,
@@ -57,16 +57,6 @@ OWN_VOCABULARIES = {
 }
 
 
-def generated_prefix() -> str:
-    """The text every generated output starts with, read from the one place that defines it."""
-    path = ROOT / "contracts/generated_header.py"
-    spec = importlib.util.spec_from_file_location("generated_header", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module.PREFIX
-
-
-GENERATED = tuple(comment + generated_prefix() for comment in ("// ", "# "))
 LITERAL = re.compile(r'"([a-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_{}]*)*)"')
 
 
@@ -133,7 +123,7 @@ def sites(root: Path) -> list[tuple[str, int, str, str]]:
     for path, text in sorted(files.items()):
         if path in FROZEN_NAMES or (path.endswith(".rs") and path not in rust_masks):
             continue
-        if text.startswith(GENERATED):
+        if is_generated(path, text):
             continue
         for offset, name in production_literals(path, text, excluded):
             kind = names.get(name) or (

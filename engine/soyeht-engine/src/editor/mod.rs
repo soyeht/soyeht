@@ -17,7 +17,9 @@ mod find;
 pub(crate) mod interfered_files;
 #[cfg(test)]
 mod keystroke_tests;
-mod persistence;
+mod pages;
+pub(crate) mod persistence;
+mod project_delete;
 mod project_entries;
 mod project_files;
 mod project_paths;
@@ -36,6 +38,7 @@ mod save_temporary_tests;
 mod schedule;
 mod search;
 mod service;
+mod syntax_trees;
 mod system_files;
 mod tabs;
 #[cfg(test)]
@@ -49,8 +52,11 @@ mod trash;
 mod undo;
 mod write_lock;
 
+pub(crate) use pages::{file_page, shows_a_page};
 pub(crate) use persistence::require_person;
+pub(crate) use project_delete::ProjectDeletes;
 pub(crate) use project_files::{ProjectFile, checked_wire_path, enumerate_project_files, language};
+pub(crate) use project_tree::project_error;
 pub use project_watch::Watches as ProjectWatches;
 pub use save_failure::ReadOnly;
 pub(crate) use schedule::{Effect, Failure};
@@ -82,7 +88,6 @@ pub fn handles(method: &str) -> bool {
             | PROJECT_TREE_WATCH
             | PROJECT_ENTRY_CREATE
             | PROJECT_ENTRY_RENAME
-            | PROJECT_ENTRY_DELETE
             | EDITOR_TABS_LIST
             | EDITOR_TABS_MOVE
             | EDITOR_REVIEW_ACCEPT
@@ -99,8 +104,6 @@ impl Core {
         params: &Value,
     ) -> Result<Value> {
         match method {
-            FILE_OPEN => self.file_open(connection, params),
-            FILE_READ => self.file_read(params),
             FILE_WRITE => self.file_write(connection, params),
             FILE_SAVE => self.file_save(connection, params),
             FILE_WATCH => self.file_watch(connection, params),
@@ -111,7 +114,6 @@ impl Core {
             FILE_REPLACE => self.file_replace(connection, params),
             PROJECT_ENTRY_CREATE => self.project_entry_create(connection, params),
             PROJECT_ENTRY_RENAME => self.project_entry_rename(connection, params),
-            PROJECT_ENTRY_DELETE => self.project_entry_delete(connection, params),
             EDITOR_TABS_LIST => self.editor_tabs_list(params),
             EDITOR_TABS_MOVE => self.editor_tabs_move(connection, params),
             EDITOR_REVIEW_ACCEPT | EDITOR_REVIEW_REJECT => {

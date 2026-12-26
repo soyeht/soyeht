@@ -131,7 +131,7 @@ pub(crate) fn choices(wb: &Workbench) -> Arc<Choices> {
 
 /// Opens the screen of `workspace_id`. A window with no engine has none.
 pub(crate) fn open(wb: &mut Workbench, workspace_id: &str, cx: &mut Context<Workbench>) {
-    wb.menus.close();
+    wb.close_menu(cx);
     if !wb.require_connection(cx) {
         return;
     }

@@ -174,7 +174,7 @@ impl Core {
                     true,
                 )?);
             }
-            fail_work_in_flight(&mut state, &mut changes, pane, reason)?;
+            fail_work_in_flight(&mut state, &mut changes, pane, reason, self.now_ms())?;
             if !fenced && state.loads_placed_session() {
                 // The harness went away while it loaded the session a move placed: the next start
                 // opens a new session from the package instead of loading the same one again, as
@@ -413,8 +413,10 @@ pub(super) fn fail_work_in_flight(
     changes: &mut Changes,
     pane: &str,
     reason: &str,
+    now_ms: i64,
 ) -> Result<()> {
     super::reset::end_active_turn(pane, state, changes, TurnStopReason::Error)?;
+    super::carried::settle(pane, state, &TurnStopReason::Error, now_ms, changes)?;
     if let Some(operation) = state.operation.take() {
         changes.events.push(config_failed(
             pane,

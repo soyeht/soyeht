@@ -2,6 +2,9 @@ package com.soyeht.next.android.ui
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -9,6 +12,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -21,8 +26,9 @@ import uniffi.soyeht_android.PaneKind
 import uniffi.soyeht_android.PaneRow
 
 /**
- * One pane: a shell, the only raised surface, holding the pane's header, a rule and its flat interior. The focused pane
- * of a board has an accent outline; a tap anywhere on a pane focuses it, here and on the computer.
+ * One pane: a shell, the only raised surface, holding the pane's header, a rule and its flat
+ * interior. The focused pane of a board has an accent outline; a tap anywhere on a pane focuses
+ * it, here and on the computer.
  */
 @Composable
 fun PaneCard(model: AppModel, row: PaneRow, outlined: Boolean, modifier: Modifier = Modifier) {
@@ -31,12 +37,28 @@ fun PaneCard(model: AppModel, row: PaneRow, outlined: Boolean, modifier: Modifie
     val focused = model.focusedPaneId == row.paneId
     // On e-ink the shell has an edge already: the focused pane's is twice as wide, in the accent.
     val width = maxOf(PaneInterior.separatorWidth, 2 * metrics.borderWidth)
-    val outline = if (outlined && focused) Modifier.border(width.dp, roles.accent, RoundedCornerShape(PaneShell.cornerRadius.dp)) else Modifier
+    val outline = if (outlined && focused) {
+        Modifier.border(width.dp, roles.accent, RoundedCornerShape(PaneShell.cornerRadius.dp))
+    } else {
+        Modifier
+    }
     Column(
         modifier
             .paneShell()
             .then(outline)
-            .clickable(onClickLabel = row.name, indication = null, interactionSource = null) { model.focus(row.paneId) }
+            .pointerInput(row.paneId) {
+                // The field and the controls inside take their taps; this sees them first.
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val tapped = waitForUpOrCancellation(PointerEventPass.Initial) != null
+                    if (tapped && model.focusedPaneId != row.paneId) model.focus(row.paneId)
+                }
+            }
+            .clickable(
+                onClickLabel = row.name,
+                indication = null,
+                interactionSource = null,
+            ) { if (model.focusedPaneId != row.paneId) model.focus(row.paneId) }
             .padding(PaneLayout.paneCardInset.dp)
             .padding(horizontal = PaneInterior.phoneInset.dp),
     ) {

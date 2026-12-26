@@ -154,6 +154,7 @@ fn harness_info_shows_an_unacknowledged_registry_package_and_the_acknowledgement
         prepared: None,
         installed_without_success: registry::locally_installed(entry, false),
         installed_with_success: registry::locally_installed(entry, true),
+        starts_in_terminal: false,
     };
 
     let before = harness_info(&core, prepared(&entry), false).unwrap();
@@ -179,6 +180,33 @@ fn harness_info_shows_an_unacknowledged_registry_package_and_the_acknowledgement
         after["setupReason"],
         json!(HarnessSetupReason::NeverStarted)
     );
+    crate::test_paths::remove_after(core, directory);
+}
+
+/// The flag is looked up off the Core lock, with the rest of what is prepared, and sent as found.
+#[test]
+fn harness_info_says_what_was_prepared_about_a_terminal() {
+    let directory =
+        std::env::temp_dir().join(format!("soyeht-harness-terminal-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&directory).unwrap();
+    let core = Core::open(&directory).unwrap();
+    let entry = registry::builtin_entries()
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.launch.id == "registry.claude-acp")
+        .unwrap();
+    for starts_in_terminal in [true, false] {
+        let prepared = PreparedHarness {
+            entry: entry.clone(),
+            resolved: None,
+            prepared: None,
+            installed_without_success: false,
+            installed_with_success: false,
+            starts_in_terminal,
+        };
+        let item = harness_info(&core, prepared, false).unwrap();
+        assert_eq!(item["startsInTerminal"], json!(starts_in_terminal));
+    }
     crate::test_paths::remove_after(core, directory);
 }
 

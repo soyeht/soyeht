@@ -35,11 +35,11 @@ extension EngineClient {
     switch eventName {
     case .devicePairRequested:
       let event = try params.decoded(DevicePairRequestedEvent.self)
-      pairRequests.removeAll { $0.requestId == event.requestId }
-      pairRequests.append(PairPrompt(event))
+      storedPairRequests.removeAll { $0.requestId == event.requestId }
+      storedPairRequests.append(PairPrompt(event))
     case .devicePaired:
       let device = try params["device"].decoded(Device.self)
-      pairRequests.removeAll { $0.fingerprint == device.fingerprint }
+      storedPairRequests.removeAll { $0.fingerprint == device.fingerprint }
       devices.removeAll { $0.deviceId == device.deviceId }
       if !device.revoked { devices.append(device) }
     case .deviceRevoked: devices.removeAll { $0.deviceId == params["deviceId"].string }

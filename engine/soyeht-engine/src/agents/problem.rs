@@ -31,17 +31,13 @@ pub(crate) fn report(core: &mut Core, connection: &str, raw: &Value) -> Result<V
         return Err(errors::invalid("A problem report needs words"));
     }
     let pane = sender.pane_id.clone();
-    let now_ms = core.now_ms();
-    let since_ms = now_ms - (limits::AGENT_MESSAGE_WINDOW_SEC as i64) * 1000;
     // The rate of reports is the rate of messages a pane sends to itself, which no pane sends.
-    let times =
-        agents::message_times(&core.store, &pane, &pane, since_ms).map_err(errors::storage)?;
-    if let Some(retry_after_sec) = super::methods::message_retry_after(&times, now_ms) {
-        return Err(errors::rate_limited(
-            "This pane has reported too many problems; the person has them",
-            retry_after_sec,
-        ));
-    }
+    let super::message_rate::Window { now_ms, since_ms } = super::message_rate::admit(
+        core,
+        &pane,
+        &pane,
+        "This pane has reported too many problems; the person has them",
+    )?;
     let kind = errors::wire_name(&params.kind);
     let prefix = format!(
         "{} reported a problem ({kind}): ",

@@ -19,7 +19,8 @@ number before the push. What counts as test code is `lines_of_test_code`.
 Not counted: `scripts/e2e*.py`, the test-support modules a crate keeps in `src/` (a `test_support.rs`,
 a `testing.rs`) that no `#[cfg(test)] mod x;` declares, and every other file that is not in a test
 location below. The three scripts that tell test code from production code (this one,
-`check_quality.py` and `check_swallowed_errors.py`) do not share one list of paths yet; the extent
+`check_quality.py` and `check_swallowed_errors.py`) do not share one list of paths yet. They do share
+`hardening_gate.test_module_files`, which finds the modules in a file of their own; the extent
 of an inline `#[cfg(test)]` item is the one of `check_swallowed_errors.test_item_spans`.
 """
 
@@ -35,13 +36,13 @@ from pathlib import Path, PurePosixPath
 from check_swallowed_errors import blank_literals_and_comments, test_item_spans
 from gate_base import BASE_BRANCH, BaseError, resolve_base
 from gate_pr_text import pull_request, statements
+from generated_outputs import is_generated
 from hardening_gate import (
     ROOT,
     SOURCE_SUFFIXES,
     CommitTree,
     Tree,
     WorkingTree,
-    is_generated,
     mask,
     test_module_files,
 )

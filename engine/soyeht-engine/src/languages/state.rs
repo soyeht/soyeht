@@ -1,22 +1,24 @@
 use crate::{errors, errors::Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use soyeht_lsp::{Client, Decoder, Incoming, PositionValue, RequestKind};
-use soyeht_platform::log::Line;
+use soyeht_lsp::{Client, Decoder, PositionValue, RequestKind};
+use soyeht_platform::log::streak::Streak;
 use soyeht_protocol::{EditorLanguage, FileAuthor, FileDiagnostic, LspServerStatus, LspState};
 use soyeht_ptyd::wire::{Instance, Spawn};
 use soyeht_store::languages::LanguageServerCheckpoint;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
 
 const COMPLETED_LIMIT: usize = 128;
 const REQUEST_LIMIT: usize = 128;
-/// Pending writes of one server with no supervisor: half of what the store takes for its checkpoint.
+/// The pending writes of one server that are stored, and that wait with no supervisor: half of
+/// what the store takes for its checkpoint.
 pub(super) const PENDING_WRITE_BYTES: usize = soyeht_protocol::limits::JSON_BYTES / 2;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenDocument {
     pub file_id: String,
+    /// What the server was told; for one that is not ready, the revision the file was noted at.
     pub revision: u64,
     pub generation: u32,
 }
@@ -47,7 +49,10 @@ pub struct Server {
     pub decoder: Decoder,
     pub documents: BTreeMap<String, OpenDocument>,
     pub diagnostics: BTreeMap<String, Vec<FileDiagnostic>>,
+    #[serde(serialize_with = "super::writes::store")]
     pub pending_writes: BTreeMap<String, String>,
+    #[serde(skip)]
+    pub(super) sending: super::writes::Sending,
     /// The pending writes that change a document, by operation key, with the document's URI.
     #[serde(default)]
     pub pending_changes: BTreeMap<String, String>,
@@ -63,6 +68,20 @@ pub struct Server {
     /// clock. Not stored: after a restart of the engine nothing is warm.
     #[serde(skip)]
     pub idle_since_ms: Option<i64>,
+    /// The receipts the supervisor of this link held for the pending writes when it was made.
+    #[serde(skip)]
+    pub(super) held_receipts: BTreeSet<String>,
+    /// The messages of this process that were passed over, for the log: once for each run of the
+    /// same kind, and not again when a good message came in between, which would be a line for each.
+    #[serde(skip, default = "Streak::once")]
+    pub(super) skipped: Streak,
+    /// For each file, how many of its diagnostics were too many and how many could not be read, as
+    /// the log has it. At most one entry for each file of `diagnostics`: they go together.
+    #[serde(skip)]
+    pub(super) lost_diagnostics: BTreeMap<String, (usize, usize)>,
+    /// Set only in the store: the checkpoint was too large, and is without what the server said.
+    #[serde(default)]
+    pub(super) cut: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -94,13 +113,6 @@ pub struct Completed {
     pub public_result: Option<Value>,
 }
 
-#[derive(Clone, Debug)]
-pub struct DiagnosticUpdate {
-    pub file_id: String,
-    pub revision: u64,
-    pub items: Vec<FileDiagnostic>,
-}
-
 #[derive(Default)]
 pub struct Service {
     servers: BTreeMap<String, Server>,
@@ -130,12 +142,17 @@ impl Server {
             documents: BTreeMap::new(),
             diagnostics: BTreeMap::new(),
             pending_writes: BTreeMap::new(),
+            sending: super::writes::Sending::default(),
             pending_changes: BTreeMap::new(),
             requests: BTreeMap::new(),
             completed: BTreeMap::new(),
             completed_order: VecDeque::new(),
             writes_made: 0,
             idle_since_ms: None,
+            held_receipts: BTreeSet::new(),
+            skipped: Streak::once(),
+            lost_diagnostics: BTreeMap::new(),
+            cut: false,
         })
     }
 
@@ -165,23 +182,14 @@ impl Server {
         self.detail = Some(detail.into());
         self.client = Client::default();
         self.decoder = Decoder::default();
-        self.pending_writes.clear();
-        self.pending_changes.clear();
+        self.cut = false;
+        self.skipped.succeed();
+        self.forget_writes();
         if let Some(reason) = self.refusal() {
             self.state = LspState::Restricted;
             self.detail = Some(reason.into());
         }
         Ok(())
-    }
-
-    /// Whether something waits on the process: a write the supervisor has not confirmed, or a
-    /// request not answered yet. An answered request stays in `requests` as a cache.
-    pub fn has_pending_work(&self) -> bool {
-        !self.pending_writes.is_empty()
-            || self
-                .requests
-                .keys()
-                .any(|context| !self.completed.contains_key(context))
     }
 
     /// Drops the requests with no answer yet that `unwanted` picks, and returns their contexts,
@@ -206,65 +214,6 @@ impl Server {
             detail: self.detail.clone(),
             safe_mode: (!self.trusted && self.refusal().is_none()).then_some(true),
         }
-    }
-
-    pub fn accept(&mut self, bytes: &[u8]) -> Result<Vec<DiagnosticUpdate>> {
-        let messages = self.decoder.push(bytes).map_err(errors::lsp)?;
-        let mut updates = Vec::new();
-        for value in messages {
-            match self.client.accept(value).map_err(errors::lsp)? {
-                Incoming::Response { call, result } => {
-                    if call.kind == RequestKind::Initialize {
-                        self.state = LspState::Ready;
-                        self.detail = None;
-                    } else if self.requests.contains_key(&call.context) {
-                        self.save_completed(call.context, call.kind, result, None);
-                    }
-                }
-                Incoming::Failure {
-                    call,
-                    code,
-                    message,
-                } => {
-                    if self.requests.contains_key(&call.context) {
-                        self.save_completed(
-                            call.context,
-                            call.kind,
-                            Value::Null,
-                            Some(format!("Language server error {code}: {message}")),
-                        );
-                    }
-                }
-                Incoming::Diagnostics { uri, diagnostics } => {
-                    if let Some(document) = self.documents.get(&uri) {
-                        let items: Vec<FileDiagnostic> = diagnostics
-                            .into_iter()
-                            .map(super::runtime::wire_diagnostic)
-                            .collect();
-                        let (items, omitted) = super::runtime::bounded_diagnostics(
-                            &document.file_id,
-                            document.revision,
-                            items,
-                        )?;
-                        if omitted > 0 {
-                            Line::new("engine.lsp_diagnostics_truncated")
-                                .field("fileId", &document.file_id)
-                                .field("omitted", omitted)
-                                .emit();
-                        }
-                        self.diagnostics
-                            .insert(document.file_id.clone(), items.clone());
-                        updates.push(DiagnosticUpdate {
-                            file_id: document.file_id.clone(),
-                            revision: document.revision,
-                            items,
-                        });
-                    }
-                }
-                Incoming::Notification { .. } => {}
-            }
-        }
-        Ok(updates)
     }
 
     pub fn queue(&mut self, context: &str, query: Query) -> Result<Option<Value>> {
@@ -333,9 +282,14 @@ impl Server {
         self.completed_order
             .retain(|context| self.completed.contains_key(context));
         if changed {
-            self.diagnostics.remove(file_id);
+            self.forget_diagnostics(file_id);
         }
         stale
+    }
+
+    pub(super) fn forget_diagnostics(&mut self, file_id: &str) {
+        self.diagnostics.remove(file_id);
+        self.lost_diagnostics.remove(file_id);
     }
 
     pub fn query(&self, context: &str) -> Option<&Query> {
@@ -365,7 +319,7 @@ impl Server {
         self.completed_order.retain(|item| item != context);
     }
 
-    fn save_completed(
+    pub(super) fn save_completed(
         &mut self,
         context: String,
         kind: RequestKind,
@@ -485,10 +439,12 @@ impl Service {
         self.servers.keys().cloned().collect()
     }
 
-    pub fn has_pending_write(&self, operation_key: &str) -> bool {
+    /// Whether the supervisor of a new link must keep the receipt `operation_key` it holds. A server
+    /// that has it for a pending write notes it, to confirm it if the write is dropped.
+    pub fn keeps_receipt(&mut self, operation_key: &str) -> bool {
         self.servers
-            .values()
-            .any(|server| server.pending_writes.contains_key(operation_key))
+            .values_mut()
+            .any(|server| server.keeps_receipt(operation_key))
     }
 
     pub fn checkpoint(&self, key: &str) -> Result<LanguageServerCheckpoint> {
@@ -498,8 +454,7 @@ impl Service {
         Ok(LanguageServerCheckpoint {
             workspace_id: server.workspace_id.clone(),
             language: server.language.clone(),
-            payload: serde_json::to_value(server)
-                .map_err(|_| errors::internal("Language server checkpoint is too large"))?,
+            payload: super::checkpoint::payload(server)?,
         })
     }
 }
@@ -514,284 +469,4 @@ fn key(workspace_id: &str, language: &EditorLanguage) -> Result<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use soyeht_lsp::encode;
-    use soyeht_ptyd::wire::ProcessKind;
-
-    fn rust_server() -> Server {
-        Server::new("workspace-1", "/tmp/workspace-1", EditorLanguage::Rust)
-            .unwrap()
-            .with_trust(true)
-    }
-
-    fn instance(server: &Server) -> Instance {
-        Instance {
-            instance_id: "instance-1".into(),
-            supervisor_id: "supervisor-1".into(),
-            spawn: server.spawn().unwrap(),
-            pid: 42,
-            closed: false,
-            exit_code: None,
-        }
-    }
-
-    #[test]
-    fn spawn_is_fixed_scoped_and_adopted_only_by_exact_identity() {
-        let mut server = rust_server();
-        let spawn = server.spawn().unwrap();
-        assert_eq!(spawn.kind, ProcessKind::PipesLsp);
-        assert_eq!(spawn.cwd, "/tmp/workspace-1");
-        assert_eq!(spawn.argv, ["rust-analyzer"]);
-
-        let exact = instance(&server);
-        server.adopt(&exact, &spawn).unwrap();
-        assert_eq!(server.instance_id.as_deref(), Some("instance-1"));
-
-        let mut wrong = exact;
-        wrong.spawn.argv.push("--unexpected".into());
-        assert!(server.adopt(&wrong, &spawn).is_err());
-    }
-
-    #[test]
-    fn one_checkpoint_per_workspace_language_preserves_restart_state() {
-        let mut service = Service::default();
-        let mut server = rust_server();
-        server.documents.insert(
-            "file:///tmp/workspace-1/main.rs".into(),
-            OpenDocument {
-                file_id: "file-1".into(),
-                revision: 7,
-                generation: 1,
-            },
-        );
-        server
-            .pending_writes
-            .insert("write-1".into(), "ZnJhbWU=".into());
-        server.completed.insert(
-            "symbols:file-1:7".into(),
-            Completed {
-                kind: RequestKind::Symbols,
-                result: json!([{"name":"main"}]),
-                error: None,
-                public_result: None,
-            },
-        );
-        server.requests.insert(
-            "symbols:file-1:7".into(),
-            Query {
-                kind: RequestKind::Symbols,
-                file_id: "file-1".into(),
-                revision: 7,
-                uri: "file:///tmp/workspace-1/main.rs".into(),
-                position: None,
-                mutation: None,
-            },
-        );
-        let key = service.insert(server.clone()).unwrap();
-        assert!(service.insert(server).is_err());
-
-        let checkpoint = service.checkpoint(&key).unwrap();
-        let restored = Service::restore(vec![checkpoint]).unwrap();
-        let server = restored.get(&key).unwrap();
-        assert_eq!(server.documents.len(), 1);
-        assert_eq!(server.pending_writes.len(), 1);
-        assert_eq!(
-            server.completed["symbols:file-1:7"].kind,
-            RequestKind::Symbols
-        );
-        assert_eq!(
-            server.completed["symbols:file-1:7"].result[0]["name"],
-            "main"
-        );
-    }
-
-    #[test]
-    fn partial_frame_and_request_correlation_survive_a_checkpoint() {
-        let mut service = Service::default();
-        let mut server = rust_server();
-        server.state = LspState::Ready;
-        let request = server
-            .queue(
-                "symbols:file-1:1",
-                Query {
-                    kind: RequestKind::Symbols,
-                    file_id: "file-1".into(),
-                    revision: 1,
-                    uri: "file:///tmp/workspace-1/main.rs".into(),
-                    position: None,
-                    mutation: None,
-                },
-            )
-            .unwrap();
-        let request = request.unwrap();
-        let id = request["id"].as_u64().unwrap();
-        let response = encode(&json!({"jsonrpc":"2.0","id":id,"result":[]})).unwrap();
-        let split = response.len() - 1;
-        assert!(server.accept(&response[..split]).unwrap().is_empty());
-        let key = service.insert(server).unwrap();
-
-        let checkpoint = service.checkpoint(&key).unwrap();
-        let mut restored = Service::restore(vec![checkpoint]).unwrap();
-        assert!(
-            restored
-                .get_mut(&key)
-                .unwrap()
-                .accept(&response[split..])
-                .unwrap()
-                .is_empty()
-        );
-        assert!(
-            restored
-                .get(&key)
-                .unwrap()
-                .completed
-                .contains_key("symbols:file-1:1")
-        );
-    }
-
-    #[test]
-    fn formatting_mutation_and_public_result_survive_a_checkpoint() {
-        let mut service = Service::default();
-        let mut server = rust_server();
-        server.state = LspState::Ready;
-        let context = "format:file-1:1:fingerprint";
-        let intent = MutationIntent {
-            scope: "client-scope".into(),
-            key: "format-once".into(),
-            fingerprint: "fingerprint".into(),
-            author: FileAuthor {
-                actor: soyeht_protocol::Actor {
-                    role: soyeht_protocol::Role::HumanLocal,
-                    client: "mac".into(),
-                    device_id: None,
-                    pane_id: None,
-                },
-                name: "you".into(),
-            },
-        };
-        let request = server
-            .queue(
-                context,
-                Query {
-                    kind: RequestKind::Formatting,
-                    file_id: "file-1".into(),
-                    revision: 1,
-                    uri: "file:///tmp/workspace-1/main.rs".into(),
-                    position: None,
-                    mutation: Some(intent.clone()),
-                },
-            )
-            .unwrap()
-            .unwrap();
-        let id = request["id"].as_u64().unwrap();
-        let response = encode(&json!({"jsonrpc":"2.0","id":id,"result":[]})).unwrap();
-        server.accept(&response).unwrap();
-        server
-            .set_public_result(context, Some(json!({"file":{"revision":"2"}})))
-            .unwrap();
-        let key = service.insert(server).unwrap();
-
-        let restored = Service::restore(vec![service.checkpoint(&key).unwrap()]).unwrap();
-        let server = restored.get(&key).unwrap();
-        assert_eq!(server.query(context).unwrap().mutation, Some(intent));
-        assert_eq!(
-            server.completed(context).unwrap().public_result,
-            Some(json!({"file":{"revision":"2"}}))
-        );
-    }
-
-    #[test]
-    fn restart_changes_process_identity_but_keeps_documents_for_reopen() {
-        let mut server = rust_server();
-        server.documents.insert(
-            "file:///tmp/workspace-1/main.rs".into(),
-            OpenDocument {
-                file_id: "file-1".into(),
-                revision: 3,
-                generation: 1,
-            },
-        );
-        server.pending_writes.insert("write".into(), "eA==".into());
-        let prior_key = server.instance_key.clone();
-        server.restart("lost").unwrap();
-        assert_eq!(server.generation, 2);
-        assert_ne!(server.instance_key, prior_key);
-        assert_eq!(server.documents.len(), 1);
-        assert!(server.pending_writes.is_empty());
-        assert_eq!(server.state, LspState::Restarting);
-    }
-
-    #[test]
-    fn queued_queries_survive_restart_and_cached_facts_survive_same_revision_sync() {
-        let mut server = rust_server();
-        server.state = LspState::Ready;
-        server.documents.insert(
-            "file:///tmp/workspace-1/main.rs".into(),
-            OpenDocument {
-                file_id: "file-1".into(),
-                revision: 7,
-                generation: 1,
-            },
-        );
-        server.diagnostics.insert("file-1".into(), Vec::new());
-        let query = Query {
-            kind: RequestKind::Symbols,
-            file_id: "file-1".into(),
-            revision: 7,
-            uri: "file:///tmp/workspace-1/main.rs".into(),
-            position: None,
-            mutation: None,
-        };
-        assert!(
-            server
-                .queue("symbols:file-1:7", query.clone())
-                .unwrap()
-                .is_some()
-        );
-        assert!(server.retain_current_revision("file-1", 7).is_empty());
-        assert!(server.diagnostics.contains_key("file-1"));
-
-        server.restart("lost").unwrap();
-        assert!(server.query("symbols:file-1:7").is_some());
-        server.state = LspState::Ready;
-        assert!(server.queue("symbols:file-1:7", query).unwrap().is_some());
-
-        assert_eq!(
-            server.retain_current_revision("file-1", 8),
-            ["symbols:file-1:7"]
-        );
-        assert!(server.query("symbols:file-1:7").is_none());
-        assert!(!server.diagnostics.contains_key("file-1"));
-    }
-
-    #[test]
-    fn requests_are_bounded_before_the_server_is_ready() {
-        let mut server = rust_server();
-        for index in 0..REQUEST_LIMIT {
-            let context = format!("symbols:file-{index}:1");
-            let query = Query {
-                kind: RequestKind::Symbols,
-                file_id: format!("file-{index}"),
-                revision: 1,
-                uri: format!("file:///tmp/workspace-1/{index}.rs"),
-                position: None,
-                mutation: None,
-            };
-            assert!(server.queue(&context, query).unwrap().is_none());
-        }
-        let overflow = Query {
-            kind: RequestKind::Symbols,
-            file_id: "overflow".into(),
-            revision: 1,
-            uri: "file:///tmp/workspace-1/overflow.rs".into(),
-            position: None,
-            mutation: None,
-        };
-        assert!(matches!(
-            server.queue("symbols:overflow:1", overflow),
-            Err(errors::Error::PaneBusy(_))
-        ));
-    }
-}
+mod tests;

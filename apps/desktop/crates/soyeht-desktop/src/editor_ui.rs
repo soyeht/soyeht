@@ -15,6 +15,8 @@ pub(crate) struct FindBar {
     pub case_sensitive: bool,
     pub whole_word: bool,
     pub regex: bool,
+    /// The search whose wait is being timed: its file and its number, which counts in that file.
+    pub timed: Option<(String, u64)>,
 }
 
 #[derive(Default)]

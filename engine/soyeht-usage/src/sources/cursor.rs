@@ -217,7 +217,8 @@ fn parse_summary(document: &Value) -> Result<ParsedReading, Failure> {
         .or_else(|| ratio(plan))
         .or_else(|| ratio(&individual["overall"]))
         .or_else(|| ratio(&document["teamUsage"]["pooled"]))
-        .unwrap_or(0.0);
+        // No figure at all is no reading: 0% would claim the account has used nothing.
+        .ok_or(Failure::NoData)?;
     let resets_at = document["billingCycleEnd"].as_str().and_then(iso_text);
     Ok(ParsedReading::windows(
         percent_window(percent, resets_at, "Billing cycle")?,

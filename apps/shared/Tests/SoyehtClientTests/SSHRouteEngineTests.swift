@@ -52,11 +52,14 @@
       let given = try String(contentsOf: program.arguments, encoding: .utf8)
       #expect(given.split(separator: "\n").map(String.init) == target.arguments)
 
-      // A route that answers the probe is left alone.
-      let revision = client.connectionRevision
-      client.systemWoke()
-      try await Task.sleep(for: .milliseconds(500))
-      #expect(client.connected && client.connectionRevision == revision)
+      // A route that answers the probe is left alone. The deadline is far off, so that an answer
+      // is what ends this probe, and another request shows that the same line still carries.
+      let (revision, wire) = (client.connectionRevision, client.wire)
+      client.systemWoke(probe: .seconds(60))
+      #expect(client.wake.probing)
+      try await until { !client.wake.probing }
+      _ = try await client.request(.engineStatus, .object([:]))
+      #expect(client.connected && client.connectionRevision == revision && client.wire === wire)
 
       // One that does not (the bridge is stopped, as a lost network stops it) is ended and dialled.
       let pidText = try String(contentsOf: program.pid, encoding: .utf8)
@@ -64,9 +67,11 @@
       kill(bridge, SIGSTOP)
       defer { kill(bridge, SIGCONT) }
       client.systemWoke(probe: .milliseconds(200))
-      // The route ends with the probe; the program's end (a signal it cannot take while stopped)
-      // is delivered once it runs again.
-      try await Task.sleep(for: .milliseconds(700))
+      #expect(client.wake.probing)
+      // The program runs again only after the probe has ended: however late that is, nothing can
+      // answer it first. The route ends with the probe; the program's end (a signal it cannot take
+      // while stopped) is delivered once it runs again.
+      try await until { !client.wake.probing }
       kill(bridge, SIGCONT)
       try await until { client.connected && client.connectionRevision > revision }
       #expect(client.connectionRevision > revision)

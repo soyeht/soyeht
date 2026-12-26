@@ -9,8 +9,10 @@ mod lines;
 pub mod links;
 #[cfg(test)]
 mod minimum;
+pub mod mouse;
 mod pointer;
 mod reflow;
+mod replay;
 pub mod selection;
 pub mod settle;
 
@@ -98,6 +100,8 @@ pub struct TerminalScreen {
     history: usize,
     /// What a narrower screen cut from the cursor's line, until something is written to it.
     cut: Option<reflow::Cut>,
+    /// A replay with output of another size, until all of it is here and a view shows it.
+    held: replay::Held,
     /// Whether the parser has already panicked on this screen, so that a program that repeats the
     /// bytes which did it is logged once and not on every write.
     parser_failed: Cell<bool>,
@@ -109,6 +113,15 @@ pub struct TerminalScreen {
     /// more.
     #[cfg(test)]
     fault_after: Cell<Option<usize>>,
+}
+
+/// What a change of size does with the screen of a program that draws all of it.
+#[derive(Clone, Copy)]
+enum Alternate {
+    /// The program learns the size and draws it again.
+    Cleared,
+    /// The program is not told of the size, so what it drew stays, cut where it does not fit.
+    Kept,
 }
 
 /// The label a contained parser panic logs under; the payload of a panic can carry output text.
@@ -138,6 +151,7 @@ impl TerminalScreen {
             selection: None,
             history: 0,
             cut: None,
+            held: replay::Held::default(),
             parser_failed: Cell::new(false),
             damaged: Cell::new(false),
             #[cfg(test)]
@@ -146,6 +160,12 @@ impl TerminalScreen {
     }
 
     pub fn feed(&mut self, bytes: &[u8]) {
+        if !self.hold(bytes) {
+            self.feed_now(bytes);
+        }
+    }
+
+    fn feed_now(&mut self, bytes: &[u8]) {
         self.feed_with(bytes, |parser| parser.process(bytes));
     }
 
@@ -175,6 +195,7 @@ impl TerminalScreen {
 
     /// Forgets everything shown, as a replay that starts from scratch requires.
     pub fn reset(&mut self) {
+        self.held = replay::Held::default();
         let (rows, cols) = self.size();
         self.restart(rows, cols);
     }
@@ -192,6 +213,10 @@ impl TerminalScreen {
     /// at the new width (see `reflow`), also while a program is on the alternate screen, which
     /// draws itself again when it learns the size.
     pub fn resize(&mut self, rows: u16, cols: u16) {
+        self.resize_with(rows, cols, Alternate::Cleared);
+    }
+
+    fn resize_with(&mut self, rows: u16, cols: u16, alternate: Alternate) {
         self.start_again_if_damaged();
         let (rows, cols) = Self::fitted(rows, cols);
         if (rows, cols) == self.size() {
@@ -199,7 +224,7 @@ impl TerminalScreen {
         }
         // Always by `refit`, which reflows the text: the parser's own `set_size` cuts every row at
         // the new width and keeps nothing of what it cut.
-        if crash::caught(|| self.refit(rows, cols)).is_err() {
+        if crash::caught(|| self.refit(rows, cols, alternate)).is_err() {
             self.recover(rows, cols);
             return;
         }
@@ -283,8 +308,13 @@ impl TerminalScreen {
     /// Replaces the screen by the same one at the new size. The parser stays, so that output
     /// that is cut in the middle of a sequence goes on across the resize, and the pen and the
     /// place of a scrolled view stay too.
-    fn refit(&mut self, rows: u16, cols: u16) {
-        let alternate = self.parser.screen().alternate_screen();
+    fn refit(&mut self, rows: u16, cols: u16, kept: Alternate) {
+        let screen = self.parser.screen();
+        let alternate = screen.alternate_screen();
+        let drawn = match kept {
+            Alternate::Kept if alternate => reflow::rows_in_place(screen, rows, cols),
+            _ => Vec::new(),
+        };
         let mut old = vt100::Parser::new(1, 1, 0);
         std::mem::swap(old.screen_mut(), self.parser.screen_mut());
         if alternate {
@@ -296,6 +326,7 @@ impl TerminalScreen {
         let (mut next, cut) = reflow::rebuilt(&mut old, (rows, cols), self.cut.take());
         if alternate {
             next.process(b"\x1b[?1049h");
+            next.process(&drawn);
         } else {
             next.screen_mut().set_scrollback(view);
         }
@@ -320,16 +351,74 @@ impl TerminalScreen {
         });
     }
 
+    /// Accumulates `lines` into the leftover wheel fraction and returns how many whole steps of
+    /// `lines_per_step` lines it made, keeping the rest for the next call.
+    pub fn take_scroll_steps(&mut self, lines: f32, lines_per_step: u8) -> i32 {
+        if !lines.is_finite() {
+            return 0;
+        }
+        let step = f32::from(lines_per_step.max(1));
+        // What was left of a longer step makes no whole one of these.
+        let total = self.scroll_remainder % step + lines;
+        let steps = (total / step).trunc();
+        if !steps.is_finite() {
+            self.scroll_remainder = 0.0;
+            return 0;
+        }
+        self.scroll_remainder = total - steps * step;
+        steps as i32
+    }
+
     /// Scrolls by a fractional number of lines, as a trackpad reports it. What does not make a
     /// whole line is kept for the next call, so slow scrolling still moves. Returns whether the
     /// view moved.
     pub fn scroll_by(&mut self, lines: f32) -> bool {
-        let total = self.scroll_remainder + lines;
-        let whole = total.trunc();
-        self.scroll_remainder = total - whole;
+        let whole = self.take_scroll_steps(lines, 1);
         let before = self.read(0, |parser| parser.screen().scrollback());
-        self.scroll(whole as i32);
+        self.scroll(whole);
         self.read(0, |parser| parser.screen().scrollback()) != before
+    }
+
+    /// Scrolls history by `lines` (positive toward older lines). Returns how many lines were taken
+    /// (the lines moved, or all of `lines` while a fraction is kept away from an edge) and whether
+    /// the view moved.
+    pub fn scroll_history(&mut self, lines: f32) -> (f32, bool) {
+        self.start_again_if_damaged();
+        if !lines.is_finite() || lines == 0.0 {
+            return (0.0, false);
+        }
+        let before = self.read(0, |parser| parser.screen().scrollback());
+        let at_edge = if lines > 0.0 {
+            before >= self.history
+        } else {
+            before == 0
+        };
+        if at_edge {
+            return (0.0, false);
+        }
+        let whole = self.take_scroll_steps(lines, 1);
+        if whole != 0 {
+            self.scroll(whole);
+        }
+        let after = self.read(0, |parser| parser.screen().scrollback());
+        let moved = after as i64 - before as i64;
+        let hit_edge = if lines > 0.0 {
+            after >= self.history
+        } else {
+            after == 0
+        };
+        let consumed = if hit_edge {
+            self.scroll_remainder = 0.0;
+            let moved_f = moved as f32;
+            if lines > 0.0 {
+                moved_f.clamp(0.0, lines)
+            } else {
+                moved_f.clamp(lines, 0.0)
+            }
+        } else {
+            lines
+        };
+        (consumed, after != before)
     }
 
     pub fn scroll_to_bottom(&mut self) {
@@ -498,6 +587,38 @@ mod tests {
         assert!(!screen.scroll_by(-0.3));
         assert!(screen.scroll_by(-1.0));
         assert!(!screen.scrolled_back());
+    }
+
+    #[test]
+    fn scroll_history_reports_kept_fractions_and_stops_at_edges() {
+        let history: String = (0..10).map(|n| format!("line {n}\r\n")).collect();
+        let mut screen = screen(5, 20, &history);
+        // Already at the live bottom: scrolling down takes nothing and leaves no remainder.
+        assert_eq!(screen.scroll_history(-2.0), (0.0, false));
+        assert_eq!(screen.scroll_history(0.4), (0.4, false));
+        assert_eq!(screen.scroll_history(0.4), (0.4, false));
+        assert_eq!(screen.scroll_history(0.4), (0.4, true));
+        assert!(screen.scrolled_back());
+        // Crossing back to the live bottom consumes only the 1 line in history, not all 5.
+        assert_eq!(screen.scroll_history(-5.0), (-1.0, true));
+        assert!(!screen.scrolled_back());
+        assert_eq!(screen.scroll_history(-1.0), (0.0, false));
+        // Reaching the top edge consumes only the lines that moved, and further scrolling takes 0.
+        let (moved_to_top, changed) = screen.scroll_history(100.0);
+        assert!(changed && moved_to_top > 0.0 && moved_to_top < 100.0);
+        assert_eq!(screen.scroll_history(0.4), (0.0, false));
+        assert_eq!(screen.scroll_history(5.0), (0.0, false));
+    }
+
+    #[test]
+    fn wheel_steps_keep_the_leftover_for_the_next_event() {
+        let mut screen = screen(5, 20, "");
+        assert_eq!(screen.take_scroll_steps(1.0, 3), 0);
+        assert_eq!(screen.take_scroll_steps(1.0, 3), 0);
+        assert_eq!(screen.take_scroll_steps(1.0, 3), 1);
+        assert_eq!(screen.take_scroll_steps(5.0, 3), 1);
+        assert_eq!(screen.take_scroll_steps(1.0, 3), 1);
+        assert_eq!(screen.take_scroll_steps(-3.0, 3), -1);
     }
 
     #[test]

@@ -224,9 +224,9 @@
       const refs = globalThis.__soyehtReferences;
       const current = globalThis.__soyehtGeneration;
       const ref = payload.ref;
-      if (String(current) !== String(generation) || (ref && (!refs || !refs.has(ref))))
+      const element = ref && refs ? refs.get(ref) : null;
+      if (String(current) !== String(generation) || (ref && (!element || !element.isConnected)))
         return JSON.stringify({completed:false,stale:true});
-      const element = ref ? refs.get(ref) : null;
       const fire = (target, name) => target.dispatchEvent(new Event(name, {bubbles:true}));
       if (command === "click") { element.scrollIntoView({block:"center",inline:"center"}); element.click(); }
       else if (command === "hover") {

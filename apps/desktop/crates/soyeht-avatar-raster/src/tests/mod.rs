@@ -8,3 +8,4 @@ mod load_tests;
 mod raster_tests;
 mod redraw_vectors;
 mod synthetic;
+mod tempo_tests;

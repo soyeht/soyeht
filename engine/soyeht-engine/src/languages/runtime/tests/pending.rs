@@ -4,9 +4,10 @@
 use super::*;
 use crate::languages::state::PENDING_WRITE_BYTES;
 use soyeht_protocol::LspState;
+use soyeht_store::test_support::commits_made_here;
 
 /// A running server, ready, whose supervisor link is gone.
-fn core_with_a_ready_server_and_no_link() -> (Core, std::path::PathBuf, String) {
+pub(super) fn core_with_a_ready_server_and_no_link() -> (Core, std::path::PathBuf, String) {
     let (mut core, directory, key) = core_with_a_pending_write();
     let server = language_mut(&mut core.languages, &key).unwrap();
     server.pending_writes.clear();
@@ -16,15 +17,15 @@ fn core_with_a_ready_server_and_no_link() -> (Core, std::path::PathBuf, String) 
 }
 
 /// Gives `file` the text `text` in a new revision, and tells the server.
-fn edit(core: &mut Core, key: &str, file: &mut EditorFile, text: &str) {
+pub(super) fn edit(core: &mut Core, key: &str, file: &mut EditorFile, text: &str) {
     file.revision += 1;
     file.draft_text = Some(text.into());
     core.editor.insert(file.clone());
     core.sync_language_document(key, file).unwrap();
 }
 
-/// The method, document and text of a frame written to a server.
-fn read_frame(frame: &[u8]) -> (String, String, String) {
+/// The method, document and text (empty when it has none) of a frame written to a server.
+pub(super) fn read_frame(frame: &[u8]) -> (String, String, String) {
     let frame = std::str::from_utf8(frame).unwrap();
     let (_, body) = frame.split_once("\r\n\r\n").unwrap();
     let message: Value = serde_json::from_str(body).unwrap();
@@ -44,11 +45,11 @@ fn read_frame(frame: &[u8]) -> (String, String, String) {
             .next()
             .unwrap()
             .into(),
-        text.unwrap().into(),
+        text.unwrap_or_default().into(),
     )
 }
 
-fn waiting(core: &Core, key: &str) -> Vec<(String, String, String)> {
+pub(super) fn waiting(core: &Core, key: &str) -> Vec<(String, String, String)> {
     let server = language(&core.languages, key).unwrap();
     server
         .pending_writes
@@ -57,7 +58,7 @@ fn waiting(core: &Core, key: &str) -> Vec<(String, String, String)> {
         .collect()
 }
 
-fn written(method: &str, document: &str, text: &str) -> (String, String, String) {
+pub(super) fn written(method: &str, document: &str, text: &str) -> (String, String, String) {
     (method.into(), document.into(), text.into())
 }
 
@@ -122,6 +123,56 @@ fn typing_in_a_large_document_with_no_link_stays_within_what_the_store_takes() {
         (server.state.clone(), server.generation),
         (LspState::Ready, 1)
     );
+}
+
+/// The servers as the store has them, which is what an engine that starts again reads.
+pub(super) fn stored(core: &Core) -> crate::languages::Service {
+    crate::languages::Service::restore(core.store.language_server_checkpoints().unwrap()).unwrap()
+}
+
+#[test]
+fn a_server_that_is_not_ready_is_stored_once_and_told_the_last_text_when_it_is() {
+    let (mut core, directory) = core_with_agent(&[]);
+    trust(&mut core, &directory);
+    core.lose_supervisor_link();
+    let mut file = open_rust_file(&mut core, "open");
+    let key = crate::languages::Service::key(&file.workspace_id, &file.language).unwrap();
+    core.track_language_file(&file);
+
+    let before = commits_made_here();
+    for number in 0..20 {
+        edit(&mut core, &key, &mut file, &format!("text {number}"));
+    }
+    assert_eq!(commits_made_here(), before);
+
+    // An engine that starts again still knows the file is open, and opens it with its last text.
+    core.languages = stored(&core);
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    assert_eq!(server.documents.len(), 1);
+    server.state = LspState::Ready;
+    core.sync_language_document(&key, &file).unwrap();
+    assert_eq!(
+        waiting(&core, &key),
+        [written("didOpen", "open.rs", "text 19")]
+    );
+}
+
+#[test]
+fn what_an_edit_makes_a_stopped_server_forget_is_stored_and_once() {
+    let (mut core, _directory, key) = core_with_a_ready_server_and_no_link();
+    let mut file = open_rust_file(&mut core, "open");
+    core.sync_language_document(&key, &file).unwrap();
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.restart("stopped").unwrap();
+    server.diagnostics.insert("open".into(), Vec::new());
+    core.persist_language_server(&key, Vec::new()).unwrap();
+
+    let before = commits_made_here();
+    for text in ["once", "twice", "again"] {
+        edit(&mut core, &key, &mut file, text);
+    }
+    assert_eq!(commits_made_here() - before, 1);
+    assert!(stored(&core).get(&key).unwrap().diagnostics.is_empty());
 }
 
 #[test]

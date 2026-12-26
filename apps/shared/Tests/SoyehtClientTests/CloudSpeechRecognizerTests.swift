@@ -10,7 +10,8 @@ import Testing
   private(set) var stops = 0
   var onEnded: (@MainActor (any Error) -> Void)?
 
-  func start(_ sink: @escaping MicrophoneCapture.Sink) throws { self.sink = sink }
+  func start(_ sink: @escaping MicrophoneCapture.Sink) { self.sink = sink }
+  func opened() async -> Bool { sink != nil }
   func stop() { stops += 1 }
 }
 

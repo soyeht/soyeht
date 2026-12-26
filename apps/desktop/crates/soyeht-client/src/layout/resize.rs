@@ -109,7 +109,8 @@ fn place<'a>(
 ) -> Result<Placed<'a>, Refused> {
     let mut node = tree;
     let mut path = path;
-    let mut frame = (viewport.0.max(0.0), viewport.1.max(0.0));
+    let floor = sizing.minimum(tree);
+    let mut frame = (viewport.0.max(floor.0), viewport.1.max(floor.1));
     loop {
         let Node::V1(split) = node else {
             return Err(Refused::NotASplit);
@@ -122,6 +123,36 @@ fn place<'a>(
         frame = with_extent(frame, &split.axis, placed.extents[*first]);
         node = &child.node;
         path = rest;
+    }
+}
+
+/// The room (width, height) pane `pane_id` is given in a window of `viewport`: its share, and never
+/// less than its floor, as the stage gives it. `None` when the pane is not in the tree.
+pub fn pane_size(
+    tree: &Node,
+    pane_id: &str,
+    viewport: (f64, f64),
+    sizing: &Sizing,
+) -> Option<(f64, f64)> {
+    let floor = sizing.minimum(tree);
+    let frame = (viewport.0.max(floor.0), viewport.1.max(floor.1));
+    size_in(tree, pane_id, frame, sizing)
+}
+
+fn size_in(node: &Node, pane_id: &str, frame: (f64, f64), sizing: &Sizing) -> Option<(f64, f64)> {
+    match node {
+        Node::V0(leaf) => (leaf.pane_id == pane_id).then_some(frame),
+        Node::V1(split) => {
+            let placed = lay_out(split, frame, sizing);
+            split
+                .children
+                .iter()
+                .zip(&placed.extents)
+                .find_map(|(branch, extent)| {
+                    let frame = with_extent(frame, &split.axis, *extent);
+                    size_in(&branch.node, pane_id, frame, sizing)
+                })
+        }
     }
 }
 
@@ -333,5 +364,46 @@ mod tests {
             resize(&tree, &[], 0, 10.0, (1000.0, 600.0), &sizing()),
             Err(Refused::BadWeights)
         );
+    }
+
+    #[test]
+    fn resizing_a_nested_split_uses_the_room_a_taller_sibling_gives_it() {
+        let column = |ids: &[&str]| {
+            Node::V1(Split {
+                axis: Axis::Vertical,
+                children: ids
+                    .iter()
+                    .map(|id| Branch {
+                        weight: 1.0,
+                        node: leaf(id),
+                    })
+                    .collect(),
+                companion: None,
+            })
+        };
+        let tree = Node::V1(Split {
+            axis: Axis::Horizontal,
+            children: vec![
+                Branch {
+                    weight: 1.0,
+                    node: column(&["a", "b"]),
+                },
+                Branch {
+                    weight: 1.0,
+                    node: column(&["c", "d", "e"]),
+                },
+            ],
+            companion: None,
+        });
+        let s = sizing();
+        // Shorter than the left column's floor (378), while the right column expands to 576.
+        let viewport = (1000.0, 350.0);
+        let before_a = pane_size(&tree, "a", viewport, &s).unwrap().1;
+        let before_b = pane_size(&tree, "b", viewport, &s).unwrap().1;
+        let moved = resize(&tree, &[0], 0, 40.0, viewport, &s).unwrap();
+        let after_a = pane_size(&moved, "a", viewport, &s).unwrap().1;
+        let after_b = pane_size(&moved, "b", viewport, &s).unwrap().1;
+        assert!((after_a - before_a - 40.0).abs() < 1e-9);
+        assert!((before_b - after_b - 40.0).abs() < 1e-9);
     }
 }

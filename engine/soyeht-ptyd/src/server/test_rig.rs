@@ -60,6 +60,7 @@ pub(super) fn state_with_one_process(input: File, resizer: Option<Resizer>) -> (
         watchers: Arc::default(),
         exit_announced: AtomicBool::new(false),
         foreground_unreadable: AtomicBool::new(false),
+        held: Arc::default(),
     };
     let registry = Registry {
         version: 1,

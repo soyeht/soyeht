@@ -1,12 +1,13 @@
 //! Keys, the clipboard and the wheel, for the pane in front.
 
-use super::{Paste, Workbench};
+use super::{Paste, Workbench, quit};
 use crate::{
     composer_field::{chord_with_text, edit_of},
     destination::Destination,
+    uninstall_ui,
     views::focus_conflict_choices,
 };
-use gpui::{App, Context, Focusable, KeyDownEvent, ScrollWheelEvent, Window};
+use gpui::{App, Context, Focusable, KeyDownEvent, Keystroke, Window};
 use soyeht_client::{
     editor::keys::types_text,
     keys::{self, Modifiers},
@@ -21,29 +22,45 @@ impl Workbench {
         // A sheet has the keyboard: nothing is pasted into a pane under it. The field of the
         // pairing sheet takes its own paste before this action is reached, so this is the paste of
         // a key or a menu item with no field in front.
-        if self.sheet_is_modal() {
+        if self.sheet_is_modal() || self.menus.any_open() {
             return;
         }
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
-        if let Some(pane_id) = self.focused_editor() {
-            if let Some(text) = item.text() {
-                self.editor_paste(&pane_id, &text, cx);
-            }
-            return;
-        }
         if let Some(pane) = self.state.focused_pane()
-            && pane.mode == PaneMode::Agent
+            && self.destination.shows(&pane.mode)
+            && !self.start_shown()
+            && matches!(pane.mode, PaneMode::Agent | PaneMode::Editor)
         {
             let pane_id = pane.pane_id.clone();
-            self.paste_into_composer(&pane_id, &item, cx);
+            if pane.mode == PaneMode::Agent {
+                self.paste_into_composer(&pane_id, &item, cx);
+            } else if let Some(text) = item.text() {
+                self.editor_paste(&pane_id, &text, cx);
+            }
             return;
         }
         let Some(KeyTarget::Terminal(pane_id)) = self.keys_target(window, cx) else {
             return;
         };
         self.paste_terminal(&pane_id, cx);
+    }
+
+    /// Gives the key to the sheet the window keeps that takes all of them, "Move to..." or the
+    /// folder picker, and says whether one did. "Move to..." is drawn over the picker, so it is
+    /// asked first; its close button hides a running move.
+    fn window_sheet_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
+        if crate::move_ui::has_keys(self) {
+            if crate::move_ui::closes(self, &keystroke.key) {
+                crate::move_ui::act(self, crate::move_ui::Act::Close, cx);
+            }
+        } else if self.folder_choice.is_some() {
+            crate::folder_flow::key(self, keystroke, cx);
+        } else {
+            return false;
+        }
+        true
     }
 
     pub(crate) fn key_down(
@@ -53,16 +70,20 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let keystroke = &event.keystroke;
+        if quit::takes_key(self, &keystroke.key, cx) {
+            return;
+        }
         // A name being edited takes the keys its field does not handle: they are not the pane's.
         if self.rename.is_some() {
             return;
         }
-        // Escape closes an open menu, as on the Mac, and is not typed into the terminal.
-        if keystroke.key == "escape"
-            && (self.prefs.mode_menu.take().is_some() || self.menus.escape())
-        {
-            cx.notify();
+        // Escape closes an open menu, as on the Mac, and is not typed into the terminal. A menu
+        // opens over a sheet; Preferences lie under one, so they wait until the sheets had the key.
+        if keystroke.key == "escape" && !self.prefs_open() && self.escape_menu(cx) {
             cx.stop_propagation();
+            return;
+        }
+        if self.uninstall_takes_key(&keystroke.key, cx) {
             return;
         }
         // While "Trust this folder?" is shown the keys are the sheet's: Escape closes it like its
@@ -72,6 +93,10 @@ impl Workbench {
             if trust_sheet_key(&keystroke.key) == SheetKey::Defer {
                 self.defer_trust_prompt(cx);
             }
+            cx.stop_propagation();
+            return;
+        }
+        if self.window_sheet_key(keystroke, cx) {
             cx.stop_propagation();
             return;
         }
@@ -96,13 +121,12 @@ impl Workbench {
             }
             return;
         }
-        // F6 goes from a text in conflict to its choices.
-        if focus_conflict_choices(self, event, window, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        // Escape leaves the zoom, unless the keyboard needs it (a terminal gets every Escape).
-        if keystroke.key == "escape" && self.escape_ends_zoom(window, cx) {
+        // F6 goes to the choices of a conflict. A terminal gets every Escape; others leave the zoom.
+        let escape = keystroke.key == "escape";
+        if (escape && self.escape_menu(cx))
+            || focus_conflict_choices(self, event, window, cx)
+            || (escape && self.escape_ends_zoom(window, cx))
+        {
             cx.stop_propagation();
             return;
         }
@@ -160,24 +184,22 @@ impl Workbench {
         }
     }
 
-    pub(crate) fn scroll_terminal(
-        &mut self,
-        pane_id: &str,
-        event: &ScrollWheelEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let line = crate::terminal_view::CellSize::measure(cx).height;
-        let lines = event.delta.pixel_delta(line).y / line;
-        // A turn down is the terminal's; the stage does not scroll with it. A sideways one goes
-        // on to the stage.
-        if crate::views::is_turn_down(event) {
-            cx.stop_propagation();
+    /// Whether the uninstall question is shown, and so takes the key: Escape is its Cancel, and no
+    /// key reaches a pane under it.
+    fn uninstall_takes_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        if !self.uninstall.shown() {
+            return false;
         }
-        if let Some(screen) = self.state.screen_mut(pane_id)
-            && screen.scroll_by(lines)
-        {
-            cx.notify();
+        if trust_sheet_key(key) == SheetKey::Defer {
+            uninstall_ui::act(self, crate::views::UninstallAct::Cancel, cx);
         }
+        cx.stop_propagation();
+        true
+    }
+
+    /// Whether the form that starts an agent is open in this place.
+    pub(crate) fn start_shown(&self) -> bool {
+        self.start.as_ref().is_some_and(|start| start.shown)
     }
 
     /// The pane that takes the keys, the paste and the typed text: the editor or the terminal in
@@ -186,12 +208,13 @@ impl Workbench {
     /// keyboard (the title of a new task, a search line). What is typed there never reaches the
     /// pane behind.
     pub(crate) fn keys_target(&self, window: &Window, cx: &App) -> Option<KeyTarget> {
-        let start_shown = self.start.as_ref().is_some_and(|start| start.shown);
+        let start_shown = self.start_shown();
         let free = panes_take_keys(
             (self.destination, start_shown),
             self.field_request.is_some(),
             pane_takes_keys(window.focused(cx), self.focus.clone()),
-        ) && !self.sheet_is_modal();
+        ) && !self.sheet_is_modal()
+            && !self.menus.any_open();
         let pane = self.state.focused_pane()?;
         match pane.mode {
             PaneMode::Editor if free => Some(KeyTarget::Editor(pane.pane_id.clone())),
@@ -282,6 +305,14 @@ fn stage_shows_panes(destination: Destination, start_shown: bool) -> bool {
 mod tests {
     use super::*;
 
+    /// The places that draw no panes.
+    const NO_PANES: [Destination; 4] = [
+        Destination::Tasks,
+        Destination::Texts,
+        Destination::Presentations,
+        Destination::Screenplays,
+    ];
+
     #[test]
     fn the_trust_sheet_takes_escape_to_close_and_swallows_every_other_key() {
         assert_eq!(trust_sheet_key("escape"), SheetKey::Defer);
@@ -295,12 +326,7 @@ mod tests {
         assert!(stage_shows_panes(Destination::Agents, false));
         assert!(stage_shows_panes(Destination::Terminal, false));
         assert!(!stage_shows_panes(Destination::Agents, true));
-        for place in [
-            Destination::Tasks,
-            Destination::Texts,
-            Destination::Presentations,
-            Destination::Screenplays,
-        ] {
+        for place in NO_PANES {
             assert!(!stage_shows_panes(place, false), "{place:?}");
         }
     }
@@ -328,5 +354,115 @@ mod tests {
     #[test]
     fn a_form_field_that_holds_the_keyboard_keeps_its_keys_from_the_terminal() {
         assert!(!pane_takes_keys(Some("title"), "window"));
+    }
+
+    /// A drawn window with the agent pane `t` in front and `copied` on the clipboard.
+    fn agent_in_front<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        copied: &str,
+    ) -> (gpui::Entity<Workbench>, &'a mut gpui::VisualTestContext) {
+        use crate::workbench::machines::testing;
+
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.to_owned()));
+        let workbench = testing::agent_window(cx);
+        workbench.update(cx, |this, _| this.state.focus_pane("t"));
+        let window = testing::draw(cx, &workbench);
+        (workbench, window)
+    }
+
+    fn composer_text(this: &Workbench, cx: &App) -> String {
+        this.panes
+            .get("t")
+            .and_then(|ui| ui.field.as_ref())
+            .map(|field| field.read(cx).draft().text().to_owned())
+            .unwrap_or_default()
+    }
+
+    #[gpui::test]
+    fn pasting_behind_another_place_or_the_start_form_leaves_a_hidden_agent_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (workbench, window) = agent_in_front(cx, "secret");
+        workbench.update_in(window, |this, window, cx| {
+            for place in NO_PANES.into_iter().chain([Destination::Editor]) {
+                this.select_destination(place, cx);
+                this.paste(&Paste, window, cx);
+                assert_eq!(composer_text(this, cx), "", "{place:?}");
+            }
+            this.select_destination(Destination::Agents, cx);
+            this.open_start(cx);
+            assert!(this.start_shown());
+            this.paste(&Paste, window, cx);
+            assert_eq!(composer_text(this, cx), "", "start form");
+
+            this.hide_start();
+            this.paste(&Paste, window, cx);
+            assert_eq!(composer_text(this, cx), "secret");
+        });
+    }
+
+    #[gpui::test]
+    fn a_paste_goes_to_the_field_that_has_the_keyboard(cx: &mut gpui::TestAppContext) {
+        use crate::rename::RenameTarget;
+
+        let (workbench, window) = agent_in_front(cx, "pasted");
+        workbench.update_in(window, |this, window, cx| {
+            this.begin_rename(RenameTarget::Pane("t".into()), "name", window, cx);
+        });
+        window.run_until_parked();
+        window.dispatch_action(Paste);
+        workbench.update_in(window, |this, _, cx| {
+            let renamed = this
+                .rename
+                .as_ref()
+                .map(|open| open.field.read(cx).draft().text());
+            assert_eq!(renamed, Some("namepasted"));
+            assert_eq!(composer_text(this, cx), "");
+            this.cancel_rename(cx);
+        });
+
+        workbench.update_in(window, |this, window, cx| this.focus_input("t", window, cx));
+        window.run_until_parked();
+        window.dispatch_action(Paste);
+        workbench.read_with(window, |this, cx| {
+            assert_eq!(composer_text(this, cx), "pasted", "once");
+        });
+    }
+
+    #[gpui::test]
+    fn preferences_and_open_menus_keep_keys_and_paste_from_the_pane_behind(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{open_menu::Menu, workbench::machines::testing};
+
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("secret".into()));
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            let editor = testing::snapshot("editor");
+            testing::tell(this, vec![soyeht_client::Event::Connected(editor)], cx);
+            this.state.focus_pane("t");
+        });
+        let window = testing::draw(cx, &workbench);
+        workbench.update_in(window, |this, window, cx| {
+            window.focus(&this.focus, cx);
+            assert_eq!(
+                this.keys_target(window, cx),
+                Some(KeyTarget::Editor("t".into()))
+            );
+            assert!(this.pane_keys_enabled());
+
+            this.toggle_menu(Menu::Settings, cx);
+            assert!(this.sheet_is_modal() && !this.pane_keys_enabled());
+            assert_eq!(this.keys_target(window, cx), None);
+            let before = this.sent.len();
+            this.paste(&Paste, window, cx);
+            assert_eq!(this.sent.len(), before);
+
+            this.toggle_menu(Menu::NewPane, cx);
+            assert!(!this.sheet_is_modal() && this.pane_keys_enabled());
+            assert_eq!(this.keys_target(window, cx), None);
+            this.paste(&Paste, window, cx);
+            assert_eq!(this.sent.len(), before);
+        });
     }
 }

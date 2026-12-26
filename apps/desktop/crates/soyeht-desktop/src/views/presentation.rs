@@ -117,9 +117,7 @@ impl Workbench {
         };
         let line = position_of(&text, 0, caret).line;
         let ui = &mut self.panes.of(pane_id).writing;
-        if let Some(index) = presentation::slide_at_line(&slides, line) {
-            ui.slide = index;
-        }
+        ui.slide = presentation::selected_slide(&slides, line, ui.slide);
         let (body, show, scrolls) = (ui.body, ui.show, (ui.scroll.clone(), ui.rail.clone()));
         let look = Look {
             palette,
@@ -387,8 +385,9 @@ impl Look<'_> {
             .track_focus(focus)
             .bg(rgb(palette.presentation_letterbox))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
-                this.show_input(&keys, show_input(&event.keystroke), cx);
-                cx.stop_propagation();
+                if this.show_input(&keys, show_input(&event.keystroke), cx) {
+                    cx.stop_propagation();
+                }
             }))
             .on_mouse_down(
                 MouseButton::Left,

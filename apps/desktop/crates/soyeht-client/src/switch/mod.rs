@@ -4,8 +4,12 @@
 use soyeht_protocol::{AgentSession, HarnessInfo};
 
 mod draft;
+mod popover;
+mod status;
 
 pub use draft::Draft;
+pub use popover::{Subject, may_end};
+pub use status::{Request, Status, StatusKind, status};
 
 pub use soyeht_protocol::client_policy::{
     HARNESS_SWITCH_HANDOVER as HANDOVER_EXPLANATION, HARNESS_SWITCH_TITLE as TITLE,
@@ -25,6 +29,8 @@ pub struct HarnessSwitchView {
     pub to: String,
     pub phase: Phase,
     pub reason: Option<String>,
+    /// A failed switch left the original agent running.
+    pub restored: bool,
 }
 
 impl HarnessSwitchView {
@@ -57,7 +63,7 @@ pub fn startable(harnesses: &[HarnessInfo], running: Option<&str>, target: &str)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{agent_session, cases, text};
+    use crate::testing::{agent_session, cases, switch_phase, text};
     use serde_json::json;
 
     /// The cases of `contracts/vectors/harness-switch.json`, which the Mac client passes too.
@@ -76,13 +82,9 @@ mod tests {
             let view = case["switch"].as_str().map(|phase| HarnessSwitchView {
                 from: "a".into(),
                 to: "b".into(),
-                phase: match phase {
-                    "switching" => Phase::Switching,
-                    "restarted" => Phase::Restarted,
-                    "failed" => Phase::Failed,
-                    other => panic!("unknown switch {other}"),
-                },
+                phase: switch_phase(phase),
                 reason: None,
+                restored: false,
             });
             assert_eq!(
                 can_switch(

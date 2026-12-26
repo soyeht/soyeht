@@ -80,7 +80,7 @@ impl Component {
     }
 
     /// The file name of the program, without a suffix.
-    pub(crate) const fn program(self) -> &'static str {
+    pub const fn program(self) -> &'static str {
         match self {
             Self::Ptyd => "soyeht-ptyd",
             Self::Engine => "soyeht-engine",

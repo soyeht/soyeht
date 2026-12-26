@@ -52,6 +52,11 @@ gpui_platform.workspace = true
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
 
+# The desktop portal, for the system's reduced motion setting (`motion`). GPUI brings the crate in
+# already, for the appearance.
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd.workspace = true
+
 # Notifications exist on Linux and Windows. Elsewhere `os_notify` reports `Unsupported`.
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 notify-rust.workspace = true

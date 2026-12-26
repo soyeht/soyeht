@@ -431,7 +431,7 @@ fn deliver(rig: &mut Rig) {
 }
 
 /// The clock moves one beat of the watch at a time, as the loop's thread wakes it.
-fn advance(rig: &mut Rig, to_ms: i64) {
+pub(super) fn advance(rig: &mut Rig, to_ms: i64) {
     let mut now = rig.clock.0.load(Ordering::Relaxed);
     while now < to_ms {
         now = (now + 1_000).min(to_ms);
@@ -643,10 +643,11 @@ fn a_speaker_that_fails_is_closed_and_the_next_sentence_plays() {
     let done = rig.speaker.lock().unwrap().done.remove(0);
     done.finish(Err(AudioError::Stream));
     rig.pump();
-    // The dead stream is closed, so the loudspeaker opens a new one, and the loop goes on.
+    // The dead stream is closed, so the loudspeaker opens a new one, and the loop goes on;
+    // the stream error clears once the next sentence plays.
     assert_eq!(rig.speaker.lock().unwrap().stopped, stopped + 1);
     assert_eq!(rig.played(), 2);
-    assert_eq!(rig.failure().as_deref(), Some("The audio device stopped."));
+    assert_eq!(rig.failure(), None);
     rig.finish_playback();
     assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
 }
@@ -740,4 +741,53 @@ fn a_talk_over_the_wait_that_goes_past_the_limit_is_read_at_the_limit_and_its_wo
     rig.recognized(SpeechEvent::Final("stop and do this instead".to_owned()));
     assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
     assert_eq!(rig.cancelled.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn a_stalled_speaker_ends_after_its_length_and_start_deadline_and_allows_for_sleep() {
+    let deadline = soyeht_protocol::client_policy::VOICE_START_DEADLINE_MS as i64;
+    let mut rig = Rig::started();
+    // A 20-second sentence playing normally is never cut before its length and start deadline.
+    rig.voice.sample_count.store(20 * 16_000, Ordering::Relaxed);
+    rig.replied("A long sentence that plays to its end.", true, "m1");
+    advance(&mut rig, 20_000);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    rig.finish_playback();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    // A 1-second sentence that stalls survives a sleep, then ends after its deadline from wake.
+    rig.voice.sample_count.store(16_000, Ordering::Relaxed);
+    rig.clock.0.store(0, Ordering::Relaxed);
+    rig.replied("Short sentence that stalls here.", true, "m2");
+    rig.clock.0.store(3_600_000, Ordering::Relaxed);
+    rig.core.tick();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    advance(&mut rig, 3_600_000 + 1_000 + deadline);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    advance(&mut rig, 3_600_000 + 1_000 + deadline + 1_000);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    assert!(rig.failure().is_some());
+}
+
+#[test]
+fn a_missing_speaker_stops_reading_aloud_and_in_voice_drops_the_reply_and_clears_when_it_plays() {
+    let three = "First sentence is long enough. Second sentence is long enough. Third sentence is long enough.";
+    let mut aloud = Rig::new();
+    aloud.start_as(false).unwrap();
+    aloud.speaker.lock().unwrap().fail_to_play = Some(AudioError::NoOutput);
+    aloud.replied(three, true, "m1");
+    assert_eq!(aloud.phase(), VoiceTurnPhase::Off);
+    // Sentence 2 was prefetched before sentence 1 tried the speaker; sentence 3 is never made.
+    assert!(aloud.voice.spoken.lock().unwrap().len() <= 2);
+    assert_eq!(aloud.failure().as_deref(), Some("There is no loudspeaker."));
+
+    let mut voice = Rig::started();
+    voice.speaker.lock().unwrap().fail_to_play = Some(AudioError::NoOutput);
+    voice.replied(three, true, "m1");
+    assert_eq!(voice.phase(), VoiceTurnPhase::Waiting);
+    assert!(voice.voice.spoken.lock().unwrap().len() <= 2);
+    assert_eq!(voice.failure().as_deref(), Some("There is no loudspeaker."));
+    voice.speaker.lock().unwrap().fail_to_play = None;
+    voice.replied("Good morning, how are you?", true, "m2");
+    assert_eq!(voice.phase(), VoiceTurnPhase::Playing);
+    assert_eq!(voice.failure(), None);
 }

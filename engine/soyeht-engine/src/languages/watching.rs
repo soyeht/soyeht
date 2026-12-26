@@ -25,7 +25,7 @@ pub(crate) fn has_work(core: &Core, key: &str) -> bool {
         return false;
     };
     !core.watch.is_active()
-        || !server.pending_writes.is_empty()
+        || (!server.pending_writes.is_empty() && server.write_due_ms(core.now_ms()).is_none())
         || core.read_ready(&read_ahead::language(key))
         || core.watch.is_marked(instance_id)
 }
@@ -39,6 +39,9 @@ pub(crate) fn due(core: &Core, next: &mut Next) {
         next.now();
     }
     for server in core.languages.values() {
+        if let Some(due) = server.write_due_ms(core.now_ms()) {
+            next.at_ms(core.now_ms(), due);
+        }
         if let Some(due) = parking::due_ms(core, server) {
             next.at_ms(core.now_ms(), due);
         }

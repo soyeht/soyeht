@@ -11,15 +11,12 @@ use crate::{
     errors::{self, Error, Result},
     model,
     offload::{Offload, SharedPort},
-    tasks::worktree::{CleanOutcome, WorktreePort},
+    tasks::worktree::{CleanOutcome, WorktreePort, named},
 };
 use serde_json::Value;
-use soyeht_protocol::{MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
+use soyeht_protocol::{MoveSide, MoveWorktreeCleanParams, MoveWorktreeCleanResult, method};
 use soyeht_store::moves::{self, MoveRow};
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::PathBuf, time::Duration};
 
 /// A list, a process scan and a removal, plus a wait behind other users of `wt`.
 const CLEAN_TIMEOUT: Duration = Duration::from_secs(300);
@@ -39,6 +36,11 @@ pub(super) struct Worktree {
 /// depend on the pane or the workspace, which the person may have closed since: the move can
 /// always be cancelled, and the worktree it made always cleaned.
 pub(super) fn of(row: &MoveRow) -> Option<Worktree> {
+    // A source's row names the folder it captured, which is the person's own: a move makes and
+    // removes worktrees on the target only.
+    if row.side != MoveSide::Target {
+        return None;
+    }
     // A clone that was not adopted names a folder of its own and no project: nothing of a worktree.
     row.workspace_id.as_ref()?;
     Some(Worktree {
@@ -103,10 +105,6 @@ fn target(port: &mut dyn WorktreePort, worktree: &Worktree) -> Result<Target> {
         return Ok(Target::Nothing);
     };
     // Both as the system names them: a link or a different spelling of the folder is the same.
-    let named = |path: &Path| {
-        // a path that cannot be resolved is compared as it is: it is not the repository either
-        soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
-    };
     Ok(if named(&found) == named(&worktree.repository) {
         Target::Foreign
     } else {
@@ -222,6 +220,7 @@ fn keep_or_forget(core: &mut Core, move_id: &str, removal: Result<Removal>) -> R
 mod tests {
     use super::*;
     use crate::tasks::worktree::PreparedWorktree;
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     /// What a worktree program was asked, and what it answers to a lookup.

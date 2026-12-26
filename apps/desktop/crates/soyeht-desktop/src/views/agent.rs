@@ -28,6 +28,7 @@ use soyeht_client::{
     agent::{action, owner_of, terminal_text},
     markdown::{EARLIER_HIDDEN, SHOW_MORE, Shown, text_weight},
     pane_header::{Dock, Needs, Place, avatar_place},
+    tool_row::status_word,
     transcript_rows::{Rows, Viewport},
 };
 use soyeht_protocol::{
@@ -343,11 +344,16 @@ pub(super) fn pill(key: SharedString, fill: u32, ink: u32) -> gpui::Stateful<Div
 
 /// A caption with the small icon the Mac's `Label` puts before it.
 pub(super) fn labelled(glyph: Icon, color: u32, text: impl Into<SharedString>) -> Div {
+    marked(icon(glyph, desktop::INLINE_GLYPH, color), color, text)
+}
+
+/// A line of text behind a mark, which may move.
+pub(super) fn marked(mark: impl IntoElement, color: u32, text: impl Into<SharedString>) -> Div {
     row()
         .gap(px(space::X6))
         .text_size(px(pane_interior::CAPTION_POINT_SIZE))
         .text_color(rgb(color))
-        .child(icon(glyph, desktop::INLINE_GLYPH, color))
+        .child(mark)
         .child(div().flex_1().min_w_0().child(text.into()))
 }
 
@@ -551,15 +557,13 @@ fn text_row(
     body.text_color(rgb(palette.secondary)).into_any_element()
 }
 
-/// The word and color at the end of a tool call's row. A status this build does not know shows no
-/// word, so the row never claims that work is running or done.
-fn status_text(status: &ToolStatus, palette: &'static Palette) -> (&'static str, u32) {
+/// The color of the word at the end of a tool call's row (`tool_row::status_word`).
+fn status_color(status: &ToolStatus, palette: &'static Palette) -> u32 {
     match status {
-        ToolStatus::Pending => ("pending", palette.secondary),
-        ToolStatus::InProgress => ("\u{25cf} running", palette.accent),
-        ToolStatus::Completed => ("\u{2713} done", palette.success()),
-        ToolStatus::Failed => ("\u{2715} failed", palette.danger()),
-        ToolStatus::Unknown => ("", palette.secondary),
+        ToolStatus::InProgress => palette.accent,
+        ToolStatus::Completed => palette.success(),
+        ToolStatus::Failed => palette.danger(),
+        ToolStatus::Pending | ToolStatus::Cancelled | ToolStatus::Unknown => palette.secondary,
     }
 }
 
@@ -568,7 +572,10 @@ fn status_text(status: &ToolStatus, palette: &'static Palette) -> (&'static str,
 /// trailing edge. What it works on is named once and, for a command, shortened to the workspace
 /// folder (`action::line`).
 fn tool_row(tool: &ToolCall, root: Option<&Path>, palette: &'static Palette) -> AnyElement {
-    let (status, color) = status_text(&tool.status, palette);
+    let (status, color) = (
+        status_word(&tool.status),
+        status_color(&tool.status, palette),
+    );
     let told = action::line(tool, root);
     row()
         .items_start()
@@ -719,20 +726,11 @@ mod tests {
     }
 
     #[test]
-    fn a_tool_status_this_build_does_not_know_shows_no_word() {
+    fn a_cancelled_call_is_not_drawn_as_a_finished_one() {
         let palette = crate::theme::ThemeName::NeoMilk.palette();
-        assert_eq!(
-            status_text(&ToolStatus::Unknown, palette),
-            ("", palette.secondary)
-        );
-        for (status, word) in [
-            (ToolStatus::Pending, "pending"),
-            (ToolStatus::InProgress, "\u{25cf} running"),
-            (ToolStatus::Completed, "\u{2713} done"),
-            (ToolStatus::Failed, "\u{2715} failed"),
-        ] {
-            assert_eq!(status_text(&status, palette).0, word);
-        }
+        let color = status_color(&ToolStatus::Cancelled, palette);
+        assert_eq!(color, palette.secondary);
+        assert_ne!(color, status_color(&ToolStatus::Completed, palette));
     }
 
     #[test]

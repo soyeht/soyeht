@@ -109,6 +109,9 @@ impl Usage {
         let costs = &mut aggregate.costs;
         costs.sql = costs.sql.saturating_add(observation.costs.sql);
         costs.commit = costs.commit.saturating_add(observation.costs.commit);
+        costs.checkpoint = costs
+            .checkpoint
+            .saturating_add(observation.costs.checkpoint);
         costs.segment = costs.segment.saturating_add(observation.costs.segment);
         costs.file = costs.file.saturating_add(observation.costs.file);
     }
@@ -119,7 +122,7 @@ impl Usage {
         self.by
             .iter()
             .find(|((name, method), _)| *name == purpose && method.is_empty())
-            .map(|(_, aggregate)| aggregate.costs)
+            .map(|(_, aggregate)| aggregate.costs.clone())
     }
 
     /// When the window in progress is over, if there is one.
@@ -157,7 +160,7 @@ fn busy_permille(aggregate: &Aggregate, window_ms: u64) -> u64 {
 
 fn usage_line(purpose: &str, method: &str, aggregate: &Aggregate, window_ms: u64) -> Line {
     let busy = busy_permille(aggregate, window_ms);
-    Line::new("engine.core_lock_usage")
+    let line = Line::new("engine.core_lock_usage")
         .field("purpose", purpose)
         .field_opt("method", (!method.is_empty()).then_some(method))
         .field("holds", aggregate.holds)
@@ -166,12 +169,8 @@ fn usage_line(purpose: &str, method: &str, aggregate: &Aggregate, window_ms: u64
         .field("heldP99Us", aggregate.held.quantile(990))
         .field("waitP50Us", aggregate.waited.quantile(500))
         .field("waitP99Us", aggregate.waited.quantile(990))
-        .field("waitMaxUs", aggregate.waited_max_us)
-        .field("sqlMs", millis(aggregate.costs.sql))
-        .field("commitMs", millis(aggregate.costs.commit))
-        .field("segmentMs", millis(aggregate.costs.segment))
-        .field("fileMs", millis(aggregate.costs.file))
-        .field("windowMs", window_ms)
+        .field("waitMaxUs", aggregate.waited_max_us);
+    crate::slow_holds::cost_fields(line, &aggregate.costs).field("windowMs", window_ms)
 }
 
 #[cfg(test)]

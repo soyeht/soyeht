@@ -18,6 +18,7 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             max_rounds,
             stop_when,
             enabled,
+            ..
         } => Request::LoopSet(LoopSetParams {
             pane_id: pane_id.clone(),
             prompt: prompt.clone(),

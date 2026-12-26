@@ -1,9 +1,10 @@
 use super::{
     archive::{Left, Refused, likely, pack, place},
-    arrival::Placed,
+    arrival::{Placed, is_a_failure},
     cursor::FILES,
     layout::{Layout, SessionFile, is_session_id, same_version},
 };
+use crate::{agents::registry, errors};
 use std::path::PathBuf;
 use uuid::Uuid;
 
@@ -63,6 +64,25 @@ fn packed(scratch: &Scratch, layout: &Layout) -> Vec<u8> {
     let into = scratch.path("native.bin");
     pack(layout, SESSION, &into).unwrap();
     std::fs::read(into).unwrap()
+}
+
+#[test]
+fn a_move_that_arrives_without_its_harness_is_no_failure_and_any_other_reason_is_one() {
+    let scratch = Scratch::new();
+    let unread = || registry::prepare(&scratch.0, "nobody-has-it").unwrap_err();
+    assert!(!is_a_failure(&unread()));
+
+    std::fs::write(scratch.path("harnesses.json"), "not a list").unwrap();
+    let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+    let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
+    for error in [
+        unread(),
+        errors::io(denied),
+        errors::io(full),
+        errors::internal("no digest"),
+    ] {
+        assert!(is_a_failure(&error), "{error}");
+    }
 }
 
 #[test]

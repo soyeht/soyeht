@@ -461,3 +461,31 @@ fn a_secret_forgotten_by_clearing_cannot_be_undone_back() {
     assert!(replaced.undo(), "a replace by nothing is an undo step");
     assert_eq!(replaced.text(), "sk-not-a-real-key");
 }
+
+#[test]
+fn a_locked_text_is_read_and_copied_and_no_edit_of_the_person_changes_it() {
+    let mut input = TextInput::default();
+    input.insert("one two");
+    input.select_word(0);
+    assert!(!input.take_refused());
+    input.set_locked(true);
+    input.insert("x");
+    assert_eq!(input.cut(), None);
+    input.backspace();
+    input.delete();
+    input.delete_word(true);
+    assert!(!input.undo() && !input.redo());
+    input.replace_in_range(None, "y");
+    input.replace_and_mark(None, "z", None);
+    assert_eq!(
+        (input.text(), input.selected_text()),
+        ("one two", Some("one"))
+    );
+    assert!(input.take_refused() && !input.take_refused());
+    input.load("three");
+    assert_eq!(input.text(), "three");
+    input.set_locked(false);
+    input.place(5, false);
+    input.insert("!");
+    assert_eq!(input.text(), "three!");
+}

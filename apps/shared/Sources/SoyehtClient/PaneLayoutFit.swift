@@ -16,6 +16,11 @@ public struct PaneLayoutTabGroup: Equatable, Sendable {
     self.paneRect = paneRect
   }
 
+  /// The pane the group shows: the selected one, or its first while the selection is outside it.
+  public func shownPaneId(selected: String?) -> String? {
+    paneIds.first { $0 == selected } ?? paneIds.first
+  }
+
   /// The room under the strip in a slot of `slot`: the viewport the shown pane scrolls in.
   public func paneArea(inSlot slot: PaneLayoutSize) -> PaneLayoutSize {
     PaneLayoutSize(

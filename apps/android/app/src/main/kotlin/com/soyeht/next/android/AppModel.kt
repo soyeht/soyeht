@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.soyeht.next.android.ink.Handwriting
@@ -25,14 +26,18 @@ import uniffi.soyeht_android.CoreException
 import uniffi.soyeht_android.HarnessChoices
 import uniffi.soyeht_android.KeyPress
 import uniffi.soyeht_android.Listener
+import uniffi.soyeht_android.PairingListener
+import uniffi.soyeht_android.ApprovalCode
 import uniffi.soyeht_android.Link
 import uniffi.soyeht_android.Overview
 import uniffi.soyeht_android.PaneKind
 import uniffi.soyeht_android.WorkspaceRow
 import uniffi.soyeht_android.TerminalKey
+import uniffi.soyeht_android.TerminalScroll
 import uniffi.soyeht_android.UsageGauge
 import uniffi.soyeht_android.deviceName
 import uniffi.soyeht_android.pairingOffer
+import uniffi.soyeht_android.returnedText
 
 /** What the core says went wrong, in words for the person. */
 private fun CoreException.reason(): String = when (this) {
@@ -48,9 +53,91 @@ sealed interface Pairing {
     /** A link reached the app from outside it: pairing replaces the computer this phone controls, so it asks first. */
     data class Confirm(val link: String, val address: String, val replaces: Boolean) : Pairing
 
-    data class Working(val fingerprint: String?, val waiting: Boolean) : Pairing
+    data class Working(val fingerprint: String?, val waiting: Boolean, val code: ApprovalCode? = null) : Pairing
 
     data class Failed(val message: String) : Pairing
+}
+
+/**
+ * Per-computer state: kept across brief disconnects and cleared together when forgetting a
+ * computer or pairing another.
+ */
+internal class ComputerState {
+    var overview: Overview? by mutableStateOf(null)
+    var rings: List<UsageGauge> by mutableStateOf(emptyList())
+    var workspaceId: String? by mutableStateOf(null)
+    var phoneWorkspaceId: String? by mutableStateOf(null)
+    var focusedPaneId: String? by mutableStateOf(null)
+    var showingSettings by mutableStateOf(false)
+    var confirmingForget by mutableStateOf(false)
+    var harnessChoices: HarnessChoices? by mutableStateOf(null)
+    var choosingHarness: String? = null
+    var shown: Set<String> = emptySet()
+    var usageAsked = false
+    val data = HashMap<String, PaneData>()
+    val drafts = ComposerDrafts()
+
+    fun selectWorkspace(id: String) {
+        workspaceId = id
+        phoneWorkspaceId = id
+        focusedPaneId = null
+    }
+
+    fun enterWorkspace(id: String?) {
+        phoneWorkspaceId = id
+        if (id != null) workspaceId = id
+        focusedPaneId = null
+    }
+
+    fun clear() {
+        overview = null
+        rings = emptyList()
+        workspaceId = null
+        phoneWorkspaceId = null
+        focusedPaneId = null
+        showingSettings = false
+        confirmingForget = false
+        shown = emptySet()
+        usageAsked = false
+        data.clear()
+        drafts.clearAll()
+        harnessChoices = null
+        choosingHarness = null
+    }
+
+    /**
+     * Applies a new overview snapshot, keeping workspace and pane selection while disconnected
+     * and requesting usage again after a disconnect. Returns true when usage should be loaded.
+     */
+    fun applyOverview(current: Overview): Boolean {
+        overview = current
+        val loadUsage = if (current.link != Link.Connected) {
+            usageAsked = false
+            false
+        } else if (!usageAsked) {
+            usageAsked = true
+            true
+        } else {
+            false
+        }
+        val rows = current.workspaces.flatMap { it.panes }
+        if (current.link == Link.Connected) {
+            if (workspaceId != null && current.workspaces.none { it.workspaceId == workspaceId }) {
+                workspaceId = null
+            }
+            val missingPhone = current.workspaces.none { it.workspaceId == phoneWorkspaceId }
+            if (phoneWorkspaceId != null && missingPhone) {
+                phoneWorkspaceId = null
+            }
+            if (rows.none { it.paneId == focusedPaneId }) focusedPaneId = null
+        }
+        if (choosingHarness != null && rows.none { it.paneId == choosingHarness }) {
+            choosingHarness = null
+            harnessChoices = null
+        }
+        data.keys.retainAll(rows.map { it.paneId }.toSet())
+        return loadUsage
+    }
 }
 
 /**
@@ -61,6 +148,9 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val credentials = CredentialStore(application)
     private val main = Handler(Looper.getMainLooper())
     private val pending = AtomicBoolean(false)
+    // Identifies the pairing attempt in flight so late callbacks from a cancelled one are ignored.
+    private val pairingAttempt = AtomicInteger(0)
+    private val computer = ComputerState()
 
     /** Handwriting on the message field, below Android 14 (ADR 0157). */
     val handwriting = Handwriting(StoredHandwritingChoice(application), MlKitInkEngine(application))
@@ -76,16 +166,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
     var pairing: Pairing by mutableStateOf(Pairing.Idle)
         private set
-    var overview: Overview? by mutableStateOf(null)
-        private set
+    val overview: Overview?
+        get() = computer.overview
 
     /** The usage ring of every provider the engine meters: the rings of the app rail. */
-    var rings: List<UsageGauge> by mutableStateOf(emptyList())
-        private set
+    val rings: List<UsageGauge>
+        get() = computer.rings
 
     /** The workspace of the tab on screen; the first one until the person chooses. */
-    var workspaceId: String? by mutableStateOf(null)
-        private set
+    val workspaceId: String?
+        get() = computer.workspaceId
 
     /** What the rail shows of the workspace: the agents (every kind of pane), or one kind. */
     var destination by mutableStateOf(Destination.Agents)
@@ -96,26 +186,25 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /** The pane that has the keyboard and the outline: the one the person touched last. */
-    var focusedPaneId: String? by mutableStateOf(null)
-        private set
+    val focusedPaneId: String?
+        get() = computer.focusedPaneId
 
     /** A phone: the workspace the person went into from the list, or null at the list. */
-    var phoneWorkspaceId: String? by mutableStateOf(null)
-        private set
+    val phoneWorkspaceId: String?
+        get() = computer.phoneWorkspaceId
 
     /** The settings sheet: the display mode, and the computer this device controls. */
-    var showingSettings by mutableStateOf(false)
-        private set
+    val showingSettings: Boolean
+        get() = computer.showingSettings
 
-    /** What each pane on screen shows of itself; a pane draws only what its own data changes. */
-    private val data = HashMap<String, PaneData>()
-    private var shown: Set<String> = emptySet()
-    private var usageAsked = false
+    /** Unsent messages of agent panes, kept across pane switches, reconnects and saved state. */
+    val drafts: ComposerDrafts
+        get() = computer.drafts
+    private var draftsLoaded = false
 
     /** The pane whose harness menu is open, kept current while it is open. */
-    var harnessChoices: HarnessChoices? by mutableStateOf(null)
-        private set
-    private var choosingHarness: String? = null
+    val harnessChoices: HarnessChoices?
+        get() = computer.harnessChoices
 
     /** The camera is looking for the pairing code. */
     var scanning by mutableStateOf(false)
@@ -130,23 +219,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /** "Forget this computer" waits for the person to say yes: it cannot be undone from the phone. */
-    var confirmingForget by mutableStateOf(false)
-        private set
+    val confirmingForget: Boolean
+        get() = computer.confirmingForget
 
     private val core = Core(
         object : Listener {
             override fun changed() = refreshSoon()
-
-            override fun fingerprint(fingerprint: String) {
-                main.post { pairing = Pairing.Working(fingerprint, waiting = false) }
-            }
-
-            override fun waitingForApproval() {
-                main.post {
-                    val current = pairing as? Pairing.Working
-                    pairing = Pairing.Working(current?.fingerprint, waiting = true)
-                }
-            }
         },
     )
 
@@ -181,22 +259,21 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun refresh() {
-        val current = core.overview()
-        overview = current
-        if (!usageAsked && current.link == Link.Connected) {
-            // The rail's rings read the providers' meters: asked for once the connection is up.
-            usageAsked = true
-            core.loadUsage()
+        for (returned in core.takeReturnedPrompts()) {
+            val typed = drafts[returned.paneId]
+            val merged = returnedText(returned.text, typed.text)
+            drafts.set(returned.paneId, ComposerDrafts.withTextBefore(typed, merged))
         }
-        rings = core.usageGauges()
+        val current = core.overview()
+        if (computer.applyOverview(current)) {
+            core.loadUsage()
+            // The core starts empty with each connection: it learns again where the person is.
+            computer.focusedPaneId?.let { core.focus(it) }
+        }
+        computer.rings = core.usageGauges()
         val rows = current.workspaces.flatMap { it.panes }
-        if (workspaceId != null && current.workspaces.none { it.workspaceId == workspaceId }) workspaceId = null
-        if (phoneWorkspaceId != null && current.workspaces.none { it.workspaceId == phoneWorkspaceId }) phoneWorkspaceId = null
-        // A pane that closed on the computer is dropped: the board is where the person goes.
-        if (rows.none { it.paneId == focusedPaneId }) focusedPaneId = null
-        data.keys.retainAll(rows.map { it.paneId }.toSet())
         for (row in rows) {
-            if (row.paneId !in shown) continue
+            if (row.paneId !in computer.shown) continue
             val pane = data(row.paneId)
             when (row.kind) {
                 PaneKind.TERMINAL -> pane.terminal = core.terminal(row.paneId)
@@ -208,16 +285,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 else -> Unit
             }
         }
-        choosingHarness?.let { harnessChoices = core.harnessChoices(it) }
+        computer.choosingHarness?.let { computer.harnessChoices = core.harnessChoices(it) }
     }
 
     /** What a pane on screen shows of itself. */
-    fun data(paneId: String): PaneData = data.getOrPut(paneId) { PaneData() }
+    fun data(paneId: String): PaneData = computer.data.getOrPut(paneId) { PaneData() }
 
     /** The panes the shell draws now: only they are read from the core, which is every redraw's work. */
     fun present(paneIds: Set<String>) {
-        if (paneIds == shown) return
-        shown = paneIds
+        if (paneIds == computer.shown) return
+        computer.shown = paneIds
         refresh()
     }
 
@@ -225,9 +302,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val workspace: WorkspaceRow?
         get() = overview?.workspaces?.let { all -> all.firstOrNull { it.workspaceId == workspaceId } ?: all.firstOrNull() }
 
-    fun selectWorkspace(id: String) {
-        workspaceId = id
-        focusedPaneId = null
+    fun selectWorkspace(id: String) = computer.selectWorkspace(id)
+
+    /** The workspace a wide screen shows is the one a phone is in once it is turned. */
+    fun keepWhenNarrow(id: String) {
+        computer.phoneWorkspaceId = id
     }
 
     fun selectDestination(next: Destination) {
@@ -239,34 +318,31 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** The phone goes into a workspace from the list, or back to the list with null. */
-    fun enterWorkspace(id: String?) {
-        phoneWorkspaceId = id
-        if (id != null) selectWorkspace(id)
-        focusedPaneId = null
-    }
+    fun enterWorkspace(id: String?) = computer.enterWorkspace(id)
 
     fun openSettings() {
-        showingSettings = true
+        computer.showingSettings = true
     }
 
     fun closeSettings() {
-        showingSettings = false
+        computer.showingSettings = false
     }
 
     /** The person touched a pane: it takes the keyboard here and on the computer. */
     fun focus(paneId: String) {
-        if (focusedPaneId == paneId) return
-        focusedPaneId = paneId
+        if (computer.focusedPaneId == paneId) return
+        computer.focusedPaneId = paneId
         core.focus(paneId)
     }
 
     /**
-     * Asks the person whether to pair with the computer a link names. The core's parser reads it, the
-     * one every way in uses; null is a link it took, else the words for what it refused.
+     * Asks the person whether to pair with the computer a link names. The core's parser reads it,
+     * the one every way in uses; null is a link it took, else the words for what it refused.
      */
     private fun ask(link: String): String? = try {
         val text = link.trim()
         pairing = Pairing.Confirm(text, pairingOffer(text).address, replaces = paired)
+        computer.showingSettings = false
         null
     } catch (failure: CoreException) {
         failure.reason()
@@ -274,6 +350,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** A pairing link reached the app (a tapped link). */
     fun offer(link: String) {
+        cancelPairing()
+        stopScanning()
+        computer.showingSettings = false
+        computer.confirmingForget = false
         ask(link)?.let { pairing = Pairing.Failed(it) }
     }
 
@@ -308,32 +388,61 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pair(link: String) {
+        val attempt = pairingAttempt.incrementAndGet()
         pairing = Pairing.Working(null, waiting = false)
         viewModelScope.launch(Dispatchers.IO) {
+            if (pairingAttempt.get() != attempt) return@launch
             val name = deviceName(Build.MANUFACTURER, Build.MODEL)
             try {
-                val credential = core.pair(link.trim(), name)
+                val credential = core.pair(link.trim(), name, PairingSteps(attempt))
+                if (pairingAttempt.get() != attempt) return@launch
                 try {
                     credentials.save(credential)
                 } catch (failure: IOException) {
                     // The computer allowed this phone but it cannot keep the access: say so.
-                    main.post { pairing = Pairing.Failed("This phone could not save the access. Pair again.") }
+                    main.post {
+                        if (pairingAttempt.get() == attempt) {
+                            pairing = Pairing.Failed("This phone could not save the access. Pair again.")
+                        }
+                    }
                     return@launch
                 }
                 main.post {
-                    paired = true
-                    pairing = Pairing.Idle
-                    connect(credential)
+                    if (pairingAttempt.get() == attempt) {
+                        paired = true
+                        pairing = Pairing.Idle
+                        computer.clear()
+                        connect(credential)
+                    }
                 }
             } catch (failure: CoreException.Cancelled) {
                 // The person stopped it: nothing to tell.
             } catch (failure: CoreException) {
-                main.post { pairing = Pairing.Failed(failure.reason()) }
+                main.post {
+                    if (pairingAttempt.get() == attempt) pairing = Pairing.Failed(failure.reason())
+                }
+            }
+        }
+    }
+
+    /** Shows how far a pairing is, while it is the one the person waits for. */
+    private inner class PairingSteps(private val attempt: Int) : PairingListener {
+        override fun fingerprint(fingerprint: String) = show { Pairing.Working(fingerprint, waiting = false) }
+
+        override fun approvalCode(code: ApprovalCode) = show { it.copy(code = code) }
+
+        override fun waitingForApproval() = show { it.copy(waiting = true) }
+
+        private fun show(next: (Pairing.Working) -> Pairing.Working) {
+            main.post {
+                val current = pairing
+                if (pairingAttempt.get() == attempt && current is Pairing.Working) pairing = next(current)
             }
         }
     }
 
     fun cancelPairing() {
+        pairingAttempt.incrementAndGet()
         core.cancelPairing()
         pairing = Pairing.Idle
     }
@@ -343,42 +452,31 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun askToForget() {
-        confirmingForget = true
+        computer.confirmingForget = true
     }
 
     fun keepComputer() {
-        confirmingForget = false
+        computer.confirmingForget = false
     }
 
     /** "Forget this computer": the credential goes, and so does the connection. */
     fun forget() {
-        confirmingForget = false
         core.disconnect()
         credentials.forget()
         paired = false
-        overview = null
-        rings = emptyList()
-        workspaceId = null
-        phoneWorkspaceId = null
-        focusedPaneId = null
-        showingSettings = false
-        shown = emptySet()
-        usageAsked = false
-        data.clear()
-        harnessChoices = null
-        choosingHarness = null
+        computer.clear()
     }
 
     /** The harness menu of a pane opens: it lists what the engine has now and is kept current while it is open. */
     fun openHarnessMenu(paneId: String) {
-        choosingHarness = paneId
+        computer.choosingHarness = paneId
         core.loadHarnesses(false)
-        harnessChoices = core.harnessChoices(paneId)
+        computer.harnessChoices = core.harnessChoices(paneId)
     }
 
     /** The menu closes; what it listed stays for the confirmation of a switch, which reads its words. */
     fun closeHarnessMenu() {
-        choosingHarness = null
+        computer.choosingHarness = null
     }
 
     /** "Check agents again": the engine reads the machine's environment afresh. */
@@ -397,14 +495,48 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun press(paneId: String, key: TerminalKey, control: Boolean = false, alt: Boolean = false, shift: Boolean = false) =
         core.pressKey(paneId, KeyPress(key, control, alt, shift))
 
-    fun prompt(paneId: String, text: String) {
-        if (text.isNotBlank()) core.sendPrompt(paneId, text)
+    fun scrollTerminal(
+        paneId: String,
+        lines: Float,
+        row: Int = 0,
+        column: Int = 0,
+        toBottom: Boolean = false,
+        allowProgram: Boolean = true,
+    ): TerminalScroll = core.scrollTerminal(
+        paneId,
+        lines,
+        row.coerceAtLeast(0).toUInt(),
+        column.coerceAtLeast(0).toUInt(),
+        toBottom,
+        allowProgram,
+    )
+
+    fun markDraftsLoaded() {
+        draftsLoaded = true
     }
 
-    fun answer(paneId: String, requestId: String, optionId: String) = core.answerPermission(paneId, requestId, optionId)
+    fun restoreDrafts(saved: List<String>) {
+        if (draftsLoaded) return
+        draftsLoaded = true
+        drafts.restore(saved)
+    }
+
+    fun prompt(paneId: String) {
+        val text = drafts[paneId].text
+        if (text.isNotBlank() && core.sendPrompt(paneId, text)) {
+            drafts.clear(paneId)
+        }
+    }
+
+    fun answer(paneId: String, requestId: String, optionId: String) {
+        core.answerPermission(paneId, requestId, optionId)
+        // The question is shown as answered at once, before the computer says anything.
+        refresh()
+    }
 
     /** The phone stops being a client of the computer when the app's state goes. */
     override fun onCleared() {
+        cancelPairing()
         core.disconnect()
         handwriting.close()
     }

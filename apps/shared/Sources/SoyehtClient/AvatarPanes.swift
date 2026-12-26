@@ -71,8 +71,26 @@ import SoyehtProtocol
     client?.agentReadEpoch(of: paneId) ?? AvatarReadEpoch()
   }
 
-  func submit(_ text: String, to paneId: String) async throws {
-    try await client?.sendPromptNow(paneId, text: text)
+  func submit(_ text: String, to paneId: String) async throws -> String? {
+    guard let client else { return nil }
+    let promptId = try await client.deliverPrompt(paneId, text: text, attachments: [])
+    // The engine has the words: the read that shows them is not waited for, nor is it a refusal.
+    Task {
+      do { try await client.loadAgentPane(paneId, replacing: false) } catch {
+        ClientDiagnostics.reportOnce("avatar_refresh_failed", key: paneId, error: error)
+      }
+    }
+    return promptId
+  }
+
+  func removeQueued(_ promptId: String, in paneId: String) async -> Bool {
+    do {
+      try await client?.takeOutQueuedPrompt(paneId, promptId: promptId)
+      return client != nil
+    } catch {
+      client?.tell(error)
+      return false
+    }
   }
 
   func cancelTurn(in paneId: String) { client?.cancelAgent(paneId) }

@@ -3,9 +3,11 @@
 Mirrors `engine/soyeht-platform` for Python: how a client reaches a local endpoint (a Unix
 socket, or on Windows the loopback endpoint file of contract 08, section 2.5), how services
 are started and stopped (launchd on macOS, plain child processes everywhere else), and where
-files go. Nothing else in the e2e scripts asks which system it runs on.
+files go. Nothing else in the e2e scripts asks which system it runs on. The gate stops its runs
+through `signal_group` too (`post_merge_gate.py`).
 """
 
+import errno
 import hashlib
 import hmac
 import json
@@ -30,6 +32,8 @@ LAUNCHERS = ("launchd", "process")
 ENDPOINT_MAGIC = "soyeht-local-2"
 NONCE_BYTES = 32
 STOP_SECONDS = 10
+# How long `ps` may take to list the processes, which a busy host makes slow.
+PS_SECONDS = 60
 # What `launchctl bootstrap` says while launchd is still removing a job that was booted out, and
 # the waits before each new try (the same rule as `soyeht service install`, contract 13, section 5).
 BOOTSTRAP_TRANSIENT = ("5: Input/output error", "37: Operation already in progress")
@@ -61,6 +65,47 @@ def user_cache_directory():
         path = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def living_members(group):
+    """The processes of `group` that are not dead, as `pid (program)`. One that is dead and whose
+    parent has not collected it is still listed by the system, in state Z. `ucomm` is the program's
+    short name on every system: `comm` is its whole path on macOS, which has no place in a log.
+    A listing without this process is not one of every process, and is an error."""
+    listing = subprocess.run(
+        ["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "stat=", "-o", "ucomm="],
+        capture_output=True, text=True, errors="replace", check=True, timeout=PS_SECONDS,
+        env={**os.environ, "LC_ALL": "C"}).stdout
+    processes = [line.split(None, 3) for line in listing.splitlines()]
+    if not any(int(pid) == os.getpid() for pid, *_ in processes):
+        raise ValueError("ps did not list every process")
+    return [f"{pid} ({' '.join(program)})" for pid, its_group, state, *program in processes
+            if int(its_group) == group and not state.startswith("Z")]
+
+
+def signal_group(group, number):
+    """Signal the process group a child of ours leads, by its id. One with nobody left to signal is
+    done, and that has two answers: there is no such group, or, on macOS, `EPERM` for a group whose
+    every process is dead and not collected yet. `EPERM` can also be the truth, as it always is on
+    the other systems, so on macOS the group is looked at: a living process is an error that names
+    it, and without the look the refusal stands."""
+    if group <= 1 or group == os.getpgrp():
+        # 0 is the caller's own group, and on Linux 1 is every process it may signal.
+        raise ValueError(f"{group} is not the group of a child")
+    try:
+        os.killpg(group, number)
+    except ProcessLookupError:
+        pass  # the group is gone already
+    except PermissionError as refused:
+        if not MACOS:
+            raise
+        try:
+            living = living_members(group)
+        except (OSError, ValueError, subprocess.SubprocessError) as unseen:
+            raise refused from unseen
+        if living:
+            raise PermissionError(errno.EPERM, f"process group {group} cannot be signalled and "
+                                  f"still has {', '.join(living)}") from refused
 
 
 def process_exists(pid):
@@ -377,10 +422,7 @@ class ProcessLauncher(Launcher):
             process.wait()
         if not WINDOWS:
             # The service ran in a session of its own; sweep what it left behind.
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            signal_group(process.pid, signal.SIGKILL)
 
     def stop(self, component):
         self.end(component, kill=False)

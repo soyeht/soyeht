@@ -6,6 +6,18 @@ import Testing
 private let macRing = UsageRingGeometry(
   arcWidth: DesignTokens.UsageRing.arcWidth, trackWidth: DesignTokens.UsageRing.trackWidth)
 
+/// How far from the centre of a ring of `diameter` the two edges of a stroke of `width` are, on the
+/// path the gauge draws.
+extension UsageRingGeometry {
+  fileprivate func outerRadius(width: CGFloat, diameter: CGFloat) -> CGFloat {
+    diameter / 2 - pathInset + width / 2
+  }
+
+  fileprivate func innerRadius(width: CGFloat, diameter: CGFloat) -> CGFloat {
+    diameter / 2 - pathInset - width / 2
+  }
+}
+
 @Test func theWidestStrokeEndsOnTheBoundsNotBeyondThem() {
   let diameter = DesignTokens.UsageRing.diameter
   let widest = max(macRing.arcWidth, macRing.trackWidth)

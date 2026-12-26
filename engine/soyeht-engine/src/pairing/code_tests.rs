@@ -39,10 +39,10 @@ pub(super) type Answer = std::result::Result<Value, errors::Error>;
 /// appear in.
 pub(super) struct Rig {
     pub(super) core: Core,
-    directory: crate::test_paths::Folder,
+    pub(super) directory: crate::test_paths::Folder,
     pub(super) peers: Arc<FixturePeers>,
     local_traffic: Vec<String>,
-    receivers: Vec<(String, Receiver)>,
+    pub(super) receivers: Vec<(String, Receiver)>,
 }
 
 impl Rig {

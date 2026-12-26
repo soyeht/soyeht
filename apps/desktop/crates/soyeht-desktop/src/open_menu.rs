@@ -1,8 +1,9 @@
 //! Which popup menu is open. Only one is open at a time; the rules (a second click on the
 //! button closes it, a click elsewhere closes it, Escape closes it, a harness picker's "More
-//! harnesses" entry starts collapsed) are plain state, so they are unit tests and not
-//! window behaviour.
+//! harnesses" entry and the "+" menu's terminal harnesses start collapsed) are plain state, so
+//! they are unit tests and not window behaviour.
 
+use soyeht_client::new_terminal::Listed;
 use std::time::{Duration, Instant};
 
 /// A popup menu: the control that opens it and what it belongs to.
@@ -30,6 +31,8 @@ pub enum Menu {
     More(String),
     /// The context menu of a terminal pane: the pane.
     Terminal(String),
+    /// A `<select>` list of a web pane: the pane.
+    WebOption(String),
     /// The folder chip of the "Start with an agent" form: the folders to start in.
     StartFolder,
     /// The agent chip of the "Start with an agent" form.
@@ -51,15 +54,29 @@ pub enum Menu {
     },
 }
 
+/// Whether `menu` is the list that opened `panel`, so both stand under the same "..." button.
+fn opened_from(panel: &Menu, menu: &Menu) -> bool {
+    matches!((panel, menu), (Menu::Loop(panel), Menu::More(list)) if panel == list)
+}
+
 /// A click that closes a menu from outside lands before the click on its button. Within this
 /// time the button's click is the same click and must not open the menu again.
-const SAME_CLICK: Duration = Duration::from_millis(350);
+pub(crate) const SAME_CLICK: Duration = Duration::from_millis(350);
+
+/// The folded entries of the open menu that the person opened.
+#[derive(Debug, Default)]
+struct Expanded {
+    /// The "More agents" entry of the open harness picker.
+    more_harnesses: bool,
+    /// The harnesses a new terminal can run, in the "+" menu, as listed when the person opened
+    /// the list; `None` while it is folded, when a terminal is a plain shell.
+    terminal_harnesses: Option<Vec<Listed>>,
+}
 
 #[derive(Debug, Default)]
 pub struct OpenMenu {
     open: Option<Menu>,
-    /// The "More agents" entry of the open harness picker is expanded.
-    more_harnesses: bool,
+    expanded: Expanded,
     /// The button of the open menu that waits for its second press.
     armed: Option<String>,
     /// What a click elsewhere closed, and when.
@@ -76,9 +93,45 @@ impl OpenMenu {
         self.open.is_some()
     }
 
+    /// The open menu, if any.
+    pub fn current(&self) -> Option<&Menu> {
+        self.open.as_ref()
+    }
+
+    /// The pane the open menu belongs to, if any.
+    pub fn pane_id(&self) -> Option<&str> {
+        match self.open.as_ref()? {
+            Menu::Harness(id)
+            | Menu::Race(id)
+            | Menu::Config { pane_id: id, .. }
+            | Menu::PaneMode { pane_id: id, .. }
+            | Menu::Loop(id)
+            | Menu::More(id)
+            | Menu::Terminal(id)
+            | Menu::WebOption(id)
+            | Menu::Format { pane_id: id, .. }
+            | Menu::Notice { pane_id: id, .. } => Some(id),
+            Menu::NewPane
+            | Menu::Machines
+            | Menu::Inbox
+            | Menu::Overflow
+            | Menu::StartFolder
+            | Menu::StartAgent
+            | Menu::Settings
+            | Menu::KeepAwake => None,
+        }
+    }
+
     /// Whether "More agents" is expanded in the open menu.
     pub fn more_harnesses(&self) -> bool {
-        self.open.is_some() && self.more_harnesses
+        self.open.is_some() && self.expanded.more_harnesses
+    }
+
+    /// What the open menu listed for a new terminal when the person opened that list; `None`
+    /// while it is folded.
+    pub fn terminal_harnesses(&self) -> Option<&[Listed]> {
+        self.open.as_ref()?;
+        self.expanded.terminal_harnesses.as_deref()
     }
 
     /// The press on the control of `menu` at `now`: opens it, or closes it when it is the open
@@ -86,7 +139,7 @@ impl OpenMenu {
     /// Returns whether anything changed.
     pub fn toggle(&mut self, menu: Menu, now: Instant) -> bool {
         if let Some((closed, at)) = self.dismissed.take()
-            && closed == menu
+            && (closed == menu || opened_from(&closed, &menu))
             && now.saturating_duration_since(at) < SAME_CLICK
         {
             return false;
@@ -98,6 +151,13 @@ impl OpenMenu {
             Some(menu)
         };
         true
+    }
+
+    /// Opens `menu`, replacing any currently open menu.
+    pub fn open(&mut self, menu: Menu) {
+        self.start_over();
+        self.dismissed = None;
+        self.open = Some(menu);
     }
 
     /// Closes the open menu. Returns whether one was open.
@@ -120,7 +180,7 @@ impl OpenMenu {
 
     /// What was open inside a menu, or armed there, goes with it.
     fn start_over(&mut self) {
-        self.more_harnesses = false;
+        self.expanded = Expanded::default();
         self.armed = None;
     }
 
@@ -137,16 +197,18 @@ impl OpenMenu {
         self.armed.as_deref() == Some(key)
     }
 
-    /// Escape: closes the open menu. Returns whether there was one, that is, whether the key
-    /// was this menu's and must not reach the terminal.
-    pub fn escape(&mut self) -> bool {
-        self.close()
-    }
-
     /// Expands or collapses "More agents" in the open menu.
     pub fn toggle_more_harnesses(&mut self) {
         if self.open.is_some() {
-            self.more_harnesses = !self.more_harnesses;
+            self.expanded.more_harnesses = !self.expanded.more_harnesses;
+        }
+    }
+
+    /// Lists the harnesses a new terminal can run, `listed` now, or folds the list.
+    pub fn toggle_terminal_harnesses(&mut self, listed: Vec<Listed>) {
+        if self.open.is_some() {
+            let folded = self.expanded.terminal_harnesses.is_none();
+            self.expanded.terminal_harnesses = folded.then_some(listed);
         }
     }
 }
@@ -206,13 +268,13 @@ mod tests {
     }
 
     #[test]
-    fn escape_closes_an_open_menu_and_leaves_the_key_to_the_terminal_otherwise() {
+    fn closing_says_whether_a_menu_was_open() {
         let mut menus = OpenMenu::default();
-        assert!(!menus.escape());
+        assert!(!menus.close());
         menus.toggle(harness(), Instant::now());
-        assert!(menus.escape());
+        assert!(menus.close());
         assert!(!menus.open.is_some());
-        assert!(!menus.escape());
+        assert!(!menus.close());
     }
 
     #[test]
@@ -227,6 +289,30 @@ mod tests {
         assert!(menus.more_harnesses());
         menus.toggle_more_harnesses();
         assert!(!menus.more_harnesses());
+    }
+
+    #[test]
+    fn a_terminal_is_a_plain_shell_until_its_harnesses_are_listed_and_again_once_closed() {
+        let now = Instant::now();
+        let mut menus = OpenMenu::default();
+        let listed = vec![Listed {
+            id: "registry.some".to_owned(),
+            name: "Some".to_owned(),
+        }];
+        menus.toggle_terminal_harnesses(listed.clone());
+        assert_eq!(
+            menus.terminal_harnesses(),
+            None,
+            "nothing is open to expand"
+        );
+        menus.toggle(Menu::NewPane, now);
+        assert_eq!(menus.terminal_harnesses(), None);
+        menus.toggle_terminal_harnesses(listed.clone());
+        assert_eq!(menus.terminal_harnesses(), Some(&listed[..]));
+        assert!(!menus.more_harnesses());
+        menus.close();
+        menus.toggle(Menu::NewPane, now);
+        assert_eq!(menus.terminal_harnesses(), None);
     }
 
     #[test]
@@ -260,5 +346,17 @@ mod tests {
         assert!(!menus.confirm("a"));
         menus.dismiss(now);
         assert!(!menus.is_armed("a"), "the menu closed");
+    }
+
+    #[test]
+    fn clicking_more_while_the_loop_panel_is_open_leaves_both_closed() {
+        let start = Instant::now();
+        let mut menus = OpenMenu::default();
+        menus.toggle(Menu::Loop("p1".into()), start);
+        assert!(menus.dismiss(start));
+        assert!(!menus.toggle(Menu::More("p1".into()), start + Duration::from_millis(50)));
+        assert!(!menus.any_open());
+        assert!(menus.toggle(Menu::More("p2".into()), start + Duration::from_millis(60)));
+        assert!(menus.is_open(&Menu::More("p2".into())));
     }
 }

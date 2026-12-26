@@ -7,6 +7,7 @@ use super::{
     message_flow::{message_chip, message_rim},
     pane_questions::{close_question_strip, question_line},
     race_keep,
+    terminal_harness::running_harness,
     ui::{OwnPress, Typeface, column, header_bar, hint, icon, id, pane_card_shell, row, rule},
 };
 use crate::{
@@ -14,7 +15,9 @@ use crate::{
     open_menu::Menu,
     pane_ui::PaneUi,
     rename::RenameTarget,
-    shortcuts, terminal_view,
+    shortcuts,
+    terminal_mouse::attach_terminal_mouse,
+    terminal_view,
     theme::{Palette, desktop, pane_interior, pane_layout, radius, space, type_scale},
     workbench::Workbench,
 };
@@ -22,9 +25,7 @@ use gpui::{
     Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, ParentElement,
     SharedString, Styled, div, prelude::FluentBuilder, px, rgb,
 };
-use gpui::{
-    InteractiveElement, MouseButton, MouseDownEvent, MouseMoveEvent, StatefulInteractiveElement,
-};
+use gpui::{InteractiveElement, MouseButton, StatefulInteractiveElement};
 use soyeht_client::{
     agent::{TICKER_SEPARATOR, elapsed_text, status_word},
     message_flow::Direction,
@@ -192,8 +193,8 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let palette = self.theme.palette();
-        let workspace_id = self.closing_workspace.clone()?;
-        let Some(closing) = self.workspace_question(&workspace_id) else {
+        let (workspace_id, losing) = self.closing_workspace.clone()?;
+        let Some(closing) = self.state.workspace_close_question(&workspace_id, &losing) else {
             self.closing_workspace = None;
             return None;
         };
@@ -225,9 +226,10 @@ impl Workbench {
             &pane.state,
             session.is_some_and(|agent| !agent.auth_methods.is_empty()),
             session.is_some_and(|agent| agent.session_id.is_some()),
+            self.state.is_switching(&pane.pane_id),
         );
         let ticker = view
-            .map(|view| view.ticker(pane.title.as_deref()))
+            .map(|view| view.ticker(pane.title.as_deref(), self.pane_folder(&pane.pane_id)))
             .unwrap_or_default();
         let elapsed = view
             .filter(|_| pane.state.is_turn_running())
@@ -248,7 +250,7 @@ impl Workbench {
             .map(|action| self.header_button(pane, action, palette, cx))
             .collect();
         let doing = match pane.mode {
-            PaneMode::Terminal => folder_line(&pane.cwd, palette),
+            PaneMode::Terminal => folder_line(&pane.cwd, self.machines.in_view_is_local(), palette),
             _ => ticker_line(&pane.pane_id, &ticker, elapsed, palette),
         };
         header_bar(pane_layout::HEADER_HEIGHT)
@@ -267,6 +269,7 @@ impl Workbench {
                 self.state.message_flow(&pane.pane_id),
                 palette,
             ))
+            .children(running_harness(pane, palette))
             .child(doing)
             .children(super::move_cards::move_chip(pane, cx, self, palette))
             .children(mode_chip.map(|chip| header_mode_chip(self, pane, &chip, palette, cx)))
@@ -336,16 +339,14 @@ impl Workbench {
         let key = id(action.name(), &pane.pane_id);
         // The "..." button opens the list of the other controls, and what a row of it opens (the
         // loop panel) opens under the same button.
+        let loop_open = self.menus.is_open(&Menu::Loop(pane.pane_id.clone()));
         let menu = match action {
             Action::Loop => Some(Menu::Loop(pane.pane_id.clone())),
+            Action::More if loop_open => Some(Menu::Loop(pane.pane_id.clone())),
             Action::More => Some(Menu::More(pane.pane_id.clone())),
             _ => None,
         };
-        let loop_open = self.menus.is_open(&Menu::Loop(pane.pane_id.clone()));
-        let open = match action {
-            Action::More => loop_open || self.menus.is_open(&Menu::More(pane.pane_id.clone())),
-            _ => menu.as_ref().is_some_and(|menu| self.menus.is_open(menu)),
-        };
+        let open = menu.as_ref().is_some_and(|menu| self.menus.is_open(menu));
         if matches!(action, Action::Loop | Action::More) && !loop_open {
             // The panel starts again from the pane's loop each time it opens.
             if let Some(ui) = self.panes.get_mut(&pane.pane_id) {
@@ -520,43 +521,19 @@ impl Workbench {
                     .map(|notice| banner(notice, palette)),
             )
             .child(
-                column()
-                    .id(super::ui::id("terminal", &pane.pane_id))
-                    .flex_1()
-                    .min_h_0()
-                    .px(px(space::X2))
-                    .pt(px(space::X8))
-                    .on_scroll_wheel(cx.listener({
-                        let id = id.clone();
-                        move |this, event, _, cx| this.scroll_terminal(&id, event, cx)
-                    }))
-                    // Select with the primary button, open an address with the link key held,
-                    // and the menu on the secondary one.
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener({
-                            let id = id.clone();
-                            move |this, event, _, cx| this.terminal_mouse_down(&id, event, cx)
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener({
-                            let id = id.clone();
-                            move |this, event: &MouseDownEvent, _, cx| {
-                                this.terminal_context_menu(&id, event.position, cx)
-                            }
-                        }),
-                    )
-                    .on_mouse_move(cx.listener({
-                        let id = id.clone();
-                        move |this, event: &MouseMoveEvent, _, cx| {
-                            this.terminal_hover(&id, (event.position, &event.modifiers), cx)
-                        }
-                    }))
-                    .when(over_link, |screen| screen.cursor_pointer())
-                    .when(!over_link, |screen| screen.cursor_text())
-                    .child(terminal_view::surface(cx.entity(), id, palette, focused)),
+                attach_terminal_mouse(
+                    column()
+                        .id(super::ui::id("terminal", &pane.pane_id))
+                        .flex_1()
+                        .min_h_0()
+                        .px(px(terminal_view::SCREEN_SIDE))
+                        .pt(px(terminal_view::SCREEN_TOP)),
+                    &id,
+                    cx,
+                )
+                .when(over_link, |screen| screen.cursor_pointer())
+                .when(!over_link, |screen| screen.cursor_text())
+                .child(terminal_view::surface(cx.entity(), id, palette, focused)),
             )
             .children(menu)
             .children(gap.map(|notice| {
@@ -569,10 +546,12 @@ impl Workbench {
     }
 }
 
-/// A terminal's folder after its name, in mono and cut to the room there is.
-fn folder_line(cwd: &str, palette: &Palette) -> AnyElement {
-    let home = std::env::home_dir();
+/// A terminal's folder after its name, in mono and cut to the room there is. Only a folder of
+/// this computer (`local`) is shortened with its home folder: another machine's home is not known.
+fn folder_line(cwd: &str, local: bool, palette: &Palette) -> AnyElement {
+    let home = local.then(std::env::home_dir).flatten();
     let label = cwd_label(cwd, home.as_deref().and_then(std::path::Path::to_str));
+    let selector = format!("folder-line-{label}");
     div()
         .flex_1()
         .min_w_0()
@@ -580,6 +559,7 @@ fn folder_line(cwd: &str, palette: &Palette) -> AnyElement {
         .text_color(rgb(palette.secondary))
         .mono()
         .text_size(px(type_scale::SMALL))
+        .debug_selector(move || selector)
         .child(SharedString::from(label))
         .into_any_element()
 }

@@ -191,6 +191,12 @@ func shape(_ entries: [AgentTranscriptEntry]) -> [String] {
       row(2, "alpha"), row(3, "beta", status: .completed), message(4, "x", owner: "beta"),
     ]) == 1)
   #expect(awaited([row(2, "alpha", status: .completed)]) == 0)
+  // A usage report says nothing to the person: it is no row, and ends no wait.
+  let usage = TranscriptMessage(
+    localId: "usage", generation: 1, seq: "9", role: .assistant, kind: .usage, text: "",
+    complete: true)
+  #expect(AgentTranscriptGrouping.entries([message(1, "said"), usage]).map(\.id).count == 1)
+  #expect(awaited([row(2, "alpha"), usage]) == 1)
   // Once the parent speaks again it is no longer waiting.
   #expect(awaited([row(2, "alpha"), message(3, "carrying on")]) == 0)
   #expect(AgentSubagentPresentation.waiting(1) == "Waiting for 1 subagent")

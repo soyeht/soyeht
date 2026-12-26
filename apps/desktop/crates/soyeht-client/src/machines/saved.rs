@@ -10,7 +10,7 @@ use std::{fs, io, path::Path};
 
 /// The file, inside the profile directory. It holds the list of engines and, for a paired one, its
 /// credential, so only the account reads it (`soyeht_platform::fs`, owner only).
-const FILE: &str = "machines.json";
+const FILE: &str = soyeht_protocol::client_policy::SAVED_MACHINES_FILE;
 
 /// The id the client gave a machine. The local engine's is [`MachineId::local`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

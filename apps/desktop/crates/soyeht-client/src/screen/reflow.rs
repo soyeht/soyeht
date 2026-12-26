@@ -315,6 +315,19 @@ pub(super) fn rebuilt(
     (next, cut)
 }
 
+/// The sequences that draw the rows of `screen` again where they are on one of `rows` by `cols`,
+/// with the cursor where it was.
+pub(super) fn rows_in_place(screen: &vt100::Screen, rows: u16, cols: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (index, row) in (1..=rows).zip(screen.rows_formatted(0, cols)) {
+        out.extend_from_slice(format!("\x1b[{index};1H\x1b[m").as_bytes());
+        out.extend_from_slice(&row);
+    }
+    let (row, column) = screen.cursor_position();
+    out.extend_from_slice(format!("\x1b[{};{}H", row + 1, column + 1).as_bytes());
+    out
+}
+
 /// The first and the last row of the logical line `line` is in.
 fn chain_around(lines: &mut Lines, line: usize) -> (usize, usize) {
     let mut first = line;
@@ -343,24 +356,9 @@ fn last_line(lines: &mut Lines, chain_last: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::super::{CellColor, TerminalScreen};
-    use crate::testing::{cases, screen};
+    use crate::testing::{cases, rows, screen, texts};
 
     const PROMPT: &str = "macstudio@ubuntu-vm-1:~/work/proj$ ";
-
-    /// The rows of the view, without the blanks that end them.
-    fn rows(screen: &TerminalScreen) -> Vec<String> {
-        let (rows, _) = screen.size();
-        (0..rows)
-            .map(|row| {
-                let text: String = screen
-                    .row_runs(row)
-                    .iter()
-                    .map(|run| run.text.as_str())
-                    .collect();
-                text.trim_end().to_owned()
-            })
-            .collect()
-    }
 
     fn cursor(screen: &TerminalScreen) -> (u16, u16) {
         let cursor = screen.cursor().expect("the cursor is shown");
@@ -381,12 +379,7 @@ mod tests {
             for to in case["resizes"].as_array().unwrap() {
                 screen.resize(size(&to[0]).unwrap(), size(&to[1]).unwrap());
             }
-            let expected: Vec<&str> = case["screen"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|row| row.as_str().unwrap())
-                .collect();
+            let expected = texts(&case["screen"]);
             assert_eq!(rows(&screen)[..expected.len()], expected[..], "{name}");
             if let Some(at) = case["cursor"].as_array() {
                 let at = (size(&at[0]).unwrap(), size(&at[1]).unwrap());

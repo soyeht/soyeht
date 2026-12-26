@@ -3,8 +3,10 @@
 //! moved, and what a terminal pane's stream says.
 
 use super::{Effect, State, workspaces};
-use crate::{agent::AgentView, screen::TerminalScreen, streams::StreamOutput};
-use soyeht_protocol::{Pane, PaneMode, PaneStateChangedEvent, WebNavigatedEvent, Workspace};
+use crate::{agent::AgentView, screen::TerminalScreen, streams::StreamOutput, web_host::Badge};
+use soyeht_protocol::{
+    Pane, PaneMode, PaneStateChangedEvent, WebAgentDrivingEvent, WebNavigatedEvent, Workspace,
+};
 
 impl State {
     pub(super) fn close_workspace(&mut self, workspace_id: &str) {
@@ -19,6 +21,7 @@ impl State {
         self.trust.forget(workspace_id);
         self.avatars.forget(workspace_id);
         self.editors.workspace_closed(workspace_id);
+        self.left_panes.remove(workspace_id);
         if self.selected_workspace.as_deref() == Some(workspace_id) {
             self.selected_workspace = workspaces::selection_after_closing(&order, workspace_id);
             self.focused_pane = None;
@@ -42,12 +45,37 @@ impl State {
         }
     }
 
+    /// An agent started or stopped driving a web pane.
+    pub(super) fn web_driving(&mut self, event: WebAgentDrivingEvent) {
+        if event.on {
+            self.agent_driven.insert(event.pane_id.clone());
+            self.agent_driving.insert(event.pane_id, event.domain);
+        } else {
+            self.agent_driving.remove(&event.pane_id);
+        }
+    }
+
+    /// What a web pane says of who drives it, given whether its page is the person's and where
+    /// the page is.
+    pub fn web_badge(&self, pane_id: &str, person_has_control: bool, address: &str) -> Badge {
+        let driving = self.agent_driving.get(pane_id);
+        let domain = driving.and_then(Option::as_deref);
+        Badge::of(person_has_control, driving.is_some(), domain, address)
+    }
+
+    /// Whether the engine has said an agent drove this web pane: its page learns it from here,
+    /// however young it is (`web_host::Handoff`).
+    pub fn agent_has_driven(&self, pane_id: &str) -> bool {
+        self.agent_driven.contains(pane_id)
+    }
+
     pub(super) fn change_pane_state(&mut self, event: PaneStateChangedEvent) {
         if let Some(pane) = self.panes.iter_mut().find(|p| p.pane_id == event.pane_id) {
-            pane.state = event.state;
+            let before = std::mem::replace(&mut pane.state, event.state);
             pane.source = event.source;
             pane.confidence = event.confidence;
             pane.phrase = event.phrase;
+            self.note_state_change(&event.pane_id, Some(&before));
         }
     }
 
@@ -99,7 +127,10 @@ impl State {
             .iter_mut()
             .find(|known| known.pane_id == pane.pane_id)
         {
-            Some(known) => *known = pane,
+            Some(known) => {
+                let before = std::mem::replace(known, pane).state;
+                self.note_state_change(&pane_id, Some(&before));
+            }
             None => self.panes.push(pane),
         }
         self.repair_selection();
@@ -109,7 +140,7 @@ impl State {
         effects
     }
 
-    pub(super) fn remove_pane(&mut self, pane_id: &str) {
+    pub(super) fn remove_pane(&mut self, pane_id: &str) -> Vec<Effect> {
         self.closed.insert(pane_id.to_owned());
         let closing = self
             .panes
@@ -117,13 +148,23 @@ impl State {
             .find(|pane| pane.pane_id == pane_id)
             .filter(|pane| pane.mode == PaneMode::Editor)
             .map(|pane| pane.workspace_id.clone());
+        // The tab that was on screen hands over to the one the person was on before it.
+        let next = self
+            .pane(pane_id)
+            .filter(|pane| pane.mode == PaneMode::Editor)
+            .filter(|_| self.focused_pane.as_deref() == Some(pane_id))
+            .and_then(|pane| self.editors.successor_of(pane, &self.panes));
         self.panes.retain(|pane| pane.pane_id != pane_id);
+        self.forget_left_pane(pane_id);
         self.screens.remove(pane_id);
         self.agents.remove(pane_id);
+        self.unseen.remove(pane_id);
         self.message_flows.forget(pane_id);
         self.web_permissions.remove(pane_id);
+        self.agent_driven.remove(pane_id);
+        self.agent_driving.remove(pane_id);
         self.commands.remove(pane_id);
-        self.editors.pane_closed(pane_id);
+        let lost = self.editors.pane_closed(pane_id);
         self.writings.forget_pane(pane_id);
         // The last tab closing leaves the empty editor place, which has no file to explain.
         if let Some(workspace_id) = closing.filter(|workspace_id| {
@@ -139,6 +180,9 @@ impl State {
             self.focused_pane = None;
             self.repair_selection();
         }
+        lost.into_iter()
+            .chain(next.map(Effect::FocusPane))
+            .collect()
     }
 
     pub(super) fn terminal_output(&mut self, output: StreamOutput) {
@@ -156,6 +200,16 @@ impl State {
             }
             StreamOutput::Gap { pane_id } => {
                 self.gaps.insert(pane_id);
+            }
+            StreamOutput::WrittenAt { pane_id, size } => {
+                if let Some(screen) = self.screens.get_mut(&pane_id) {
+                    screen.written_at(size);
+                }
+            }
+            StreamOutput::Resized { pane_id, size } => {
+                if let Some(screen) = self.screens.get_mut(&pane_id) {
+                    screen.resized_to(size);
+                }
             }
         }
     }

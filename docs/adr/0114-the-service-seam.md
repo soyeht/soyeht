@@ -227,3 +227,54 @@ not allowed to read your ... sign-in"), and a provider gets a source that needs 
 data where one exists: Cursor's command-line login, in the keychain item its command line writes
 with `/usr/bin/security` (contract 10, section 3). The engine is not asked to hold Full Disk
 Access. The browser sources stay for a program that an app with the grant started.
+
+## Amendment: a Mac agent says which app it belongs to (2026-12-23)
+
+**What was seen.** After the app registered its two services, macOS listed the background items
+as "soyeht-engine" and "soyeht-ptyd" (System Settings, General, Login Items & Extensions, and the
+"Background Items Added" notice), with neither the app's name nor its icon. The property lists
+did not say which app they belong to. The build was ad hoc (see the condition below).
+
+**Decision.** Every launch agent carries `AssociatedBundleIdentifiers`, one string: the Mac
+app's bundle identifier of the same profile (`appIds.macos` of `contracts/profiles.json`, which
+is `Profile::macos_app_id`). `Definition::app` holds it, only a Mac definition names one, and the
+guard holds it to the rule for every other name ("next", never the legacy app's). The
+systemd unit and the Windows task are unchanged, and so is the file `service render` prints for a
+disposable service, which belongs to no app.
+
+**What Apple documents.**
+
+- `launchd.plist(5)`, the manual page: the key is optional, its value is a string or an array of
+  strings, it "indicates which bundles are associated with this job in the System Settings Login
+  Items UI", and an app that installs a legacy property list should include it with its own
+  bundle identifier.
+- Service Management, "Updating helper executables from earlier versions of macOS"
+  (<https://developer.apple.com/documentation/servicemanagement/updating-helper-executables-from-earlier-versions-of-macos>),
+  section "Connect services to app names in System Settings". The list it describes is that of
+  macOS 13 and later.
+  - "The Team Identifier of the Program or ProgramArguments executable in the legacy property
+    list must match that of the app bundle for the AssociatedBundleIdentifiers key."
+  - Launch Services must know the app the key names; an app can be registered with
+    `LSRegisterURL` if necessary. The seam does not do that: the released app registers its
+    services while it runs from Applications (ADR 0120).
+  - Without the key, System Settings shows the organization name of the signing certificate
+    instead of the app's name. When it cannot attribute the item and the program is not signed,
+    it shows the name of the executable.
+
+So the key is **not expected to change anything in an ad hoc build**, which has no Team
+Identifier: the items keep the programs' names there. It takes a build whose programs and app are
+signed by one team (the packaging script signs both with one identity, ADR 0120).
+
+**A registration made by an older build.** Its file lacks the key, so it is not current
+(`Manager::is_current` compares bytes). The released app writes it again at its next launch
+(`service status --programs`, then `service install`), as does any later `service install`. A
+program that runs is left running: only the file changes, and launchd reads it the next time it
+loads the agent (the next login, or `service stop` then `service start`). An idle loaded agent is
+loaded again at once. Apple does not document whether the Login Items list takes the new key from
+a rewritten file or only when the item is registered anew.
+
+**Not verified.** No signed build was registered. On a Mac, with a signed and notarized build,
+these remain to be seen: the two items and the notice show the app's name and icon on a first
+registration; what they show after an upgrade from a build without the key, before and after the
+next login; and, for the Dev profile, whose programs are copies outside the bundle, that the
+signed copies are attributed to the signed Dev app.

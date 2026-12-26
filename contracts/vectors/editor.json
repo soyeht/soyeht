@@ -1,5 +1,5 @@
 {
-  "description": "The editor rules the clients agree on: when the visible lines need another page of the file (x-clientPolicy editor prefetchLines and pageLeadDivisor, over the viewport limit; a page the engine cut short at its byte budget is not read again), which tab shows and which one takes over, what a keystroke changes and sends (a character is a grapheme cluster, and a CRLF line break is one character that the new lines of a CRLF file repeat), which line break a file has, how wide the line-number gutter is for the digits of the file's last line number (a number is never clipped), how the project tree answers the keys, and how an editor pane loads its first page (loading, ready or failed, and what a retry asks), and where a failed open of a file is shown (in the pane for a file that cannot be text, else the problem dialog or banner). Ranges are UTF-16 offsets into the page text (its lines joined by a newline, a CRLF line keeping its carriage return), as the Mac's text view holds them. The Mac (EditorViewportPaging, EditorTabPolicy, EditorEditing, EditorProjectTree, EditorPaneLoad, EditorOpenRefusal) and the desktop client (soyeht_client::editor) pass the same cases.",
+  "description": "The editor rules the clients agree on: when the visible lines need another page of the file (x-clientPolicy editor prefetchLines and pageLeadDivisor, over the viewport limit; a page the engine cut short at its byte budget is not read again), which tab shows and which one takes over, what a keystroke changes and sends (a character is a grapheme cluster, and a CRLF line break is one character that the new lines of a CRLF file repeat), which line break a file has, how wide the line-number gutter is for the digits of the file's last line number (a number is never clipped), how the project tree answers the keys, and how an editor pane loads its first page (loading, ready or failed, and what a retry asks), and where a failed open of a file is shown (in the pane for a file that cannot be text, else the problem dialog or banner). `unsentJoining` is when a keystroke that waits to be sent takes the one typed after it, so that an hour without the engine is not an hour of requests; a case with `waitingTimes` has `waiting.text` that many times over, and its `joined` is what follows that text. Ranges are UTF-16 offsets into the page text (its lines joined by a newline, a CRLF line keeping its carriage return), as the Mac's text view holds them. The Mac (EditorViewportPaging, EditorTabPolicy, EditorEditing, EditorProjectTree, EditorPaneLoad, EditorOpenRefusal, EditorWriteQueue) and the desktop client (soyeht_client::editor) pass the same cases.",
   "pageLines": 2000,
   "requestedStart": [
     {
@@ -2732,5 +2732,69 @@
         "opensFiles": false
       }
     ]
-  }
+  },
+  "unsentJoining": [
+    {
+      "name": "a character after the one typed before it joins it",
+      "waiting": {"range": {"start": {"line": 2, "column": 3}, "end": {"line": 2, "column": 3}}, "text": "a"},
+      "typed": {"range": {"start": {"line": 2, "column": 4}, "end": {"line": 2, "column": 4}}, "text": "b"},
+      "joined": "ab"
+    },
+    {
+      "name": "columns are UTF-16 units",
+      "waiting": {"range": {"start": {"line": 0, "column": 0}, "end": {"line": 0, "column": 0}}, "text": "😀"},
+      "typed": {"range": {"start": {"line": 0, "column": 2}, "end": {"line": 0, "column": 2}}, "text": "a"},
+      "joined": "😀a"
+    },
+    {
+      "name": "a line break typed after a character joins it",
+      "waiting": {"range": {"start": {"line": 0, "column": 1}, "end": {"line": 0, "column": 1}}, "text": "a"},
+      "typed": {"range": {"start": {"line": 0, "column": 2}, "end": {"line": 0, "column": 2}}, "text": "\n"},
+      "joined": "a\n"
+    },
+    {
+      "name": "nothing joins after a line break",
+      "waiting": {"range": {"start": {"line": 0, "column": 1}, "end": {"line": 0, "column": 1}}, "text": "a\n"},
+      "typed": {"range": {"start": {"line": 1, "column": 0}, "end": {"line": 1, "column": 0}}, "text": "b"},
+      "joined": null
+    },
+    {
+      "name": "a character typed elsewhere in the line is its own edit",
+      "waiting": {"range": {"start": {"line": 0, "column": 1}, "end": {"line": 0, "column": 1}}, "text": "a"},
+      "typed": {"range": {"start": {"line": 0, "column": 5}, "end": {"line": 0, "column": 5}}, "text": "b"},
+      "joined": null
+    },
+    {
+      "name": "a character typed in another line is its own edit",
+      "waiting": {"range": {"start": {"line": 0, "column": 1}, "end": {"line": 0, "column": 1}}, "text": "a"},
+      "typed": {"range": {"start": {"line": 1, "column": 2}, "end": {"line": 1, "column": 2}}, "text": "b"},
+      "joined": null
+    },
+    {
+      "name": "a deletion is its own edit",
+      "waiting": {"range": {"start": {"line": 0, "column": 1}, "end": {"line": 0, "column": 1}}, "text": "a"},
+      "typed": {"range": {"start": {"line": 0, "column": 1}, "end": {"line": 0, "column": 2}}, "text": ""},
+      "joined": null
+    },
+    {
+      "name": "nothing joins a deletion or a replacement",
+      "waiting": {"range": {"start": {"line": 0, "column": 1}, "end": {"line": 0, "column": 2}}, "text": "a"},
+      "typed": {"range": {"start": {"line": 0, "column": 2}, "end": {"line": 0, "column": 2}}, "text": "b"},
+      "joined": null
+    },
+    {
+      "name": "a character that brings the joined text to an eighth of the edit limit joins it",
+      "waiting": {"range": {"start": {"line": 0, "column": 0}, "end": {"line": 0, "column": 0}}, "text": "a"},
+      "waitingTimes": 32767,
+      "typed": {"range": {"start": {"line": 0, "column": 32767}, "end": {"line": 0, "column": 32767}}, "text": "b"},
+      "joined": "b"
+    },
+    {
+      "name": "one that would pass that eighth is its own edit",
+      "waiting": {"range": {"start": {"line": 0, "column": 0}, "end": {"line": 0, "column": 0}}, "text": "a"},
+      "waitingTimes": 32768,
+      "typed": {"range": {"start": {"line": 0, "column": 32768}, "end": {"line": 0, "column": 32768}}, "text": "b"},
+      "joined": null
+    }
+  ]
 }

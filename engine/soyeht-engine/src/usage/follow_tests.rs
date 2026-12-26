@@ -109,6 +109,25 @@ fn a_failed_read_of_the_new_provider_does_not_keep_the_old_providers_reading() {
     );
 }
 
+#[test]
+fn a_refused_read_of_the_new_provider_does_not_bring_back_the_old_providers_reading() {
+    let host = host();
+    let mut service = Service::restore(Vec::new(), host.clone(), true);
+    pass(&mut service, 1_000, pane_uses("openai/gpt-5")).unwrap();
+    let moved = pane_uses("anthropic/claude");
+    let prepared = service.prepare_automatic(1_100, "then", moved.clone());
+    let before = service.before();
+    service.commit(prepared.unwrap().read());
+    service.put_back(before);
+
+    host.record_opencode(LocalUsageRead::NoHistory);
+    let read = pass(&mut service, 1_500, moved).unwrap();
+    assert!(read.contains(&UsageProvider::Opencode));
+    let after = service.shown(&UsageProvider::Opencode, 1_500);
+    assert_eq!(after.state, UsageState::Unavailable);
+    assert_eq!(after.activity, None);
+}
+
 #[tokio::test]
 async fn the_schedule_is_woken_and_not_otherwise() {
     let service = Service::restore(Vec::new(), host(), true);

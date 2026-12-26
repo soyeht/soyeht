@@ -23,6 +23,9 @@ pub(super) fn take(page: &dyn Page, pane_id: &str, args: &Value) -> Result<Outco
     let capture: Capture = serde_json::from_str(&answer)
         .map_err(|_| HostError::Internal("The page returned an invalid result."))?;
     let info = page.info();
+    if page.generation() != generation {
+        return Err(HostError::Stale("The page navigated during the snapshot."));
+    }
     let (nodes, truncated) = bounded(capture);
     let mut value = json!({
         "navigationGeneration": generation.to_string(),
@@ -34,6 +37,9 @@ pub(super) fn take(page: &dyn Page, pane_id: &str, args: &Value) -> Result<Outco
     let mut attachment = None;
     if super::flag(args, "screenshot") {
         let (reference, bytes) = picture::screenshot(&page.picture()?)?;
+        if page.generation() != generation {
+            return Err(HostError::Stale("The page navigated during the snapshot."));
+        }
         value["screenshot"] = json!(reference);
         attachment = Some((reference, bytes));
     }

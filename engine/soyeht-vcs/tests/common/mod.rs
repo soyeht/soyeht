@@ -73,7 +73,13 @@ pub fn rules() -> Rules {
         name: "Soyeht Move".to_owned(),
         email: "move@example.invalid".to_owned(),
     };
-    Rules::new(limits, author, SECRET_NAMES, Some(false))
+    Rules::new(
+        limits,
+        author,
+        SECRET_NAMES,
+        Some(false),
+        soyeht_platform::git::Probe::system,
+    )
 }
 
 fn command(directory: &Path) -> Command {

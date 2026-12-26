@@ -112,7 +112,6 @@ struct WritingSlideShowSession: Equatable, Sendable {
 
   private struct WindowSnapshot {
     let frame: NSRect
-    let firstResponder: NSResponder?
     let acceptsMouseMovedEvents: Bool
   }
 
@@ -120,6 +119,8 @@ struct WritingSlideShowSession: Equatable, Sendable {
   private(set) var navigation = WritingSlideShowState(index: 0, slideCount: 0)
   @ObservationIgnored private let policy = WritingSlideShowPolicy.standard
   @ObservationIgnored private let windowReference = WindowReference()
+  /// The slide show is an overlay of the window, which keeps the keyboard and gives it back.
+  @ObservationIgnored private weak var menu: PaneMenuAvailability?
   @ObservationIgnored private var windowState = WritingSlideShowWindowState()
   @ObservationIgnored private var cursorState = WritingSlideShowCursorState()
   @ObservationIgnored private var snapshot: WindowSnapshot?
@@ -132,16 +133,17 @@ struct WritingSlideShowSession: Equatable, Sendable {
 
   var isPresenting: Bool { session != nil }
 
-  func attach(window: NSWindow?) {
+  func attach(window: NSWindow?, menu: PaneMenuAvailability) {
+    self.menu = menu
     guard windowReference.value !== window else { return }
     if isPresenting { forceFinish() }
     windowReference.value = window
   }
 
   func present(_ request: WritingSlideShowRequest) {
-    guard session == nil, request.slideCount > 0, let window = windowReference.value else {
-      return
-    }
+    guard session == nil, request.slideCount > 0, let window = windowReference.value,
+      menu?.open(.slideShow) == true
+    else { return }
     session = WritingSlideShowSession(paneId: request.paneId, fileId: request.fileId)
     navigation = WritingSlideShowState(
       index: request.initialIndex, slideCount: request.slideCount)
@@ -149,9 +151,7 @@ struct WritingSlideShowSession: Equatable, Sendable {
       viewportOffsetState.capture(viewportOffset)
     }
     snapshot = WindowSnapshot(
-      frame: window.frame, firstResponder: window.firstResponder,
-      acceptsMouseMovedEvents: window.acceptsMouseMovedEvents)
-    window.makeFirstResponder(nil)
+      frame: window.frame, acceptsMouseMovedEvents: window.acceptsMouseMovedEvents)
     window.acceptsMouseMovedEvents = true
     disableCursorRects(in: window)
     installInputMonitor()
@@ -350,16 +350,16 @@ struct WritingSlideShowSession: Equatable, Sendable {
     if !windowState.startedFullScreen, let saved {
       window.setFrame(saved.frame, display: true)
     }
-    DispatchQueue.main.async { [weak window, weak responder = saved?.firstResponder] in
-      if let window, let responder { window.makeFirstResponder(responder) }
-      DispatchQueue.main.async {
-        if let paneId, let viewportOffset {
-          self.viewportRegistry.restore(viewportOffset, paneId: paneId)
-        }
-      }
-    }
+    restoreViewport(viewportOffset, paneId: paneId)
     snapshot = nil
     windowState = WritingSlideShowWindowState()
+  }
+
+  /// Once the pane is laid out again.
+  private func restoreViewport(_ offset: PaneLayoutPoint?, paneId: String?) {
+    DispatchQueue.main.async {
+      if let paneId, let offset { self.viewportRegistry.restore(offset, paneId: paneId) }
+    }
   }
 
   private func forceFinish() {
@@ -372,11 +372,7 @@ struct WritingSlideShowSession: Equatable, Sendable {
       window.acceptsMouseMovedEvents = saved.acceptsMouseMovedEvents
     }
     snapshot = nil
-    DispatchQueue.main.async {
-      if let paneId, let viewportOffset {
-        self.viewportRegistry.restore(viewportOffset, paneId: paneId)
-      }
-    }
+    restoreViewport(viewportOffset, paneId: paneId)
   }
 
   private func cleanUpSession() {
@@ -394,6 +390,7 @@ struct WritingSlideShowSession: Equatable, Sendable {
     }
     session = nil
     navigation = WritingSlideShowState(index: 0, slideCount: 0)
+    menu?.close(.slideShow)
   }
 }
 
@@ -493,6 +490,7 @@ private struct WritingPresentedSlide: View {
 struct WritingSlideShowHostModifier: ViewModifier {
   @Bindable var client: EngineClient
   let coordinator: MacWritingSlideShowCoordinator
+  @Environment(PaneMenuAvailability.self) private var menu
 
   func body(content: Content) -> some View {
     content
@@ -502,7 +500,7 @@ struct WritingSlideShowHostModifier: ViewModifier {
             .zIndex(100)
         }
       }
-      .background(MacWindowReader { coordinator.attach(window: $0) })
+      .background(MacWindowReader { coordinator.attach(window: $0, menu: menu) })
       .environment(
         \.writingSlideShowAction,
         WritingSlideShowAction { request in coordinator.present(request) }

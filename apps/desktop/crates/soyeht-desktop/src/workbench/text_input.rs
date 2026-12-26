@@ -11,6 +11,7 @@ use gpui::{
     App, Bounds, Context, ElementInputHandler, EntityInputHandler, FocusHandle, IntoElement,
     Pixels, Point, Styled, UTF16Selection, Window, canvas, point, size,
 };
+use soyeht_protocol::PaneMode;
 use std::ops::Range;
 
 /// The text an input method is composing, and the pane it is composed in.
@@ -56,6 +57,21 @@ impl Workbench {
                 .is_some_and(|target| target.pane_id() == preedit.pane_id);
         if !in_place {
             self.preedit = None;
+        }
+    }
+
+    /// Puts what an input method is still composing into its file, as a quit does: it is typed
+    /// text too.
+    pub(crate) fn commit_preedit(&mut self, cx: &mut Context<Self>) {
+        let Some(preedit) = self.preedit.take() else {
+            return;
+        };
+        let editor = self
+            .state
+            .pane(&preedit.pane_id)
+            .is_some_and(|pane| pane.mode == PaneMode::Editor);
+        if editor {
+            self.type_in_editor(&preedit.pane_id, &preedit.text, cx);
         }
     }
 

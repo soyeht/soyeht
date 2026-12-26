@@ -13,7 +13,10 @@ main actor (a request answered, the connection kept and the keys typed sent whil
 held, ADR 0173), and `aTrustAnswerIsRememberedAcrossTheAppAndTheEngineStartingOver` is the answer to "Trust this
 folder?" kept by the engine for a client that starts over and for an engine that restarts (ADR 0150),
 and `aViewOfAShellIsUnboundThroughTheRealEngineAndEndsWhenNoViewShowsIt` is the rendered view of a
-terminal pane read through the engine (contract 28). A change to the
+terminal pane read through the engine (contract 28), and
+`aTerminalStartedWithAHarnessSaysWhichOneItRuns` is a terminal started with a harness from the new-pane
+form: what the catalogue says a terminal can start, the hooks the program is given and the harness the
+pane says it runs. A change to the
 engine's stream, screen or outbox code, or to the client's terminal or connection code, can break
 them while every unit test passes, and the full `swift test` that would say so runs only after the
 merge. This runs them in the fast tier, with the programs of `e2e.stage_programs`: the same stable
@@ -40,6 +43,7 @@ TEST_NAMES = (
     "aPackageTheEngineBuiltIsFetchedWhilePlainRequestsAreInFlight",
     "aTrustAnswerIsRememberedAcrossTheAppAndTheEngineStartingOver",
     "aViewOfAShellIsUnboundThroughTheRealEngineAndEndsWhenNoViewShowsIt",
+    "aTerminalStartedWithAHarnessSaysWhichOneItRuns",
 )
 # What the tests start: the product programs, the engine with the test hooks and the fake agent
 # (`PhoneConnectionTests` starts both).

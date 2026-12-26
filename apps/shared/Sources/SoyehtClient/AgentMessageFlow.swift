@@ -90,13 +90,16 @@ public final class AgentMessageFlowStore {
   private var sequence: UInt64 = 0
   private let hold: Duration
   private let now: () -> Date
+  private let wait: @MainActor (Duration) async throws -> Void
 
   public init(
     hold: Duration = .seconds(ClientPolicy.messageFlowSeconds),
-    now: @escaping () -> Date = Date.init
+    now: @escaping () -> Date = Date.init,
+    wait: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) {
     self.hold = hold
     self.now = now
+    self.wait = wait
   }
 
   /// The flow the pane's header shows now; reading it follows this pane alone.
@@ -129,10 +132,10 @@ public final class AgentMessageFlowStore {
   private func show(_ flow: AgentMessageFlow, in paneId: String) {
     let cell = cell(paneId)
     cell.flow = flow
-    let hold = hold
+    let (hold, wait) = (hold, wait)
     Task { @MainActor [weak cell] in
       do {
-        try await Task.sleep(for: hold)
+        try await wait(hold)
       } catch {
         return  // Cancelled with the app: nothing is left to hide.
       }

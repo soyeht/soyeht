@@ -88,6 +88,38 @@ private func file(_ name: String) -> AgentAttachmentDraft {
   #expect(client.problem == "The agent is busy.")
 }
 
+private func picked(in page: String) -> AgentWebAttachmentDraft {
+  AgentWebAttachmentDraft(
+    sourcePaneId: page,
+    package: WebElementPackage(url: "https://example.test/", title: page, elements: []), images: [])
+}
+
+@MainActor @Test func aPickedElementLeavesWithItsPromptAndComesBackOnlyWithIt() async throws {
+  let engine = FakePromptEngine()
+  engine.held = true
+  let (client, drafts) = try composer(engine: engine)
+  client.agentWebDrafts[paneId] = picked(in: "first")
+  drafts.set("make it blue", for: paneId)
+  send(drafts, client)
+  #expect(client.agentWebDrafts[paneId] == nil, "a second prompt would take it again")
+  try await waitForPrompt(engine)
+  #expect(engine.prompts.first?.text.contains("https://example.test/") == true)
+
+  engine.failure = .remote(ErrorKind.pane_busy.rawValue, "The agent is busy.")
+  engine.held = false
+  await settle { client.agentWebDrafts[paneId] != nil }
+  #expect(client.agentWebDrafts[paneId]?.sourcePaneId == "first")
+  #expect(drafts.text(for: paneId) == "make it blue")
+
+  engine.held = true
+  send(drafts, client)
+  await settle { engine.prompts.count == 2 }
+  client.agentWebDrafts[paneId] = picked(in: "second")
+  engine.held = false
+  await settle { !drafts.text(for: paneId).isEmpty }
+  #expect(client.agentWebDrafts[paneId]?.sourcePaneId == "second", "the newer one stays")
+}
+
 @MainActor @Test func aPromptThatTimedOutComesBackWithItsFiles() async throws {
   let engine = FakePromptEngine()
   engine.failure = .requestTimeout(RequestMethod.panePrompt.rawValue)
@@ -278,4 +310,33 @@ private func file(_ name: String) -> AgentAttachmentDraft {
 
   #expect(engine.prompts.first?.text == "build the login page")
   #expect(AgentPromptDrafts.shared.text(for: paneId).isEmpty)
+}
+
+@MainActor @Test func aPromptOnItsWayIsKeptOverAQuitUntilTheEngineHasIt() async throws {
+  let folder = try makeDraftFolder()
+  // ignored: a folder left in the temporary directory changes no result
+  defer { try? FileManager.default.removeItem(at: folder) }
+  /// What the composer shows after the app was quit now and opened again.
+  func afterAQuit() -> String {
+    drafts.flush()
+    let next = AgentPromptDrafts()
+    next.keep(in: folder)
+    return next.text(for: paneId)
+  }
+  let engine = FakePromptEngine()
+  engine.held = true
+  let (client, drafts) = try composer(engine: engine)
+  drafts.keep(in: folder)
+  drafts.set("on its way", for: paneId)
+
+  send(drafts, client)
+  try await waitForPrompt(engine)
+  #expect(drafts.text(for: paneId).isEmpty)
+  #expect(afterAQuit() == "on its way")
+  drafts.set("and the next one", for: paneId)
+  #expect(afterAQuit() == "on its way\n\nand the next one")
+
+  engine.held = false
+  try await settle(engine)
+  #expect(afterAQuit() == "and the next one")
 }

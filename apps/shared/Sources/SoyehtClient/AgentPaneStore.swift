@@ -90,8 +90,9 @@ public final class AgentPaneStore {
   /// whether or not a header is drawn: a header drawn again (its tab was closed and opened) reads
   /// it instead of counting from zero.
   @ObservationIgnored private var turnClocks: [String: AgentTurnClock] = [:]
-  /// What the person has not seen of each pane's last turn (contract 24, section 2). It outlives a
-  /// pane's model, as a reconnect drops the models and not what the person has not read.
+  /// What the person has not seen of each pane's last turn (contract 24, section 2), a terminal
+  /// pane's too (section 1.1). It outlives a pane's model, as a reconnect drops the models and not
+  /// what the person has not read.
   @ObservationIgnored private var unseen: [String: UnseenTurnOutcome] = [:]
   /// Told when a pane's requests change or a pane appears or goes: the attention summary reads them.
   @ObservationIgnored var attentionChanged: (@MainActor () -> Void)?
@@ -115,12 +116,13 @@ public final class AgentPaneStore {
 
   func turnClock(_ paneId: String) -> AgentTurnClock { turnClocks[paneId] ?? AgentTurnClock() }
 
-  /// Notes the turn the pane's update says is running.
-  func noteTurn(of pane: Pane) {
+  /// Notes the turn the pane's update says is running, and whether it is one that just started.
+  @discardableResult func noteTurn(of pane: Pane) -> Bool {
     var clock = turnClock(pane.paneId)
-    clock.observe(activePromptId: pane.agent?.activePromptId, now: .now)
+    let started = clock.observe(activePromptId: pane.agent?.activePromptId, now: .now)
     turnClocks[pane.paneId] = clock
     if pane.state.isTurnRunning { clearUnseen(pane.paneId) }
+    return started
   }
 
   func unseenOutcome(of paneId: String) -> UnseenTurnOutcome? { unseen[paneId] }
@@ -128,15 +130,32 @@ public final class AgentPaneStore {
   /// A turn ended: the person has not seen it unless a view shows the pane.
   func noteTurnEnded(_ paneId: String, stopReason: TurnStopReason) {
     let next = isShown(paneId) ? nil : NeedsYouPolicy.unseen(after: stopReason)
+    setUnseen(next, of: paneId)
+  }
+
+  /// A terminal pane is about to become `pane`; `before` is the state it had, `nil` in a snapshot.
+  func noteTerminal(_ pane: Pane, before: PaneState?) {
+    guard pane.mode == .terminal else { return }
+    let next = NeedsYouPolicy.unseen(
+      of: pane, before: before, held: unseen[pane.paneId], shown: isShown(pane.paneId))
+    setUnseen(next, of: pane.paneId)
+  }
+
+  /// The panes of a snapshot: a terminal that runs or is not listed keeps no mark, and neither does
+  /// a pane that is gone.
+  func noteSnapshot(_ panes: [Pane]) {
+    let paneIds = Set(panes.map(\.paneId))
+    unseen = unseen.filter { paneIds.contains($0.key) }
+    for pane in panes { noteTerminal(pane, before: nil) }
+  }
+
+  private func setUnseen(_ next: UnseenTurnOutcome?, of paneId: String) {
     guard unseen[paneId] != next else { return }
     unseen[paneId] = next
     attentionChanged?()
   }
 
-  private func clearUnseen(_ paneId: String) {
-    guard unseen.removeValue(forKey: paneId) != nil else { return }
-    attentionChanged?()
-  }
+  private func clearUnseen(_ paneId: String) { setUnseen(nil, of: paneId) }
 
   /// A page is asked for: if it arrives, it covers what made the pane stale until now.
   func beginRead(_ paneId: String) {
@@ -231,20 +250,21 @@ public final class AgentPaneStore {
   }
 
   /// What a pane update says of the pane's agent that the views of the pane show. Written only when
-  /// it differs: a write makes the pane's transcript be grouped again.
-  func noteSession(of pane: Pane) {
-    noteTurn(of: pane)
+  /// it differs: a write makes the pane's transcript be grouped again. Returns whether a turn started.
+  func noteSession(of pane: Pane) -> Bool {
+    let started = noteTurn(of: pane)
     let paused = pane.agent?.queuePaused ?? false
     let methods = pane.agent?.authMethods ?? []
     let held = self[pane.paneId]
     let same =
       (held?.queuePaused ?? false) == paused
       && (held?.authMethods ?? []).map(Self.key) == methods.map(Self.key)
-    if same { return }
+    if same { return started }
     update(pane.paneId) {
       $0.queuePaused = paused
       $0.authMethods = methods
     }
+    return started
   }
 
   private static func key(_ method: AuthMethod) -> [String] {

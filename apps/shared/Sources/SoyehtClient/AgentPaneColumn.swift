@@ -12,7 +12,8 @@ import SwiftUI
 /// The conversation is the elastic part: its transcript takes what the rest leaves. A pane never
 /// draws more than it has, so when the rows together need more than the body, the rows that can
 /// be spared go first, in `AgentPaneFit.giveUpOrder`: the avatar, then the task row and the
-/// banner. The composer and the buttons of a request that waits are never given up.
+/// banner. The composer and the buttons of a request that waits are never given up, and neither is
+/// the banner of a record, whose session runs on another computer.
 public struct AgentPaneColumn<TaskRow: View, Banner: View, Stage: View, Harness: View>: View {
   let client: EngineClient
   let pane: Pane
@@ -53,7 +54,8 @@ public struct AgentPaneColumn<TaskRow: View, Banner: View, Stage: View, Harness:
 
   public var body: some View {
     AgentPaneLayout(
-      hasAvatar: avatar != nil, conversationMinimumWidth: conversationMinimumWidth
+      hasAvatar: avatar != nil, conversationMinimumWidth: conversationMinimumWidth,
+      isRecord: MoveRecord.isOf(pane)
     ) {
       slot(.task) { task }
       slot(.banner) { banner }

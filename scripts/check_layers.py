@@ -67,6 +67,10 @@ LAYERS: dict[str, set[str]] = {
     # The service seam (ADR 0114): registers the engine and the supervisor with the system's
     # service manager. Only the command line uses it; the engine does not register itself.
     "soyeht-service": set(FOUNDATION),
+    # The Mac's power helper (ADR 0193): a root launchd daemon that sets the sleep-disabled flag
+    # while the engine holds a connection. It speaks the platform's `power::helper` words and
+    # reads its battery source, and it depends on nothing else.
+    "soyeht-powerd": {"soyeht-platform"},
     # Layer 4: the engine assembles the blocks; the two binaries pick what they need.
     "soyeht-engine": FOUNDATION | set(BLOCKS) | {"soyeht-vcs"},
     "soyeht-cli": {
@@ -105,7 +109,7 @@ LAYERS: dict[str, set[str]] = {
     "soyeht-voice": {"soyeht-client", "soyeht-protocol", "soyeht-platform"},
     # The microphone and the loudspeaker of the voice loop (ADR 0166, slice 8a), through cpal: the one
     # crate that talks to the system's audio, behind the loop's `Microphone` and `Speaker`.
-    "soyeht-voice-audio": {"soyeht-voice"},
+    "soyeht-voice-audio": {"soyeht-voice", "soyeht-protocol", "soyeht-platform"},
     # Silero VAD and Smart Turn on the ONNX Runtime (`soyeht-onnx-runtime`'s, loaded at run time), and
     # the pinned download of their files: the loop's `VoiceActivity` and `EndOfTurn`. The download goes
     # through the bounded runner (`soyeht-onnx-runtime`'s), the install into the user's own folder.
@@ -134,8 +138,9 @@ LAYERS: dict[str, set[str]] = {
     # with the names GPUI imports, which no compositor advertises (ADR 0149).
     "wayland-protocols-plasma": set(),
     # The software rasteriser of the avatar (ADR 0166): the rules of `soyeht-avatar` drawn on the
-    # processor, with no window; the desktop's stage draws with it on a background thread.
-    "soyeht-avatar-raster": {"soyeht-avatar", "soyeht-platform"},
+    # processor, with no window; the desktop's stage draws with it on a background thread. It takes
+    # the generated numbers of the avatar's pace from `soyeht-protocol`.
+    "soyeht-avatar-raster": {"soyeht-avatar", "soyeht-platform", "soyeht-protocol"},
     "soyeht-desktop": {
         "soyeht-client",
         "soyeht-webview",

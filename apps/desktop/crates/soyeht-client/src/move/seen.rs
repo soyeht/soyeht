@@ -16,6 +16,8 @@ pub(crate) struct Seen {
     pub pane_id: Option<String>,
     pub workspace_id: Option<String>,
     pub branch: Option<String>,
+    /// True when read from `move.status` (the engine's current state), false from a pushed event.
+    pub from_status: bool,
 }
 
 impl From<MoveUpdatedEvent> for Seen {
@@ -30,6 +32,7 @@ impl From<MoveUpdatedEvent> for Seen {
             pane_id: update.pane_id,
             workspace_id: update.workspace_id,
             branch: update.branch,
+            from_status: false,
         }
     }
 }
@@ -39,11 +42,13 @@ impl From<MoveInfo> for Seen {
         Self {
             state: Some(info.state),
             reason: info.reason,
+            manifest: info.manifest,
             continuation: info.continuation,
             commit_seq: info.commit_seq,
             pane_id: info.pane_id,
             workspace_id: info.workspace_id,
             branch: info.branch,
+            from_status: true,
             ..Self::default()
         }
     }

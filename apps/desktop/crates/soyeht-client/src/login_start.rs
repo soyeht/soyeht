@@ -44,7 +44,7 @@ pub mod text {
 /// How long one `soyeht service` call may take, and how much it may print: `systemctl enable
 /// --now` and the scheduled task's start wait for a program to start, and the seam tries a busy
 /// service manager again; the report is a few lines.
-const LIMITS: Limits = Limits::new(
+pub(crate) const LIMITS: Limits = Limits::new(
     Duration::from_millis(SERVICE_COMMAND_MS),
     CAPS_SERVICE_REPORT_BYTES,
 );

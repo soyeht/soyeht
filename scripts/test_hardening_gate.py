@@ -128,6 +128,14 @@ mod tests { #[test] fn unit() { panic!("red control"); } }
         result = gate.metrics(MemoryTree({"contracts/generated.rs": source}))
         self.assertEqual(result.functions, ())
 
+    def test_only_the_contracts_header_leaves_a_file_of_any_name_out_of_the_length_inventory(self):
+        for origin, names in (("contracts/protocol.json", []), ("a reviewed schema", ["huge"])):
+            for path, mark, body in (("engine/tool/src/policy.rs", "//", "fn huge() {\n    x();\n}\n"),
+                                     ("scripts/policy.py", "#", "def huge():\n    x()\n")):
+                with self.subTest(origin=origin, path=path):
+                    source = f"{mark} Generated from {origin}. Do not edit.\n{body}"
+                    self.assertEqual([name for name, _ in self.function_lengths(path, source)], names)
+
     def test_bodyless_trait_methods_are_not_attached_to_the_next_body(self):
         source = "trait Port { fn load(&self) -> Result<()>; }\nfn real() { work(); }\n"
         result = gate.metrics(MemoryTree({"engine/tool/src/lib.rs": source}))

@@ -3,7 +3,7 @@
 //! telling the engine about a draft.
 
 use crate::{
-    composer_field::{ComposerEvent, ComposerField, new_field},
+    composer_field::{ComposerEvent, ComposerField, new_form_field},
     views::selectable::selected_text,
     workbench::Workbench,
 };
@@ -55,6 +55,51 @@ impl Workbench {
         }
     }
 
+    /// The kept drafts, when the machine in view is this computer: only its texts are kept.
+    pub(crate) fn drafts_in_view(&mut self) -> Option<&mut soyeht_client::composer::KeptDrafts> {
+        self.kept_drafts
+            .as_mut()
+            .filter(|_| self.machines.in_view_is_local())
+    }
+
+    /// Syncs the local engine's open composer fields into `kept_drafts` and writes when due.
+    pub(crate) fn sync_kept_drafts(&mut self, cx: &Context<Self>) {
+        let now = Instant::now();
+        self.record_local_drafts(now, cx);
+        if let Some(kept) = self.kept_drafts.as_mut() {
+            kept.tick(now);
+        }
+    }
+
+    /// Writes the local engine's unsent composer drafts at once, on the way to quitting.
+    pub(crate) fn flush_kept_drafts(&mut self, cx: &Context<Self>) {
+        self.record_local_drafts(Instant::now(), cx);
+        if let Some(kept) = self.kept_drafts.as_mut() {
+            kept.flush();
+        }
+    }
+
+    fn record_local_drafts(&mut self, now: Instant, cx: &Context<Self>) {
+        let Some(kept) = self.kept_drafts.as_mut() else {
+            return;
+        };
+        let panes = if self.machines.in_view_is_local() {
+            Some(&self.panes)
+        } else {
+            self.machines.parked_local_panes()
+        };
+        let Some(panes) = panes else {
+            return;
+        };
+        kept.sync(
+            panes.iter().filter_map(|(pane_id, ui)| {
+                let field = ui.field.as_ref()?;
+                Some((pane_id.as_str(), field.read(cx).draft().text()))
+            }),
+            now,
+        );
+    }
+
     pub(crate) fn toggle_subagent(
         &mut self,
         pane_id: &str,
@@ -83,11 +128,12 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(crate) fn remove_queued(&mut self, pane_id: &str, prompt_id: &str) {
+    /// False when the request could not be sent, which the person is shown.
+    pub(crate) fn remove_queued(&mut self, pane_id: &str, prompt_id: &str) -> bool {
         self.send(Command::RemoveQueued {
             pane_id: pane_id.to_owned(),
             prompt_id: prompt_id.to_owned(),
-        });
+        })
     }
 
     pub(crate) fn resume_queue(&mut self, pane_id: &str) {
@@ -140,7 +186,7 @@ impl Workbench {
         {
             Some(field) => field.clone(),
             None => {
-                let field = new_field(palette, cx);
+                let field = new_form_field(palette, cx);
                 let (owner, request_id) = (pane_id.to_owned(), request_id.to_owned());
                 cx.subscribe(
                     &field,
@@ -207,6 +253,9 @@ impl Workbench {
         };
         if self.send(command) {
             field.update(cx, |field, cx| field.clear(cx));
+            if let Some(kept) = self.drafts_in_view() {
+                kept.sent(pane_id, typed, Instant::now());
+            }
             if let Some(staged) = self
                 .panes
                 .get_mut(pane_id)
@@ -227,6 +276,9 @@ impl Workbench {
             let newer = field.read(cx).draft().text().to_owned();
             let text = returned_text(&prompt.typed, &newer);
             field.update(cx, |field, cx| field.replace(&text, cx));
+            if let Some(kept) = self.drafts_in_view() {
+                kept.returned(&prompt.pane_id, &prompt.typed, &text, Instant::now());
+            }
             self.panes
                 .of(&prompt.pane_id)
                 .staged
@@ -269,12 +321,10 @@ impl Workbench {
         value: &str,
         cx: &mut Context<Self>,
     ) {
-        self.send(Command::SetConfig {
-            pane_id: pane_id.to_owned(),
-            config_id: config_id.to_owned(),
-            value: value.to_owned(),
-        });
-        self.menus.close();
+        if let Some(change) = self.state.config_change(pane_id, config_id, value) {
+            self.send(change);
+        }
+        self.close_menu(cx);
         cx.notify();
     }
 
@@ -335,7 +385,7 @@ impl Workbench {
             field.update(cx, |field, cx| field.clear(cx));
         }
         self.race.end();
-        self.menus.close();
+        self.close_menu(cx);
         cx.notify();
     }
 
@@ -349,5 +399,22 @@ impl Workbench {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::workbench::machines::testing;
+    use gpui::{Focusable, TestAppContext};
+
+    #[gpui::test]
+    fn elicitation_fields_are_tab_stops(cx: &mut TestAppContext) {
+        let workbench = testing::agent_window(cx);
+        workbench.update(cx, |this, cx| {
+            let first = this.form_field("t", "req-1", "a", "First", cx);
+            let second = this.form_field("t", "req-1", "b", "Second", cx);
+            assert!(first.focus_handle(cx).tab_stop);
+            assert!(second.focus_handle(cx).tab_stop);
+        });
     }
 }

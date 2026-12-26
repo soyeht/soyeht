@@ -52,6 +52,18 @@ fn terminal_spawn_refusal_finishes_the_native_request_without_restarting_the_age
     assert_eq!(pending, 0);
 }
 
+/// The supervisor, and its name for the process `pid`, with no engine running.
+pub(super) fn held_process(rig: &Rig, pid: &Value) -> (PtyClient, String) {
+    let generation = rig.database_probe().engine_generation().unwrap();
+    let mut supervisor = PtyClient::connect(&rig.path.join("ptyd.sock"), generation).unwrap();
+    let Response::Instances(instances) = supervisor.request(Request::List).unwrap() else {
+        panic!("process registry");
+    };
+    let instance = instances.iter().find(|i| json!(i.pid) == *pid).unwrap();
+    let instance_id = instance.instance_id.clone();
+    (supervisor, instance_id)
+}
+
 #[test]
 fn a_lost_output_page_preserves_pending_permission_and_declares_the_gap() {
     let mut rig = Rig::new();
@@ -66,21 +78,13 @@ fn a_lost_output_page_preserves_pending_permission_and_declares_the_gap() {
     wait_until("fake did not fill output retention", || {
         rig.path.join("native/overflow.done").exists()
     });
-    let generation = rig.database_probe().engine_generation().unwrap();
-    let mut supervisor = PtyClient::connect(&rig.path.join("ptyd.sock"), generation).unwrap();
-    let Response::Instances(instances) = supervisor.request(Request::List).unwrap() else {
-        panic!("process registry");
-    };
-    let instance = instances
-        .iter()
-        .find(|i| json!(i.pid) == before["pid"])
-        .unwrap();
+    let (mut supervisor, instance_id) = held_process(&rig, &before["pid"]);
     let Response::PendingRequests {
         items,
         recovery_gap,
     } = supervisor
         .request(Request::PendingRequests {
-            instance_id: instance.instance_id.clone(),
+            instance_id: instance_id.clone(),
         })
         .unwrap()
     else {
@@ -93,7 +97,7 @@ fn a_lost_output_page_preserves_pending_permission_and_declares_the_gap() {
         .unwrap();
     let Response::Output(output) = supervisor
         .request(Request::Drain {
-            instance_id: instance.instance_id.clone(),
+            instance_id: instance_id.clone(),
             from_seq: pending.from_seq,
         })
         .unwrap()
@@ -215,15 +219,7 @@ fn a_permission_created_during_engine_outage_is_recovered_once() {
         .unwrap();
     assert_eq!(persisted, 0, "request predates engine outage");
     fs::write(rig.path.join("native/permission.release"), b"continue").unwrap();
-    let generation = rig.database_probe().engine_generation().unwrap();
-    let mut supervisor = PtyClient::connect(&rig.path.join("ptyd.sock"), generation).unwrap();
-    let Response::Instances(instances) = supervisor.request(Request::List).unwrap() else {
-        panic!("process registry");
-    };
-    let instance = instances
-        .iter()
-        .find(|i| json!(i.pid) == before["pid"])
-        .unwrap();
+    let (mut supervisor, instance_id) = held_process(&rig, &before["pid"]);
     let deadline = Instant::now() + ASYNC_ASSERTION_TIMEOUT;
     loop {
         let Response::PendingRequests {
@@ -231,7 +227,7 @@ fn a_permission_created_during_engine_outage_is_recovered_once() {
             recovery_gap,
         } = supervisor
             .request(Request::PendingRequests {
-                instance_id: instance.instance_id.clone(),
+                instance_id: instance_id.clone(),
             })
             .unwrap()
         else {

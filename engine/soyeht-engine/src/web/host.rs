@@ -1,4 +1,5 @@
 use crate::{
+    commit_marks::Wait,
     core::Core,
     errors::{self, Result},
     model,
@@ -11,12 +12,10 @@ use soyeht_protocol::{
     WebCommandKind, WebCommandParams, WebCommandResult, WebConsoleResult, WebEvaluateResult,
     WebNavigateResult, WebNetworkResult, WebOpenResult, WebReadResult, WebResizeResult,
     WebScreenshotResult, WebSnapshotResult, WebWaitResult, attachment::attachment_frames,
-    error_code, event, frame::Frame, method::*,
+    error_code, event, frame::Frame, limits, method::*,
 };
 use soyeht_web::{command_response_budget, validate_command};
 use uuid::Uuid;
-
-const WEB_WAITER_LIMIT: usize = 128;
 
 pub struct WebWaiter {
     pub(super) host: String,
@@ -76,6 +75,7 @@ impl Core {
         header: [u8; 16],
         bytes: &[u8],
     ) -> Result<()> {
+        self.open_client(connection)?;
         let client = self
             .clients
             .get_mut(connection)
@@ -132,7 +132,7 @@ impl Core {
                 .iter()
                 .any(|(owner, request)| owner == caller && request == &caller_request)
             {
-                if waiter.callers.len() >= WEB_WAITER_LIMIT {
+                if waiter.callers.len() >= limits::WEB_COMMAND_WAITERS {
                     return Err(errors::pane_busy("Web operation waiter limit reached"));
                 }
                 waiter.callers.push((caller.into(), caller_request));
@@ -146,7 +146,7 @@ impl Core {
         if !pane_live {
             return Err(errors::not_found("Web pane not found"));
         }
-        if self.web_waiters.len() >= WEB_WAITER_LIMIT {
+        if self.web_waiters.len() >= limits::WEB_COMMAND_WAITERS {
             return Err(errors::pane_busy("Web command waiter limit reached"));
         }
         let reverse_id = Uuid::new_v4().to_string();
@@ -183,6 +183,7 @@ impl Core {
     }
 
     pub(crate) fn web_host_response(&mut self, host: &str, response: Value) -> Result<()> {
+        self.open_client(host)?;
         let id = valid_response_id(&response)?;
         // A host answers a command the engine has stopped waiting for (it timed out, or its caller
         // went away) after it was dropped: that answer is late, not a violation of the protocol,
@@ -259,13 +260,14 @@ impl Core {
             Ok(result) => Ok(result),
             Err(error) => Err(error),
         };
+        let wait = self.marks().wait_for(self.marks().now());
         for (caller, request) in waiter.callers {
             if let Some(client) = self.clients.get(&caller) {
                 let frame = match &result {
                     Ok(value) => model::response(&waiter.method, request, value.clone())?,
                     Err(error) => model::failure(request, error.clone())?,
                 };
-                send_web_response(&client.outbox, attachment.as_ref(), frame)?;
+                send_web_response(&client.outbox, attachment.as_ref(), frame, wait)?;
             }
         }
         if refused {
@@ -546,17 +548,18 @@ fn send_web_response(
     outbox: &crate::outbox::Outbox,
     attachment: Option<&(AttachmentRef, Vec<u8>)>,
     response: Frame,
+    wait: Wait,
 ) -> Result<()> {
     let Some((reference, bytes)) = attachment else {
         outbox.send(response);
         return Ok(());
     };
     for frame in attachment_frames(reference, bytes)? {
-        if !outbox.send_ordered(frame) {
+        if !outbox.send_ordered(frame, wait) {
             return Ok(());
         }
     }
-    outbox.send_ordered(response);
+    outbox.send_ordered(response, wait);
     Ok(())
 }
 

@@ -78,7 +78,8 @@ the destination path belongs to a file no longer on disk and is dropped. Delete
 saves pending drafts first, refuses while a draft conflicts, moves the entry to
 the system trash on macOS (`NSFileManager.trashItemAtURL`), and closes the tabs
 of what it removed. Where no trash is available it changes nothing and answers
-`needs_confirmation`; the client asks and repeats with `permanent: true`. A file
+`needs_confirmation`; the client asks and repeats with `permanent: true`. The
+removal runs off the Core lock and may outlast its request (ADR 0097). A file
 open as a writing document is refused, since its sidecar moves with the writing
 surface.
 

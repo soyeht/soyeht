@@ -209,6 +209,14 @@ pub enum ErrorKind {
     TerminalOnly,
     #[serde(rename = "harness_busy")]
     HarnessBusy,
+    #[serde(rename = "folder_unanswered")]
+    FolderUnanswered,
+    #[serde(rename = "sender_unidentified")]
+    SenderUnidentified,
+    #[serde(rename = "connection_limit_reached")]
+    ConnectionLimitReached,
+    #[serde(rename = "input_left")]
+    InputLeft,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1175,6 +1183,8 @@ pub enum PowerState {
     Unsupported,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "needs_approval")]
+    NeedsApproval,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -1284,6 +1294,8 @@ pub struct PaneViewBindParams {
     pub transcript_path: Option<String>,
     #[serde(rename = "source", skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(rename = "attemptId", skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewBindResult {
@@ -1315,6 +1327,8 @@ pub struct PaneViewAskParams {
     pub truncated: Option<bool>,
     #[serde(rename = "turnEnded", skip_serializing_if = "Option::is_none")]
     pub turn_ended: Option<bool>,
+    #[serde(rename = "promptSent", skip_serializing_if = "Option::is_none")]
+    pub prompt_sent: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PaneViewAskResult {
@@ -1517,6 +1531,24 @@ pub struct PaneStateChangedEvent {
     pub source: StateSource,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StreamSize {
+    #[serde(rename = "fromOffset")]
+    pub from_offset: Decimal,
+    #[serde(rename = "cols")]
+    pub cols: u32,
+    #[serde(rename = "rows")]
+    pub rows: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct StreamResizedEvent {
+    #[serde(rename = "streamId")]
+    pub stream_id: Id,
+    #[serde(rename = "generation")]
+    pub generation: u32,
+    #[serde(rename = "size")]
+    pub size: StreamSize,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StreamReplayStartEvent {
     #[serde(rename = "streamId")]
     pub stream_id: Id,
@@ -1528,6 +1560,8 @@ pub struct StreamReplayStartEvent {
     pub to_offset: Decimal,
     #[serde(rename = "reset")]
     pub reset: bool,
+    #[serde(rename = "sizes", skip_serializing_if = "Option::is_none")]
+    pub sizes: Option<Vec<StreamSize>>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StreamReplayDoneEvent {
@@ -1882,6 +1916,8 @@ pub enum ToolStatus {
     Completed,
     #[serde(rename = "failed")]
     Failed,
+    #[serde(rename = "cancelled")]
+    Cancelled,
     /// A value this build does not know (ADR 0161).
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
@@ -2016,9 +2052,26 @@ pub struct AgentMessageSource {
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentListParams {}
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentListItem {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "name")]
+    pub name: String,
+    #[serde(rename = "harness")]
+    pub harness: String,
+    #[serde(rename = "kind", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<AgentMessageKind>,
+    #[serde(rename = "workspaceName", skip_serializing_if = "Option::is_none")]
+    pub workspace_name: Option<String>,
+    #[serde(rename = "canReceive", skip_serializing_if = "Option::is_none")]
+    pub can_receive: Option<bool>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AgentMessageReason>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentListResult {
     #[serde(rename = "items")]
-    pub items: Vec<AgentMessageSource>,
+    pub items: Vec<AgentListItem>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AgentMessageParams {
@@ -2041,6 +2094,50 @@ pub struct AgentMessageResult {
     pub queued: bool,
     #[serde(rename = "messageId", skip_serializing_if = "Option::is_none")]
     pub message_id: Option<String>,
+    #[serde(rename = "delivery", skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<AgentMessageDelivery>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AgentMessageReason>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AgentMessageDelivery {
+    #[serde(rename = "typing_now")]
+    TypingNow,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "held")]
+    Held,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum AgentMessageReason {
+    #[serde(rename = "busy")]
+    Busy,
+    #[serde(rename = "draft")]
+    Draft,
+    #[serde(rename = "question")]
+    Question,
+    #[serde(rename = "starting")]
+    Starting,
+    #[serde(rename = "behind")]
+    Behind,
+    #[serde(rename = "not_running")]
+    NotRunning,
+    #[serde(rename = "turn_end")]
+    TurnEnd,
+    #[serde(rename = "by_hand")]
+    ByHand,
+    #[serde(rename = "unverified")]
+    Unverified,
+    #[serde(rename = "no_paste")]
+    NoPaste,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AgentProblemKind {
@@ -2445,6 +2542,8 @@ pub struct HarnessInfo {
     pub package: Option<String>,
     #[serde(rename = "packageLocked", skip_serializing_if = "Option::is_none")]
     pub package_locked: Option<bool>,
+    #[serde(rename = "startsInTerminal", skip_serializing_if = "Option::is_none")]
+    pub starts_in_terminal: Option<bool>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelRefusal {
@@ -3557,6 +3656,8 @@ pub struct ConfigOptionUpdate {
     pub local_id: Id,
     #[serde(rename = "options")]
     pub options: Vec<ConfigOption>,
+    #[serde(rename = "text", skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
@@ -5275,6 +5376,26 @@ pub struct ProjectFolderCreateResult {
     pub path: String,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FolderListParams {
+    #[serde(rename = "path", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FolderListResult {
+    #[serde(rename = "path")]
+    pub path: String,
+    #[serde(rename = "parent", skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(rename = "roots", skip_serializing_if = "Option::is_none")]
+    pub roots: Option<Vec<String>>,
+    #[serde(rename = "folders")]
+    pub folders: Vec<String>,
+    #[serde(rename = "truncated")]
+    pub truncated: bool,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectEntryRenameParams {
     #[serde(rename = "workspaceId")]
     pub workspace_id: Id,
@@ -5860,6 +5981,8 @@ pub enum EngineCapability {
     ViewSay,
     #[serde(rename = "conflict-choice")]
     ConflictChoice,
+    #[serde(rename = "folder-list")]
+    FolderList,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WebInteractionMode {
@@ -8402,6 +8525,8 @@ pub enum Request {
     ProjectTreeList(ProjectTreeListParams),
     #[serde(rename = "project.tree.watch")]
     ProjectTreeWatch(ProjectTreeWatchParams),
+    #[serde(rename = "folder.list")]
+    FolderList(FolderListParams),
     #[serde(rename = "project.folder.create")]
     ProjectFolderCreate(ProjectFolderCreateParams),
     #[serde(rename = "project.entry.create")]
@@ -9053,6 +9178,7 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "ProjectTreeWatchResult",
         false,
     ),
+    ("folder.list", "FolderListParams", "FolderListResult", false),
     (
         "project.folder.create",
         "ProjectFolderCreateParams",
@@ -9478,6 +9604,8 @@ pub enum EventName {
     StreamReplayStart,
     #[serde(rename = "stream.replay_done")]
     StreamReplayDone,
+    #[serde(rename = "stream.resized")]
+    StreamResized,
     #[serde(rename = "stream.gap")]
     StreamGap,
     #[serde(rename = "device.pair_requested")]
@@ -9642,6 +9770,7 @@ impl EventName {
             Self::PaneStateChanged => "pane.state_changed",
             Self::StreamReplayStart => "stream.replay_start",
             Self::StreamReplayDone => "stream.replay_done",
+            Self::StreamResized => "stream.resized",
             Self::StreamGap => "stream.gap",
             Self::DevicePairRequested => "device.pair_requested",
             Self::DevicePaired => "device.paired",
@@ -9784,6 +9913,11 @@ pub const EVENTS: &[EventDescriptor] = &[
     EventDescriptor {
         name: EventName::StreamReplayDone,
         params_type: "StreamReplayDoneEvent",
+        durable: false,
+    },
+    EventDescriptor {
+        name: EventName::StreamResized,
+        params_type: "StreamResizedEvent",
         durable: false,
     },
     EventDescriptor {
@@ -10257,6 +10391,9 @@ impl EventParams for StreamReplayStartEvent {
 }
 impl EventParams for StreamReplayDoneEvent {
     const NAME: EventName = EventName::StreamReplayDone;
+}
+impl EventParams for StreamResizedEvent {
+    const NAME: EventName = EventName::StreamResized;
 }
 impl EventParams for StreamGapEvent {
     const NAME: EventName = EventName::StreamGap;
@@ -11151,6 +11288,7 @@ pub mod method {
     pub const FILE_FORMAT: &str = "file.format";
     pub const PROJECT_TREE_LIST: &str = "project.tree.list";
     pub const PROJECT_TREE_WATCH: &str = "project.tree.watch";
+    pub const FOLDER_LIST: &str = "folder.list";
     pub const PROJECT_FOLDER_CREATE: &str = "project.folder.create";
     pub const PROJECT_ENTRY_CREATE: &str = "project.entry.create";
     pub const PROJECT_ENTRY_RENAME: &str = "project.entry.rename";
@@ -11295,6 +11433,7 @@ pub mod event {
     pub const PANE_STATE_CHANGED: &str = "pane.state_changed";
     pub const STREAM_REPLAY_START: &str = "stream.replay_start";
     pub const STREAM_REPLAY_DONE: &str = "stream.replay_done";
+    pub const STREAM_RESIZED: &str = "stream.resized";
     pub const STREAM_GAP: &str = "stream.gap";
     pub const DEVICE_PAIR_REQUESTED: &str = "device.pair_requested";
     pub const DEVICE_PAIRED: &str = "device.paired";
@@ -11498,6 +11637,10 @@ pub fn error_code(kind: &ErrorKind) -> i64 {
         ErrorKind::MoveRefused => -32050,
         ErrorKind::TerminalOnly => -32051,
         ErrorKind::HarnessBusy => -32052,
+        ErrorKind::FolderUnanswered => -32053,
+        ErrorKind::SenderUnidentified => -32054,
+        ErrorKind::ConnectionLimitReached => -32055,
+        ErrorKind::InputLeft => -32056,
         #[cfg(feature = "open-enums")]
         ErrorKind::Unknown => -32018,
     }

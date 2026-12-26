@@ -1,5 +1,7 @@
 #if os(macOS)
+  import AppKit
   import Foundation
+  import SoyehtProtocol
   import Testing
   import WebKit
 
@@ -8,7 +10,10 @@
   private struct Pick: Decodable {
     let kind: String
     let element: Element?
-    struct Element: Decodable { let outerHtml: String }
+    struct Element: Decodable {
+      let outerHtml: String
+      let viewportRect: WebRect
+    }
   }
 
   @MainActor private func script(_ source: String, in fixture: WebPageFixture) async throws
@@ -106,5 +111,36 @@
       """, in: fixture)
 
     #expect(over.contains("2px solid"))
+  }
+
+  @Test @MainActor func thePickCropRectScalesWithPageZoomAndCapturesTheZoomedElement() async throws
+  {
+    let page = WebTestPages.page(
+      body: """
+        <div style="position:fixed;inset:0;background:#fff"></div>
+        <div id=box style="position:fixed;left:300px;top:200px;width:80px;height:80px;background:#f00"></div>
+        """, script: "")
+    let fixture = await WebPageFixture.loaded(page)
+
+    for zoom in [1.5, 0.75] {
+      fixture.webView.pageZoom = zoom
+      _ = try await script(WebElementPickerScripts.installScript, in: fixture)
+      let picks = try await pick("box", in: fixture)
+      let viewportRect = try #require(picks.first?.element?.viewportRect)
+      let crop = try #require(
+        WebElementPickerScripts.cropRect(
+          for: viewportRect, zoom: zoom, in: fixture.webView.bounds))
+
+      #expect(abs(crop.minX - (CGFloat(viewportRect.x) * zoom - 16)) < 1, "zoom=\(zoom)")
+      #expect(abs(crop.minY - (CGFloat(viewportRect.y) * zoom - 16)) < 1, "zoom=\(zoom)")
+
+      let config = WKSnapshotConfiguration()
+      config.rect = crop
+      let image = try await WebPageReader.snapshot(fixture.webView, configuration: config)
+      let cgImage = try #require(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+      let color = try #require(
+        NSBitmapImageRep(cgImage: cgImage).colorAt(x: cgImage.width / 2, y: cgImage.height / 2))
+      #expect(color.redComponent > 0.8 && color.greenComponent < 0.2, "zoom=\(zoom)")
+    }
   }
 #endif

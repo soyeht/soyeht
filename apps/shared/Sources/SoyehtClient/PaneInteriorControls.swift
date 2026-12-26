@@ -22,6 +22,9 @@ public enum PaneInteriorMetrics {
   public static let touchTarget: CGFloat = DesignTokens.PaneInterior.touchTarget
   /// The side of a small icon-only control where a pointer, not a finger, presses it.
   public static let iconButtonSize: CGFloat = DesignTokens.PaneInterior.iconButtonSize
+  /// What shows the end of the newest message at the end of a transcript: its sender, a line of
+  /// its text and the room under it.
+  public static let newestMessageRoom: CGFloat = DesignTokens.PaneInterior.newestMessageRoom
   public static let pillHorizontalPadding: CGFloat = DesignTokens.PaneInterior.pillHorizontalPadding
   public static let pillVerticalPadding: CGFloat = DesignTokens.PaneInterior.pillVerticalPadding
   /// Type sizes of the approved interior: Inter for prose and controls, mono for code.
@@ -63,6 +66,11 @@ public struct PanePillButtonStyle: ButtonStyle {
       well: style.well, danger: style.danger)
   }
 
+  /// The same pill in another role.
+  func with(_ role: Role) -> PanePillButtonStyle {
+    PanePillButtonStyle(role, font: font, ink: ink, face: face, well: well, danger: danger)
+  }
+
   public func makeBody(configuration: Configuration) -> some View {
     PanePill(
       label: configuration.label, pressed: configuration.isPressed, font: font,
@@ -91,10 +99,7 @@ private struct PanePill<Label: View>: View {
       .font(font)
       .foregroundStyle(foreground)
       .lineLimit(1)
-      .padding(.horizontal, PaneInteriorMetrics.pillHorizontalPadding)
-      .padding(.vertical, PaneInteriorMetrics.pillVerticalPadding)
-      .background(fill, in: Capsule())
-      .contentShape(Capsule())
+      .panePill(fill: fill)
       .opacity(
         !isEnabled
           ? PaneInteriorMetrics.disabledOpacity
@@ -133,10 +138,28 @@ extension View {
     background(color, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
   }
 
+  /// The shape of a flat pill: its padding and a capsule of `fill`. `PanePillButtonStyle` draws
+  /// with it, and so does a menu's label, which takes no button style.
+  public func panePill(fill: Color) -> some View {
+    padding(.horizontal, PaneInteriorMetrics.pillHorizontalPadding)
+      .padding(.vertical, PaneInteriorMetrics.pillVerticalPadding)
+      .background(fill, in: Capsule())
+      .contentShape(Capsule())
+  }
+
   /// A thin separator under a row, as between the approved tool rows.
   public func paneInteriorSeparator(_ color: Color) -> some View {
     overlay(alignment: .bottom) {
       Rectangle().fill(color).frame(height: PaneInteriorMetrics.separatorWidth)
     }
+  }
+}
+
+/// Draws the label as it is, also while disabled, and dims it only while pressed. `.plain` fades
+/// a disabled label: the composer's send keeps the approved full `ink`, and a row that cannot be
+/// chosen yet keeps words that can be read.
+struct UnfadedButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.opacity(configuration.isPressed ? PaneInteriorMetrics.pressedOpacity : 1)
   }
 }

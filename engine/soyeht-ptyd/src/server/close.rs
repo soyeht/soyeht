@@ -1,15 +1,22 @@
 //! Closing processes: one or many at once. The registry is written once for all of them, under the
 //! state lock; the processes are then ended and waited for with the lock released (ADR 0171).
 
-use super::{Live, State, error, reach};
+use super::{Closing, Live, State, error, reach};
 use crate::{
     Error, Result,
-    child::{Child, Reach},
+    child::{Child, FIRST_PAUSE, LAST_PAUSE, Reach},
     wire::{MAX_CLOSE_MANY, Response},
     wire_kind,
 };
 use soyeht_platform::log;
-use std::sync::{Arc, MutexGuard, Weak};
+use std::{
+    sync::{
+        Arc, MutexGuard, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Instant,
+};
 
 /// Answers a `CloseMany`: refused when it names too many, else [`close_answer`].
 pub(super) fn close_many_answer(state: MutexGuard<'_, State>, instance_ids: &[String]) -> Response {
@@ -65,15 +72,69 @@ fn mark_closed(state: &mut State, instance_ids: &[String]) -> Result<Vec<Arc<Liv
     let mut lives = Vec::with_capacity(known.len());
     for instance_id in known {
         if let Some(live) = state.live.remove(&instance_id) {
-            state.closing.insert(instance_id, Arc::downgrade(&live));
+            let closing = Closing {
+                live: Arc::downgrade(&live),
+                held: Arc::downgrade(&live.held),
+            };
+            state.closing.insert(instance_id, closing);
             lives.push(live);
-        } else if let Some(live) = state.closing.get(&instance_id).and_then(Weak::upgrade) {
+        } else if let Some(closing) = state.closing.get(&instance_id)
+            && let Some(live) = closing.live.upgrade()
+        {
             lives.push(live);
         }
     }
     // What nothing holds any more is over.
-    state.closing.retain(|_, live| live.strong_count() > 0);
+    state
+        .closing
+        .retain(|_, closing| closing.held.strong_count() > 0);
     Ok(lives)
+}
+
+/// The closed processes whose descriptors are not all given back yet, without those that a start
+/// has already waited for in vain ([`waited_out`]).
+pub(super) fn still_held(state: &State) -> Vec<Weak<AtomicBool>> {
+    let held = state.closing.values().map(|closing| closing.held.clone());
+    held.filter(|held| {
+        held.upgrade()
+            .is_some_and(|waited_out| !waited_out.load(Ordering::Relaxed))
+    })
+    .collect()
+}
+
+/// Waits until one of the processes `held` names has given its descriptors back. False when none
+/// did by `deadline`: a program the person detached from a closed terminal holds the terminal open
+/// for as long as it runs. The caller holds no lock: the threads that give the descriptors back
+/// take the state's.
+pub(super) fn wait_for_a_release(held: &[Weak<AtomicBool>], deadline: Instant) -> bool {
+    let mut pause = FIRST_PAUSE;
+    while held.iter().all(|one| one.strong_count() > 0) {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(LAST_PAUSE);
+    }
+    true
+}
+
+/// No start waits again for what is still held of `held`: whatever holds it for this long is no
+/// thread about to let go, and each wait keeps the engine's other requests waiting too. Logged
+/// here, so once for each process and not for each refused start.
+pub(super) fn waited_out(held: &[Weak<AtomicBool>]) {
+    let stuck = held.iter().filter_map(Weak::upgrade);
+    let count = stuck
+        .filter(|waited_out| !waited_out.swap(true, Ordering::Relaxed))
+        .count();
+    if count > 0 {
+        log::event(
+            "ptyd.closed_process_still_held",
+            &[
+                ("kind", wire_kind::TOO_MANY_OPEN_FILES),
+                ("count", &count.to_string()),
+            ],
+        );
+    }
 }
 
 /// Ends every process still running, together, and announces their exits. A poisoned lock is
@@ -131,7 +192,7 @@ pub(super) fn record_exit(state: &mut State, key: &str, code: i32) -> bool {
 mod tests {
     use super::*;
     use crate::server::test_rig::state_with_one_process;
-    use std::fs::File;
+    use std::{fs::File, time::Duration};
 
     #[test]
     fn a_second_close_gets_the_process_the_first_is_still_ending_and_nothing_after() {
@@ -149,6 +210,32 @@ mod tests {
         drop(second);
         assert!(mark_closed(&mut state, &ids).unwrap().is_empty());
         assert!(state.closing.is_empty());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_closed_process_is_held_until_its_last_descriptor_is_closed() {
+        let (mut state, directory) = state_with_one_process(File::open("/dev/null").unwrap(), None);
+        assert!(still_held(&state).is_empty(), "nothing is being closed");
+        let closing = mark_closed(&mut state, &["one".to_owned()]).unwrap();
+        // The thread that reads the output still has the process when the close is over.
+        let reading = Arc::clone(&closing[0]);
+        end_all(closing).unwrap();
+        let held = still_held(&state);
+        assert_eq!(held.len(), 1);
+        assert!(
+            !wait_for_a_release(&held, Instant::now()),
+            "it is still held"
+        );
+
+        let (given_back, deadline) = (held.clone(), Instant::now() + Duration::from_secs(60));
+        let waiting = thread::spawn(move || wait_for_a_release(&given_back, deadline));
+        // One that outlived a whole wait is not waited for by the next start.
+        waited_out(&held);
+        assert!(still_held(&state).is_empty());
+        assert_eq!(held[0].strong_count(), 1, "though it is still held");
+        drop(reading);
+        assert!(waiting.join().unwrap());
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

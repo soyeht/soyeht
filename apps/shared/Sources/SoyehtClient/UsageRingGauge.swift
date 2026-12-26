@@ -17,19 +17,6 @@ public struct UsageRingGeometry: Equatable, Sendable {
 
   /// How far the shared path is inset from the bounds.
   public var pathInset: CGFloat { max(arcWidth, trackWidth) / 2 }
-
-  /// The radius of the shared path in a ring of `diameter`.
-  public func pathRadius(diameter: CGFloat) -> CGFloat { diameter / 2 - pathInset }
-
-  /// The radius the outside of a stroke of `width` reaches.
-  public func outerRadius(width: CGFloat, diameter: CGFloat) -> CGFloat {
-    pathRadius(diameter: diameter) + width / 2
-  }
-
-  /// The radius the inside of a stroke of `width` reaches.
-  public func innerRadius(width: CGFloat, diameter: CGFloat) -> CGFloat {
-    pathRadius(diameter: diameter) - width / 2
-  }
 }
 
 /// The track and the band-coloured arc of a usage ring, drawn the same way on every device.

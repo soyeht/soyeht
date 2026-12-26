@@ -1,6 +1,6 @@
-use super::{api::task, apply_move, events};
+use super::{api::task, apply_move, dispatching, events, feedback};
 use crate::{
-    agents::{Changes, methods::cancel},
+    agents::{Changes, methods::cancel, queued_cancel},
     core::Core,
     errors::{self, Result},
     ports::StorePort,
@@ -172,6 +172,8 @@ impl Core {
     ) -> Result<Value> {
         let mut state = self.agent_state(pane)?;
         let mut saved = self.pane(pane)?.stored.clone();
+        let first = dispatching::first_prompt_id(&movement.task);
+        let feedback = feedback::prompt_prefix(&movement.task.task_id);
         let mut changes = Changes {
             task_human_move: Some(movement),
             ..Changes::default()
@@ -179,6 +181,10 @@ impl Core {
         if let Some(item) = refused_attention {
             changes.remove_attention.push(item.attention_id);
         }
+        // Before the running turn is cancelled, which holds what then waits.
+        queued_cancel::cancel_waiting(&mut state, &mut saved, &mut changes, self.now_ms(), |id| {
+            id == first || id.starts_with(&feedback)
+        })?;
         if state.active.is_some() {
             cancel(
                 &self.store,

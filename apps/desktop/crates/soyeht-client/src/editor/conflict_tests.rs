@@ -1,12 +1,16 @@
 //! The person's choice between the two texts of a conflict, against the events the engine sends.
 
 use super::{
-    ConflictView, EditorCommand, EditorEvent, EditorFile, Failure, PaneLoad,
+    Because, ConflictView, EditorCommand, EditorEvent, EditorFile, Failure, PaneLoad, Unsent,
+    delivery_tests::reads,
     page::position,
     selection::Selection,
     tests::{doc, open, page_text, read, sent, writes, written},
 };
-use crate::{Effect, Event, State, testing::event};
+use crate::{
+    Effect, Event, State,
+    testing::{answer, event, fail_write},
+};
 use serde_json::{Value, json};
 use soyeht_protocol::{
     EngineCapability, EventName, FileConflictChoice, FileDocument,
@@ -14,7 +18,7 @@ use soyeht_protocol::{
 };
 
 /// The engine says the file changed on disk, to version `disk`, while the draft was open.
-fn conflict(disk: u64) -> Event {
+pub(super) fn conflict(disk: u64) -> Event {
     event(
         EventName::FileConflict,
         json!({
@@ -25,7 +29,7 @@ fn conflict(disk: u64) -> Event {
 }
 
 /// The engine says the disk text is the file's now.
-fn changed_on_disk(disk: u64) -> Event {
+pub(super) fn changed_on_disk(disk: u64) -> Event {
     event(
         EventName::FileChangedOnDisk,
         json!({"fileId": "main", "diskRevision": disk.to_string(), "changedLines": [0]}),
@@ -46,7 +50,7 @@ fn kept(keep: FileConflictChoice) -> Event {
     })
 }
 
-fn failed(stale: bool) -> Event {
+pub(super) fn failed(stale: bool) -> Event {
     Event::Editor(EditorEvent::Failed(Failure::Choice {
         file_id: "main".into(),
         stale,
@@ -54,13 +58,13 @@ fn failed(stale: bool) -> Event {
 }
 
 /// The capabilities of an engine that takes a choice.
-fn capabilities() -> Vec<Value> {
+pub(super) fn capabilities() -> Vec<Value> {
     vec![serde_json::to_value(EngineCapability::ConflictChoice).unwrap()]
 }
 
 /// The file read from the engine: the draft of `revision`, or the disk text once it is the
 /// file's, on version `disk` of the disk.
-fn read_at(revision: u64, disk: u64, conflicted: bool, text: &str) -> Event {
+pub(super) fn read_at(revision: u64, disk: u64, conflicted: bool, text: &str) -> Event {
     let mut answer = read("main", "e1", revision, 0, &[text], 1);
     if let Event::Editor(EditorEvent::Page(result)) = &mut answer {
         result.file.conflicted = conflicted;
@@ -123,42 +127,35 @@ fn read_from(effects: &[Effect]) -> Vec<u32> {
 }
 
 /// One editor pane with a draft, `mine`, and a conflict with version 2 of the disk.
-fn in_conflict() -> State {
+pub(super) fn in_conflict() -> State {
     let mut state = open(&["mine"], 1);
     state.editors.note_capabilities(&capabilities());
     state.apply(conflict(2));
     state
 }
 
-fn file(state: &mut State) -> &mut EditorFile {
+pub(super) fn file(state: &mut State) -> &mut EditorFile {
     state.editors.file_of_pane_mut("e1").unwrap()
 }
 
-fn view(state: &State) -> Option<ConflictView> {
+pub(super) fn view(state: &State) -> Option<ConflictView> {
     state.editors.file_of_pane("e1").unwrap().conflict()
 }
 
 /// Chooses as the person does, on the version of the disk that is on screen.
-fn choose(state: &mut State, keep: FileConflictChoice) -> Vec<Effect> {
+pub(super) fn choose(state: &mut State, keep: FileConflictChoice) -> Vec<Effect> {
     let shown = view(state).unwrap().shown;
     file(state).choose(keep, shown)
 }
 
 /// The save a choice sends: on version `disk` of the disk and the draft of `revision`.
-fn keep_of(keep: FileConflictChoice, disk: &str, revision: &str) -> EditorCommand {
+pub(super) fn keep_of(keep: FileConflictChoice, disk: &str, revision: &str) -> EditorCommand {
     EditorCommand::Keep {
         file_id: "main".into(),
         keep,
         disk_revision: disk.into(),
         base_revision: revision.into(),
     }
-}
-
-fn reads(effects: &[Effect]) -> usize {
-    sent(effects)
-        .iter()
-        .filter(|command| matches!(command, EditorCommand::Read(_)))
-        .count()
 }
 
 #[test]
@@ -274,7 +271,7 @@ fn a_choice_that_got_no_answer_leaves_the_banner_to_be_chosen_again() {
 }
 
 /// A new connection to an engine that takes a choice and lists `file`.
-fn connect_again(state: &mut State, mut file: Value) -> Vec<Effect> {
+pub(super) fn connect_again(state: &mut State, mut file: Value) -> Vec<Effect> {
     file["diskRevision"] = json!("2");
     connect_with(state, file)
 }
@@ -306,7 +303,7 @@ fn a_choice_waits_for_the_edits_on_their_way_and_is_made_once() {
     for keep in [FileConflictChoice::Draft, FileConflictChoice::Disk] {
         assert!(sent(&choose(&mut state, keep)).is_empty());
     }
-    let effects = state.apply(written_on(2, true));
+    let effects = answer(&mut state, written_on(2, true));
     // The draft it names is the one with that edit, which is on screen.
     assert_eq!(
         sent(&effects),
@@ -319,14 +316,15 @@ fn a_choice_that_waited_for_a_refused_edit_is_not_made() {
     let mut state = in_conflict();
     state.editors.insert("e1", "a");
     choose(&mut state, FileConflictChoice::Draft);
-    let effects = state.apply(Event::Editor(EditorEvent::Failed(Failure::Edit(
-        "main".into(),
-    ))));
+    let effects = fail_write(&mut state, "main", Unsent::Refused(Because::Other));
     assert!(
         !sent(&effects)
             .iter()
             .any(|command| matches!(command, EditorCommand::Keep { .. }))
     );
+    // None can be made until the person says what becomes of the refused edit.
+    assert!(sent(&choose(&mut state, FileConflictChoice::Disk)).is_empty());
+    file(&mut state).try_again();
     assert!(!view(&state).unwrap().sending);
 }
 
@@ -374,7 +372,7 @@ fn nothing_the_person_types_chooses_for_them() {
     effects.extend(state.editors.replay("e1", false));
     effects.extend(state.editors.save("e1"));
     for revision in 2..=5 {
-        effects.extend(state.apply(written_on(revision, true)));
+        effects.extend(answer(&mut state, written_on(revision, true)));
     }
     assert!(
         !sent(&effects)
@@ -519,7 +517,7 @@ fn the_other_window_sees_only_the_banner_go_when_the_draft_is_kept() {
         "the read waits for the keystroke"
     );
     assert_eq!(file(&mut there).changed_lines, [3], "the marks stay");
-    let effects = there.apply(written_on(2, false));
+    let effects = answer(&mut there, written_on(2, false));
     assert_eq!(reads(&effects), 1);
     let effects = there.apply(read_at(2, 2, false, "!mine"));
     assert!(
@@ -573,7 +571,7 @@ fn an_engine_that_ends_a_conflict_on_a_write_leaves_no_line_behind() {
     choose(&mut state, FileConflictChoice::Draft);
     state.editors.insert("e1", "b");
     state.report("writing_edit_refused", EditorFile::CHOOSING);
-    let effects = state.apply(written_on(2, false));
+    let effects = answer(&mut state, written_on(2, false));
     assert_eq!(view(&state), None);
     assert!(!state.editors.is_choosing());
     assert_eq!(state.problem(), None);
@@ -610,7 +608,7 @@ fn a_write_answered_before_the_conflict_does_not_end_it() {
     state.editors.note_capabilities(&capabilities());
     state.editors.insert("e1", "a");
     state.apply(conflict(2));
-    state.apply(written("main", "e1", 2, 1));
+    answer(&mut state, written("main", "e1", 2, 1));
     assert_still_in_conflict(&state);
 }
 
@@ -741,7 +739,7 @@ fn a_reload_that_waited_is_not_left_behind_a_jump_that_is_still_landing() {
     file(&mut state).place(end);
     state.editors.insert("e1", "b");
     assert!(file(&mut state).reload().is_empty(), "the write is first");
-    let effects = state.apply(written_on(2, false));
+    let effects = answer(&mut state, written_on(2, false));
     assert_eq!(read_from(&effects).len(), 1, "{effects:?}");
 }
 
@@ -777,10 +775,6 @@ fn a_disk_text_shorter_than_the_page_is_read_from_its_head() {
 fn a_page_past_the_end_of_a_disk_text_chosen_elsewhere_is_read_from_the_top() {
     let mut state = in_conflict_far_down();
     assert_eq!(read_from(&state.apply(changed_on_disk(2))), [100]);
-    // A key typed into the draft meanwhile is refused: the file has another revision.
-    state.editors.insert("e1", "!");
-    let refused = Event::Editor(EditorEvent::Failed(Failure::Edit("main".into())));
-    assert_eq!(read_from(&state.apply(refused)), [100]);
     assert_eq!(read_from(&state.apply(read_refused(100))), [0]);
     state.apply(read_at(2, 2, false, "theirs"));
     assert_eq!(view(&state), None);

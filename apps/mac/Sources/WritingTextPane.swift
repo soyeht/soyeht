@@ -18,12 +18,14 @@ struct WritingTextPane: View {
   @State private var showingOptions = false
   @State private var clearPointerOpenedOptionsFocus = false
   @State private var chrome = WritingChromeModel()
+  @Environment(\.askToClosePane) private var askToClosePane
 
   private var context: WritingPaneContext { WritingPaneContext(client: client, pane: pane) }
 
   var body: some View {
     WritingPaneChrome(
-      chrome: chrome,
+      chrome: chrome, context: context, footnote: context.footnote,
+      discard: context.client.discardOffer(in: context.file),
       resolve: { size -> WritingResolvedPane<WritingDocument>? in
         guard let document = context.writing?.document,
           let plan = layoutPlan(size: size, document: document)
@@ -33,7 +35,7 @@ struct WritingTextPane: View {
       header: { writingHeader(document: $0) },
       surface: { plan, document in plannedSurface(plan: plan, document: document) }
     )
-    .writingPaneLifecycle(context, chrome: chrome, loadsOnlyWithoutViewport: true)
+    .writingPaneLifecycle(context, loadsOnlyWithoutViewport: true)
     .onChange(of: hasSelection) { _, value in
       chrome.send(.selectionChanged(value))
       if !value { selectionGeometry = nil }
@@ -41,6 +43,9 @@ struct WritingTextPane: View {
     .onChange(of: showingOptions) { _, value in chrome.send(.menuChanged(value)) }
     .onChange(of: destinationKind != nil) { _, value in
       chrome.send(.popoverChanged(value))
+    }
+    .onChange(of: selectionGeometry == nil) { _, hidden in
+      if hidden { destinationKind = nil }
     }
   }
 
@@ -73,7 +78,7 @@ struct WritingTextPane: View {
       .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control))
       .accessibilityIdentifier("writing-text-column-\(pane.paneId)")
     } else if case .text(let textPlan) = plan.surface {
-      ProgressView()
+      WritingLoadState(context: context)
         .writingFrame(textPlan.columnRect)
     }
     if let selectionGeometry,
@@ -86,7 +91,13 @@ struct WritingTextPane: View {
           .selectionActions,
         connected: client.connected, hasSelection: hasSelection,
         destinationKind: $destinationKind, destination: $destination,
-        apply: { kind, value in apply(kind, value: value) }
+        apply: { kind, value in apply(kind, value: value) },
+        formatDestination: { kind, value in
+          guard let target = formatTarget(range: nil) else { return nil }
+          return {
+            try await format(kind, value: value, fileId: target.fileId, range: target.range)
+          }
+        }
       )
       .writingFrame(toolbarRect)
       .zIndex(2)
@@ -95,8 +106,7 @@ struct WritingTextPane: View {
 
   private func writingHeader(document: WritingDocument?) -> some View {
     WritingChromeHeader(
-      paneId: pane.paneId, title: context.documentFileName,
-      metadata: wordCountLabel,
+      context: context, metadata: wordCountLabel,
       companionLinked: companionLinked, opacity: chrome.opacity,
       headerDrag: headerDrag,
       onHover: { chrome.send(.headerHoverChanged($0)) },
@@ -131,7 +141,7 @@ struct WritingTextPane: View {
       connected: client.connected, layoutActionsDisabled: layoutActionsDisabled,
       skipsKeyboardFocus: false,
       dismiss: { showingOptions = false }, onSplit: onSplit,
-      onClose: { chrome.requestClose(context) },
+      onClose: { askToClosePane(pane.paneId) },
       specific: { action in
         switch action {
         case .font:
@@ -205,17 +215,31 @@ struct WritingTextPane: View {
       selection: selectionInSurface, within: plan.contentRect)
   }
 
+  private func formatTarget(
+    range explicitRange: SoyehtProtocol.TextRange?
+  ) -> (fileId: String, range: SoyehtProtocol.TextRange)? {
+    guard let fileId = context.writing?.document.file.fileId,
+      let range = explicitRange ?? selection,
+      range.start.line != range.end.line || range.start.column != range.end.column
+    else { return nil }
+    return (fileId, range)
+  }
+
+  private func format(
+    _ kind: WritingFormatKind, value: String? = nil,
+    fileId: String, range: SoyehtProtocol.TextRange
+  ) async throws {
+    _ = try await client.formatWritingDocument(
+      fileId: fileId, range: range, kind: kind, value: value)
+  }
+
   private func apply(
     _ kind: WritingFormatKind, value: String? = nil,
     range explicitRange: SoyehtProtocol.TextRange? = nil
   ) {
-    guard let fileId = context.writing?.document.file.fileId,
-      let range = explicitRange ?? selection,
-      range.start.line != range.end.line || range.start.column != range.end.column
-    else { return }
+    guard let target = formatTarget(range: explicitRange) else { return }
     client.perform {
-      _ = try await client.formatWritingDocument(
-        fileId: fileId, range: range, kind: kind, value: value)
+      try await format(kind, value: value, fileId: target.fileId, range: target.range)
     }
   }
 }
@@ -230,6 +254,14 @@ private struct WritingSelectionToolbar: View {
   @Binding var destinationKind: WritingFormatKind?
   @Binding var destination: String
   let apply: (WritingFormatKind, String?) -> Void
+  let formatDestination: (WritingFormatKind, String) -> (@MainActor () async throws -> Void)?
+  @State private var destinationFailure = SheetFailure()
+  /// Counts popover openings so an in-flight call closes only the form that asked.
+  @State private var destinationOpening = 0
+  @State private var applyingOpening: Int?
+  /// Its keys work only in the pane that has the keyboard: a button behind another tab, or beside
+  /// the pane typed in, would take them too.
+  @Environment(\.paneKeyboard) private var keyboard
 
   var body: some View {
     HStack(spacing: WritingChromeMetrics.standard.toolbarGap) {
@@ -243,19 +275,7 @@ private struct WritingSelectionToolbar: View {
       height: WritingChromeMetrics.standard.toolbarSize.height
     )
     .background(MacTheme.face, in: Capsule())
-    .shadow(
-      color: MacTheme.shadowDark.opacity(0.40),
-      radius: WritingChromeMetrics.standard.toolbarShadowBlur / 2,
-      x: 0, y: WritingChromeMetrics.standard.toolbarShadowOffset
-    )
-    .popover(
-      isPresented: Binding(
-        get: { destinationKind != nil },
-        set: { if !$0 { destinationKind = nil } }),
-      arrowEdge: .bottom
-    ) {
-      destinationPopover
-    }
+    .floatingHairline(in: Capsule())
     .accessibilityElement(children: .contain)
     .accessibilityLabel("Formatting selection")
     .accessibilityIdentifier("writing-selection-toolbar-\(paneId)")
@@ -268,8 +288,23 @@ private struct WritingSelectionToolbar: View {
     } else if let kind = action.destinationFormat {
       button(action) {
         guard hasSelection else { return }
+        destinationFailure.close()
+        destinationOpening &+= 1
         destination = ""
         destinationKind = kind
+      }
+      // On the button that asks, so the arrow points at it.
+      .popover(
+        isPresented: Binding(
+          get: { destinationKind == kind },
+          set: {
+            if !$0, destinationKind == kind {
+              destinationFailure.close { destinationKind = nil }
+            }
+          }),
+        arrowEdge: .bottom
+      ) {
+        destinationPopover(for: kind, opening: destinationOpening)
       }
     } else {
       Menu {
@@ -299,7 +334,7 @@ private struct WritingSelectionToolbar: View {
     .help(action.title())
     .accessibilityLabel(action.title())
     .accessibilityIdentifier(action.accessibilityIdentifier(paneId: paneId))
-    .commandShortcut(action.shortcutKey)
+    .commandShortcut(keyboard.takes ? action.shortcutKey : nil)
   }
 
   private func icon(_ action: WritingChromeAction) -> some View {
@@ -318,26 +353,47 @@ private struct WritingSelectionToolbar: View {
       .help(action.title())
   }
 
-  private var destinationPopover: some View {
+  private func destinationPopover(for kind: WritingFormatKind, opening: Int) -> some View {
     let prompt = destinationKind?.destinationPrompt
     return VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       Text(prompt?.title ?? "")
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
       TextField(prompt?.placeholder ?? "", text: $destination)
         .textFieldStyle(.plain).font(MacTheme.mono(MacTheme.TypeScale.control))
-        .padding(MacTheme.Space.x8).neoWell(radius: MacTheme.Radius.compact)
+        .floatingField()
         .keepsHostPathsOut(of: $destination, for: client)
+      SheetFailureText(destinationFailure, style: MacTheme.agentConversation)
       HStack {
-        Button("Cancel") { destinationKind = nil }
+        Button("Cancel") { destinationFailure.close { destinationKind = nil } }
+          .buttonStyle(.floatingSecondary)
         Spacer()
-        Button("Apply") {
-          if let kind = destinationKind { apply(kind, destination) }
-          destinationKind = nil
-        }
-        .buttonStyle(NeoPillButtonStyle(accent: true)).disabled(destination.isEmpty)
+        Button("Apply") { applyDestination(kind: kind, opening: opening) }
+          .buttonStyle(.floatingPrimary)
+          .disabled(destination.isEmpty || applyingOpening == opening)
       }
     }
     .padding(MacTheme.Space.x16).frame(width: 320).background(MacTheme.face)
+    .onDisappear {
+      if destinationKind == kind { destinationFailure.close() }
+    }
+  }
+
+  private func applyDestination(kind: WritingFormatKind, opening: Int) {
+    guard !destination.isEmpty, applyingOpening != opening,
+      let send = formatDestination(kind, destination)
+    else { return }
+    applyingOpening = opening
+    destinationFailure.run(in: client) {
+      do {
+        try await send()
+        if destinationOpening == opening, destinationKind == kind {
+          destinationFailure.close { destinationKind = nil }
+        }
+      } catch {
+        if applyingOpening == opening { applyingOpening = nil }
+        throw error
+      }
+    }
   }
 }
 
@@ -363,11 +419,11 @@ private struct WritingTextReviewStrip: View {
       Image(systemName: "person.crop.circle.badge.checkmark")
         .foregroundStyle(MacTheme.accent)
       Text("Agent changes ready to review")
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption, weight: .bold))
+        .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
         .lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
       Button("Review") { showingReview = true }
-        .buttonStyle(NeoPillButtonStyle())
+        .buttonStyle(.paneSecondary)
         .accessibilityIdentifier("writing-review-\(view.file.fileId)")
     }
     .padding(.horizontal, MacTheme.Space.x10)

@@ -22,9 +22,32 @@ extension SpeechEvent {
   }
 }
 
+/// What the system keeps from the app until the person allows it. The recognizer says which one was
+/// refused; who asked for it says what for, so that a conversation never speaks of dictation.
+public enum SpeechPermission: Equatable, Sendable {
+  case microphone
+  case speechRecognition
+
+  package enum Use: String {
+    case dictation = "to dictate"
+    case conversation = "to talk by voice"
+  }
+
+  /// Where to allow it, in the words of the system's own settings, and what for.
+  package func refusal(_ use: Use) -> String {
+    #if os(macOS)
+      let settings = "System Settings"
+    #else
+      let settings = "Settings"
+    #endif
+    let subject = self == .microphone ? "the microphone" : "speech recognition"
+    return "Allow \(subject) for Soyeht in \(settings) \(use.rawValue)."
+  }
+}
+
 public enum DictationAuthorization: Equatable, Sendable {
   case authorized
-  case denied(String)
+  case denied(SpeechPermission)
   case unavailable(String)
 }
 
@@ -52,7 +75,16 @@ public struct SpeechSessionOptions: Equatable, Sendable {
   func start(
     _ options: SpeechSessionOptions, onEvent: @escaping @MainActor (SpeechEvent) -> Void
   ) throws
+  /// Waits for the microphone that `start` asked for, which the system opens in its own time: true
+  /// when it is open. False when it was not opened or the recognizer was stopped first; one that
+  /// was not opened reports `.failed`.
+  func opened() async -> Bool
   /// Stops listening; the recognizer then reports `.final`.
   func finish()
   func cancel()
+}
+
+extension SpeechRecognizing {
+  /// A recognizer whose `start` waits for nothing.
+  public func opened() async -> Bool { true }
 }

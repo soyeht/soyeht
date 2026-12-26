@@ -1,5 +1,5 @@
 //! The `session/update` notifications that arrive before `session/new` has named their session
-//! (contract 04 §7).
+//! (contract 04 §7), and those of the agent a harness switch starts, until the switch commits.
 
 use super::{
     Changes,
@@ -27,20 +27,25 @@ const HELD_UPDATES_MAX: usize = 32;
 pub(super) fn without_session(state: &mut State, params: &Value) -> Result<bool> {
     match state.phase {
         Phase::Opening => {
-            if state.held_updates.len() < HELD_UPDATES_MAX {
-                state.held_updates.push(params.clone());
-            } else if !state.held_overflowed {
-                // Once for each open, not once for each update: an agent that floods the open
-                // would otherwise fill the log.
-                state.held_overflowed = true;
-                soyeht_platform::log::event("engine.agent_updates_held_overflow", &[]);
-            }
+            hold(state, params);
             Ok(false)
         }
         Phase::Initializing | Phase::ProbeNew | Phase::RestartAfterProbe | Phase::NeedsLogin => {
             Ok(false)
         }
         _ => Err(errors::invalid("Update arrived before a session identity")),
+    }
+}
+
+/// Keeps an update until `apply_held`, unless as many as are kept wait already.
+pub(super) fn hold(state: &mut State, params: &Value) {
+    if state.held_updates.len() < HELD_UPDATES_MAX {
+        state.held_updates.push(params.clone());
+    } else if !state.held_overflowed {
+        // Once for each open, not once for each update: an agent that floods the open would
+        // otherwise fill the log.
+        state.held_overflowed = true;
+        soyeht_platform::log::event("engine.agent_updates_held_overflow", &[]);
     }
 }
 

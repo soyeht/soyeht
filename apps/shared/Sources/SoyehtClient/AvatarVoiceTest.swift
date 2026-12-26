@@ -48,7 +48,7 @@ import SoyehtVoice
         let audio = self.makeAudio()
         self.audio = audio
         try audio.startPlayback()
-        try await audio.play(speech)
+        try await audio.play(speech) {}
         self.finish(.idle, of: mine)
       } catch is CancellationError {
         self?.finish(.idle, of: mine)

@@ -16,19 +16,13 @@ import SoyehtProtocol
     DesignTokens.Layout.workspaceOverflowPopoverWidth)
   static let workspaceOverflowPopoverMaximumHeight = Double(
     DesignTokens.Layout.workspaceOverflowPopoverMaximumHeight)
-  static let workspaceTabFadeWidth = Double(MacTheme.Space.x18)
+  static let workspaceTabFadeWidth = TopBarLayoutMetrics.stripFadeWidth
   static let railWidth = Double(DesignTokens.Layout.railWidth)
   static let railButtonSize = Double(DesignTokens.Layout.railButtonSize)
 
   /// Pane cards fill their footprints; their shadows share the gap (`PaneLayoutSpacing`).
   static let paneHalo = PaneLayoutSpacing.paneHalo
-  static let workspaceTabShadowClearance: Double = {
-    let elevation = MacTheme.Elevation.pill
-    return Double(
-      max(
-        elevation.lightOffset + elevation.lightBlur,
-        elevation.darkOffset + elevation.darkBlur))
-  }()
+  static let workspaceTabShadowClearance = TopBarLayoutMetrics.tabShadowReach
   static let workspaceTabViewportHeight =
     workspaceTabHeight + 2 * workspaceTabShadowClearance
 
@@ -73,6 +67,15 @@ import SoyehtProtocol
   static func sizing(newPanePlaceholderId: String) -> PaneLayoutSizingPolicy {
     sizing.overridingFloor(forPaneId: newPanePlaceholderId, with: newPaneFootprintFloor)
   }
+  /// The room a new terminal will be drawn in, on a stage of `viewport`.
+  static func newTerminalRoom(
+    viewport: CGSize, projectPanel: EditorProjectPanelPreference, terminalsOnly: Bool = false
+  ) -> NewTerminalRoom {
+    NewTerminalRoom(
+      stage: PaneLayoutSize(width: viewport.width, height: viewport.height), sizing: sizing,
+      halo: paneHalo, cell: MacTerminalFont.cell(), scrollerWidth: MacTerminal.scrollerWidth,
+      projectPanel: projectPanel, terminalsOnly: terminalsOnly)
+  }
   static let window = PaneLayoutWindowPolicy(
     minimumExercisedViewport: minimumExercisedViewport,
     largestPaneFootprintWidth: sizing.foldedFloors.values.map(\.width).max() ?? 0,
@@ -81,10 +84,28 @@ import SoyehtProtocol
     topInset: Double(MacTheme.Space.x8), topBarHeight: topBarHeight,
     paneVerticalInset: PaneLayoutSpacing.outerMargin, railWidth: railWidth,
     railMinimumHeight: AppRailScrollMetrics.minimumHeight(
-      ringCount: UsageProvider.allCases.count))
+      ringCount: UsageProvider.allCases.count),
+    topBarMinimumWidth: ceil(
+      topBar.minimumBarWidth(leadingSpace: Double(DesignTokens.Layout.topBarLeadingInset))))
+
+  /// What the top bar gives up, and in what order, in a narrow window (`TopBarLayoutPolicy`).
+  static let topBar = TopBarLayoutPolicy(
+    metrics: .designed(
+      titleDigitWidth: textWidth(
+        "0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.caption),
+      badgeDigitWidth: textWidth(
+        "0", named: MacTheme.chromeFamily, size: MacTheme.TypeScale.micro)))
+
+  /// The width of `text` in the bold face of `name`, a little wider than the semibold the top bar
+  /// draws in, so a part is never given less than it needs.
+  static func textWidth(_ text: String, named name: String, size: CGFloat) -> Double {
+    let face = NSFontManager.shared.convert(
+      font(named: name, size: size), toHaveTrait: .boldFontMask)
+    return ceil(Double((text as NSString).size(withAttributes: [.font: face]).width))
+  }
 
   /// The smallest window the chrome fits: the open rail beside the widest folded pane, and the
-  /// top bar over the shortest one. `minimumExercisedViewport` is the floor report's own.
+  /// top bar whole over the shortest one. `minimumExercisedViewport` is the floor report's own.
   static let minimumWindow = PaneLayoutSize(
     width: max(minimumExercisedViewport.width, ceil(window.minimumWindowWidth)),
     height: max(minimumExercisedViewport.height, ceil(window.minimumWindowHeight)))
@@ -140,10 +161,7 @@ import SoyehtProtocol
   }
 
   private static let fontMetrics = PaneLayoutFontMetrics(
-    terminal: metric(
-      MacTerminalFont.active(),
-      character: "W",
-      snapToDisplayPixels: true),
+    terminal: MacTerminalFont.cell(),
     editor: metric(
       font(named: MacTheme.monoFamily, size: PaneLayoutContentMetrics.editorFontPointSize),
       character: "0"),
@@ -177,19 +195,12 @@ import SoyehtProtocol
     return font
   }
 
-  private static func metric(
-    _ font: NSFont, character: String, snapToDisplayPixels: Bool = false
-  ) -> PaneLayoutFontMetric {
+  private static func metric(_ font: NSFont, character: String) -> PaneLayoutFontMetric {
     let coreTextFont = font as CTFont
-    var characterWidth = (character as NSString).size(withAttributes: [.font: font]).width
-    var lineHeight = ceil(
+    let characterWidth = (character as NSString).size(withAttributes: [.font: font]).width
+    let lineHeight = ceil(
       CTFontGetAscent(coreTextFont) + CTFontGetDescent(coreTextFont)
         + CTFontGetLeading(coreTextFont))
-    if snapToDisplayPixels {
-      let scale = NSScreen.main?.backingScaleFactor ?? 2
-      characterWidth = (characterWidth * scale).rounded() / scale
-      lineHeight = ceil(lineHeight * scale) / scale
-    }
     return PaneLayoutFontMetric(
       characterWidth: Double(characterWidth), lineHeight: Double(lineHeight),
       pointSize: Double(font.pointSize))

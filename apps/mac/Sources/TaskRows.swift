@@ -6,7 +6,7 @@ struct TaskStateChip: View {
   let state: TaskState
 
   var body: some View {
-    Text(state.title).font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+    Text(state.title).font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
       .foregroundStyle(state == .in_progress ? MacTheme.onAccent : state.color)
       .padding(.horizontal, MacTheme.Space.x9).padding(.vertical, MacTheme.Space.x3)
       .background(
@@ -18,7 +18,7 @@ struct TaskPriorityChip: View {
   let priority: TaskPriority
 
   var body: some View {
-    Text(priority.title).font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+    Text(priority.title).font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
       .foregroundStyle(MacTheme.secondary)
       .padding(.horizontal, MacTheme.Space.x8).padding(.vertical, MacTheme.Space.x2)
       .background(MacTheme.well, in: Capsule())

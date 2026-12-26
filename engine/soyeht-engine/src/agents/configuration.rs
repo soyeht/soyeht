@@ -144,7 +144,7 @@ fn mode_name(state: &State, value: &str) -> String {
 
 /// Stops applying the pane's mode: the mode the harness reports becomes the
 /// pane's mode, so a mode the harness does not offer is never restored later.
-fn keep_harness_mode(state: &mut State) {
+pub(super) fn keep_harness_mode(state: &mut State) {
     state.requested_options.remove(MODE_KEY);
     state.mode = state.options.current_mode().map(str::to_owned);
 }

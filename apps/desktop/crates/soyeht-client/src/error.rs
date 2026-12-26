@@ -34,8 +34,8 @@ impl fmt::Display for Error {
             Self::Io(error) => error.fmt(formatter),
             Self::Json(error) => write!(formatter, "JSON: {error}"),
             Self::Remote(error) => formatter.write_str(&error.message),
-            Self::Timeout(method) => {
-                write!(formatter, "The engine did not answer {method} in time.")
+            Self::Timeout(_) => {
+                formatter.write_str(soyeht_protocol::client_policy::REQUEST_NOT_ANSWERED)
             }
             Self::Disconnected => formatter.write_str("Connection interrupted. Reconnecting..."),
             Self::Invalid(reason) => {

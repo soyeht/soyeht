@@ -25,7 +25,7 @@ use std::{
 /// A part is a piece of binary data: the engine reads its type from nothing else.
 const PART_MIME: &str = "application/octet-stream";
 /// A part that failed is asked for again after this.
-const PART_PAUSE: Duration = Duration::from_millis(500);
+const PART_PAUSE: Duration = Duration::from_millis(client_policy::MOVE_PART_PAUSE_MS);
 /// How often the whole of an artifact is sent again after the target found it wrong.
 const ARTIFACT_ROUNDS: u32 = 2;
 

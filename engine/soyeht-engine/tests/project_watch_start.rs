@@ -2,28 +2,24 @@
 //! file-event service can take a second or more to start a stream on a busy machine, and
 //! `project.tree.watch` used to start it with the Core lock held, so every request and the
 //! terminal output of every pane waited too (`engine.core_lock_slow purpose=dispatch`).
-//! The test engine pauses before each stream starts (`SOYEHT_TEST_SLOW_WATCH_MS`).
+//! Here the service of the test engine does not answer until the test lets it
+//! (`test-hold-watch-start`): what the engine still does meanwhile, it does without waiting for it.
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 mod support;
 
 use serde_json::json;
+use soyeht_platform::testing::Held;
 use std::{
     fs, thread,
     time::{Duration, Instant},
 };
-use support::{Rig, Ticker, longest_gap};
-
-/// How long starting the stream takes. The old request held the lock for all of it.
-const START: &str = "1500";
-/// The longest stretch a watcher may get no terminal frame, or a request no reply. With the
-/// start under the lock both are as long as the start; without it, a scheduling delay.
-const STALL_CEILING: Duration = Duration::from_millis(700);
+use support::{Rig, Ticker, wait_until};
 
 #[test]
 fn starting_a_project_watcher_does_not_stall_terminal_output_or_requests() {
-    let rig = Rig::with_environment(&[("SOYEHT_TEST_SLOW_WATCH_MS", START)]);
+    let rig = Rig::new();
     let folder = rig.path.join("tree");
     fs::create_dir_all(&folder).unwrap();
     fs::write(folder.join("first.txt"), "one\n").unwrap();
@@ -31,51 +27,23 @@ fn starting_a_project_watcher_does_not_stall_terminal_output_or_requests() {
     let workspace = client.add_workspace(&folder, "tree");
     let (_, pane) = client.create(&rig);
     let ticker = Ticker::start(&rig, &mut client, &pane);
-
     let mut watcher = rig.client();
     // Connected before the watch starts: a new connection's greeting waits for the lock too.
     let mut prober = rig.client();
-    let started = Instant::now();
-    let watching = thread::spawn({
-        let workspace = workspace.clone();
-        move || {
-            let reply = watcher.request(
-                "project.tree.watch",
-                json!({"workspaceId":workspace,"paths":[""]}),
-            );
-            (watcher, reply, Instant::now())
-        }
-    });
-    let mut slowest_request = Duration::ZERO;
-    while !watching.is_finished() {
-        let asked = Instant::now();
-        prober.call("engine.status", json!({}));
-        slowest_request = slowest_request.max(asked.elapsed());
-        thread::sleep(Duration::from_millis(50));
-    }
-    let (mut watcher, reply, answered) = watching.join().unwrap();
-    let ended = Instant::now();
-    let arrivals = ticker.finish();
-    let silence = longest_gap(&arrivals, started, ended);
 
-    eprintln!(
-        "project.tree.watch took {:?}; longest terminal silence {silence:?}; \
-         slowest engine.status {slowest_request:?}",
-        answered - started
+    let service = Held::at(rig.path.join("test-hold-watch-start")).unwrap();
+    let watching = watcher.send(
+        "project.tree.watch",
+        json!({"workspaceId":workspace,"paths":[""]}),
     );
+    // Any stream says "start"; this is the project's, because the rig's engine polls the skill
+    // folders (`SOYEHT_TEST_SKILL_POLL`) and so starts no other.
+    wait_until("the start of the stream", || service.reached("start"));
+    ticker.assert_flowing(&mut prober);
+    drop(service);
+    ticker.finish();
+    let reply = watcher.wait(watching);
     assert!(reply.get("error").is_none(), "{reply}");
-    assert!(
-        answered - started >= Duration::from_millis(1_400),
-        "the watcher did not start slowly: the test shows nothing"
-    );
-    assert!(
-        silence < STALL_CEILING,
-        "no terminal frame for {silence:?}: the watch start held the Core lock"
-    );
-    assert!(
-        slowest_request < STALL_CEILING,
-        "a request waited {slowest_request:?}: the watch start held the Core lock"
-    );
 
     // The watch is live: a file created after the reply is announced. The system can deliver
     // file events late, in batches, and sometimes only after a later write, so a new file is

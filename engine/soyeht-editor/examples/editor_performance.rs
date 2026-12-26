@@ -42,7 +42,9 @@ fn fastest(
 fn measure_open() -> Result<f64, Box<dyn std::error::Error>> {
     let source = "// viewport line\n".repeat(100_000);
     let started = Instant::now();
-    let document = SyntaxDocument::new(source, EditorLanguage::Rust)?;
+    let mut document = SyntaxDocument::new(source, EditorLanguage::Rust);
+    let parse = document.parse().ok_or("Rust has a parser")?;
+    document.adopt(parse.parse_while(|| true)?);
     black_box(document);
     Ok(started.elapsed().as_secs_f64() * 1000.0)
 }

@@ -28,7 +28,10 @@ fun WorkspaceTopBar(model: AppModel, modifier: Modifier = Modifier) {
         SquareButton(Icon.Apps, model::toggleAppBar, "Show or hide the app bar")
         Row(
             // Room around a tab, which is a flat plate when it is the selected one.
-            Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(vertical = PaneInterior.compactSpacing.dp, horizontal = PaneInterior.compactSpacing.dp),
+            Modifier
+                .weight(1f)
+                .horizontalScroll(rememberScrollState(), flingBehavior = flingBehavior())
+                .padding(vertical = PaneInterior.compactSpacing.dp, horizontal = PaneInterior.compactSpacing.dp),
             horizontalArrangement = Arrangement.spacedBy(PaneInterior.rowSpacing.dp),
         ) {
             model.overview?.workspaces?.forEach { workspace ->

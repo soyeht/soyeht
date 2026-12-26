@@ -1,14 +1,24 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
+use soyeht_platform::log::stderr_rotation::{self, StderrRotation};
 use soyeht_protocol::{
     data_directory::{data_directory, selected_profile},
     profile::{PTYD_LOG, SELECTION_ENV},
 };
 use soyeht_ptyd::{Error, Result};
-use std::{env, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    path::PathBuf,
+    process::ExitCode,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
+
+/// The bound on `ptyd.log`, from the moment this supervisor is the only one of its folder.
+type Log = Arc<Mutex<Option<StderrRotation>>>;
 
 fn main() -> ExitCode {
-    match run() {
+    let log = Log::default();
+    let status = match run(&log) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             // Copy diagnostics keeps only structured lines, so the reason it will not start is one:
@@ -18,10 +28,13 @@ fn main() -> ExitCode {
             eprintln!("soyeht-ptyd: {error}");
             ExitCode::FAILURE
         }
-    }
+    };
+    // After the reason above, which belongs in the live file and not in one put aside.
+    end_log(&log);
+    status
 }
 
-fn run() -> Result<()> {
+fn run(log: &Log) -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.as_slice() == ["--protocol-version"] {
         println!("{}", soyeht_ptyd::wire::VERSION);
@@ -53,6 +66,19 @@ fn run() -> Result<()> {
         data: directory.clone(),
         log: PTYD_LOG,
     });
-    soyeht_ptyd::server::run(&directory)?;
-    Ok(())
+    let at_exit = Arc::clone(log);
+    soyeht_ptyd::server::run(
+        &directory,
+        || *kept(log) = stderr_rotation::bound_stderr(),
+        move || end_log(&at_exit),
+    )
+}
+
+fn kept(log: &Log) -> MutexGuard<'_, Option<StderrRotation>> {
+    log.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Writes the last lines into the file.
+fn end_log(log: &Log) {
+    drop(kept(log).take());
 }

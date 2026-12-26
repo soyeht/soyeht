@@ -15,7 +15,7 @@ use crate::{
     offload::Offload,
 };
 use serde_json::{Value, json};
-use soyeht_platform::git::{Availability, Probe};
+use soyeht_platform::git::Availability;
 use soyeht_protocol::{
     EngineReadinessResult, ReadinessItem, ReadinessKind, ReadinessSystem,
     readiness::{HARNESSES, TOOLS, Tool, note_for},
@@ -148,12 +148,7 @@ fn tool_found_on(id: &str, path: &std::ffi::OsStr) -> Option<bool> {
     Some(match id {
         "git" => {
             on_path("git")
-                && Probe {
-                    path: path.to_owned(),
-                    ..Probe::system()
-                }
-                .availability()
-                    == Availability::Available
+                && environment::git_probe_on(path).availability() == Availability::Available
         }
         "node" => on_path("npx"),
         "wt" => on_path(soyeht_platform::worktrunk::PROGRAM),

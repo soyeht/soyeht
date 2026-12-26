@@ -1,7 +1,7 @@
 //! The needs-you picker as the Mac's `NeedsYouPicker` draws it (contract 24): a search line, the
-//! filters, and a row for each agent pane with its state dot, its workspace and pane, and one
-//! line of what the agent said. The rows and their order are `soyeht_client::needs_you`'s; the
-//! keys and the choice are `inbox_flow`'s.
+//! filters, and a row for each agent pane, and each terminal whose harness tells its state, with
+//! its state dot, its workspace and pane, and one line of what the agent said. The rows and their
+//! order are `soyeht_client::needs_you`'s; the keys and the choice are `inbox_flow`'s.
 
 use super::{
     menus::{check_slot, row_frame},
@@ -99,7 +99,9 @@ fn filter_chip(
         .into_any_element()
 }
 
-/// One pane: its dot, `workspace / pane` over what the agent said, and the state's word.
+/// One pane: its dot, `workspace / pane` over what the agent said, and the state's word. A press
+/// opens the pane and does nothing else: a request is answered in the pane, and a terminal's in the
+/// terminal (contract 24, section 1.1).
 fn inbox_row(
     shown: &Row,
     chosen: bool,

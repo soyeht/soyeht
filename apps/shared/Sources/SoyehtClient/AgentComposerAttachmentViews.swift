@@ -219,7 +219,7 @@ struct AgentAttachmentDropTarget: ViewModifier {
           let source = event.window.map(ObjectIdentifier.init)
         else { return event }
         let consumed = MainActor.assumeIsolated {
-          source == window.window.map(ObjectIdentifier.init)
+          window.takesKey(of: source)
             && attachments.paste(AgentPasteboardContent(pasteboard: .general))
         }
         return consumed ? nil : event
@@ -234,10 +234,24 @@ struct AgentAttachmentDropTarget: ViewModifier {
 
   @MainActor final class WindowReference {
     weak var window: NSWindow?
+
+    /// Whether a key of the window `source` is for what this view is in. A local monitor hears the
+    /// keys of every window, and those meant for what is over the panes.
+    func takesKey(of source: ObjectIdentifier) -> Bool {
+      guard let window, ObjectIdentifier(window) == source else { return false }
+      return window.panesTakeKeys
+    }
+
+    /// Does `work` for a key of the window `source` that is for what this view is in, and says so.
+    func take(_ source: ObjectIdentifier, _ work: () -> Void) -> Bool {
+      guard takesKey(of: source) else { return false }
+      work()
+      return true
+    }
   }
 
-  /// Reports the window hosting the composer, so its key monitor ignores other windows.
-  private struct HostWindowReader: NSViewRepresentable {
+  /// Reports the window hosting a view, so that its key monitor ignores other windows.
+  struct HostWindowReader: NSViewRepresentable {
     let reference: WindowReference
 
     func makeNSView(context: Context) -> NSView { WindowTrackingView(reference: reference) }

@@ -51,3 +51,37 @@ async fn a_pane_asked_to_start_in_full_access_takes_no_message_before_its_modes_
         .map(|error| errors::kind(&error));
     assert_eq!(error, Some(ErrorKind::ForbiddenRole));
 }
+
+#[tokio::test]
+async fn repeating_an_agent_message_with_the_same_key_replays_even_when_rate_limited() {
+    let mut rig = Rig::new("claude", "default");
+    announce(&mut rig.core, &rig.directory, "target", "claude", "default");
+    let sender = rig.connect(Role::Agent, Some("chief"));
+    let mut last_params = json!({});
+    let mut last_answer = json!({});
+    for n in 0..soyeht_protocol::limits::AGENT_MESSAGES_PER_WINDOW {
+        last_params = json!({
+            "targetPaneId": "target",
+            "text": format!("hello {n}"),
+            "idempotencyKey": format!("msg-{n}")
+        });
+        last_answer = rig
+            .core
+            .agent_peer_method(&sender, method::AGENT_MESSAGE, &last_params)
+            .unwrap();
+    }
+
+    let repeated = rig
+        .core
+        .agent_peer_method(&sender, method::AGENT_MESSAGE, &last_params)
+        .unwrap();
+    assert_eq!(repeated, last_answer);
+
+    let fresh = json!({"targetPaneId":"target","text":"one more","idempotencyKey":"fresh"});
+    let refused = rig
+        .core
+        .agent_peer_method(&sender, method::AGENT_MESSAGE, &fresh)
+        .err()
+        .map(|error| errors::kind(&error));
+    assert_eq!(refused, Some(ErrorKind::RateLimited));
+}

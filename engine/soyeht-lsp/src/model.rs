@@ -1,6 +1,6 @@
 use crate::{Error, Result};
 use serde_json::Value;
-use soyeht_protocol::{DiagnosticSeverity, FileSymbolKind};
+use soyeht_protocol::FileSymbolKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Position {
@@ -18,14 +18,6 @@ pub struct Range {
 pub struct Location {
     pub uri: String,
     pub range: Range,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Diagnostic {
-    pub range: Range,
-    pub severity: DiagnosticSeverity,
-    pub message: String,
-    pub source: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -71,52 +63,6 @@ pub(crate) fn location(value: &Value) -> Result<Location> {
     })
 }
 
-pub(crate) fn diagnostic(value: &Value) -> Result<Diagnostic> {
-    let severity = match value.get("severity").and_then(Value::as_u64).unwrap_or(3) {
-        1 => DiagnosticSeverity::Error,
-        2 => DiagnosticSeverity::Warning,
-        3 => DiagnosticSeverity::Information,
-        4 => DiagnosticSeverity::Hint,
-        _ => return Err(Error::InvalidPayload("diagnostic severity")),
-    };
-    Ok(Diagnostic {
-        range: range(
-            value
-                .get("range")
-                .ok_or(Error::InvalidPayload("diagnostic range"))?,
-        )?,
-        severity,
-        message: text(value, "message", 4096)?,
-        source: optional_text(value, "source", 128)?.unwrap_or_default(),
-    })
-}
-
-pub(crate) fn symbol(value: &Value) -> Result<Symbol> {
-    let kind = match value.get("kind").and_then(Value::as_u64) {
-        Some(2) => FileSymbolKind::Module,
-        Some(5) | Some(23) => FileSymbolKind::Type,
-        Some(6) => FileSymbolKind::Method,
-        Some(7) | Some(8) => FileSymbolKind::Property,
-        Some(12) => FileSymbolKind::Function,
-        Some(13) | Some(14) => FileSymbolKind::Variable,
-        _ => return Err(Error::InvalidPayload("symbol kind")),
-    };
-    Ok(Symbol {
-        name: text(value, "name", 512)?,
-        kind,
-        range: range(
-            value
-                .get("range")
-                .ok_or(Error::InvalidPayload("symbol range"))?,
-        )?,
-        selection_range: range(
-            value
-                .get("selectionRange")
-                .ok_or(Error::InvalidPayload("symbol selection range"))?,
-        )?,
-    })
-}
-
 pub(crate) fn edit(value: &Value) -> Result<TextEdit> {
     Ok(TextEdit {
         range: range(
@@ -137,16 +83,24 @@ fn number(value: &Value, key: &'static str) -> Result<u32> {
 }
 
 fn text(value: &Value, key: &'static str, max: usize) -> Result<String> {
-    optional_text(value, key, max)?.ok_or(Error::InvalidPayload(key))
+    string(value, key)?
+        .filter(|value| value.len() <= max)
+        .map(str::to_owned)
+        .ok_or(Error::InvalidPayload(key))
 }
 
-fn optional_text(value: &Value, key: &'static str, max: usize) -> Result<Option<String>> {
-    let Some(value) = value.get(key) else {
-        return Ok(None);
-    };
-    let value = value.as_str().ok_or(Error::InvalidPayload(key))?;
-    if value.len() > max {
-        return Err(Error::InvalidPayload(key));
+pub(crate) fn string<'a>(value: &'a Value, key: &'static str) -> Result<Option<&'a str>> {
+    value
+        .get(key)
+        .map(|value| value.as_str().ok_or(Error::InvalidPayload(key)))
+        .transpose()
+}
+
+/// `text` with at most `limit` characters: a longer one keeps its start and ends in `…`.
+pub(crate) fn cut(text: &str, limit: usize) -> String {
+    if text.chars().nth(limit).is_none() {
+        return text.to_owned();
     }
-    Ok(Some(value.to_owned()))
+    let kept = text.chars().take(limit.saturating_sub(1));
+    kept.chain(std::iter::once('…')).collect()
 }

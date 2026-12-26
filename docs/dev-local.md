@@ -13,18 +13,19 @@ ratchets compare with the merge-base of `origin/main` and `HEAD`, and fail when
 it cannot be resolved; run `git fetch origin main` first. Keep the vocabulary
 outside the repository. `.github/workflows/check-all.yml` only calls
 `check_all.sh --tier fast`; add new steps to the script, never to a workflow. A change
-to the gate scripts or the workflow runs the full tier (`gate_plan.py`), which the hosted
-runner cannot finish (the editor measurement on VM1, the app builds), so it stays a local
-and post-merge run.
+to the gate scripts or the workflow runs the full tier (`gate_plan.py`). The hosted check runs what it can of
+it and never the editor measurement on VM1 or the Android app (`NEVER_HOSTED` in `scripts/hosted_gate.py`), so
+such a change still needs the local full tier.
 
 The hosted check builds and tests a pushed head in parts at the same time: `gate checks`, `gate engine` and
-`gate desktop` on Linux and `gate mac`, each only when the change selects a step of it (`hosted_gate.py plan`;
+`gate desktop` on Linux, `gate mac` and `gate mac-apps` on a Mac, each only when the change selects a step of it (`hosted_gate.py plan`;
 run `uv run python scripts/hosted_gate.py plan` to see the parts of a checkout). The first part of a pull
-request that fails stops the others. The engine's clippy, build and unit tests run on Linux, and on the Mac as well
-when the change holds engine code that differs on macOS (`MACOS_ENGINE` in `scripts/gate_plan.py`). The
-end-to-end suites run on Linux only, so the TCC guard around them checks nothing before a merge. It belongs
-to the full gate on main, and that gate runs it on macOS only without `--remote`: a remote run sends the
-engine and the suites to the Linux host too, where the guard says that it skipped its sources. `merge-gate` is green when
+request that fails stops the others. The engine's clippy (with and without the contract checks), build and
+unit tests run on Linux, and on the Mac as well when the change holds engine code that differs on macOS
+(`MACOS_ENGINE` in `scripts/gate_plan.py`). The end-to-end suites run on Linux only, so the TCC guard around them checks nothing
+in the hosted check. The full gate on main runs them on macOS only without `--remote`: a remote run sends the
+engine and the suites to the Linux host too, where the guard says that it skipped its sources. The Mac-only
+run (below) is what checks them on macOS. `merge-gate` is green when
 all of them are, `pr-text` runs the steps that read the title and body (`--pr-text only`), and `check-all` is the verdict on both. An
 edit of the title or body runs only the cheap ones and never restarts or cancels `merge-gate`, so a
 missing `Verification change:` or `Test growth allowance:` line is fixed by editing the body: no commit and no
@@ -35,6 +36,31 @@ into another branch than main stays there: its gate starts when its base becomes
 branch below was merged and deleted. If it conflicts with main then, the push that resolves it starts the gate. A head that
 never had a `merge-gate`, because it was pushed before the hosted check had this job (2026-12-22) or while
 it conflicted with its base, would wait for ever: push, or close and reopen the pull request.
+
+### Swift code on the hosted Macs
+
+A change of Swift code gets there what the local gate leaves to the run after the merge
+(`APPLE_AREAS` in `scripts/gate_plan.py` says what each directory selects): `gate mac` builds the engine programs and
+runs the whole `swift test` of `apps/shared`, `gate mac-apps` the format check, the dictation tests and the Mac and
+iPhone app builds, unsigned. A pull request into another branch than main gets these two and no other part,
+compared with that branch; nothing reads them as a verdict, and they run again when its base becomes main. An
+edit of the title or body never starts or stops them; a new push, a change of base, a merge or a close stops them.
+
+The local full tier stays, and the Mac Studio line is a full alternative to the hosted Macs, not a fallback: a
+change lands on whichever proof arrives first.
+GitHub sometimes has no Mac to give for hours (ADR 0092, amendment of 2026-12-24).
+
+```sh
+gh pr checks NUMBER --watch                                   # waits; `gate mac` and `gate mac-apps` are the two
+uv run python scripts/hosted_gate.py parts --run RUN          # one line per part: failed, stopped, or never ran
+gh api repos/{owner}/{repo}/actions/jobs/JOB/logs | grep -E 'FAILED|✘| error: '   # what failed
+gh run rerun RUN --failed                                     # when no runner took a part
+```
+
+`gh pr checks` prints `fail` also for a part that was stopped or never ran: `parts` tells them apart.
+RUN and JOB are the two numbers of the link that `gh pr checks` prints; the braces are for `gh` to fill in.
+`gh run view --log-failed` gives the same only when the whole run has ended. A part that never ran tested nothing, so the
+run gives no verdict: `merge-gate` and `check-all` are skipped, and `parts-outcome` prints the command to rerun. The log of the job `plan` names every step left to the full tier, with the reason.
 
 The compiled crates come from a cache that a push to main fills once a day and after a change of a lockfile
 or of the toolchain; a pull request only restores it (ADR 0092, second amendment of 2026-12-22). A job that
@@ -106,13 +132,19 @@ The query uses only local system interfaces, without calling another program.
 
 `pane create --shell --cwd PATH` opens the shell in that directory and creates
 the corresponding workspace when needed. The current directory is the default.
+With `--harness ID` (an id of `harness list`) the terminal runs that harness
+instead of a plain shell.
 To repeat creation with the same identity, use `--idempotency-key KEY`.
 Responses are JSON; errors go to stderr with a nonzero exit code.
 
 ```sh
 engine/target/debug/soyeht --profile dev pane close ID
 engine/target/debug/soyeht --profile dev device list
+engine/target/debug/soyeht --profile dev device revoke ID --close-panes
 ```
+
+`device revoke` works where the engine lets the person at the computer revoke, which is Linux
+(contract 08, section 2.2). On a Mac it prints the engine's refusal: there the signed app revokes.
 
 A pairing is started and approved in the Mac app, and only there: on macOS the engine accepts
 `device.pair.start`, `device.pair.decide` and the revocation of another device only from the signed
@@ -217,6 +249,34 @@ local half is stopped, as that run is discarded. The interface with the host is 
   itself and needs none of that; `--slot NAME` adds a second persistent worktree
   (docs/platforms.md, "A Linux gate host").
 
+### The Mac-only run
+
+With `--remote`, macOS runs none of the engine's tests and none of the end-to-end suites, and the TCC guard
+reads nothing. `post_merge.py --mac` runs on this Mac exactly those steps of the full tier: the `e2e` area (the
+builds of the programs, the suites, and the TCC snapshot and check around them), `engine:clippy`,
+`engine:clippy-contract-checks`, `engine:build` and `engine:test` (`post_merge_mac.py`; `check_all.sh` stays the
+list of steps). The coordinator runs it once a day and on demand; an agent does not. It fetches
+`origin/main` and takes the newest commit, or the one of `--sha`:
+
+```sh
+uv run python scripts/post_merge.py --mac --worktree ~/.cache/soyeht-post-merge
+```
+
+- It writes `mac.json` in the health directory, and keeps every run in `mac/<time>.<sha>.json` and `.log`. It
+  touches no other record, so nothing is blamed, reverted or shown by the plan: read the failing steps
+  (`failed_steps`) and the log. Exit codes: 0 passed, 1 a step failed, 2 it could not run (nothing is recorded),
+  3 `unguarded` (no step failed, and the TCC guard could read neither of its sources), 75 another Mac-only run is in progress.
+- A failed step does not hide the ones after it. Those that read what it makes (the suites after a failed
+  build) do not run and are in `not_run`. Nothing is run again: `e2e:agents` is known to fail by chance on a
+  busy machine, and `local_load` is the load at the end of the run.
+- `unchecked` holds what the TCC guard could not read. The guard reads the TCC database (the terminal needs Full
+  Disk Access) and the unified log; without one of them it passes on the other alone, and without both the
+  result is `unguarded`, not a pass: nobody knows whether the suites asked for a permission.
+- It has a lock and a worktree of its own (DIR with `-mac` after its name, or a temporary one without
+  `--worktree`), so a run after a merge does not wait for it. The kept worktree holds a second `engine/target`.
+- It needs no `FORBIDDEN_TERMS` when the vocabulary file is there: none of its steps scans, but `check_all.sh`
+  asks for a vocabulary before any step.
+
 ### The pre-merge gate on the remote host
 
 When the Mac is busy, the timing-sensitive engine tests fail and nothing merges. The same host
@@ -297,13 +357,13 @@ remote host, a host's load and the wait budget; `post_merge_investigate.py` reru
 decides a flake and runs the steps a failed run never reached; `post_merge_culprit.py` is the
 search for the culprit commit; `post_merge_editor.py` is the editor measurement from VM1;
 `post_merge_records.py` writes the records, the history of a `--force` rerun and the final
-report. Their unit tests are the `test_post_merge*.py` files (`test_post_merge_fixtures.py`
+report; `post_merge_mac.py` is the Mac-only run; `post_merge_lengths.py` lists the functions over the length limit. Their unit tests are the `test_post_merge*.py` files (`test_post_merge_fixtures.py`
 holds the stand-in gate and repository they share).
 
 ### The health directory, flaky steps and the flake ledger
 
 Everything the post-merge scripts write lives in one health directory: `<sha>.json` and `<sha>.log`
-per run, `latest.json`, `last_green.json`, `watch.json`, `flakes.json`. It is `--health-dir`, else
+per run, `latest.json`, `last_green.json`, `watch.json`, `flakes.json`, `long_functions.json`. It is `--health-dir`, else
 `$SOYEHT_MAIN_HEALTH_DIR`, else `.cache/main-health` of the main checkout. `main_health_dir` in
 `scripts/gate_base.py` is the only place that resolves it, and `gate_plan.py` uses it too, so the fast
 plan reads the directory the operator writes. Set `SOYEHT_MAIN_HEALTH_DIR` for the operator scripts
@@ -398,6 +458,9 @@ uv run python scripts/measure_memory.py --cycles 10 --report /tmp/memory.json
 Run it on the base and on the change with the same arguments, on a quiet host, and compare the two
 reports.
 
+`scripts/compare_stalls.sh MAIN_TREE BRANCH_TREE` compares what two builds made people wait: ten
+minutes of ordinary use (`engine/soyeht-engine/tests/stall_session.rs`) on both at the same time.
+
 ## Local quality ratchet
 
 Once per machine, with network access, install the pinned copy/paste detector
@@ -439,7 +502,8 @@ moved, never merge it: the watch closes it when it makes the next one. A measure
 that is not there, and a central count that falls to 0 without the change writing
 it, still fail.
 Existing files above 800 lines have individual caps equal to their measured
-lines; new files above 800 lines fail.
+lines; new files above 800 lines fail. A generated output (`Generated from contracts/`
+on its first line) is not counted.
 
 Raising any other baseline entry above its value at the merge-base with `origin/main`
 is a relaxation. Each one needs a written reason in

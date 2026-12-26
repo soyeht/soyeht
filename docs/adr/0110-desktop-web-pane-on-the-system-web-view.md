@@ -197,7 +197,8 @@ adds what the system web view needs.
   and refuses with `internal_error` only when the wait ends (`Host::page_of`). The Mac does not
   need this, because its host makes the session itself when a command names the pane.
 - The session modes of the engine's note in the arguments (`human`, `incognito`, `probe`,
-  `granted`): a probe asks the profile whether the site has cookies before anything runs.
+  `granted`): a probe asks the profile whether the site has cookies before anything runs; if
+  cookies cannot be read, the host treats the site as signed in so the person is asked.
 - `click`, `type`, `press`, `hover`, `select`, `evaluate`, `console`, `network` and `resize`
   answer `internal_error` in this phase. `evaluate`, `console` and `network` need a script in the
   page's own world, which the pane does not allow itself; the others are a next step.
@@ -247,7 +248,8 @@ is applied to the pane. The page reports at most once for the same address and t
 paste and select all use the window's clipboard (the engine's own clipboard has no window of this
 program to ask on Wayland); text composed by an input method is inserted as the page's own
 editing. The "+" menu and the Web place open a web pane on Linux; elsewhere they keep saying it is
-not available.
+not available. When a page's process dies, the pane shows a notice and a Reload button that
+loads it again.
 
 ## Windows (phase 2)
 
@@ -298,9 +300,10 @@ frame is kept, so a slow window drops frames and does not queue them.
 
 - A web pane works on Linux with the person's own login, and an agent can read it through the
   tools that already exist. The Mac and the desktop are one host protocol.
-- The window forwards input to the page, so a feature of a native web view that needs a window
-  of its own (a `<select>` popup, a file chooser, a context menu, text composition shown inside
-  the page) is not there. Those are listed as follow-ups, with Windows.
+- The window forwards input to the page, so features of a native web view that need a window of
+  their own (a file chooser, a context menu, text composition shown inside the page) are not there;
+  a `<select>` list is drawn by the window as a popup menu. The rest are listed as follow-ups, with
+  Windows.
 - `soyeht-webview` is a new crate in the desktop layer (`scripts/check_layers.py`, AGENTS.md)
   and `libloading` and `image` are new edges of the desktop workspace (both are already in its
   lock file).

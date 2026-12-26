@@ -60,9 +60,15 @@
     static func blocks(
       of view: some View, size: CGSize, color: (Int, Int, Int), minimum: CGSize
     ) -> [CGRect] {
-      guard let bitmap = PaneInteriorRendering.bitmap(view, size: size, turns: 2),
-        let data = bitmap.bitmapData
-      else { return [] }
+      guard let bitmap = PaneInteriorRendering.bitmap(view, size: size, turns: 2) else { return [] }
+      return blocks(in: bitmap, color: color, minimum: minimum)
+    }
+
+    /// The same in a drawing already made.
+    static func blocks(
+      in bitmap: NSBitmapImageRep, color: (Int, Int, Int), minimum: CGSize
+    ) -> [CGRect] {
+      guard let data = bitmap.bitmapData else { return [] }
       let width = bitmap.pixelsWide
       let height = bitmap.pixelsHigh
       let step = bitmap.bitsPerPixel / 8
@@ -79,7 +85,7 @@
             && abs(Int(p[2]) - color.2) < 8
         }
       }
-      let scale = CGFloat(width) / size.width
+      let scale = CGFloat(width) / bitmap.size.width
       var found: [CGRect] = []
       var stack: [Int] = []
       func visit(_ index: Int) {

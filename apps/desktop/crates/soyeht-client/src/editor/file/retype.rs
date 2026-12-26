@@ -60,6 +60,10 @@ impl EditorFile {
         after: &str,
         selection: (usize, usize),
     ) -> Result<Vec<Effect>, &'static str> {
+        // The disk text stands in place of the field: nothing reaches the draft behind it.
+        if self.compare.is_some() {
+            return Ok(Vec::new());
+        }
         if let Some(reason) = self.why_not_editable() {
             return Err(reason);
         }
@@ -70,6 +74,9 @@ impl EditorFile {
         let Some(change) = document::change_between(&before, after, 0) else {
             return Ok(Vec::new());
         };
+        if !self.takes_keys() {
+            return Ok(Vec::new());
+        }
         // The text the field holds may be about to be replaced, or is not the file's.
         if self.text_may_be_replaced() {
             return Err(if self.page_behind {
@@ -77,6 +84,11 @@ impl EditorFile {
             } else {
                 Self::CHOOSING
             });
+        }
+        self.writing = true;
+        self.closes.typed();
+        if self.is_full() {
+            return Err(self.full_words());
         }
         // A document that breaks its lines with `\r\n` takes the new lines the same way.
         let ending = page.ending(change.range.start.line);
@@ -110,9 +122,22 @@ impl EditorFile {
 
     /// Formats the part of the text the engine is told of, once the edits before it have arrived.
     pub fn format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
-        // Nothing is formatted while the choice may replace the text the range is of.
-        if self.text_may_be_replaced() {
+        // Nothing is formatted while the choice may replace the text the range is of, or while
+        // the disk text is shown in its place.
+        if self.compare.is_some() || self.text_may_be_replaced() {
             return Vec::new();
+        }
+        // A writing pane that waits for its page says why, if it has a reason to; a paused one
+        // has its line on screen.
+        if self.awaited.is_some() {
+            return self.key_refused();
+        }
+        if !self.takes_keys() {
+            return Vec::new();
+        }
+        // Formatting text the engine does not have would be done on another text.
+        if self.is_stalled() {
+            return self.not_done();
         }
         if self.has_unsent() {
             self.defer(Deferred::Format { range, kind });

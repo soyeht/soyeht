@@ -4,10 +4,10 @@ use super::Command;
 use crate::{Error, Result, event::Event, tasks::TaskUpdate};
 use serde_json::Value;
 use soyeht_protocol::{
-    AvatarListResult, EngineReadinessResult, EngineStatusResult, HarnessInfo, HarnessListResult,
-    LoopSetResult, PaneCommandsListResult, PaneCreateResult, PaneTranscriptResult,
-    ProjectTrustSetResult, SkillsListResult, TaskCreateResult, TaskDispatchResult, TaskMoveResult,
-    TaskShowResult, UsageListResult, WorkspaceCreateResult,
+    AvatarListResult, EngineReadinessResult, EngineStatusResult, FolderListResult, HarnessInfo,
+    HarnessListResult, LoopSetResult, PaneCommandsListResult, PaneCreateResult, PanePromptResult,
+    PaneTranscriptResult, ProjectTrustSetResult, SkillsListResult, TaskCreateResult,
+    TaskDispatchResult, TaskMoveResult, TaskShowResult, UsageListResult, WorkspaceCreateResult,
 };
 
 /// What the engine's answer to `command` tells the application, for the commands that fetch
@@ -29,6 +29,22 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
                 newest,
                 epoch,
             })
+        }
+        // An answer that cannot be read is no failure: the engine has the message.
+        Command::Prompt {
+            pane_id,
+            typed: Some(typed),
+            ..
+        } => {
+            if let Ok(taken) = serde_json::from_value::<PanePromptResult>(result) {
+                Some(Event::PromptTaken {
+                    pane_id: pane_id.clone(),
+                    typed: typed.clone(),
+                    prompt_id: taken.prompt_id,
+                })
+            } else {
+                None
+            }
         }
         Command::ResetConversation { pane_id } => Some(Event::ConversationStartedOver {
             pane_id: pane_id.clone(),
@@ -55,9 +71,12 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
                 pane_id: Some(dispatched.pane_id),
             })
         }
-        Command::SetLoop { pane_id, .. } => Some(Event::LoopSet {
+        Command::SetLoop {
+            pane_id, ticket, ..
+        } => Some(Event::LoopSet {
             pane_id: pane_id.clone(),
             config: serde_json::from_value::<LoopSetResult>(result)?.config,
+            ticket: *ticket,
         }),
         Command::LoadUsage => Some(Event::Usage(
             serde_json::from_value::<UsageListResult>(result)?.providers,
@@ -65,7 +84,6 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
         Command::LoadAvatars => Some(Event::Avatars(serde_json::from_value::<AvatarListResult>(
             result,
         )?)),
-        Command::LoadHarnesses { .. } => Some(Event::Harnesses(harnesses(result)?)),
         Command::LoadReadiness => Some(Event::Readiness(serde_json::from_value::<
             EngineReadinessResult,
         >(result)?)),
@@ -80,9 +98,14 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
             workspace_id: workspace_id.clone(),
             listing: serde_json::from_value::<SkillsListResult>(result)?,
         }),
+        Command::CreateSkill { ticket, .. } => Some(Event::SkillCreated { ticket: *ticket }),
         Command::LoadCommands { pane_id } => Some(Event::PaneCommands {
             pane_id: pane_id.clone(),
             items: serde_json::from_value::<PaneCommandsListResult>(result)?.items,
+        }),
+        Command::ListFolder { ticket, .. } => Some(Event::FolderListed {
+            ticket: *ticket,
+            listing: serde_json::from_value::<FolderListResult>(result)?,
         }),
         Command::CreateWorkspace { ticket, .. } => Some(Event::WorkspaceOpened {
             ticket: *ticket,
@@ -105,8 +128,17 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
     })
 }
 
-fn harnesses(result: Value) -> Result<Vec<HarnessInfo>> {
+/// A page of the harness list: its harnesses, where the next page starts, and the engine's
+/// trouble with the machine's environment.
+type HarnessPage = (
+    Vec<HarnessInfo>,
+    Option<String>,
+    Option<soyeht_protocol::HarnessEnvironmentIssue>,
+);
+
+/// One page of the harness list (`paging` reads them all).
+pub(crate) fn harness_page(result: Value) -> Result<HarnessPage> {
     serde_json::from_value::<HarnessListResult>(result)
-        .map(|list| list.items)
+        .map(|list| (list.items, list.next_cursor, list.environment_issue))
         .map_err(Error::from)
 }

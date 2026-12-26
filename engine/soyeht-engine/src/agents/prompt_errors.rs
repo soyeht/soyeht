@@ -126,6 +126,15 @@ pub(super) fn report(
     Ok(())
 }
 
+/// The words of a protocol error. One that only says it is internal gives them in its data.
+pub(super) fn reason(error: &soyeht_acp::RpcError) -> String {
+    if error.message.eq_ignore_ascii_case("Internal error") {
+        clean_agent_error(&error.cause())
+    } else {
+        clean_agent_error(&error.message)
+    }
+}
+
 pub(super) fn clean_agent_error(message: &str) -> String {
     const INTERNAL_PREFIX: &str = "Internal error:";
     message

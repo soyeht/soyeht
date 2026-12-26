@@ -3,6 +3,7 @@
 use super::Workbench;
 use crate::{destination::Destination, open_menu::Menu};
 use gpui::Context;
+use soyeht_client::new_terminal;
 use std::time::Instant;
 
 impl Workbench {
@@ -11,10 +12,11 @@ impl Workbench {
             // The new pane lands among the others, which are shown again (ADR 0184).
             self.stage.zoom.leave();
         }
+        let restore = self.menus.current().is_some_and(takes_window_focus);
         if self.menus.toggle(menu.clone(), Instant::now()) {
             // The popup of another control is measured again.
             crate::views::menus::control_forgotten(cx);
-            self.forget_cloud_forms_when_prefs_closed();
+            self.on_menu_changed(restore, cx);
             if self.menus.is_open(&menu) {
                 match &menu {
                     Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
@@ -23,37 +25,99 @@ impl Workbench {
                     Menu::Inbox => crate::inbox_flow::begin(self, cx),
                     _ => {}
                 }
+                if takes_window_focus(&menu) {
+                    self.field_request = Some(self.focus.clone());
+                }
             }
             cx.notify();
         }
     }
 
     pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        let restore = self.menus.current().is_some_and(takes_window_focus);
         if self.menus.close() {
-            self.forget_cloud_forms_when_prefs_closed();
+            self.on_menu_changed(restore, cx);
             cx.notify();
         }
     }
 
-    /// Preferences are not open: what the cloud provider forms hold (a typed key and its undo history,
-    /// a button armed for a second press) goes with them.
-    fn forget_cloud_forms_when_prefs_closed(&mut self) {
+    /// Escape: closes a list or form inside Preferences first, else the open menu. Returns
+    /// whether anything closed, so the key is not passed on.
+    pub(crate) fn escape_menu(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.prefs.mode_menu.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if self.prefs_open() && self.prefs.skill_form.is_some() {
+            self.cancel_skill(cx);
+            return true;
+        }
+        if self.prefs_open() && (self.prefs.cloud.form.is_some() || self.prefs.cloud.key.is_some())
+        {
+            crate::cloud_form::cancel(self, cx);
+            return true;
+        }
+        if !self.menus.any_open() {
+            return false;
+        }
+        self.close_menu(cx);
+        true
+    }
+
+    /// Closes the menu of a pane that is no longer in the selected workspace: nothing draws it,
+    /// and Escape would go to it.
+    pub(crate) fn close_menu_of_gone_pane(&mut self, cx: &mut Context<Self>) {
+        let selected = self.state.selected_workspace_id();
+        let gone = self.menus.pane_id().is_some_and(|pane_id| {
+            let pane = self.state.pane(pane_id);
+            pane.is_none_or(|pane| Some(&pane.workspace_id) != selected.as_ref())
+        });
+        if gone {
+            self.close_menu(cx);
+        }
+    }
+
+    /// Drops state that belongs only to a menu once that menu is no longer open: the cloud forms
+    /// of Preferences (typed keys, undo history, armed buttons) and the harness switch draft.
+    fn on_menu_changed(&mut self, restore: bool, cx: &mut Context<Self>) {
         if !self.prefs_open() {
             self.prefs.cloud = crate::cloud_form::CloudUi::default();
+            self.prefs.skill_form = None;
+        }
+        if self.switch.as_ref().is_some_and(|draft| {
+            !self
+                .menus
+                .is_open(&Menu::Harness(draft.choices.pane_id.clone()))
+        }) {
+            self.switch = None;
+        }
+        if restore && !self.menus.any_open() {
+            self.focus_pane_or_window(cx);
         }
     }
 
     /// A click outside the open menu closed it.
     pub(crate) fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
         // A list inside Preferences closes before the panel does.
-        if self.prefs.mode_menu.take().is_some() {
+        if self.prefs.dismiss_mode_menu(now) {
             cx.notify();
             return;
         }
-        if self.menus.dismiss(Instant::now()) {
-            self.forget_cloud_forms_when_prefs_closed();
+        let held_keys = self.menus.current().is_some_and(takes_window_focus);
+        if self.menus.dismiss(now) {
+            self.on_menu_changed(false, cx);
+            // What was clicked may take the keyboard; the next frame gives it back if nothing did.
+            self.sheet_holds_keys |= held_keys;
             cx.notify();
         }
+    }
+
+    /// Lists or folds the harnesses a new terminal can run, in the "+" menu.
+    pub(crate) fn toggle_terminal_harnesses(&mut self, cx: &mut Context<Self>) {
+        let listed = new_terminal::listed(self.state.harnesses());
+        self.menus.toggle_terminal_harnesses(listed);
+        cx.notify();
     }
 
     /// Opens or closes the "More agents" entry of the open harness picker.
@@ -70,9 +134,72 @@ impl Workbench {
     pub(crate) fn select_destination(&mut self, destination: Destination, cx: &mut Context<Self>) {
         self.hide_start();
         self.destination = destination;
+        self.focus_pane_or_window(cx);
         if destination == Destination::Tasks {
             self.refresh_tasks();
         }
         cx.notify();
+    }
+}
+
+/// Menus without a field of their own take the keyboard from any pane behind them while open.
+fn takes_window_focus(menu: &Menu) -> bool {
+    !matches!(
+        menu,
+        Menu::Harness(_) | Menu::Inbox | Menu::StartFolder | Menu::StartAgent
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        super::machines::testing::{agent_window, draw, tell},
+        *,
+    };
+    use crate::rename::RenameTarget;
+    use soyeht_client::{Event, Snapshot};
+
+    #[gpui::test]
+    fn every_way_of_closing_a_menu_runs_the_shared_cleanup(cx: &mut gpui::TestAppContext) {
+        let open = |this: &mut Workbench, cx: &mut Context<Workbench>| {
+            this.toggle_menu(Menu::Harness("t".into()), cx);
+            assert!(this.switch.is_some());
+        };
+        let closed = |this: &Workbench| !this.menus.any_open() && this.switch.is_none();
+        let workbench = agent_window(cx);
+        let window = draw(cx, &workbench);
+
+        workbench.update_in(window, |this, window, cx| {
+            open(this, cx);
+            window.focus(&this.focus, cx);
+        });
+        window.simulate_keystrokes("escape");
+        workbench.read_with(window, |this, _| assert!(closed(this), "Escape"));
+
+        workbench.update_in(window, |this, window, cx| {
+            open(this, cx);
+            this.focus_pane("t", window, cx);
+            assert!(closed(this), "a pane chosen");
+            open(this, cx);
+            this.begin_rename(RenameTarget::Pane("t".into()), "t", window, cx);
+            assert!(closed(this), "a rename");
+        });
+    }
+
+    #[gpui::test]
+    fn closing_a_pane_or_emptying_overflow_closes_its_menu(cx: &mut gpui::TestAppContext) {
+        let workbench = agent_window(cx);
+        workbench.update(cx, |this, cx| {
+            this.toggle_menu(Menu::More("t".into()), cx);
+            tell(this, Vec::new(), cx);
+            assert!(this.menus.any_open());
+            tell(this, vec![Event::Connected(Snapshot::default())], cx);
+            assert!(!this.menus.any_open());
+
+            this.toggle_menu(Menu::Overflow, cx);
+            assert!(this.menus.is_open(&Menu::Overflow));
+        });
+        let window = draw(cx, &workbench);
+        workbench.read_with(window, |this, _| assert!(!this.menus.any_open()));
     }
 }

@@ -29,7 +29,7 @@ pub const REVOKED: &str = "Revoked";
 /// A request that came in while the pairing sheet was closed waits in the list of devices.
 pub const WAITING_FOR_APPROVAL: &str = "Waiting for approval";
 /// Where the engine will not pair, in front of the engine's own words.
-pub const CANNOT_PAIR_YET: &str = "This computer cannot pair a phone yet.";
+pub const CANNOT_PAIR_YET: &str = soyeht_protocol::client_policy::PAIRING_UNAVAILABLE;
 /// The sheet while it asks the engine for a window.
 pub const STARTING: &str = "Making a pairing code\u{2026}";
 /// The window ran out.

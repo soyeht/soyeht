@@ -7,9 +7,10 @@ import Testing
 /// What the sheet of "Move to…" shows and does, with no window: the cases of `sheet/tests.rs` of
 /// the Windows and Linux app.
 
-private func workspace(_ id: String) -> MoveWorkspace {
+private func workspace(_ id: String, origin: String? = nil) -> MoveWorkspace {
   MoveWorkspace(
-    workspaceId: id, name: id, folder: "/work/\(id)", trust: .trusted, harness: .ready)
+    workspaceId: id, name: id, folder: "/work/\(id)", trust: .trusted, harness: .ready,
+    origin: origin)
 }
 
 private func checked(
@@ -24,14 +25,15 @@ private func checked(
       secret: MoveFileList(names: [], count: 0)),
     estimatedBytes: "2048", harness: "claude", turnRunning: turnRunning, nativeLikely: true)
   let target = MoveTargetCheckResult(
-    ready: true, refusals: [], workspaces: projects.map(workspace),
-    otherOrigins: others.map(workspace), cloneable: cloneable)
+    ready: true, refusals: [], workspaces: projects.map { workspace($0) },
+    otherOrigins: others.map { workspace($0, origin: "https://fork.example/\($0)") },
+    cloneable: cloneable)
   return MoveChecked(summary: summary, warnings: [], target: target)
 }
 
 private func newSheet() -> MoveSheet {
   MoveSheet(
-    paneId: "p", harness: "Claude Code",
+    paneId: "p", source: "Laptop", harness: "Claude Code",
     computers: [(engineId: "e1", name: "Linux box"), (engineId: "e2", name: "Mac Studio")])
 }
 
@@ -77,6 +79,10 @@ struct MoveSheetTests {
     sheet.chooseProject(1)
     #expect(sheet.needsConfirmation)
     #expect(!sheet.canMove)
+    let lines = sheet.projectLines(sheet.projects[1])
+    #expect(lines.count == 2)
+    #expect(lines[1].contains("https://fork.example/two"), "\(lines[1])")
+    #expect(!lines[1].contains("https://host/a/b"), "\(lines[1])")
     sheet.confirmSameRepository = true
     #expect(sheet.canMove)
   }
@@ -136,13 +142,19 @@ struct MoveSheetTests {
 
   @Test("a push that did not work ends on its words and may be tried again")
   func pushFailed() {
-    var sheet = newSheet()
-    sheet.apply(.checked(index: 0, .stopped(refused(.too_large))))
-    _ = sheet.beginPush()
-    sheet.apply(.pushed(.failure(MovePushFailure(refused(.push_failed)))))
-    guard let page = stoppedPage(sheet) else { return }
-    #expect(page.tryAgain && page.lines == [ClientPolicy.moveRefusalPushFailed])
-    #expect(!sheet.pushed)
+    let failed = MoveOutcome.stopped(
+      cause: .failed(ErrorKind.internal_error.rawValue), tryAgain: true)
+    // The source refused, or failed with an error of its own: the words are the same.
+    for outcome in [refused(.push_failed), failed] {
+      var sheet = newSheet()
+      sheet.apply(.checked(index: 0, .stopped(refused(.too_large))))
+      _ = sheet.beginPush()
+      sheet.apply(.pushed(.failure(MovePushFailure(outcome))))
+      guard let page = stoppedPage(sheet) else { return }
+      #expect(page.tryAgain && page.lines.count == 1)
+      #expect(page.lines[0].contains("Check that Laptop can reach the origin"), "\(page.lines[0])")
+      #expect(!sheet.pushed)
+    }
   }
 
   @Test("a push that still runs is not a failure")
@@ -171,32 +183,30 @@ struct MoveSheetTests {
     #expect(began)
   }
 
-  @Test("a commit the carrier waits for is told, and a pause says this computer still commits")
-  func waitingForTheCommit() {
+  @Test("a commit the carrier waits for is told, and a pause says the source still commits")
+  func waitingForTheCommit() throws {
     var sheet = newSheet()
     ready(&sheet, 0, checked())
     sheet.begin()
     sheet.apply(.report(index: 0, .waiting(.source)))
-    #expect(sheet.waiting == "Waiting for this computer to finish the move." && sheet.silent == nil)
+    #expect(sheet.waiting == "Waiting for Laptop to finish the move." && sheet.silent == nil)
     sheet.apply(.report(index: 0, .waiting(.target)))
     #expect(sheet.waiting == "Waiting for Linux box to finish.")
     sheet.apply(.report(index: 0, .reached(.target)))
     #expect(sheet.waiting == nil)
     sheet.apply(.ended(index: 0, .paused(.committing)))
-    guard case .ended(.paused(_, let lines, let actions)) = sheet.stage else {
-      Issue.record("\(sheet.stage)")
-      return
-    }
+    let page = try #require(sheet.paused(MoveEnds(), now: Date()))
     #expect(
-      lines.first?.hasPrefix("This computer is still finishing the move to Linux box") == true)
-    #expect(actions == [.cancelMove])
-    sheet.apply(.ended(index: 0, .paused(.cancellingHere)))
-    guard case .ended(.paused(_, let here, let hereActions)) = sheet.stage else {
-      Issue.record("\(sheet.stage)")
-      return
-    }
-    #expect(here.first?.hasPrefix("This computer did not answer the cancel") == true)
-    #expect(hereActions == [.cancelMove])
+      page.lines.first?.hasPrefix("Laptop is still finishing the move to Linux box") == true)
+    #expect(page.actions == [.cancelMove])
+    sheet.apply(.ended(index: 0, .paused(.cancellingHere(committed: false))))
+    let here = try #require(sheet.paused(MoveEnds(), now: Date()))
+    #expect(here.lines.first?.hasPrefix("Laptop did not answer the cancel") == true)
+    #expect(here.actions == [.cancelMove])
+    sheet.apply(.ended(index: 0, .paused(.cancellingHere(committed: true))))
+    let forced = try #require(sheet.paused(MoveEnds(), now: Date()))
+    #expect(forced.lines.first?.hasPrefix("Laptop did not answer the cancel") == true)
+    #expect(forced.actions == [.force])
   }
 
   @Test("the progress says the phase and the bytes, and which computer is silent")
@@ -246,12 +256,9 @@ struct MoveSheetTests {
     sheet.begin()
     sheet.apply(.report(index: 0, .move("m1")))
     sheet.apply(.ended(index: 0, .paused(.nowhere)))
-    guard case .ended(.paused(let moveId, let lines, let actions)) = sheet.stage else {
-      Issue.record("\(sheet.stage)")
-      return
-    }
-    #expect(moveId == "m1" && !lines.isEmpty)
-    #expect(actions.contains(.force) && actions.contains(.cancelMove))
+    let page = try #require(sheet.paused(MoveEnds(), now: Date()))
+    #expect(sheet.moveId == "m1" && !page.lines.isEmpty)
+    #expect(page.actions.contains(.force) && page.actions.contains(.cancelMove))
     let decided = try #require(sheet.deciding(.force))
     #expect(decided.moveId == "m1" && decided.decision == .force && decided.index == 0)
   }
@@ -289,29 +296,60 @@ struct MoveSheetTests {
   @Test("a sheet over an open move is already on the computer that holds the other end")
   func overOpenMove() {
     let sheet = MoveSheet(
-      paneId: "p", harness: "Claude Code", computers: [(engineId: "e1", name: "Linux box")],
-      chosen: 0, moveId: "m1")
+      paneId: "p", source: "Laptop", harness: "Claude Code",
+      computers: [(engineId: "e1", name: "Linux box")], chosen: 0, moveId: "m1")
     guard case .moving = sheet.stage else {
       Issue.record("\(sheet.stage)")
       return
     }
     #expect(sheet.deciding(.finish)?.moveId == "m1")
     #expect(sheet.deciding(.finish)?.choice.paneId == "p")
+
+    var saved = MoveChoice()
+    saved.paneId = "p"
+    saved.cloneProject = true
+    saved.trustWorktree = true
+    saved.stopTurn = true
+    saved.continueWork = true
+    let resumed = MoveSheet(
+      paneId: "p", source: "Laptop", harness: "Claude Code",
+      computers: [(engineId: "e1", name: "Linux box")], chosen: 0, moveId: "m1", choice: saved)
+    #expect(resumed.deciding(.finish)?.choice == saved)
   }
 
-  @Test("Move to… is offered only for an agent pane of an engine that moves, with a computer")
-  func entry() {
-    func offered(
-      connected: Bool = true, moves: Bool = true, mode: PaneMode = .agent, computers: Int = 1
-    ) -> Bool {
-      MoveSheetEntry.offered(
-        connected: connected, engineOffersMove: moves, mode: mode, computers: computers)
+  /// The `preselected` section of `contracts/vectors/move.json`, which the Windows and Linux app
+  /// passes too.
+  @Test("the sheet chooses the computer the vector says, step by step")
+  func everyChoice() throws {
+    for found in ContractVector.cases(try ContractVector.load("move")["preselected"], "cases") {
+      let name = try need(found["name"].string, "name")
+      try ContractVector.expectKeys(found, ["name", "computers", "steps"], name)
+      let count = try need(found["computers"].int, name)
+      var sheet = MoveSheet(
+        paneId: "p", source: "Laptop", harness: "",
+        computers: (0..<count).map { ("e\($0)", "Computer \($0)") })
+      for step in try need(found["steps"].array, name) {
+        try ContractVector.expectKeys(step, ["computer", "does", "chosen"], name)
+        let does = try need(step["does"].string, name)
+        if does == "asksAgain" {
+          sheet.checkAgain()
+          #expect(sheet.chosen == step["chosen"].int, "\(name): after \(does)")
+          continue
+        }
+        let index = try need(step["computer"].int, name)
+        switch does {
+        case "ready": ready(&sheet, index, checked())
+        case "refused":
+          sheet.apply(.checked(index: index, .stopped(refused(.repository_not_found))))
+        case "failed":
+          let lost = MoveOutcome.stopped(cause: .cancelled, tryAgain: true)
+          sheet.apply(.checked(index: index, .stopped(lost)))
+        case "picked": sheet.choose(index)
+        default: Issue.record("\(name): unknown step \(does)")
+        }
+        #expect(sheet.chosen == step["chosen"].int, "\(name): after \(does)")
+      }
     }
-    #expect(offered())
-    #expect(!offered(connected: false))
-    #expect(!offered(moves: false))
-    #expect(!offered(mode: .terminal))
-    #expect(!offered(computers: 0))
   }
 
   @Test("a move that runs or waits for an answer is not closed with the sheet")
@@ -322,19 +360,26 @@ struct MoveSheetTests {
     sheet.begin()
     #expect(!sheet.canDismiss)
     sheet.apply(.ended(index: 0, .paused(.nowhere)))
-    #expect(!sheet.canDismiss, "the pause holds the move id the person's answer names")
+    #expect(sheet.canDismiss, "a pause cancels nothing: the pane shows the move again")
     sheet.apply(.ended(index: 0, .stopped(cause: .cancelled, tryAgain: true)))
     #expect(sheet.canDismiss)
   }
 
-  @Test("a computer that did not answer is the only one asked again")
+  @Test("computers that failed or refused are asked again, while ready ones keep their answer")
   func checkAgain() {
-    var sheet = newSheet()
+    var sheet = MoveSheet(
+      paneId: "p", source: "Laptop", harness: "Claude Code",
+      computers: [
+        (engineId: "e1", name: "Linux box"), (engineId: "e2", name: "Mac Studio"),
+        (engineId: "e3", name: "Mini"),
+      ])
     sheet.apply(.checked(index: 0, .stopped(.stopped(cause: .failed("x"), tryAgain: true))))
-    ready(&sheet, 1, checked())
+    sheet.apply(.checked(index: 1, .stopped(refused(.harness_needs_login))))
+    ready(&sheet, 2, checked())
     sheet.checkAgain()
     guard case .checking = sheet.candidates[0].readiness,
-      case .ready = sheet.candidates[1].readiness
+      case .checking = sheet.candidates[1].readiness,
+      case .ready = sheet.candidates[2].readiness
     else {
       Issue.record("\(sheet.candidates.map(\.readiness))")
       return

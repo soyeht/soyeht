@@ -255,13 +255,13 @@ fn button(control: Control, palette: &'static Palette, cx: &mut Context<Workbenc
         ));
     // Windows acts on the hit-test; elsewhere the click does the work.
     #[cfg(not(target_os = "windows"))]
-    let button = button.on_click(
-        cx.listener(move |_, _: &ClickEvent, window, cx| match control {
+    let button = button.on_click(cx.listener(
+        move |this, _: &ClickEvent, window, cx| match control {
             Control::Minimize => window.minimize_window(),
             Control::Maximize => window.zoom_window(),
-            Control::Close => cx.quit(),
-        }),
-    );
+            Control::Close => crate::workbench::quit::request(this, window, cx),
+        },
+    ));
     button.into_any_element()
 }
 

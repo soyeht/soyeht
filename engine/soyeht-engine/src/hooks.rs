@@ -21,6 +21,11 @@ use soyeht_ink::Recognizer;
 use soyeht_usage::host::Host;
 use std::sync::Arc;
 
+/// The seconds of a limit that the contract counts in days.
+pub(crate) const fn days_in_seconds(days: usize) -> u64 {
+    days as u64 * 86400
+}
+
 pub trait Hooks: Send + Sync {
     /// Ends the process with `code`. The engine calls it when it cannot go on, for example on a
     /// poisoned Core lock (ADR 0159), so that the service manager starts a new one. A test
@@ -45,10 +50,30 @@ pub trait Hooks: Send + Sync {
         None
     }
 
-    /// Runs where a request does its disk work, just before it: on a thread that does not hold the
-    /// Core lock (ADR 0079). `method` is the request's. A test holds one request there and sees
-    /// that the others, and terminal output, go on.
+    /// Runs where a request does its disk work, or counts a whole document, just before it: on a
+    /// thread that does not hold the Core lock (ADR 0079). `method` is the request's. A test holds
+    /// one request there and sees that the others, and terminal output, go on. Work the engine
+    /// starts itself gives its own name: `editor.syntax` is the parse of an open file.
     fn before_disk_work(&self, _method: &str) {}
+
+    /// How long the files of a message may take, in place of the engine's own. A test that holds
+    /// them back shortens it, so that it does not wait for as long as a person does.
+    fn prompt_files_wait(&self) -> Option<std::time::Duration> {
+        None
+    }
+
+    /// Runs in the job that writes the output of the terminal pane `pane` to its segment file, just
+    /// before the write and off the Core lock (ADR 0095); an error fails that write. A test holds
+    /// the write of one pane there, or has the disk refuse it.
+    fn before_segment_write(&self, _pane: &str) -> Result<()> {
+        Ok(())
+    }
+
+    /// How long the parse of an open file may take, in place of `engine`, the engine's own. A test
+    /// gives none, so that a parse is given up.
+    fn syntax_budget(&self, engine: std::time::Duration) -> std::time::Duration {
+        engine
+    }
 
     /// The file that says an administrator manages the servers of Claude Code (ADR 0165), in place
     /// of the system's. A test points it into its own folder, so the machine it runs on does not
@@ -61,6 +86,23 @@ pub trait Hooks: Send + Sync {
     /// the platform says. A test sets it to see both on every system.
     fn answers_status_questions(&self) -> bool {
         soyeht_platform::terminal::ANSWERS_STATUS_QUESTIONS
+    }
+
+    /// The processes of the computer, in place of the system's: a test says which ones stand above
+    /// the sender of a message (ADR 0223).
+    fn processes(&self) -> Option<Arc<dyn crate::agents::sender_line::Processes>> {
+        None
+    }
+
+    /// Runs on the thread that reads the manifest of a harness's package, just before it does
+    /// (contract 05, "The version"). A test holds it there, as a disk that does not answer would.
+    fn before_manifest_read(&self) {}
+
+    /// Whether the time a harness switch has for its new agent is over before the clock says so,
+    /// which is how a test sees both sides of the deadline without waiting for it. `false` is the
+    /// shipped engine's.
+    fn switch_time_is_over(&self) -> bool {
+        false
     }
 
     /// Whether closing the process a harness switch retired fails.
@@ -107,6 +149,12 @@ pub trait Hooks: Send + Sync {
         std::time::Duration::ZERO
     }
 
+    /// Whether starting the second read of a move's commit fails, as a worker pool that takes no
+    /// more work does. `false` is the shipped engine's.
+    fn fail_move_commit_start(&self) -> bool {
+        false
+    }
+
     /// How long the packing of a move waits before it reads the folder, so a test can act while a
     /// move is `preparing` (contract 26, section 8.2). `Duration::ZERO` is the shipped engine's.
     fn move_pack_delay(&self) -> std::time::Duration {
@@ -128,7 +176,7 @@ pub trait Hooks: Send + Sync {
 
     /// How long a harness may take to load a session a move placed before the pane gives it up
     /// and opens a new one from the package (contract 26, section 6.2), in milliseconds. A test
-    /// shortens it. The harness switch's own timeout is the shipped engine's.
+    /// shortens it.
     fn placed_session_load_ms(&self) -> u64 {
         soyeht_protocol::limits::HARNESS_SWITCH_TIMEOUT_SEC as u64 * 1000
     }
@@ -181,7 +229,7 @@ pub trait Hooks: Send + Sync {
 
     /// The seconds a target's `arrived` move waits to be started before it is cancelled.
     fn move_stage_sec(&self) -> u64 {
-        soyeht_protocol::limits::MOVE_STAGE_DAYS as u64 * 86400
+        days_in_seconds(soyeht_protocol::limits::MOVE_STAGE_DAYS)
     }
 
     /// How long a language server that nothing needs stays running before it is stopped, in
@@ -253,20 +301,25 @@ pub trait Hooks: Send + Sync {
         Box::new(|| {})
     }
 
-    /// Whether [`Hooks::lock_held`] wants to hear of every hold of the Core lock. Asked as the lock
-    /// is taken, so a hook that does not measure costs the hold nothing.
+    /// Whether [`Hooks::lock_taken`] and [`Hooks::lock_held`] want to hear of every hold of the Core
+    /// lock. Asked as the lock is taken, so a hook that does not measure costs the hold nothing.
     fn watches_holds(&self) -> bool {
         false
     }
 
+    /// A hold of the Core lock for `purpose` begins, on this thread. The test engine writes a line of
+    /// its log here, with the lock held; the time of the hold counts from after that.
+    fn lock_taken(&self, _purpose: &str) {}
+
     /// A hold of the Core lock for `purpose` (and, for a request, its `method`) has ended: how
-    /// long the lock was held and how long the caller waited for it. Runs after the lock is
-    /// released, on the thread that held it.
+    /// long the lock was held, what of that went to which kind of disk work, and how long the caller
+    /// waited for it. Runs after the lock is released, on the thread that held it.
     fn lock_held(
         &self,
         _purpose: &str,
         _method: &str,
         _held: std::time::Duration,
+        _costs: &soyeht_platform::hold_cost::Costs,
         _waited: std::time::Duration,
     ) {
     }

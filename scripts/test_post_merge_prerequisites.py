@@ -1,9 +1,11 @@
 """A rerun of a step on a commit first runs what the step reads from earlier steps of the run."""
 
+import json
 import os
 import unittest
 from unittest import mock
 
+import main_watch
 import post_merge_gate
 from test_post_merge_fixtures import FAKE_ONLY_ARGUMENTS, FAKE_RECORD_STEP, SyntheticRepositoryCase
 
@@ -73,6 +75,21 @@ class PrerequisiteProbeTests(SyntheticRepositoryCase):
         self.assertEqual(post_merge_gate.step_with_prerequisites("other"), "other")
         with mock.patch.object(post_merge_gate, "PREREQUISITES", {"use": ("build",)}):
             self.assertEqual(post_merge_gate.step_with_prerequisites("use"), "build,use")
+
+
+class UnrepeatableStepTests(SyntheticRepositoryCase):
+    def test_a_privacy_request_stays_red_and_blames_nobody(self):
+        # The stand-in's step fails in the full run and passes alone, as the guard does without the suites.
+        self.assertEqual(self.run_main(self.shas[0]), 0)
+        head = self.add("asks", {"broken": "x"})
+        with mock.patch.dict(os.environ, {"FAKE_STEP": "e2e:tcc-check", "FAKE_FLAKY": "1"}):
+            self.assertEqual(self.run_main(head), 1)
+        record = self.record(head)
+        self.assertEqual((record["result"], record["failed_step"]), ("fail", "e2e:tcc-check"))
+        self.assertIn("cannot be judged alone", record["note"])
+        self.assertFalse({"culprit", "candidates", "flaky_steps"} & set(record))
+        self.assertEqual(main_watch.classify(record), "unknown")  # so the watch reverts nothing
+        self.assertEqual(json.loads((self.health / "last_green.json").read_text())["sha"], self.shas[0])
 
 
 class PrerequisiteTableTests(unittest.TestCase):

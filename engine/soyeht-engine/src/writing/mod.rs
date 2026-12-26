@@ -75,7 +75,6 @@ impl Core {
         match method {
             method::WRITING_DOCUMENT_CREATE => self.writing_document_create(connection, params),
             method::WRITING_DOCUMENT_OPEN => self.writing_document_open(connection, params),
-            method::WRITING_STRUCTURE => self.writing_structure(connection, params),
             method::WRITING_FORMAT => self.writing_format(connection, params, writing_image),
             method::WRITING_PREFERENCES_SET => self.writing_preferences(connection, params),
             method::WRITING_VARIANT_REQUEST => self.writing_variant_request(connection, params),

@@ -5,6 +5,7 @@
 
 use super::READ_DEADLINE;
 use crate::{
+    agents::state::State,
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -168,10 +169,23 @@ fn encoded_len(value: &impl Serialize) -> Result<usize> {
 /// The transcript artifact of a pane: its messages, the newest that fit within
 /// `moveTranscriptBytes` (the oldest are left out first), and its queue. The draft is a marker
 /// that somebody is typing, with no text, so there is nothing of it to carry.
-pub(super) fn transcript(store: &Store, pane: &str, queue: &[PromptItem]) -> Result<Vec<u8>> {
-    let mut budget = limits::MOVE_TRANSCRIPT_BYTES.saturating_sub(TRANSCRIPT_SLACK);
+///
+/// A prompt that goes as waiting may have its row already (`agents::early_rows`). The row stays
+/// here: the target gives rows and prompts ids of its own, so it could not tell that they are one
+/// message, would give the row to the new session as delivered and write another when it runs.
+pub(super) fn transcript(store: &Store, pane: &str, state: &State) -> Result<Vec<u8>> {
+    let budget = limits::MOVE_TRANSCRIPT_BYTES.saturating_sub(TRANSCRIPT_SLACK);
+    transcript_within(budget, store, pane, state)
+}
+
+fn transcript_within(
+    mut budget: usize,
+    store: &Store,
+    pane: &str,
+    state: &State,
+) -> Result<Vec<u8>> {
     let mut kept_queue = Vec::new();
-    for item in queue {
+    for item in &state.queue {
         let mut item = item.clone();
         description_only(&mut item.attachments);
         let size = encoded_len(&item)?;
@@ -181,6 +195,8 @@ pub(super) fn transcript(store: &Store, pane: &str, queue: &[PromptItem]) -> Res
         budget -= size;
         kept_queue.push(item);
     }
+    // Only of what goes: a prompt with no room in the artifact is not lost while its row is there.
+    let waiting = state.early_rows.of(&kept_queue);
     let mut newest_first: Vec<TranscriptMessage> = Vec::new();
     let mut before = None;
     'pages: loop {
@@ -188,6 +204,9 @@ pub(super) fn transcript(store: &Store, pane: &str, queue: &[PromptItem]) -> Res
             soyeht_store::agents::transcript(store, pane, before, limits::TRANSCRIPT_PAGE_MESSAGES)
                 .map_err(errors::storage)?;
         for mut message in page.items.into_iter().rev() {
+            if waiting.contains(message.local_id.as_str()) {
+                continue;
+            }
             description_only(&mut message.attachments);
             let size = encoded_len(&message)?;
             if size > budget {
@@ -319,6 +338,7 @@ pub(super) fn part_get(core: &mut Core, params: &Value) -> Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::early_rows;
     use soyeht_protocol::PromptAttachmentKind;
 
     #[test]
@@ -341,5 +361,26 @@ mod tests {
         );
         assert_eq!(kept.thumbnail.as_deref(), Some("thumb"));
         assert!(kept.attachment_id.is_none() && kept.data.is_none() && kept.path.is_none());
+    }
+
+    #[test]
+    fn a_prompt_goes_as_waiting_or_as_its_row_when_the_queue_has_no_room() {
+        let long = "long".repeat(500);
+        let (core, root, state) = early_rows::pane_with_rows(&[long.as_str(), "short"]);
+        let sent = |budget| {
+            let bytes = transcript_within(budget, &core.store, "agent", &state).unwrap();
+            let document: Value = serde_json::from_slice(&bytes).unwrap();
+            ["messages", "queue"].map(|part| {
+                let items = document[part].as_array().unwrap().iter();
+                items
+                    .map(|item| item["text"].as_str().unwrap().to_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let short = "short".to_owned();
+        assert_eq!(sent(1_000_000), [vec![], vec![long.clone(), short.clone()]]);
+        // The first prompt has no room, so none waits there: the newest rows go as before.
+        assert_eq!(sent(1_000), [vec![short], vec![]]);
+        crate::test_paths::remove_after(core, &root);
     }
 }

@@ -7,6 +7,7 @@
 //! `document` maps a text field's string to the page of lines the engine is edited through.
 
 pub mod commands;
+mod counting;
 pub mod document;
 pub mod looks;
 pub mod presentation;
@@ -15,12 +16,18 @@ pub mod screenplay;
 
 pub use commands::{Command, Failure, Opened, WritingEvent};
 
-use crate::{Effect, editor::Editors};
+use crate::{
+    Effect,
+    editor::{EditorFile, Editors},
+};
 use soyeht_protocol::{
     ScreenplayElementKind, WritingDocument, WritingSection, WritingSectionEntry,
     WritingSectionListResult, WritingSlide, WritingStructureResult,
 };
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 /// A document open in a pane.
 #[derive(Debug, Clone)]
@@ -28,8 +35,10 @@ pub struct Document {
     pub doc: WritingDocument,
     /// The words of the document and the revision they were counted at.
     counted: Option<(u32, String)>,
-    /// The revision whose count is on its way, or was asked for and failed: it is asked once.
-    asked: Option<String>,
+    /// The count read the text the pane shows, so the slides and the elements are of it.
+    settled: bool,
+    /// When it is counted again.
+    count: counting::Count,
     /// The scenes of a screenplay, as the engine last counted them.
     scenes: Option<u32>,
     /// The element each line of a screenplay is.
@@ -43,7 +52,8 @@ impl Document {
         Self {
             doc,
             counted: None,
-            asked: None,
+            settled: false,
+            count: counting::Count::default(),
             scenes: None,
             kinds: screenplay::LineKinds::default(),
             slides: Vec::new(),
@@ -87,6 +97,8 @@ pub struct Writings {
     /// The documents open in panes, by file.
     documents: HashMap<String, Document>,
     sections: Vec<((String, &'static str), SectionList)>,
+    /// When the window looks again for a count that is due (`until_next_count`).
+    wake: Option<Instant>,
 }
 
 impl Writings {
@@ -99,18 +111,27 @@ impl Writings {
 
     /// A fresh connection: the documents the engine lists are the open ones. A count that was
     /// made for the revision the engine still has stays.
-    pub fn adopt(&mut self, docs: Vec<WritingDocument>) {
+    pub fn adopt(&mut self, docs: Vec<WritingDocument>, editors: &Editors) {
         let mut known = std::mem::take(&mut self.documents);
         for doc in docs {
-            let mut document = Document::new(doc);
-            if let Some(old) = known.remove(&document.doc.file.file_id) {
-                document.counted = old
-                    .counted
-                    .filter(|(_, revision)| *revision == document.doc.file.revision);
-                if document.counted.is_some() {
-                    document.slides = old.slides;
+            // What was counted stays while it is of the engine's text, or while the pane shows
+            // text the engine does not have, which no count of the engine's is of.
+            let unsent = editors
+                .file(&doc.file.file_id)
+                .is_some_and(EditorFile::differs_from_engine);
+            let document = match known.remove(&doc.file.file_id) {
+                Some(old)
+                    if (old.counted.as_ref())
+                        .is_some_and(|(_, at)| unsent || *at == doc.file.revision) =>
+                {
+                    Document {
+                        doc,
+                        count: counting::Count::default(),
+                        ..old
+                    }
                 }
-            }
+                _ => Document::new(doc),
+            };
             self.documents
                 .insert(document.doc.file.file_id.clone(), document);
         }
@@ -249,28 +270,57 @@ impl Writings {
         }
     }
 
-    /// The words and scenes of a document, and when `text` is given (the text the structure is
-    /// of) the element each of its lines is.
-    pub(crate) fn structured(&mut self, structure: WritingStructureResult, text: Option<&str>) {
+    /// The words and scenes of a document, its slides when the structure is `settled` (no edit
+    /// came after the text it read), and when that text is given the element each of its lines is.
+    pub(crate) fn structured(
+        &mut self,
+        structure: WritingStructureResult,
+        settled: bool,
+        text: Option<&str>,
+    ) {
         let Some(document) = self.documents.get_mut(&structure.document.file.file_id) else {
             return;
         };
+        document.scenes = Some(u32::try_from(structure.scenes.len()).unwrap_or(u32::MAX));
         document.counted = Some((
             structure.word_count,
             structure.document.file.revision.clone(),
         ));
-        document.scenes = Some(u32::try_from(structure.scenes.len()).unwrap_or(u32::MAX));
-        document.slides = structure.slides;
+        document.settled = settled;
+        if settled || document.slides.is_empty() {
+            document.slides = structure.slides;
+        }
+        if settled {
+            document.count.answered();
+        } else {
+            // Edits were on their way. If they are refused the text is this revision again, which
+            // nothing else would count.
+            document.count.again();
+        }
         if let Some(text) = text {
             document.kinds = screenplay::LineKinds::of(text, &structure.elements);
         }
         document.doc = structure.document;
     }
 
-    /// The text of a screenplay pane changed: the lines keep the element they had.
+    /// The text of a writing pane changed: screenplay lines keep their elements and presentation
+    /// slide ranges shift with added or removed lines.
     pub fn follow(&mut self, pane_id: &str, text: &str) {
+        if let Some(document) = self.of_pane_mut(pane_id)
+            && let Some(change) = document.kinds.follow(text)
+        {
+            presentation::shift_slides(&mut document.slides, &change);
+        }
+    }
+
+    /// A page replaced the text of a writing pane (undo, another client, refused edit): locally
+    /// assumed screenplay kinds are dropped while parsed elements and slides follow the change.
+    pub fn replace(&mut self, pane_id: &str, text: &str) {
         if let Some(document) = self.of_pane_mut(pane_id) {
-            document.kinds.follow(text);
+            document.kinds.clear_assumed();
+            if let Some(change) = document.kinds.follow(text) {
+                presentation::shift_slides(&mut document.slides, &change);
+            }
         }
     }
 
@@ -313,35 +363,64 @@ impl Writings {
                 workspace_id,
                 section,
             } => self.list_of(workspace_id, section).creating = false,
-            // The count of this revision is not asked again; the next revision asks.
-            Failure::Structure { .. } => {}
+            Failure::Structure { file_id } => {
+                if let Some(document) = self.documents.get_mut(file_id) {
+                    if document.counted.is_none() {
+                        document.count.retry();
+                    } else {
+                        document.count.answered();
+                    }
+                }
+            }
         }
     }
 
-    /// The counts that are due: a document whose text settled at a revision it has no count
-    /// for. Edits on their way hold the count back, since the engine would answer for a
-    /// revision that is already past.
-    pub fn counts_due(&mut self, editors: &Editors) -> Vec<Effect> {
+    /// The counts to ask for now (`counting`). Between two writes they go before the next one: a
+    /// count is of one revision, and nothing waits for its answer.
+    pub fn counts_due(&mut self, editors: &Editors, now: Instant) -> Vec<Effect> {
         let mut effects = Vec::new();
         for document in self.documents.values_mut() {
             let Some(file) = editors.file(&document.doc.file.file_id) else {
                 continue;
             };
             let revision = &file.doc.revision;
-            let counted = document
-                .counted
-                .as_ref()
-                .is_some_and(|(_, counted)| counted == revision);
-            if file.has_unsent() || counted || document.asked.as_ref() == Some(revision) {
+            // A pane that shows an edit the engine would not have, or that is paused, is not counted.
+            if !file.takes_keys() {
                 continue;
             }
-            document.asked = Some(revision.clone());
-            effects.push(Effect::Send(crate::Command::Writing(Command::Structure {
-                file_id: file.doc.file_id.clone(),
-                revision: revision.clone(),
-            })));
+            if document.settled
+                && (document.counted.as_ref()).is_some_and(|(_, counted)| counted == revision)
+            {
+                document.count.is_known(revision);
+            } else if document.count.is_due(revision, file.has_unsent(), now) {
+                effects.push(Effect::Send(crate::Command::Writing(Command::Structure {
+                    file_id: file.doc.file_id.clone(),
+                    revision: revision.clone(),
+                })));
+            }
         }
         effects
+    }
+
+    /// How long until a count is due, once for each time it is: nothing else would make the
+    /// window look then. One that is due while edits are on their way goes with their answer.
+    pub fn until_next_count(&mut self, now: Instant) -> Option<Duration> {
+        let next = self
+            .documents
+            .values()
+            .filter_map(|document| document.count.next())
+            .filter(|due| *due > now)
+            .min()?;
+        if self.wake.is_some_and(|wake| wake > now && wake <= next) {
+            return None;
+        }
+        self.wake = Some(next);
+        Some(next - now)
+    }
+
+    /// The window looks now. It may do so a little early, and then waits for what is left.
+    pub fn woke(&mut self) {
+        self.wake = None;
     }
 }
 

@@ -4,6 +4,9 @@ import SwiftUI
 
 struct EditorStatusBar: View {
   let view: EditorFileView
+  /// Said in the place of what only the engine knows, while it cannot be reached. The bar keeps
+  /// its height, so the text does not move when a connection comes and goes.
+  let connectionNotice: String?
   let selectedPosition: TextPosition?
   let lsp: LspServerStatus?
   let diff: EditorDiffPresentation?
@@ -15,9 +18,16 @@ struct EditorStatusBar: View {
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x14) {
-      Text(language).font(MacTheme.ui(MacTheme.TypeScale.small)).help(languageHelp)
-      Text("UTF-8").font(MacTheme.ui(MacTheme.TypeScale.small))
-      Text(lineEnding).font(MacTheme.ui(MacTheme.TypeScale.small))
+      if let connectionNotice {
+        Text(connectionNotice)
+          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
+          .foregroundStyle(MacTheme.warning).lineLimit(1).help(connectionNotice)
+          .accessibilityIdentifier("editor-not-connected")
+      } else {
+        Text(language).font(MacTheme.ui(MacTheme.TypeScale.small)).help(languageHelp)
+        Text("UTF-8").font(MacTheme.ui(MacTheme.TypeScale.small))
+        Text(lineEnding).font(MacTheme.ui(MacTheme.TypeScale.small))
+      }
       if vimEnabled {
         Text(vimCommandLine ?? "-- \(vimMode.rawValue.uppercased()) --")
           .font(MacTheme.mono(MacTheme.TypeScale.small, weight: .bold))
@@ -27,6 +37,11 @@ struct EditorStatusBar: View {
         "Ln \(identifier: UInt64(selectedPosition?.line ?? view.viewport?.fromLine ?? 0) + 1), Col \(identifier: UInt64(selectedPosition?.column ?? 0) + 1)"
       )
       .font(MacTheme.ui(MacTheme.TypeScale.small))
+      if let notice = view.selectionNotice {
+        Text(notice.text).font(MacTheme.ui(MacTheme.TypeScale.small)).lineLimit(1)
+          .help(notice.text)
+          .accessibilityIdentifier("editor-selection-notice")
+      }
       Spacer(minLength: 0)
       if let blame = selectedBlame {
         Text("\(blame.author) · \(blame.summary)")

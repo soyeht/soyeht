@@ -24,7 +24,8 @@ public enum SileroEngine {
       commercialUse: license.commercialUse == true,
       install: { report in try await SileroModelHolder.shared.install(report: report) },
       isInstalled: { SileroModelHolder.shared.isInstalled },
-      remove: { try SileroModelHolder.shared.remove() }),
+      remove: { try SileroModelHolder.shared.remove() },
+      olderCopy: SileroModelHolder.shared.olderCopy),
     availability: { LocalModelAvailability.appleSiliconWithEnoughMemory() },
     make: { SileroModelHolder.shared.current.map(SileroVoiceActivity.init) })
 }

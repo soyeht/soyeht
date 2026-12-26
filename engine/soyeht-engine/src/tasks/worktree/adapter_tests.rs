@@ -88,10 +88,11 @@ fn command_adapter_uses_machine_output_and_never_deletes_the_branch() {
     );
     let mut adapter = fake_adapter(&executable, &script);
     let prepared = adapter.prepare(directory.path(), "task/ws-9").unwrap();
-    assert_eq!(prepared.path, worktree.to_string_lossy());
+    let canonical = soyeht_platform::fs::canonicalize(&worktree).unwrap();
+    assert_eq!(prepared.path, canonical.to_string_lossy());
     assert!(
         adapter
-            .clean(directory.path(), &worktree, "task/ws-9")
+            .clean(directory.path(), &canonical, "task/ws-9")
             .unwrap()
             .cleaned
     );

@@ -31,8 +31,9 @@ struct CrashNoticeView: View {
       }
     }
     .padding(MacTheme.Space.x18)
-    .frame(width: 380)
+    .frame(maxWidth: .infinity)
     .floatingSurface(.menu)
+    .macCover(.crashNotice)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("crash-notice")
   }

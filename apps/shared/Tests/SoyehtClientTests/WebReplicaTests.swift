@@ -41,26 +41,106 @@ import Testing
   client.applyWebSnapshot(panes: [pane])
   #expect(client.webPanes[pane.paneId]?.warnings == 0)
   #expect(client.webPanes[pane.paneId]?.agentDriving == false)
+  client.applyWebSnapshot(panes: [pane])
+  // A snapshot says nothing of the agent's use, so what the engine said of it stands.
+  #expect(client.webPanes[pane.paneId]?.agentHasDriven == true)
   client.applyWebSnapshot(panes: [])
   #expect(client.webPanes.isEmpty)
 }
 
-@Test func humanInputBlocksAgentCommandsUntilAnExplicitHandBack() {
-  var handoff = WebControlHandoff()
-  let first = handoff.beginAgentCommand()
-  #expect(first)
-  #expect(handoff.agentCommandRunning)
-  handoff.finishAgentCommand()
-  #expect(!handoff.agentCommandRunning)
+/// The engine's own reload of a project page, as its `web.command` carries it.
+private let backgroundReload = WebCommandParams(
+  paneId: "web-1", command: .navigate,
+  args: .object([
+    "action": .string("reload"),
+    "_soyehtAccess": .object(["session": .string("human"), "background": .bool(true)]),
+  ]), timeoutMs: 1_000, operationKey: "operation-reload")
 
-  handoff.noteHumanInput()
-  #expect(handoff.humanHasControl)
-  let blocked = handoff.beginAgentCommand()
-  #expect(!blocked)
-  handoff.handBack()
-  #expect(!handoff.humanHasControl)
-  let resumed = handoff.beginAgentCommand()
-  #expect(resumed)
+@Test func thePaneChangesHandsAsTheVectorSays() throws {
+  let vector = try ContractVector.load("web-control")
+  let cases = vector["cases"].array ?? []
+  #expect(!cases.isEmpty)
+  for item in cases {
+    var handoff = WebControlHandoff()
+    for (index, step) in (item["steps"].array ?? []).enumerated() {
+      let what = "\(item["name"].string ?? "") at step \(index)"
+      switch step["step"].string {
+      case "agent":
+        let admitted = handoff.beginAgentCommand()
+        #expect(admitted == (step["admitted"] == .bool(true)), "\(what)")
+        #expect(handoff.agentCommandRunning == admitted, "\(what)")
+        handoff.finishAgentCommand()
+        #expect(!handoff.agentCommandRunning, "\(what)")
+      case "driving": handoff.noteAgentDriving()
+      case "background":
+        // As the Mac host does it: only an agent's command asks the hand-off.
+        let admitted = !WebCommandAccess.isAgents(backgroundReload) || handoff.beginAgentCommand()
+        #expect(admitted == (step["admitted"] == .bool(true)), "\(what)")
+      case "person": handoff.noteHumanInput()
+      case "handBack": handoff.handBack()
+      default: Issue.record("unknown step: \(what)")
+      }
+      #expect(handoff.humanHasControl == (step["personHasControl"] == .bool(true)), "\(what)")
+    }
+  }
+}
+
+@Test func thePaneSaysWhoDrivesItAsTheVectorSays() throws {
+  let cases = try ContractVector.load("web-control")["badges"].array ?? []
+  #expect(!cases.isEmpty)
+  for item in cases {
+    let badge = WebControlBadge(
+      personHasControl: item["personHasControl"] == .bool(true),
+      agentActive: item["agentActive"] == .bool(true),
+      domain: item["domain"].string, address: item["address"].string)
+    let expected: WebControlBadge? =
+      switch item["badge"].string {
+      case "none": .nothing
+      case "yourTurn": .yourTurn
+      case "agentDriving": item["text"].string.map(WebControlBadge.agentDriving)
+      default: nil
+      }
+    #expect(badge == expected, "\(item["name"].string ?? "")")
+  }
+}
+
+@MainActor @Test func thePanesShownAsDrivenFollowTheVector() throws {
+  let cases = try ContractVector.load("web-control")["driving"].array ?? []
+  #expect(!cases.isEmpty)
+  let pane = { (id: String) in
+    var pane = webPane()
+    pane.paneId = id
+    return pane
+  }
+  for item in cases {
+    let client = EngineClient(socket: "/tmp/web-driving.sock")
+    let first = [pane("web-1"), pane("web-2")]
+    let enter = { (pane: Pane) in
+      client.upsertPane(pane)
+      client.upsertWebPane(pane)
+    }
+    first.forEach(enter)
+    for (index, step) in (item["steps"].array ?? []).enumerated() {
+      let what = "\(item["name"].string ?? "") at step \(index)"
+      let id = step["pane"].string ?? ""
+      switch step["step"].string {
+      case "on", "off":
+        let on = step["step"].string == "on"
+        try client.applyWebEvent(
+          .webAgentDriving, .encoded(WebAgentDrivingEvent(paneId: id, on: on)))
+      case "snapshot": client.applyWebSnapshot(panes: first)
+      case "close": client.removePane(id)
+      case "open": enter(pane(id))
+      default: Issue.record("unknown step: \(what)")
+      }
+      let shown = ["web-1", "web-2", "web-3"].filter {
+        WebControlBadge(
+          personHasControl: false, agentActive: client.webPanes[$0]?.agentDriving == true,
+          domain: client.webPanes[$0]?.drivingDomain, address: "about:blank") != .nothing
+      }
+      #expect(shown == (step["shown"].array ?? []).compactMap(\.string), "\(what)")
+    }
+  }
 }
 
 @MainActor @Test func localServerEventReplacesTheBoundedEngineList() throws {

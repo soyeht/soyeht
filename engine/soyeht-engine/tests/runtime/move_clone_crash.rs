@@ -3,7 +3,7 @@
 //! The origin is an `ssh` address and the `ssh` git runs is the rig's, which never answers, so git
 //! is in the middle of the clone when the engine is killed.
 
-use super::move_arrival::pair;
+use super::move_arrival::{PLAIN, pair_in};
 use super::move_check::git;
 use super::move_clone::{pair_to_clone, start_ends_the_clone};
 use super::*;
@@ -58,7 +58,10 @@ impl Drop for Group {
 
 #[test]
 fn an_engine_killed_while_git_clones_leaves_no_process_and_no_folder() {
-    let mut pair = pair("clone-killed");
+    // git looks for `ssh` on the launch `PATH`: the target's login shell keeps the rig's first.
+    let mut pair = pair_in("clone-killed", &PLAIN, &PLAIN, |source| {
+        vec![("SHELL".to_owned(), Rig::shell_keeping_path(&source.path))]
+    });
     git(
         &pair.work,
         &[

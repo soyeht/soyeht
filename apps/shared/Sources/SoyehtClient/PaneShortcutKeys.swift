@@ -83,6 +83,46 @@ extension PaneShortcut {
       Self.redo(in: keyWindow)
     }
 
+    /// Undo or Redo of the Edit menu while an overlay of the key window has the keyboard: only what was
+    /// typed in the overlay's field.
+    @MainActor public func replayInOverlayField(_ step: EditorHistoryDirection) {
+      Self.replayInField(step, of: keyWindow)
+    }
+
+    /// A text field's editor has an undo manager of its own that goes on to the window's, where the
+    /// panes' texts are: undo does when it has nothing left, and redo as soon as the window has
+    /// something to redo, so then there is no redo here.
+    @MainActor static func replayInField(_ step: EditorHistoryDirection, of window: NSWindow?) {
+      guard #available(macOS 14.4, *), let panes = window?.undoManager,
+        let editor = window?.firstResponder as? NSTextView, editor.isFieldEditor,
+        let own = editor.undoManager, own !== panes
+      else { return }
+      switch step {
+      case .undo:
+        guard own.undoCount > 0, sparing(panes, own.undo) else { return }
+      case .redo:
+        guard own.redoCount > 0, panes.redoCount == 0, sparing(panes, own.redo) else { return }
+      }
+      // The undo manager does not say so itself, and SwiftUI would keep the text of before.
+      editor.didChangeText()
+    }
+
+    /// Does `replay`, and puts back a step it took of `panes`, whatever this system's manager of a field
+    /// goes on to. False when it took one: the field then has nothing new to tell.
+    @available(macOS 14.4, *)
+    @MainActor private static func sparing(_ panes: UndoManager, _ replay: () -> Void) -> Bool {
+      let (undos, redos) = (panes.undoCount, panes.redoCount)
+      replay()
+      if panes.redoCount > redos {
+        panes.redo()
+      } else if panes.undoCount > undos {
+        panes.undo()
+      } else {
+        return true
+      }
+      return false
+    }
+
     /// A responder of the chain that has a `redo:` of its own (the code editor, which keeps the
     /// engine's history and no undo manager) takes it; otherwise the undo manager of what has the
     /// keyboard does, when it has something to redo.

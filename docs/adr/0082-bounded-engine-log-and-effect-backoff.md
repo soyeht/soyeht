@@ -37,7 +37,7 @@ failure. Log records carry only the class of an error (`kind`), never its
 text, which can hold a path.
 
 **Rotation.** When stderr is a regular file, the engine replaces it with a
-pipe and a thread copies the lines into `RotatingFile` at the same path. The
+pipe and copies the lines into `RotatingFile` at the same path. The
 file rotates before a line that would pass 16 MiB, keeps four rotated files
 (`engine.log.1` to `engine.log.4`), rotates only between lines so every record
 stays a whole JSON line, and cuts any single line at 64 KiB. The most disk it
@@ -47,6 +47,23 @@ rotations. Panic messages and other stderr text go through the same pipe. When
 stderr is a terminal or a pipe nothing changes. The launch agent files need no
 change.
 
+**Nobody waits for the log** (2026-12-24). One thread used to read the pipe and
+write the file. While the disk did not answer it, the pipe (64 KiB) filled, and
+then every writer waited: a thread that logs while it holds the Core lock
+stopped the whole engine. Two threads do it now. The first only reads the pipe
+into memory, at most 1 MiB of lines, so it never waits for the disk; the second
+writes the file. When there is no room, lines are lost and counted, and a line
+at the place of the gap says how many (`log.lines_lost`, `count`). The
+lines lost are the newest: what was logged first says best how the trouble
+began.
+
+This is done on the reading side and not where a line is written, because not
+every writer is ours: the message of a panic, a library and a program the
+engine started write to the same pipe. The panic path needs no way of its own
+for that reason: it writes to a pipe that is always read, and its report is
+still written around the log (ADR 0127). A writer can still wait for the time
+the first thread needs to copy 64 KiB of memory.
+
 ## Consequences
 
 - One failing loop can no longer fill the disk, whether or not the code that
@@ -54,9 +71,21 @@ change.
 - A failure that lasts for hours is visible as a few lines with growing
   `attempts`, not as a flood.
 - On shutdown the engine writes a marker line into the pipe and waits until the
-  copy thread has read it, so every line written before shutdown is in the
-  file even when a process the engine started still holds the pipe or the host
-  is slow. The wait is bounded (10 s) only against a disk that has stopped
-  answering; lines still in the pipe after that are lost.
-- `ptyd.log` is not covered here. The supervisor keeps no editor loops and
-  writes a few lines per start.
+  copy threads have passed it, so every line written before shutdown is in the
+  file, but for those counted as lost, even when a process the engine started
+  still holds the pipe or the host is slow. The wait is bounded (10 s) only
+  against a disk that has stopped answering; lines still in the pipe or in memory
+  after that are lost.
+- A log on a disk that has stopped answering costs about 2 MiB of memory: the
+  lines that wait and the ones being written, beside short copies of a line or of
+  what was just read.
+- A disk that refuses a line (it is full, or the file cannot be rotated) loses that
+  line and the ones taken with it. The file is opened again for what comes next, so
+  the log is back when the disk has room, with the count of what is missing.
+- `ptyd.log` was not covered at first, since the supervisor writes a few lines per
+  start. It is now (2026-12-24): both programs use the same rotation
+  (`soyeht_platform::log::stderr_rotation`), whose own events are named `log.*` in
+  either file. A supervisor bounds the file only once it holds the lock of its data
+  directory, so one that finds another running never rotates that one's log. One that
+  ends, because it failed or because its program was removed, waits for its last lines
+  first.

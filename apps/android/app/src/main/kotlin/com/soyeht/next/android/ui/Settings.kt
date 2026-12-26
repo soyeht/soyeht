@@ -1,7 +1,9 @@
 package com.soyeht.next.android.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +35,7 @@ fun SettingsSheet(model: AppModel) {
                 .fillMaxWidth()
                 .padding(PaneLayout.screenPadding.dp)
                 .panel(roles.face, RoundedCornerShape(Radius.card.dp))
+                .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())
                 .padding(PaneInterior.phoneInset.dp),
             verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
         ) {
@@ -43,7 +46,11 @@ fun SettingsSheet(model: AppModel) {
             if (!model.handwriting.platformHandles) HandwritingRow(model.handwriting)
             if (model.paired) {
                 SettingRow("Another computer", "Pairing replaces the computer this device controls.") {
-                    if (hasCamera) Pill("Pair another", { model.closeSettings(); startScan() }) else Pill("Paste a link", { model.closeSettings(); paste() })
+                    if (hasCamera) {
+                        Pill("Pair another", startScan)
+                    } else {
+                        Pill("Paste a link", { model.closeSettings(); paste() })
+                    }
                 }
                 model.cameraProblem?.let { CameraNotice(it) }
                 SettingRow("This computer", "This device stops controlling it.") {

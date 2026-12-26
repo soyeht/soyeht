@@ -12,6 +12,8 @@ struct PaneAutomationPanel: View {
   @State private var maxRounds = LoopPresentation.defaultMaxRounds
   @State private var stopWhen = LoopPresentation.defaultStopWhen
   @State private var enabled = false
+  @State private var applying = false
+  @State private var isOpen = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
@@ -27,7 +29,11 @@ struct PaneAutomationPanel: View {
     .padding(EdgeInsets(top: 14, leading: 16, bottom: 16, trailing: 16))
     .frame(width: DesignTokens.Layout.loopPanelWidth).foregroundStyle(MacTheme.ink)
     .floatingSurface(.menu)
-    .onAppear(perform: load)
+    .onAppear {
+      isOpen = true
+      load()
+    }
+    .onDisappear { isOpen = false }
   }
 
   private var header: some View {
@@ -120,7 +126,7 @@ struct PaneAutomationPanel: View {
       Spacer(minLength: 0)
       Button(LoopPresentation.cancelTitle, action: dismiss).buttonStyle(.plain)
       Button(LoopPresentation.applyTitle, action: apply).buttonStyle(.plain)
-        .disabled(!LoopPresentation.canApply(enabled: enabled, prompt: prompt))
+        .disabled(applying || !LoopPresentation.canApply(enabled: enabled, prompt: prompt))
     }
     .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
     .foregroundStyle(MacTheme.accent).padding(.top, MacTheme.Space.x6)
@@ -156,11 +162,16 @@ struct PaneAutomationPanel: View {
   }
 
   private func apply() {
+    applying = true
     if role != pane.agent?.role { client.setPaneRole(pane.paneId, role: role) }
-    client.setLoop(
-      paneId: pane.paneId, prompt: prompt, interval: interval, maxRounds: maxRounds,
-      stopWhen: stopWhen, enabled: enabled)
-    dismiss()
+    Task {
+      let accepted = await client.setLoop(
+        paneId: pane.paneId, prompt: prompt, interval: interval, maxRounds: maxRounds,
+        stopWhen: stopWhen, enabled: enabled)
+      applying = false
+      // Closed meanwhile, it would close the panel opened since.
+      if accepted, isOpen { dismiss() }
+    }
   }
 
   private var loopStatus: String {

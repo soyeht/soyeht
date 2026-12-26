@@ -17,7 +17,7 @@ mod resize;
 
 pub use arrange::Sizing;
 pub use dock::{EDGE_FRACTION, Rect, Zone, move_pane, zone_at, zone_rect};
-pub use resize::{Refused, equalize, resize};
+pub use resize::{Refused, equalize, pane_size, resize};
 use serde_json::Value;
 use soyeht_protocol::{
     Pane, PaneMode, WorkspacePaneLayoutAxis as Axis, WorkspacePaneLayoutBranch as Branch,
@@ -46,11 +46,15 @@ pub fn kind_of(pane: &Pane) -> Kind {
     }
 }
 
-fn leaf(pane: &Pane) -> Node {
-    Node::V0(Leaf {
+fn leaf_of(pane: &Pane) -> Leaf {
+    Leaf {
         pane_id: pane.pane_id.clone(),
         kind: kind_of(pane),
-    })
+    }
+}
+
+fn leaf(pane: &Pane) -> Node {
+    Node::V0(leaf_of(pane))
 }
 
 fn branch(node: Node) -> Branch {
@@ -71,12 +75,23 @@ fn split(axis: Axis, nodes: Vec<Node>) -> Node {
 /// The arrangement to draw for `panes`, in the order the workspace lists them. `None` when
 /// there is nothing to draw.
 pub fn resolve(layout: &Value, panes: &[&Pane], sizing: &Sizing) -> Option<Node> {
+    resolve_with(layout, panes, None, sizing)
+}
+
+/// [`resolve`] with a pane that is not open yet, `new`, listed after `panes`: where the
+/// arrangement will put it.
+pub(crate) fn resolve_with(
+    layout: &Value,
+    panes: &[&Pane],
+    new: Option<Leaf>,
+    sizing: &Sizing,
+) -> Option<Node> {
     let (mut tree, custom) = match stored_tree(layout, panes) {
         Some((tree, mode)) => (Some(tree), mode == WorkspacePaneLayoutMode::Custom),
         None => (None, false),
     };
-    for pane in panes {
-        tree = Some(arrange::insert(tree, pane, !custom, sizing));
+    for added in panes.iter().map(|pane| leaf_of(pane)).chain(new) {
+        tree = Some(arrange::insert(tree, added, !custom, sizing));
     }
     tree
 }
@@ -126,7 +141,7 @@ fn without_companions(node: &mut Node) {
     }
 }
 
-fn panes_of(node: &Node) -> Vec<&Leaf> {
+pub(crate) fn panes_of(node: &Node) -> Vec<&Leaf> {
     match node {
         Node::V0(leaf) => vec![leaf],
         Node::V1(split) => split
@@ -210,7 +225,7 @@ fn companion_ok(split: &Split, companion: &Companion, paired: &mut Vec<String>) 
 
 /// `node` without pane `pane_id`; a split left with one child is that child. `None` when
 /// nothing remains.
-fn remove_pane(node: Node, pane_id: &str) -> Option<Node> {
+pub(crate) fn remove_pane(node: Node, pane_id: &str) -> Option<Node> {
     match node {
         Node::V0(leaf) => (leaf.pane_id != pane_id).then_some(Node::V0(leaf)),
         Node::V1(mut split) => {
@@ -340,10 +355,15 @@ fn replace_leaf(node: &Node, pane_id: &str, with: &impl Fn(&Node) -> Node) -> Op
 /// for `Axis::Vertical`), the two sharing the room the anchor had. `None` when `anchor` is not
 /// in the tree or the new pane is.
 pub fn split_pane(tree: &Node, anchor: &str, new: &Pane, axis: Axis) -> Option<Node> {
+    split_with(tree, anchor, leaf_of(new), axis)
+}
+
+/// [`split_pane`] with the leaf of a pane that may not be open yet.
+pub(crate) fn split_with(tree: &Node, anchor: &str, new: Leaf, axis: Axis) -> Option<Node> {
     if contains(tree, &new.pane_id) {
         return None;
     }
-    let new = leaf(new);
+    let new = Node::V0(new);
     replace_leaf(tree, anchor, &|anchor| {
         split(axis.clone(), vec![anchor.clone(), new.clone()])
     })

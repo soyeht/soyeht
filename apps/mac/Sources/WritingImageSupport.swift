@@ -9,28 +9,58 @@ struct WritingAssetImage: View {
   let fileId: String
   let asset: String
   @State private var image: NSImage?
+  @State private var loadedKey: String?
+  @State private var failed = false
+  @State private var attempt = 0
+
+  private var assetKey: String { "\(fileId):\(asset)" }
 
   var body: some View {
+    let matches = loadedKey == assetKey
     Group {
-      if let image {
+      if matches, let image {
         Image(nsImage: image).resizable().scaledToFit()
+      } else if matches, failed {
+        Button {
+          attempt &+= 1
+        } label: {
+          Image(systemName: "arrow.clockwise")
+            .foregroundStyle(MacTheme.secondary)
+        }
+        .buttonStyle(.plain)
+        .help("Retry loading image")
+        .accessibilityLabel("Retry loading image")
       } else {
         ProgressView().controlSize(.small)
       }
     }
-    .task(id: "\(fileId):\(asset)") {
+    .task(id: "\(assetKey):\(client.connectionRevision):\(attempt)") {
+      let key = assetKey
+      if loadedKey != key {
+        image = nil
+        loadedKey = key
+      }
+      failed = false
       do {
         let bytes = try await client.readWritingAsset(fileId: fileId, asset: asset)
+        guard !Task.isCancelled else { return }
         guard let decoded = NSImage(data: bytes) else { throw ClientFailure.invalidFrame }
         image = decoded
-      } catch { client.problem = error.localizedDescription }
+      } catch is CancellationError {
+        return
+      } catch {
+        guard !Task.isCancelled else { return }
+        image = nil
+        failed = true
+        client.problem = error.localizedDescription
+      }
     }
   }
 }
 
 /// The text view of a writing surface: Command-B and Command-I format the selection, and a
 /// pasted or dropped image goes to `imageHandler` first.
-@MainActor final class WritingImagePasteTextView: HostFileTextView {
+@MainActor final class WritingImagePasteTextView: WritingDocumentTextView {
   var imageHandler: ((NSPasteboard) -> Bool)?
   var writingFormatShortcutHandler: ((WritingFormatKind) -> Void)?
 
@@ -43,7 +73,10 @@ struct WritingAssetImage: View {
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    guard mayAnswerCommandKeys else { return false }
     if keepsPaneArrowChord(event) { return true }
+    // The window asks every view, those of the panes behind other tabs too.
+    guard window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
     let conflictingModifiers: NSEvent.ModifierFlags = [.control, .option, .shift]
     guard flags.contains(.command), flags.intersection(conflictingModifiers).isEmpty,
@@ -67,28 +100,35 @@ struct WritingAssetImage: View {
 }
 
 enum WritingImageInsertion {
-  /// Inserts the image on `pasteboard` at the selection of `textView`. Returns false when the
-  /// pasteboard holds no image, so the view can paste it as text.
+  /// Inserts the image on `pasteboard` at `selection`, which is asked for when the caret of the
+  /// pane is on screen. Returns false when the pasteboard holds no image, so the view can paste it
+  /// as text.
   @MainActor static func insert(
-    from pasteboard: NSPasteboard, in textView: NSTextView, text: WritingViewportText,
-    client: EngineClient, fileId: String
+    from pasteboard: NSPasteboard, caret: EditorCaretKeeper, client: EngineClient, fileId: String,
+    at selection: @escaping @MainActor () -> SoyehtProtocol.TextRange?
   ) -> Bool {
-    let selection = textView.selectedRange()
-    guard let start = text.position(utf16Offset: selection.location),
-      let end = text.position(utf16Offset: NSMaxRange(selection)),
-      let image = NSImage(pasteboard: pasteboard)
-    else { return false }
+    guard let image = NSImage(pasteboard: pasteboard) else { return false }
+    let key: EditorCaretKeeper.Key = {
+      insert(image, client: client, fileId: fileId, at: selection)
+    }
+    if !client.keeps(key, for: caret) { key() }
+    return true
+  }
+
+  @MainActor private static func insert(
+    _ image: NSImage, client: EngineClient, fileId: String,
+    at selection: () -> SoyehtProtocol.TextRange?
+  ) {
+    guard let range = selection() else { return }
     let attachment: WebHostAttachment
     do { attachment = try WritingImageAttachment.make(from: image) } catch {
       client.problem = error.localizedDescription
-      return true
+      return
     }
-    let range = SoyehtProtocol.TextRange(start: start, end: end)
     client.perform {
       _ = try await client.formatWritingDocument(
         fileId: fileId, range: range, kind: .image, image: attachment)
     }
-    return true
   }
 }
 

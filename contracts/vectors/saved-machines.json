@@ -1,0 +1,16 @@
+{
+  "description": "The two forms of the file of saved machines (x-clientPolicy.savedMachines.file): the Mac app's list and the Linux and Windows window's document. `paired` is what both hold, as [id, name]: the machines that list this computer as a device, which an uninstall that deletes the data names (contract 13).",
+  "mac": [
+    {"id": "A1", "name": "studio", "route": {"paired": {}}, "engineId": "engine-one"},
+    {"id": "B2", "name": "box", "route": {"ssh": {"_0": "ana@box:2222"}}},
+    {"id": "C3", "name": "nas", "route": {"paired": {}}}
+  ],
+  "desktop": {
+    "machines": [
+      {"id": "A1", "name": "studio", "route": "paired", "engineId": "engine-one", "credential": {"engine_id": "engine-one", "device_id": "device-one", "address": "100.64.0.1:8290", "token": "token", "key": "key", "engine_key": "key"}},
+      {"id": "B2", "name": "box", "route": "ssh", "target": "ana@box:2222"},
+      {"id": "C3", "name": "nas", "route": "paired", "credential": {"engine_id": "engine-three", "device_id": "device-three", "address": "100.64.0.3:8290", "token": "token", "key": "key", "engine_key": "key"}}
+    ]
+  },
+  "paired": [["A1", "studio"], ["C3", "nas"]]
+}

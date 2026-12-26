@@ -254,8 +254,9 @@ every failure at once. The steps below are the whole list.
    `uv run python scripts/gate_plan.py --tier fast` prints what that run would select for your
    change, and whether a review is required, without running anything. The areas that need
    Xcode (the Swift packages, the Mac and iOS builds) run only where you touched them and
-   only on macOS; if you changed `apps/mac` or `apps/ios`, also run `bash scripts/check_mac.sh`
-   or `bash scripts/check_ios.sh`.
+   only on macOS. For a change of Swift code the hosted check of the pull request runs the whole Swift
+   tests and builds the apps (`docs/dev-local.md`); to see it before you push, run
+   `bash scripts/check_mac.sh` or `bash scripts/check_ios.sh`.
 5. A number in `scripts/quality_baseline.json` that improved (fewer clones, smaller files,
    fewer swallowed errors) needs no edit: it is lowered after the merge (ADR 0221).
    Raising a baseline needs a written reason for the exact value in

@@ -155,21 +155,11 @@ private struct AgentToolRow: View {
         }
       }
       Spacer(minLength: PaneInteriorMetrics.compactSpacing)
-      Text(statusText).font(style.monoSmallFont).foregroundStyle(statusColor)
+      Text(tool.status.rowWord).font(style.monoSmallFont).foregroundStyle(statusColor)
     }
     .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
     .paneInteriorSeparator(style.border)
     .accessibilityElement(children: .combine)
-  }
-
-  private var statusText: String {
-    switch tool.status {
-    case .pending: "pending"
-    case .in_progress: "● running"
-    case .completed: "✓ done"
-    case .failed: "✕ failed"
-    case .unknown: ""
-    }
   }
 
   private var statusColor: Color {
@@ -178,7 +168,7 @@ private struct AgentToolRow: View {
     case .in_progress: style.accent
     case .completed: style.success
     case .failed: style.danger
-    case .unknown: style.secondary
+    case .cancelled, .unknown: style.secondary
     }
   }
 }
@@ -244,7 +234,6 @@ struct AgentElicitationCard: View {
   let client: EngineClient
   let request: ElicitationRequest
   let style: AgentConversationStyle
-  @State private var values: [String: String] = [:]
 
   private var fields: [AgentElicitationFields.Field] {
     AgentElicitationFields.fields(schema: request.schema)
@@ -255,7 +244,14 @@ struct AgentElicitationCard: View {
       Label(request.title, systemImage: "list.clipboard").font(style.headingFont)
       ForEach(fields, id: \.key) { field in
         let value = Binding(
-          get: { values[field.key, default: ""] }, set: { values[field.key] = $0 })
+          get: {
+            client.drafts.elicitationValues(for: request.paneId, requestId: request.requestId)[
+              field.key, default: ""]
+          },
+          set: {
+            client.drafts.setElicitationValue(
+              $0, for: request.paneId, requestId: request.requestId, key: field.key)
+          })
         TextField(field.title, text: value)
           .keepsHostPathsOut(of: value, for: client)
           .textFieldStyle(.plain).font(style.bodyFont)
@@ -270,6 +266,8 @@ struct AgentElicitationCard: View {
         .buttonStyle(PanePillButtonStyle(.secondary, style: style))
         Spacer()
         Button(AgentElicitationFields.submitTitle) {
+          let values = client.drafts.elicitationValues(
+            for: request.paneId, requestId: request.requestId)
           client.answerElicitation(
             request, fields: .object(values.mapValues(JsonValue.string)), cancel: false)
         }

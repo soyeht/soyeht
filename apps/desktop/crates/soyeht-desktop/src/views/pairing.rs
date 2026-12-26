@@ -369,7 +369,19 @@ fn revoke_question(
         }
         card = card.child(buttons);
     }
-    Some(with_failure(card, failure, palette))
+    if let Some(text) = failure {
+        card = card.child(warning(palette, text)).child(
+            action(
+                cx,
+                palette,
+                "revoke-failure-dismiss".into(),
+                (Role::Secondary, copy::DISMISS),
+                (true, |this, cx| ui::dismiss_revoke_failure(this, cx)),
+            )
+            .debug_selector(|| "revoke-failure-dismiss".to_owned()),
+        );
+    }
+    Some(card.into_any_element())
 }
 
 /// The sheet over the window while the person pairs a phone, or `None` when it is closed.

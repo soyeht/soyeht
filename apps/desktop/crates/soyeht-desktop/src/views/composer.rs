@@ -52,7 +52,9 @@ impl Workbench {
             .and_then(|agent| self.state.harness_name(&agent.harness))
             .map(str::to_owned);
         let has_draft = !field.read(cx).draft().is_blank();
-        let controls = Controls::new(pane, context, harness_name.as_deref(), has_draft, connected);
+        let switching = self.state.switch_status(&pane_id);
+        let controls = Controls::new(pane, context, harness_name.as_deref(), has_draft, connected)
+            .map(|controls| controls.during_switch(switching.as_ref()));
         let placeholder = controls.as_ref().map_or_else(
             || "Starting the agent\u{2026}".to_owned(),
             |c| c.placeholder.clone(),
@@ -126,11 +128,13 @@ impl Workbench {
     }
 
     /// Whether the model, effort and permission menus of the pane take a click: the engine is
-    /// connected and no change of configuration is waiting for the harness. The composer's chips
+    /// connected, is not switching the pane's agent, and no change of configuration is waiting
+    /// for the harness. The composer's chips
     /// and the header's mode chip share this rule, so a second request is never sent while one
     /// is pending.
     pub(super) fn config_enabled(&self, pane: &Pane) -> bool {
         self.state.connection == soyeht_client::Connection::Connected
+            && !self.state.is_switching(&pane.pane_id)
             && !pane
                 .agent
                 .as_ref()
@@ -398,7 +402,7 @@ impl Workbench {
             pane_id: pane_id.to_owned(),
             config_id: menu.config_id.clone(),
         };
-        let open = self.menus.is_open(&open_menu);
+        let open = self.popup_open(&open_menu, enabled, cx);
         let choices: Vec<(String, String, bool)> = menu
             .choices
             .iter()
@@ -435,6 +439,19 @@ impl Workbench {
             }),
         }
         .build(palette, cx)
+    }
+
+    /// Whether `menu` draws its popup; closes it when its control is disabled so it does not stay
+    /// open behind and return on its own once enabled again.
+    fn popup_open(&mut self, menu: &Menu, enabled: bool, cx: &mut Context<Self>) -> bool {
+        if !self.menus.is_open(menu) {
+            return false;
+        }
+        if !enabled {
+            self.close_menu(cx);
+            return false;
+        }
+        true
     }
 }
 
@@ -719,5 +736,23 @@ mod tests {
         assert!((minimum..maximum).contains(&floor), "{floor}");
         let mac = held["surfaces"]["agent"][0].as_f64().unwrap() as f32;
         assert!((minimum..maximum).contains(&mac), "{mac}");
+    }
+
+    #[gpui::test]
+    fn a_menu_closes_with_its_control_and_does_not_come_back(cx: &mut gpui::TestAppContext) {
+        use crate::workbench::machines::testing;
+
+        let workbench = testing::agent_window(cx);
+        workbench.update(cx, |this, cx| {
+            let config = Menu::Config {
+                pane_id: "t".into(),
+                config_id: "model".into(),
+            };
+            this.toggle_menu(config.clone(), cx);
+            assert!(this.popup_open(&config, true, cx));
+            assert!(!this.popup_open(&config, false, cx));
+            assert!(!this.menus.is_open(&config));
+            assert!(!this.popup_open(&config, true, cx));
+        });
     }
 }

@@ -296,7 +296,7 @@ extension EngineClient {
   }
 
   func applySettingsChanged(_ event: SettingsChangedEvent) {
-    if applyDefaultPermissionModeChanged(event) { return }
+    if applyDefaultPermissionModeChanged(event) || power.applySettingsChanged(event) { return }
     guard event.key == Setting.harnessPreferredId else { return }
     preferredHarnessId = event.value.string.flatMap { $0.isEmpty ? nil : $0 }
   }

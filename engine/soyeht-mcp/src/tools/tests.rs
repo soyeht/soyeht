@@ -102,6 +102,12 @@ fn a_terminal_pane_can_look_up_and_message_agents_and_nothing_else() {
     let pane = Service::new(agent_engine(), context(false)).list();
     let pane_description = pane["tools"][1]["description"].as_str().unwrap();
     assert!(!pane_description.contains("no answer will arrive"));
+    // Nothing types a message into a terminal yet, so whoever sends one is told to say it itself.
+    let looked_up = pane["tools"][0]["description"].as_str().unwrap();
+    let instructions = crate::server::terminal_instructions();
+    for text in [description, pane_description, looked_up, &instructions] {
+        assert!(text.contains("tell the person yourself"), "{text}");
+    }
 
     service.call("list_agents", json!({})).unwrap();
     service
@@ -297,6 +303,16 @@ fn role_lists_are_closed_and_the_lead_cannot_complete() {
             .unwrap()
             .contains(&json!("taskId"))
     );
+}
+
+#[test]
+fn a_resize_takes_sides_up_to_the_contracts_extent() {
+    let properties = &web_resize_schema()["properties"];
+    for side in ["width", "height"] {
+        assert_eq!(properties[side]["minimum"], 1);
+        assert_eq!(properties[side]["maximum"], 16_384);
+        assert_eq!(properties[side]["maximum"], limits::WEB_EXTENT_MAX);
+    }
 }
 
 #[test]

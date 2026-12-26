@@ -84,7 +84,7 @@ impl Core {
             self.now_ms(),
         )?;
         let result = replace_result(FileReplaceResult {
-            file: document(&prepared.file).map_err(errors::storage)?,
+            file: prepared.document()?,
             replaced: u32::try_from(replaced).unwrap_or(u32::MAX),
             changed_lines: prepared.changed_lines.clone(),
             cursor: prepared.cursor.clone(),

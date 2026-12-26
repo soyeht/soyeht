@@ -78,10 +78,10 @@ pub(super) fn choices() -> Choices {
 /// A replica that is connected, holds the library, the agents, and the binding of `w` when asked.
 pub(super) fn replica(bound: bool) -> State {
     let mut state = testing::connected(&[]);
-    state.apply(crate::Event::Harnesses(vec![
-        harness("claude", true),
-        harness("old", false),
-    ]));
+    state.apply(crate::Event::Harnesses(
+        vec![harness("claude", true), harness("old", false)],
+        None,
+    ));
     let mut bindings = Vec::new();
     if bound {
         bindings.push(binding("3", "Be brief."));
@@ -516,7 +516,7 @@ fn what_arrives_after_the_screen_opened_fills_in_what_a_workspace_with_no_avatar
     assert!(
         sheet(&state).draft.harness.is_empty() && sheet(&state).draft.voice_provider.is_empty()
     );
-    state.apply(crate::Event::Harnesses(vec![harness("claude", true)]));
+    state.apply(crate::Event::Harnesses(vec![harness("claude", true)], None));
     let effects = state.settle_avatar_settings(&choices());
     assert_eq!(sheet(&state).draft.harness, "claude");
     assert_eq!(sheet(&state).draft.hearing_provider, "whisper");

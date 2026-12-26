@@ -48,7 +48,6 @@ public enum HarnessRace {
       public let paneId: String?
     }
 
-    public var cancelTaskIds: [String] { others.map(\.taskId) }
     public var closePaneIds: [String] { others.compactMap(\.paneId) }
 
     /// The question names what the person sees go: the panes that close, or, when none has a

@@ -35,6 +35,7 @@ fn every_refusal_of_the_vector_reads_as_its_sentence() {
                 &finding(case["reason"].as_str().unwrap(), fills),
                 Names {
                     machine: named("machine"),
+                    source: named("source"),
                     harness: named("harness"),
                 },
             )
@@ -49,10 +50,13 @@ fn every_warning_of_the_vector_reads_as_its_sentence() {
     let cases = vector["warnings"].as_array().expect("warnings");
     assert!(cases.len() >= 5);
     for case in cases {
-        let warned = serde_json::from_value(serde_json::json!({"kind": case["kind"]})).unwrap();
+        let warned = serde_json::from_value(serde_json::json!({
+            "kind": case["kind"], "subject": case["subject"],
+        }))
+        .unwrap();
         let names = Names {
             machine: case["here"].as_str().unwrap_or(MOVE_THIS_COMPUTER),
-            harness: "",
+            ..Names::default()
         };
         assert_eq!(warning(&warned, names), case["text"], "{case}");
     }
@@ -63,6 +67,17 @@ fn a_reason_this_build_does_not_know_says_the_general_sentence() {
     let finding: MoveFinding =
         serde_json::from_value(serde_json::json!({"reason": "from_the_future"})).unwrap();
     assert_eq!(refusal(&finding, Names::default()), MOVE_REFUSAL_OTHER);
+}
+
+#[test]
+fn a_source_with_no_name_is_this_computer() {
+    let finding: MoveFinding =
+        serde_json::from_value(serde_json::json!({"reason": "push_failed"})).unwrap();
+    let text = refusal(&finding, Names::default());
+    assert!(
+        text.contains("Check that this computer can reach the origin"),
+        "{text}"
+    );
 }
 
 #[test]

@@ -16,6 +16,83 @@ fn size_of(client: &mut Client, pane: &str) -> (u64, u64) {
     )
 }
 
+/// The size the program in `pane` says its terminal has, once it shows as `expected`.
+fn ask_the_program(client: &mut Client, pane: &str, expected: &str) {
+    client.call(
+        "pane.input",
+        json!({"paneId":pane,"bytes":STANDARD.encode("stty size\n"),
+            "idempotencyKey":Uuid::new_v4().to_string()}),
+    );
+    wait_for_terminal_text(client, pane, expected);
+}
+
+#[test]
+fn a_pane_starts_at_the_size_asked_for_and_never_at_one_no_pane_has() {
+    let rig = Rig::new();
+    let mut client = rig.client();
+    let (workspace, _) = client.create(&rig);
+    let mut create = |cols: u64, rows: u64| {
+        client.request(
+            "pane.create",
+            json!({"workspaceId":workspace,"mode":"terminal","cols":cols,"rows":rows,
+                "idempotencyKey":Uuid::new_v4().to_string()}),
+        )
+    };
+    let most = soyeht_protocol::limits::PANE_MAX_CELLS as u64;
+    for (cols, rows) in [(0, 24), (80, 0), (most + 1, 24), (80, u64::from(u32::MAX))] {
+        let refused = create(cols, rows);
+        assert_eq!(
+            refused["error"]["data"]["kind"], "invalid_params",
+            "{cols} by {rows}: {refused}"
+        );
+    }
+    let created = create(57, 19);
+    let pane = created["result"]["paneId"].as_str().unwrap().to_owned();
+    assert_eq!(size_of(&mut client, &pane), (57, 19));
+    ask_the_program(&mut client, &pane, "19 57");
+}
+
+/// The history of a pane keeps its sizes when the engine starts again (ADR 0224).
+#[test]
+fn a_replay_after_the_engine_starts_again_says_the_sizes_of_the_history() {
+    let mut rig = Rig::new();
+    let mut client = rig.client();
+    let (_, pane) = client.create(&rig);
+    let (cols, rows) = size_of(&mut client, &pane);
+    ask_the_program(&mut client, &pane, &format!("{rows} {cols}"));
+    client.call(
+        "pane.resize",
+        json!({"paneId":pane,"cols":56,"rows":20,"idempotencyKey":"narrower"}),
+    );
+    ask_the_program(&mut client, &pane, "20 56");
+    let sizes = |client: &mut Client| {
+        let (_, frames) = client.tail(&pane);
+        let start = frames.iter().find_map(|frame| match frame {
+            Frame::Json(bytes) => serde_json::from_slice::<Value>(bytes)
+                .ok()
+                .filter(|value| value["method"] == "stream.replay_start"),
+            _ => None,
+        });
+        start.unwrap()["params"]["sizes"].clone()
+    };
+    // The program answers when its terminal has the size, which is before the engine has noted it.
+    wait_until("the engine noted the second size", || {
+        sizes(&mut client)
+            .as_array()
+            .is_some_and(|sizes| sizes.len() == 2)
+    });
+    let before = sizes(&mut client);
+    assert_eq!(before[0], json!({"fromOffset":"0","cols":cols,"rows":rows}));
+    assert_eq!(
+        (&before[1]["cols"], &before[1]["rows"]),
+        (&json!(56), &json!(20))
+    );
+    drop(client);
+    rig.kill_engine();
+    rig.start();
+    assert_eq!(sizes(&mut rig.client()), before);
+}
+
 fn claim(phone: &mut Phone, pane: &str, (cols, rows): (u64, u64), key: &str) -> Value {
     phone.request(
         "pane.size.claim",

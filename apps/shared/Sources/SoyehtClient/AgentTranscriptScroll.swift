@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtProtocol
 
 /// Where an agent transcript was left. A pane's view is unmounted when its workspace is not
 /// shown, so the place lives with the pane's replica: coming back restores it, at the
@@ -63,12 +64,14 @@ public final class AgentTranscriptScroll: @unchecked Sendable {
   /// are counted here, so a page is at most as long as it says.
   private static let charactersPerLine = 100
 
-  /// The least lines a row draws: a thought is folded, a tool call is one line, a usage report
-  /// is not drawn.
+  /// The least lines a row draws: a thought is folded, a tool call is one line.
   static func lines(_ entry: AgentTranscriptEntry) -> Int {
     guard case .message(let message) = entry else { return 1 }
+    return lines(message)
+  }
+
+  static func lines(_ message: TranscriptMessage) -> Int {
     switch message.kind {
-    case .usage: return 0
     case .message:
       let breaks = message.text.utf8.count { $0 == UInt8(ascii: "\n") } + 1
       return max(breaks, message.text.utf8.count / charactersPerLine + 1)
@@ -81,5 +84,18 @@ public final class AgentTranscriptScroll: @unchecked Sendable {
   public func restoration(rowIds: [String]) -> Place {
     if case .row(let id) = place, !rowIds.contains(id) { return .bottom }
     return place
+  }
+
+  /// Where a view that is made now opens over these rows: where its restoration will go. With no
+  /// row to judge by yet, the saved place says.
+  func opening(rowIds: [String]) -> Place {
+    rowIds.isEmpty ? place : restoration(rowIds: rowIds)
+  }
+
+  /// A restoration that goes to the end because the row is gone leaves the pane there: nothing
+  /// reports it afterwards, and a row kept here would be gone back to once its message is loaded
+  /// again, from a pane that has followed the agent since.
+  func forgetRowThatIsGone(rowIds: [String]) {
+    place = opening(rowIds: rowIds)
   }
 }

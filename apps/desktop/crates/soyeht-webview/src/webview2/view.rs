@@ -9,7 +9,10 @@ use super::{
 };
 use crate::{
     Error, Navigation, PageState, Placement, Result, ScrollInput, ViewOptions, ViewUpdate,
-    shared::Shared,
+    WindowHandle,
+    placement::focus_return_target,
+    shared::{DeadView, Shared, recovery_target},
+    world::ContextCache,
 };
 use std::{
     cell::Cell,
@@ -64,6 +67,9 @@ pub(super) fn target(navigation: Navigation<'_>) -> Result<Target> {
 
 /// The objects of one view, and what the handlers of its events need.
 pub(crate) struct ViewCtx {
+    pub(super) id: u64,
+    pub(super) options: ViewOptions,
+    pub(super) env_id: Option<u64>,
     pub(super) shared: Arc<Shared>,
     pub(super) host: HWND,
     pub(super) controller: ICoreWebView2Controller,
@@ -71,10 +77,14 @@ pub(crate) struct ViewCtx {
     /// Where the page was last placed, for when the window it sits over moves.
     pub(super) placement: Cell<Option<Placement>>,
     pub(super) loading: Cell<bool>,
+    /// The cached isolated script world context id for the current document.
+    pub(super) world: ContextCache,
     /// Whether the page is on screen for the person, as the last placement said.
     shown: Cell<bool>,
     /// The size the page lays out for, in device pixels.
     size: Cell<(i32, i32)>,
+    /// Whether the pane last asked this view to hold keyboard focus.
+    focused: Cell<bool>,
     /// When the program last asked the page for the keyboard, to tell that focus from the person's.
     focus_asked: Cell<Option<Instant>>,
     /// When the window was last told that the person worked in the page.
@@ -203,7 +213,18 @@ impl ViewCtx {
     }
 
     pub(super) fn focus(&self, focused: bool) {
+        self.focused.set(focused);
         if !focused {
+            // SAFETY: plain query and foreground hand-back between windows of this process.
+            unsafe {
+                let foreground = WindowHandle(GetForegroundWindow().0 as isize);
+                let host = WindowHandle(self.host.0 as isize);
+                let owner = self.placement.get().map(|placement| placement.window);
+                if let Some(target) = focus_return_target(foreground, host, owner) {
+                    // ignored: Windows may refuse a foreground change, and the focus then stays.
+                    let _ = SetForegroundWindow(HWND(target.0 as *mut std::ffi::c_void));
+                }
+            }
             return;
         }
         self.focus_asked.set(Some(Instant::now()));
@@ -233,7 +254,7 @@ impl ViewCtx {
     /// scroll events, as it does when the Mac's view scrolls by a page (ADR 0109). A wheel message
     /// posted to the page's window is not used: the engine routes it by where the person's own
     /// pointer is.
-    pub(super) fn wheel(&self, scroll: &ScrollInput) {
+    pub(super) fn wheel(self: &Rc<Self>, scroll: &ScrollInput) {
         super::script::scroll(self, scroll);
     }
 
@@ -305,7 +326,7 @@ pub(super) fn create(
     shared: Arc<Shared>,
     reply: &mpsc::Sender<Result<()>>,
 ) {
-    match build(ui, options, shared) {
+    match build(ui, id, options, shared) {
         Ok(view) => {
             if reply.send(Ok(())).is_ok() {
                 ui.add(id, view);
@@ -318,21 +339,14 @@ pub(super) fn create(
 }
 
 /// The page of a view, with its host window, ready to be shown.
-fn build(ui: &Ui, options: &ViewOptions, shared: Arc<Shared>) -> Result<Rc<ViewCtx>> {
+fn build(ui: &Ui, id: u64, options: &ViewOptions, shared: Arc<Shared>) -> Result<Rc<ViewCtx>> {
     // A private page has an environment, and a folder, of its own: pages of one environment share
     // what a private session keeps, and a pane must not see another's.
-    let (environment, private) = match &options.profile {
+    let (environment, env_id, private) = match &options.profile {
         Some(profile) => {
             let folder = profile.join("web");
-            let environment = match ui.environment(&folder) {
-                Some(environment) => environment,
-                None => {
-                    let made = environment(&folder)?;
-                    ui.keep_environment(folder, made.clone());
-                    made
-                }
-            };
-            (environment, false)
+            let (env_id, environment) = profile_environment(ui, &folder)?;
+            (environment, Some(env_id), false)
         }
         None => {
             let root = options.scratch.as_deref().ok_or(Error::Unavailable(
@@ -345,7 +359,7 @@ fn build(ui: &Ui, options: &ViewOptions, shared: Arc<Shared>) -> Result<Rc<ViewC
                 let stale = root.to_path_buf();
                 std::thread::spawn(move || private::remove_stale(&stale));
             }
-            (environment(&private::make_folder(root)?)?, true)
+            (environment(&private::make_folder(root)?)?, None, true)
         }
     };
     let (width, height) = (
@@ -360,7 +374,15 @@ fn build(ui: &Ui, options: &ViewOptions, shared: Arc<Shared>) -> Result<Rc<ViewC
             return Err(error);
         }
     };
-    let view = match ViewCtx::new(shared, host, controller, private.then_some(environment)) {
+    let view = match ViewCtx::new(
+        id,
+        options.clone(),
+        env_id,
+        shared,
+        host,
+        controller,
+        private.then_some(environment),
+    ) {
         Ok(view) => Rc::new(view),
         Err(error) => {
             host::destroy(host);
@@ -418,7 +440,16 @@ impl ViewCtx {
         self.shared.tell(ViewUpdate::Person);
     }
 
+    /// Tells the window the person focused the page, never throttled so GPUI focus stays in sync.
+    pub(super) fn person_focused(&self) {
+        self.person_told.set(Some(Instant::now()));
+        self.shared.tell(ViewUpdate::Person);
+    }
+
     fn new(
+        id: u64,
+        options: ViewOptions,
+        env_id: Option<u64>,
         shared: Arc<Shared>,
         host: HWND,
         controller: ICoreWebView2Controller,
@@ -428,14 +459,19 @@ impl ViewCtx {
         let webview = unsafe { controller.CoreWebView2() }
             .map_err(|_| Error::Unavailable("the web view could not be made"))?;
         Ok(Self {
+            id,
+            options,
+            env_id,
             shared,
             host,
             controller,
             webview,
             placement: Cell::new(None),
             loading: Cell::new(false),
+            world: ContextCache::default(),
             shown: Cell::new(false),
             size: Cell::new((1, 1)),
+            focused: Cell::new(false),
             focus_asked: Cell::new(None),
             person_told: Cell::new(None),
             _private_environment: private_environment,
@@ -537,7 +573,125 @@ fn controller(
         .map_err(|code| why(code, "the web view could not be made"))
 }
 
+/// One shared environment for `folder`: waits on an in-flight creation for the same folder so
+/// concurrent builds never create duplicate environments.
+fn profile_environment(
+    ui: &Ui,
+    folder: &std::path::PathBuf,
+) -> Result<(u64, ICoreWebView2Environment)> {
+    if let Some(found) = ui.environment(folder) {
+        return Ok(found);
+    }
+    if let Some(waiting) = ui.begin_environment(folder) {
+        return thread::wait_for(&waiting, CREATE_TIMEOUT)?;
+    }
+    let outcome = environment(folder).map(|made| {
+        let env_id = ui.keep_environment(folder.clone(), made.clone());
+        (env_id, made)
+    });
+    ui.finish_environment(folder, &outcome);
+    outcome
+}
+
+/// Tears down a view whose browser process exited and remembers its options and placement so the
+/// next navigation or reload recreates it. `last_url` was captured when the process exited, before
+/// any dying event handler could clear it.
+pub(super) fn retire_dead(ui: &Ui, id: u64, last_url: String) {
+    let Some(view) = ui.remove(id) else {
+        return;
+    };
+    let dead = DeadView {
+        options: view.options.clone(),
+        shared: Arc::clone(&view.shared),
+        placement: view.placement.get(),
+        last_url,
+        focused: view.focused.get(),
+        pending_target: None,
+        recreating: false,
+    };
+    if let (Some(profile), Some(env_id)) = (&view.options.profile, view.env_id) {
+        ui.drop_environment(&profile.join("web"), env_id);
+    }
+    view.dispose();
+    host::release_owners(ui);
+    ui.put_dead(id, dead);
+}
+
+/// Navigates a live view, or recreates a retired one and sends it to the latest requested target
+/// or its last URL, applying any placement, resize, or focus requested while recreating.
+pub(super) fn navigate(ui: &Ui, id: u64, target: &Target) {
+    if let Some(view) = ui.view(id) {
+        view.navigate(target);
+        return;
+    }
+    let started = ui.update_dead(id, |dead| {
+        dead.begin_navigate(target.clone())
+            .then(|| (dead.options.clone(), Arc::clone(&dead.shared)))
+    });
+    let Some(Some((options, shared))) = started else {
+        return;
+    };
+    let built = build(ui, id, &options, shared);
+    let Some(mut dead) = ui.take_dead(id) else {
+        // The view was dropped while its replacement was being built.
+        if let Ok(view) = built {
+            view.dispose();
+        }
+        return;
+    };
+    match built {
+        Ok(view) => {
+            ui.add(id, Rc::clone(&view));
+            if let Some(placement) = dead.placement {
+                view.place(ui, &placement);
+            } else if (dead.options.width, dead.options.height) != (options.width, options.height) {
+                view.resize(dead.options.width, dead.options.height);
+            }
+            if dead.focused {
+                view.focus(true);
+            }
+            if let Some(ref pending) = dead.pending_target
+                && let Some(nav) = recovery_target(pending, &dead.last_url, |url| {
+                    (!url.contains('\0')).then(|| wide(url))
+                })
+            {
+                view.navigate(&nav);
+            }
+        }
+        // ignored: the page still says that it stopped, and its Reload tries again.
+        Err(_) => {
+            dead.build_failed();
+            ui.put_dead(id, dead);
+        }
+    }
+}
+
+pub(super) fn resize(ui: &Ui, id: u64, width: u32, height: u32) {
+    if let Some(view) = ui.view(id) {
+        view.resize(width, height);
+    } else {
+        ui.update_dead(id, |dead| dead.resize(width, height));
+    }
+}
+
+pub(super) fn place(ui: &Ui, id: u64, placement: &Placement) {
+    if let Some(view) = ui.view(id) {
+        view.place(ui, placement);
+    } else {
+        ui.update_dead(id, |dead| dead.place(*placement));
+    }
+}
+
+pub(super) fn focus(ui: &Ui, id: u64, focused: bool) {
+    if let Some(view) = ui.view(id) {
+        view.focus(focused);
+    } else {
+        ui.update_dead(id, |dead| dead.set_focus(focused));
+    }
+}
+
 pub(super) fn destroy(ui: &Ui, id: u64) {
+    ui.cancel_dead(id);
     let Some(view) = ui.remove(id) else {
         return;
     };

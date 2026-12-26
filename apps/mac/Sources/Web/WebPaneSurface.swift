@@ -9,12 +9,16 @@ struct WebPaneSurface: View {
   @Bindable var client: EngineClient
   let host: MacWebHost
   let pane: Pane
+  let isVisible: Bool
   @State private var address: String
+  /// The person changed the line and has not sent it: the page's own moves leave it alone.
+  @State private var addressEdited = false
 
-  init(client: EngineClient, host: MacWebHost, pane: Pane) {
+  init(client: EngineClient, host: MacWebHost, pane: Pane, isVisible: Bool) {
     self.client = client
     self.host = host
     self.pane = pane
+    self.isVisible = isVisible
     _address = State(initialValue: pane.url ?? "")
   }
 
@@ -43,17 +47,27 @@ struct WebPaneSurface: View {
   private func content(_ session: MacWebSession) -> some View {
     VStack(spacing: MacTheme.Space.x8) {
       WebNavigationBar(
-        client: client, address: $address, pane: pane, session: session,
-        navigate: navigate, resize: resize, togglePicker: session.elementPicker.toggle,
-        reportProblem: { client.problem = $0 })
+        client: client, address: $address, addressEdited: $addressEdited, pane: pane,
+        session: session, navigate: navigate, resize: resize,
+        togglePicker: session.elementPicker.toggle, reportProblem: { client.problem = $0 })
       ZStack(alignment: .bottom) {
         viewportBody(session, viewport: session.viewport ?? pane.viewport)
+        if let failure = session.loadFailure {
+          WebLoadFailureView(
+            failure: failure,
+            canDismiss: session.webView.url != nil
+              && session.webView.url?.absoluteString != failure.url,
+            reload: session.reloadFailed, dismiss: session.dismissLoadFailure)
+        }
+        if let notice = session.notice {
+          WebNoticeBanner(message: notice, dismiss: session.dismissNotice)
+        }
         WebPickTray(
           client: client, pane: pane, picker: session.elementPicker,
           attach: attachSelection)
       }
       .overlay(alignment: .topTrailing) {
-        WebControlBadge(
+        WebControlBadgeView(
           session: session, view: client.webPanes[pane.paneId], url: pane.url)
       }
       WebStatusBar(
@@ -61,32 +75,41 @@ struct WebPaneSurface: View {
         view: client.webPanes[pane.paneId], session: session,
         servers: client.localServers)
     }
-    .onChange(of: pane.url) { _, value in address = value ?? "" }
+    .onChange(of: pane.url) { _, value in if !addressEdited { address = value ?? "" } }
+    .onChange(of: session.loadFailure) { _, failure in
+      if failure != nil, !addressEdited { address = pane.url ?? "" }
+    }
+    .onChange(of: session.notice) { _, notice in
+      if notice != nil, !addressEdited { address = pane.url ?? "" }
+    }
     .onDisappear { session.elementPicker.navigationStarted() }
   }
 
   @ViewBuilder private func viewportBody(_ session: MacWebSession, viewport: WebViewport?)
     -> some View
   {
+    let pageVisible = isVisible && session.loadFailure == nil
     if let viewport, viewport.preset != .responsive {
       ScrollView([.horizontal, .vertical]) {
-        HostedWebView(session: session, url: pane.url)
+        HostedWebView(session: session, url: pane.url, isVisible: pageVisible)
           .frame(width: CGFloat(viewport.width), height: CGFloat(viewport.height))
       }
       .background(MacTheme.face)
       .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
     } else {
-      HostedWebView(session: session, url: pane.url)
+      HostedWebView(session: session, url: pane.url, isVisible: pageVisible)
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
     }
   }
 
   private func navigate(url: String?, action: WebNavigationAction?) {
+    addressEdited = false
     host.session(for: pane)?.noteHumanInput()
     Task {
       do {
         _ = try await client.navigateWeb(paneId: pane.paneId, url: url, action: action)
       } catch {
+        if !addressEdited { address = pane.url ?? "" }
         client.problem = error.localizedDescription
       }
     }
@@ -114,13 +137,14 @@ struct WebPaneSurface: View {
   }
 }
 
-private struct WebControlBadge: View {
+private struct WebControlBadgeView: View {
   let session: MacWebSession
   let view: WebPaneView?
   let url: String?
 
   var body: some View {
-    if session.humanHasControl {
+    switch badge {
+    case .yourTurn:
       Button(action: session.handBack) {
         Label("Your turn · Hand control back", systemImage: "hand.raised.fill")
           .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
@@ -131,25 +155,31 @@ private struct WebControlBadge: View {
       }
       .buttonStyle(.plain)
       .padding(MacTheme.Space.x12)
-    } else if session.agentCommandRunning || view?.agentDriving == true {
-      Label("Agent driving · \(domain)", systemImage: "cursorarrow.motionlines")
+    case .agentDriving(let words):
+      Label(words, systemImage: "cursorarrow.motionlines")
         .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
         .foregroundStyle(MacTheme.accent)
         .padding(.horizontal, MacTheme.Space.x10)
         .frame(height: 28)
         .paneCard(radius: MacTheme.Radius.pill)
         .padding(MacTheme.Space.x12)
+    case .nothing:
+      EmptyView()
     }
   }
 
-  private var domain: String {
-    view?.drivingDomain ?? URL(string: url ?? "")?.host ?? "web pane"
+  private var badge: WebControlBadge {
+    WebControlBadge(
+      personHasControl: session.humanHasControl,
+      agentActive: session.agentCommandRunning || view?.agentDriving == true,
+      domain: view?.drivingDomain, address: url)
   }
 }
 
 private struct WebNavigationBar: View {
   let client: EngineClient
   @Binding var address: String
+  @Binding var addressEdited: Bool
   let pane: Pane
   let session: MacWebSession
   let navigate: (String?, WebNavigationAction?) -> Void
@@ -160,6 +190,10 @@ private struct WebNavigationBar: View {
   @State private var inspectorPresented = false
   @State private var findText = ""
   @State private var findMatched: Bool?
+  @State private var addressRowWidth: CGFloat = 0
+  @State private var addressWidth: CGFloat = 0
+  @State private var serverLabelWidth: CGFloat = 0
+  @FocusState private var addressFocused: Bool
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x8) {
@@ -285,7 +319,7 @@ private struct WebNavigationBar: View {
     let panel = NSSavePanel()
     panel.allowedContentTypes = [.png]
     panel.nameFieldStringValue = "screenshot.png"
-    guard panel.runModal() == .OK, let url = panel.url else { return }
+    guard panel.runModalLettingQuit() == .OK, let url = panel.url else { return }
     try data.write(to: url, options: .atomic)
   }
 
@@ -350,22 +384,55 @@ private struct WebNavigationBar: View {
     HStack(spacing: MacTheme.Space.x6) {
       Image(systemName: secure ? "lock.fill" : "exclamationmark.triangle.fill")
         .foregroundStyle(secure ? MacTheme.muted : MacTheme.warning)
-      TextField("Address", text: $address)
-        .textFieldStyle(.plain)
-        .font(MacTheme.mono(MacTheme.TypeScale.small))
-        .simultaneousGesture(TapGesture().onEnded { session.noteHumanInput() })
-        .onSubmit { navigate(address, nil) }
-        .keepsHostPathsOut(of: $address, for: client)
-      if let label = serverLabel {
-        Text(label)
-          .font(MacTheme.ui(MacTheme.TypeScale.micro))
-          .foregroundStyle(MacTheme.muted)
-          .lineLimit(1)
+      HStack(spacing: MacTheme.Space.x6) {
+        let editedAddress = Binding(
+          get: { address },
+          set: {
+            if $0 != address { addressEdited = true }
+            address = $0
+          })
+        TextField("Address", text: editedAddress)
+          .textFieldStyle(.plain)
+          .font(MacTheme.mono(MacTheme.TypeScale.small))
+          .lineLimit(1).truncationMode(.tail)
+          .focused($addressFocused)
+          .simultaneousGesture(TapGesture().onEnded { session.noteHumanInput() })
+          .onSubmit { navigate(address, nil) }
+          .onChange(of: addressFocused) { _, focused in
+            if !focused, addressEdited {
+              addressEdited = false
+              address = pane.url ?? ""
+            }
+          }
+          .keepsHostPathsOut(of: editedAddress, for: client)
+        if let label = serverLabel, showsServerLabel {
+          serverLabelText(label).foregroundStyle(MacTheme.muted)
+        }
+      }
+      .onGeometryChange(for: CGFloat.self, of: \.size.width) { addressRowWidth = $0 }
+      .background {
+        // Both texts at their whole widths, for `WebAddressFieldPlan`.
+        ZStack {
+          Text(address).font(MacTheme.mono(MacTheme.TypeScale.small)).fixedSize()
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { addressWidth = $0 }
+          serverLabelText(serverLabel ?? "")
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { serverLabelWidth = $0 }
+        }.hidden()
       }
     }
     .padding(.horizontal, MacTheme.Space.x10)
     .frame(height: 20)
     .paneWell(radius: MacTheme.Radius.pill)
+  }
+
+  private var showsServerLabel: Bool {
+    WebAddressFieldPlan.showsServerLabel(
+      fieldWidth: addressRowWidth, addressWidth: addressWidth, labelWidth: serverLabelWidth,
+      spacing: MacTheme.Space.x6)
+  }
+
+  private func serverLabelText(_ label: String) -> some View {
+    Text(label).font(MacTheme.ui(MacTheme.TypeScale.micro)).lineLimit(1).fixedSize()
   }
 
   private var secure: Bool { URL(string: pane.url ?? "")?.scheme == "https" }
@@ -478,6 +545,7 @@ private struct WebStatusBar: View {
       if let server {
         Text("Local server · port \(identifier: server.port) · pid \(identifier: server.pid)")
           .font(MacTheme.mono(MacTheme.TypeScale.micro))
+          .layoutPriority(-1)
       }
       if let viewport {
         Text("\(identifier: viewport.width) × \(identifier: viewport.height)")
@@ -494,6 +562,8 @@ private struct WebStatusBar: View {
         }
       }
       .buttonStyle(.plain)
+      // In a narrow pane the server's name gives way first: the counts say that something is wrong.
+      .layoutPriority(1)
       .help("Console and network activity")
       .popover(isPresented: $observationsPresented) {
         WebObservationPanel(session: session).overlayScrollersWithin()
@@ -501,6 +571,7 @@ private struct WebStatusBar: View {
       Text(sessionLabel)
         .font(MacTheme.ui(MacTheme.TypeScale.micro))
     }
+    .lineLimit(1)
     .foregroundStyle(MacTheme.muted)
     .padding(.horizontal, MacTheme.Space.x12)
     .frame(height: PaneLayoutContentMetrics.webStatusHeight)
@@ -627,12 +698,16 @@ private struct WebObservationPanel: View {
 private struct HostedWebView: NSViewRepresentable {
   let session: MacWebSession
   let url: String?
+  let isVisible: Bool
 
   func makeNSView(context: Context) -> WKWebView {
     session.webView
   }
 
   func updateNSView(_ webView: WKWebView, context: Context) {
+    session.onScreen = isVisible
+    // What is typed after the tab changes must not reach the page left behind.
+    if !isVisible { WebPagePersonInput.releaseKeyboard(of: webView) }
     session.loadIfNeeded(url)
   }
 }

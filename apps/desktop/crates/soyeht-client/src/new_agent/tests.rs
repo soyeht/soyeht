@@ -1,23 +1,11 @@
 use super::*;
+use crate::testing::case_harnesses;
 use serde_json::Value;
 
 const VECTORS: &str = include_str!("../../../../../../contracts/vectors/new-pane-form.json");
 
 fn vector() -> Value {
     serde_json::from_str(VECTORS).unwrap()
-}
-
-/// The harnesses a case lists, by name from the vector's catalogue.
-fn harnesses(vector: &Value, case: &Value) -> Vec<HarnessInfo> {
-    case["harnesses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|name| {
-            let entry = vector["catalogue"][name.as_str().unwrap()].clone();
-            serde_json::from_value(entry).unwrap()
-        })
-        .collect()
 }
 
 fn text(case: &Value, key: &str) -> String {
@@ -49,7 +37,7 @@ fn what_stops_an_agent_from_starting_is_what_the_vector_says() {
             Some(other) => panic!("unknown blocker {other}"),
         };
         assert_eq!(
-            form.blocker(&harnesses(&vector, case)),
+            form.blocker(&case_harnesses(&vector, case)),
             expected,
             "{}",
             case["name"]
@@ -77,7 +65,7 @@ fn the_chosen_agent_stays_while_it_can_run_and_otherwise_the_default_takes_its_p
             harness: text(case, "harness"),
             ..NewAgent::default()
         };
-        form.keep_or_choose_harness(&harnesses(&vector, case), case["preferred"].as_str());
+        form.keep_or_choose_harness(&case_harnesses(&vector, case), case["preferred"].as_str());
         assert_eq!(form.harness, text(case, "expected"), "{}", case["name"]);
     }
 }

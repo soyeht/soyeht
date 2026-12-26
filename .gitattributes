@@ -16,6 +16,9 @@
 *.gif binary
 *.pdf binary
 
+# Recorded terminal output that tests replay: its bytes are the fixture, carriage returns included.
+*.ansi -text
+
 # Outputs of contracts/generate.py: collapsed in review diffs. Regenerate them, never edit them.
 apps/desktop/crates/soyeht-desktop/src/theme/generated.rs linguist-generated=true
 apps/shared/Sources/SoyehtTheme/Generated.swift linguist-generated=true

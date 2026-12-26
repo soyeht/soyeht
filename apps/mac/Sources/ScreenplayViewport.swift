@@ -11,7 +11,8 @@ struct ScreenplayViewport: WritingScrollViewport {
   let pageSize: PaneLayoutSize
   let scale: Double
   @Binding var activeLine: UInt32
-  @Binding var targetLine: UInt32?
+  /// The jump the client holds: a new one draws the pane again.
+  let navigationTarget: EditorNavigationTarget?
   @Binding var editRequest: ScreenplayEditRequest?
   @Binding var hoveredLine: UInt32?
   @Binding var hoverY: CGFloat
@@ -21,12 +22,39 @@ struct ScreenplayViewport: WritingScrollViewport {
   @Binding var smartTypeSuggestions: [String]
   let onEditingActivity: () -> Void
 
-  @MainActor final class Coordinator: NSObject, NSTextViewDelegate, WritingViewportCoordinator {
+  @MainActor
+  final class Coordinator: WritingTextDelegate, WritingViewportCoordinator {
     var parent: ScreenplayViewport
-    private let textView = ScreenplayTextView()
-    private var text = WritingViewportText()
-    private var renderedRevision: String?
+    var client: EngineClient { parent.client }
+    var file: EditorFileView { parent.view }
+    let textView = ScreenplayTextView(usingTextLayoutManager: false)
+    let caret = EditorCaretKeeper()
+    private let pager = EditorPager()
+    private var pageView: WritingPageView?
+    private struct RangeKey: Equatable {
+      let source: String
+      let firstLine: UInt32
+      let structureKey: String
+      let assumedKinds: ScreenplayAssumedKinds
+    }
+
+    private struct StyleKey: Equatable {
+      let source: String
+      let firstLine: UInt32
+      let structureKey: String
+      let assumedKinds: ScreenplayAssumedKinds
+      let activeLine: UInt32
+      let focusMode: Bool
+      let theme: TerminalColorTheme
+    }
+
+    var text = WritingViewportText()
+    private var assumedKinds = ScreenplayAssumedKinds()
+    private var cachedRangeKey: RangeKey?
+    private var cachedElementRanges: [(kind: ScreenplayElementKind, range: NSRange)] = []
+    private var cachedVariantRanges: [NSRange] = []
     private var renderedTheme: TerminalColorTheme?
+    private var renderedStyleKey: StyleKey?
     private var applying = false
     private var appliedRequest: UUID?
     private weak var scrollView: NSScrollView?
@@ -34,8 +62,12 @@ struct ScreenplayViewport: WritingScrollViewport {
     init(_ parent: ScreenplayViewport) { self.parent = parent }
 
     func makeScrollView() -> NSScrollView {
-      let scroll = NSScrollView.writingScrollView(holding: textView)
+      let scroll = NSScrollView.writingScrollView()
       configure(scroll)
+      let pageView = WritingPageView(holding: textView, in: scroll, followsWidth: false)
+      self.pageView = pageView
+      listen()
+      turnPages(with: pager, on: pageView)
       NotificationCenter.default.addObserver(
         self, selector: #selector(viewportDidScroll(_:)),
         name: NSView.boundsDidChangeNotification, object: scroll.contentView)
@@ -44,24 +76,46 @@ struct ScreenplayViewport: WritingScrollViewport {
       return scroll
     }
 
+    func redraw() { if let scrollView { update(scrollView) } }
+
     func update(_ scrollView: NSScrollView) {
-      guard let viewport = parent.view.viewport else { return }
-      textView.applyWritingPalette()
+      let previousSource = text.source
+      let previousFirstLine = text.firstLine
+      guard let (viewport, taken, landing) = takePage() else { return }
+      pager.follow(viewport.file.fileId, in: parent.client)
       applyPageGeometry(scrollView)
-      let next = WritingViewportText(lines: viewport.lines, firstLine: viewport.fromLine)
-      let revision = "\(viewport.file.revision):\(viewport.fromLine):\(viewport.toLine)"
-      if revision != renderedRevision || renderedTheme != SoyehtThemeStore.shared.activeTheme {
-        text = next
-        renderedRevision = revision
-        renderedTheme = SoyehtThemeStore.shared.activeTheme
-        render(selection: text.clamped(textView.selectedRange()))
-      } else if parent.activeLine != currentLine() || focusApplied != parent.document.focusMode {
-        restyle(selection: text.clamped(textView.selectedRange()))
+      if text.source != previousSource || text.firstLine != previousFirstLine {
+        assumedKinds.apply(.pageChanged)
+      } else {
+        let hasPending =
+          parent.client.hasPendingWritingEdits(viewport.file.fileId)
+          || viewport.file.revision != parent.view.file.revision
+        assumedKinds.apply(
+          .structure(
+            revision: parent.structure.document.file.revision,
+            pageRevision: viewport.file.revision,
+            hasPendingEdits: hasPending))
       }
+      let theme = SoyehtThemeStore.shared.activeTheme
+      let selection = text.clamped(taken ?? textView.selectedRange())
+      let activeLine = caret.away?.line ?? text.line(utf16Offset: selection.location)
+      if taken != nil || renderedTheme != theme {
+        renderedTheme = theme
+        render(
+          selection: selection, page: taken == nil ? nil : viewport, landing: landing)
+      } else {
+        if renderedStyleKey != styleKey(activeLine: activeLine, theme: theme) {
+          restyle(selection: selection, activeLine: activeLine)
+        }
+        showCaretLine(in: parent.$activeLine)
+      }
+      if let landing { textView.showLanding(landing) }
       if let request = parent.editRequest, request.id != appliedRequest {
         appliedRequest = request.id
-        // Consume before applying so a remounted viewport can never replay this request.
-        parent.editRequest = nil
+        // Taken from the pane so a remounted viewport cannot replay it, once this update of
+        // the view is over: a write made inside it can be lost.
+        let held = parent.$editRequest
+        Task { if held.wrappedValue?.id == request.id { held.wrappedValue = nil } }
         if ScreenplayInteraction.editRequestMatchesViewport(
           requestFileId: request.fileId, requestRevision: request.revision,
           viewportFileId: parent.view.file.fileId,
@@ -70,15 +124,10 @@ struct ScreenplayViewport: WritingScrollViewport {
           apply(request)
         }
       }
-      if let line = parent.targetLine, line >= viewport.fromLine, line < viewport.toLine {
-        scroll(to: line)
-        parent.targetLine = nil
-      }
-      textView.hoverHandler = { [weak self, weak scrollView] point in
-        guard let self, let scrollView else { return }
-        hover(at: point, scroll: scrollView)
-      }
+      textView.hoverHandler = { [weak self] point in self?.hover(at: point) }
       publishElementMenuAnchor(deferred: true)
+      if text.holds(parent.view) { pager.drew(viewport) }
+      pager.needsPage()
     }
 
     private func applyPageGeometry(_ scrollView: NSScrollView) {
@@ -89,7 +138,7 @@ struct ScreenplayViewport: WritingScrollViewport {
       {
         textView.setFrameSize(NSSize(width: page.width, height: currentHeight))
       }
-      textView.minSize = page
+      pageView?.minimumHeight = page.height
       textView.maxSize = NSSize(width: page.width, height: .greatestFiniteMagnitude)
       if let container = textView.textContainer {
         let textWidth = max(0, page.width - 2 * textView.textContainerInset.width)
@@ -113,76 +162,96 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-      guard !applying, let position = text.position(utf16Offset: textView.selectedRange().location)
-      else { return }
+      guard !applying, let position = placeCaret() else { return }
       if parent.activeLine != position.line {
         parent.activeLine = position.line
-        restyle(selection: textView.selectedRange())
+        restyle(selection: textView.selectedRange(), activeLine: position.line)
       }
       publishElementMenuAnchor()
     }
 
-    func textView(
-      _ textView: NSTextView, shouldChangeTextIn range: NSRange, replacementString: String?
-    ) -> Bool {
-      replace(range, with: replacementString ?? "")
-      return false
+    override func edit(_ range: NSRange, _ replacement: String) {
+      if waits(range, replacement) { return }
+      make(parent.view.screenplayTyping(in: text, range: range, replacement: replacement))
     }
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+      if parent.client.does(commandSelector, of: textView, caret: caret, in: parent.view) {
+        return true
+      }
       if commandSelector == #selector(NSResponder.insertTab(_:)) {
         advance(tab: true)
         return true
       }
       if commandSelector == #selector(NSResponder.insertNewline(_:)) {
-        advance(tab: false)
+        insertNewline()
         return true
       }
       return false
     }
 
-    private var focusApplied: Bool {
-      guard let storage = textView.textStorage, storage.length > 0 else { return false }
-      return storage.attribute(.screenplayFocus, at: 0, effectiveRange: nil) as? Bool ?? false
+    private var structureKey: String {
+      let doc = parent.structure.document
+      return "\(doc.file.fileId):\(doc.file.revision):\(doc.sidecarRevision):"
+        + "\(parent.structure.elements.count):\(parent.structure.variants.count)"
     }
 
-    private func currentLine() -> UInt32 {
-      text.line(utf16Offset: textView.selectedRange().location)
+    private func styleKey(activeLine: UInt32, theme: TerminalColorTheme) -> StyleKey {
+      StyleKey(
+        source: text.source, firstLine: text.firstLine, structureKey: structureKey,
+        assumedKinds: assumedKinds, activeLine: activeLine,
+        focusMode: parent.document.focusMode, theme: theme)
+    }
+
+    private func cachedRanges() -> (
+      elements: [(kind: ScreenplayElementKind, range: NSRange)], variants: [NSRange]
+    ) {
+      let key = RangeKey(
+        source: text.source, firstLine: text.firstLine, structureKey: structureKey,
+        assumedKinds: assumedKinds)
+      if cachedRangeKey != key {
+        cachedElementRanges = text.elementRanges(in: parent.structure, assumed: assumedKinds)
+        cachedVariantRanges = text.variantRanges(in: parent.structure)
+        cachedRangeKey = key
+      }
+      return (cachedElementRanges, cachedVariantRanges)
     }
 
     private func advance(tab: Bool) {
-      let line = currentLine()
-      let kind = ScreenplayInteraction.element(at: line, in: parent.structure)?.kind ?? .action
-      guard
-        let edit = ScreenplayInteraction.advanceEdit(
-          source: text.source, cursor: textView.selectedRange().location, kind: kind, tab: tab)
-      else { return }
-      replace(edit.range, with: edit.replacement)
+      let line = caretLine
+      let kind = assumedKinds.kind(at: line, in: parent.structure) ?? .action
+      make(
+        parent.view.screenplayAdvance(
+          in: text, cursor: textView.selectedRange().location, kind: kind, tab: tab))
+    }
+
+    private func insertNewline() {
+      let line = caretLine
+      let kind = assumedKinds.kind(at: line, in: parent.structure) ?? .action
+      make(
+        parent.view.screenplayReturn(
+          in: text, selection: textView.selectedRange(), kind: kind))
     }
 
     private func apply(_ request: ScreenplayEditRequest) {
-      replaceCurrentLine(with: request.text, as: request.kind)
+      if parent.client.keeps({ [weak self] in self?.apply(request) }, for: caret) { return }
+      let line = text.contentRange(atLocation: textView.selectedRange().location)
+      make(
+        parent.view.screenplayLine(in: text, range: line, words: request.text, as: request.kind))
     }
 
-    private func replaceCurrentLine(with newText: String?, as kind: ScreenplayElementKind) {
-      let contentRange = text.contentRange(atLocation: textView.selectedRange().location)
-      let current = (text.source as NSString).substring(with: contentRange)
-      let formatted = ScreenplayInteraction.formattedLine(newText ?? current, as: kind)
-      replace(contentRange, with: formatted)
-    }
-
-    private func replace(_ range: NSRange, with replacement: String) {
-      guard
-        let edit = ScreenplayInteraction.typingEdit(
-          source: text.source, firstLine: text.firstLine, range: range, replacement: replacement)
+    private func make(_ edit: ScreenplayTypingEdit?) {
+      guard let edit, parent.client.type(edit, in: &text, caret: caret, of: parent.view.file.fileId)
       else { return }
+      assumedKinds.apply(.localEdit(edit.wireEdit))
+      if let kind = edit.assumedKind { assumedKinds.assume(kind, at: edit.activeLine) }
       parent.onEditingActivity()
-      text.source = edit.source
-      applyLocalReplacement(range, with: replacement)
-      parent.client.enqueueEditorEdits(
-        fileId: parent.view.file.fileId, edits: [edit.wireEdit])
       parent.activeLine = edit.activeLine
-      restyle(selection: NSRange(location: edit.cursor, length: 0))
+      pageView?.replaceText {
+        applyLocalReplacement(edit.range, with: edit.wireEdit.text)
+        restyle(selection: NSRange(location: edit.cursor, length: 0), activeLine: edit.activeLine)
+      }
+      textView.scrollRangeToVisible(textView.selectedRange())
     }
 
     private func applyLocalReplacement(_ range: NSRange, with replacement: String) {
@@ -192,28 +261,50 @@ struct ScreenplayViewport: WritingScrollViewport {
       applying = false
     }
 
-    private func render(selection: NSRange) {
+    private func render(
+      selection: NSRange, page: FileReadResult? = nil, landing: NSRange? = nil
+    ) {
       applying = true
-      textView.textStorage?.setAttributedString(
-        ScreenplayStyle.attributed(
-          text, activeLine: parent.activeLine,
-          focus: parent.document.focusMode, structure: parent.structure))
-      textView.setSelectedRange(text.clamped(selection))
-      ensurePageLayout()
+      let clamped = text.clamped(selection)
+      let activeLine = caret.away?.line ?? text.line(utf16Offset: clamped.location)
+      let ranges = cachedRanges()
+      let styled = ScreenplayStyle.attributed(
+        text, activeLine: activeLine, focus: parent.document.focusMode,
+        elements: ranges.elements, variants: ranges.variants)
+      renderedStyleKey = styleKey(
+        activeLine: activeLine, theme: SoyehtThemeStore.shared.activeTheme)
+      pageView?.replaceText(with: page, landing: landing) {
+        textView.textStorage?.setAttributedString(styled)
+        textView.setSelectedRange(clamped)
+        ensurePageLayout()
+      }
+      textView.needsDisplay = true
+      applying = false
+      showCaretLine(in: parent.$activeLine)
+      publishElementMenuAnchor(deferred: true)
+    }
+
+    private func restyle(selection: NSRange, activeLine: UInt32) {
+      guard let storage = textView.textStorage, storage.string == text.source else {
+        render(selection: selection)
+        return
+      }
+      let key = styleKey(activeLine: activeLine, theme: SoyehtThemeStore.shared.activeTheme)
+      let ranges = cachedRanges()
+      let styled = ScreenplayStyle.attributed(
+        text, activeLine: activeLine, focus: parent.document.focusMode,
+        elements: ranges.elements, variants: ranges.variants)
+      renderedStyleKey = key
+      applying = true
+      pageView?.replaceText { restyle(storage, as: styled, selection: selection) }
       textView.needsDisplay = true
       applying = false
       publishElementMenuAnchor(deferred: true)
     }
 
-    private func restyle(selection: NSRange) {
-      guard let storage = textView.textStorage, storage.string == text.source else {
-        render(selection: selection)
-        return
-      }
-      let styled = ScreenplayStyle.attributed(
-        text, activeLine: parent.activeLine,
-        focus: parent.document.focusMode, structure: parent.structure)
-      applying = true
+    private func restyle(
+      _ storage: NSTextStorage, as styled: NSAttributedString, selection: NSRange
+    ) {
       storage.beginEditing()
       if storage.length > 0 {
         storage.setAttributes([:], range: NSRange(location: 0, length: storage.length))
@@ -226,9 +317,6 @@ struct ScreenplayViewport: WritingScrollViewport {
       storage.endEditing()
       textView.setSelectedRange(text.clamped(selection))
       ensurePageLayout()
-      textView.needsDisplay = true
-      applying = false
-      publishElementMenuAnchor(deferred: true)
     }
 
     private func ensurePageLayout() {
@@ -243,7 +331,7 @@ struct ScreenplayViewport: WritingScrollViewport {
       layout.ensureLayout(for: container)
     }
 
-    private func hover(at point: NSPoint, scroll: NSScrollView) {
+    private func hover(at point: NSPoint) {
       guard let container = textView.textContainer, let layout = textView.layoutManager else {
         return
       }
@@ -262,26 +350,24 @@ struct ScreenplayViewport: WritingScrollViewport {
       let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
       parent.hoveredLine = position.line
       parent.hoverY =
-        rect.midY + textView.textContainerOrigin.y - scroll.contentView.bounds.origin.y
-    }
-
-    private func scroll(to line: UInt32) {
-      guard let location = text.utf16Location(ofLine: line) else { return }
-      textView.placeCaret(at: location)
-      parent.activeLine = line
-      publishElementMenuAnchor(deferred: true)
+        rect.midY + textView.textContainerOrigin.y - visibleText.minY
     }
 
     @objc private func viewportDidScroll(_ notification: Notification) {
       publishElementMenuAnchor()
+      pager.needsPage()
     }
+
+    /// What is on screen, in the text view's own coordinates.
+    private var visibleText: NSRect { pageView?.visibleText ?? textView.visibleRect }
 
     private func publishElementMenuAnchor(deferred: Bool = false) {
       if deferred {
         Task { @MainActor [weak self] in self?.publishElementMenuAnchor() }
         return
       }
-      guard let scrollView else {
+      // The controls belong to the line of the caret.
+      guard caret.away == nil else {
         hideInlineControls()
         return
       }
@@ -295,9 +381,10 @@ struct ScreenplayViewport: WritingScrollViewport {
       let lineText = raw.substring(with: contentRange)
       let showingElementMenu = MacPaneLayoutMetrics.chromePolicy.showsScreenplayElementMenu(
         lineText: lineText, selectionLength: selection.length)
-      let smartTypeKind = ScreenplayInteraction.suggestionKind(
-        at: text.position(utf16Offset: selection.location)?.line ?? parent.activeLine,
-        in: parent.structure)
+      let currentLine = text.position(utf16Offset: selection.location)?.line ?? parent.activeLine
+      let smartTypeKind =
+        assumedKinds.kind(at: currentLine)
+        ?? ScreenplayInteraction.suggestionKind(at: currentLine, in: parent.structure)
       let smartTypeSuggestions =
         showingElementMenu
         ? Array(
@@ -320,7 +407,7 @@ struct ScreenplayViewport: WritingScrollViewport {
         let glyph = layout.glyphIndexForCharacter(at: character)
         lineRect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
       }
-      let visible = scrollView.documentVisibleRect
+      let visible = visibleText
       let scale = CGFloat(parent.scale)
       let pageWidth = CGFloat(parent.pageSize.width) * scale
       let caretX =
@@ -369,7 +456,7 @@ struct ScreenplayViewport: WritingScrollViewport {
   }
 }
 
-@MainActor private final class ScreenplayTextView: HostFileTextView {
+@MainActor final class ScreenplayTextView: WritingDocumentTextView {
   var hoverHandler: ((NSPoint) -> Void)?
   private var hoverArea: NSTrackingArea?
 
@@ -391,14 +478,14 @@ struct ScreenplayViewport: WritingScrollViewport {
 @MainActor private enum ScreenplayStyle {
   static func attributed(
     _ text: WritingViewportText, activeLine: UInt32, focus: Bool,
-    structure: WritingStructureResult
+    elements: [(kind: ScreenplayElementKind, range: NSRange)], variants: [NSRange]
   ) -> NSAttributedString {
     let result = NSMutableAttributedString(
       string: text.source,
       attributes: [
         .font: MacTheme.screenplayNSFont(PaneLayoutContentMetrics.screenplayFontPointSize),
         .foregroundColor: NSColor(MacTheme.ink),
-        .paragraphStyle: ScreenplayLineStyle.basePageParagraph(), .screenplayFocus: focus,
+        .paragraphStyle: ScreenplayLineStyle.basePageParagraph(),
       ])
     let appearance = ScreenplayPageAppearance(
       boldFont: MacTheme.screenplayNSFont(
@@ -406,12 +493,12 @@ struct ScreenplayViewport: WritingScrollViewport {
       secondaryInk: NSColor(MacTheme.secondary),
       hiddenMarkerFont: MacTheme.screenplayNSFont(ScreenplayLineStyle.hiddenMarkerFontSize),
       hiddenMarkerInk: NSColor(MacTheme.face))
-    for (kind, range) in text.elementRanges(in: structure) {
+    for (kind, range) in elements {
       let line = ScreenplayLineStyle(
         kind: kind, line: result.attributedSubstring(from: range).string)
       line.apply(to: result, range: range, appearance: appearance)
     }
-    for range in text.variantRanges(in: structure) {
+    for range in variants {
       result.addAttributes(
         [
           .underlineStyle: NSUnderlineStyle.single.union(.patternDot).rawValue,
@@ -425,8 +512,4 @@ struct ScreenplayViewport: WritingScrollViewport {
     }
     return result
   }
-}
-
-extension NSAttributedString.Key {
-  fileprivate static let screenplayFocus = NSAttributedString.Key("soyeht.screenplay.focus")
 }

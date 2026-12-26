@@ -46,10 +46,17 @@ use {
 pub(super) const TOKEN_BYTES: usize = 32;
 pub(super) const NONCE_BYTES: usize = 32;
 pub(super) const PROOF_BYTES: usize = 32;
-/// How long a connection has, in all, to finish the exchange before it is dropped.
+/// How long a connection has, in all, to finish the exchange before it is dropped, however its
+/// bytes arrive.
 pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 /// Connections that may be mid-exchange at once. At the limit the oldest one is dropped to make
 /// room, so a connection that never answers cannot keep a good client out.
+///
+/// A connection that fails, or runs out of time, counts until it is closed. One that is dropped to
+/// make room stops counting at once, when it is shut down; its thread and its descriptor last
+/// until its read returns. That is at once on Unix. On Windows it was not verified, and the read
+/// ends at [`HANDSHAKE_TIMEOUT`] at the latest: the threads and descriptors are then at most these
+/// and one for each connection dropped in the last two seconds.
 pub(super) const MAX_PENDING: usize = 256;
 const MAGIC: &str = "soyeht-local-2";
 /// The second word of the secret file of a Unix socket (an endpoint file has a port there).
@@ -265,19 +272,29 @@ fn within<S: Proving>(stream: &S, deadline: Instant) -> io::Result<()> {
     stream.limit(Some(left))
 }
 
-/// Reads `N` bytes before `deadline`.
+/// Reads `N` bytes before `deadline`. What is left of it is set again for each read: a limit set
+/// once would start over with every byte, for a peer that sends them one at a time.
 fn receive<S, const N: usize>(stream: &S, deadline: Instant) -> io::Result<[u8; N]>
 where
     S: Proving,
     for<'a> &'a S: Read,
 {
-    within(stream, deadline)?;
     let mut bytes = [0; N];
-    (&*stream).read_exact(&mut bytes)?;
+    let mut filled = 0;
+    while filled < N {
+        within(stream, deadline)?;
+        match (&*stream).read(&mut bytes[filled..]) {
+            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
     Ok(bytes)
 }
 
-/// Writes `bytes` before `deadline`.
+/// Writes `bytes` before `deadline`. They are at most a nonce and a proof on a connection that
+/// has carried nothing else that way, so one write takes them all.
 fn send<S>(stream: &S, deadline: Instant, bytes: &[u8]) -> io::Result<()>
 where
     S: Proving,
@@ -548,6 +565,44 @@ mod tests {
             read_secret(&large).unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+    }
+
+    /// A peer that sends one byte at a time, each a moment after the one before and well within
+    /// the limit of a read, and never stops.
+    struct Dripping(std::cell::Cell<usize>);
+
+    const DRIP: Duration = Duration::from_millis(20);
+
+    impl Read for &Dripping {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(DRIP);
+            self.0.set(self.0.get() + 1);
+            buffer[0] = 0;
+            Ok(1)
+        }
+    }
+
+    impl Proving for Dripping {
+        fn limit(&self, _: Option<Duration>) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn duplicate(&self) -> io::Result<Self> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+
+        fn close(&self) {}
+    }
+
+    #[test]
+    fn a_peer_that_sends_a_byte_at_a_time_does_not_stretch_the_deadline() {
+        let peer = Dripping(std::cell::Cell::new(0));
+        // A quarter of the time the bytes take. A slow machine makes them take longer, so it can
+        // only end the exchange after fewer of them.
+        let deadline = Instant::now() + DRIP * NONCE_BYTES as u32 / 4;
+        let error = receive::<_, NONCE_BYTES>(&peer, deadline).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(peer.0.get() < NONCE_BYTES, "every byte was waited for");
     }
 
     #[test]

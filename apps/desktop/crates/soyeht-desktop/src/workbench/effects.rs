@@ -9,6 +9,7 @@ use soyeht_client::{
         TerminalScreen,
         settle::{Fit, SETTLE},
     },
+    state::problem::kind,
 };
 use std::time::Instant;
 
@@ -24,6 +25,8 @@ impl Workbench {
             return;
         }
         match effect {
+            Effect::Lost(paths) => self.state.report_lost(paths),
+            Effect::Say(text) => self.state.report(kind::EDITOR_NOT_DONE, text),
             Effect::Resync => {
                 if let Some(engine) = self.machines.engine() {
                     engine.resync();
@@ -77,7 +80,7 @@ impl Workbench {
         (rows, cols): (u16, u16),
         cx: &mut Context<Self>,
     ) {
-        let Some(current) = self.state.screen(pane_id).map(TerminalScreen::size) else {
+        let Some(current) = self.state.shown_screen(pane_id).map(TerminalScreen::size) else {
             return;
         };
         // A view smaller than the least screen the parser holds asks for that screen, so it is

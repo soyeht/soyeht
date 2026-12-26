@@ -66,10 +66,13 @@ struct PhonePaneBoardCard: View {
         client: client, paneId: pane.paneId,
         harnessControl: { PhoneHarnessMenu(client: client, paneId: pane.paneId) })
     case .terminal:
-      Text(pane.phrase)
-        .font(.caption).foregroundStyle(PhonePalette.secondary)
-        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, PaneInteriorMetrics.cardPadding)
+      HStack(spacing: PaneInteriorMetrics.tightSpacing) {
+        PhoneTerminalHarnessLabel(pane: pane)
+        Text(pane.phrase)
+          .font(.caption).foregroundStyle(PhonePalette.secondary)
+          .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      .padding(.horizontal, PaneInteriorMetrics.cardPadding)
       // Each terminal obeys its pane's size mode: following the Mac it reports nothing, so the
       // Mac's terminal is not reflowed; fitted it reports the size of its cell on the board.
       PhoneTerminal(
@@ -82,9 +85,7 @@ struct PhonePaneBoardCard: View {
     case .web:
       PhoneWebPane(client: client, pane: pane)
     case .editor, .writing:
-      ContentUnavailableView(
-        "Open on the computer", systemImage: "macbook",
-        description: Text("This pane is shown on the computer for now."))
+      PhoneComputerOnlyPane()
     }
   }
 }

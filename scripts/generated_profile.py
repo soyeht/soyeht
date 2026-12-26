@@ -23,6 +23,7 @@ PROFILES = {
             "ptyd": "com.soyeht.next.dev.ptyd"
         },
         "launchdPrefix": "com.soyeht.next.dev",
+        "powerdLabel": "com.soyeht.next.dev.powerd",
         "systemdUnits": {
             "engine": "soyeht-next-dev-engine.service",
             "ptyd": "soyeht-next-dev-ptyd.service"
@@ -55,6 +56,7 @@ PROFILES = {
             "ptyd": "com.soyeht.next.ptyd"
         },
         "launchdPrefix": "com.soyeht.next",
+        "powerdLabel": "com.soyeht.next.powerd",
         "systemdUnits": {
             "engine": "soyeht-next-engine.service",
             "ptyd": "soyeht-next-ptyd.service"

@@ -67,7 +67,8 @@ private func task(_ entry: JsonValue) throws -> TaskRecord {
     #expect(plan?.raceId == entry["plan"]["raceId"].string, "\(name)")
     #expect(plan?.keptTaskId == entry["plan"]["keptTaskId"].string, "\(name)")
     #expect(
-      plan?.cancelTaskIds == (try ContractVector.strings(entry["plan"]["cancelTaskIds"], "ids")),
+      plan?.others.map(\.taskId)
+        == (try ContractVector.strings(entry["plan"]["cancelTaskIds"], "ids")),
       "\(name)")
     #expect(
       plan?.closePaneIds == (try ContractVector.strings(entry["plan"]["closePaneIds"], "ids")),

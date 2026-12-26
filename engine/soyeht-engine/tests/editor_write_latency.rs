@@ -83,3 +83,64 @@ fn file_write_round_trips_answer_every_keystroke_in_order() {
         samples[samples.len() - 1],
     );
 }
+
+/// The words of an ordinary document, which the suite types into, and of a very long one.
+const DOCUMENT_WORDS: usize = 2_000;
+const LONG_DOCUMENT_WORDS: usize = 200_000;
+const TYPED_KEYS: i64 = 20;
+/// The most pages a key typed in an ordinary document may add. The checkpoint is due at 250 pages and
+/// a commit does it itself at 1000: at this rate the job has the time of 15 keys to come first.
+const PAGES_A_KEY: i64 = 50;
+
+/// What a typed key adds to the write-ahead log, which decides how soon a checkpoint is due
+/// (`soyeht_store::checkpoint`).
+#[test]
+fn a_typed_key_writes_a_bounded_number_of_pages_to_the_log() {
+    let words = if std::env::var_os("SOYEHT_EDITOR_WRITE_BENCH").is_some() {
+        LONG_DOCUMENT_WORDS
+    } else {
+        DOCUMENT_WORDS
+    };
+    let rig = Rig::new();
+    let project = rig.path.join("writing");
+    fs::create_dir_all(&project).unwrap();
+    let text = (1..=words)
+        .map(|word| if word % 12 == 0 { "words\n" } else { "words " })
+        .collect::<String>();
+    fs::write(project.join("draft.md"), &text).unwrap();
+    let mut client = rig.client();
+    let workspace = client.call(
+        "workspace.create",
+        json!({"name":"Writing","path":project,"idempotencyKey":"writing"}),
+    )["workspace"]["workspaceId"]
+        .clone();
+    let opened = client.call(
+        "file.open",
+        json!({"workspaceId":workspace,"path":"draft.md","idempotencyKey":"open"}),
+    );
+    let author = json!({"actor":{"role":"human_local","client":"runtime-test"},"name":"you"});
+    let mut revision = opened["file"]["revision"].clone();
+    let (probe, reader) = (rig.database_probe(), rig.database_probe());
+    reader.keep_log().unwrap();
+    let before = probe.log_pages().unwrap();
+    for key in 0..TYPED_KEYS {
+        let result = client.call(
+            "file.write",
+            json!({"fileId":opened["file"]["fileId"],"baseRevision":revision,"author":author,
+                "edits":[{"range":{"start":{"line":0,"column":0},"end":{"line":0,"column":0}},
+                    "text":"x"}],
+                "idempotencyKey":format!("key-{key}")}),
+        );
+        revision = result["file"]["revision"].clone();
+    }
+    let written = probe.log_pages().unwrap() - before;
+    eprintln!(
+        "typed key: document of {} bytes, {TYPED_KEYS} keys, {written} pages, {:.1} a key",
+        text.len(),
+        written as f64 / TYPED_KEYS as f64
+    );
+    assert!(written >= TYPED_KEYS, "every key is committed");
+    if words == DOCUMENT_WORDS {
+        assert!(written <= TYPED_KEYS * PAGES_A_KEY, "{written} pages");
+    }
+}

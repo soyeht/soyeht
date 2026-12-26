@@ -10,6 +10,8 @@ import uniffi.soyeht_android.CoreException
 import uniffi.soyeht_android.Link
 import uniffi.soyeht_android.Listener
 import uniffi.soyeht_android.MarkdownBlock
+import uniffi.soyeht_android.PairingListener
+import uniffi.soyeht_android.ApprovalCode
 import uniffi.soyeht_android.codeCopy
 import uniffi.soyeht_android.markdownBlocks
 import uniffi.soyeht_android.pairingOffer
@@ -18,8 +20,12 @@ import uniffi.soyeht_android.pairingOffer
 class CoreBindingsTest {
     private class Silent : Listener {
         override fun changed() = Unit
+    }
 
+    private class SilentPairing : PairingListener {
         override fun fingerprint(fingerprint: String) = Unit
+
+        override fun approvalCode(code: ApprovalCode) = Unit
 
         override fun waitingForApproval() = Unit
     }
@@ -43,7 +49,7 @@ class CoreBindingsTest {
 
     @Test
     fun aTextThatIsNotAPairingLinkIsRefusedInWords() {
-        val failure = runCatching { core().pair("https://example.com", "Phone") }.exceptionOrNull()
+        val failure = runCatching { core().pair("https://example.com", "Phone", SilentPairing()) }.exceptionOrNull()
         assertTrue(failure is CoreException.Failed)
         assertTrue((failure as CoreException.Failed).reason.contains("pairing link"))
     }

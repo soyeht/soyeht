@@ -10,14 +10,14 @@ use crate::Error;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use soyeht_protocol::{
-    ErrorKind, MoveInfo, MoveStatusParams, MoveStatusResult, Request, client_policy,
+    ErrorKind, MoveInfo, MoveState, MoveStatusParams, MoveStatusResult, Request, client_policy,
 };
 use std::time::Duration;
 
 /// How long to wait for an event before reading the engine's status.
-const UPDATE_WAIT: Duration = Duration::from_secs(1);
+const UPDATE_WAIT: Duration = Duration::from_millis(client_policy::MOVE_UPDATE_WAIT_MS);
 /// How long to wait before asking an engine again that did not answer.
-const RETRY_PAUSE: Duration = Duration::from_secs(1);
+pub(super) const RETRY_PAUSE: Duration = Duration::from_millis(client_policy::MOVE_RETRY_PAUSE_MS);
 
 /// Why a step stopped.
 #[derive(Debug)]
@@ -33,6 +33,9 @@ pub(super) enum Halt {
 pub(super) enum Persist {
     /// Until the person cancels.
     Patient,
+    /// Until the person cancels or a request's own time (`requestTimeoutMs`) has passed since the
+    /// first try, and then the failure is the answer: a read that a cancel waits for.
+    Bounded,
     /// This many more times, and then the failure is the answer.
     Times(u64),
     /// Once, as a look at an engine: a failure to answer is the answer, and it does not move the
@@ -103,8 +106,9 @@ impl Call<'_, '_> {
         persist: Persist,
         attempt: impl Fn() -> crate::Result<Value>,
     ) -> Result<Value, Halt> {
+        let began = self.time.now_ms();
         let mut left = match persist {
-            Persist::Patient => None,
+            Persist::Patient | Persist::Bounded => None,
             Persist::Times(times) => Some(times),
             Persist::Probe => Some(0),
         };
@@ -132,6 +136,12 @@ impl Call<'_, '_> {
                     match left.as_mut() {
                         Some(0) => return Err(Halt::Failed(error)),
                         Some(times) => *times -= 1,
+                        None if matches!(persist, Persist::Bounded)
+                            && self.time.now_ms().saturating_sub(began)
+                                >= client_policy::REQUEST_TIMEOUT_MS =>
+                        {
+                            return Err(Halt::Failed(error));
+                        }
                         None => {}
                     }
                     self.time.pause(RETRY_PAUSE);
@@ -152,10 +162,22 @@ impl Call<'_, '_> {
             move_id: Some(move_id.to_owned()),
         });
         match self.ask::<MoveStatusResult>(end, &request, persist) {
-            Ok(status) => Ok(status
-                .moves
-                .into_iter()
-                .find(|info| info.move_id == move_id)),
+            Ok(status) => {
+                let found = status
+                    .moves
+                    .into_iter()
+                    .find(|info| info.move_id == move_id);
+                if end == End::Source
+                    && let Some(info) = &found
+                {
+                    match info.state {
+                        MoveState::Committed => self.note_committed(move_id),
+                        MoveState::Released => self.clear_committed(move_id),
+                        _ => {}
+                    }
+                }
+                Ok(found)
+            }
             Err(Halt::Failed(Error::Remote(remote))) if remote.data.kind == ErrorKind::NotFound => {
                 Ok(None)
             }
@@ -165,7 +187,8 @@ impl Call<'_, '_> {
 
     /// Waits until `decide` accepts what `end` says of the move. An event is read as it arrives;
     /// when none comes, the engine's status is, so an event that was lost on a connection that
-    /// dropped does not stop the move.
+    /// dropped does not stop the move. If the engine answers that it no longer holds the move, the
+    /// wait ends with a failure.
     pub(super) fn wait_for<T>(
         &self,
         end: End,
@@ -182,10 +205,17 @@ impl Call<'_, '_> {
                     return Ok(found);
                 }
             }
-            if let Some(info) = self.status(end, move_id, Persist::Patient)?
-                && let Some(found) = decide(&Seen::from(info))
-            {
-                return Ok(found);
+            match self.status(end, move_id, Persist::Patient)? {
+                Some(info) => {
+                    if let Some(found) = decide(&Seen::from(info)) {
+                        return Ok(found);
+                    }
+                }
+                None => {
+                    return Err(Halt::Failed(Error::Invalid(
+                        "the engine does not hold this move",
+                    )));
+                }
             }
         }
     }

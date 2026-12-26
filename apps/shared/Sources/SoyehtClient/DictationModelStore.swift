@@ -18,6 +18,31 @@ public enum DictationModelStage: Equatable, Sendable {
 public typealias DictationModelInstaller =
   @Sendable (_ report: @escaping @Sendable (DictationModelStage) -> Void) async throws -> Void
 
+/// A copy of a model that an earlier build saved where the app no longer reads.
+public struct OlderModelCopy: Sendable {
+  public struct Found: Equatable, Sendable {
+    public let bytes: Int64
+    /// The folders that removing it deletes, as a person reads them.
+    public let folder: String
+
+    public init(bytes: Int64, folder: String) {
+      self.bytes = bytes
+      self.folder = folder
+    }
+  }
+
+  /// The copy, or nil when there is none.
+  public let find: @Sendable () -> Found?
+  public let remove: @Sendable () throws -> Void
+
+  public init(
+    find: @escaping @Sendable () -> Found?, remove: @escaping @Sendable () throws -> Void
+  ) {
+    self.find = find
+    self.remove = remove
+  }
+}
+
 /// The model an engine needs on disk before it can listen. An engine with a model is an engine
 /// that requires an install: nothing downloads until the person asks for it.
 public struct DictationModelInfo: Sendable {
@@ -34,12 +59,13 @@ public struct DictationModelInfo: Sendable {
   public let isInstalled: @Sendable () -> Bool
   /// Deletes the downloaded files and drops the loaded model.
   public let remove: @Sendable () throws -> Void
+  public let olderCopy: OlderModelCopy?
 
   public init(
     sizeDescription: String, licenseName: String, licenseURL: URL? = nil,
     commercialUse: Bool = true, install: @escaping DictationModelInstaller,
     isInstalled: @escaping @Sendable () -> Bool,
-    remove: @escaping @Sendable () throws -> Void
+    remove: @escaping @Sendable () throws -> Void, olderCopy: OlderModelCopy? = nil
   ) {
     self.sizeDescription = sizeDescription
     self.licenseName = licenseName
@@ -48,6 +74,7 @@ public struct DictationModelInfo: Sendable {
     self.install = install
     self.isInstalled = isInstalled
     self.remove = remove
+    self.olderCopy = olderCopy
   }
 }
 
@@ -76,6 +103,8 @@ public enum DictationModelPhase: Equatable, Sendable {
   public private(set) var isInstalled: Bool
   /// Why the last removal failed, until the next one succeeds.
   public private(set) var removalFailure: String?
+  /// A copy an earlier build left on disk, until the person removes it.
+  public private(set) var olderCopy: OlderModelCopy.Found?
   @ObservationIgnored private let info: DictationModelInfo
   @ObservationIgnored private var running: Task<Void, Never>?
   /// Which run is current, so a run that was cancelled never reports over the next one.
@@ -85,6 +114,7 @@ public enum DictationModelPhase: Equatable, Sendable {
   public init(_ info: DictationModelInfo) {
     self.info = info
     isInstalled = info.isInstalled()
+    olderCopy = info.olderCopy?.find()
   }
 
   public var isReady: Bool { phase == .ready }
@@ -141,8 +171,26 @@ public enum DictationModelPhase: Equatable, Sendable {
       isInstalled = false
       phase = .notInstalled
     } catch {
-      removalFailure = error.localizedDescription
+      removalFailed(error, event: "dictation_model_not_removed")
     }
+  }
+
+  /// Deletes the copy an earlier build left, at the person's request.
+  public func removeOlderCopy() {
+    guard let left = info.olderCopy else { return }
+    do {
+      try left.remove()
+      removalFailure = nil
+    } catch {
+      removalFailed(error, event: "dictation_older_model_not_removed")
+    }
+    olderCopy = left.find()
+  }
+
+  /// The row says what the system said; the log only what kind of error it was.
+  private func removalFailed(_ error: any Error, event: String) {
+    removalFailure = error.localizedDescription
+    ClientDiagnostics.failed(event, kind: error)
   }
 
   private func run(starting stage: DictationModelPhase) {

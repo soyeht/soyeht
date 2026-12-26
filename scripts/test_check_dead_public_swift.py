@@ -51,6 +51,7 @@ class DeadPublicSwiftTests(unittest.TestCase):
         for relative in (
             "apps/shared/Sources/Client",
             "apps/shared/Tests/ClientTests",
+            "apps/mac/PerformanceUITests",
             "apps/mac/Sources",
             "apps/ios/Sources",
             "contracts/swift/Sources/Protocol",
@@ -61,6 +62,9 @@ class DeadPublicSwiftTests(unittest.TestCase):
         (root / "apps/ios/Sources/App.swift").write_text("func run() { Used().usedByAShop() }\n")
         (root / "apps/shared/Tests/ClientTests/ClientTests.swift").write_text(
             "func test() { Used().usedByATest() }\n"
+        )
+        (root / "apps/mac/PerformanceUITests/Meter.swift").write_text(
+            "func measure() { Used().usedByATest() }\n"
         )
         (root / "contracts/swift/Sources/Protocol/Generated.swift").write_text(
             "func generated() { Used().usedByTheLibrary() }\n"
@@ -74,6 +78,7 @@ class DeadPublicSwiftTests(unittest.TestCase):
         self.assertEqual(
             self.names(self.fixture()),
             [
+                "usedByATest",
                 "dead",
                 "deadStatic",
                 "deadProperty",
@@ -89,10 +94,17 @@ class DeadPublicSwiftTests(unittest.TestCase):
             ],
         )
 
-    def test_a_reference_from_a_test_the_mac_the_phone_or_the_generated_code_keeps_a_name(self):
+    def test_a_reference_from_the_mac_the_phone_or_the_generated_code_keeps_a_name(self):
         names = self.names(self.fixture())
-        for used in ("usedByTheMac", "usedByAShop", "usedByATest", "usedByTheLibrary"):
+        for used in ("usedByTheMac", "usedByAShop", "usedByTheLibrary"):
             self.assertNotIn(used, names)
+
+    def test_a_file_named_after_tests_outside_a_test_directory_is_production_code(self):
+        root = self.fixture()
+        (root / "apps/mac/Sources/RunTests.swift").write_text(
+            "func run() { Used().usedByATest() }\n"
+        )
+        self.assertNotIn("usedByATest", self.names(root))
 
     def test_a_name_after_a_url_string_on_the_same_line_is_still_a_reference(self):
         self.assertNotIn("calledAfterAUrl", self.names(self.fixture()))
@@ -155,7 +167,7 @@ class DeadPublicSwiftTests(unittest.TestCase):
 
     def test_an_unlisted_candidate_names_the_fix(self):
         messages = problems(self.fixture(), {})
-        self.assertEqual(len(messages), 12)
+        self.assertEqual(len(messages), 13)
         self.assertIn("make it internal", messages[0])
 
     def test_the_repository_has_no_dead_public_declaration(self):

@@ -62,6 +62,17 @@ impl RotatingFile {
         Ok(())
     }
 
+    /// Opens the file again after a write or a rotation that failed. A line that was cut in the
+    /// middle is ended, so that the next one starts on its own.
+    pub(super) fn reopen(&mut self) -> io::Result<()> {
+        let mut log = Self::open(&self.path, self.max_bytes, self.keep)?;
+        if log.written > self.written {
+            log.write_lines(b"\n")?;
+        }
+        *self = log;
+        Ok(())
+    }
+
     fn rotate(&mut self) -> io::Result<()> {
         if self.keep == 0 {
             self.file.set_len(0)?;
@@ -191,6 +202,25 @@ mod tests {
         assert_eq!(longest, LINE_MAX_BYTES);
         assert_eq!(text.len(), LINE_MAX_BYTES + "\nlast\n".len());
         assert!(text.ends_with("\nlast\n"));
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_line_cut_in_the_middle_is_ended_when_the_file_is_opened_again() {
+        let directory = scratch("reopen");
+        let path = directory.join("a.log");
+        let mut log = RotatingFile::open(&path, 10_000, 1).unwrap();
+        log.write_lines(b"first\n").unwrap();
+        log.reopen().unwrap();
+        log.write_lines(b"second\n").unwrap();
+        // What a write leaves when the disk is full after a part of the line.
+        append(&path).unwrap().write_all(b"cut").unwrap();
+        log.reopen().unwrap();
+        log.write_lines(b"third\n").unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "first\nsecond\ncut\nthird\n"
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 

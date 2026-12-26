@@ -13,6 +13,8 @@ enum MoveHalt: Error, Sendable {
 enum MovePersist: Sendable {
   /// Until the person cancels.
   case patient
+  /// Until the person cancels, or until this many milliseconds have passed since the first try.
+  case within(UInt64)
   /// This many more times, and then the failure is the answer.
   case times(UInt64)
   /// Once, as a look at an engine: a failure to answer is the answer, and it does not move the time
@@ -21,9 +23,9 @@ enum MovePersist: Sendable {
 }
 
 /// How long to wait for an event before reading the engine's status.
-private let updateWait = Duration.seconds(1)
+private let updateWait = Duration.milliseconds(ClientPolicy.moveUpdateWaitMs)
 /// How long to wait before asking an engine again that did not answer.
-let moveRetryPause = Duration.seconds(1)
+let moveRetryPause = Duration.milliseconds(ClientPolicy.moveRetryPauseMs)
 
 /// One call of the carrier: the carrier, and the person's hand on this call.
 struct MoveCall: Sendable {
@@ -61,9 +63,10 @@ struct MoveCall: Sendable {
   func send(
     _ end: MoveEnd, _ persist: MovePersist, _ attempt: () async throws -> JsonValue
   ) async -> Result<JsonValue, MoveHalt> {
+    let began = time.nowMs()
     var left: UInt64?
     switch persist {
-    case .patient: left = nil
+    case .patient, .within: left = nil
     case .times(let times): left = times
     case .probe: left = 0
     }
@@ -81,6 +84,11 @@ struct MoveCall: Sendable {
         if !lost {
           report(.unreachable(end))
           lost = true
+        }
+        if case .within(let limit) = persist,
+          moveElapsed(since: began, now: time.nowMs()) >= limit
+        {
+          return .failure(.failed(failure))
         }
         if let remaining = left {
           if remaining == 0 { return .failure(.failed(failure)) }
@@ -122,7 +130,16 @@ struct MoveCall: Sendable {
     let result: Result<MoveStatusResult, MoveHalt> = await ask(
       end, .moveStatus, MoveStatusParams(moveId: moveId), persist)
     switch result {
-    case .success(let status): return .success(status.moves.first { $0.moveId == moveId })
+    case .success(let status):
+      let found = status.moves.first { $0.moveId == moveId }
+      if end == .source, let found {
+        if found.state == .committed {
+          carrier.noteCommitted(moveId)
+        } else if found.state == .released {
+          carrier.clearCommitted(moveId)
+        }
+      }
+      return .success(found)
     case .failure(.failed(let failure)) where failure.isNotFound: return .success(nil)
     case .failure(let halt): return .failure(halt)
     }
@@ -130,7 +147,8 @@ struct MoveCall: Sendable {
 
   /// Waits until `decide` accepts what `end` says of the move. An event is read as it arrives; when
   /// none comes, the engine's status is, so an event that was lost on a connection that dropped
-  /// does not stop the move.
+  /// does not stop the move. If the engine answers that it no longer holds the move, the wait ends
+  /// with a failure.
   func waitFor<T: Sendable>(
     _ end: MoveEnd, _ moveId: String, _ decide: @Sendable (MoveSeen) -> T?
   ) async -> Result<T, MoveHalt> {
@@ -142,8 +160,10 @@ struct MoveCall: Sendable {
       }
       switch await status(end, moveId, .patient) {
       case .failure(let halt): return .failure(halt)
-      case .success(let info):
-        if let info, let found = decide(MoveSeen(info)) { return .success(found) }
+      case .success(.some(let info)):
+        if let found = decide(MoveSeen(info)) { return .success(found) }
+      case .success(nil):
+        return .failure(.failed(.invalid("the engine does not hold this move")))
       }
     }
   }

@@ -127,6 +127,13 @@ public enum WebReadStitch {
     guard width > 0, height > 0 else { return nativeScale }
     return min(nativeScale, (pixelBudget / (width * height)).squareRoot())
   }
+
+  /// One side of the stitched image in pixels, rounded down so that the two sides of a page scaled
+  /// to the budget never multiply past it. The millionth keeps a side that is a whole number of
+  /// pixels from losing one to how the scale was divided.
+  public static func outputSide(points: Double, scale: Double) -> Int {
+    max(1, Int((points * scale + 1e-6).rounded(.down)))
+  }
 }
 
 /// The value a `web.read` command returns. The engine adds `paneId` itself, so it is not here.

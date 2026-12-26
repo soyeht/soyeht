@@ -5,6 +5,7 @@
 //! `contracts/vectors/presentation.json`, which the Mac passes too (`WritingPresentationVectorTests`
 //! and `WritingLayoutPolicyTests`).
 
+use super::document::Change;
 use soyeht_protocol::WritingSlide;
 
 /// The title a slide shows: its heading, or the words that say it has none.
@@ -36,6 +37,48 @@ pub fn slide_at_line(slides: &[WritingSlide], line: u32) -> Option<u32> {
         .iter()
         .find(|slide| line >= slide.start_line && line <= slide.end_line)
         .map(|slide| slide.index)
+}
+
+/// The slide chosen for `line`, kept within `slides`: when `line` is not inside a slide, `current`
+/// stays only if it is still among `slides`, else it clamps to the last remaining slide (or `0`
+/// when none is left), matching `WritingSlideSelection.selectedIndex` on the Mac.
+pub fn selected_slide(slides: &[WritingSlide], line: u32, current: u32) -> u32 {
+    if let Some(index) = slide_at_line(slides, line) {
+        return index;
+    }
+    if slides.iter().any(|slide| slide.index == current) {
+        return current;
+    }
+    slides.last().map_or(0, |slide| slide.index)
+}
+
+/// Shifts slide line ranges after a text edit so rail navigation and active-slide tracking stay
+/// aligned before the engine's next `WritingStructure` returns.
+pub fn shift_slides(slides: &mut [WritingSlide], change: &Change) {
+    if slides.is_empty() {
+        return;
+    }
+    let (first, last) = (change.range.start.line, change.range.end.line);
+    let breaks = u32::try_from(change.text.matches('\n').count()).unwrap_or(u32::MAX);
+    if first == last && breaks == 0 {
+        return;
+    }
+    // Inserting lines at column 0 of a slide's exclusive `end_line` (the `---` divider) pushes the
+    // divider down, while inserting at column 0 of `start_line` keeps the new lines in that slide.
+    let head_empty = change.range.start.column == 0;
+    let shift = |line: u32, inclusive: bool| {
+        if line < first || (line == first && !inclusive) {
+            line
+        } else if line <= last {
+            first.saturating_add(breaks)
+        } else {
+            line.saturating_sub(last - first).saturating_add(breaks)
+        }
+    };
+    for slide in slides {
+        slide.start_line = shift(slide.start_line, false);
+        slide.end_line = shift(slide.end_line, head_empty);
+    }
 }
 
 /// A rectangle, from the top left of the area it is in.
@@ -340,6 +383,25 @@ mod tests {
                 .map(|index| u32::try_from(index).unwrap());
             assert_eq!(slide_at_line(&slides, line), want, "{}", case["name"]);
         }
+    }
+
+    #[test]
+    fn selected_slide_stays_within_remaining_slides_when_slides_change() {
+        let slide = |index: u32, start_line: u32, end_line: u32| WritingSlide {
+            index,
+            start_line,
+            end_line,
+            heading: String::new(),
+            notes: String::new(),
+            image_paths: Vec::new(),
+        };
+        let two = [slide(0, 0, 2), slide(1, 3, 5)];
+        // Slide 3 (index 2) was deleted while caret was past slide 2's end: clamps to slide 1.
+        assert_eq!(selected_slide(&two, 8, 2), 1);
+        // Caret inside a remaining slide selects that slide.
+        assert_eq!(selected_slide(&two, 1, 2), 0);
+        // Empty slides reset selection to 0.
+        assert_eq!(selected_slide(&[], 8, 2), 0);
     }
 
     #[test]

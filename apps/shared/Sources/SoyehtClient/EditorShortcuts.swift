@@ -25,10 +25,15 @@ public struct EditorShortcut: Equatable, Sendable {
 
   /// Toggle Project Panel: Cmd+Shift+E, Zed's project panel key.
   public static let projectPanel = EditorShortcut(key: "e", shift: true)
+
+  /// Discards the edits the engine refused and loads the current text: Cmd+Shift+Delete, in the
+  /// focused text and only while its typing is paused.
+  public static let discardRefusedEdits = EditorShortcut(key: "\u{7F}", shift: true)
 }
 
 #if os(macOS)
   import AppKit
+  import SoyehtProtocol
 
   extension EditorShortcut {
     public var modifierFlags: NSEvent.ModifierFlags {
@@ -52,15 +57,58 @@ public struct EditorShortcut: Equatable, Sendable {
   /// the text. Subclasses override `editorKeyEquivalent(with:)`, not `performKeyEquivalent`.
   @MainActor open class EditorKeyCommandTextView: HostFileTextView {
     public var onToggleSoftWrap: (() -> Void)?
+    /// Runs for `EditorShortcut.discardRefusedEdits`, only while the text cannot be edited.
+    public var onDiscardRefusedEdits: (() -> Void)?
+    /// Opens the find bar for what is selected. Its field is drawn a moment later, and the keys are
+    /// the field's from this call on.
+    public func openFind(
+      _ find: EditorFindController, replace: Bool, selection: SoyehtProtocol.TextRange?
+    ) {
+      let range = selectedRange()
+      let text = range.length > 0 ? (string as NSString).substring(with: range) : nil
+      find.present(replace: replace, selection: selection, selectedText: text)
+      guard let window, window.firstResponder === self else { return }
+      OverlayKeyboardView.rules.object(forKey: window)?.keyboard?.fieldComing()
+    }
 
     public final override func performKeyEquivalent(with event: NSEvent) -> Bool {
+      guard takesKeys, mayAnswerCommandKeys else { return false }
       if window?.firstResponder === self, EditorShortcut.softWrap.matches(event),
         let onToggleSoftWrap
       {
         onToggleSoftWrap()
         return true
       }
+      if window?.firstResponder === self, !isEditable,
+        EditorShortcut.discardRefusedEdits.matches(event), let onDiscardRefusedEdits
+      {
+        onDiscardRefusedEdits()
+        return true
+      }
       return editorKeyEquivalent(with: event)
+    }
+
+    /// The part of the top inset that stands for the lines of the file above the text held
+    /// (`EditorTextLayout.place`); the rest is the margin.
+    var linesAbove: CGFloat = 0
+
+    /// Where the text laid out so far ends in the view, with the margin below it.
+    var heldTextEnd: CGFloat {
+      guard textLayoutManager == nil, let layoutManager, let textContainer else { return 0 }
+      let margin = textContainerInset.height - linesAbove
+      return textContainerInset.height + layoutManager.usedRect(for: textContainer).maxY + margin
+    }
+
+    /// AppKit sizes the view to its text and leaves the top inset free below the text too. The
+    /// inset has the lines above the page in it (`linesAbove`), so without this the view
+    /// ends far past the last line of the file and a drag of the scroll bar lands on nothing.
+    ///
+    /// A new `minSize` comes here as well, with the height the view has, which has no such space
+    /// to take off. The view never gets shorter than its text: that would scroll it, and a line
+    /// just typed at the end of the file would leave the visible part.
+    public final override func setConstrainedFrameSize(_ desiredSize: NSSize) {
+      let height = max(desiredSize.height - linesAbove, heldTextEnd)
+      super.setConstrainedFrameSize(NSSize(width: desiredSize.width, height: height))
     }
 
     open func editorKeyEquivalent(with event: NSEvent) -> Bool {

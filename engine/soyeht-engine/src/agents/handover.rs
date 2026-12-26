@@ -65,10 +65,17 @@ fn package_of(
     let page = store
         .agent_transcript(pane, None, limits::TRANSCRIPT_PAGE_MESSAGES)
         .map_err(errors::storage)?;
+    // A prompt that still waits is not a delivered message, though the transcript may hold it
+    // already: the new session would answer it, and it would run once more from the queue. One that
+    // an earlier package carries may still come back to the queue.
+    let waiting = state
+        .early_rows
+        .of(state.queue.iter().chain(&state.carried));
     let mut owned: Vec<(Role, continuation::State, String)> = page
         .items
         .into_iter()
         .filter(|message| message.complete && message.kind == TranscriptKind::Message)
+        .filter(|message| !waiting.contains(message.local_id.as_str()))
         .filter_map(|message| match message.role {
             TranscriptRole::User => {
                 Some((Role::User, continuation::State::Delivered, message.text))
@@ -295,7 +302,7 @@ fn queue_identified(state: &mut State, id: String, package: String, timestamp: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::state::tests::state;
+    use crate::agents::{early_rows, state::tests::state};
     use soyeht_protocol::limits;
 
     fn queued_ids(state: &State) -> Vec<String> {
@@ -340,6 +347,26 @@ mod tests {
             CONTINUE_PROMPT,
             "The move interrupted your last turn. Continue where you stopped, if it is clear."
         );
+    }
+
+    /// Three prompts have their rows. One is in the queue, one is in a package whose turn has not
+    /// ended, so it may come back to the queue, and one has left the queue.
+    #[test]
+    fn a_package_leaves_out_what_is_queued_or_carried_and_was_written_already() {
+        let (core, root, mut state) =
+            early_rows::pane_with_rows(&["queued", "carried", "delivered-one"]);
+        let ids = queued_ids(&state);
+        state.remove(&ids[2]).unwrap();
+        state.carry(&ids[1..2]).unwrap();
+        let (text, _) = package(&core.store, "agent", "/w", &state, "Next", false)
+            .unwrap()
+            .unwrap();
+        assert!(text.contains("delivered-one"), "{text}");
+        assert!(
+            !text.contains("queued") && !text.contains("carried"),
+            "{text}"
+        );
+        crate::test_paths::remove_after(core, &root);
     }
 
     #[test]

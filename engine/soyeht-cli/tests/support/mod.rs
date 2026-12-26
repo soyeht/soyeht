@@ -19,6 +19,8 @@ pub fn start_in(
         .arg(directory)
         .args(arguments)
         .env_remove("XDG_CONFIG_HOME")
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_STATE_HOME")
         .env("HOME", home)
         // Only the stand-ins: the real service manager, with the real labels, is out of reach.
         .env("PATH", tools)

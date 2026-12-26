@@ -21,7 +21,7 @@ Mac, the iPad and the iPhone, and must live in Preferences.
   platforms, languages, whether it uses the vocabulary, its model (size, licence,
   installer, `isInstalled`, `remove`) when it needs an install, a runtime availability
   check, and a factory. "Requires install" is data: an engine requires an install exactly
-  when it has a model (`requiresInstall`).
+  when it has a model.
 - `DictationEngineRegistry` is the catalogue. Its first engine is the fallback: Apple's,
   which needs no download and runs everywhere the composer does.
 - `DictationCatalogue` (`apps/dictation`) is the app's list of engines. It is the only
@@ -59,6 +59,23 @@ cause of the crash fixed in #465).
 - At launch the app loads the models that are already installed (from disk, with no
   network). While one loads, or if it fails to load, Apple's engine keeps dictating and the
   mic says why.
+- Every downloaded model (this and the voice models of the avatar) is kept in a folder of the
+  app's own. On a Mac it is `speech-models` in the data directory, left out of backups, so
+  deleting the data with the app's uninstall deletes the models. On a phone or tablet it is in
+  the caches of the app's container, which goes with the app. The downloader's default folder
+  (`Library/Caches/qwen3-speech` on a Mac) is not used: it is not named after this app and
+  another one may share it, so no model is loaded from it or moved out of it. A Mac that
+  installed a model there before shows it as not installed and downloads it again on Install.
+  Its row says how much that older copy takes, where it is, and that the cache is shared, so
+  another app that uses the same speech library would download the model again after it is
+  removed. "Remove it" removes the model's folders there that carry the app's `.soyeht-installed`
+  mark, only when the person presses it, then `models/<organisation>`, `models` and
+  `qwen3-speech` itself, each only when that leaves it empty. The mark says that this app
+  completed a download there, not that no other app uses the files. Each profile downloads its
+  own.
+- There is no check of the free disk space before a download: the downloader reports a fraction
+  and not the size in advance. A full disk fails the download, and the row shows the system's
+  error with Retry.
 - Remove download deletes the model's files and drops it from memory. The engine is
   deselected and Apple's takes over. It is not offered while an install runs.
 - An engine that cannot run on the device is listed with the reason and cannot be picked.
@@ -84,7 +101,7 @@ parameters, cache-aware FastConformer encoder with an RNN-T decoder) through
 | | |
 | --- | --- |
 | Model | `aufklarer/Nemotron-3.5-ASR-Streaming-0.6B-CoreML-INT8`, a conversion of `nvidia/nemotron-3.5-asr-streaming-0.6b` |
-| Download | about 642 MB (encoder 592 MB, decoder 30 MB, joint 19 MB, tokenizer and vocabulary 0.6 MB), fetched once at runtime into the downloader's cache when the person presses Install. No weights are committed or bundled. A marker file written after a complete download and load is what "installed" means. |
+| Download | about 642 MB (encoder 592 MB, decoder 30 MB, joint 19 MB, tokenizer and vocabulary 0.6 MB), fetched once at runtime when the person presses Install. No weights are committed or bundled. A marker file written after a complete download and load is what "installed" means. |
 | Licence of the model | OpenMDW 1.1, the same as the NVIDIA model (https://openmdw.ai/license/1-1/) |
 | Licence of the runtime | `speech-swift`, Apache-2.0, pinned to one revision in `apps/dictation/Package.swift` |
 | Languages | 19 transcription-ready locales plus automatic detection |

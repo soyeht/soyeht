@@ -84,6 +84,10 @@ impl VoiceSession for LoopSession {
         self.voice_loop.reply_ended();
     }
 
+    fn set_awaiting_answer(&mut self, awaiting: bool) {
+        self.voice_loop.set_awaiting_answer(awaiting);
+    }
+
     fn interrupt(&mut self) {
         self.voice_loop.interrupt();
     }
@@ -251,6 +255,8 @@ mod tests {
             current,
             epoch: 0,
             active_prompt: None,
+            queued_prompts: false,
+            awaiting_answer: false,
             config: &config,
         };
         conversation.observe(look(false));

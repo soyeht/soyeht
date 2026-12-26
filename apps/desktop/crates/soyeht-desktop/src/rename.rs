@@ -36,7 +36,7 @@ impl Workbench {
             return;
         }
         self.commit_rename(cx);
-        self.menus.close();
+        self.close_menu(cx);
         let field = new_field(self.theme.palette(), cx);
         field.update(cx, |field, cx| field.insert(current, cx));
         cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| match event {
@@ -48,6 +48,7 @@ impl Workbench {
         // The first click of a double click asked to focus a pane on the next frame; on a slow
         // frame that would take the keyboard from the field the second click opens.
         self.focus_request = None;
+        self.field_request = None;
         window.focus(&field.focus_handle(cx), cx);
         self.rename = Some(Rename {
             target,

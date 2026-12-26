@@ -18,7 +18,7 @@
           do {
             _ = try await client.openWeb(
               workspaceId: workspaceId, url: target.absoluteString, select: false)
-          } catch { client.problem = error.localizedDescription }
+          } catch { client.tell(error) }
         }
       case .system(let target):
         client.openSystemLink(target) { UIApplication.shared.open($0) }

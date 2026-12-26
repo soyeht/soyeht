@@ -22,6 +22,9 @@ impl Core {
                 "Only a person may assign an agent role",
             ));
         }
+        if let Some(result) = self.repeated_mutation(connection, method::PANE_ROLE_SET, raw)? {
+            return Ok(result);
+        }
         if self
             .store
             .active_task_for_pane(&params.pane_id)
@@ -283,5 +286,23 @@ mod tests {
             core.panes["agent"].stored.instance_id.as_deref(),
             Some("instance-1")
         );
+    }
+
+    #[test]
+    fn repeating_pane_role_set_while_the_pane_restarts_replays_the_first_answer() {
+        let (mut core, directory) = core_with_agent(&[]);
+        let person = crate::test_panes::connect_as(&mut core, Role::HumanLocal, None);
+        let raw = json!({
+            "paneId": "agent",
+            "role": "chief",
+            "idempotencyKey": "set-chief"
+        });
+
+        let first = core.pane_role_set(&person, &raw).unwrap();
+        assert_ne!(core.panes["agent"].stored.pane.state, PaneState::Idle);
+        let repeated = core.pane_role_set(&person, &raw).unwrap();
+
+        assert_eq!(repeated, first);
+        crate::test_paths::remove_after(core, directory);
     }
 }

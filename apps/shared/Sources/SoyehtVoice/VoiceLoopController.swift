@@ -119,6 +119,17 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   @ObservationIgnored private var synthesizing: [Int: Task<SynthesizedSpeech, any Error>] = [:]
   @ObservationIgnored private var synthesisCount = 0
   @ObservationIgnored private var ticker: Task<Void, Never>?
+  /// A sentence was given to the audio and the system has not started it: nothing is heard of it.
+  @ObservationIgnored private var startingSentence = false
+  /// The person had begun to talk when the system started the sentence, so it was cut at once.
+  @ObservationIgnored private var gaveWay = false
+  /// The failure of the audio that `failure` says, until a sentence is heard again.
+  @ObservationIgnored private var playbackFailure: (any Error)?
+  /// The last sentence had no speaker to play on, and none was heard since.
+  package var lacksSpeaker: Bool {
+    failure != nil && failure == playbackFailure?.localizedDescription
+      && playbackFailure as? VoiceAudioError == .noOutput
+  }
   @ObservationIgnored private var heardOnInterruption: String?
 
   public init(
@@ -185,14 +196,16 @@ public enum VoiceLoopError: LocalizedError, Equatable {
 
   /// Asks for the microphone and speech recognition, then listens. Throws when the person refuses
   /// or the microphone is not available. A `stop` or a newer `start` that comes while the person is
-  /// answering the permission prompt cancels this one.
+  /// answering the permission prompt, or while the system opens the microphone, cancels this one.
   public func start() async throws {
     guard phase == .off else { return }
     startToken += 1
     let token = startToken
     switch await makeRecognizer().authorize() {
     case .authorized: break
-    case .denied(let reason), .unavailable(let reason): throw VoiceLoopError.notAuthorized(reason)
+    case .denied(let permission):
+      throw VoiceLoopError.notAuthorized(permission.refusal(.conversation))
+    case .unavailable(let reason): throw VoiceLoopError.notAuthorized(reason)
     }
     guard token == startToken, phase == .off else { return }
     await frontEnd.reset()
@@ -200,10 +213,17 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     let (samples, handoff) = AsyncStream.makeStream(of: [Float].self)
     let stamp = audioStamp
     stamp.reset()
-    try audio.start {
-      stamp.mark()
-      handoff.yield($0)
+    do {
+      try await audio.start {
+        stamp.mark()
+        handoff.yield($0)
+      }
+    } catch {
+      // Whoever cancelled this start has already let go of the audio.
+      guard token == startToken else { return }
+      throw error
     }
+    guard token == startToken, phase == .off else { return }
     clock = 0
     failure = nil
     feeding?.cancel()
@@ -264,7 +284,15 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   }
 
   /// The person pressed the key or clicked to stop the avatar, or to drop what they were saying.
-  public func interrupt() { send(.interrupt) }
+  public func interrupt() {
+    // The turn machine knows a sentence from the moment it is heard. One that the system is still
+    // starting for a reply nobody asked for by voice is stopped here.
+    if startingSentence, phase == .waiting {
+      stopPlayback()
+      cancelReply()
+    }
+    send(.interrupt)
+  }
 
   private func audioFailed(_ reason: String) {
     stop()
@@ -464,12 +492,17 @@ public enum VoiceLoopError: LocalizedError, Equatable {
           held = (sentence, heard)
           return
         }
-        try await play(heard, saying: sentence)
+        guard try await play(heard, saying: sentence) else {
+          held = (sentence, heard)
+          return
+        }
         played.append(sentence)
       } catch is CancellationError {
         return
       } catch {
-        failure = error.localizedDescription
+        // The same reason again (the speaker that is still held) is not news.
+        let reason = error.localizedDescription
+        if failure != reason { failure = reason }
       }
     }
   }
@@ -502,7 +535,42 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     return task
   }
 
-  private func play(_ speech: SynthesizedSpeech, saying sentence: String) async throws {
+  /// Plays one sentence to its end; false when it gave way to the person. The avatar speaks (the
+  /// state, the mouth, the sentence shown) from the moment the system has started it, so never for
+  /// one that did not start.
+  private func play(_ speech: SynthesizedSpeech, saying sentence: String) async throws -> Bool {
+    startingSentence = true
+    gaveWay = false
+    defer {
+      startingSentence = false
+      ticker?.cancel()
+      ticker = nil
+      outputLevel = 0
+      currentSpeech = nil
+      currentSentence = nil
+    }
+    do {
+      try await audio.play(speech) { [weak self] in self?.started(speech, saying: sentence) }
+    } catch {
+      try Task.checkCancellation()
+      playbackFailure = error
+      throw error
+    }
+    try Task.checkCancellation()
+    return !gaveWay
+  }
+
+  private func started(_ speech: SynthesizedSpeech, saying sentence: String) {
+    startingSentence = false
+    // The person began to talk while the system was starting the speaker.
+    guard Self.mayPlay.contains(machine.phase) else {
+      gaveWay = true
+      audio.stopPlayback()
+      return
+    }
+    // The speaker is back: what was said of it is no longer so.
+    if let playbackFailure, failure == playbackFailure.localizedDescription { failure = nil }
+    playbackFailure = nil
     currentSpeech = speech
     currentSentence = sentence
     send(.sentenceStarted(sentence))
@@ -514,15 +582,6 @@ public enum VoiceLoopError: LocalizedError, Equatable {
         }
       }
     }
-    defer {
-      ticker?.cancel()
-      ticker = nil
-      outputLevel = 0
-      currentSpeech = nil
-      currentSentence = nil
-    }
-    try await audio.play(speech)
-    try Task.checkCancellation()
   }
 
   private func updateOutputLevel() {

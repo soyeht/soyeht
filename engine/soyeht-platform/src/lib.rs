@@ -20,6 +20,7 @@
 //!   files, the file port), for the slow-hold log line.
 //! - [`log`]: one structured, escaped log line on standard error.
 //! - [`shutdown`]: when a stop is requested (the `tokio` feature).
+//! - `stop_request`: the same request for a program with no runtime (macOS and Linux).
 //! - [`power`]: keeping the computer awake while agents work (macOS, Windows and Linux; the screen
 //!   may still turn off).
 //! - [`process`]: ending a process together with everything it started (a process group on
@@ -54,6 +55,7 @@ pub mod hostname;
 pub mod library;
 pub mod local;
 pub mod log;
+pub mod motion;
 pub mod net;
 pub mod power;
 pub mod process;
@@ -63,6 +65,7 @@ pub mod session;
 #[cfg(feature = "tokio")]
 pub mod shutdown;
 pub mod stdio;
+pub mod stop_request;
 pub mod tailscale;
 pub mod terminal;
 #[cfg(any(test, feature = "test-support"))]

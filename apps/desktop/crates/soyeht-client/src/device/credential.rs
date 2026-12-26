@@ -276,6 +276,7 @@ mod tests {
         for cause in [
             "not_your_mac",
             "engine_identity_changed",
+            "connection_limit_reached",
             "timeout",
             "disconnected",
             "io:ConnectionRefused",

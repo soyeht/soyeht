@@ -75,6 +75,72 @@ import Testing
   #expect(client.writingDocuments[document.file.fileId]?.loadIdentity == loadIdentity)
 }
 
+@MainActor @Test func preferencesVariantsAndBeatsKeepLoadedStructureAndLimitFlag() async throws {
+  let (client, document) = loadedWritingClient(kind: .screenplay)
+  let fileId = document.file.fileId
+  client.writingDocuments[fileId]?.isPastLimits = true
+
+  var updated = document
+  updated.focusMode = true
+  client.requestStub = { method, _ in
+    switch method {
+    case .writingPreferencesSet:
+      return try .encoded(WritingPreferencesResult(document: updated))
+    case .writingVariantSelect:
+      return try .encoded(
+        WritingVariantResult(
+          document: updated,
+          variants: WritingLineVariants(lineId: "l1", line: 0, alternates: [], selectedIndex: 0)))
+    case .writingBeatPut:
+      return try .encoded(
+        WritingBeatResult(
+          document: updated,
+          beat: BeatCard(
+            beatId: "b1", title: "Hook", body: "", category: .story, order: 0, sceneId: nil)))
+    case .fileRead:
+      return try .encoded(
+        FileReadResult(
+          file: updated.file, source: .buffer, fromLine: 0, toLine: 1,
+          lines: [EditorLine(line: 0, text: "INT. CAFE - DAY", highlights: [])]))
+    case .writingStructure:
+      throw ClientFailure.remote(ErrorKind.not_found.rawValue, "structure unavailable")
+    default:
+      throw ClientFailure.invalidFrame
+    }
+  }
+
+  _ = try await client.setWritingPreferences(fileId: fileId, focusMode: true)
+  #expect(client.writingDocuments[fileId]?.document.focusMode == true)
+  #expect(client.writingDocuments[fileId]?.structure != nil)
+  #expect(client.writingDocuments[fileId]?.isPastLimits == true)
+  #expect(client.writingPaneLoad(document.file.paneId) == .ready)
+
+  await #expect(throws: ClientFailure.self) {
+    _ = try await client.selectWritingVariant(fileId: fileId, lineId: "l1", variantId: "v2")
+  }
+  #expect(client.writingDocuments[fileId]?.structure != nil)
+
+  await #expect(throws: ClientFailure.self) {
+    _ = try await client.putWritingBeat(
+      fileId: fileId, title: "Hook", body: "", category: .story, order: 0)
+  }
+  #expect(client.writingDocuments[fileId]?.structure != nil)
+}
+
+@MainActor private func loadedWritingClient(kind: WritingKind) -> (EngineClient, WritingDocument) {
+  let client = EngineClient(socket: "/tmp/writing-keep-structure.sock")
+  var document = writingDocument()
+  document.kind = kind
+  document.section = kind == .screenplay ? .screenplays : .texts
+  let page = FileReadResult(
+    file: document.file, source: .buffer, fromLine: 0, toLine: 1,
+    lines: [EditorLine(line: 0, text: "INT. CAFE - DAY", highlights: [])])
+  client.editorFiles[document.file.fileId] = EditorFileView(file: document.file, viewport: page)
+  client.writingDocuments[document.file.fileId] = WritingDocumentView(
+    document: document, structure: writingStructure(document))
+  return (client, document)
+}
+
 private func writingPane() -> Pane {
   Pane(
     paneId: "writing-pane", workspaceId: "workspace-1", name: "Opening", cwd: "/repo",

@@ -279,9 +279,13 @@ fn remember(file: &Path, value: &str) -> std::io::Result<()> {
 mod tests {
     use super::super::LaunchPathIssue;
     use super::*;
+    use crate::test_panes::Gate;
     use std::fs;
     use std::{
-        sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+        sync::{
+            LazyLock,
+            atomic::{AtomicBool, AtomicUsize, Ordering},
+        },
         time::Duration,
     };
 
@@ -408,12 +412,10 @@ mod tests {
         fs::remove_dir_all(&directory).unwrap();
     }
 
-    static REFRESH_GATE: AtomicBool = AtomicBool::new(false);
+    static REFRESHING: LazyLock<Gate> = LazyLock::new(|| Gate::new("the login shell"));
 
     fn refreshed_shell() -> LaunchPath {
-        while !REFRESH_GATE.load(Ordering::SeqCst) {
-            thread::sleep(Duration::from_millis(5));
-        }
+        REFRESHING.wait();
         good("/refreshed:/usr/bin")
     }
 
@@ -424,17 +426,13 @@ mod tests {
         let cache: &'static Cache = Box::leak(Box::new(Cache::new()));
         cache.answer(good("/previous:/usr/bin"), None);
         let refreshing = thread::spawn(move || cache.refresh(refreshed_shell));
-        thread::sleep(Duration::from_millis(50));
-        assert!(!refreshing.is_finished(), "the shell has not answered");
-        let started = std::time::Instant::now();
+        // The shell is being asked, and has not answered.
+        REFRESHING.wait_for_arrivals(1);
         assert_eq!(
             cache.resolution(refreshed_shell),
             good("/previous:/usr/bin")
         );
-        // A reader that waited would block until the gate opens below; the bound is loose so a
-        // busy host does not fail it.
-        assert!(started.elapsed() < Duration::from_secs(2));
-        REFRESH_GATE.store(true, Ordering::SeqCst);
+        REFRESHING.open();
         assert_eq!(refreshing.join().unwrap(), good("/refreshed:/usr/bin"));
         assert_eq!(
             cache.resolution(refreshed_shell),

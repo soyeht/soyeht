@@ -28,16 +28,20 @@ extension View {
 extension View {
   /// The page of a creation sheet: the canvas, a title, and Cancel and Create in the bar.
   func phoneCreatePage(
-    title: String, canCreate: Bool, identifier: String, create: @escaping () -> Void
+    title: String, canCreate: Bool, submitting: Bool = false, identifier: String,
+    create: @escaping () -> Void
   ) -> some View {
     modifier(
-      PhoneCreatePage(title: title, canCreate: canCreate, identifier: identifier, create: create))
+      PhoneCreatePage(
+        title: title, canCreate: canCreate, submitting: submitting, identifier: identifier,
+        create: create))
   }
 }
 
 private struct PhoneCreatePage: ViewModifier {
   let title: String
   let canCreate: Bool
+  let submitting: Bool
   let identifier: String
   let create: () -> Void
   @Environment(\.dismiss) private var dismiss
@@ -51,6 +55,7 @@ private struct PhoneCreatePage: ViewModifier {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) {
           Button("Cancel") { dismiss() }
+            .disabled(submitting)
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("Create", action: create)
