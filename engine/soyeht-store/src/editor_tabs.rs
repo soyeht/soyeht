@@ -73,13 +73,16 @@ impl Change<'_> {
     }
 
     /// Moves every editor file at `from` or below it to `to`, so open buffers,
-    /// drafts and local history follow a rename. A closed file that already
-    /// claimed a path under `to` belongs to an entry that no longer exists on
-    /// disk; it is dropped. A live one makes the move fail.
+    /// drafts and local history follow a rename. A closed or detached file that
+    /// already claimed a path under `to` belongs to an entry that no longer
+    /// exists on disk; it is dropped. A live one makes the move fail.
     pub fn move_editor_paths(&self, workspace_id: &str, from: &str, to: &str) -> Result<usize> {
+        if from == to {
+            return Ok(0);
+        }
         self.transaction.execute(
-            "DELETE FROM editor_files WHERE workspace_id=?1 AND (relative_path=?2 OR substr(relative_path,1,length(?2)+1)=?2||'/') AND pane_id IN (SELECT id FROM panes WHERE closed=1)",
-            params![workspace_id, to],
+            "DELETE FROM editor_files WHERE workspace_id=?1 AND (relative_path=?2 OR substr(relative_path,1,length(?2)+1)=?2||'/') AND NOT (relative_path=?3 OR substr(relative_path,1,length(?3)+1)=?3||'/') AND (pane_id IS NULL OR pane_id IN (SELECT id FROM panes WHERE closed=1))",
+            params![workspace_id, to, from],
         )?;
         let moved = self.transaction.execute(
             "UPDATE editor_files SET relative_path=?3||substr(relative_path,length(?2)+1) WHERE workspace_id=?1 AND (relative_path=?2 OR substr(relative_path,1,length(?2)+1)=?2||'/')",

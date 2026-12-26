@@ -27,10 +27,8 @@ extension EngineClient {
     } catch {
       // A workspace the engine no longer holds is on its way out of the replica (its close
       // event follows); its pane and its listing are not at fault, so nothing is raised.
-      if !Self.isNotFound(error) {
-        settleUnrequested(error, kind: "slash_skills", key: workspaceId)
-      }
-      return
+      if Self.isNotFound(error) { return }
+      settleUnrequested(error, kind: "slash_skills", key: workspaceId)
     }
     do {
       try await loadCommands(paneId: paneId)
@@ -66,7 +64,7 @@ extension EngineClient {
         name: name, description: description, instructions: instructions,
         workspaceId: workspaceId, idempotencyKey: UUID().uuidString)
     ).decoded(SkillMutationResult.self)
-    try await loadSkills(workspaceId: workspaceId)
+    await refreshSkills(workspaceId: workspaceId)
     return result.skill
   }
 
@@ -75,7 +73,17 @@ extension EngineClient {
       .skillsDelete,
       SkillsDeleteParams(
         name: skill.name, workspaceId: skill.workspaceId, idempotencyKey: UUID().uuidString))
-    try await loadSkills(workspaceId: skill.workspaceId)
+    await refreshSkills(workspaceId: skill.workspaceId)
+  }
+
+  private func refreshSkills(workspaceId: String?) async {
+    do {
+      try await loadSkills(workspaceId: workspaceId)
+    } catch {
+      if !Self.isNotFound(error) {
+        settleUnrequested(error, kind: "skills_refresh", key: workspaceId ?? "")
+      }
+    }
   }
 
   func applySlashEvent(_ eventName: EventName, _ params: JsonValue) throws {
@@ -93,7 +101,9 @@ extension EngineClient {
       }
     case .paneCommandsChanged:
       let event = try params.decoded(PaneCommandsChangedEvent.self)
-      guard slashSources.commands[event.paneId] != nil else { return }
+      guard panes.contains(where: { $0.paneId == event.paneId && $0.mode == .agent }) else {
+        return
+      }
       refresh(onPane: event.paneId, kind: "commands_changed") {
         try await self.loadCommands(paneId: event.paneId)
       }

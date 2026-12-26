@@ -43,6 +43,7 @@ let package = Package(
     .target(
       name: "SoyehtWatchRelay",
       dependencies: [
+        "SoyehtAvatar",
         "SoyehtVoice",
         .product(name: "SoyehtProtocol", package: "swift"),
       ]

@@ -553,6 +553,22 @@ fn project_search_is_ignore_aware_symlink_safe_bounded_and_idempotent() {
     let file_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
     client.messages.clear();
 
+    // More matches than the limit: nothing is replaced, rather than only the first ones.
+    let too_many = client.request(
+        "file.search",
+        json!({
+            "workspaceId":workspace,"scope":"content","query":"needle",
+            "replacement":"safe","caseSensitive":true,"limit":10,
+            "idempotencyKey":"search-replace-too-many"
+        }),
+    );
+    assert_eq!(too_many["error"]["data"]["kind"], "invalid_params");
+    assert_eq!(
+        fs::read_to_string(repository.join("src/main.rs")).unwrap(),
+        "needle\nneedle\n"
+    );
+    fs::write(repository.join("src/many.txt"), "needle\n".repeat(8)).unwrap();
+
     let replace_params = (
         "file.search",
         json!({

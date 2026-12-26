@@ -337,8 +337,9 @@ impl Core {
     }
 
     /// The pane `name` names. A reply (`in_reply_to`, the id of a message `sender` was sent) goes
-    /// first to the pane that sent that message, among every pane of that name in every workspace;
-    /// the id is only a hint and a stale or unknown one decides nothing. Otherwise a name that
+    /// to the pane that sent that message when `name` is its name now or was then. When that pane is
+    /// gone, or the message is no longer known and several panes carry `name`, the reply is refused:
+    /// another pane of that name is not the one that asked. Otherwise a name that
     /// exactly one peer (an agent pane, or a terminal pane that runs a known harness) of the
     /// sender's own workspace carries is that pane; when the own workspace has none or several, the
     /// peers of every workspace count, and several are an error that lists them. A name no peer
@@ -347,8 +348,32 @@ impl Core {
         let wanted = text_reduction::folded(name);
         let carries = |pane: &&Pane| text_reduction::folded(&pane.name) == wanted;
         let matches: Vec<&Pane> = self.peers_of(sender).filter(carries).collect();
-        if let Some(replied) = self.reply_sender(sender, in_reply_to, &matches)? {
-            return Ok(replied);
+        if let Some(id) = in_reply_to {
+            match self.reply_sender(sender, id)? {
+                Some(from) => {
+                    let now = self
+                        .peers_of(sender)
+                        .find(|pane| pane.pane_id == from.pane_id);
+                    if text_reduction::folded(&from.name) == wanted
+                        || now.is_some_and(|pane| carries(&pane))
+                    {
+                        return now.map(|pane| pane.pane_id.clone()).ok_or_else(|| {
+                            errors::not_found(format!(
+                                "The pane that sent {} is no longer open or cannot receive messages",
+                                text_reduction::name(id)
+                            ))
+                        });
+                    }
+                }
+                None if matches.len() > 1 => {
+                    return Err(errors::invalid(format!(
+                        "Message {} is no longer available to identify the sender. {}",
+                        text_reduction::name(id),
+                        self.ambiguous_name(name, &matches)
+                    )));
+                }
+                None => {}
+            }
         }
         let own: Vec<&Pane> = matches
             .iter()
@@ -368,33 +393,21 @@ impl Core {
         }
     }
 
-    /// The pane that sent `sender` the message `id`, when it is one of `candidates`: one an agent
-    /// pane has open, or one stored for a terminal pane.
-    fn reply_sender(
-        &self,
-        sender: &Pane,
-        id: Option<&str>,
-        candidates: &[&Pane],
-    ) -> Result<Option<String>> {
-        let Some(id) = id else {
-            return Ok(None);
-        };
-        let from = if sender.mode == PaneMode::Terminal {
-            terminal_inbox::sender_of(self, sender, id)?
-        } else {
-            self.agents.get(&sender.pane_id).and_then(|running| {
-                let open: Vec<&PromptItem> = running
-                    .state
-                    .queue
-                    .iter()
-                    .chain(&running.state.active)
-                    .collect();
-                peer::open_message(&open, id)?.agent_message.clone()
-            })
-        };
-        Ok(from
-            .filter(|from| candidates.iter().any(|pane| pane.pane_id == from.pane_id))
-            .map(|from| from.pane_id))
+    /// The sender of the message `id` that `sender` received, if the engine still knows it: one an
+    /// agent pane has open, or one stored for a terminal pane.
+    fn reply_sender(&self, sender: &Pane, id: &str) -> Result<Option<AgentMessageSource>> {
+        if sender.mode == PaneMode::Terminal {
+            return terminal_inbox::sender_of(self, sender, id);
+        }
+        Ok(self.agents.get(&sender.pane_id).and_then(|running| {
+            let open: Vec<&PromptItem> = running
+                .state
+                .queue
+                .iter()
+                .chain(&running.state.active)
+                .collect();
+            peer::open_message(&open, id)?.agent_message.clone()
+        }))
     }
 
     /// The panes `sender` may address by name: the other open agent panes and the terminal panes

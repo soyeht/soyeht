@@ -13,8 +13,8 @@ use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{
-    FileAuthor, FileSearchMatch, FileSearchParams, FileSearchResult, FileSearchScope, event,
-    method, shared_text::SharedText,
+    ErrorKind, FileAuthor, FileSearchMatch, FileSearchParams, FileSearchResult, FileSearchScope,
+    TextEdit, event, method, shared_text::SharedText,
 };
 use soyeht_store::editor::{
     EditorFile, ProjectReplacement, ProjectReplacementItem, StoredFileVersion, document,
@@ -110,6 +110,7 @@ impl Core {
             None => {
                 let author = self.file_author(connection)?;
                 let plan = self.plan_replacement(&request, identity, author)?;
+                self.abandon_stale_replacements(&request.workspace_id)?;
                 if plan.journal.items.is_empty() {
                     return self.finish_empty_replacement(connection, params, plan.journal.matches);
                 }
@@ -120,6 +121,31 @@ impl Core {
         };
         self.apply_replacement_items(&journal)?;
         self.finish_replacement(connection, params, &journal)
+    }
+
+    fn abandon_stale_replacements(&mut self, workspace_id: &str) -> Result<()> {
+        let stale: Vec<String> = self
+            .store
+            .active_file_replacements()
+            .map_err(errors::storage)?
+            .into_iter()
+            .filter(|op| op.workspace_id == workspace_id)
+            .map(|op| op.operation_id)
+            .collect();
+        for operation_id in stale {
+            self.abandon_replacement(&operation_id)?;
+        }
+        Ok(())
+    }
+
+    fn abandon_replacement(&mut self, operation_id: &str) -> Result<()> {
+        let key = format!("replace-abandon:{operation_id}");
+        StorePort::mutate(&mut self.store, "engine-editor", &key, &key, |change| {
+            change.abandon_file_replacement(operation_id)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .map_err(errors::storage)?;
+        Ok(())
     }
 
     fn plan_replacement(
@@ -137,20 +163,18 @@ impl Core {
             .replacement
             .as_deref()
             .ok_or_else(|| errors::internal("Replacement request lost its replacement"))?;
+        let limit = search_limit(request);
         let mut files = Vec::new();
         let mut items = Vec::new();
         let mut matches = Vec::new();
         for project_file in project {
-            let remaining = search_limit(request).saturating_sub(matches.len());
-            if remaining == 0 {
-                break;
-            }
+            let remaining = limit.saturating_sub(matches.len());
             self.plan_replacement_file(
                 request,
                 &matcher,
                 replacement,
                 &project_file,
-                remaining,
+                (limit, remaining),
                 (&mut files, &mut items, &mut matches),
             )?;
         }
@@ -180,7 +204,7 @@ impl Core {
         matcher: &soyeht_editor::ContentMatcher,
         replacement: &str,
         project: &super::ProjectFile,
-        remaining: usize,
+        (limit, remaining): (usize, usize),
         outputs: (
             &mut Vec<EditorFile>,
             &mut Vec<ProjectReplacementItem>,
@@ -190,6 +214,7 @@ impl Core {
         let Some(disk) = self.editor.project_disk_text(project)? else {
             return Ok(());
         };
+        let probe = remaining.saturating_add(1);
         let stored = self
             .store
             .editor_file_for_path(&request.workspace_id, &project.relative)
@@ -201,14 +226,14 @@ impl Core {
                 .search(
                     file.draft_text.as_deref().unwrap_or(&file.disk_text),
                     None,
-                    remaining,
+                    probe,
                 )?
                 .matches
                 .is_empty()
         } else {
             false
         };
-        let found = matcher.search(&disk, Some(replacement), remaining)?;
+        let found = matcher.search(&disk, Some(replacement), probe)?;
         let Some(after) = found.replacement else {
             return Err(errors::internal(
                 "Replacement search produced no replacement",
@@ -222,6 +247,11 @@ impl Core {
             }
             return Ok(());
         }
+        if found.replaced > remaining {
+            return Err(errors::invalid(format!(
+                "Project replacement found more than {limit} matches; narrow the search and try again"
+            )));
+        }
         if let Some(file) = &stored {
             let dirty = file.draft_text.is_some() || file.conflict_text.is_some();
             if dirty {
@@ -229,7 +259,7 @@ impl Core {
                     "Project replacement includes a dirty file",
                 ));
             }
-            if file.disk_text != disk {
+            if self.editor.is_open(&file.file_id) && file.disk_text != disk {
                 return Err(errors::stale_version(
                     "Project replacement includes a file changed on disk",
                 ));
@@ -265,8 +295,19 @@ impl Core {
     fn apply_replacement_items(&mut self, journal: &ProjectReplacement) -> Result<()> {
         let workspace = model::workspace(&self.store, &journal.workspace_id)?;
         let matcher = soyeht_editor::ContentMatcher::new(&journal.query, journal.case_sensitive)?;
+        let mut changed: Vec<&str> = journal
+            .items
+            .iter()
+            .filter(|item| item.applied)
+            .map(|item| item.relative_path.as_str())
+            .collect();
         for item in journal.items.iter().filter(|item| !item.applied) {
-            self.apply_replacement_item(journal, item, &matcher, Path::new(&workspace.path))?;
+            if let Err(error) =
+                self.apply_replacement_item(journal, item, &matcher, Path::new(&workspace.path))
+            {
+                return Err(replacement_stopped(error, &changed));
+            }
+            changed.push(&item.relative_path);
         }
         Ok(())
     }
@@ -288,6 +329,12 @@ impl Core {
                 "Project replacement file became dirty",
             ));
         }
+        let base_revision = file.revision;
+        let edits = if self.editor.is_open(&file.file_id) {
+            soyeht_editor::replace_all(&file.disk_text, matcher, &journal.replacement)?.0
+        } else {
+            Vec::new()
+        };
         let disk = self.editor.current_disk(workspace_root, &file)?;
         let after = self.replacement_content(journal, item, matcher, &disk)?;
         if content_hash(&disk) == item.before_hash
@@ -308,7 +355,7 @@ impl Core {
         file.disk_text = after.clone();
         file.updated_ms = self.now_ms();
         let version = stored_version(&file, after, journal.author.clone(), self.timestamp());
-        self.checkpoint_replacement(journal, item, file, version)
+        self.checkpoint_replacement(journal, item, file, version, base_revision, &edits)
     }
 
     fn replacement_content(
@@ -345,6 +392,8 @@ impl Core {
         item: &ProjectReplacementItem,
         file: EditorFile,
         version: StoredFileVersion,
+        base_revision: u64,
+        edits: &[TextEdit],
     ) -> Result<()> {
         let open = self.editor.is_open(&file.file_id);
         let events = if open {
@@ -373,7 +422,8 @@ impl Core {
             },
         )
         .map_err(errors::storage)?;
-        self.editor.replace(file.clone(), self.now_ms());
+        self.editor
+            .replace_command(file.clone(), base_revision, edits, self.now_ms())?;
         self.publish(&mutation.events)?;
         if open {
             self.track_language_file(&file);
@@ -428,6 +478,31 @@ impl Core {
             &json!([method::FILE_SEARCH, params]).to_string(),
         ));
         Ok((client.scope.clone(), fingerprint))
+    }
+}
+
+fn replacement_stopped(error: errors::Error, changed: &[&str]) -> errors::Error {
+    let reason = match &error {
+        errors::Error::Io(_) => {
+            super::project_entries::save_failure_reason(&super::save_failure::classify(&error))
+                .to_owned()
+        }
+        _ => error.to_string(),
+    };
+    let message = if changed.is_empty() {
+        format!("Project replacement stopped before changing any files: {reason}")
+    } else {
+        format!(
+            "Project replacement stopped after changing {}: {reason}",
+            changed.join(", ")
+        )
+    };
+    match errors::kind(&error) {
+        ErrorKind::StaleVersion => errors::stale_version(message),
+        ErrorKind::DiskFull => errors::disk_full(message),
+        ErrorKind::WorkspaceFolderMissing => errors::workspace_folder_missing(message),
+        ErrorKind::InvalidParams => errors::invalid(message),
+        _ => errors::internal(message),
     }
 }
 

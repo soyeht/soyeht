@@ -57,6 +57,7 @@ struct WatchRelayWorkspace: Equatable {
   let workspaceId: String
   let name: String
   let avatarId: String
+  var faceVersion: UInt64 = 0
 }
 
 /// What the relay needs of the client it serves: the avatar panes' conversation (the same seam an

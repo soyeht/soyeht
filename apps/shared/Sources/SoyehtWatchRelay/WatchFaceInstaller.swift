@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtAvatar
 import SoyehtProtocol
 
 /// Keeps the face packages the phone sent, one folder each named by the id of its bundle
@@ -13,15 +14,36 @@ public struct WatchFaceInstaller: Sendable {
     case notABundle
     case noDocument
     case unsafePath
+    case invalidPackage
     case notWritten
+
+    public var reason: String {
+      switch self {
+      case .tooLarge: "The face package is too large for the watch."
+      case .unreadable: "The face package could not be read."
+      case .wrongHash: "The face package did not match what was asked for."
+      case .notABundle: "The face package is damaged."
+      case .noDocument: "The face package is missing its description."
+      case .unsafePath: "The face package has an invalid file path."
+      case .invalidPackage: "The face package could not be loaded."
+      case .notWritten: "The face could not be saved on the watch."
+      }
+    }
   }
 
   /// The name of the document that makes a folder a package.
   static let document = "avatar.json"
 
   public let directory: URL
+  private let validate: @Sendable (URL) throws -> Void
 
-  public init(directory: URL) { self.directory = directory }
+  public init(
+    directory: URL,
+    validate: @escaping @Sendable (URL) throws -> Void = { try AvatarPackageFolder.validate($0) }
+  ) {
+    self.directory = directory
+    self.validate = validate
+  }
 
   /// The folder of an installed face, or nil.
   public func folder(of faceId: String) -> URL? {
@@ -62,6 +84,7 @@ public struct WatchFaceInstaller: Sendable {
           at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try file.bytes.write(to: target)
       }
+      do { try validate(staging) } catch { throw Failure.invalidPackage }
       let final = directory.appending(path: faceId, directoryHint: .isDirectory)
       try manager.moveItem(at: staging, to: final)
       return final

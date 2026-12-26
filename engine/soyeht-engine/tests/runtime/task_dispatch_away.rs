@@ -51,15 +51,11 @@ fn a_task_taken_back_while_the_supervisor_is_away_stays_on_the_board_when_it_ret
     assert!(back["ownerPaneId"].is_null(), "{back}");
 
     rig.restart_ptyd();
-    eventually("the open pane did not start", || {
-        if client.agent_started(pane) {
-            Ok(())
-        } else {
-            Err(client.pane(pane).to_string())
-        }
+    // The pane was only for the task: it closes, and the task is as the person left it.
+    eventually("the pane of the task did not close", || {
+        client
+            .open_pane(pane)
+            .map_or(Ok(()), |open| Err(open.to_string()))
     });
-    // The pane is an ordinary one: it has no prompt, and the task is as the person left it.
-    let transcript = client.call("pane.transcript", json!({"paneId":pane}));
-    assert_eq!(transcript["items"], json!([]), "{transcript}");
     assert_eq!(client.call("task.show", shown)["task"], back);
 }

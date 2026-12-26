@@ -224,6 +224,8 @@ impl Core {
         let roots = self
             .skill_watches
             .settled(now, |connection| clients.contains_key(connection));
+        // A folder that cannot be read holds back no other; the caller logs it.
+        let mut unread = Ok(());
         for (workspace_id, root) in roots {
             let scoped = match &workspace_id {
                 Some(id) => Scoped {
@@ -233,7 +235,13 @@ impl Core {
                 },
                 None => self.user_skills(),
             };
-            let listed = scoped.list()?;
+            let listed = match scoped.list() {
+                Ok(listed) => listed,
+                Err(error) => {
+                    unread = Err(error);
+                    continue;
+                }
+            };
             if self.skill_watches.record(workspace_id.as_deref(), &listed) {
                 let event = SkillsChangedEvent {
                     scope: scoped.scope,
@@ -242,6 +250,6 @@ impl Core {
                 self.transient_event(event::SKILLS_CHANGED, json!(event))?;
             }
         }
-        Ok(())
+        unread
     }
 }
