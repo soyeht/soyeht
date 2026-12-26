@@ -11,8 +11,6 @@ final class PhoneModel {
   var problem: String?
   /// A tapped pairing link that waits for the person's answer.
   var incomingPairing: IncomingPairing?
-  /// The scanner or the settings are on screen.
-  var sheetPresented = false
   /// A pane a tapped notification asked to show; cleared once it is on screen.
   var requestedPaneId: String?
   @ObservationIgnored let push = PhonePush()
@@ -49,13 +47,21 @@ final class PhoneModel {
   }
   /// A link another app or a web page opened: the person is asked before it pairs (ADR 0129).
   /// The camera and the paste field pair at once through `pair`.
-  /// A link that arrives while another question, a pairing or a sheet is up is ignored: it must not
-  /// change what the person is deciding.
+  /// A link that arrives while a pairing runs or anything is up over the app is ignored: it must not
+  /// change what the person is deciding, and its own question could not be shown.
   func receive(link: String) {
-    guard pairTask == nil, incomingPairing == nil, problem == nil, !sheetPresented else { return }
+    guard pairTask == nil, incomingPairing == nil, problem == nil, !Self.isCovered else { return }
     do {
       incomingPairing = try IncomingPairing(link, replacing: credential)
     } catch { problem = error.localizedDescription }
+  }
+  /// Whether a sheet, a question or a popover of any view is on screen.
+  private static var isCovered: Bool {
+    UIApplication.shared.connectedScenes.contains { scene in
+      (scene as? UIWindowScene)?.windows.contains {
+        $0.rootViewController?.presentedViewController != nil
+      } == true
+    }
   }
   func pair(_ uri: String) {
     guard pairTask == nil else { return }
