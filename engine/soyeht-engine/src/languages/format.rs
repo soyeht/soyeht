@@ -169,7 +169,7 @@ impl Core {
             &intent.fingerprint,
             Some(&actor),
             |change| {
-                prepared.persist(change)?;
+                change.save_editor_file(&prepared.file)?;
                 change.save_language_server_checkpoint(&checkpoint)?;
                 Ok((result.clone(), Vec::new()))
             },
