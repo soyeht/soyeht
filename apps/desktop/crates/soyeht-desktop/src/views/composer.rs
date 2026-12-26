@@ -282,7 +282,8 @@ impl Workbench {
         let racing = (!stopping && enabled).then(|| race.clone());
         let can_race = racing.is_some();
         let popup = self
-            .popup_open(&race, can_race, cx)
+            .menus
+            .is_open(&race)
             .then(|| super::race_popover::popover(self, &pane_id, palette, cx));
         div()
             .relative()
