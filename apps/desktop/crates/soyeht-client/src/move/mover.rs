@@ -42,7 +42,11 @@ pub enum Update {
 }
 
 enum Command {
-    Check(String),
+    Check {
+        pane_id: String,
+        /// Which targets to ask; `None` asks every target.
+        targets: Option<Vec<usize>>,
+    },
     Push(String),
     Run {
         index: usize,
@@ -53,6 +57,10 @@ enum Command {
         move_id: String,
         choice: Choice,
         decision: Decision,
+    },
+    NoteCommitted {
+        index: usize,
+        move_id: String,
     },
     Cancel,
 }
@@ -88,7 +96,19 @@ impl Mover {
 
     /// Asks every target whether the pane can move to it (step 1 of section 10.1).
     pub fn check(&self, pane_id: &str) {
-        self.send(Command::Check(pane_id.to_owned()));
+        self.send(Command::Check {
+            pane_id: pane_id.to_owned(),
+            targets: None,
+        });
+    }
+
+    /// Asks only `targets` whether the pane can move to them; other targets keep their answers and
+    /// running checks.
+    pub fn check_targets(&self, pane_id: &str, targets: Vec<usize>) {
+        self.send(Command::Check {
+            pane_id: pane_id.to_owned(),
+            targets: Some(targets),
+        });
     }
 
     /// "Push the branch": the source pushes the pane's branch to its origin.
@@ -108,6 +128,14 @@ impl Mover {
             move_id: move_id.to_owned(),
             choice,
             decision,
+        });
+    }
+
+    /// Records that the source's own record already says `move_id` is `committed`.
+    pub fn note_committed(&self, index: usize, move_id: &str) {
+        self.send(Command::NoteCommitted {
+            index,
+            move_id: move_id.to_owned(),
         });
     }
 
@@ -134,6 +162,8 @@ fn serve(
 ) {
     let running = Calls::default();
     let running = &running;
+    let checks = Mutex::new(vec![0u64; targets.len()]);
+    let checks = &checks;
     // A report says which call made it, by the control of the call, so a thread the call starts
     // tells it as the call's own.
     let reports: Vec<Told<'_>> = (0..targets.len())
@@ -166,12 +196,28 @@ fn serve(
     std::thread::scope(|scope| {
         while let Ok(command) = queue.recv() {
             match command {
-                Command::Check(pane_id) => {
-                    for (index, carrier) in carriers.iter().enumerate() {
+                Command::Check { pane_id, targets } => {
+                    let indices: Vec<usize> = match targets {
+                        Some(indices) => indices
+                            .into_iter()
+                            .filter(|&index| index < carriers.len())
+                            .collect(),
+                        None => (0..carriers.len()).collect(),
+                    };
+                    for index in indices {
+                        let round = {
+                            let mut rounds = checks.lock().unwrap_or_else(PoisonError::into_inner);
+                            rounds[index] += 1;
+                            rounds[index]
+                        };
+                        let carrier = &carriers[index];
                         let pane_id = pane_id.clone();
                         scope.spawn(move || {
                             let answer = carrier.check(&pane_id).map(Box::new);
-                            deliver(Update::Checked { index, answer });
+                            let rounds = checks.lock().unwrap_or_else(PoisonError::into_inner);
+                            if rounds[index] == round {
+                                deliver(Update::Checked { index, answer });
+                            }
                         });
                     }
                 }
@@ -209,6 +255,11 @@ fn serve(
                             carrier.finish(control, &move_id, &choice, decision)
                         },
                     );
+                }
+                Command::NoteCommitted { index, move_id } => {
+                    if let Some(carrier) = carriers.get(index) {
+                        carrier.note_committed(&move_id);
+                    }
                 }
                 Command::Cancel => {
                     running.cancel_current();

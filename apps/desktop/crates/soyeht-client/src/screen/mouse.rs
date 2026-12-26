@@ -253,6 +253,69 @@ pub fn alternate_scroll(up: bool, lines: usize, application_cursor: bool) -> Vec
     repeat_bytes(&one, count)
 }
 
+/// What a scroll gesture or wheel turn over a terminal does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WheelOutcome {
+    /// Nothing moved and nothing needs to be sent.
+    None,
+    /// The view moved into or out of history: draw the screen again.
+    Redraw,
+    /// The program takes the scroll (mouse wheel report or alternate-screen arrows): send these bytes.
+    Send(Vec<u8>),
+}
+
+/// Decides what a vertical scroll of `lines` (positive toward older lines) does to `screen`:
+/// mouse wheel reports when `live` and the program asked for mouse reporting (except X10),
+/// alternate-screen arrows when `live` and on the alternate screen at the live bottom, or
+/// scrolling the view through history.
+pub fn wheel(
+    screen: &mut TerminalScreen,
+    lines: f32,
+    live: bool,
+    modifiers: Modifiers,
+    cell: Option<(u16, u16)>,
+) -> WheelOutcome {
+    if live {
+        let mode = screen.mouse_mode();
+        if mode.active() && mode != Mode::Press {
+            let steps = screen.take_scroll_steps(lines, 3);
+            if steps != 0
+                && let Some(cell) = cell
+                && let Some(bytes) = encode_wheel(
+                    mode,
+                    screen.mouse_encoding(),
+                    steps > 0,
+                    steps.unsigned_abs() as usize,
+                    modifiers,
+                    cell,
+                )
+            {
+                return WheelOutcome::Send(bytes);
+            }
+            return WheelOutcome::None;
+        }
+        if screen.alternate_screen() && !screen.scrolled_back() {
+            let steps = screen.take_scroll_steps(lines, 1);
+            if steps != 0 {
+                let bytes = alternate_scroll(
+                    steps > 0,
+                    steps.unsigned_abs() as usize,
+                    screen.application_cursor(),
+                );
+                if !bytes.is_empty() {
+                    return WheelOutcome::Send(bytes);
+                }
+            }
+            return WheelOutcome::None;
+        }
+    }
+    if screen.scroll_by(lines) {
+        WheelOutcome::Redraw
+    } else {
+        WheelOutcome::None
+    }
+}
+
 fn protocol_mode(mode: vt100::MouseProtocolMode) -> Mode {
     match mode {
         vt100::MouseProtocolMode::None => Mode::None,
@@ -291,6 +354,13 @@ impl TerminalScreen {
                 vt100::MouseProtocolEncoding::Sgr => Encoding::Sgr,
             }
         })
+    }
+
+    /// Whether the program takes vertical wheel events (mouse reporting other than X10, or the
+    /// alternate screen while at the live bottom).
+    pub fn takes_wheel(&self) -> bool {
+        let mode = self.mouse_mode();
+        (mode.active() && mode != Mode::Press) || (self.alternate_screen() && !self.scrolled_back())
     }
 }
 
@@ -497,8 +567,46 @@ mod tests {
         let history: String = (0..20).map(|n| format!("line {n}\r\n")).collect();
         let mut term = screen(4, 10, &format!("{history}\x1b[?1000h\x1b[?1006h"));
         assert_eq!(term.mouse_mode(), Mode::PressRelease);
+        assert!(term.takes_wheel());
         term.scroll(2);
         assert_eq!(term.mouse_mode(), Mode::None);
         assert_eq!(term.raw_mouse_mode(), Mode::PressRelease);
+        assert!(!term.takes_wheel());
+        assert!(!screen(4, 10, "").takes_wheel());
+        assert!(!screen(4, 10, "\x1b[?9h").takes_wheel());
+        assert!(screen(4, 10, "\x1b[?1049h").takes_wheel());
+    }
+
+    #[test]
+    fn wheel_routes_to_mouse_reports_alternate_arrows_or_history() {
+        let mut mouse_term = screen(4, 10, "\x1b[?1000h\x1b[?1006hhello");
+        assert_eq!(
+            wheel(&mut mouse_term, 3.0, true, NONE, Some((1, 2))),
+            WheelOutcome::Send(b"\x1b[<64;3;2M".to_vec())
+        );
+        assert!(!mouse_term.scrolled_back());
+
+        let mut alt_term = screen(4, 10, "\x1b[?1049hhello");
+        assert_eq!(
+            wheel(&mut alt_term, 2.0, true, NONE, Some((0, 0))),
+            WheelOutcome::Send(b"\x1b[A\x1b[A".to_vec())
+        );
+        assert!(!alt_term.scrolled_back());
+
+        let history: String = (0..20).map(|n| format!("line {n}\r\n")).collect();
+        let mut plain = screen(4, 10, &history);
+        assert_eq!(
+            wheel(&mut plain, 2.0, true, NONE, Some((0, 0))),
+            WheelOutcome::Redraw
+        );
+        assert!(plain.scrolled_back());
+
+        // Not live (e.g. Shift held or disconnected): falls through to history instead of sending.
+        let mut alt_offline = screen(4, 10, &format!("{history}\x1b[?1000h\x1b[?1006h"));
+        assert_eq!(
+            wheel(&mut alt_offline, 2.0, false, NONE, Some((0, 0))),
+            WheelOutcome::Redraw
+        );
+        assert!(alt_offline.scrolled_back());
     }
 }

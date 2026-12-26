@@ -68,10 +68,11 @@ public enum MoveSheetEntry {
     -> MoveEnds
   {
     let route = client.moveRoute?()
+    let pane = client.pane(paneId)
     return MoveEnds(
       source: route?.here ?? ClientPolicy.moveThisComputer, answers: client.connected,
       reaches: route?.targets.contains { $0.engineId == peer } == true,
-      committedAt: client.pane(paneId).flatMap { client.openMoves.committedAt($0) })
+      committedAt: pane.flatMap { client.openMoves.committedAt($0) })
   }
 
   /// The sheet over `move`, which did not finish, doing what the banner's button asked: it opens on
@@ -83,6 +84,16 @@ public enum MoveSheetEntry {
     guard let paneId = move.paneId, let peer = move.peer else { return nil }
     return reopen(
       (paneId, move.moveId, peer), at: (move.side, move.state), doing: action, in: client)
+  }
+
+  /// Remembers the person's choices for an open move when its paused sheet closes, so Finish from
+  /// the banner keeps them.
+  @MainActor
+  public static func remember(_ sheet: MoveSheet, in client: EngineClient) {
+    guard case .ended(.paused) = sheet.stage,
+      let moveId = sheet.moveId, let choice = sheet.activeChoice
+    else { return }
+    client.openMoves.remember(moveId: moveId, choice: choice)
   }
 
   /// The record of a pane whose session moved, and what its buttons can do here.
@@ -134,7 +145,10 @@ public enum MoveSheetEntry {
     let computers = route.targets + (ends.reaches ? [] : [.unreachable(move.peer)])
     guard let index = computers.firstIndex(where: { $0.engineId == move.peer.engineId })
     else { return nil }
-    let model = sheet(of: pane, from: route, to: computers, open: (index, move.id), in: client)
+    let model = sheet(
+      of: pane, from: route, to: computers, open: (index, move.id),
+      choice: client.openMoves.choice(for: move.id), committed: held.state == .committed,
+      in: client)
     if action == .force { model.askRelease() } else { model.decide(action) }
     return model
   }
@@ -142,13 +156,14 @@ public enum MoveSheetEntry {
   @MainActor
   private static func sheet(
     of pane: Pane, from route: MoveRoute, to computers: [MoveComputer],
-    open: (index: Int, moveId: String)? = nil, in client: EngineClient
+    open: (index: Int, moveId: String)? = nil, choice: MoveChoice? = nil, committed: Bool = false,
+    in client: EngineClient
   ) -> MoveSheetModel {
     let paneId = pane.paneId
     return MoveSheetModel(
       paneId: paneId, here: route.here,
       harness: pane.agent.flatMap { client.harness(id: $0.harness)?.name } ?? "",
-      source: route.source, computers: computers, open: open,
+      source: route.source, computers: computers, open: open, choice: choice, committed: committed,
       ends: { [weak client] peer in
         client.map { ends(of: paneId, to: peer, in: $0) }
           ?? MoveEnds(answers: false, reaches: false)

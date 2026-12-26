@@ -51,8 +51,7 @@ pub(super) fn move_chip(
     palette: &'static Palette,
 ) -> Option<AnyElement> {
     let open = wb.moving.as_ref();
-    let told = wb.state.move_chip(&pane.pane_id);
-    let text = told.or_else(|| open?.chip(&pane.pane_id))?;
+    let text = soyeht_client::r#move::chip_text(&wb.state, open, &pane.pane_id)?;
     let reopens = open.is_some_and(|held| held.is_of(&pane.pane_id));
     let chip = row()
         .id(id("move-chip", &pane.pane_id))

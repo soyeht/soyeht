@@ -10,7 +10,8 @@ import Testing
 /// A model over the computer of a rig, and the ones `before` it in the list.
 @MainActor
 private func model(
-  over rig: MoveRig, open: (index: Int, moveId: String)? = nil, before: [MoveComputer] = []
+  over rig: MoveRig, open: (index: Int, moveId: String)? = nil, committed: Bool = false,
+  before: [MoveComputer] = []
 ) -> MoveSheetModel {
   MoveSheetModel(
     paneId: "pane-1", here: "laptop", harness: "Claude Code",
@@ -23,7 +24,7 @@ private func model(
           machine: rig.target, peer: MovePeer(engineId: "engine-server", name: "server")),
         offersMove: true)
     ],
-    open: open, time: MoveClock(world: rig.world))
+    open: open, committed: committed, time: MoveClock(world: rig.world))
 }
 
 /// A model whose move committed on the source and waits at the target that does not answer: the
@@ -200,5 +201,24 @@ struct MoveSheetModelTests {
       return
     }
     #expect(moveId == "move-1" && model.sheet.canDismiss)
+  }
+
+  @Test("Bring it back from a committed record seeds committed so a source pause offers Force")
+  func bringItBackSeedsCommitted() async throws {
+    let rig = try scriptedRig(
+      """
+      {"start": {"source": "committed", "target": "arrived"},
+       "faults": [{"on": "source move.status", "do": "fail", "times": 1}]}
+      """)
+    let model = model(over: rig, open: (0, "move-1"), committed: true)
+    model.decide(.cancelMove)
+    try await waitUntil {
+      if case .ended = model.sheet.stage { true } else { false }
+    }
+    guard case .ended(.paused(_, .cancellingHere(committed: true))) = model.sheet.stage else {
+      Issue.record("\(model.sheet.stage)")
+      return
+    }
+    #expect(model.paused?.actions == [.force])
   }
 }

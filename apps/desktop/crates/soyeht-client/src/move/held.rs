@@ -277,8 +277,12 @@ impl Held {
         let record = state.move_record(pane_id)?;
         let index = computers.reaches(&record)?;
         let pane = state.pane(pane_id)?;
-        let decision = (record.move_id.as_str(), Action::CancelMove);
-        Self::over_move(state, computers, (pane, index), decision, deliver)
+        let mut held = Self::over(state, computers, (pane, index), &record.move_id, deliver)?;
+        if let Some(mover) = &held.mover {
+            mover.note_committed(index, &record.move_id);
+        }
+        held.press(Act::Decide(Action::CancelMove));
+        Some(held)
     }
 
     /// "Release it here anyway" on the record of a pane whose session went to a computer that is no
@@ -335,7 +339,8 @@ impl Held {
             &computers.names(),
             index,
             move_id,
-        );
+        )
+        .with_choice(state.move_choice(move_id));
         let mover = Self::mover(computers, deliver)?;
         Some(Self::with(sheet, &pane.name, mover))
     }
@@ -369,6 +374,14 @@ impl Held {
     /// Whether the move waits for the person, who has to read its sheet to decide.
     pub fn is_paused(&self) -> bool {
         matches!(self.sheet.stage, Stage::Ended(Ended::Paused { .. }))
+    }
+
+    /// The move and its choices to remember when a paused sheet closes, so Finish from the banner
+    /// keeps them.
+    pub fn paused_choice(&self) -> Option<(String, Choice)> {
+        self.is_paused()
+            .then(|| Some((self.move_id()?.to_owned(), self.sheet.active_choice()?)))
+            .flatten()
     }
 
     /// Whether the move has begun and is not over: its carrier runs, or it waits for the person.
@@ -487,8 +500,24 @@ impl Held {
                 }
             }
             Act::CheckAgain => {
+                let recheck: Vec<usize> = sheet
+                    .candidates
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, candidate)| {
+                        matches!(
+                            candidate.readiness,
+                            super::Readiness::Failed | super::Readiness::Refused(_)
+                        )
+                        .then_some(index)
+                    })
+                    .collect();
                 sheet.check_again();
-                self.check();
+                if !recheck.is_empty()
+                    && let Some(mover) = &self.mover
+                {
+                    mover.check_targets(&sheet.pane_id, recheck);
+                }
             }
             Act::SameRepository => sheet.confirm_same_repository = !sheet.confirm_same_repository,
             Act::StopTurn => sheet.stop_turn = !sheet.stop_turn,
@@ -563,7 +592,10 @@ impl Held {
         // cancelled on the source, and what did is released by force.
         if let (Ended::Paused { lines, actions, .. }, Some(pause), true) = (ended, pause, end_gone)
         {
-            let committed = matches!(pause, Pause::Nowhere | Pause::TooSoon);
+            let committed = matches!(
+                pause,
+                Pause::Nowhere | Pause::TooSoon | Pause::CancellingHere { committed: true }
+            );
             *actions = vec![if committed {
                 Action::Force
             } else {
@@ -578,6 +610,15 @@ impl Held {
         self.shown = self.shown || !gone;
         gone
     }
+}
+
+/// What the header chip of `pane_id` says while its move runs: the carrier's own phase and byte
+/// count first (contract 26, section 9.3), else what the engine told, else the hidden sheet's
+/// fallback before any phase is told.
+pub fn chip_text(state: &State, open: Option<&Held>, pane_id: &str) -> Option<String> {
+    open.and_then(|held| held.is_of(pane_id).then(|| held.sheet.progress()).flatten())
+        .or_else(|| state.move_chip(pane_id))
+        .or_else(|| open?.chip(pane_id))
 }
 
 /// The row "Move to..." of a pane's menu: whether it works, and why not. A terminal shows it too,

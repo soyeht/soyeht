@@ -5,7 +5,9 @@ use super::{
     carrier::{Call, Choice, End},
     outcome::{Arrival, Cause, Outcome, Pause, Report},
     seen::Seen,
-    steps::{Cancel, Next, Run, Step, Undo, cancel_request, cancelled, started_arrival},
+    steps::{
+        Cancel, Next, Run, Step, Undo, cancel_request, cancelled, commit_stopped, started_arrival,
+    },
     wait::{Halt, Persist, is_lost},
 };
 use soyeht_protocol::{
@@ -22,8 +24,10 @@ impl Call<'_, '_> {
         }
         let source = match self.status(End::Source, &run.move_id, Persist::Patient) {
             Ok(source) => source,
-            Err(Halt::Person) => return self.bring_back(run, cancelled()),
-            Err(halt) => return Next::End(self.ended_by(End::Source, halt, Cause::Cancelled)),
+            Err(Halt::Person) => return self.bring_back(run, cancelled(), true),
+            // ignored: the source already committed, so an unexpected status error never says
+            // "nothing was lost"; the person decides from the post-commit recovery options.
+            Err(_) => return Next::End(Outcome::Paused(Pause::Nowhere)),
         };
         let Some(committed) = source.filter(|info| info.state == MoveState::Committed) else {
             // The source did not commit (or someone released it): the target never starts.
@@ -44,12 +48,34 @@ impl Call<'_, '_> {
             return Next::End(Outcome::Paused(Pause::Nowhere));
         };
         self.tell(Report::Phase(MovePhase::Starting));
-        match self.start_target(run, &seq) {
+        let started = self.start_target(run, &seq);
+        self.finish_start(run, started)
+    }
+
+    pub(super) fn wait_for_start(&self, run: &mut Run) -> Next {
+        if self.is_forcing(&run.move_id) {
+            return Next::End(forced());
+        }
+        self.tell(Report::Phase(MovePhase::Starting));
+        let started = self.wait_started(run, false);
+        self.finish_start(run, started)
+    }
+
+    fn finish_start(&self, run: &mut Run, started: Started) -> Next {
+        match started {
             Started::Done(started) => Next::End(Outcome::Moved(Box::new(started_arrival(
                 &run.arrival,
                 *started,
             )))),
-            Started::Person => self.bring_back(run, cancelled()),
+            Started::Arrived => {
+                if run.start_retried {
+                    Next::End(Outcome::Paused(Pause::Nowhere))
+                } else {
+                    run.start_retried = true;
+                    Next::Go(Step::Start)
+                }
+            }
+            Started::Person => self.bring_back(run, cancelled(), true),
             Started::Forced => Next::End(forced()),
             Started::Nowhere => Next::End(Outcome::Paused(Pause::Nowhere)),
         }
@@ -58,11 +84,16 @@ impl Call<'_, '_> {
     /// Sends `move.start` until the target answers, reading its status when an answer is lost, and
     /// waits for `started`.
     fn start_target(&self, run: &Run, seq: &str) -> Started {
+        let idempotency_key = if run.start_retried {
+            run.run_key("start.retry")
+        } else {
+            run.run_key("start")
+        };
         let request = Request::MoveStart(soyeht_protocol::MoveStartParams {
             move_id: run.move_id.clone(),
             commit_seq: seq.to_owned(),
             r#continue: run.choice.continue_work,
-            idempotency_key: run.key("start"),
+            idempotency_key,
         });
         let target = self.party(End::Target).machine;
         let mut lost = false;
@@ -104,17 +135,24 @@ impl Call<'_, '_> {
                 Err(_) => return Started::Nowhere,
             }
         }
+        self.wait_started(run, lost)
+    }
+
+    fn wait_started(&self, run: &Run, lost: bool) -> Started {
         if lost {
             self.tell(Report::Reached(End::Target));
         }
         let started = self.wait_for(End::Target, &run.move_id, |seen| match seen.state {
-            Some(MoveState::Started) => Some(Some(seen.clone())),
-            Some(MoveState::Cancelled) => Some(None),
+            Some(MoveState::Started) => Some(Started::Done(Box::new(seen.clone()))),
+            // Only a current status read of `arrived` proves a regression from `starting`; an
+            // older `move.updated(arrived)` from before `move.start` may still sit in the inbox.
+            Some(MoveState::Arrived) if seen.from_status => Some(Started::Arrived),
+            Some(MoveState::Cancelled) => Some(Started::Nowhere),
             _ => None,
         });
         match started {
-            Ok(Some(started)) => Started::Done(Box::new(started)),
-            Ok(None) | Err(Halt::Failed(_)) => Started::Nowhere,
+            Ok(result) => result,
+            Err(Halt::Failed(_)) => Started::Nowhere,
             Err(Halt::Person) => Started::Person,
         }
     }
@@ -150,7 +188,28 @@ impl Call<'_, '_> {
             Ok(open) => open,
             Err(outcome) => return outcome,
         };
-        run.manifest = self.source.machine.prepared_manifest(move_id);
+        run.manifest = source
+            .as_ref()
+            .and_then(|info| info.manifest.clone())
+            .or_else(|| self.source.machine.prepared_manifest(move_id));
+        // A move whose source is back at `prepared` because a commit failed or the folder changed
+        // is over while the target is still before `starting`: cancel both ends at once and offer
+        // "Try again" without committing again.
+        if !matches!(
+            state_of(&target),
+            Some(MoveState::Starting | MoveState::Started)
+        ) && let Some(outcome) = source
+            .as_ref()
+            .filter(|info| info.state == MoveState::Prepared)
+            .and_then(|info| commit_stopped(info.reason.as_deref()))
+        {
+            let undo = if target.as_ref().is_some_and(|info| !is_final(&info.state)) {
+                Undo::Both
+            } else {
+                Undo::Source
+            };
+            return self.finish_release(&run, undo, outcome);
+        }
         match resume_at(state_of(&source).as_ref(), state_of(&target).as_ref()) {
             Resume::Go(step) => {
                 run.commit_seq = source.and_then(|info| info.commit_seq);
@@ -180,9 +239,8 @@ impl Call<'_, '_> {
             Err(outcome) => return outcome,
         };
         let next = match (state_of(&source), state_of(&target)) {
-            (Some(MoveState::Committed | MoveState::Committing), _) => {
-                self.bring_back(&run, cancelled())
-            }
+            (Some(MoveState::Committed), _) => self.bring_back(&run, cancelled(), true),
+            (Some(MoveState::Committing), _) => self.bring_back(&run, cancelled(), false),
             (Some(state), target) if !is_final(&state) => {
                 let undo = if target.is_some() {
                     Undo::Both
@@ -219,7 +277,7 @@ impl Call<'_, '_> {
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         self.cancel(End::Source, &run, tries)
             .map(|()| cancelled())
-            .map_err(|halt| self.unreleased(halt))
+            .map_err(|halt| self.unreleased(halt, false))
     }
 
     fn finish_release(&self, run: &Run, undo: Undo, outcome: Outcome) -> Outcome {
@@ -230,11 +288,12 @@ impl Call<'_, '_> {
     }
 
     /// The person forces the source's release because the target cannot be asked (section 8.3). The
-    /// carrier looks at the target first: a target that runs the session is not forced against, and
-    /// one that holds no move (it answers `not_found`, or the move is `cancelled` there) leaves only
-    /// the force, which waits for nothing of the carrier's. A target that does not answer is waited
-    /// for: `forceReleaseAfterMs` after the carrier first failed to reach it, or after its last
-    /// failed try. The source engine refuses the force until its own lease has passed.
+    /// carrier looks at the target first: a target that runs the session is not forced against, one
+    /// that holds no move (it answers `not_found`) leaves only the force which waits for nothing of
+    /// the carrier's, and one that holds the move or already cancelled it brings the session back
+    /// with `targetCancelled` instead of forcing. A target that does not answer is waited for:
+    /// `forceReleaseAfterMs` after the carrier first failed to reach it, or after its last failed
+    /// try. The source engine refuses the force until its own lease has passed.
     fn force_release(&self, move_id: &str) -> Outcome {
         let gone = match self.status(End::Target, move_id, Persist::Probe) {
             Ok(None) => true,
@@ -243,13 +302,16 @@ impl Call<'_, '_> {
                     let started = started_arrival(&Arrival::default(), Seen::from(info));
                     return Outcome::Moved(Box::new(started));
                 }
-                MoveState::Cancelled | MoveState::Released => true,
-                // The target answers and holds the move: it is asked, not forced against, and the
-                // source is released after its own answer (section 8.3, "Bring it back").
+                MoveState::Released => true,
+                // The target answers and holds the move (or already cancelled it): it is asked,
+                // not forced against, and the source is released after its own answer (section 8.3,
+                // "Bring it back").
                 _ => return self.bring_back_unasked(move_id),
             },
             Err(Halt::Failed(error)) if is_lost(&error) => false,
-            Err(halt) => return self.ended_by(End::Target, halt, Cause::Cancelled),
+            // ignored: the source already committed, so an unexpected error never says "nothing was
+            // lost".
+            Err(_) => return Outcome::Paused(Pause::Nowhere),
         };
         let waited = gone
             || self.last_failure(End::Target).is_some_and(|at| {
@@ -265,6 +327,7 @@ impl Call<'_, '_> {
     /// passed, and that is the whole guard when the window has no computer to ask at the other end.
     /// A source that does not take it still holds the move ([`Self::unreleased`]).
     fn force_source(&self, move_id: &str) -> Outcome {
+        self.note_committed(move_id);
         self.set_forcing(Some(move_id));
         let request = cancel_request(move_id, End::Source, Cancel::Force);
         let answer = self.ask::<MoveStateResult>(
@@ -276,7 +339,10 @@ impl Call<'_, '_> {
             self.set_forcing(None);
         }
         match answer {
-            Ok(_) => forced(),
+            Ok(_) => {
+                self.clear_committed(move_id);
+                forced()
+            }
             Err(Halt::Failed(error)) => match self.refusal_of(End::Source, &error) {
                 Some(Outcome::Refused(refused))
                     if refused
@@ -287,16 +353,16 @@ impl Call<'_, '_> {
                     Outcome::Paused(Pause::TooSoon)
                 }
                 Some(outcome) => outcome,
-                None => self.unreleased(Halt::Failed(error)),
+                None => self.unreleased(Halt::Failed(error), true),
             },
-            Err(halt) => self.unreleased(halt),
+            Err(halt) => self.unreleased(halt, true),
         }
     }
 
     /// "Bring it back" for a move this call did not run, from its id alone.
     fn bring_back_unasked(&self, move_id: &str) -> Outcome {
         let run = Run::new(move_id.to_owned(), self.time.new_id(), &Choice::default());
-        match self.bring_back(&run, cancelled()) {
+        match self.bring_back(&run, cancelled(), true) {
             Next::End(outcome) => outcome,
             Next::Go(_) => Outcome::Paused(Pause::Cancelling),
         }
@@ -341,12 +407,24 @@ impl Call<'_, '_> {
                 match self.status(End::Target, move_id, tries) {
                     Ok(info) => info,
                     Err(Halt::Failed(error)) if is_lost(&error) => None,
-                    Err(halt) => return Err(self.ended_by(End::Target, halt, Cause::Cancelled)),
+                    // ignored: the source still holds the move, so nothing says "nothing was lost".
+                    Err(_) => return Err(Outcome::Paused(Pause::Cancelling)),
                 }
             }
             _ => match self.status(End::Target, move_id, Persist::Patient) {
                 Ok(info) => info,
                 Err(Halt::Person) => return Err(pause_while_reading(source.as_ref())),
+                // ignored: the source has committed or may have, and the person decides.
+                Err(_)
+                    if matches!(
+                        state_of(&source),
+                        Some(MoveState::Committing | MoveState::Committed)
+                    ) =>
+                {
+                    return Err(Outcome::Paused(Pause::Nowhere));
+                }
+                // ignored: the source still holds the move, which waits at its copy.
+                Err(_) if before_commit => return Err(Outcome::Paused(Pause::Copying)),
                 Err(halt) => return Err(self.ended_by(End::Target, halt, Cause::Cancelled)),
             },
         };
@@ -355,19 +433,22 @@ impl Call<'_, '_> {
     }
 
     /// Where the source holds the move. A call that finishes the move waits for the answer until the
-    /// person gives up, and the move waits at its copy; one that cancels it asks for a request's time
-    /// at most, and says that the source did not answer.
+    /// person gives up, and the move waits at its copy (or nowhere if already known committed); one
+    /// that cancels it asks for a request's time at most, and says that the source did not answer.
     fn read_source(&self, move_id: &str, reach: Reach) -> Result<Option<MoveInfo>, Outcome> {
         let persist = match reach {
             Reach::Wait => Persist::Patient,
             Reach::Cancelling => Persist::Bounded,
         };
+        let committed = self.is_committed(move_id);
         self.status(End::Source, move_id, persist)
             .map_err(|halt| match (reach, halt) {
-                (Reach::Wait, Halt::Person) => Outcome::Paused(Pause::Copying),
-                (Reach::Wait, halt) => self.ended_by(End::Source, halt, Cause::Cancelled),
-                (Reach::Cancelling, Halt::Person) => Outcome::Paused(Pause::CancellingHere),
-                (Reach::Cancelling, halt) => self.unreleased(halt),
+                (Reach::Wait, _) if committed => Outcome::Paused(Pause::Nowhere),
+                (Reach::Wait, _) => Outcome::Paused(Pause::Copying),
+                (Reach::Cancelling, Halt::Person) => {
+                    Outcome::Paused(Pause::CancellingHere { committed })
+                }
+                (Reach::Cancelling, halt) => self.unreleased(halt, committed),
             })
     }
 }
@@ -426,6 +507,8 @@ fn state_of(info: &Option<MoveInfo>) -> Option<MoveState> {
 
 enum Started {
     Done(Box<Seen>),
+    /// The target went back from `starting` to `arrived`, so the ordinary start step runs again.
+    Arrived,
     Person,
     /// The person is releasing the source by force: the target is not started.
     Forced,
@@ -467,13 +550,16 @@ pub(super) fn resume_at(source: Option<&MoveState>, target: Option<&MoveState>) 
     };
     match (source, target) {
         (_, Some(Started)) => Resume::Started,
-        (Some(Committed), Some(Arrived | Starting)) => Resume::Go(Step::Start),
+        (Some(Committed), Some(Arrived)) => Resume::Go(Step::Start),
+        (Some(Committed), Some(Starting)) => Resume::Go(Step::WaitStarted),
         (Some(Committed), _) => Resume::Nowhere,
         (Some(Committing), _) => Resume::Go(Step::Commit),
-        (Some(Preparing), None) => Resume::Go(Step::Prepare),
+        (Some(Preparing), None) => Resume::Go(Step::WaitPrepared),
         (Some(Prepared), None | Some(Receiving)) => Resume::Go(Step::Receive),
-        (Some(Prepared), Some(Received | Materializing)) => Resume::Go(Step::Materialize),
+        (Some(Prepared), Some(Received)) => Resume::Go(Step::Materialize),
+        (Some(Prepared), Some(Materializing)) => Resume::Go(Step::WaitMaterialized),
         (Some(Prepared), Some(Arrived)) => Resume::Go(Step::Commit),
+        (Some(Prepared), Some(Starting)) => Resume::Nowhere,
         (Some(Prepared | Preparing), Some(Cancelled)) => Resume::Release(Undo::Source),
         (Some(Released) | None, Some(Cancelled)) | (None, None) => Resume::Nothing,
         (Some(Released) | None, Some(_)) => Resume::Release(Undo::Target),

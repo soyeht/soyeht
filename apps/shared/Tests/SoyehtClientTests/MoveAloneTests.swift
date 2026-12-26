@@ -27,10 +27,18 @@ private func paused(_ pause: MovePause, to machine: String = "server") -> MoveSh
   return sheet
 }
 
-private let everyPause: [String: MovePause] = [
-  "copying": .copying, "nowhere": .nowhere, "cannot_finish": .cannotFinish, "too_soon": .tooSoon,
-  "cancelling": .cancelling, "cancelling_here": .cancellingHere, "committing": .committing,
-]
+private func pauseOf(_ found: JsonValue) -> MovePause? {
+  switch found["at"].string {
+  case "copying": .copying
+  case "nowhere": .nowhere
+  case "cannot_finish": .cannotFinish
+  case "too_soon": .tooSoon
+  case "cancelling": .cancelling
+  case "cancelling_here": .cancellingHere(committed: found["committed"].bool ?? false)
+  case "committing": .committing
+  default: nil
+  }
+}
 
 @Suite("A move whose other computer is not in the window")
 struct MoveAloneVectorTests {
@@ -53,9 +61,9 @@ struct MoveAloneVectorTests {
   @Test("a paused sheet offers what the vector says, and says when a refused release can be done")
   func pauses() throws {
     let cases = ContractVector.cases(try alone(), "pauses")
-    #expect(cases.count == everyPause.count)
+    #expect(cases.count >= 8)
     for found in cases {
-      let sheet = paused(try #require(everyPause[found["at"].string ?? ""]))
+      let sheet = paused(try #require(pauseOf(found)))
       let page = try #require(sheet.paused(MoveEnds(reaches: false), now: Date()))
       #expect(page.actions.map(word) == found["offers"].array?.compactMap(\.string), "\(found)")
     }
@@ -268,6 +276,19 @@ private struct MovingWindow {
     #expect(
       sent(window.rig, "target move.cancel").isEmpty
         && sent(window.rig, "target move.status").isEmpty)
+  }
+
+  @Test("a failed forced release with peer gone offers force again instead of cancel")
+  func failedForcedReleaseOffersForce() async throws {
+    let window = try MovingWindow(.committed, missing: .silentSource)
+    window.client.connected = true
+    window.reach([])
+    let model = try #require(window.press(.force))
+    // Confirm the release question; source disconnects on move.cancel.
+    model.decide(.force)
+    try await untilPaused(model)
+    let page = try #require(model.paused)
+    #expect(page.actions == [.force], "expected force, got \(page.actions)")
   }
 
   @Test("a button drawn before the window changed does nothing the pane no longer offers")

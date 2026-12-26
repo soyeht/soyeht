@@ -74,6 +74,19 @@ fn the_time_of_the_commit_the_window_saw_is_said_on_the_record() {
 }
 
 #[test]
+fn the_record_keeps_its_time_from_the_snapshot_after_a_restart() {
+    let now = crate::timestamp::format(crate::timestamp::now() as i64 - 300);
+    let state = state_with(
+        json!({"moveId": "m1", "state": "committed", "peer": peer(), "at": now}),
+        json!([]),
+    );
+    assert_eq!(
+        state.move_record("p").unwrap().text,
+        "Moved to Linux box, 5m ago"
+    );
+}
+
+#[test]
 fn a_move_that_waits_is_unfinished_until_it_is_final() {
     let mut state = state_with(
         json!({"moveId": "m2", "state": "prepared", "peer": peer()}),
@@ -232,4 +245,26 @@ fn the_times_of_the_newest_moves_are_kept_and_the_oldest_is_let_go_of() {
         "Moved to Linux box.",
         "past {CAPS_HELD_MOVE_NOTES} moves the oldest time is gone"
     );
+}
+
+#[test]
+fn remembered_move_choices_survive_open_updates_and_clear_when_final() {
+    let mut state = state_with(json!(null), json!([]));
+    let choice = crate::r#move::Choice {
+        pane_id: "p".to_owned(),
+        workspace_id: "ws-1".to_owned(),
+        trust_worktree: true,
+        ..crate::r#move::Choice::default()
+    };
+    state.remember_move_choice("m1", choice.clone());
+    updated(
+        &mut state,
+        json!({"moveId": "m1", "state": "prepared", "paneId": "p", "peer": peer()}),
+    );
+    assert_eq!(state.move_choice("m1"), Some(choice));
+    updated(
+        &mut state,
+        json!({"moveId": "m1", "state": "released", "paneId": "p", "peer": peer()}),
+    );
+    assert_eq!(state.move_choice("m1"), None);
 }

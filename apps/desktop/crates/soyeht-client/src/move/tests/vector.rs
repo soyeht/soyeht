@@ -39,6 +39,11 @@ fn describe(outcome: &Outcome) -> Value {
                 Cause::Failed(_) => "failed",
             },
         }),
+        Outcome::Paused(Pause::CancellingHere { committed }) => json!({
+            "kind": "paused",
+            "at": "cancelling_here",
+            "committed": committed,
+        }),
         Outcome::Paused(pause) => json!({
             "kind": "paused",
             "at": match pause {
@@ -47,7 +52,7 @@ fn describe(outcome: &Outcome) -> Value {
                 Pause::CannotFinish => "cannot_finish",
                 Pause::TooSoon => "too_soon",
                 Pause::Cancelling => "cancelling",
-                Pause::CancellingHere => "cancelling_here",
+                Pause::CancellingHere { .. } => unreachable!(),
                 Pause::Committing => "committing",
             },
         }),
@@ -75,13 +80,22 @@ pub fn choice_of(scenario: &Value) -> Choice {
 
 /// Runs one action of a case and says how it ended.
 pub fn act(carrier: &Carrier<'_>, rig: &Rig, scenario: &Value, action: &str) -> Value {
+    act_with(carrier, rig, scenario, &choice_of(scenario), action)
+}
+
+fn act_with(
+    carrier: &Carrier<'_>,
+    rig: &Rig,
+    scenario: &Value,
+    choice: &Choice,
+    action: &str,
+) -> Value {
     if let Some(millis) = action.strip_prefix("wait:") {
         rig.world
             .clock
             .fetch_add(millis.parse().unwrap(), std::sync::atomic::Ordering::SeqCst);
         return json!({"kind": "waited"});
     }
-    let choice = choice_of(scenario);
     let id = scenario["moveId"].as_str().unwrap();
     // The person's hand on this call: each action has its own.
     let control = Arc::new(Control::default());
@@ -91,12 +105,12 @@ pub fn act(carrier: &Carrier<'_>, rig: &Rig, scenario: &Value, action: &str) -> 
             Ok(_) => return json!({"kind": "checked"}),
             Err(outcome) => *outcome,
         },
-        "run" => carrier.run(&control, &choice),
-        "finish" => carrier.finish(&control, id, &choice, Decision::Finish),
-        "cancel" => carrier.finish(&control, id, &choice, Decision::Cancel),
-        "force" => carrier.finish(&control, id, &choice, Decision::Force),
-        "cancelAlone" => carrier.finish(&control, id, &choice, Decision::CancelAlone),
-        "forceAlone" => carrier.finish(&control, id, &choice, Decision::ForceAlone),
+        "run" => carrier.run(&control, choice),
+        "finish" => carrier.finish(&control, id, choice, Decision::Finish),
+        "cancel" => carrier.finish(&control, id, choice, Decision::Cancel),
+        "force" => carrier.finish(&control, id, choice, Decision::Force),
+        "cancelAlone" => carrier.finish(&control, id, choice, Decision::CancelAlone),
+        "forceAlone" => carrier.finish(&control, id, choice, Decision::ForceAlone),
         other => panic!("unknown action {other}"),
     };
     describe(&outcome)
@@ -182,10 +196,18 @@ fn the_carrier_does_what_the_vector_says_in_every_case() {
         let name = case["name"].as_str().unwrap();
         let rig = Rig::new(scenario, case);
         let actions = strings(&case["actions"]);
+        let choice = if case["noChoice"].as_bool() == Some(true) {
+            Choice {
+                pane_id: scenario["paneId"].as_str().unwrap().to_owned(),
+                ..Choice::default()
+            }
+        } else {
+            choice_of(scenario)
+        };
         let outcomes: Vec<Value> = with_carrier(&rig, |carrier| {
             actions
                 .iter()
-                .map(|action| act(carrier, &rig, scenario, action))
+                .map(|action| act_with(carrier, &rig, scenario, &choice, action))
                 .collect()
         });
         for (outcome, expected) in outcomes.iter().zip(case["outcomes"].as_array().unwrap()) {

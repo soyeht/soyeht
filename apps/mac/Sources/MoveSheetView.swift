@@ -91,8 +91,11 @@ struct MoveSheetView: View {
       title: candidate.name, lines: lines, chosen: sheet.chosen == index, enabled: ready,
       id: "move-computer-\(index)"
     ) { model.choose(index) }
-    guard case .failed = candidate.readiness else { return AnyView(row) }
-    // A computer that did not answer can be asked again.
+    switch candidate.readiness {
+    case .failed, .refused: break
+    case .checking, .ready: return AnyView(row)
+    }
+    // A computer that did not answer or refused can be asked again.
     return AnyView(
       HStack(spacing: MacTheme.Space.x8) {
         row
@@ -110,7 +113,7 @@ struct MoveSheetView: View {
         ForEach(Array(projects.enumerated()), id: \.offset) { index, project in
           choiceRow(
             title: project.workspace.name,
-            lines: projectLines(project, machine: machine),
+            lines: sheet.projectLines(project),
             chosen: sheet.project == index, enabled: true, id: "move-project-\(index)"
           ) { model.chooseProject(index) }
         }
@@ -128,17 +131,6 @@ struct MoveSheetView: View {
         isOn: Binding(
           get: { sheet.confirmSameRepository }, set: { model.setConfirmSameRepository($0) }))
     }
-  }
-
-  private func projectLines(_ project: MoveProject, machine: String) -> [String] {
-    var lines = [project.workspace.folder]
-    if project.otherOrigin {
-      lines.append(
-        MoveWords.fill(
-          ClientPolicy.moveDifferentOrigin,
-          [("machine", machine), ("origin", sheet.checked?.summary.origin ?? "")]))
-    }
-    return lines
   }
 
   private func facts(_ checked: MoveChecked) -> some View {

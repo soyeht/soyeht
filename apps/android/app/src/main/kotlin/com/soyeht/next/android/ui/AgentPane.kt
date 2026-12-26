@@ -55,6 +55,10 @@ internal class TranscriptFollow : NestedScrollConnection {
         follows = true
     }
 
+    fun paused() {
+        follows = false
+    }
+
     fun sent(message: String?) {
         if (message != null && message != sent) follows = true
         sent = message

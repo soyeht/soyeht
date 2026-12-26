@@ -6,17 +6,19 @@ use crate::{
     composer::{self, ComposerControls, HarnessChoices},
     conversation::{self, Conversation},
     overview::{self, Overview},
-    terminal::{self, KeyPress, TerminalFrame},
+    terminal::{self, KeyPress, TerminalFrame, TerminalScroll},
     usage::{self, UsageGauge},
 };
 use soyeht_client::{
     Command, Effect, Engine, Error, Event, PackageFolder, State,
     device::{self, Cancel, Credential, PairingFailure},
     keys,
+    screen::mouse,
     state::Connection,
     terminal_input::Typed,
 };
 use soyeht_protocol::{
+    PaneState,
     client_policy::{
         CLIENT_NAME_ANDROID, CLIENT_NAME_ANDROID_DEV, PAIRING_CODE_INSTRUCTION,
         PAIRING_CODE_MISMATCH, PAIRING_CODE_TITLE,
@@ -304,10 +306,71 @@ impl Core {
     /// The screen of a terminal pane, at the size the pane has on the computer. The phone never
     /// asks the computer to resize it (ADR 0013).
     pub fn terminal(&self, pane_id: String) -> Option<TerminalFrame> {
-        lock(&self.replica)
+        let mut replica = lock(&self.replica);
+        let live = terminal_is_live(&replica.state, &pane_id);
+        replica
             .state
             .shown_screen(&pane_id)
-            .map(terminal::frame)
+            .map(|screen| terminal::frame(screen, live))
+    }
+
+    /// Scrolls a terminal pane by `lines` (positive toward older lines), or returns to the live
+    /// bottom when `to_bottom` is true. When the pane is live, `allow_program` is true, and the
+    /// program takes the mouse or uses the alternate screen, sends wheel reports or arrow keys
+    /// instead. Returns how many lines were taken and whether the view shows history afterward.
+    pub fn scroll_terminal(
+        &self,
+        pane_id: String,
+        lines: f32,
+        row: u32,
+        column: u32,
+        to_bottom: bool,
+        allow_program: bool,
+    ) -> TerminalScroll {
+        let (scroll, moved) = {
+            let engine = lock(&self.engine);
+            let mut replica = lock(&self.replica);
+            let live = terminal_is_live(&replica.state, &pane_id);
+            let Some(screen) = replica.state.screen_mut(&pane_id) else {
+                return TerminalScroll {
+                    consumed: 0.0,
+                    scrolled_back: false,
+                };
+            };
+            let mut input = None;
+            let (consumed, moved) = if to_bottom {
+                let moved = screen.scrolled_back();
+                screen.scroll_to_bottom();
+                (0.0, moved)
+            } else if !(live && screen.takes_wheel()) {
+                screen.scroll_history(lines)
+            } else if allow_program && lines.is_finite() {
+                let cell = [row, column].map(|at| u16::try_from(at).unwrap_or(u16::MAX));
+                let keys = keys::Modifiers::default();
+                if let mouse::WheelOutcome::Send(bytes) =
+                    mouse::wheel(screen, lines, true, keys, Some(cell.into()))
+                {
+                    input = Some(bytes);
+                }
+                (lines, false)
+            } else {
+                (0.0, false)
+            };
+            let scrolled_back = screen.scrolled_back();
+            if let Some(bytes) = input {
+                let input = Command::Input { pane_id, bytes };
+                hand_over(engine.as_deref(), &mut replica.state, input);
+            }
+            let scroll = TerminalScroll {
+                consumed,
+                scrolled_back,
+            };
+            (scroll, moved)
+        };
+        if moved {
+            self.listener.changed();
+        }
+        scroll
     }
 
     /// Text the person typed into a terminal pane.
@@ -470,6 +533,13 @@ impl Core {
         let engine = lock(&self.engine);
         hand_over(engine.as_deref(), &mut lock(&self.replica).state, command)
     }
+}
+
+fn terminal_is_live(state: &State, pane_id: &str) -> bool {
+    state.connection == Connection::Connected
+        && state
+            .pane(pane_id)
+            .is_some_and(|pane| pane.state != PaneState::Dead)
 }
 
 /// Whether `engine` took the command. One nobody could take is a connection that is not there: the

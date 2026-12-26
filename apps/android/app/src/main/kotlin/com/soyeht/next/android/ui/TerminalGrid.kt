@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -17,7 +18,11 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -35,6 +40,7 @@ import uniffi.soyeht_android.TermColor
 import uniffi.soyeht_android.TermCursor
 import uniffi.soyeht_android.TermRun
 import uniffi.soyeht_android.TerminalFrame
+import uniffi.soyeht_android.TerminalScroll
 
 /** The runs of one row, equal when the runs are: a row that did not change is not drawn again. */
 @Immutable
@@ -77,6 +83,71 @@ private fun paintOf(size: Float, face: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG).
     textSize = size
 }
 
+/** Who takes the vertical part of a drag: the grid (`verticalScroll`), or the terminal's history. */
+internal enum class ScrollTarget { Grid, History }
+
+/**
+ * Before the grid scrolls: dragging up (`deltaY < 0`) comes back to the live screen first when
+ * history is shown; everything else goes to the grid first.
+ */
+internal fun preScrollTarget(deltaY: Float, scrolledBack: Boolean): ScrollTarget =
+    if (scrolledBack && deltaY < 0f) ScrollTarget.History else ScrollTarget.Grid
+
+/**
+ * After the grid has taken what it can: dragging down past the top goes to history (or to a
+ * program that takes the wheel); dragging up while live goes to a program only when one takes
+ * the wheel, and a fling never sends anything to a program.
+ */
+internal fun postScrollTarget(
+    availableY: Float,
+    takesWheel: Boolean,
+    fromFling: Boolean,
+): ScrollTarget = when {
+    availableY > 0f && !(takesWheel && fromFling) -> ScrollTarget.History
+    availableY < 0f && takesWheel && !fromFling -> ScrollTarget.History
+    else -> ScrollTarget.Grid
+}
+
+private fun clampConsumed(consumed: Float, available: Float): Float =
+    if (available >= 0f) consumed.coerceIn(0f, available) else consumed.coerceIn(available, 0f)
+
+/**
+ * Connects vertical drags and flings on the terminal grid to the core's history scroll: dragging
+ * down past the top enters history, dragging up leaves history before moving the grid, and
+ * flings carry over through nested scroll (on e-ink there is no fling).
+ */
+internal class TerminalHistoryScroll(private val follow: TranscriptFollow) : NestedScrollConnection {
+    var scrolledBack: Boolean = false
+    var takesWheel: Boolean = false
+    var cellHeight: Float = 0f
+    var lastTouch: Offset = Offset.Zero
+    var onScroll: (lines: Float, allowProgram: Boolean) -> TerminalScroll = { _, _ -> TerminalScroll(0f, false) }
+    var onReturnToLive: () -> Unit = {}
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (cellHeight <= 0f || preScrollTarget(available.y, scrolledBack) != ScrollTarget.History) {
+            return Offset.Zero
+        }
+        val wasScrolledBack = scrolledBack
+        val result = onScroll(available.y / cellHeight, source != NestedScrollSource.SideEffect)
+        scrolledBack = result.scrolledBack
+        if (wasScrolledBack && !scrolledBack) onReturnToLive()
+        return Offset(0f, clampConsumed(result.consumed * cellHeight, available.y))
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        follow.onPostScroll(consumed, available, source)
+        val fromFling = source == NestedScrollSource.SideEffect
+        if (cellHeight <= 0f || postScrollTarget(available.y, takesWheel, fromFling) != ScrollTarget.History) {
+            return Offset.Zero
+        }
+        val result = onScroll(available.y / cellHeight, !fromFling)
+        scrolledBack = result.scrolledBack
+        if (scrolledBack) follow.paused()
+        return Offset(0f, clampConsumed(result.consumed * cellHeight, available.y))
+    }
+}
+
 /**
  * The grid the computer has, painted run by run. The phone never resizes it (ADR 0013): on e-ink the font grows
  * until the columns fill the pane's width, and a grid still wider than the pane scrolls sideways. Each row is a layer
@@ -84,19 +155,25 @@ private fun paintOf(size: Float, face: Typeface) = Paint(Paint.ANTI_ALIAS_FLAG).
  * changed and not the whole text block.
  */
 @Composable
-internal fun TerminalGrid(frame: TerminalFrame, follow: TranscriptFollow) {
+internal fun TerminalGrid(
+    frame: TerminalFrame,
+    follow: TranscriptFollow,
+    vertical: ScrollState,
+    onScroll: (lines: Float, row: Int, column: Int, allowProgram: Boolean) -> TerminalScroll,
+) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     val density = LocalDensity.current
     val context = LocalContext.current
     val faces = remember(context) { monoFaces(context) }
-    val vertical = rememberScrollState()
     val horizontal = rememberScrollState()
+    val historyScroll = remember(follow) { TerminalHistoryScroll(follow) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val basePx = with(density) { metrics.terminalFont.sp.toPx() }
         val maxPx = with(density) { metrics.terminalFontMaximum.sp.toPx() }
         val columns = frame.columns.toInt()
-        val size = fitTextSize(columns, constraints.maxWidth.toFloat(), basePx, maxPx, paintOf(basePx, faces[0]).measureText("M"))
+        val baseCellWidth = remember(basePx, faces) { paintOf(basePx, faces[0]).measureText("M") }
+        val size = fitTextSize(columns, constraints.maxWidth.toFloat(), basePx, maxPx, baseCellWidth)
         val style = remember(size, roles, frame.dimOpacity, faces) {
             val paint = paintOf(size, faces[0])
             val font = paint.fontMetrics
@@ -117,15 +194,31 @@ internal fun TerminalGrid(frame: TerminalFrame, follow: TranscriptFollow) {
                 legible = roles.border != null,
             )
         }
+        LaunchedEffect(frame.scrolledBack) {
+            historyScroll.scrolledBack = frame.scrolledBack
+        }
+        historyScroll.takesWheel = frame.takesWheel
+        historyScroll.cellHeight = style.cellHeight
         val cursorRow = frame.cursor?.row?.toInt() ?: (frame.rows.toInt() - 1)
         val cursorTop = (cursorRow * style.cellHeight).toInt()
         val cursorBottom = ((cursorRow + 1) * style.cellHeight).toInt()
-        LaunchedEffect(vertical, cursorBottom, follow) {
+        historyScroll.onScroll = { lines, allowProgram ->
+            val maxRow = (frame.rows.toInt() - 1).coerceAtLeast(0)
+            val maxCol = (columns - 1).coerceAtLeast(0)
+            val row = ((historyScroll.lastTouch.y + vertical.value) / style.cellHeight).toInt().coerceIn(0, maxRow)
+            val column = ((historyScroll.lastTouch.x + horizontal.value) / style.cellWidth).toInt().coerceIn(0, maxCol)
+            onScroll(lines, row, column, allowProgram)
+        }
+        historyScroll.onReturnToLive = {
+            if (vertical.value + vertical.viewportSize >= cursorBottom) follow.atEnd()
+        }
+        LaunchedEffect(vertical, cursorBottom, follow, frame.scrolledBack) {
+            if (frame.scrolledBack) return@LaunchedEffect
             snapshotFlow { vertical.value + vertical.viewportSize >= cursorBottom }.collect { shown -> if (shown) follow.atEnd() }
         }
-        LaunchedEffect(cursorTop, cursorBottom, vertical.viewportSize, follow.follows) {
-            // Keep the line being typed in view, unless the person has scrolled away from it.
-            if (!follow.follows || vertical.viewportSize == 0) return@LaunchedEffect
+        LaunchedEffect(cursorTop, cursorBottom, vertical.viewportSize, follow.follows, frame.scrolledBack) {
+            // Keep the line being typed in view, unless the person has scrolled away from it or reads the history.
+            if (frame.scrolledBack || !follow.follows || vertical.viewportSize == 0) return@LaunchedEffect
             if (cursorBottom > vertical.value + vertical.viewportSize) {
                 vertical.scrollTo(cursorBottom - vertical.viewportSize)
             } else if (cursorTop < vertical.value) {
@@ -136,7 +229,15 @@ internal fun TerminalGrid(frame: TerminalFrame, follow: TranscriptFollow) {
         Box(
             Modifier
                 .fillMaxSize()
-                .nestedScroll(follow)
+                .pointerInput(historyScroll) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            event.changes.firstOrNull()?.position?.let { historyScroll.lastTouch = it }
+                        }
+                    }
+                }
+                .nestedScroll(historyScroll)
                 .verticalScroll(vertical, flingBehavior = fling)
                 .horizontalScroll(horizontal, flingBehavior = fling),
         ) {

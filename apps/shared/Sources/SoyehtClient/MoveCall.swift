@@ -130,7 +130,16 @@ struct MoveCall: Sendable {
     let result: Result<MoveStatusResult, MoveHalt> = await ask(
       end, .moveStatus, MoveStatusParams(moveId: moveId), persist)
     switch result {
-    case .success(let status): return .success(status.moves.first { $0.moveId == moveId })
+    case .success(let status):
+      let found = status.moves.first { $0.moveId == moveId }
+      if end == .source, let found {
+        if found.state == .committed {
+          carrier.noteCommitted(moveId)
+        } else if found.state == .released {
+          carrier.clearCommitted(moveId)
+        }
+      }
+      return .success(found)
     case .failure(.failed(let failure)) where failure.isNotFound: return .success(nil)
     case .failure(let halt): return .failure(halt)
     }
@@ -138,7 +147,8 @@ struct MoveCall: Sendable {
 
   /// Waits until `decide` accepts what `end` says of the move. An event is read as it arrives; when
   /// none comes, the engine's status is, so an event that was lost on a connection that dropped
-  /// does not stop the move.
+  /// does not stop the move. If the engine answers that it no longer holds the move, the wait ends
+  /// with a failure.
   func waitFor<T: Sendable>(
     _ end: MoveEnd, _ moveId: String, _ decide: @Sendable (MoveSeen) -> T?
   ) async -> Result<T, MoveHalt> {
@@ -150,8 +160,10 @@ struct MoveCall: Sendable {
       }
       switch await status(end, moveId, .patient) {
       case .failure(let halt): return .failure(halt)
-      case .success(let info):
-        if let info, let found = decide(MoveSeen(info)) { return .success(found) }
+      case .success(.some(let info)):
+        if let found = decide(MoveSeen(info)) { return .success(found) }
+      case .success(nil):
+        return .failure(.failed(.invalid("the engine does not hold this move")))
       }
     }
   }

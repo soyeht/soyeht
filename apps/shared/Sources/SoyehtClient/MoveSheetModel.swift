@@ -107,7 +107,7 @@ public final class MoveSheetModel {
   /// banner of section 10.5 finishes.
   public init(
     paneId: String, here: String, harness: String, source: MoveParty, computers: [MoveComputer],
-    open: (index: Int, moveId: String)? = nil,
+    open: (index: Int, moveId: String)? = nil, choice: MoveChoice? = nil, committed: Bool = false,
     ends: @escaping @MainActor (String) -> MoveEnds = { _ in MoveEnds() },
     time: any MoveTime = MoveSystemTime()
   ) {
@@ -117,7 +117,7 @@ public final class MoveSheetModel {
       open.map {
         MoveSheet(
           paneId: paneId, source: here, harness: harness, computers: named, chosen: $0.index,
-          moveId: $0.moveId)
+          moveId: $0.moveId, choice: choice)
       } ?? MoveSheet(paneId: paneId, source: here, harness: harness, computers: named)
     self.source = source
     checkRounds = Array(repeating: 0, count: computers.count)
@@ -129,6 +129,9 @@ public final class MoveSheetModel {
         // A report of a call that a later one replaced is not the sheet's to show.
         if calls.isCurrent(control) { continuation.yield(MoveTold(.report(index: index, report))) }
       }
+    }
+    if committed, let open, carriers.indices.contains(open.index) {
+      carriers[open.index].noteCommitted(open.moveId)
     }
     consumer = Task { [weak self] in
       for await told in stream {
@@ -175,14 +178,17 @@ public final class MoveSheetModel {
     }
   }
 
-  /// "Try again" on a computer that did not answer: only those that did not answer are asked again;
-  /// a slow one keeps the ask in flight.
+  /// "Try again" on a computer that did not answer or refused: those are asked again; a slow one
+  /// keeps the ask in flight and ready ones keep their answer.
   public func checkAgain() {
-    let failed = sheet.candidates.indices.filter {
-      if case .failed = sheet.candidates[$0].readiness { true } else { false }
+    let recheck = sheet.candidates.indices.filter {
+      switch sheet.candidates[$0].readiness {
+      case .failed, .refused: true
+      case .checking, .ready: false
+      }
     }
     sheet.checkAgain()
-    check(rows: failed)
+    check(rows: recheck)
   }
 
   private var endsNow: MoveEnds { sheet.candidate.map { ends($0.engineId) } ?? MoveEnds() }
