@@ -27,19 +27,17 @@ impl Workbench {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
-        if let Some(pane_id) = self.focused_editor() {
-            if let Some(text) = item.text() {
-                self.editor_paste(&pane_id, &text, cx);
-            }
-            return;
-        }
         if let Some(pane) = self.state.focused_pane()
-            && pane.mode == PaneMode::Agent
             && self.destination.shows(&pane.mode)
             && !self.start_shown()
+            && matches!(pane.mode, PaneMode::Agent | PaneMode::Editor)
         {
             let pane_id = pane.pane_id.clone();
-            self.paste_into_composer(&pane_id, &item, cx);
+            if pane.mode == PaneMode::Agent {
+                self.paste_into_composer(&pane_id, &item, cx);
+            } else if let Some(text) = item.text() {
+                self.editor_paste(&pane_id, &text, cx);
+            }
             return;
         }
         let Some(KeyTarget::Terminal(pane_id)) = self.keys_target(window, cx) else {
@@ -337,38 +335,76 @@ mod tests {
         assert!(!pane_takes_keys(Some("title"), "window"));
     }
 
+    /// A drawn window with the agent pane `t` in front and `copied` on the clipboard.
+    fn agent_in_front<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        copied: &str,
+    ) -> (gpui::Entity<Workbench>, &'a mut gpui::VisualTestContext) {
+        use crate::workbench::machines::testing;
+
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(copied.to_owned()));
+        let workbench = testing::agent_window(cx);
+        workbench.update(cx, |this, _| this.state.focus_pane("t"));
+        let window = testing::draw(cx, &workbench);
+        (workbench, window)
+    }
+
+    fn composer_text(this: &Workbench, cx: &App) -> String {
+        this.panes
+            .get("t")
+            .and_then(|ui| ui.field.as_ref())
+            .map(|field| field.read(cx).draft().text().to_owned())
+            .unwrap_or_default()
+    }
+
     #[gpui::test]
     fn pasting_behind_another_place_or_the_start_form_leaves_a_hidden_agent_alone(
         cx: &mut gpui::TestAppContext,
     ) {
-        use crate::workbench::machines::testing;
-
-        let workbench = testing::agent_window(cx);
-        workbench.update(cx, |this, _| this.state.focus_pane("t"));
-        let window = testing::draw(cx, &workbench);
-        let composer = |this: &Workbench, cx: &App| {
-            this.panes
-                .get("t")
-                .and_then(|ui| ui.field.as_ref())
-                .map(|field| field.read(cx).draft().text().to_owned())
-                .unwrap_or_default()
-        };
+        let (workbench, window) = agent_in_front(cx, "secret");
         workbench.update_in(window, |this, window, cx| {
-            cx.write_to_clipboard(gpui::ClipboardItem::new_string("secret".into()));
             for place in NO_PANES.into_iter().chain([Destination::Editor]) {
                 this.select_destination(place, cx);
                 this.paste(&Paste, window, cx);
-                assert_eq!(composer(this, cx), "", "{place:?}");
+                assert_eq!(composer_text(this, cx), "", "{place:?}");
             }
             this.select_destination(Destination::Agents, cx);
             this.open_start(cx);
             assert!(this.start_shown());
             this.paste(&Paste, window, cx);
-            assert_eq!(composer(this, cx), "", "start form");
+            assert_eq!(composer_text(this, cx), "", "start form");
 
             this.hide_start();
             this.paste(&Paste, window, cx);
-            assert_eq!(composer(this, cx), "secret");
+            assert_eq!(composer_text(this, cx), "secret");
+        });
+    }
+
+    #[gpui::test]
+    fn a_paste_goes_to_the_field_that_has_the_keyboard(cx: &mut gpui::TestAppContext) {
+        use crate::rename::RenameTarget;
+
+        let (workbench, window) = agent_in_front(cx, "pasted");
+        workbench.update_in(window, |this, window, cx| {
+            this.begin_rename(RenameTarget::Pane("t".into()), "name", window, cx);
+        });
+        window.run_until_parked();
+        window.dispatch_action(Paste);
+        workbench.update_in(window, |this, _, cx| {
+            let renamed = this
+                .rename
+                .as_ref()
+                .map(|open| open.field.read(cx).draft().text());
+            assert_eq!(renamed, Some("namepasted"));
+            assert_eq!(composer_text(this, cx), "");
+            this.cancel_rename(cx);
+        });
+
+        workbench.update_in(window, |this, window, cx| this.focus_input("t", window, cx));
+        window.run_until_parked();
+        window.dispatch_action(Paste);
+        workbench.read_with(window, |this, cx| {
+            assert_eq!(composer_text(this, cx), "pasted", "once");
         });
     }
 }
