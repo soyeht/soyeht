@@ -6,11 +6,12 @@ use crate::{Error, Result, commands::key, event::Event, rpc::Rpc};
 use serde_json::Value;
 use soyeht_platform::log;
 use soyeht_protocol::{
-    EditorTabsListParams, EditorTabsListResult, ErrorKind, FileAuthor, FileFindDirection,
-    FileFindParams, FileFindQuery, FileFindResult, FileOpenParams, FileOpenResult, FileReadParams,
-    FileReadResult, FileSaveParams, FileUndoParams, FileUndoResult, FileWriteParams,
-    FileWriteResult, ProjectTreeListParams, ProjectTreeListResult, ProjectTreeWatchParams, Request,
-    TextEdit, TextPosition,
+    EditorContentSource, EditorTabsListParams, EditorTabsListResult, ErrorKind, FileAuthor,
+    FileConflictChoice, FileDocument, FileFindDirection, FileFindParams, FileFindQuery,
+    FileFindResult, FileOpenParams, FileOpenResult, FileReadParams, FileReadResult, FileSaveParams,
+    FileSaveResult, FileUndoParams, FileUndoResult, FileWriteParams, FileWriteResult,
+    ProjectTreeListParams, ProjectTreeListResult, ProjectTreeWatchParams, Request, TextEdit,
+    TextPosition,
     client_policy::{EDITOR_SAVE_ATTEMPTS, EDITOR_SAVE_RETRY_MS},
 };
 use std::time::Duration;
@@ -44,6 +45,8 @@ pub enum EditorCommand {
     /// Reads the engine's text for a discard the person answered for; `ask` names that answer,
     /// so that no other page is taken for its.
     Current { page: PageRequest, ask: u64 },
+    /// Read the lines of a page of the disk text of a conflict (`file/compare.rs`).
+    ReadDisk(PageRequest),
     /// Make edits to the revision `base`: the engine refuses them when the file moved on.
     Write {
         file_id: String,
@@ -70,6 +73,14 @@ pub enum EditorCommand {
     },
     /// Read the page until the engine has saved the file.
     Save(PageRequest),
+    /// The person's choice between the two texts of a conflict, made on the version
+    /// `disk_revision` of the disk and the draft of `base_revision` that were on screen.
+    Keep {
+        file_id: String,
+        keep: FileConflictChoice,
+        disk_revision: String,
+        base_revision: String,
+    },
     Tabs {
         workspace_id: String,
         /// Which ask for the workspace's tabs this is, numbered by the replica
@@ -80,6 +91,9 @@ pub enum EditorCommand {
         workspace_id: String,
         path: String,
         show_ignored: bool,
+        /// Which view of the tree this listing was asked for; an answer to another view is
+        /// dropped.
+        view: u64,
     },
     Watch {
         workspace_id: String,
@@ -126,6 +140,7 @@ impl EditorCommand {
         matches!(
             self,
             Self::Read(_)
+                | Self::ReadDisk(_)
                 | Self::Save(_)
                 | Self::Tabs { .. }
                 | Self::List { .. }
@@ -171,10 +186,21 @@ pub enum Failure {
         reason: String,
     },
     /// A folder that could not be listed.
-    List { workspace_id: String, path: String },
+    List {
+        workspace_id: String,
+        path: String,
+        view: u64,
+    },
     /// An open that failed for a reason other than a refusal as text: it is the problem banner's,
     /// and an earlier refusal of the workspace no longer describes what the person tried.
     OpenFailed(String),
+    /// A read of the disk text; `reason` is `None` when it starts past the end of the text.
+    Disk {
+        request: PageRequest,
+        reason: Option<String>,
+    },
+    /// A choice of a conflict that was not made: `stale` when the disk changed again first.
+    Choice { file_id: String, stale: bool },
     /// A file the engine refused to open as text: its pane says why (`refusal`).
     Refused {
         workspace_id: String,
@@ -245,6 +271,11 @@ pub enum EditorEvent {
         ask: u64,
         read: Box<FileReadResult>,
     },
+    /// A page of the disk text of a conflict, asked for as `request`.
+    Disk {
+        request: PageRequest,
+        result: Box<FileReadResult>,
+    },
     Written {
         file_id: String,
         /// The idempotency key of the write.
@@ -255,8 +286,18 @@ pub enum EditorEvent {
         file_id: String,
         result: Box<FileUndoResult>,
     },
+    /// The engine took a choice of a conflict: `file` is what it made of the file.
+    Kept {
+        file_id: String,
+        keep: FileConflictChoice,
+        file: Box<FileDocument>,
+    },
     Tabs(EditorTabsListResult),
-    Listed(Box<ProjectTreeListResult>),
+    /// A folder listing, with the view of the tree it was asked for (none when nobody asked).
+    Listed {
+        view: Option<u64>,
+        listing: Box<ProjectTreeListResult>,
+    },
     Found {
         seq: u64,
         file_id: String,
@@ -306,6 +347,10 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
         EditorCommand::Read(page) | EditorCommand::Current { page, .. } => {
             Request::FileRead(read(page))
         }
+        EditorCommand::ReadDisk(page) => Request::FileRead(FileReadParams {
+            source: Some(EditorContentSource::Disk),
+            ..read(page)
+        }),
         EditorCommand::Write {
             file_id,
             base,
@@ -336,6 +381,17 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             }
         }
         EditorCommand::Save(_) => return None,
+        EditorCommand::Keep {
+            file_id,
+            keep,
+            disk_revision,
+            base_revision,
+        } => Request::FileSave(FileSaveParams {
+            file_id: file_id.clone(),
+            keep: Some(keep.clone()),
+            base_revision: Some(base_revision.clone()),
+            disk_revision: Some(disk_revision.clone()),
+        }),
         EditorCommand::Tabs { workspace_id, .. } => Request::EditorTabsList(EditorTabsListParams {
             workspace_id: workspace_id.clone(),
         }),
@@ -343,6 +399,7 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
             workspace_id,
             path,
             show_ignored,
+            ..
         } => Request::ProjectTreeList(ProjectTreeListParams {
             workspace_id: workspace_id.clone(),
             path: path.clone(),
@@ -411,6 +468,10 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
             ask: *ask,
             read: Box::new(serde_json::from_value(result)?),
         },
+        EditorCommand::ReadDisk(request) => EditorEvent::Disk {
+            request: request.clone(),
+            result: Box::new(serde_json::from_value(result)?),
+        },
         EditorCommand::Write { file_id, key, .. } => EditorEvent::Written {
             file_id: file_id.clone(),
             key: key.clone(),
@@ -420,10 +481,16 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
             file_id: file_id.clone(),
             result: Box::new(serde_json::from_value(result)?),
         },
+        EditorCommand::Keep { file_id, keep, .. } => EditorEvent::Kept {
+            file_id: file_id.clone(),
+            keep: keep.clone(),
+            file: Box::new(serde_json::from_value::<FileSaveResult>(result)?.file),
+        },
         EditorCommand::Tabs { .. } => EditorEvent::Tabs(serde_json::from_value(result)?),
-        EditorCommand::List { .. } => {
-            EditorEvent::Listed(Box::new(serde_json::from_value(result)?))
-        }
+        EditorCommand::List { view, .. } => EditorEvent::Listed {
+            view: Some(*view),
+            listing: Box::new(serde_json::from_value(result)?),
+        },
         EditorCommand::Pin { .. } | EditorCommand::Watch { .. } => return Ok(None),
         EditorCommand::Find { seq, file_id, .. } => EditorEvent::Found {
             seq: *seq,
@@ -434,23 +501,39 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
     Ok(Some(Event::Editor(event)))
 }
 
-/// What the replica learns when an open of a file fails because the engine refused it as text:
-/// the editor says why, and the problem banner stays closed.
+/// What the replica learns when `command` fails in a way its pane says itself, so that the
+/// problem banner stays closed: an open the engine refused because the file is not text, a
+/// choice of a conflict made after the disk changed again, and a read past the end of the disk
+/// text.
 pub(crate) fn refused(command: &EditorCommand, error: &Error) -> Option<Event> {
-    let EditorCommand::Open {
-        workspace_id, path, ..
-    } = command
-    else {
-        return None;
-    };
-    let text = refusal::of_error(error)?;
-    Some(Event::Editor(EditorEvent::Failed(Failure::Refused {
-        workspace_id: workspace_id.clone(),
-        refusal: Refusal {
-            path: path.clone(),
-            text,
+    let failure = match command {
+        EditorCommand::Open {
+            workspace_id, path, ..
+        } => Failure::Refused {
+            workspace_id: workspace_id.clone(),
+            refusal: Refusal {
+                path: path.clone(),
+                text: refusal::of_error(error)?,
+            },
         },
-    })))
+        EditorCommand::Keep { file_id, .. } if matches!(error, Error::Remote(refusal) if refusal.data.kind == ErrorKind::StaleVersion) => {
+            Failure::Choice {
+                file_id: file_id.clone(),
+                stale: true,
+            }
+        }
+        EditorCommand::ReadDisk(request)
+            if request.from_line > 0
+                && matches!(error, Error::Remote(refusal) if refusal.data.kind == ErrorKind::InvalidParams) =>
+        {
+            Failure::Disk {
+                request: request.clone(),
+                reason: None,
+            }
+        }
+        _ => return None,
+    };
+    Some(Event::Editor(EditorEvent::Failed(failure)))
 }
 
 /// What the replica learns when `command` fails for `error`, so that it does not wait for an
@@ -487,7 +570,15 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
             attempt: *attempt,
             reason,
         },
+        EditorCommand::ReadDisk(request) => Failure::Disk {
+            request: request.clone(),
+            reason: Some(reason.to_owned()),
+        },
         EditorCommand::Open { workspace_id, .. } => Failure::OpenFailed(workspace_id.clone()),
+        EditorCommand::Keep { file_id, .. } => Failure::Choice {
+            file_id: file_id.clone(),
+            stale: false,
+        },
         EditorCommand::Tabs {
             workspace_id,
             attempt,
@@ -497,10 +588,14 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
             reason,
         },
         EditorCommand::List {
-            workspace_id, path, ..
+            workspace_id,
+            path,
+            view,
+            ..
         } => Failure::List {
             workspace_id: workspace_id.clone(),
             path: path.clone(),
+            view: *view,
         },
         EditorCommand::Find { seq, file_id, .. } => Failure::Find {
             file_id: file_id.clone(),
@@ -538,131 +633,4 @@ fn save(rpc: &Rpc, page: &PageRequest) -> Result<Event> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn author() -> FileAuthor {
-        FileAuthor {
-            actor: soyeht_protocol::Actor {
-                role: soyeht_protocol::Role::HumanLocal,
-                client: "desktop".into(),
-                device_id: None,
-                pane_id: None,
-            },
-            name: "you".into(),
-        }
-    }
-
-    #[test]
-    fn a_file_is_opened_at_a_line_and_never_asks_for_a_column() {
-        let command = EditorCommand::Open {
-            workspace_id: "w".into(),
-            path: "a.rs".into(),
-            preview: false,
-            at: Some(TextPosition {
-                line: 8,
-                column: 200,
-            }),
-        };
-        let Some(Request::FileOpen(params)) = request(&command, &author()) else {
-            panic!("no open");
-        };
-        assert_eq!((params.line, params.column), (Some(8), None));
-    }
-
-    #[test]
-    fn a_tab_is_pinned_by_an_open_that_is_no_preview_and_its_answer_is_not_taken() {
-        let command = EditorCommand::Pin {
-            workspace_id: "w".into(),
-            path: "a.rs".into(),
-        };
-        assert!(matches!(
-            request(&command, &author()),
-            Some(Request::FileOpen(open))
-                if open.path == "a.rs" && open.preview.is_none() && open.line.is_none()
-        ));
-        assert!(matches!(outcome(&command, Value::Null), Ok(None)));
-        assert!(failure(&command, &Error::Disconnected).is_none());
-    }
-
-    #[test]
-    fn a_page_is_read_without_pinning_a_revision() {
-        let command = EditorCommand::Read(PageRequest {
-            file_id: "f".into(),
-            from_line: 40,
-            lines: 100,
-            attempt: 0,
-        });
-        let Some(Request::FileRead(params)) = request(&command, &author()) else {
-            panic!("no read");
-        };
-        assert_eq!((params.from_line, params.line_count), (40, 100));
-        assert!(params.revision.is_none() && params.source.is_none());
-    }
-
-    #[test]
-    fn a_save_is_a_command_of_several_requests() {
-        let page = PageRequest {
-            file_id: "f".into(),
-            from_line: 0,
-            lines: 10,
-            attempt: 0,
-        };
-        assert!(request(&EditorCommand::Save(page), &author()).is_none());
-    }
-
-    #[test]
-    fn a_failed_write_is_told_to_the_replica() {
-        let mut command = EditorCommand::Write {
-            file_id: "f".into(),
-            base: "3".into(),
-            edits: Vec::new(),
-            key: "k".into(),
-            send: 4,
-            writing: false,
-            told: false,
-            after: Duration::ZERO,
-        };
-        let Some(Event::Editor(EditorEvent::Failed(Failure::Write {
-            file_id, send, why, ..
-        }))) = failure(&command, &Error::Disconnected)
-        else {
-            panic!("no failure");
-        };
-        assert_eq!(
-            (file_id.as_str(), send, why),
-            ("f", 4, Unsent::Disconnected)
-        );
-        assert_eq!(Unsent::of(&Error::NotOffered("no")), Unsent::Recurring);
-        let broken = Error::Io(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
-        for error in [&broken, &Error::TerminalNotTakingInput] {
-            assert_eq!(Unsent::of(error), Unsent::Recurring);
-            assert!(command.failure_is_shown_by_the_pane(error));
-        }
-        assert!(
-            failure(
-                &EditorCommand::Watch {
-                    workspace_id: "w".into(),
-                    paths: Vec::new()
-                },
-                &Error::Disconnected
-            )
-            .is_none()
-        );
-        let unreadable = Error::NotOffered("no");
-        assert!(!command.failure_is_shown_by_the_pane(&unreadable));
-        if let EditorCommand::Write { told, .. } = &mut command {
-            *told = true;
-        }
-        assert!(command.failure_is_shown_by_the_pane(&unreadable));
-
-        // A writing pane has a line only for a file that changed under it.
-        if let EditorCommand::Write { writing, .. } = &mut command {
-            *writing = true;
-        }
-        let stale = crate::testing::refused(ErrorKind::StaleVersion);
-        assert!(command.failure_is_shown_by_the_pane(&stale));
-        let gone = crate::testing::refused(ErrorKind::NotFound);
-        assert!(!command.failure_is_shown_by_the_pane(&gone));
-    }
-}
+mod tests;

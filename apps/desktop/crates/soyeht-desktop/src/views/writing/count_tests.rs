@@ -74,16 +74,10 @@ fn types(window: &Entity<Workbench>, cx: &mut TestAppContext, letters: usize) {
 
 /// The engine took the write that was sent last, which made `revision`.
 fn taken(window: &Workbench, revision: usize) -> Event {
-    let result = json!({ "file": file(revision), "changedLines": [0] });
-    let key = window.sent.iter().rev().find_map(|command| match command {
-        Command::Editor(EditorCommand::Write { key, .. }) => Some(key.clone()),
-        _ => None,
-    });
-    Event::Editor(EditorEvent::Written {
-        file_id: "f".into(),
-        key: key.expect("a write was sent"),
-        result: Box::new(typed(result)),
-    })
+    testing::write_taken(
+        window,
+        json!({ "file": file(revision), "changedLines": [0] }),
+    )
 }
 
 fn told(window: &Entity<Workbench>, cx: &mut TestAppContext, event: Event) {

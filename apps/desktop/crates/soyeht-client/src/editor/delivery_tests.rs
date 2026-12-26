@@ -52,7 +52,7 @@ fn writes(effects: &[Effect]) -> Vec<Sent> {
         .collect()
 }
 
-fn reads(effects: &[Effect]) -> usize {
+pub(super) fn reads(effects: &[Effect]) -> usize {
     sent(effects)
         .iter()
         .filter(|command| matches!(command, EditorCommand::Read(_)))
@@ -474,7 +474,7 @@ fn a_conflict_found_on_reconnecting_is_not_chosen_by_what_was_typed_before_it() 
 
 /// `x` sent and `y` behind it, then a conflict the engine tells of and keeps over the write of
 /// `x`.
-fn held_behind_a_conflict() -> State {
+pub(super) fn held_behind_a_conflict() -> State {
     let mut state = ab();
     type_text(&mut state, "x");
     type_text(&mut state, "y");
@@ -504,7 +504,11 @@ fn a_conflict_told_while_a_key_waits_holds_it() {
 #[test]
 fn what_a_conflict_held_is_sent_once_somebody_else_ends_it() {
     let mut state = held_behind_a_conflict();
-    let ended = state.apply(super::tests::saved("main", "e1", 3, 1));
+    let mut saved = super::tests::saved("main", "e1", 3, 1);
+    if let Event::Notification { params, .. } = &mut saved {
+        params["file"]["diskRevision"] = json!("3");
+    }
+    let ended = state.apply(saved);
     let next = writes(&ended).remove(0);
     assert_eq!((next.base.as_str(), next.text.as_str()), ("2", "y"));
     assert_eq!(notice(&state), None);

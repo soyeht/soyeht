@@ -8,7 +8,11 @@ use crate::avatar_builder::{
     ModelState, Step,
 };
 use soyeht_protocol::AvatarPackageFile;
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicUsize, Ordering},
+    mpsc,
+};
 
 /// What a program that builds can get wrong in the report it gives the engine.
 #[derive(Clone, Copy)]
@@ -88,6 +92,8 @@ pub(super) struct StandIn {
     pub(super) models: std::result::Result<Vec<ModelState>, &'static str>,
     /// The frames the program makes before it fails with `frames_fail`.
     pub(super) frames_before_failing: usize,
+    /// How many times `build` was invoked.
+    pub(super) builds: AtomicUsize,
 }
 
 impl StandIn {
@@ -111,6 +117,7 @@ impl StandIn {
                 })
                 .to_vec()),
             frames_before_failing: 0,
+            builds: AtomicUsize::new(0),
         }
     }
 }
@@ -122,6 +129,7 @@ pub(crate) fn failing() -> Arc<dyn AvatarBuilder> {
 
 impl AvatarBuilder for StandIn {
     fn build(&self, job: &BuildJob, step: &(dyn Fn(Step) + Sync)) -> Built {
+        self.builds.fetch_add(1, Ordering::Relaxed);
         let at = |done| Step {
             stage: "frame".into(),
             done,
@@ -317,7 +325,14 @@ impl Rig {
         found["build"].clone()
     }
 
-    fn read(&mut self, avatar: &str, hash: &str, path: &str, offset: u64, length: u64) -> Answer {
+    pub(super) fn read(
+        &mut self,
+        avatar: &str,
+        hash: &str,
+        path: &str,
+        offset: u64,
+        length: u64,
+    ) -> Answer {
         self.outcome(
             &self.local.clone(),
             "avatar.package.read",
@@ -682,4 +697,83 @@ fn a_listed_path_that_is_not_plain_is_refused_before_anything_is_read() {
             "{path:?}"
         );
     }
+}
+
+#[test]
+fn a_refused_precheck_or_held_back_job_leaves_the_earlier_package_and_a_later_failure_clears_it() {
+    let mut rig = Rig::new();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    rig.builds(None, vec![7; 10]);
+    rig.build(&avatar).unwrap();
+    let before = rig.build_of(&avatar);
+    let hash = before["packageHash"].as_str().unwrap().to_owned();
+    let package = rig.directory.join("avatars").join(&avatar).join("package");
+    // Missing model refuses before writing `building`, keeping the ready package readable.
+    let mut missing_model = StandIn::new(None, vec![8; 10]);
+    missing_model.models = Ok(vec![ModelState {
+        id: "face-detector".into(),
+        bytes: Some(1),
+        installed: false,
+        reason: None,
+    }]);
+    rig.builds_with(missing_model);
+    assert_eq!(kind(&rig.build(&avatar)), ErrorKind::TransitionRefused);
+    assert_eq!(rig.build_of(&avatar), before);
+    assert!(rig.read(&avatar, &hash, "avatar.json", 0, 64).is_ok());
+    // A held-back background key refuses before writing `building` too.
+    rig.core.background = crate::offload::Background::default();
+    rig.builds(None, vec![8; 10]);
+    let key = format!("avatar-build:{avatar}");
+    rig.core
+        .spawn_background(
+            key.clone(),
+            || Ok(()),
+            |_, _| Err(errors::internal("hold back")),
+        )
+        .unwrap();
+    for _ in 0..500 {
+        rig.core.apply_background();
+        if !rig.core.background.accepts(&key) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(!rig.core.background.accepts(&key));
+    assert_eq!(kind(&rig.build(&avatar)), ErrorKind::PaneBusy);
+    assert_eq!(rig.build_of(&avatar), before);
+    assert!(package.is_dir());
+    // A failure after the old package is cleared ends `failed` with no package.
+    rig.core.background = crate::offload::Background::inline();
+    rig.builds(Some("no_face"), vec![8; 10]);
+    rig.build(&avatar).unwrap();
+    rig.assert_failed(&avatar, "no_face");
+    assert!(!package.exists());
+}
+
+#[test]
+fn a_replayed_build_request_does_not_start_a_second_job() {
+    let mut rig = Rig::new();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    let frames = rig.directory.to_string_lossy().into_owned();
+    let stand_in = Arc::new(StandIn::new(None, vec![6; 10]));
+    rig.core.hooks = Arc::new(Builds(Arc::clone(&stand_in)));
+    let build_params = json!({"avatarId": avatar, "framesFolder": frames,
+        "idempotencyKey": "build-replay-key"});
+    let first = rig.call("avatar.build", build_params.clone()).unwrap();
+    let events_after_first = rig.changes().len();
+    let replay = rig.call("avatar.build", build_params).unwrap();
+    assert_eq!(replay, first);
+    assert_eq!(stand_in.builds.load(Ordering::Relaxed), 1);
+    assert_eq!(rig.build_of(&avatar)["state"], "ready");
+    assert_eq!(rig.changes().len(), events_after_first);
+    // Same for `avatar.frames.generate`.
+    let gen_params = json!({"avatarId": avatar, "providerId": "qwen-image-2.1-comfyui",
+        "idempotencyKey": "frames-replay-key"});
+    let first = rig
+        .call("avatar.frames.generate", gen_params.clone())
+        .unwrap();
+    let replay = rig.call("avatar.frames.generate", gen_params).unwrap();
+    assert_eq!(replay, first);
+    assert_eq!(stand_in.builds.load(Ordering::Relaxed), 2);
+    assert_eq!(stand_in.framed.lock().unwrap().len(), 1);
 }

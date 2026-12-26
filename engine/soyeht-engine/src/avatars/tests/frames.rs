@@ -290,34 +290,42 @@ fn missing(id: &str, reason: Option<&str>) -> ModelState {
     }
 }
 
-/// The build is checked before the first picture: a computer that cannot build is told at once, and
-/// the provider is never asked.
+/// The build is checked before it starts: a computer that cannot build refuses the call at once,
+/// leaves any earlier package ready and readable, and never asks the provider.
 #[test]
 fn a_build_that_cannot_run_here_fails_before_the_first_picture() {
     let mut rig = Rig::new();
     let avatar = rig.avatar("Sabio").avatar_id;
-    // The avatar has a package from an earlier build, which a refused job leaves alone.
+    // The avatar has a package from an earlier build, which a refused pre-check leaves alone.
     rig.generates_with(Arc::new(StandIn::new(None, vec![5; 10])));
     rig.generate(&avatar).unwrap();
+    let before = rig.build_of(&avatar);
+    let hash = before["packageHash"].as_str().unwrap().to_owned();
+    let events_before = rig.changes().len();
     let package = rig.folder_of(&avatar).join("package");
     assert!(package.is_dir());
-    for (models, kind) in [
-        (Ok(vec![missing("face-detector", None)]), "model_missing"),
+    for (models, expected) in [
+        (
+            Ok(vec![missing("face-detector", None)]),
+            ErrorKind::TransitionRefused,
+        ),
         (
             Ok(vec![missing("onnxruntime", Some("unsupported"))]),
-            "unsupported",
+            ErrorKind::PlatformUnsupported,
         ),
-        (Err("build_program_missing"), "build_program_missing"),
+        (Err("build_program_missing"), ErrorKind::InternalError),
     ] {
         let mut stand_in = StandIn::new(None, vec![5; 10]);
         stand_in.models = models;
         let stand_in = Arc::new(stand_in);
         rig.generates_with(Arc::clone(&stand_in));
-        rig.generate(&avatar).unwrap();
-        rig.assert_failed(&avatar, kind);
-        assert!(stand_in.framed.lock().unwrap().is_empty(), "{kind}");
-        assert!(leftovers(&rig, &avatar).is_empty(), "{kind}");
-        assert!(package.is_dir(), "{kind}: the earlier package is kept");
+        assert_eq!(kind(&rig.generate(&avatar)), expected);
+        assert_eq!(rig.build_of(&avatar), before);
+        assert_eq!(rig.changes().len(), events_before);
+        assert!(stand_in.framed.lock().unwrap().is_empty());
+        assert!(leftovers(&rig, &avatar).is_empty());
+        assert!(package.is_dir());
+        assert!(rig.read(&avatar, &hash, "avatar.json", 0, 64).is_ok());
     }
 }
 

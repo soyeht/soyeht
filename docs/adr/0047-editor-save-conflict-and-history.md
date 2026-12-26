@@ -36,35 +36,38 @@ limit so the event remains bounded.
 
 An external change while a draft exists stores the new disk contents separately
 and raises `file.conflict`. Buffer and disk reads then expose the two versions.
-The first later `file.write` is explicit resolution: it adopts the observed disk
-version as the new base, preserves the edited buffer as the draft, and schedules
-a conditional autosave. `file.revert` follows the same resolution rule.
+
+An edit never ends a conflict. While it stands, a write, an undo, a redo, a
+replace or a format changes the draft and stores it like any draft, keeps the
+conflict and its disk revision, schedules no autosave, and answers
+`conflicted: true`; a `file.save` without `keep` writes nothing. A save that
+failed before the conflict is no longer told as a failure. Both texts survive
+an engine restart.
+
+A person ends a conflict by choosing, or by restoring a version. `file.save`
+takes an optional `keep` (`draft` or `disk`) with the `baseRevision` of the
+draft and the `diskRevision` the person was shown. `draft` makes the draft a
+change of the text found on the disk and saves it on the next tick. The draft
+keeps its revision, so an edit that another client sends at that moment is not
+refused. `disk` makes the text found on the disk the text of the file under a
+new revision and writes nothing. Both tell the clients with
+`file.changed_on_disk`, which means that the disk text the draft is based on is
+another one: they read the file again. When either text changed since, or the
+conflict has ended, the choice is refused as `stale_version` and nothing
+changes: of two opposite choices the second is told so, and a repeated request
+is harmless. Only a person may choose. `file.revert` also ends a conflict by
+adopting the disk version as the new base and scheduling an autosave of the
+restored version.
 
 A resolution replaces a text that is in no version yet, so it records that text
-in the history first, in the transaction of the request that resolves. A write,
-an undo, a redo or any other command that edits the buffer (replace, format)
-records the text found on the disk; `PreparedEdit::persist` is the one place
-that does it, and every request that edits a buffer stores its result through
-it. A revert replaces both texts and records both: the text found on the disk,
-which has the author of an external change, as above, then the draft with its
-own author. The draft is the newer one because the history drops its oldest
-version first, and the draft is in no other place. Without a conflict a revert
-records the draft too, unless it says what the disk does: the autosave may not
-have reached it, or keeps failing.
-
-A person can also choose. `file.save` takes an optional `keep` (`draft` or
-`disk`) with the `baseRevision` of the draft and the `diskRevision` the person
-was shown. `draft` makes the draft a change of the text found on the disk and
-saves it on the next tick. The draft keeps its revision, so an edit that another
-client sends at that moment is not refused. `disk` makes the text found on the
-disk the text of the file under a new revision and writes nothing. Both tell the
-clients with `file.changed_on_disk`, which means that the disk text the draft is
-based on is another one: they read the file again. Either way the text that is not kept goes
-into the history first. When either text changed since, or the conflict has
-ended, the choice is refused as `stale_version` and nothing changes: of two
-opposite choices the second is told so, and a repeated request is harmless.
-Only a person may choose. A `file.save` without `keep` during a conflict writes
-nothing.
+in the history first, in the transaction of the request that resolves: the text
+found on the disk when the draft is kept; the text found on the disk and then
+the draft when the disk is kept or a version is restored. The draft has its own
+author, and the text found on the disk the author of an external change, as
+above. The draft is the newer one because the history drops its oldest version
+first, and the draft is in no other place. Without a conflict a revert records
+the draft too, unless it says what the disk does: the autosave may not have
+reached it, or keeps failing.
 
 Another outside change during the conflict replaces the disk text of the
 conflict, so the earlier one goes into the history too: when the engine sees
