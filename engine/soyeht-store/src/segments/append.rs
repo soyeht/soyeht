@@ -14,7 +14,18 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, ErrorKind, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::{Mutex, PoisonError},
 };
+
+/// A write prepared on a log whose files could not be opened or settled at start (for example on a
+/// full disk). Off the lock, [`Reopen::write`] tries [`Log::open`] again and, once writable,
+/// appends the queued records so [`Log::commit`] replaces the unwritable log with the recovered
+/// one.
+struct Reopen {
+    records: Vec<SharedRecord>,
+    sizes: Vec<super::Size>,
+    recovered: Mutex<Option<Log>>,
+}
 
 /// Records with their place in the segment files, ready to be written with no lock held.
 pub struct Append {
@@ -30,6 +41,8 @@ pub struct Append {
     parts: Vec<Part>,
     /// What the write changes in the sizes the output was written at.
     sizes: Option<sizes::Change>,
+    /// Present when the log was not writable at prepare time and must reopen off the lock first.
+    reopen: Option<Reopen>,
 }
 
 /// The records one write puts in one segment file.
@@ -49,10 +62,14 @@ impl Log {
     /// its files. The records are the log's once [`Log::commit`] has the write that succeeded.
     /// The sizes of that output go with it (ADR 0224). With no records the write says the ones the
     /// log owes (see [`Log::owes_size`]).
-    /// A log whose files take no write refuses them (see [`Log::is_writable`]).
+    /// A log whose files were not writable at start prepares a reopen so the write tries again off
+    /// the lock and recovers once there is room.
     pub fn prepare(&mut self, records: Vec<SharedRecord>) -> Result<Append> {
         if !self.is_writable() {
-            return Err(Error::SegmentsNotWritable);
+            if records.is_empty() {
+                return Err(Error::SegmentsNotWritable);
+            }
+            return self.prepare_reopen(records);
         }
         let mut parts: Vec<Part> = Vec::new();
         let mut open = self.segments.back().map(|last| (last.number, last.size));
@@ -102,6 +119,31 @@ impl Log {
             expired: self.expired.clone(),
             leftovers,
             parts,
+            reopen: None,
+        })
+    }
+
+    fn prepare_reopen(&self, records: Vec<SharedRecord>) -> Result<Append> {
+        let mut next = self.next;
+        for record in &records {
+            if record.from() != next || record.end() <= record.from() {
+                return Err(Error::InvalidTerminalRecord);
+            }
+            encoded_size(record)?;
+            next = record.end();
+        }
+        Ok(Append {
+            directory: self.directory.clone(),
+            from: self.next,
+            expired: Vec::new(),
+            leftovers: Vec::new(),
+            parts: Vec::new(),
+            sizes: None,
+            reopen: Some(Reopen {
+                records,
+                sizes: self.sizes.waiting_sizes(),
+                recovered: Mutex::new(None),
+            }),
         })
     }
 
@@ -137,6 +179,24 @@ impl Log {
         if append.from != self.next {
             return Err(Error::InvalidTerminalRecord);
         }
+        if let Some(reopen) = &append.reopen {
+            let Some(mut recovered) = reopen
+                .recovered
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            else {
+                return Err(Error::SegmentsNotWritable);
+            };
+            // Keep any size noted while the reopen write ran off the lock.
+            for size in self.sizes.waiting_sizes() {
+                if !reopen.sizes.contains(&size) {
+                    recovered.note_size(size);
+                }
+            }
+            *self = recovered;
+            return Ok(());
+        }
         for part in &append.parts {
             match self.segments.back_mut().filter(|_| !part.creates) {
                 Some(last) => last.size = part.end,
@@ -170,6 +230,9 @@ impl Append {
         if hold_cost::is_holding() {
             return Err(Error::SegmentWriteUnderLock);
         }
+        if let Some(reopen) = &self.reopen {
+            return reopen.write(&self.directory, self.from);
+        }
         for number in self.expired.iter().chain(&self.leftovers) {
             match fs::remove_file(self.directory.join(filename(*number))) {
                 Ok(()) => {}
@@ -193,6 +256,43 @@ impl Append {
         !self.expired.is_empty()
             || !self.leftovers.is_empty()
             || self.parts.iter().any(|part| part.creates)
+    }
+}
+
+impl Reopen {
+    fn write(&self, directory: &Path, from: u64) -> Result<()> {
+        let mut log = Log::open(directory)?;
+        if !log.is_writable() {
+            return Err(Error::SegmentsNotWritable);
+        }
+        for size in &self.sizes {
+            log.note_size(*size);
+        }
+        let mut records = Vec::with_capacity(self.records.len() + 1);
+        if log.next < from {
+            records.push(Record::Gap {
+                from: log.next,
+                to: from,
+            });
+        }
+        // A try before this one may have written the first of them before the disk was full again.
+        let written = log.next;
+        records.extend(
+            self.records
+                .iter()
+                .filter(|record| record.end() > written)
+                .cloned(),
+        );
+        if !records.is_empty() || log.owes_size() {
+            let append = log.prepare(records)?;
+            append.write()?;
+            log.commit(&append)?;
+        }
+        *self
+            .recovered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(log);
+        Ok(())
     }
 }
 

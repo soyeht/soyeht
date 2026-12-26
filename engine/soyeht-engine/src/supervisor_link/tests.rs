@@ -452,3 +452,71 @@ fn only_a_transport_failure_says_the_link_is_lost() {
     )));
     assert!(!errors::supervisor_link_lost(&errors::internal("x")));
 }
+
+#[test]
+fn a_refused_version_is_logged_as_its_kind_and_told_to_the_person() {
+    use std::io::Read as _;
+    let directory = short_directory();
+    let mut core = Core::open(&directory).unwrap();
+    let socket = directory.join(PTYD_SOCKET);
+    let listener = ProvedListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        let mut stream = listener.accept().unwrap();
+        let hello =
+            soyeht_protocol::frame::read_json::<soyeht_ptyd::wire::Request>(&mut stream).unwrap();
+        assert!(hello.is_some());
+        let refusal = Response::Error {
+            kind: wire_kind::VERSION_UNSUPPORTED.into(),
+            message: "incompatible supervisor protocol".into(),
+        };
+        write_json(&mut stream, &refusal).unwrap();
+        let _ = stream.read(&mut [0; 1]);
+    });
+    core.background = crate::offload::Background::inline();
+    assert_eq!(core.ensure_supervisor(), Link::Down);
+    server.join().unwrap();
+
+    assert!(
+        core.supervisor_retry.version_unsupported,
+        "attempts={}",
+        core.supervisor_retry.streak.attempts()
+    );
+    assert_eq!(
+        soyeht_ptyd::Error::VersionUnsupported.failure_kind(),
+        "VersionUnsupported"
+    );
+    let message = core.supervisor().err().unwrap().to_string();
+    assert!(
+        message.contains("another version"),
+        "expected version mismatch sentence, got: {message}"
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_broken_link_shuts_down_its_socket_while_other_jobs_hold_a_clone() {
+    use std::io::Read as _;
+    struct HoldingStream(#[allow(dead_code)] soyeht_platform::local::Stream);
+    impl crate::ports::SupervisorPort for HoldingStream {
+        fn request(&mut self, _: soyeht_ptyd::wire::Request) -> soyeht_ptyd::Result<Response> {
+            Err(soyeht_ptyd::Error::Io(std::io::ErrorKind::TimedOut.into()))
+        }
+        fn supervisor_id(&self) -> &str {
+            "holding"
+        }
+        fn supervisor_generation(&self) -> u32 {
+            1
+        }
+    }
+    let (mut peer, ours) = soyeht_platform::local::pair().unwrap();
+    peer.set_read_timeout(Some(std::time::Duration::from_secs(2)))
+        .unwrap();
+    let supervisor = Supervisor::new(Box::new(HoldingStream(ours)));
+    let other_job = supervisor.clone();
+
+    assert!(supervisor.call(soyeht_ptyd::wire::Request::List).is_err());
+    assert!(supervisor.is_broken());
+    let mut byte = [0_u8; 1];
+    assert_eq!(peer.read(&mut byte).unwrap(), 0);
+    drop(other_job);
+}

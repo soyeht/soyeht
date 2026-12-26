@@ -46,8 +46,16 @@ impl<C: Commands> Manager<'_, C> {
     }
 
     pub(super) fn systemd_install(&self, component: Component, install: &Install) -> Result<()> {
-        write_definition(&self.file(component), install.text.as_bytes())?;
-        self.systemd_do("systemctl daemon-reload", &["daemon-reload"])?;
+        let file = self.file(component);
+        let existed = file.is_file();
+        write_definition(&file, install.text.as_bytes())?;
+        if let Err(error) = self.systemd_do("systemctl daemon-reload", &["daemon-reload"]) {
+            if !existed {
+                // ignored: rolling back a unit file we just wrote; the daemon-reload error is what matters.
+                let _ = remove_definition(&file);
+            }
+            return Err(error);
+        }
         // `--now` starts a unit that is not running and leaves one that is; without it the unit
         // is only enabled, for a program that already runs.
         let unit = self.name(component);

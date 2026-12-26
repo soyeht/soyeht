@@ -281,7 +281,8 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
         state.registry.engine_generation = engine_generation;
         if let Err(error) = state.registry.save(&state.directory) {
             state.registry.engine_generation = prior_generation;
-            return Err(error);
+            log::failure("ptyd.registry_write_failed", &error);
+            return refuse(stream, wire_kind::OPERATION_FAILED, &error.to_string());
         }
         if engine_generation != prior_generation {
             // The watches followed the request connection of the generation before this one.
