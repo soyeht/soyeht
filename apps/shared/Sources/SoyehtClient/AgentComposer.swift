@@ -62,7 +62,8 @@ struct AgentComposer<HarnessControl: View>: View {
       hasDraft: !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
       connected: connected,
       catalogue: agent.flatMap { client.agentCatalogues[$0.harness]?.models } ?? [],
-      switching: client.harnessSwitchStatus(paneId))
+      switching: client.harnessSwitchStatus(paneId),
+      preparingAttachments: attachments.isPreparing)
   }
 
   var body: some View {
@@ -172,7 +173,7 @@ struct AgentComposer<HarnessControl: View>: View {
       .keepsHostPathsOut(of: $prompt, for: client) { attachments.attach(urls: $0) }
       .lineLimit(1...6).textFieldStyle(.plain).font(style.bodyFont)
       .foregroundStyle(style.ink).focused(focus)
-      .onSubmit(submit)
+      .onSubmit(submitIfReady)
       .onKeyPress(.tab, phases: .down) { press in
         guard press.modifiers.contains(.shift) else { return .ignored }
         client.cyclePermissionMode(paneId)
@@ -190,13 +191,14 @@ struct AgentComposer<HarnessControl: View>: View {
   /// sends from a hardware keyboard. The Mac keeps Return to send.
   @ViewBuilder private func sendButton(_ controls: AgentComposerControls) -> some View {
     let button = AgentComposerActionButton(
-      action: controls.action, style: style, send: submit, stop: { client.cancelAgent(paneId) }
+      action: controls.action, style: style, send: submitIfReady,
+      stop: { client.cancelAgent(paneId) }
     )
     #if os(iOS)
       button.background {
         // Of two composers side by side, the one that is typed in.
         if focus.wrappedValue {
-          Button("Send message", action: submit)
+          Button("Send message", action: submitIfReady)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!controls.canSend)
             .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
@@ -206,9 +208,14 @@ struct AgentComposer<HarnessControl: View>: View {
       // Racing a prompt is the Mac's for now; the phone's composer is unchanged (contract 30).
       button.contextMenu {
         Button("Race this prompt…") { showingRace = true }
-          .disabled(!connected || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          .disabled(!controls.canSend)
       }
     #endif
+  }
+
+  private func submitIfReady() {
+    guard !attachments.isPreparing else { return }
+    submit()
   }
 
   private func select(_ value: String, in menu: AgentConfigMenu) {

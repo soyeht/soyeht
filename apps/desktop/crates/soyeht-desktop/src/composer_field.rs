@@ -60,6 +60,8 @@ pub struct ComposerField {
     dragging: bool,
     /// A list of completions is open over the line: it takes the arrows, Return and Tab.
     completing: bool,
+    /// Return is held off while files are being prepared for this composer.
+    submit_blocked: bool,
     prose: Option<Prose>,
     /// The line holds a secret (an API key): it is drawn as stars and never copied out.
     secret: bool,
@@ -123,6 +125,7 @@ impl ComposerField {
             goal_x: None,
             dragging: false,
             completing: false,
+            submit_blocked: false,
             prose: None,
             secret: false,
         }
@@ -149,6 +152,11 @@ impl ComposerField {
     /// Whether a list of completions is open over the line, which then takes its keys.
     pub fn complete_with_list(&mut self, open: bool) {
         self.completing = open;
+    }
+
+    /// Holds Return off while files are being prepared; the text stays in the field.
+    pub fn set_submit_blocked(&mut self, blocked: bool) {
+        self.submit_blocked = blocked;
     }
 
     /// Puts `text` in place of everything written, the caret after it.
@@ -211,6 +219,7 @@ impl ComposerField {
         }
         match edit {
             Edit::Submit if self.prose.is_some() => self.draft.insert("\n"),
+            Edit::Submit if self.submit_blocked => {}
             Edit::Submit => cx.emit(ComposerEvent::Submit),
             Edit::Dismiss => cx.emit(ComposerEvent::Dismiss),
             Edit::Newline => self.draft.insert("\n"),
