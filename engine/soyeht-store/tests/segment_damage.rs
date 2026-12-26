@@ -310,20 +310,24 @@ fn damage_that_cannot_be_set_aside_is_not_written_to() {
     assert_eq!(damage.kind, "UnexpectedEof");
     assert!(!log.is_writable());
     assert_lost(&log, IN_A_FILE + 2..2 * IN_A_FILE, 20);
-    let refused = log.prepare(vec![chunk(20)]);
+    // While the disk is still full, a write fails without touching the damaged file.
+    full_disk::leave(Some(100));
+    let refused = log.prepare(vec![chunk(20)]).unwrap().write();
+    full_disk::leave(None);
     assert!(matches!(refused, Err(Error::SegmentsNotWritable)));
+    assert!(!log.is_writable());
     assert!(fs::read(&path).unwrap() == damaged);
     assert!(set_aside(&directory).is_empty());
 
-    // The part of a copy goes with the pane, or at the next open.
-    assert!(copy_of(&path).exists() && log.keeps_set_aside());
-    remove_set_aside(&directory.0).unwrap();
-    assert!(!copy_of(&path).exists() && path.exists());
-    full();
-    let log = Log::open(&directory.0).unwrap();
+    // Once there is room, the next write settles the log, sets the damaged file aside, and goes on.
+    let append = log.prepare(vec![chunk(20)]).unwrap();
+    append.write().unwrap();
+    log.commit(&append).unwrap();
     assert!(log.is_writable() && !copy_of(&path).exists());
-    assert_lost(&log, IN_A_FILE + 2..2 * IN_A_FILE, 20);
+    assert_lost(&log, IN_A_FILE + 2..2 * IN_A_FILE, 21);
     assert_eq!(set_aside(&directory).len(), 1);
+    remove_set_aside(&directory.0).unwrap();
+    assert!(set_aside(&directory).is_empty());
 }
 
 /// Where a file takes no second name, an engine that ends between the two moves leaves the place

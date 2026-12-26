@@ -56,7 +56,7 @@ renderer. A name or a place of the legacy app is refused before anything is writ
 | Stand-in for a login shell | `PATH` with the system and user tool folders, `HOME`, `USER` | none: the user manager's own environment (ADR 0135) | the user's own environment (ADR 0135) |
 | Log | `StandardOutPath`/`StandardErrorPath` = `logs/<component>.log` | `StandardOutput=append:` the same file | the host appends the program's output to the same file (section 6) |
 | Limits | `ProcessType` Interactive | none | no time limit; one instance; runs on battery; normal priority |
-| Account | the user's launchd domain: `gui/<uid>` if it exists, else `user/<uid>` | the user's manager | interactive token, least privilege |
+| Account | the user's launchd domain: `gui/<uid>` if it exists, else `user/<uid>`; `stop` and `uninstall` unload from both | the user's manager | interactive token, least privilege |
 | Listed as | `AssociatedBundleIdentifiers`: the Mac app of the same profile (`appIds.macos`), so Login Items names the app; macOS honours it only when program and app are signed by one team, so not in an ad hoc build (ADR 0114, amendment) | the unit's description | the task's name |
 
 **The `PATH` of a program that no window started.** The engine gives its agents the `PATH` that

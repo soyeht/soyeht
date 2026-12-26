@@ -71,6 +71,7 @@ public enum WatchWording {
   public static let unpaired = "Open Soyeht on the iPhone to pair"
   public static let updatePhone = "Update Soyeht on the iPhone"
   public static let updateWatch = "Update Soyeht on the watch"
+  public static let promptTooLong = "Your reply is too long to send."
 
   /// The line under a still face, or nil when nothing stops the conversation.
   public static func line(connection: WatchConnection, engine: WatchEngineStatus) -> String? {

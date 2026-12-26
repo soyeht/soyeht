@@ -125,9 +125,15 @@ public final class AgentMessageFlowStore {
     }
   }
 
-  func forget(_ paneId: String) { cells.removeValue(forKey: paneId) }
+  func forget(_ paneId: String) {
+    cells[paneId]?.flow = nil
+    cells.removeValue(forKey: paneId)
+  }
 
-  func removeAll() { cells.removeAll() }
+  func removeAll() {
+    for cell in cells.values { cell.flow = nil }
+    cells.removeAll()
+  }
 
   private func show(_ flow: AgentMessageFlow, in paneId: String) {
     let cell = cell(paneId)

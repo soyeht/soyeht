@@ -30,9 +30,16 @@ fn generation_fencing_and_registry_survive_daemon_restart() {
     daemon.child = Daemon::launch(&daemon.directory);
     let mut newer = daemon.connect(3);
     assert_ne!(supervisor_id, newer.supervisor_id);
-    let closed = spawn(&mut newer, config);
-    assert!(closed.closed);
-    assert_eq!(closed.instance_id, instance.instance_id);
+    // All prior instances are dropped when the next supervisor loads the registry.
+    let registry: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(daemon.directory.join("ptyd-registry.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(registry["instances"].as_object().unwrap().is_empty());
+    let Response::Instances(listed) = newer.request(Request::List).unwrap() else {
+        panic!("expected list");
+    };
+    assert!(listed.is_empty());
     assert!(Client::connect(&daemon.directory.join("ptyd.sock"), 2).is_err());
 }
 

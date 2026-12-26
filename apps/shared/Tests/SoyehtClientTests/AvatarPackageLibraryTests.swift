@@ -83,6 +83,7 @@ import Testing
   #expect(hash == engine.avatar.build?.packageHash)
   #expect(engine.reads == 4)  // the document, the large picture in two ranges, the small one
   #expect(kept == ["a1"])
+  #expect(library.faceVersion(for: "a1") == 1)
   #expect(await library.keptHash(for: "a1") == hash)
   let folder = root.appending(path: "a1", directoryHint: .isDirectory)
   #expect(AvatarFaces(root: root).folder(for: "a1") == folder)
