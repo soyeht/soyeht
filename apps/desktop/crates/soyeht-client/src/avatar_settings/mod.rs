@@ -4,9 +4,9 @@
 //! the phone's screen are the same screen (`AvatarSettingsModel`); the words and the rules are held
 //! together by the cases of `contracts/vectors/avatar-settings.json`.
 //!
-//! The choices are a draft. Nothing reaches the engine until Save, which renames the avatar when
-//! its name changed and gives the workspace the avatar with `avatar.assign`. A picture is added to
-//! the library at once, as a step of its own: the library is global and a picture is heavy.
+//! The choices are a draft. Nothing reaches the engine until Save, which gives the workspace the
+//! avatar with `avatar.assign` and then renames the avatar when its name changed. A picture is
+//! added to the library at once, as a step of its own: the library is global and a picture is heavy.
 
 mod commands;
 mod draft;
@@ -26,7 +26,9 @@ pub use face::{
 pub use picture::{AvatarPicture, FILE_LIMIT_BYTES, PictureFailure, face_file, initial};
 pub use rows::{Choices, HearingOption, ProviderRow, VoiceChoice, VoiceOption};
 pub use sheet::{Facts, Intake, Saving, Sheet, VoiceTest};
-pub use text::{Blocker, PERSONA_SUGGESTION, VOICE_TEST_NOT_READY, language_name, sample_line};
+pub use text::{
+    Blocker, PERSONA_SUGGESTION, STALE_VERSION, VOICE_TEST_NOT_READY, language_name, sample_line,
+};
 
 pub(crate) use commands::run;
 

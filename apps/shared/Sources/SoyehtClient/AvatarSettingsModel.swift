@@ -9,8 +9,8 @@ import SoyehtVoice
 /// screen draw this model and change nothing themselves; the rules, the defaults and the calls
 /// are here, where `swift test` covers them.
 ///
-/// The choices are a draft. Nothing reaches the engine until `save`, which renames the avatar when
-/// the name changed and gives the workspace the avatar with `avatar.assign`.
+/// The choices are a draft. Nothing reaches the engine until `save`, which gives the workspace the
+/// avatar with `avatar.assign` and then renames the avatar when the name changed.
 @MainActor @Observable public final class AvatarSettingsModel {
   public let workspaceId: String
   /// Adding a picture to the library, which is a step of its own: the library is global and a
@@ -113,14 +113,20 @@ import SoyehtVoice
     get { draft.model }
     set { draft.model = newValue }
   }
-  public var modelName: String? { models.first { $0.id == draft.model }?.name }
+  public var modelName: String? {
+    guard !draft.model.isEmpty else { return nil }
+    return models.first { $0.id == draft.model }?.name ?? draft.model
+  }
 
   public var efforts: [ConfigChoice] { client.effortOption(harness: draft.harness)?.options ?? [] }
   public var effortId: String {
     get { draft.effort }
     set { draft.effort = newValue }
   }
-  public var effortName: String? { efforts.first { $0.value == draft.effort }?.name }
+  public var effortName: String? {
+    guard !draft.effort.isEmpty else { return nil }
+    return efforts.first { $0.value == draft.effort }?.name ?? draft.effort
+  }
 
   /// Asks for what the screen draws from the engine: the harnesses, and the models of the chosen
   /// one. Called when the screen opens.
@@ -172,6 +178,14 @@ import SoyehtVoice
 
   private var hearingEngine: DictationEngine? { kit.hearingEngine(id: draft.hearingProvider) }
 
+  /// The language tag to send: the engine's tag when known, else the workspace's own tag so saving
+  /// on a device without that provider does not clear it.
+  private var hearingLanguageTag: String? {
+    if let hearingEngine { return hearingEngine.languageTag(for: draft.hearingLanguage) }
+    return draft.hearingLanguage.isEmpty || draft.hearingLanguage == DictationLanguage.system.id
+      ? nil : draft.hearingLanguage
+  }
+
   // MARK: Voice
 
   /// Every voice provider, each with what it still needs.
@@ -198,7 +212,10 @@ import SoyehtVoice
     get { draft.voiceId }
     set { draft.voiceId = newValue }
   }
-  public var voiceName: String? { voices.first { $0.id == draft.voiceId }?.name }
+  public var voiceName: String? {
+    guard !draft.voiceId.isEmpty else { return nil }
+    return voices.first { $0.id == draft.voiceId }?.name ?? draft.voiceId
+  }
 
   private func voices(of providerId: String) -> [SpeechVoice] {
     kit.speechProvider(id: providerId)?.voices() ?? []
@@ -233,7 +250,7 @@ import SoyehtVoice
       with: provider.make(),
       options: SpeechSynthesisOptions(
         voice: draft.voiceId.isEmpty ? nil : draft.voiceId,
-        language: hearingEngine?.languageTag(for: draft.hearingLanguage)))
+        language: hearingLanguageTag))
   }
 
   // MARK: Saving
@@ -268,32 +285,29 @@ import SoyehtVoice
 
   public var canSave: Bool { blocker == nil && hasChanges && !isSaving && client.connected }
 
-  /// Renames the avatar when its name changed, then gives the workspace the avatar and its
-  /// settings. Returns whether it all happened; when not, `failure` says why and the draft stays.
+  /// Gives the workspace the avatar and its settings, then renames the avatar when its name
+  /// changed. Returns whether it all happened; when not, `failure` says why and the draft stays.
   public func save() async -> Bool {
     guard canSave, let avatar = selectedAvatar else { return false }
     isSaving = true
     failure = nil
     defer { isSaving = false }
+    let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let keptName = draft.editedName
+    let binding: AvatarBinding
     do {
-      let typed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-      if typed != avatar.name {
-        _ = try await client.avatars.rename(avatar.avatarId, to: typed, through: client)
-      }
-      let binding = try await client.avatars.assign(
-        draft.assignment(
-          workspaceId: workspaceId,
-          languageTag: hearingEngine?.languageTag(for: draft.hearingLanguage)),
+      binding = try await client.avatars.assign(
+        draft.assignment(workspaceId: workspaceId, languageTag: hearingLanguageTag),
         through: client)
-      saved = AvatarSettingsDraft(binding: binding)
-      draft = saved
-      return true
     } catch let error as ClientFailure {
       if case .remote(let kind, _, _) = error, kind == ErrorKind.stale_version.rawValue {
-        takeWhatTheEngineHas()
-        failure =
-          "This workspace's avatar was changed elsewhere. The screen shows the new "
-          + "settings: make your change again."
+        do {
+          try await client.avatars.refresh(from: client)
+        } catch {
+          // ignored: if re-reading fails, merge against what the replica already has
+        }
+        mergeWithWhatTheEngineHas()
+        failure = AvatarSettingsText.staleVersion
       } else {
         failure = error.localizedDescription
       }
@@ -302,6 +316,21 @@ import SoyehtVoice
       failure = error.localizedDescription
       return false
     }
+    saved = AvatarSettingsDraft(binding: binding)
+    if typed != avatar.name {
+      do {
+        _ = try await client.avatars.rename(avatar.avatarId, to: typed, through: client)
+      } catch {
+        draft = saved
+        draft.editedName = keptName
+        failure =
+          "The settings were saved, but the avatar could not be renamed: "
+          + error.localizedDescription
+        return false
+      }
+    }
+    draft = saved
+    return true
   }
 
   /// Adds the picture chosen in `intake` and chooses it for this workspace.
@@ -310,12 +339,12 @@ import SoyehtVoice
     select(created)
   }
 
-  /// Replaces the draft by what the engine says the workspace has.
-  private func takeWhatTheEngineHas() {
+  /// Takes what the engine has for fields the person did not touch and keeps their edits.
+  private func mergeWithWhatTheEngineHas() {
     let current = Self.startingDraft(
       client: client, workspaceId: workspaceId, kit: kit, languages: languages)
+    draft = draft.merged(base: saved, remote: current)
     saved = current
-    draft = current
   }
 
   /// The draft a screen opens with: the workspace's binding, or the choices a workspace with no
