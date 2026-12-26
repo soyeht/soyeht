@@ -29,7 +29,6 @@ use gpui::{Context, Task};
 use press::show_dialling;
 use soyeht_client::{
     Command, Connection, Engine, Event, InView, State,
-    attention::Cursor,
     file_links::Dialect,
     machines::{
         self, Clock, EngineInView, Linger, MachineId, NotAdded, Presence, Route, Set, Target,
@@ -65,7 +64,6 @@ pub(crate) struct Parked {
     /// what hears it.
     moving: Option<Held>,
     move_updates: Option<Task<()>>,
-    seen: Cursor,
 }
 
 impl Parked {
@@ -90,7 +88,6 @@ impl Parked {
             pairing_ui: PairingUi::default(),
             moving: None,
             move_updates: None,
-            seen: Cursor::default(),
         }
     }
 
@@ -117,7 +114,6 @@ impl Parked {
         swap(&mut self.pairing_ui, &mut window.pairing_ui);
         swap(&mut self.moving, &mut window.moving);
         swap(&mut self.move_updates, &mut window.move_updates);
-        window.alerts.exchange_seen(&mut self.seen);
         // The sheet of the avatar is drawn by `avatar_ui`, which is closed with it: the replica that
         // leaves the view must not keep a sheet open that nothing draws.
         self.state.close_avatar_settings();
@@ -420,6 +416,9 @@ fn apply_from(
             unseen::carry_out(&machine.engine, &mut parked.state, place, effects);
         }
         parked.state.draw_one_overdue_history();
+        if id == &MachineId::local() {
+            window.raise_alerts(cx);
+        }
         // Only the list of machines and its marks can have changed on screen.
         if shown {
             cx.notify();
