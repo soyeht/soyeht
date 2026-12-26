@@ -1,5 +1,6 @@
 package com.soyeht.next.android.ui
 
+import androidx.activity.compose.BackHandler
 import com.soyeht.next.android.AppModel
 import com.soyeht.next.android.theme.*
 import uniffi.soyeht_android.Link
@@ -142,6 +143,7 @@ private fun WorkspaceCard(workspace: WorkspaceRow, onClick: () -> Unit) {
 /** One workspace on a phone: the back button, its name and the menu, the pane switch, and one pane at a time. */
 @Composable
 private fun PhoneWorkspace(model: AppModel, workspace: WorkspaceRow) {
+    BackHandler { model.enterWorkspace(null) }
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     val panes = workspace.panes
@@ -184,7 +186,20 @@ private fun PhoneWorkspace(model: AppModel, workspace: WorkspaceRow) {
                 Text("No open panes. Open a pane on the computer to continue here.", color = roles.secondary, fontSize = metrics.paneBody.sp)
             }
         } else {
-            PaneCard(model, shown, outlined = false, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = PaneLayout.screenPadding.dp, vertical = PaneInterior.rowSpacing.dp))
+            key(shown.paneId) {
+                PaneCard(
+                    model,
+                    shown,
+                    outlined = false,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = PaneLayout.screenPadding.dp,
+                            vertical = PaneInterior.rowSpacing.dp,
+                        ),
+                )
+            }
         }
     }
 }

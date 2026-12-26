@@ -34,7 +34,6 @@ fun SoyehtApp(model: AppModel) {
     val column = LocalMetrics.current.readingColumn
     Box(Modifier.fillMaxSize().background(roles.window).safeDrawingPadding()) {
         BackHandler(enabled = model.scanning) { model.stopScanning() }
-        BackHandler(enabled = model.paired && !model.scanning && model.phoneWorkspaceId != null) { model.enterWorkspace(null) }
         when {
             model.scanning -> Column(Modifier.fillMaxSize()) { ScanScreen(model) }
             !model.paired -> {
@@ -47,6 +46,6 @@ fun SoyehtApp(model: AppModel) {
             else -> Workspaces(model)
         }
         PairingDialogs(model)
-        if (model.showingSettings) SettingsSheet(model)
+        if (model.showingSettings && !model.scanning) SettingsSheet(model)
     }
 }

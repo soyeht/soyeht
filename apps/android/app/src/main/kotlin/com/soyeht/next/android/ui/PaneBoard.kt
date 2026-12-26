@@ -28,7 +28,7 @@ fun PaneBoard(model: AppModel, panes: List<PaneRow>, modifier: Modifier = Modifi
         val shown = if (plan.tabs) listOf(panes.firstOrNull { it.paneId == model.focusedPaneId } ?: Board.defaultFocus(panes) ?: panes.first()) else panes
         LaunchedEffect(shown.map { it.paneId }) { model.present(shown.map { it.paneId }.toSet()) }
         LaunchedEffect(panes.map { it.paneId }, model.focusedPaneId) {
-            if (model.focusedPaneId == null) Board.defaultFocus(panes)?.let { model.focus(it.paneId) }
+            Board.focusFor(panes, model.focusedPaneId)?.let { model.focus(it.paneId) }
         }
         when {
             panes.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -41,18 +41,39 @@ fun PaneBoard(model: AppModel, panes: List<PaneRow>, modifier: Modifier = Modifi
                     )
                 }
             }
-            plan.tabs -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(PaneLayout.paneStackSpacing.dp)) {
-                PaneTabs(model, panes, shown.first().paneId)
-                PaneCard(model, shown.first(), outlined = false, modifier = Modifier.weight(1f).fillMaxWidth().padding(PaneLayout.paneStackSpacing.dp))
+            plan.tabs -> Column(
+                Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(PaneLayout.paneStackSpacing.dp),
+            ) {
+                val active = shown.first()
+                PaneTabs(model, panes, active.paneId)
+                key(active.paneId) {
+                    PaneCard(
+                        model,
+                        active,
+                        outlined = false,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(PaneLayout.paneStackSpacing.dp),
+                    )
+                }
             }
             else -> Column(Modifier.fillMaxSize()) {
                 panes.chunked(plan.columns).forEach { line ->
                     Row(Modifier.weight(1f).fillMaxWidth()) {
                         line.forEach { row ->
-                            PaneCard(
-                                model, row, outlined = panes.size > 1,
-                                modifier = Modifier.weight(1f).fillMaxHeight().padding(PaneLayout.paneStackSpacing.dp),
-                            )
+                            key(row.paneId) {
+                                PaneCard(
+                                    model,
+                                    row,
+                                    outlined = panes.size > 1,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .padding(PaneLayout.paneStackSpacing.dp),
+                                )
+                            }
                         }
                         // A short last line leaves its empty cells empty, so a pane keeps its size.
                         repeat(plan.columns - line.size) { Spacer(Modifier.weight(1f)) }
