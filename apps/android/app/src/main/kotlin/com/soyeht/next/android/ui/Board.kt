@@ -54,6 +54,10 @@ object Board {
     /** The pane that has the focus before the person touches one: the first agent, whose composer is the next thing to use. */
     fun defaultFocus(panes: List<PaneRow>): PaneRow? = panes.firstOrNull { it.kind == PaneKind.AGENT } ?: panes.firstOrNull()
 
+    /** The pane to focus when the board changes, or null if the current focus is still shown. */
+    fun focusFor(panes: List<PaneRow>, current: String?): PaneRow? =
+        if (panes.any { it.paneId == current }) null else defaultFocus(panes)
+
     /** The panes the rail's destination shows: the agents page holds every pane, the others one kind. */
     fun panes(destination: Destination, all: List<PaneRow>): List<PaneRow> = when (destination) {
         Destination.Agents -> all

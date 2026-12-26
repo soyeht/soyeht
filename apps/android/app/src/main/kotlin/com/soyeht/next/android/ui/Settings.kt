@@ -43,7 +43,11 @@ fun SettingsSheet(model: AppModel) {
             if (!model.handwriting.platformHandles) HandwritingRow(model.handwriting)
             if (model.paired) {
                 SettingRow("Another computer", "Pairing replaces the computer this device controls.") {
-                    if (hasCamera) Pill("Pair another", { model.closeSettings(); startScan() }) else Pill("Paste a link", { model.closeSettings(); paste() })
+                    if (hasCamera) {
+                        Pill("Pair another", startScan)
+                    } else {
+                        Pill("Paste a link", { model.closeSettings(); paste() })
+                    }
                 }
                 model.cameraProblem?.let { CameraNotice(it) }
                 SettingRow("This computer", "This device stops controlling it.") {
