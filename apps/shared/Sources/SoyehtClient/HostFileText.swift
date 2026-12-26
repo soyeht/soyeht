@@ -245,7 +245,7 @@ struct HostPathGuard: ViewModifier {
         guard !client.sharesHostFiles, !added(to: old).isEmpty else { return }
         // A field that has not been drawn with the path keeps showing it when the text goes back
         // to what the field last knew, so every view of the text (a pane in two windows has one
-        // draft) sees the path before it is taken out.
+        // draft) is drawn with the path before it is taken out.
         DispatchQueue.main.async { takeOut(to: old) }
       }
     #else
@@ -268,6 +268,10 @@ struct HostPathGuard: ViewModifier {
     private func takeOut(to old: String) {
       let files = added(to: old)
       guard !files.isEmpty else { return }
+      // Nothing says that a busy app has drawn the other window by now.
+      for window in NSApplication.shared.windows {
+        window.contentView?.layoutSubtreeIfNeeded()
+      }
       text = old
       if let take { take(files) } else { client.reportHostFileRefused() }
     }
