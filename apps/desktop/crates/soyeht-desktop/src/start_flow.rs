@@ -24,7 +24,7 @@ impl Workbench {
     /// Opens the form: the folder of the selected workspace, the agent the Mac would preselect.
     /// A form the person left unsent, by going to another tab or place, comes back as it was.
     pub(crate) fn open_start(&mut self, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if !self.require_connection(cx) {
             return;
         }
@@ -50,9 +50,7 @@ impl Workbench {
         cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| match event {
             ComposerEvent::Submit => this.submit_start(cx),
             ComposerEvent::Dismiss => {
-                if this.menus.close() {
-                    cx.notify();
-                } else {
+                if !this.escape_menu(cx) {
                     this.close_start(cx);
                 }
             }
@@ -88,7 +86,7 @@ impl Workbench {
     }
 
     pub(crate) fn close_start(&mut self, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if self.start.take().is_some() {
             self.field_request = None;
             cx.notify();
@@ -111,7 +109,7 @@ impl Workbench {
     }
 
     pub(crate) fn set_start_folder(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if let Some(start) = &mut self.start {
             start.form.directory = path.to_owned();
         }
@@ -119,7 +117,7 @@ impl Workbench {
     }
 
     pub(crate) fn set_start_harness(&mut self, harness: &str, cx: &mut Context<Self>) {
-        self.menus.close();
+        self.close_menu(cx);
         if let Some(start) = &mut self.start {
             start.form.harness = harness.to_owned();
         }

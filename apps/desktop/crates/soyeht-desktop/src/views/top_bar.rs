@@ -59,6 +59,10 @@ impl Workbench {
         let machines = super::machines::machines_button(palette, self, cx);
         let strip = self.tab_strip(palette, window, cx);
         let hidden = strip.hidden;
+        if hidden.is_empty() && self.menus.is_open(&Menu::Overflow) {
+            self.menus.close();
+            notify_after_draw(cx);
+        }
         let connected = self.state.connection == Connection::Connected;
         let reconnecting = !connected && !matches!(self.state.connection, Connection::Connecting);
 
@@ -119,27 +123,14 @@ impl Workbench {
             };
         }
         let active = ids.iter().position(|(id, _)| Some(id) == selected.as_ref());
-        let viewport = self.stage.tab_scroll.bounds();
         self.reveal_active_tab(selected, active);
-        let hidden: Vec<usize> = (0..ids.len())
-            .filter(|&index| {
-                self.stage
-                    .tab_scroll
-                    .bounds_for_item(index)
-                    .is_some_and(|tab| {
-                        viewport.size.width > px(0.0)
-                            && (tab.left() < viewport.left() || tab.right() > viewport.right())
-                    })
-            })
-            .collect();
+        let (hidden, (left_hidden, right_hidden)) = self.stage.tab_overflow(ids.len());
         if hidden.len() != self.stage.hidden_tabs {
             // The "+N" button changes the strip's room: lay it out again with the new count.
             self.stage.hidden_tabs = hidden.len();
             notify_after_draw(cx);
         }
         let (left, right) = hidden_ends(&self.stage.tab_scroll);
-        let first_hidden = hidden.first().copied();
-        let last_hidden = hidden.last().copied();
         let tabs: Vec<AnyElement> = ids
             .iter()
             .enumerate()
@@ -194,8 +185,8 @@ impl Workbench {
             .h(px(layout::WORKSPACE_TAB_HEIGHT + 2.0 * clearance))
             .child(strip)
             .children(edge_fades(&self.stage.tab_scroll, palette.window))
-            .children(left.then(|| chevron("tabs-scroll-left", Icon::ChevronLeft, first_hidden)))
-            .children(right.then(|| chevron("tabs-scroll-right", Icon::ChevronRight, last_hidden)))
+            .children(left.then(|| chevron("tabs-scroll-left", Icon::ChevronLeft, left_hidden)))
+            .children(right.then(|| chevron("tabs-scroll-right", Icon::ChevronRight, right_hidden)))
             .into_any_element();
         TabStrip {
             element,

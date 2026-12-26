@@ -338,16 +338,14 @@ impl Workbench {
         let key = id(action.name(), &pane.pane_id);
         // The "..." button opens the list of the other controls, and what a row of it opens (the
         // loop panel) opens under the same button.
+        let loop_open = self.menus.is_open(&Menu::Loop(pane.pane_id.clone()));
         let menu = match action {
             Action::Loop => Some(Menu::Loop(pane.pane_id.clone())),
+            Action::More if loop_open => Some(Menu::Loop(pane.pane_id.clone())),
             Action::More => Some(Menu::More(pane.pane_id.clone())),
             _ => None,
         };
-        let loop_open = self.menus.is_open(&Menu::Loop(pane.pane_id.clone()));
-        let open = match action {
-            Action::More => loop_open || self.menus.is_open(&Menu::More(pane.pane_id.clone())),
-            _ => menu.as_ref().is_some_and(|menu| self.menus.is_open(menu)),
-        };
+        let open = menu.as_ref().is_some_and(|menu| self.menus.is_open(menu));
         if matches!(action, Action::Loop | Action::More) && !loop_open {
             // The panel starts again from the pane's loop each time it opens.
             if let Some(ui) = self.panes.get_mut(&pane.pane_id) {

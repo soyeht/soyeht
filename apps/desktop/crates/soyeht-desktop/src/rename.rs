@@ -36,7 +36,7 @@ impl Workbench {
             return;
         }
         self.commit_rename(cx);
-        self.menus.close();
+        self.close_menu(cx);
         let field = new_field(self.theme.palette(), cx);
         field.update(cx, |field, cx| field.insert(current, cx));
         cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| match event {
