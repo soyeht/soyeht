@@ -1,5 +1,6 @@
 import AVFoundation
 import SoyehtClient
+import SoyehtProtocol
 import SwiftUI
 import VisionKit
 
@@ -139,15 +140,31 @@ struct PhoneHome: View {
   private func pairingView(_ session: PairingSession) -> some View {
     VStack(spacing: 22) {
       ProgressView()
-      Text("Confirm on the computer").font(.system(.title2, design: .rounded, weight: .bold))
+      Text(
+        session.approvalCode == nil ? "Confirm on the computer" : ClientPolicy.pairingCodeTitle
+      )
+      .font(.system(.title2, design: .rounded, weight: .bold)).multilineTextAlignment(.center)
       Text(session.status).multilineTextAlignment(.center)
-      Text(PairingCopy.compareOnDevice).font(.footnote).foregroundStyle(PhonePalette.secondary)
-        .multilineTextAlignment(.center)
-      Text(session.comparisonCode).font(.system(size: 28, design: .monospaced))
-        .textSelection(.enabled).padding(18).background(
-          PhonePalette.face, in: RoundedRectangle(cornerRadius: 16))
+      if let code = session.approvalCode {
+        pairingCode(code).accessibilityIdentifier("pairing-approval-code")
+        pairingNote(ClientPolicy.pairingCodeInstruction)
+        Text(session.comparisonCode).font(.system(.body, design: .monospaced))
+        pairingNote(ClientPolicy.pairingCodeMismatch)
+      } else {
+        pairingNote(PairingCopy.compareOnDevice)
+        pairingCode(session.comparisonCode)
+      }
       Button("Cancel", role: .cancel) { model.cancelPairing() }
     }.padding(28)
+  }
+  private func pairingNote(_ text: String) -> some View {
+    Text(text).font(.footnote).foregroundStyle(PhonePalette.secondary)
+      .multilineTextAlignment(.center)
+  }
+  private func pairingCode(_ code: String) -> some View {
+    Text(code).font(.system(size: 28, design: .monospaced))
+      .textSelection(.enabled).padding(18).background(
+        PhonePalette.face, in: RoundedRectangle(cornerRadius: 16))
   }
 
   private func scan() {

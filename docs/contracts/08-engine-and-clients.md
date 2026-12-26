@@ -144,9 +144,10 @@ while the Mac's “Pair iPhone or iPad” window is open:
    `{status: "pending"}`; Mac receives `device.pair_requested {requestId,
    deviceName, fingerprint = SHA-256(devicePublicKey) in short hex}`. Both screens show the same short comparison code, the first sixteen hexadecimal digits of that fingerprint in four groups of four, and the Mac asks the person to allow only if the device shows the same one. Every place the Mac can approve a request shows the code beside Allow, and a fingerprint with no code can only be denied (ADR 0152; `contracts/vectors/pairing-comparison.json`).
    Where the engine offers the `pairing-code` capability (Linux, ADR 0164; see below), the answer
-   also carries `approvalCode`: six decimal digits that the device shows in large type, under the
-   comparison code, with the words of `pairingCodeTitle`, `pairingCodeInstruction` and
-   `pairingCodeMismatch`. An answer with no `approvalCode`, which is every pairing with a Mac,
+   also carries `approvalCode`: six decimal digits that the device shows in large type under
+   `pairingCodeTitle`, then `pairingCodeInstruction`, the comparison code and `pairingCodeMismatch`.
+   Every device that pairs shows them: the iPhone and the iPad, an Android phone, and a Mac that adds
+   the computer. An answer with no `approvalCode`, which is every pairing with a Mac,
    shows nothing more than before.
 4. Mac: `device.pair.decide {requestId, approve: true|false, approvalCode?}`. The engine waits
    for consent until the code deadline (10 min); this pre-pairing dialogue

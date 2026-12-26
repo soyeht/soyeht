@@ -25,6 +25,14 @@ pub fn read(text: &str) -> Option<[u8; DIGITS]> {
     (count == DIGITS).then_some(digits)
 }
 
+/// `text` as a device shows it, three digits, a space and three digits; `None` when it is no code.
+pub fn grouped(text: &str) -> Option<String> {
+    let digits = read(text)?;
+    let (first, last) = digits.split_at(DIGITS / 2);
+    let part = |digits: &[u8]| String::from_utf8_lossy(digits).into_owned();
+    Some(format!("{} {}", part(first), part(last)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -46,11 +54,8 @@ mod tests {
                 "{}",
                 case["name"]
             );
-            // The grouping a device shows is three digits, a space and three digits.
-            if let Some(digits) = case["digits"].as_str() {
-                let grouped = format!("{} {}", &digits[..3], &digits[3..]);
-                assert_eq!(Some(grouped.as_str()), case["grouped"].as_str());
-            }
+            let shown = grouped(case["input"].as_str().unwrap());
+            assert_eq!(shown.as_deref(), case["grouped"].as_str());
         }
     }
 }
