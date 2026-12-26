@@ -23,6 +23,11 @@ impl EditorFile {
         "This text has line breaks the desktop client cannot edit yet.";
     /// Why an edit the engine would refuse for its size is refused here.
     pub const TOO_LARGE: &'static str = "That change is too large to make at once.";
+    /// Why an edit made while a choice between two texts is on its way is refused.
+    pub const CHOOSING: &'static str = "Your choice is on its way. Type again when it has arrived.";
+    /// Why an edit made on a page from before a lost connection is refused.
+    pub const REREADING: &'static str =
+        "This text is being read again. Type again when it has arrived.";
 
     /// Why this file's text cannot be edited as a string, when it cannot: the page is not the
     /// whole document, or a line holds a lone `\r`, which the field would read as a line break
@@ -55,6 +60,10 @@ impl EditorFile {
         after: &str,
         selection: (usize, usize),
     ) -> Result<Vec<Effect>, &'static str> {
+        // The disk text stands in place of the field: nothing reaches the draft behind it.
+        if self.compare.is_some() {
+            return Ok(Vec::new());
+        }
         if let Some(reason) = self.why_not_editable() {
             return Err(reason);
         }
@@ -67,6 +76,14 @@ impl EditorFile {
         };
         if !self.takes_keys() {
             return Ok(Vec::new());
+        }
+        // The text the field holds may be about to be replaced, or is not the file's.
+        if self.text_may_be_replaced() {
+            return Err(if self.page_behind {
+                Self::REREADING
+            } else {
+                Self::CHOOSING
+            });
         }
         self.writing = true;
         self.closes.typed();
@@ -105,6 +122,11 @@ impl EditorFile {
 
     /// Formats the part of the text the engine is told of, once the edits before it have arrived.
     pub fn format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
+        // Nothing is formatted while the choice may replace the text the range is of, or while
+        // the disk text is shown in its place.
+        if self.compare.is_some() || self.text_may_be_replaced() {
+            return Vec::new();
+        }
         // A writing pane that waits for its page says why, if it has a reason to; a paused one
         // has its line on screen.
         if self.awaited.is_some() {

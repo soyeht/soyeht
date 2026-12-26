@@ -72,7 +72,9 @@ instead of reporting a success that started nothing.
   `prerm` says on `remove` what ends by itself, how to drop
   the units of a person whose programs were not running, and where the data stays.
 - AppImage: `AppImage soyeht uninstall [--delete-data]` runs the same command and, only when it
-  succeeded, deletes the copied programs. The AppImage file itself is deleted by the person.
+  finished here (not on `--list-*` or a hand-over from a Soyeht terminal, which keeps the programs
+  for the handed-over run and says to run the command again from outside Soyeht), deletes the
+  copied programs. The AppImage file itself is deleted by the person.
 
 **Dependencies are read from the programs, not remembered.** The script reads the newest glibc
 symbol version in the programs and writes `libc6 (>= X)`; it reads `DT_NEEDED` and fails on a
@@ -194,7 +196,9 @@ the same bytes for the same commit).
   nothing, and the guide's two commands left the lingering the installer had turned on. The script
   runs `soyeht uninstall` (with `--delete-data` when asked), removes the programs, the link and the
   folders the installer made (once empty), and turns lingering off only when the installer's marker
-  says it was the installer that turned it on. The marker is the install folder's while lingering
+  says it was the installer that turned it on; when `soyeht uninstall` hands over from a Soyeht
+  terminal, the programs stay for that run and the script says to run the same command again from
+  outside Soyeht. The marker is the install folder's while lingering
   and the login services are the account's, which the guide says.
 - **A release package that is never an update.** The archive is a required package of a release
   (`release_checks.REQUIRED`), checksummed and uploaded like the others, with its own size ceiling in

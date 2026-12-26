@@ -28,6 +28,7 @@ import lzma
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -51,10 +52,12 @@ from package_common import (  # noqa: E402
     add_build_arguments,
     cargo_build,
     check_sizes,
+    checked_release,
     host_arch,
     license_document,
     make_plan,
     privacy_document,
+    remove_outputs,
     sha256_of,
 )
 from package_common import Plan as BasePlan  # noqa: E402
@@ -84,6 +87,7 @@ ARCHITECTURES = {
     "x86_64": ("amd64", "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"),
     "aarch64": ("arm64", "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"),
 }
+ELF_MACHINES = {"x86_64": 62, "aarch64": 183}
 RUNTIME_URL = "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-{arch}"
 DEFAULT_MAX_GLIBC = "2.35"
 
@@ -161,6 +165,25 @@ class Plan(BasePlan):
 
 
 # ---- reading the programs --------------------------------------------------------------------
+
+
+def elf_machine(data, name="program"):
+    """The `e_machine` field of an ELF header, in the file's own byte order."""
+    if data[:4] != b"\x7fELF" or len(data) < 20 or data[5] not in (1, 2):
+        raise PackagingError(f"{name} is not an ELF program")
+    endian = "<" if data[5] == 1 else ">"
+    (machine,) = struct.unpack_from(f"{endian}H", data, 18)
+    return machine
+
+
+def check_architecture(programs, arch):
+    """Stops a package whose programs are for another processor than `arch`."""
+    wanted = ELF_MACHINES[arch]
+    for name, path in programs.items():
+        with Path(path).open("rb") as handle:
+            machine = elf_machine(handle.read(20), name)
+        if machine != wanted:
+            raise PackagingError(f"{name} is ELF machine {machine}, not {arch} ({wanted})")
 
 
 def glibc_floor(data):
@@ -487,6 +510,7 @@ def parse(argv):
 
 def main(argv=None):
     args = parse(argv)
+    checked_release(APPLICATION_ID)
     # Both are used from other working folders (cargo runs in each workspace).
     args.engine_target = absolute(args.engine_target)
     args.desktop_target = absolute(args.desktop_target)
@@ -498,21 +522,26 @@ def main(argv=None):
     if not args.skip_build:
         cargo_build(args.engine_target, args.desktop_target, desktop=not server_only)
     programs = built_programs(args.engine_target, args.desktop_target, server_only)
+    check_architecture(programs, args.arch)
     floor, sonames = inspect_programs(programs)
     check_glibc(floor, args.max_glibc)
     plan = make_plan(Plan, args.arch, programs)
     out.mkdir(parents=True, exist_ok=True)
     written = []
-    if args.format in ("deb", "all"):
-        written.append(build_deb(plan, floor, sonames, out))
-    if args.format in ("server", "all"):
-        written.append(build_server(plan, out))
-    if args.format in ("appimage", "all"):
-        runtime = runtime_file(args.arch, args.runtime, Path(args.cache) if args.cache else out / ".cache")
-        written.append(build_appimage(plan, runtime, out))
-    for path in written:
-        print(f"{path} ({path.stat().st_size} bytes, needs glibc {version_text(floor) or 'none'})")
-    check_sizes(written)
+    try:
+        if args.format in ("deb", "all"):
+            written.append(build_deb(plan, floor, sonames, out))
+        if args.format in ("server", "all"):
+            written.append(build_server(plan, out))
+        if args.format in ("appimage", "all"):
+            runtime = runtime_file(args.arch, args.runtime, Path(args.cache) if args.cache else out / ".cache")
+            written.append(build_appimage(plan, runtime, out))
+        for path in written:
+            print(f"{path} ({path.stat().st_size} bytes, needs glibc {version_text(floor) or 'none'})")
+        check_sizes(written)
+    except Exception:
+        remove_outputs(written)
+        raise
 
 
 if __name__ == "__main__":

@@ -88,7 +88,7 @@ class ServerArchiveTests(unittest.TestCase):
 class ServerInstallTests(unittest.TestCase):
     """`install.sh` run as a person would, with stand-in programs that record how they were called."""
 
-    program = '#!/bin/sh\necho "$0 $*" >> "$RECORD"\n'
+    program = '#!/bin/sh\necho "$0 $*" >> "$RECORD"\n[ "$1" != uninstall ] || echo \'{"dataDeleted": false}\'\n'
 
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -253,6 +253,15 @@ class ServerInstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("left in place", result.stderr)
         self.assertEqual(self.recorded()[-1].split(" ", 1)[1], "uninstall --delete-data --yes")
+        self.assertTrue((self.home / ".local/lib/soyeht-next/soyeht-engine").is_file())
+        self.assertTrue((self.home / ".local/bin/soyeht").is_symlink())
+
+    def test_uninstall_handed_over_keeps_the_programs_and_says_how_to_remove_them(self):
+        self.stub("soyeht", '#!/bin/sh\necho \'{"handedOver": true, "log": "/tmp/x.log"}\'\n')
+        self.assertEqual(self.install("--no-service").returncode, 0)
+        result = self.uninstall()
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("outside Soyeht", result.stderr)
         self.assertTrue((self.home / ".local/lib/soyeht-next/soyeht-engine").is_file())
         self.assertTrue((self.home / ".local/bin/soyeht").is_symlink())
 

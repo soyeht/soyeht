@@ -4,6 +4,7 @@
 
 use super::{
     cards::{Role, button},
+    conflict::{conflict_banner, disk_view},
     editor_preview::beside_lines,
     pane::Action,
     prelude::*,
@@ -152,7 +153,6 @@ impl Workbench {
         self.run_effects(sync);
         self.reveal_active_file(pane);
         let file = self.state.editors.file_of_pane(&pane.pane_id);
-        let conflicted = file.is_some_and(|file| file.doc.conflicted);
         let save_failure = file.and_then(|file| file.save_status.text());
         let paused = file.and_then(EditorFile::paused);
         let loaded = file.is_some_and(|file| file.page.is_some());
@@ -176,8 +176,15 @@ impl Workbench {
         let panel =
             (!hidden).then(|| self.project_panel(cx, palette, Some(&pane.pane_id), &workspace));
         let pane_id = pane.pane_id.clone();
+        let conflict = conflict_banner(self, (palette, &pane_id), cx);
+        let disk = disk_view(self, cx, &pane_id);
+        // While the disk text stands in place of the draft, nothing of the draft is beside it.
+        let comparing = disk.is_some();
+        let finding = finding.filter(|_| !comparing);
         let refused = self.state.editors.refusal(&workspace).is_some();
-        let text = if let Some(refusal) = self.state.editors.refusal(&workspace) {
+        let text = if let Some(disk) = disk {
+            disk
+        } else if let Some(refusal) = self.state.editors.refusal(&workspace) {
             refusal_state(refusal, palette).into_any_element()
         } else if loaded {
             self.editor_text(cx, palette, &pane_id, focused)
@@ -199,7 +206,7 @@ impl Workbench {
         // A Markdown file has its preview beside the lines, set off by a line, when the room
         // holds both; a file the engine refused as text has none, as on the Mac.
         let fits = pane_floors::preview_fits(self.panes.of(&pane_id).editor.area_width);
-        let preview = (loaded && !refused && fits)
+        let preview = (loaded && !refused && !comparing && fits)
             .then(|| self.editor_preview(&pane_id, palette))
             .flatten();
         let text = match preview {
@@ -216,7 +223,7 @@ impl Workbench {
                     .min_h_0()
                     .child(area_probe(cx.entity(), pane_id.clone()))
                     .child(tabs)
-                    .children(conflicted.then(|| conflict_banner(palette)))
+                    .children(conflict)
                     .children(
                         save_failure.map(|text| save_failure_banner(text, &pane_id, palette, cx)),
                     )
@@ -363,14 +370,6 @@ fn face_row(palette: &Palette) -> Div {
         .overflow_hidden()
 }
 
-/// The line under the tabs when the file changed on disk while it had edits of its own.
-pub(super) fn conflict_banner(palette: &Palette) -> AnyElement {
-    strip(palette)
-        .child(icon(Icon::Alert, glyph::CHEVRON, palette.danger()))
-        .child("The file changed on disk while this draft was open.")
-        .into_any_element()
-}
-
 /// The line under the tabs when the engine could not save the file: why, and a button that
 /// saves it again. Closing the tab is the header's.
 pub(super) fn save_failure_banner(
@@ -448,12 +447,7 @@ pub(super) fn paused_banner(
         .debug_selector(|| "paused-line".to_owned())
         .flex_col()
         .items_stretch()
-        .child(
-            row()
-                .gap(px(space::X8))
-                .child(icon(Icon::Alert, glyph::CHEVRON, palette.danger()))
-                .child(div().flex_1().min_w_0().child(words)),
-        )
+        .child(alert_words(palette, words))
         .child(
             row()
                 .flex_wrap()
@@ -462,6 +456,14 @@ pub(super) fn paused_banner(
                 .children(choices),
         )
         .into_any_element()
+}
+
+/// The alert sign, and beside it what the person is told.
+pub(super) fn alert_words(palette: &Palette, words: impl IntoElement) -> Div {
+    row()
+        .gap(px(space::X8))
+        .child(icon(Icon::Alert, glyph::CHEVRON, palette.danger()))
+        .child(div().flex_1().min_w_0().child(words))
 }
 
 /// A line of words on a well, under the header of a pane, with room around it.
@@ -529,7 +531,7 @@ mod tests {
             "byteCount": "1", "dirty": dirty, "conflicted": false, "watching": true
         }))
         .unwrap();
-        EditorFile::new(doc)
+        EditorFile::new(doc, false)
     }
 
     /// The page of `doc` that holds its one line, `a`.
