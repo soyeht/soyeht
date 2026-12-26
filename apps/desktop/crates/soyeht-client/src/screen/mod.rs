@@ -75,6 +75,9 @@ pub struct Run {
     pub column: u16,
     /// Width in terminal columns (wide characters count twice).
     pub columns: u16,
+    /// Drawn with its glyphs' natural advance rather than a forced 1-column grid (wide
+    /// characters and cells with combining marks).
+    pub natural: bool,
     pub text: String,
     pub fg: CellColor,
     pub bg: CellColor,
@@ -96,8 +99,8 @@ pub struct TerminalScreen {
     scroll_remainder: f32,
     /// What the person has selected, if anything.
     selection: Option<selection::Selection>,
-    /// The lines above the live screen, which places on the screen are counted from.
-    history: usize,
+    /// The lines above the live screen, counted lazily when a scroll, selection or link needs it.
+    history: Option<usize>,
     /// What a narrower screen cut from the cursor's line, until something is written to it.
     cut: Option<reflow::Cut>,
     /// A replay with output of another size, until all of it is here and a view shows it.
@@ -149,7 +152,7 @@ impl TerminalScreen {
             parser,
             scroll_remainder: 0.0,
             selection: None,
-            history: 0,
+            history: Some(0),
             cut: None,
             held: replay::Held::default(),
             parser_failed: Cell::new(false),
@@ -189,7 +192,7 @@ impl TerminalScreen {
             self.recover(rows, cols);
             return;
         }
-        self.measure_history();
+        self.history = None;
         self.keep_selection_if_intact(guard);
     }
 
@@ -203,7 +206,7 @@ impl TerminalScreen {
     fn restart(&mut self, rows: u16, cols: u16) {
         self.parser = vt100::Parser::new(rows, cols, SCROLLBACK_LINES);
         self.selection = None;
-        self.history = 0;
+        self.history = Some(0);
         self.cut = None;
         self.scroll_remainder = 0.0;
         self.damaged.set(false);
@@ -230,12 +233,17 @@ impl TerminalScreen {
         }
         // The cells the selection names are not the same ones any more.
         self.selection = None;
-        self.measure_history();
+        self.history = None;
     }
 
-    /// The lines above the live screen, read from the parser.
-    fn measure_history(&mut self) {
-        self.history = self.contained(0, |screen| Lines::new(&mut screen.parser).history());
+    /// Counts the lines above the live screen if output or a resize invalidated the count.
+    pub fn ensure_history(&mut self) -> usize {
+        if let Some(history) = self.history {
+            return history;
+        }
+        let history = self.contained(0, |screen| Lines::new(&mut screen.parser).history());
+        self.history = Some(history);
+        history
     }
 
     /// Starts the screen again, empty, at `rows` by `cols` after the parser panicked. The shell
@@ -388,8 +396,13 @@ impl TerminalScreen {
             return (0.0, false);
         }
         let before = self.read(0, |parser| parser.screen().scrollback());
+        let history = if lines > 0.0 {
+            self.ensure_history()
+        } else {
+            0
+        };
         let at_edge = if lines > 0.0 {
-            before >= self.history
+            before >= history
         } else {
             before == 0
         };
@@ -403,7 +416,7 @@ impl TerminalScreen {
         let after = self.read(0, |parser| parser.screen().scrollback());
         let moved = after as i64 - before as i64;
         let hit_edge = if lines > 0.0 {
-            after >= self.history
+            after >= history
         } else {
             after == 0
         };
@@ -477,6 +490,21 @@ impl TerminalScreen {
         })
     }
 
+    /// How many columns the cell at `(row, column)` occupies (`2` for a wide character, else `1`).
+    pub fn cell_columns(&self, row: u16, column: u16) -> u16 {
+        self.read(1, |parser| {
+            if parser
+                .screen()
+                .cell(row, column)
+                .is_some_and(vt100::Cell::is_wide)
+            {
+                2
+            } else {
+                1
+            }
+        })
+    }
+
     #[cfg(test)]
     pub fn row_runs(&self, row: u16) -> Vec<Run> {
         self.row_runs_within(row, u16::MAX)
@@ -494,9 +522,9 @@ fn runs_of(screen: &vt100::Screen, row: u16, limit: u16) -> Vec<Run> {
     let (_, cols) = screen.size();
     let cols = cols.min(limit);
     let mut runs: Vec<Run> = Vec::new();
-    // A wide character is a run of its own, so a painter that places every character in a
-    // one-column slot cannot shift what follows it.
-    let mut after_wide = false;
+    // A wide character or a cell with combining marks is a run of its own, so a painter that
+    // places plain characters in one-column slots cannot shift what follows it.
+    let mut after_natural = false;
     for column in 0..cols {
         let Some(cell) = screen.cell(row, column) else {
             continue;
@@ -520,6 +548,7 @@ fn runs_of(screen: &vt100::Screen, row: u16, limit: u16) -> Vec<Run> {
         } else {
             " "
         };
+        let natural = width == 2 || text.chars().nth(1).is_some();
         let style = (
             fg,
             bg,
@@ -528,8 +557,8 @@ fn runs_of(screen: &vt100::Screen, row: u16, limit: u16) -> Vec<Run> {
             cell.underline(),
             cell.dim(),
         );
-        let joins_previous = width == 1 && !after_wide;
-        after_wide = width == 2;
+        let joins_previous = !natural && !after_natural;
+        after_natural = natural;
         if joins_previous
             && let Some(last) = runs.last_mut()
             && (
@@ -548,6 +577,7 @@ fn runs_of(screen: &vt100::Screen, row: u16, limit: u16) -> Vec<Run> {
         runs.push(Run {
             column,
             columns: width,
+            natural,
             text: text.to_owned(),
             fg,
             bg,
@@ -666,6 +696,28 @@ mod tests {
         assert_eq!(texts, ["a", "\u{4f60}", "b  "]);
         assert_eq!(screen.text_at(0, 1), "\u{4f60}");
         assert_eq!(screen.text_at(0, 5), " ");
+    }
+
+    #[test]
+    fn combining_marks_and_wide_cells_are_isolated_natural_runs_with_wide_cursor() {
+        let screen = screen(1, 10, "cafe\u{0301} \u{4f60}ok");
+        let summary: Vec<_> = screen
+            .row_runs(0)
+            .into_iter()
+            .map(|r| (r.column, r.columns, r.natural, r.text))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (0, 3, false, "caf".to_owned()),
+                (3, 1, true, "e\u{0301}".to_owned()),
+                (4, 1, false, " ".to_owned()),
+                (5, 2, true, "\u{4f60}".to_owned()),
+                (7, 3, false, "ok ".to_owned()),
+            ]
+        );
+        assert_eq!(screen.cell_columns(0, 5), 2);
+        assert_eq!(screen.cell_columns(0, 0), 1);
     }
 
     #[test]

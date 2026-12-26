@@ -83,6 +83,8 @@ pub struct State {
     /// The pane last focused in each workspace (`returns`).
     left_panes: HashMap<String, String>,
     screens: HashMap<String, TerminalScreen>,
+    /// The natural `(rows, cols)` this window last settled for each terminal on this connection.
+    pub(super) announced_sizes: HashMap<String, (u16, u16)>,
     gaps: HashSet<String>,
     pub(crate) agents: HashMap<String, AgentView>,
     /// What the person has not seen of each pane's last turn, and the panes the window draws
@@ -181,6 +183,7 @@ impl Default for State {
             focused_pane: None,
             left_panes: HashMap::new(),
             screens: HashMap::new(),
+            announced_sizes: HashMap::new(),
             gaps: HashSet::new(),
             agents: HashMap::new(),
             unseen: HashMap::new(),
@@ -364,18 +367,6 @@ impl State {
         }
     }
 
-    /// Fits a terminal's screen to the room its view has. Returns the new size when it changed,
-    /// so the caller can tell the engine.
-    pub fn fit_terminal(&mut self, pane_id: &str, rows: u16, cols: u16) -> Option<(u16, u16)> {
-        let screen = self.screens.get_mut(pane_id)?;
-        let wanted = TerminalScreen::fitted(rows, cols);
-        if screen.size() == wanted {
-            return None;
-        }
-        screen.resize(wanted.0, wanted.1);
-        Some(wanted)
-    }
-
     /// The connection ended: a request in flight is lost with it.
     fn disconnected(&mut self, reason: String) -> Vec<Effect> {
         self.connection = Connection::Disconnected(reason);
@@ -546,12 +537,15 @@ impl State {
                 .iter()
                 .any(|pane| is_terminal(pane) && pane.pane_id == *id)
         });
+        self.announced_sizes.clear();
         self.gaps.clear();
         self.closed.clear();
         let mut effects = Vec::new();
         for pane in self.panes.iter().filter(|pane| is_terminal(pane)) {
+            let (rows, cols) = panes::pane_grid(pane);
             self.screens
                 .entry(pane.pane_id.clone())
+                .and_modify(|screen| screen.resize(rows, cols))
                 .or_insert_with(|| screen_for(pane));
             effects.push(Effect::SubscribeTerminal(pane.pane_id.clone()));
         }
