@@ -9,6 +9,12 @@ public struct EditorProjectTree: Equatable, Sendable {
     public let path: String
     public let isDirectory: Bool
     public let ignored: Bool
+
+    /// The folder new entries go into when created from this node: the folder
+    /// itself, or the parent of a file.
+    public var creationDirectory: String {
+      isDirectory ? path : EditorProjectTree.parent(of: path)
+    }
   }
 
   public struct Row: Identifiable, Equatable, Sendable {
@@ -189,7 +195,7 @@ public struct EditorProjectTree: Equatable, Sendable {
   /// selected file, or the root.
   public var creationDirectory: String {
     guard let selection else { return Self.root }
-    if node(at: selection)?.isDirectory == true { return selection }
+    if let node = node(at: selection) { return node.creationDirectory }
     return Self.parent(of: selection)
   }
 

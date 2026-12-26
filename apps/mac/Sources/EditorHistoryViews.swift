@@ -11,6 +11,7 @@ struct EditorHistorySheet: View {
   @State private var nextCursor: String?
   @State private var selected: FileVersion?
   @State private var preview: FileReadResult?
+  @State private var previewVersionId: String?
   @State private var loading = true
   @State private var problem: String?
 
@@ -104,8 +105,13 @@ struct EditorHistorySheet: View {
       Spacer()
       Button("Restore this version") { Task { await restore() } }
         .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-        .buttonStyle(.floatingPrimary).disabled(selected == nil)
+        .buttonStyle(.floatingPrimary).disabled(!canRestore)
     }
+  }
+
+  private var canRestore: Bool {
+    guard let selected, let preview else { return false }
+    return preview.file.fileId == file.fileId && previewVersionId == selected.versionId
   }
 
   private var previewTitle: String {
@@ -113,42 +119,80 @@ struct EditorHistorySheet: View {
   }
 
   private func loadFirstPage() async {
+    let fileId = file.fileId
     loading = true
-    defer { loading = false }
+    versions = []
+    nextCursor = nil
+    selected = nil
+    preview = nil
+    previewVersionId = nil
+    problem = nil
+    defer { if file.fileId == fileId { loading = false } }
     do {
-      let page = try await client.editorHistory(file.fileId)
+      let page = try await client.editorHistory(fileId)
+      guard file.fileId == fileId else { return }
       versions = page.items
       nextCursor = page.nextCursor
       if let first = versions.first { await select(first) }
-    } catch { problem = error.localizedDescription }
+    } catch is CancellationError {
+      return
+    } catch {
+      guard file.fileId == fileId else { return }
+      problem = error.localizedDescription
+    }
   }
 
   private func loadMore() async {
+    let fileId = file.fileId
     guard let cursor = nextCursor else { return }
     do {
-      let page = try await client.editorHistory(file.fileId, cursor: cursor)
+      let page = try await client.editorHistory(fileId, cursor: cursor)
+      guard file.fileId == fileId else { return }
       versions.append(contentsOf: page.items)
       nextCursor = page.nextCursor
-    } catch { problem = error.localizedDescription }
+    } catch is CancellationError {
+      return
+    } catch {
+      guard file.fileId == fileId else { return }
+      problem = error.localizedDescription
+    }
   }
 
   private func select(_ version: FileVersion) async {
+    let fileId = file.fileId
     selected = version
     preview = nil
+    previewVersionId = nil
+    problem = nil
     do {
-      preview = try await client.previewEditorFile(
-        fileId: file.fileId, source: .history, versionId: version.versionId)
-    } catch { problem = error.localizedDescription }
+      let loaded = try await client.previewEditorFile(
+        fileId: fileId, source: .history, versionId: version.versionId)
+      guard file.fileId == fileId, selected?.versionId == version.versionId else { return }
+      preview = loaded
+      previewVersionId = version.versionId
+    } catch is CancellationError {
+      return
+    } catch {
+      guard file.fileId == fileId, selected?.versionId == version.versionId else { return }
+      problem = error.localizedDescription
+    }
   }
 
   private func restore() async {
-    guard let version = selected else { return }
+    guard canRestore, let version = selected else { return }
+    let fileId = file.fileId
     do {
       _ = try await client.revertEditorFile(
-        file.fileId, versionId: version.versionId,
-        baseRevision: client.editorFiles[file.fileId]?.file.revision ?? file.revision)
+        fileId, versionId: version.versionId,
+        baseRevision: client.editorFiles[fileId]?.file.revision ?? file.revision)
+      guard file.fileId == fileId else { return }
       dismiss()
-    } catch { problem = error.localizedDescription }
+    } catch is CancellationError {
+      return
+    } catch {
+      guard file.fileId == fileId else { return }
+      problem = error.localizedDescription
+    }
   }
 }
 
