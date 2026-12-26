@@ -392,7 +392,7 @@ impl Editors {
                 .map(|file| file.replayed(*result))
                 .unwrap_or_default(),
             EditorEvent::Tabs(listed) => self.set_tabs(listed.workspace_id, listed.tabs, panes),
-            EditorEvent::Listed(listing) => self.trees.listed(&listing),
+            EditorEvent::Listed { view, listing } => self.trees.listed(&listing, view),
             EditorEvent::Found {
                 seq,
                 file_id,
@@ -498,7 +498,11 @@ impl Editors {
                 self.tabs_failed(&workspace_id, &reason, panes);
                 Vec::new()
             }
-            Failure::List { workspace_id, path } => self.trees.list_failed(&workspace_id, &path),
+            Failure::List {
+                workspace_id,
+                path,
+                view,
+            } => self.trees.list_failed(&workspace_id, &path, view),
             Failure::OpenFailed(workspace_id) => {
                 self.refusals.remove(&workspace_id);
                 self.jumps.remove(&workspace_id);
