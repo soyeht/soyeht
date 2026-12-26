@@ -30,13 +30,15 @@ import SoyehtClient
     let resampler = try AudioResampler(sampleRate: Double(model.config.sampleRate))
     let (samples, continuation) = AsyncThrowingStream.makeStream(of: [Float].self)
     capture.start(Self.sink(resampler, continuation))
-    capture.onEnded = { [weak self] error in
-      self?.cancel()
-      onEvent(.failed(error.localizedDescription))
+    // Every terminal event closes the microphone in one place before notifying the caller.
+    let emit: @MainActor (SpeechEvent) -> Void = { [weak self] event in
+      if case .partial = event {} else { self?.cancel() }
+      onEvent(event)
     }
+    capture.onEnded = { error in emit(.failed(error.localizedDescription)) }
     audio = continuation
     transcribing = Task { [inference = NemotronInference(session)] in
-      await Self.transcribe(samples, with: inference, onEvent: onEvent)
+      await Self.transcribe(samples, with: inference, onEvent: emit)
     }
   }
 

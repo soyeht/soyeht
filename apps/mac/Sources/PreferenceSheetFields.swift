@@ -5,6 +5,7 @@ import SwiftUI
 struct PreferenceSheetHeader: View {
   let title: String
   let summary: String
+  var canCancel = true
   let cancel: () -> Void
 
   var body: some View {
@@ -15,7 +16,9 @@ struct PreferenceSheetHeader: View {
           .foregroundStyle(MacTheme.secondary)
       }
       Spacer()
-      Button("Cancel", action: cancel).buttonStyle(.floatingSecondary)
+      Button("Cancel", action: cancel)
+        .buttonStyle(.floatingSecondary)
+        .disabled(!canCancel)
     }
   }
 }

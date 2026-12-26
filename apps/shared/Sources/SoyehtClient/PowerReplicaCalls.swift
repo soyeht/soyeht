@@ -21,10 +21,11 @@ extension PowerReplica {
       let status = try await client.request(.powerStatus, .encoded(PowerStatusParams()))
         .decoded(PowerStatus.self)
       applyReply(status, askedAt: askedAt)
+      let floorAskedAt = floorEventsApplied
       let floor = try await client.request(
         .settingsGet, .encoded(SettingsGetParams(key: Setting.powerBatteryFloorPercent))
       ).decoded(SettingsGetResult.self)
-      applyFloor(floor.value)
+      applyFloorReply(floor.value, askedAt: floorAskedAt)
     } catch is CancellationError {
     } catch {
       Self.log("power_load_failed", error)
@@ -38,7 +39,7 @@ extension PowerReplica {
   /// Whether `event` was about one of the power settings.
   func applySettingsChanged(_ event: SettingsChangedEvent) -> Bool {
     switch event.key {
-    case Setting.powerBatteryFloorPercent: applyFloor(event.value)
+    case Setting.powerBatteryFloorPercent: applyFloorEvent(event.value)
     case Setting.powerKeepAwake: applyKeepAwake(event.value)
     default: return false
     }
@@ -88,6 +89,7 @@ extension PowerReplica {
   @discardableResult
   public func setBatteryFloor(_ percent: Int, through client: EngineClient) async -> Bool {
     guard Setting.powerBatteryFloorPercentChoices.contains(percent) else { return false }
+    let askedAt = beginFloorChange()
     do {
       let result = try await client.mutation(
         .settingsSet,
@@ -95,7 +97,7 @@ extension PowerReplica {
           key: Setting.powerBatteryFloorPercent, value: .integer(Int64(percent)),
           idempotencyKey: UUID().uuidString)
       ).decoded(SettingsSetResult.self)
-      applyFloor(result.value)
+      applyFloorReply(result.value, askedAt: askedAt)
       return true
     } catch is CancellationError {
       return false

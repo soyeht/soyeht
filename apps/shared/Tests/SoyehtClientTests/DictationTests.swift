@@ -208,7 +208,47 @@ import Testing
   recognizer.emit?(.failed("Audio engine stopped"))
   #expect(controller.state == .failed("Audio engine stopped"))
   #expect(timers.pending == nil)
+  #expect(recognizer.cancelled == 1)
   #expect(transcripts().isEmpty)
+}
+
+@MainActor @Test func recognizerIsCancelledOnUnsolicitedFinalAndFinishTimeout() async {
+  for unsolicited in [true, false] {
+    let (controller, recognizer, timers, transcripts) = makeController()
+    controller.toggle()
+    await settle(controller)
+    recognizer.emit?(.partial("hello"))
+    if unsolicited {
+      recognizer.emit?(.final("hello world"))
+      #expect(transcripts() == ["hello world"])
+    } else {
+      controller.toggle()
+      timers.firePending()
+      #expect(transcripts() == ["hello"])
+    }
+    #expect(controller.state == .idle)
+    #expect(recognizer.cancelled == 1)
+  }
+}
+
+@MainActor @Test func failureAfterPartialKeepsTheWordsAlreadyHeard() async {
+  let (controller, recognizer, _, transcripts) = makeController()
+  controller.toggle()
+  await settle(controller)
+  recognizer.emit?(.partial("run the tests"))
+  recognizer.emit?(.failed("There is no microphone to listen with."))
+  #expect(controller.state == .failed("There is no microphone to listen with."))
+  #expect(recognizer.cancelled == 1)
+  #expect(transcripts() == ["run the tests"])
+}
+
+@MainActor @Test func appleSpeechAuthorizeDoesNotCheckSystemLocaleAndStartChecksLanguage() async {
+  let recognizer = AppleSpeechRecognizer(
+    requestSpeech: { .authorized }, requestMicrophone: { .authorized })
+  #expect(await recognizer.authorize() == .authorized)
+  #expect(throws: DictationError.unavailable) {
+    try recognizer.start(SpeechSessionOptions(language: "xx-ZZ")) { _ in }
+  }
 }
 
 @MainActor @Test func cancelDropsLateEvents() async {

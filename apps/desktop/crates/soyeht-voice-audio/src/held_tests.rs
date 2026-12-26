@@ -324,8 +324,9 @@ fn reading_aloud_ends_when_the_system_holds_the_loudspeaker() {
     session.reply_updated("A reply whose loudspeaker the system holds.", true, "m1");
     system.entered();
     clock.next().expire();
+    // The loop's thread tells the end and its reason one after the other.
+    eventually(|| session.failure() == Some(AudioError::NoOutput.to_string()));
     eventually(|| session.phase() == VoiceTurnPhase::Off);
-    assert_eq!(session.failure(), Some(AudioError::NoOutput.to_string()));
     system.release();
 }
 

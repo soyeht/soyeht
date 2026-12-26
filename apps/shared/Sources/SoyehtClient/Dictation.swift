@@ -110,11 +110,16 @@ public struct DictationSession {
 
   /// Stops without inserting anything, for example when the pane goes away.
   public func cancel() {
+    end()
+    state = .idle
+  }
+
+  private func end() {
     session += 1
     timer?.cancel()
     timer = nil
     recognizer?.cancel()
-    state = .idle
+    recognizer = nil
   }
 
   private func start() {
@@ -133,8 +138,12 @@ public struct DictationSession {
       guard current == self.session, self.state == .authorizing else { return }
       switch access {
       case .authorized: await self.listen(recognizer, dictation.options, session: current)
-      case .denied(let permission): self.state = .failed(permission.refusal(.dictation))
-      case .unavailable(let reason): self.state = .failed(reason)
+      case .denied(let permission):
+        self.end()
+        self.state = .failed(permission.refusal(.dictation))
+      case .unavailable(let reason):
+        self.end()
+        self.state = .failed(reason)
       }
     }
   }
@@ -148,6 +157,7 @@ public struct DictationSession {
         self.receive(event)
       }
     } catch {
+      end()
       state = .failed(error.localizedDescription)
       return
     }
@@ -170,8 +180,18 @@ public struct DictationSession {
       }
     case .final(let text): deliver(text)
     case .failed(let message):
-      timer?.cancel()
+      let heard: String? =
+        switch state {
+        case .recording(let text), .finishing(let text): text
+        default: nil
+        }
+      end()
       state = .failed(message)
+      if let transcript = heard?.trimmingCharacters(in: .whitespacesAndNewlines),
+        !transcript.isEmpty
+      {
+        onTranscript(transcript)
+      }
     }
   }
 
@@ -186,9 +206,7 @@ public struct DictationSession {
 
   private func deliver(_ text: String) {
     guard isBusy else { return }
-    timer?.cancel()
-    timer = nil
-    session += 1
+    end()
     state = .idle
     let transcript = text.trimmingCharacters(in: .whitespacesAndNewlines)
     if !transcript.isEmpty { onTranscript(transcript) }
