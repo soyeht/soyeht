@@ -111,18 +111,38 @@ func paneInteriorTextIsReadableInEveryPalette(theme: TerminalColorTheme) {
     }
 
     /// Renders through AppKit at 2x, so scroll views and text fields draw as on screen, in the
-    /// faces of the app whatever test ran before.
-    static func bitmap(_ view: some View, size: CGSize, turns: Int = 6) -> NSBitmapImageRep? {
+    /// faces of the app whatever test ran before. With `same` the view is drawn again, up to ten
+    /// times, until two drawings in a row are the same: on a busy machine a list may still be on
+    /// its way to its end after `turns`.
+    static func bitmap(
+      _ view: some View, size: CGSize, turns: Int = 6,
+      same: ((NSBitmapImageRep, NSBitmapImageRep) -> Bool)? = nil
+    ) -> NSBitmapImageRep? {
       registerFonts()
       let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
       host.frame = CGRect(origin: .zero, size: size)
       let window = NSWindow(
         contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
       window.contentView = host
-      for _ in 0..<turns {
+      func turn() {
         host.layoutSubtreeIfNeeded()
         RunLoop.current.run(until: Date().addingTimeInterval(0.05))
       }
+      for _ in 0..<turns { turn() }
+      guard var drawn = drawing(of: host, size: size) else { return nil }
+      if let same {
+        for _ in 0..<10 {
+          turn()
+          guard let next = drawing(of: host, size: size) else { return nil }
+          let settled = same(drawn, next)
+          drawn = next
+          if settled { break }
+        }
+      }
+      return drawn
+    }
+
+    private static func drawing(of host: NSView, size: CGSize) -> NSBitmapImageRep? {
       guard
         let bitmap = NSBitmapImageRep(
           bitmapDataPlanes: nil, pixelsWide: Int(size.width * 2), pixelsHigh: Int(size.height * 2),
