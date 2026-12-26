@@ -144,13 +144,13 @@ struct PhoneHome: View {
         session.approvalCode == nil ? "Confirm on the computer" : ClientPolicy.pairingCodeTitle
       )
       .font(.system(.title2, design: .rounded, weight: .bold)).multilineTextAlignment(.center)
+      Text(session.status).multilineTextAlignment(.center)
       if let code = session.approvalCode {
         pairingCode(code).accessibilityIdentifier("pairing-approval-code")
         pairingNote(ClientPolicy.pairingCodeInstruction)
         Text(session.comparisonCode).font(.system(.body, design: .monospaced))
         pairingNote(ClientPolicy.pairingCodeMismatch)
       } else {
-        Text(session.status).multilineTextAlignment(.center)
         pairingNote(PairingCopy.compareOnDevice)
         pairingCode(session.comparisonCode)
       }

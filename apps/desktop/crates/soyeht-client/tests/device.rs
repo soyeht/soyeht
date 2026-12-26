@@ -172,7 +172,7 @@ fn a_link_that_names_the_window_by_id_pairs_without_ever_sending_the_code() {
     assert_eq!(
         seen[1..],
         [
-            Progress::ApprovalCode("482913".to_owned()),
+            Progress::ApprovalCode("482 913".to_owned()),
             Progress::WaitingForApproval
         ]
     );

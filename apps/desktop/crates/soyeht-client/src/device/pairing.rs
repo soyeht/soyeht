@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{
     DeviceKind, EventName, PairBeginParams, PairBeginResult, PairProveParams, PairProveResult,
-    PairResultEvent, Request, client_policy, device_auth, frame::Frame, handshake, limits,
+    PairResultEvent, Request, approval_code, client_policy, device_auth, frame::Frame, handshake,
+    limits,
 };
 use std::{
     io::{Read, Write},
@@ -229,7 +230,12 @@ impl Pairing<'_> {
             .ok_or(Error::Pairing(PairingFailure::Unexpected))?;
         let proved: PairProveResult =
             serde_json::from_value(wire.call(&Request::PairProve(prove))?)?;
-        if let Some(code) = proved.approval_code {
+        // What is not six digits is not a code, and is not shown.
+        if let Some(code) = proved
+            .approval_code
+            .as_deref()
+            .and_then(approval_code::grouped)
+        {
             (self.progress)(Progress::ApprovalCode(code));
         }
         (self.progress)(Progress::WaitingForApproval);

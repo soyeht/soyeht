@@ -8,7 +8,7 @@ public final class PairingSession {
   /// The short code to compare with the one the Mac shows (ADR 0152).
   public var comparisonCode: String { PairingCopy.comparisonCode(fingerprint) ?? fingerprint }
   /// The six digits a computer that cannot recognise its own app asks the person to type there
-  /// (ADR 0164). None from a Mac.
+  /// (ADR 0164), while the pairing waits. None from a Mac.
   public private(set) var approvalCode: String?
   public private(set) var status = PairingCopy.connecting
   @ObservationIgnored private var wire: Wire?
@@ -35,7 +35,6 @@ public final class PairingSession {
     }
     let identity = PairingIdentity()
     fingerprint = identity.fingerprint
-    approvalCode = nil
     // A link of an engine that takes the window's id gets the id and never the code.
     let codeId = link.codeId
     let begin = PairBeginParams(
@@ -53,6 +52,7 @@ public final class PairingSession {
     defer {
       watchdog.cancel()
       cancel()
+      approvalCode = nil
     }
     for attempt in 0..<5 {
       try Task.checkCancellation()
@@ -87,7 +87,7 @@ public final class PairingSession {
         }
         guard prove?.requestId == result.requestId else { throw ClientFailure.invalidFrame }
         approvalCode = try await request(.pairProve, .encoded(prove!))
-          .decoded(PairProveResult.self).approvalCode
+          .decoded(PairProveResult.self).approvalCode.flatMap(PairingCopy.approvalCode)
         status = PairingCopy.waitingForTheComputer
         while earlyResult == nil {
           guard Date() < deadline else { throw ClientFailure.timeout }

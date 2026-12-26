@@ -402,12 +402,18 @@ struct AddMachineSheet: View {
         Text(ClientPolicy.pairingCodeInstruction).font(MacTheme.chrome(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
       }
+      // Smaller beside the digits, so that nobody types this one.
       Text(session.comparisonCode).font(
-        MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold)
+        session.approvalCode == nil
+          ? MacTheme.mono(MacTheme.TypeScale.heading, weight: .semibold)
+          : MacTheme.mono(MacTheme.TypeScale.caption)
       )
       .accessibilityIdentifier("machine-comparison-code")
-      Text(session.approvalCode == nil ? session.status : ClientPolicy.pairingCodeMismatch)
-        .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
+      Group {
+        if session.approvalCode != nil { Text(ClientPolicy.pairingCodeMismatch) }
+        Text(session.status)
+      }
+      .font(MacTheme.chrome(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
     }
   }
 

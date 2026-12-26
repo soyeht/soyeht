@@ -519,6 +519,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** The phone stops being a client of the computer when the app's state goes. */
     override fun onCleared() {
+        cancelPairing()
         core.disconnect()
         handwriting.close()
     }
