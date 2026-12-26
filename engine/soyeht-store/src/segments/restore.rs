@@ -279,7 +279,7 @@ impl Log {
         };
         match settled {
             Ok(()) => log.writable = true,
-            // It is read as it is, and the next start tries again.
+            // It is read as it is, and the next write tries again once there is room.
             Err(refusal) => {
                 log.unsynced.clear();
                 let damage = log.damage.get_or_insert_with(|| Damage {

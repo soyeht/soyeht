@@ -246,9 +246,10 @@ a value right after restart, marked stale until refreshed.
   `invalid_response`, which is a reply of the wrong shape.
 - `plan_expired` means the provider answered that the account has no active plan; the
   detail says to renew it. The ring is "No reading" until it does.
-- Event `usage.changed {provider, ...}` after every manual refresh and
-  every background refresh that changed what a ring shows. iPhone reads the
-  same method and shows the rings in Settings.
+- Event `usage.changed {provider, ...}` after every manual refresh, every
+  background refresh that changed what a ring shows, and when a current
+  reading passes the 15-minute freshness limit and becomes `stale`. iPhone reads
+  the same method and shows the rings in Settings.
 
 ## 5. Out of v1
 Cost in currency for the plans that have a window (the OpenCode activity shows the cost OpenCode

@@ -44,6 +44,10 @@ pub enum Job {
     Settle {
         request_id: String,
     },
+    /// The device was revoked or unregistered push: drop any retries waiting for it.
+    DropDevice {
+        device_id: String,
+    },
 }
 
 /// Called with a device id and the token APNs reported as no longer valid.
@@ -132,6 +136,9 @@ impl<T: Transport> Worker<T> {
                 Job::Settle { request_id } => {
                     waiting.retain(|attempt| attempt.alert.request_id != request_id);
                     settled.insert(request_id);
+                }
+                Job::DropDevice { device_id } => {
+                    waiting.retain(|attempt| attempt.target.device_id != device_id);
                 }
                 Job::Deliver { alert, targets } => {
                     if settled.contains(&alert.request_id) {

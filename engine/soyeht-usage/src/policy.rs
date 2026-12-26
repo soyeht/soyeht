@@ -43,7 +43,9 @@ impl RefreshPolicy {
         let Some(last) = self.find(provider).and_then(|s| s.last_manual_sec) else {
             return ManualRefresh::Ready;
         };
-        let elapsed = now_sec.saturating_sub(last);
+        let Some(elapsed) = now_sec.checked_sub(last) else {
+            return ManualRefresh::Ready;
+        };
         if elapsed >= MIN_INTERVAL {
             ManualRefresh::Ready
         } else {
@@ -74,7 +76,9 @@ impl RefreshPolicy {
                 NETWORK_RETRY_SEC[step.min(NETWORK_RETRY_SEC.len() - 1)]
             }
         };
-        now_sec.saturating_sub(last) >= wait
+        now_sec
+            .checked_sub(last)
+            .is_none_or(|elapsed| elapsed >= wait)
             || reading.is_some_and(|reading| reset_since(reading, last, now_sec))
     }
 
@@ -84,7 +88,11 @@ impl RefreshPolicy {
     pub fn changed_due(&self, provider: &UsageProvider, now_sec: u64) -> bool {
         self.find(provider)
             .and_then(|schedule| schedule.last_attempt_sec)
-            .is_none_or(|last| now_sec.saturating_sub(last) >= MIN_INTERVAL)
+            .is_none_or(|last| {
+                now_sec
+                    .checked_sub(last)
+                    .is_none_or(|elapsed| elapsed >= MIN_INTERVAL)
+            })
     }
 
     pub fn record_manual(&mut self, provider: &UsageProvider, now_sec: u64) {

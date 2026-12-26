@@ -112,3 +112,16 @@ fn windows_starts_and_stops_a_task_nobody_says_is_running_or_not() {
     manager.start(&[Component::Ptyd]).unwrap();
     assert_eq!(ran("/Run"), 2);
 }
+
+#[test]
+fn linux_install_removes_new_unit_file_when_first_systemctl_call_fails() {
+    let scratch = Scratch::new("linux-fresh-no-bus");
+    let layout = test_layout(System::Linux, &scratch.0);
+    let recorder = Recorder::answering(|_| unreachable());
+    assert!(
+        Manager::new(&layout, &recorder)
+            .install(&programs(), &[Component::Ptyd])
+            .is_err()
+    );
+    assert!(!layout.definition_file(Component::Ptyd).exists());
+}

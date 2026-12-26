@@ -108,6 +108,9 @@ extension AvatarPaneHost {
   @ObservationIgnored public var onReply: (@MainActor (AvatarReplyUpdate) -> Void)? {
     didSet { watchReplies() }
   }
+  /// Told the transcript once the pane's history is loaded or replayed, so the watch relay can
+  /// show the latest reply's text without speaking it as new.
+  @ObservationIgnored var onHistoryLoaded: (@MainActor ([TranscriptMessage]) -> Void)?
 
   @ObservationIgnored private let host: any AvatarPaneHost
   @ObservationIgnored private let makeLoop: @MainActor () -> VoiceLoopController
@@ -382,6 +385,7 @@ extension AvatarPaneHost {
       } else {
         diff = AvatarReplyDiff(history: history)
         gate.begin(over: history)
+        onHistoryLoaded?(history)
         if replayed {
           loop?.replyEnded(turnEnded: host.activePrompt(of: paneId) == nil, finishPending: true)
         }

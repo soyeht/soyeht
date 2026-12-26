@@ -75,7 +75,10 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
     .onChange(of: fillsDetail) { reconcile(order, previous: order) }
     // The state arrives before the connection is declared up: a pane that closed while the
     // device was away is dropped here, once the list can be trusted again.
-    .onChange(of: client.connected) { reconcile(order, previous: order) }
+    .onChange(of: client.connected) {
+      reconcile(order, previous: order)
+      showRequestedPane()
+    }
     .focusedSceneValue(\.phonePaneNavigation, navigation(order, sections: sections))
     .phoneWorkspaceActions(client: client, action: $action, show: $requestedPaneId)
   }
@@ -124,7 +127,7 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
       )
       .id(pane.workspaceId)
     } else {
-      PhonePaneDetail(client: client, paneId: paneId).id(paneId)
+      PhonePaneDetail(client: client, paneId: paneId, onReturnToList: returnToList).id(paneId)
     }
   }
 
@@ -184,8 +187,14 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
     fillsDetail && selection == paneId ? PhonePalette.accent.opacity(0.18) : PhonePalette.face
   }
 
+  private func returnToList() {
+    selection = nil
+    if fillsDetail { columns = .all }
+  }
+
   private func showRequestedPane() {
-    guard let pane = requestedPaneId, client.panes.contains(where: { $0.paneId == pane }) else {
+    guard let pane = requestedPaneId else { return }
+    guard client.connected || client.panes.contains(where: { $0.paneId == pane }) else {
       return
     }
     selection = pane

@@ -163,6 +163,20 @@
         }
       ],
       "commands": [{ "name": "$notes", "description": "Built in." }]
+    },
+    "promptBothNames": {
+      "skills": [
+        {
+          "name": "notes",
+          "scope": "user",
+          "path": "/skills/user/notes",
+          "description": "Does things."
+        }
+      ],
+      "commands": [
+        { "name": "notes", "description": "Built in." },
+        { "name": "$notes", "description": "Harness skill." }
+      ]
     }
   },
   "suggestions": [
@@ -254,6 +268,12 @@
   "prompts": [
     { "catalog": "promptBareName", "text": "/notes tomorrow", "prompt": "/notes tomorrow" },
     { "catalog": "promptDollarName", "text": "/notes tomorrow", "prompt": "$notes tomorrow" },
+    {
+      "name": "a harness with both a command and a $skill of the same name runs the skill",
+      "catalog": "promptBothNames",
+      "text": "/notes tomorrow",
+      "prompt": "$notes tomorrow"
+    },
     { "catalog": "promptDollarName", "text": "/notes", "prompt": "$notes" },
     {
       "name": "the arguments are kept as typed after the one space that follows the name",

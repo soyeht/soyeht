@@ -48,7 +48,8 @@ impl Client {
                 client.features = features;
                 Ok(client)
             }
-            Response::Error { kind, message } => Err(Error::Remote { kind, message }),
+            Response::Welcome { .. } => Err(Error::VersionUnsupported),
+            Response::Error { kind, message } => Err(refused(kind, message)),
             _ => Err(Error::InvalidWelcome),
         }
     }
@@ -56,6 +57,22 @@ impl Client {
     pub fn request(&mut self, request: Request) -> Result<Response> {
         write_json(&mut self.stream, &request)?;
         read_json(&mut self.stream)?.ok_or(Error::InvalidResponse)
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        // ignored: the peer may have closed it already; either way the link ends here.
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
+/// Why the supervisor refused a hello.
+fn refused(kind: String, message: String) -> Error {
+    if kind == wire_kind::VERSION_UNSUPPORTED {
+        Error::VersionUnsupported
+    } else {
+        Error::Remote { kind, message }
     }
 }
 
@@ -96,7 +113,7 @@ impl Watcher {
             Response::Error { kind, .. } if kind == wire_kind::ENGINE_CONNECTED => {
                 Err(Error::WatchUnavailable)
             }
-            Response::Error { kind, message } => Err(Error::Remote { kind, message }),
+            Response::Error { kind, message } => Err(refused(kind, message)),
             _ => Err(Error::InvalidWelcome),
         }
     }

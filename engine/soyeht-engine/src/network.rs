@@ -24,15 +24,57 @@ mod system;
 /// the one a pairing link follows (`soyeht_protocol::pairing_link`).
 pub use soyeht_protocol::pairing_link::permitted_address;
 
+fn is_windows_tailscale_name(name: &str) -> bool {
+    let prefix = "tailscale";
+    if name.len() < prefix.len() || !name.is_char_boundary(prefix.len()) {
+        return false;
+    }
+    let (head, tail) = name.split_at(prefix.len());
+    if !head.eq_ignore_ascii_case(prefix) {
+        return false;
+    }
+    tail.is_empty()
+        || tail
+            .strip_prefix(' ')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_tailscale_ipv6(address: IpAddr) -> bool {
+    matches!(address, IpAddr::V6(v6) if v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0])
+}
+
 fn is_tailnet_interface(name: &str, address: IpAddr) -> bool {
     // macOS names the tailnet tunnel `utunN`, Linux's tailscaled names it `tailscale0`, and the
-    // Windows adapter is called `Tailscale`.
+    // Windows adapter is called `Tailscale` or `Tailscale N`.
     let tunnel = name == "tailscale0"
-        || name.eq_ignore_ascii_case("tailscale")
+        || is_windows_tailscale_name(name)
         || name
             .strip_prefix("utun")
             .is_some_and(|suffix| !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_digit()));
     tunnel && !address.is_loopback() && permitted_address(address)
+}
+
+/// Picks tailnet addresses from the machine's interface list. When any tailnet interface holds an
+/// address in Tailscale's own IPv6 range (`fd7a:115c:a1e0::/48`), only interfaces that hold one
+/// count, excluding other VPN tunnels that also use `100.64.0.0/10`.
+fn select_tailnet_addresses(interfaces: &[(String, IpAddr)]) -> Vec<IpAddr> {
+    let candidates: Vec<(&str, IpAddr)> = interfaces
+        .iter()
+        .filter(|(name, address)| is_tailnet_interface(name, *address))
+        .map(|(name, address)| (name.as_str(), *address))
+        .collect();
+    let confirmed: BTreeSet<&str> = candidates
+        .iter()
+        .filter(|(_, address)| is_tailscale_ipv6(*address))
+        .map(|(name, _)| *name)
+        .collect();
+    candidates
+        .into_iter()
+        .filter(|(name, _)| confirmed.is_empty() || confirmed.contains(name))
+        .map(|(_, address)| address)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// Listens on `address`; on Windows no other program can bind the same address and port.
@@ -52,13 +94,7 @@ pub fn local_addresses() -> io::Result<Vec<IpAddr>> {
 }
 
 pub fn tailnet_addresses() -> io::Result<Vec<IpAddr>> {
-    Ok(system::addresses(true)?
-        .into_iter()
-        .filter(|(name, address)| is_tailnet_interface(name, *address))
-        .map(|(_, address)| address)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect())
+    Ok(select_tailnet_addresses(&system::addresses(true)?))
 }
 
 /// How often the engine looks for tailnet addresses (ADR 0078).
@@ -637,5 +673,49 @@ mod tests {
             "utun7",
             "fd7a:115c:a1e0::2".parse().unwrap()
         ));
+    }
+
+    #[test]
+    fn windows_tailscale_numbered_adapters_are_accepted_in_any_case() {
+        let ip: IpAddr = "100.80.1.2".parse().unwrap();
+        for accepted in ["Tailscale", "tailscale", "Tailscale 2", "TAILSCALE 12"] {
+            assert!(is_tailnet_interface(accepted, ip), "{accepted}");
+        }
+        for rejected in [
+            "Tailscale ",
+            "Tailscale  2",
+            "Tailscale 2a",
+            "Tailscale2",
+            "Tailscale VPN",
+        ] {
+            assert!(!is_tailnet_interface(rejected, ip), "{rejected}");
+        }
+    }
+
+    #[test]
+    fn tailscale_ipv6_excludes_other_vpn_tunnels_using_cgnat() {
+        let other_vpn: IpAddr = "100.64.1.2".parse().unwrap();
+        let ts_v4: IpAddr = "100.80.1.2".parse().unwrap();
+        let ts_v6: IpAddr = "fd7a:115c:a1e0::2".parse().unwrap();
+        let listed = |pairs: &[(&str, IpAddr)]| -> Vec<(String, IpAddr)> {
+            pairs.iter().map(|(n, ip)| ((*n).to_owned(), *ip)).collect()
+        };
+
+        assert_eq!(
+            select_tailnet_addresses(&listed(&[
+                ("utun5", other_vpn),
+                ("utun7", ts_v4),
+                ("utun7", ts_v6),
+            ])),
+            vec![ts_v4, ts_v6]
+        );
+        assert_eq!(
+            select_tailnet_addresses(&listed(&[("utun5", other_vpn), ("utun7", ts_v4)])),
+            vec![other_vpn, ts_v4]
+        );
+        assert_eq!(
+            select_tailnet_addresses(&listed(&[("en0", ts_v6), ("utun7", ts_v4)])),
+            vec![ts_v4]
+        );
     }
 }

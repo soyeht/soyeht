@@ -358,30 +358,41 @@ fn a_version_whose_revision_is_taken_gets_the_next_free_one() {
     );
 }
 
-#[test]
-fn replacement_journal_keeps_detached_history_and_closes_only_after_every_item() {
-    let profile = Profile::new();
-    let mut store = profile.store();
-    seed(&mut store);
-    let mut open = editor_file();
-    open.draft_text = None;
-    open.draft_author = None;
-    open.disk_text = "before one\n".into();
-    let detached = EditorFile {
-        file_id: "file-2".into(),
+/// The file of the pane, with nothing unsaved.
+fn saved_file() -> EditorFile {
+    let mut file = editor_file();
+    file.draft_text = None;
+    file.draft_author = None;
+    file
+}
+
+/// A file of the workspace that no pane shows.
+fn detached_file(file_id: &str, relative_path: &str, disk_text: &str) -> EditorFile {
+    EditorFile {
+        file_id: file_id.into(),
         pane_id: None,
         workspace_id: "workspace-1".into(),
-        relative_path: "src/other.rs".into(),
+        relative_path: relative_path.into(),
         language: EditorLanguage::Rust,
         revision: 1,
         disk_revision: 1,
-        disk_text: "before two\n".into(),
+        disk_text: disk_text.into(),
         draft_text: None,
         draft_author: None,
         conflict_text: None,
         watching: false,
         updated_ms: 200,
-    };
+    }
+}
+
+#[test]
+fn replacement_journal_keeps_detached_history_and_closes_only_after_every_item() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    seed(&mut store);
+    let mut open = saved_file();
+    open.disk_text = "before one\n".into();
+    let detached = detached_file("file-2", "src/other.rs", "before two\n");
     commit(&mut store, "clean", |change| change.save_editor_file(&open));
     let journal = replacement(&[open.clone(), detached.clone()]);
     assert_eq!(
@@ -495,6 +506,72 @@ fn finish_replacement_after_reopen(
         "2"
     );
     assert_eq!(store.editor_files().unwrap(), vec![applied_open]);
+}
+
+#[test]
+fn abandoning_a_replacement_clears_it_and_move_drops_detached_destination_rows() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    seed(&mut store);
+    let open = saved_file();
+    let detached = detached_file("file-detached", "src/target.rs", "old\n");
+    commit(&mut store, "clean", |change| change.save_editor_file(&open));
+    let journal = replacement(&[open.clone(), detached.clone()]);
+    store
+        .begin_file_replacement(&journal, &[open, detached])
+        .unwrap();
+    commit(&mut store, "abandon", |change| {
+        assert!(change.abandon_file_replacement(&journal.operation_id)?);
+        assert!(!change.abandon_file_replacement(&journal.operation_id)?);
+        Ok(())
+    });
+    assert!(store.active_file_replacements().unwrap().is_empty());
+
+    // Moving a detached path onto itself deletes nothing and keeps its history.
+    save_version(
+        &mut store,
+        &StoredFileVersion {
+            version: FileVersion {
+                version_id: "detached-v1".into(),
+                file_id: "file-detached".into(),
+                revision: "1".into(),
+                created_at: "2026-09-12T21:00:00Z".into(),
+                author: author("Caio"),
+                byte_count: "4".into(),
+            },
+            content: "old\n".into(),
+        },
+    );
+    commit(&mut store, "move-same", |change| {
+        assert_eq!(
+            change.move_editor_paths("workspace-1", "src/target.rs", "src/target.rs")?,
+            0
+        );
+        Ok(())
+    });
+    assert!(store.editor_file("file-detached").unwrap().is_some());
+    assert_eq!(
+        store
+            .file_history("file-detached", None, 10)
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+
+    // Moving src/main.rs to src/target.rs drops the detached row at src/target.rs.
+    commit(&mut store, "move", |change| {
+        assert_eq!(
+            change.move_editor_paths("workspace-1", "src/main.rs", "src/target.rs")?,
+            1
+        );
+        Ok(())
+    });
+    assert!(store.editor_file("file-detached").unwrap().is_none());
+    assert_eq!(
+        store.editor_file("file-1").unwrap().unwrap().relative_path,
+        "src/target.rs"
+    );
 }
 
 #[test]

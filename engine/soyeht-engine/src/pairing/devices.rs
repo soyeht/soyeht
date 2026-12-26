@@ -197,6 +197,7 @@ fn device_revoke(core: &mut Core, connection: &str, method: &str, params: &Value
             Ok((revoked, vec![event]))
         })?
         .result;
+    core.push.drop_device(id);
     for (key, client) in core
         .clients
         .iter()

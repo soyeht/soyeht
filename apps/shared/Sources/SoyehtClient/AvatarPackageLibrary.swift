@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SoyehtAvatar
 import SoyehtProtocol
 
@@ -50,33 +51,38 @@ enum AvatarPackageFetchFailure: Error, Equatable {
 /// One package is fetched at a time, and a fetch, an install, a removal and a prune never run
 /// together: they take turns on one chain, so a request lane that holds two requests is never
 /// flooded and a folder is never removed while it is being written.
-@MainActor public final class AvatarPackageLibrary: AvatarPackageProviding {
+@MainActor @Observable public final class AvatarPackageLibrary: AvatarPackageProviding {
   /// A fetch that is running: one for each avatar, whichever package it is after.
   private struct Running {
     var hash: String
     var task: Task<Bool, any Error>
   }
 
-  private var running: [String: Running] = [:]
+  /// Bumped whenever an avatar's kept face package changes, so observers like the watch relay
+  /// republish the workspace list.
+  private var faceVersions: [String: UInt64] = [:]
+  @ObservationIgnored private var running: [String: Running] = [:]
   /// The fetches that are queued, running or waiting to retry, by avatar and package: a newer
   /// package of an avatar is a fetch of its own.
-  private var fetching: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var fetching: [String: Task<Void, Never>] = [:]
   /// The end of the chain the fetches and the changes of the folder take turns on.
-  private var tail: Task<Void, Never> = Task {}
-  private var swept = false
+  @ObservationIgnored private var tail: Task<Void, Never> = Task {}
+  @ObservationIgnored private var swept = false
   /// The client whose engine the packages come from, known once it settles its avatars.
-  private weak var client: EngineClient?
+  @ObservationIgnored private weak var client: EngineClient?
   /// Told the avatar whose package was kept, so a pane that draws it draws the new one.
-  var onKept: (@MainActor (String) -> Void)?
+  @ObservationIgnored var onKept: (@MainActor (String) -> Void)?
   /// The wait before the first retry of a fetch that failed for a reason that may pass; it doubles.
-  var retryBase = Duration.milliseconds(ClientPolicy.packageFetchRetryBaseMs)
+  @ObservationIgnored var retryBase = Duration.milliseconds(ClientPolicy.packageFetchRetryBaseMs)
 
   /// Where the device keeps packages, read at each use: the app installs the faces' folder once.
-  var faces: @MainActor () -> AvatarFaces
+  @ObservationIgnored var faces: @MainActor () -> AvatarFaces
   /// Whether the engine is this computer's own. The packages kept here are this computer's: the
   /// avatar list of a remote engine never prunes or forgets them, and none is fetched for it
   /// (contract 22, section 7).
-  var isLocal = true
+  @ObservationIgnored var isLocal = true
+
+  func faceVersion(for avatarId: String) -> UInt64 { faceVersions[avatarId, default: 0] }
   /// Where a pane draws the face from: none for a remote engine's avatars.
   var drawnFaces: AvatarFaces? { isLocal ? faces() : nil }
   private var store: AvatarPackageStore { AvatarPackageStore(faces: faces()) }
@@ -248,7 +254,12 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   func forget(_ avatarId: String) -> Task<Void, Never> {
     guard isLocal else { return Task {} }
     let store = store
-    return Task { await inTurn { await Self.remove(avatarId, from: store) } }
+    return Task {
+      await inTurn {
+        await Self.remove(avatarId, from: store)
+        self.faceVersions[avatarId, default: 0] &+= 1
+      }
+    }
   }
 
   @concurrent private static func prune(_ store: AvatarPackageStore, keeping: Set<String>) async {
@@ -286,7 +297,10 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     }
     running[id] = Running(hash: hash, task: task)
     defer { if running[id]?.hash == hash { running[id] = nil } }
-    if try await task.value { onKept?(id) }
+    if try await task.value {
+      faceVersions[id, default: 0] &+= 1
+      onKept?(id)
+    }
     return hash
   }
 

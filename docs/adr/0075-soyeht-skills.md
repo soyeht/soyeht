@@ -117,8 +117,9 @@ Escape closes, and a tap chooses. Choosing writes `/name ` into the composer.
 **Sending.** Text is sent as typed, except `/skill arguments` for a Soyeht
 skill:
 
-- `/name arguments` when the harness advertises `name` (Claude Code);
-- `$name arguments` when it advertises `$name` (Codex);
+- `$name arguments` when the harness advertises `$name` (Codex), checked first
+  in case the harness also has its own `name` command;
+- `/name arguments` when it advertises `name` (Claude Code);
 - otherwise `Use the Soyeht skill "name": read <path>/SKILL.md and follow it.`
   followed by the arguments.
 

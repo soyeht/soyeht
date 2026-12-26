@@ -50,6 +50,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     let caret = EditorCaretKeeper()
     var text = WritingViewportText()
     private var renderedStyle: String?
+    private var renderedActiveLine: UInt32?
     private var applying = false
 
     init(_ parent: PhoneWritingScreenplaySurface) {
@@ -146,12 +147,21 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       // This pane does not page as it is scrolled, so it shows the page of the caret.
       if taken != nil { caret.bringBack() }
       let style = [
+        parent.structure.document.file.revision,
         parent.writing.document.sidecarRevision,
         String(describing: SoyehtThemeStore.shared.activeTheme),
       ].joined(separator: ":")
-      if taken != nil || style != renderedStyle {
+      let focusLineChanged = parent.writing.document.focusMode && renderedActiveLine != caretLine
+      if let taken {
         renderedStyle = style
-        render(selection: taken ?? textView.selectedRange)
+        render(selection: taken)
+      } else if style != renderedStyle || focusLineChanged {
+        renderedStyle = style
+        if showsDocument {
+          restyleInPlace(range: NSRange(location: 0, length: textView.textStorage.length))
+        } else {
+          render(selection: textView.selectedRange)
+        }
       }
       if landing != nil { textView.showLanding() }
       updateElementMenu()
@@ -189,6 +199,11 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       guard !applying else { return }
       placeCaret()
       parent.onSelectionActivity(textView.selectedRange.length > 0)
+      if parent.writing.document.focusMode, !self.textView.hasComposition, showsDocument,
+        renderedActiveLine != caretLine
+      {
+        restyleFocusTransition(from: renderedActiveLine, to: caretLine)
+      }
       updateElementMenu()
     }
 
@@ -298,9 +313,68 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     private func make(_ edit: ScreenplayTypingEdit?) {
       guard let edit, parent.client.type(edit, in: &text, caret: caret, of: parent.file.file.fileId)
       else { return }
-      render(selection: NSRange(location: edit.cursor, length: 0))
+      if showsDocument {
+        // Keep UIKit's text storage intact during typing so autocorrect and dictation stay alive.
+        if !textView.hasComposition {
+          let previous = renderedActiveLine
+          let changed = text.lineSpan(
+            covering: NSRange(
+              location: min(edit.range.location, edit.cursor),
+              length: abs(edit.cursor - edit.range.location)))
+          restyleInPlace(range: changed)
+          if parent.writing.document.focusMode, previous != caretLine {
+            restyleFocusTransition(from: previous, to: caretLine)
+          }
+        }
+      } else {
+        render(selection: NSRange(location: edit.cursor, length: 0))
+      }
       parent.onEditingActivity()
       updateElementMenu()
+    }
+
+    private func restyleFocusTransition(from previous: UInt32?, to current: UInt32) {
+      if let previous, let oldRange = text.range(fromLine: previous, throughLine: previous) {
+        restyleInPlace(range: oldRange)
+      }
+      if let newRange = text.range(fromLine: current, throughLine: current) {
+        restyleInPlace(range: newRange)
+      }
+      renderedActiveLine = current
+    }
+
+    private func restyleInPlace(range target: NSRange) {
+      guard !textView.hasComposition, showsDocument else { return }
+      let storage = textView.textStorage
+      let fullLength = storage.length
+      let activeLine = caretLine
+      let clipped = NSIntersectionRange(target, NSRange(location: 0, length: fullLength))
+      guard clipped.length > 0 else {
+        renderedActiveLine = activeLine
+        return
+      }
+      let styled = PhoneScreenplayStyle.attributed(
+        text, structure: parent.structure,
+        focusMode: parent.writing.document.focusMode, activeLine: activeLine)
+      guard styled.length == fullLength else { return }
+      let savedSelection = textView.selectedRange
+      let savedOffset = textView.contentOffset
+      applying = true
+      storage.beginEditing()
+      styled.enumerateAttributes(in: clipped) { attrs, subrange, _ in
+        storage.setAttributes(attrs, range: subrange)
+      }
+      storage.endEditing()
+      if textView.selectedRange != savedSelection {
+        textView.selectedRange = text.clamped(savedSelection)
+      }
+      if textView.contentOffset != savedOffset {
+        textView.contentOffset = savedOffset
+      }
+      textView.typingAttributes = PhoneScreenplayStyle.typingAttributes
+      textView.accessibilityLabel = "\(parent.accessibilityName), screenplay"
+      applying = false
+      renderedActiveLine = activeLine
     }
 
     private func centerPage(in scrollView: UIScrollView) {
@@ -321,13 +395,17 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
     }
 
     func render(selection: NSRange) {
+      let clamped = text.clamped(selection)
+      let activeLine = text.line(utf16Offset: clamped.location)
       applying = true
       textView.attributedText = PhoneScreenplayStyle.attributed(
-        text, structure: parent.structure)
-      textView.selectedRange = text.clamped(selection)
+        text, structure: parent.structure,
+        focusMode: parent.writing.document.focusMode, activeLine: activeLine)
+      textView.selectedRange = clamped
       textView.typingAttributes = PhoneScreenplayStyle.typingAttributes
       textView.accessibilityLabel = "\(parent.accessibilityName), screenplay"
       applying = false
+      renderedActiveLine = activeLine
     }
 
     private func updateAccessibilityValue(scale: CGFloat) {
@@ -347,15 +425,17 @@ private enum PhoneScreenplayStyle {
   }
 
   static func attributed(
-    _ text: WritingViewportText, structure: WritingStructureResult
+    _ text: WritingViewportText, structure: WritingStructureResult,
+    focusMode: Bool = false, activeLine: UInt32 = 0
   ) -> NSAttributedString {
     let result = NSMutableAttributedString(string: text.source, attributes: typingAttributes)
+    let hiddenMarkerInk = UIColor(PhonePalette.face)
     let appearance = ScreenplayPageAppearance(
       boldFont: PhoneWritingMetrics.screenplayFont(bold: true),
       secondaryInk: UIColor(PhonePalette.secondary),
       hiddenMarkerFont: UIFont.monospacedSystemFont(
         ofSize: ScreenplayLineStyle.hiddenMarkerFontSize, weight: .regular),
-      hiddenMarkerInk: UIColor(PhonePalette.face))
+      hiddenMarkerInk: hiddenMarkerInk)
     for (kind, range) in text.elementRanges(in: structure) {
       ScreenplayLineStyle(kind: kind, line: result.attributedSubstring(from: range).string)
         .apply(to: result, range: range, appearance: appearance)
@@ -366,6 +446,17 @@ private enum PhoneScreenplayStyle {
           .underlineStyle: NSUnderlineStyle.single.union(.patternDot).rawValue,
           .underlineColor: UIColor(PhonePalette.accent),
         ], range: range)
+    }
+    if focusMode {
+      let alpha = CGFloat(WritingChromeMetrics.standard.dimmedOpacity)
+      for range in text.inactiveLineRanges(activeLine: activeLine) {
+        result.enumerateAttribute(.foregroundColor, in: range) { value, subrange, _ in
+          let color = (value as? UIColor) ?? UIColor(PhonePalette.ink)
+          guard color != hiddenMarkerInk else { return }
+          result.addAttribute(
+            .foregroundColor, value: color.withAlphaComponent(alpha), range: subrange)
+        }
+      }
     }
     return result
   }

@@ -258,6 +258,7 @@ private struct UsageWindowRow: View {
 struct UsageSettingsDetail: View {
   @Bindable var client: EngineClient
   @Binding var selectedProvider: UsageProvider?
+  @State private var refreshNotice: String?
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x16) {
@@ -272,6 +273,11 @@ struct UsageSettingsDetail: View {
       Text("Subscription windows reported by the provider tools signed in on the computer.")
         .font(MacTheme.ui(MacTheme.TypeScale.caption))
         .foregroundStyle(MacTheme.secondary)
+      if let refreshNotice {
+        Text(refreshNotice)
+          .font(MacTheme.ui(MacTheme.TypeScale.small))
+          .foregroundStyle(MacTheme.secondary)
+      }
       ViewThatFits(in: .horizontal) {
         HStack(alignment: .top, spacing: MacTheme.Space.x16) {
           providerList(width: 210)
@@ -294,6 +300,11 @@ struct UsageSettingsDetail: View {
     .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     .onAppear { chooseFirstProvider() }
     .onChange(of: client.usage.readings.map(\.provider)) { _, _ in chooseFirstProvider() }
+    .onChange(of: selectedProvider) { _, _ in refreshNotice = nil }
+    .onChange(of: selectedReading?.fetchedAt) { _, _ in refreshNotice = nil }
+    .onChange(of: client.connected) { _, connected in
+      if connected { refreshNotice = nil }
+    }
   }
 
   private var selectedReading: UsageReading? {
@@ -303,6 +314,7 @@ struct UsageSettingsDetail: View {
   private func providerList(width: CGFloat?) -> some View {
     VStack(spacing: MacTheme.Space.x8) {
       ForEach(client.usage.readings, id: \.provider) { reading in
+        let presentation = UsagePresentation(reading)
         Button {
           selectedProvider = reading.provider
         } label: {
@@ -311,10 +323,10 @@ struct UsageSettingsDetail: View {
             Text(reading.provider.displayName)
               .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
             Spacer()
-            Text(UsagePresentation(reading).percentage)
+            Text(presentation.percentage)
               .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
           }
-          .foregroundStyle(reading.state == .stale ? MacTheme.muted : MacTheme.ink)
+          .foregroundStyle(presentation.isStale ? MacTheme.muted : MacTheme.ink)
           .padding(.horizontal, MacTheme.Space.x12)
           .frame(maxWidth: .infinity, minHeight: 42)
           .background(
@@ -345,6 +357,18 @@ struct UsageSettingsDetail: View {
   }
 
   private func refresh() {
-    Task { await client.refreshUsageInBackground(selectedProvider) }
+    let provider = selectedProvider
+    refreshNotice = nil
+    Task {
+      do {
+        try await client.refreshUsage(provider)
+        if selectedProvider == provider { refreshNotice = nil }
+      } catch is CancellationError {
+      } catch {
+        if selectedProvider == provider {
+          refreshNotice = UsageReplica.refreshNotice(for: error)
+        }
+      }
+    }
   }
 }

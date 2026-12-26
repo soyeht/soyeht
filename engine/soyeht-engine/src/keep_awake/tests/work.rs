@@ -139,6 +139,19 @@ impl Office {
         .unwrap();
     }
 
+    /// Adds a terminal pane running a known harness.
+    fn harness_terminal(&mut self, name: &str) -> String {
+        let root = self.rig.directory.to_path_buf();
+        let id = test_panes::insert_terminal_pane(&mut self.rig.core, &root, name, false);
+        let pane = &mut self.rig.core.panes.get_mut(&id).unwrap().stored.pane;
+        pane.terminal_harness = Some(TerminalHarness {
+            id: "claude".into(),
+            name: "Claude".into(),
+            version: None,
+        });
+        id
+    }
+
     fn later(&mut self, milliseconds: i64) {
         self.clock.0.fetch_add(milliseconds, Ordering::SeqCst);
     }
@@ -497,7 +510,7 @@ fn helpers_go_on_under_a_parent_that_waits_unless_each_of_them_asks() {
 
     office.ask("first", "two");
     office.look();
-    office.later(GRACE_MS);
+    office.later(WAITING_MS);
     office.look();
     assert_eq!(office.told(), IDLE, "both ask, and have asked for long");
 }
@@ -682,19 +695,8 @@ fn a_client_that_only_knows_on_and_off_keeps_the_mode_the_person_chose() {
 fn a_terminal_harness_works_while_it_prints_and_a_plain_shell_does_not() {
     let mut office = Office::only_while_working();
     let root = office.rig.directory.to_path_buf();
-    let core = &mut office.rig.core;
-    let shell = test_panes::insert_terminal_pane(core, &root, "shell", false);
-    let harness = test_panes::insert_terminal_pane(core, &root, "harness", false);
-    core.panes
-        .get_mut(&harness)
-        .unwrap()
-        .stored
-        .pane
-        .terminal_harness = Some(TerminalHarness {
-        id: "claude".into(),
-        name: "Claude".into(),
-        version: None,
-    });
+    let shell = test_panes::insert_terminal_pane(&mut office.rig.core, &root, "shell", false);
+    let harness = office.harness_terminal("harness");
 
     work::note_output(&mut office.rig.core, &shell);
     assert!(!office.look());
@@ -739,4 +741,59 @@ fn a_refusal_is_not_logged_again_after_the_agents_rest() {
     round_in(PaneState::Idle, 0);
     assert_eq!(round_in(PaneState::Idle, GRACE_MS), None);
     assert_eq!(round_in(PaneState::Working, 0), None, "the same refusal");
+}
+
+#[test]
+fn two_open_questions_in_one_pane_hold_until_the_last_one_ends() {
+    let mut office = Office::only_while_working();
+    office.question("first", "one");
+    office.look();
+    office.later(WAITING_MS / 2);
+    office.question("first", "two");
+    let second = office.rig.core.now_ms();
+    office.look();
+    assert_eq!(office.release_ms(), Some(second + WAITING_MS));
+    office.later(WAITING_MS - 1);
+    assert!(!office.look() && office.rig.held());
+    office.later(1);
+    assert!(office.look() && office.told() == IDLE);
+}
+
+#[test]
+fn a_clock_set_back_never_extends_a_hold_past_its_length() {
+    let assert_clamped = |office: &mut Office, hold: i64| {
+        office.later(-10 * hold);
+        let back = office.rig.core.now_ms();
+        office.look();
+        assert_eq!(office.release_ms(), Some(back + hold));
+        office.later(hold);
+        office.look();
+        assert_eq!(office.told(), IDLE);
+    };
+    let mut office = Office::only_while_working();
+    office.works_and_stops();
+    assert_clamped(&mut office, GRACE_MS);
+    office.question("first", "one");
+    office.look();
+    assert_clamped(&mut office, WAITING_MS);
+}
+
+#[test]
+fn signs_from_while_off_do_not_hold_when_switched_on_but_live_work_does() {
+    let mut office = Office::new();
+    let harness = office.harness_terminal("harness");
+    work::note_output(&mut office.rig.core, &harness);
+    work::note_work(&mut office.rig.core);
+    office.follow_work();
+    assert_eq!(office.told(), IDLE);
+    office.works_and_stops();
+    assert_eq!(office.told(), KEPT);
+    for on in [false, true] {
+        let key = setting::POWER_KEEP_AWAKE;
+        office.rig.set(key, json!(on)).unwrap();
+    }
+    assert_eq!(office.told(), IDLE);
+    work::note_output(&mut office.rig.core, &harness);
+    office.look();
+    assert_eq!(office.told(), HELD);
 }

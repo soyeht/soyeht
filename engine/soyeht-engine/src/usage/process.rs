@@ -258,23 +258,30 @@ fn spawn_line_reader(stdout: impl Read + Send + 'static) -> Receiver<Line> {
 }
 
 /// The `result` of the response with `id`, skipping notifications and other responses. An error
-/// response gives `null`: the caller decides whether that call mattered.
+/// response gives `Err` with its message: the caller decides whether that call mattered.
 fn response_with_id(
     receiver: &Receiver<Line>,
     id: u64,
     deadline: Instant,
-) -> Option<serde_json::Value> {
+) -> Option<Result<serde_json::Value, String>> {
     loop {
         let remaining = deadline.checked_duration_since(Instant::now())?;
         // ignored: a timeout or a closed reader ends the exchange, and the caller reports it failed
         match receiver.recv_timeout(remaining).ok()? {
             Line::Bytes(bytes) => {
+                // ignored: a non-JSON line from the child ends the exchange as failed
                 let mut value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
                 if value["id"] == id {
-                    if value.get("error").is_some() {
-                        return Some(serde_json::Value::Null);
+                    if let Some(error) = value.get("error") {
+                        let message = error
+                            .get("message")
+                            .and_then(serde_json::Value::as_str)
+                            .or_else(|| error.as_str())
+                            .unwrap_or_default()
+                            .to_owned();
+                        return Some(Err(message));
                     }
-                    return value.get_mut("result").map(serde_json::Value::take);
+                    return value.get_mut("result").map(|result| Ok(result.take()));
                 }
             }
             Line::End => return None,
@@ -295,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn an_error_answer_is_null_and_the_exchange_goes_on() {
+    fn an_error_answer_keeps_its_message_and_the_exchange_goes_on() {
         let receiver = answers(&[
             r#"{"jsonrpc":"2.0","method":"note","params":{}}"#,
             r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32603,"message":"token expired"}}"#,
@@ -304,11 +311,11 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(5);
         assert_eq!(
             response_with_id(&receiver, 2, deadline),
-            Some(serde_json::Value::Null)
+            Some(Err("token expired".to_owned()))
         );
         assert_eq!(
             response_with_id(&receiver, 3, deadline),
-            Some(serde_json::json!({"rateLimits": {}}))
+            Some(Ok(serde_json::json!({"rateLimits": {}})))
         );
     }
 
