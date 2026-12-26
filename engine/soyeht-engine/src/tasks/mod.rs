@@ -26,7 +26,6 @@ mod worktree_clean;
 pub(crate) use lifecycle::TaskOwnerLoss;
 pub(crate) use movement::TaskHumanMove;
 pub use phrase::{PhraseFacts, phrase, review_badge};
-pub(crate) use rules::next_version;
 #[cfg(test)]
 pub(crate) use rules::tests::task_fixture;
 pub use rules::{
@@ -34,6 +33,7 @@ pub use rules::{
     apply_request_review, apply_review_return, apply_unblock, apply_update, new_loop_config,
     new_task, validate_dependencies, validate_executor,
 };
+pub(crate) use rules::{is_ended, next_version};
 
 use crate::{core::Core, errors::Result};
 
