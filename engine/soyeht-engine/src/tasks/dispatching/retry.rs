@@ -294,7 +294,7 @@ fn release(core: &mut Core, pane: &str, reason: &str) -> Result<()> {
 
 /// Whether `task.dispatch` made `pane` and it did nothing since: it has no process or session, and no
 /// message was ever written or waits in it. A pane that takes a task by itself does so in a turn.
-fn made_for_the_task(core: &Core, pane: &str) -> Result<bool> {
+pub(super) fn made_for_the_task(core: &Core, pane: &str) -> Result<bool> {
     let Some(running) = core.panes.get(pane) else {
         return Ok(false);
     };

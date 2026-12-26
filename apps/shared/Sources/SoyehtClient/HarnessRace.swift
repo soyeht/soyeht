@@ -29,6 +29,13 @@ public enum HarnessRace {
     HarnessPickerModel.layout(harnesses).sections.first { $0.group == .ready }?.items ?? []
   }
 
+  /// The chosen harnesses that are still ready, in the order of `candidates`.
+  public static func selected(
+    _ chosen: Set<String>, among candidates: [HarnessInfo]
+  ) -> [HarnessInfo] {
+    candidates.filter { chosen.contains($0.id) }
+  }
+
   /// A race needs a prompt and between the least and the most harnesses.
   public static func canStart(prompt: String, selected: Int) -> Bool {
     !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
