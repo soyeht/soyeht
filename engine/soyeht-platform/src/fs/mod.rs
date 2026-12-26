@@ -8,6 +8,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Read as _, Write as _},
     path::Path,
+    time::{Duration, Instant},
 };
 
 mod atomic;
@@ -274,6 +275,24 @@ pub fn lock_singleton(directory: &Path, name: &str) -> Result<File, LockError> {
         Ok(lock)
     } else {
         Err(LockError::Held)
+    }
+}
+
+/// How long a starting program waits for a lock another one still has.
+const LOCK_HANDOVER: Duration = Duration::from_secs(1);
+
+/// [`lock_singleton`] for a program that starts, perhaps in the place of one that has just ended.
+/// A program that is killed while it starts a child leaves its lock with the child until the
+/// child's own program runs, so a lock that is held is asked for again for a moment.
+pub fn lock_singleton_at_start(directory: &Path, name: &str) -> Result<File, LockError> {
+    let deadline = Instant::now() + LOCK_HANDOVER;
+    loop {
+        match lock_singleton(directory, name) {
+            Err(LockError::Held) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
     }
 }
 
@@ -657,6 +676,24 @@ mod tests {
         crate::testing::eventually("a program could not take the lock", || {
             lock_singleton(&directory, ENGINE_LOCK).is_ok()
         });
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn a_starting_program_takes_a_lock_let_go_in_a_moment_and_not_one_that_is_kept() {
+        let _serial = crate::testing::serialize_processes();
+        let directory = scratch("singleton-handover");
+        let lock = lock_singleton(&directory, ENGINE_LOCK).unwrap();
+        assert!(matches!(
+            lock_singleton_at_start(&directory, ENGINE_LOCK),
+            Err(LockError::Held)
+        ));
+        let ending = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(lock);
+        });
+        assert!(lock_singleton_at_start(&directory, ENGINE_LOCK).is_ok());
+        ending.join().unwrap();
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
