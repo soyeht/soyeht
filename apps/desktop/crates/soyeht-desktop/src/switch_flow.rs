@@ -58,6 +58,17 @@ impl Workbench {
     /// Chooses the default harness when the one chosen cannot start (or none is), as the Mac
     /// does each time it opens and each time the list changes.
     pub(crate) fn choose_first_harness(&mut self, cx: &mut Context<Self>) {
+        let Some(pane_id) = self
+            .switch
+            .as_ref()
+            .map(|draft| draft.choices.pane_id.clone())
+        else {
+            return;
+        };
+        if !self.menus.is_open(&Menu::Harness(pane_id)) {
+            self.switch = None;
+            return;
+        }
         let Some(draft) = self.switch.as_mut() else {
             return;
         };
@@ -137,7 +148,7 @@ impl Workbench {
 
     /// What an open popover does about what the engine just said: it closes when its rows would
     /// move (a switch started, a sign-in completed), and else says a refusal itself.
-    pub(crate) fn settle_switch(&mut self) {
+    pub(crate) fn settle_switch(&mut self, cx: &mut Context<Self>) {
         let Some((pane_id, outdated)) = self.switch.as_ref().map(|draft| {
             let choices = &draft.choices;
             (choices.pane_id.clone(), choices.outdated(&self.state))
@@ -148,7 +159,7 @@ impl Workbench {
             return;
         }
         if outdated {
-            self.menus.close();
+            self.close_menu(cx);
         } else {
             self.state.keep_refusal_in_popover(&pane_id);
         }
@@ -182,7 +193,7 @@ impl Workbench {
         } else {
             self.send(action.command(pane_id));
         }
-        self.menus.close();
+        self.close_menu(cx);
         cx.notify();
     }
 
@@ -208,6 +219,13 @@ mod tests {
     };
     use soyeht_protocol::EventName;
 
+    fn ready_harness(id: &str) -> HarnessInfo {
+        testing::typed(json!({
+            "id": id, "name": id, "available": true, "capabilities": [], "options": [],
+            "authMethods": [], "source": "built_in", "setupState": "ready",
+        }))
+    }
+
     /// A window with the agent pane `t` running `claude`, its harness popover open.
     fn with_popover(cx: &mut TestAppContext) -> Entity<Workbench> {
         let workbench = testing::window(cx, false);
@@ -217,14 +235,9 @@ mod tests {
             "authMethods": [], "queue": [], "draft": false, "role": "worker",
             "canSignOut": true,
         })));
-        let harness = |id: &str| {
-            testing::typed::<HarnessInfo>(json!({
-                "id": id, "name": id, "available": true, "capabilities": [], "options": [],
-                "authMethods": [], "source": "built_in", "setupState": "ready",
-            }))
-        };
         workbench.update(cx, |this, cx| {
-            let listed = || Event::Harnesses(vec![harness("claude"), harness("codex")], None);
+            let listed =
+                || Event::Harnesses(vec![ready_harness("claude"), ready_harness("codex")], None);
             // The window's connection asked for the list, and so does this one: the engine
             // answers each read, and the newest answer is the one taken.
             testing::tell(
@@ -416,6 +429,25 @@ mod tests {
                 cx,
             );
             assert_eq!(this.state.harness_list(None), HarnessList::Failed);
+        });
+    }
+
+    #[gpui::test]
+    fn a_closed_switch_popover_does_not_load_catalogues_on_later_events(cx: &mut TestAppContext) {
+        let workbench = with_popover(cx);
+        workbench.update(cx, |this, cx| {
+            this.dismiss_menu(cx);
+            assert!(this.switch.is_none());
+            this.sent.clear();
+            let updated =
+                Event::Harnesses(vec![ready_harness("claude"), ready_harness("gemini")], None);
+            testing::tell(this, vec![updated], cx);
+            assert!(
+                !this
+                    .sent
+                    .iter()
+                    .any(|cmd| matches!(cmd, Command::LoadCatalogue { .. }))
+            );
         });
     }
 }

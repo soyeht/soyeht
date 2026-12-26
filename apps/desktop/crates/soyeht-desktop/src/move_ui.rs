@@ -92,7 +92,7 @@ pub(crate) fn open(window: &mut Workbench, pane_id: &str, cx: &mut Context<Workb
         Held::open(state, computers, pane_id, deliver)
     }) || window.moving.is_some()
     {
-        window.menus.close();
+        window.close_menu(cx);
     }
 }
 

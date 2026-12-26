@@ -76,7 +76,7 @@ impl Workbench {
         chosen: Chosen,
         cx: &mut Context<Self>,
     ) {
-        self.menus.close();
+        self.close_menu(cx);
         let chooser = self.folder_chooser();
         if let FolderChooser::Unavailable(words) = chooser {
             self.state.report(kind::FOLDER_NOT_CHOOSABLE, words);
@@ -141,7 +141,7 @@ impl Workbench {
             cx.notify();
             return;
         };
-        self.menus.close();
+        self.close_menu(cx);
         match self.state.open_folder(path) {
             Ok(FolderOpening::Existing(workspace_id)) => {
                 self.select_workspace(&workspace_id, cx);

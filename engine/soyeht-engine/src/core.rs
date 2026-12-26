@@ -615,8 +615,10 @@ impl Core {
             next.instance_key = Uuid::new_v4().to_string();
             next.instance_id = None;
             next.supervisor_id = None;
-            next.sequence_base = self.pane(id)?.screen.next_offset();
+            let end = crate::terminal_restart::end_of_lost_output(self.pane(id)?);
+            next.sequence_base = end;
             self.save_runtime(id, next)?;
+            crate::terminal_restart::end_lost_output(self, id, end)?;
         }
         self.spawn(id)
     }

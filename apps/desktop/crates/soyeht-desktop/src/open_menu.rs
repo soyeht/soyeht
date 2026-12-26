@@ -52,6 +52,11 @@ pub enum Menu {
     },
 }
 
+/// Whether `menu` is the list that opened `panel`, so both stand under the same "..." button.
+fn opened_from(panel: &Menu, menu: &Menu) -> bool {
+    matches!((panel, menu), (Menu::Loop(panel), Menu::More(list)) if panel == list)
+}
+
 /// A click that closes a menu from outside lands before the click on its button. Within this
 /// time the button's click is the same click and must not open the menu again.
 const SAME_CLICK: Duration = Duration::from_millis(350);
@@ -86,6 +91,29 @@ impl OpenMenu {
         self.open.is_some()
     }
 
+    /// The pane the open menu belongs to, if any.
+    pub fn pane_id(&self) -> Option<&str> {
+        match self.open.as_ref()? {
+            Menu::Harness(id)
+            | Menu::Race(id)
+            | Menu::Config { pane_id: id, .. }
+            | Menu::PaneMode { pane_id: id, .. }
+            | Menu::Loop(id)
+            | Menu::More(id)
+            | Menu::Terminal(id)
+            | Menu::Format { pane_id: id, .. }
+            | Menu::Notice { pane_id: id, .. } => Some(id),
+            Menu::NewPane
+            | Menu::Machines
+            | Menu::Inbox
+            | Menu::Overflow
+            | Menu::StartFolder
+            | Menu::StartAgent
+            | Menu::Settings
+            | Menu::KeepAwake => None,
+        }
+    }
+
     /// Whether "More agents" is expanded in the open menu.
     pub fn more_harnesses(&self) -> bool {
         self.open.is_some() && self.expanded.more_harnesses
@@ -103,7 +131,7 @@ impl OpenMenu {
     /// Returns whether anything changed.
     pub fn toggle(&mut self, menu: Menu, now: Instant) -> bool {
         if let Some((closed, at)) = self.dismissed.take()
-            && closed == menu
+            && (closed == menu || opened_from(&closed, &menu))
             && now.saturating_duration_since(at) < SAME_CLICK
         {
             return false;
@@ -152,12 +180,6 @@ impl OpenMenu {
     /// Whether the button `key` had its first press and waits for the second.
     pub fn is_armed(&self, key: &str) -> bool {
         self.armed.as_deref() == Some(key)
-    }
-
-    /// Escape: closes the open menu. Returns whether there was one, that is, whether the key
-    /// was this menu's and must not reach the terminal.
-    pub fn escape(&mut self) -> bool {
-        self.close()
     }
 
     /// Expands or collapses "More agents" in the open menu.
@@ -231,13 +253,13 @@ mod tests {
     }
 
     #[test]
-    fn escape_closes_an_open_menu_and_leaves_the_key_to_the_terminal_otherwise() {
+    fn closing_says_whether_a_menu_was_open() {
         let mut menus = OpenMenu::default();
-        assert!(!menus.escape());
+        assert!(!menus.close());
         menus.toggle(harness(), Instant::now());
-        assert!(menus.escape());
+        assert!(menus.close());
         assert!(!menus.open.is_some());
-        assert!(!menus.escape());
+        assert!(!menus.close());
     }
 
     #[test]
@@ -309,5 +331,17 @@ mod tests {
         assert!(!menus.confirm("a"));
         menus.dismiss(now);
         assert!(!menus.is_armed("a"), "the menu closed");
+    }
+
+    #[test]
+    fn clicking_more_while_the_loop_panel_is_open_leaves_both_closed() {
+        let start = Instant::now();
+        let mut menus = OpenMenu::default();
+        menus.toggle(Menu::Loop("p1".into()), start);
+        assert!(menus.dismiss(start));
+        assert!(!menus.toggle(Menu::More("p1".into()), start + Duration::from_millis(50)));
+        assert!(!menus.any_open());
+        assert!(menus.toggle(Menu::More("p2".into()), start + Duration::from_millis(60)));
+        assert!(menus.is_open(&Menu::More("p2".into())));
     }
 }

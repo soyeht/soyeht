@@ -6,7 +6,7 @@ use crate::{
     destination::Destination,
     uninstall_ui,
 };
-use gpui::{App, Context, KeyDownEvent, Keystroke, ScrollWheelEvent, Window};
+use gpui::{App, Context, KeyDownEvent, Keystroke, Window};
 use soyeht_client::{
     editor::keys::types_text,
     keys::{self, Modifiers},
@@ -35,6 +35,8 @@ impl Workbench {
         }
         if let Some(pane) = self.state.focused_pane()
             && pane.mode == PaneMode::Agent
+            && self.destination.shows(&pane.mode)
+            && !self.start_shown()
         {
             let pane_id = pane.pane_id.clone();
             self.paste_into_composer(&pane_id, &item, cx);
@@ -77,10 +79,7 @@ impl Workbench {
             return;
         }
         // Escape closes an open menu, as on the Mac, and is not typed into the terminal.
-        if keystroke.key == "escape"
-            && (self.prefs.mode_menu.take().is_some() || self.menus.escape())
-        {
-            cx.notify();
+        if keystroke.key == "escape" && self.escape_menu(cx) {
             cx.stop_propagation();
             return;
         }
@@ -194,26 +193,6 @@ impl Workbench {
         true
     }
 
-    pub(crate) fn scroll_terminal(
-        &mut self,
-        pane_id: &str,
-        event: &ScrollWheelEvent,
-        cx: &mut Context<Self>,
-    ) {
-        let line = crate::terminal_view::CellSize::measure(cx).height;
-        let lines = event.delta.pixel_delta(line).y / line;
-        // A turn down is the terminal's; the stage does not scroll with it. A sideways one goes
-        // on to the stage.
-        if crate::views::is_turn_down(event) {
-            cx.stop_propagation();
-        }
-        if let Some(screen) = self.state.screen_mut(pane_id)
-            && screen.scroll_by(lines)
-        {
-            cx.notify();
-        }
-    }
-
     /// Whether the form that starts an agent is open in this place.
     pub(crate) fn start_shown(&self) -> bool {
         self.start.as_ref().is_some_and(|start| start.shown)
@@ -307,6 +286,14 @@ fn stage_shows_panes(destination: Destination, start_shown: bool) -> bool {
 mod tests {
     use super::*;
 
+    /// The places that draw no panes.
+    const NO_PANES: [Destination; 4] = [
+        Destination::Tasks,
+        Destination::Texts,
+        Destination::Presentations,
+        Destination::Screenplays,
+    ];
+
     #[test]
     fn the_trust_sheet_takes_escape_to_close_and_swallows_every_other_key() {
         assert_eq!(trust_sheet_key("escape"), SheetKey::Defer);
@@ -320,12 +307,7 @@ mod tests {
         assert!(stage_shows_panes(Destination::Agents, false));
         assert!(stage_shows_panes(Destination::Terminal, false));
         assert!(!stage_shows_panes(Destination::Agents, true));
-        for place in [
-            Destination::Tasks,
-            Destination::Texts,
-            Destination::Presentations,
-            Destination::Screenplays,
-        ] {
+        for place in NO_PANES {
             assert!(!stage_shows_panes(place, false), "{place:?}");
         }
     }
@@ -353,5 +335,40 @@ mod tests {
     #[test]
     fn a_form_field_that_holds_the_keyboard_keeps_its_keys_from_the_terminal() {
         assert!(!pane_takes_keys(Some("title"), "window"));
+    }
+
+    #[gpui::test]
+    fn pasting_behind_another_place_or_the_start_form_leaves_a_hidden_agent_alone(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workbench::machines::testing;
+
+        let workbench = testing::agent_window(cx);
+        workbench.update(cx, |this, _| this.state.focus_pane("t"));
+        let window = testing::draw(cx, &workbench);
+        let composer = |this: &Workbench, cx: &App| {
+            this.panes
+                .get("t")
+                .and_then(|ui| ui.field.as_ref())
+                .map(|field| field.read(cx).draft().text().to_owned())
+                .unwrap_or_default()
+        };
+        workbench.update_in(window, |this, window, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("secret".into()));
+            for place in NO_PANES.into_iter().chain([Destination::Editor]) {
+                this.select_destination(place, cx);
+                this.paste(&Paste, window, cx);
+                assert_eq!(composer(this, cx), "", "{place:?}");
+            }
+            this.select_destination(Destination::Agents, cx);
+            this.open_start(cx);
+            assert!(this.start_shown());
+            this.paste(&Paste, window, cx);
+            assert_eq!(composer(this, cx), "", "start form");
+
+            this.hide_start();
+            this.paste(&Paste, window, cx);
+            assert_eq!(composer(this, cx), "secret");
+        });
     }
 }

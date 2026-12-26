@@ -36,7 +36,7 @@ pub(crate) fn open(window: &mut Workbench, cx: &mut Context<Workbench>) {
     if window.machines.adding.is_some() {
         return;
     }
-    window.menus.close();
+    window.close_menu(cx);
     let palette = window.theme.palette();
     let (target, name) = (new_form_field(palette, cx), new_form_field(palette, cx));
     for field in [&target, &name] {
@@ -147,7 +147,7 @@ pub(crate) fn remove(
         return;
     }
     // The list may have no button left to close it with.
-    window.menus.close();
+    window.close_menu(cx);
     // What was typed there goes first: the replica that holds it goes with the machine.
     if unsent::may_arrive_from(window, id) {
         unsent::send(window, id);

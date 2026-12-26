@@ -61,6 +61,7 @@ mod start_flow;
 mod switch_flow;
 mod tasks_ui;
 mod terminal_input;
+mod terminal_mouse;
 mod terminal_view;
 #[cfg(test)]
 mod test_sources;

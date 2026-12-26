@@ -438,7 +438,7 @@ pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     let left = std::mem::replace(&mut window.machines.current, id.clone());
     window.machines.parked.insert(left, incoming);
     hand_to_moves(window);
-    window.menus.close();
+    window.close_menu(cx);
     window.sync_web();
     window.refresh_web_addresses(cx);
     window.forget_closed_panes();
@@ -684,6 +684,13 @@ pub(crate) mod testing {
     /// The event of an engine that says its machine runs `system`.
     pub(crate) fn runs(system: &str) -> Event {
         Event::Machine(typed(json!({ "name": "box", "system": system })))
+    }
+
+    /// `window` with the pane `t` running an agent.
+    pub(crate) fn agent_window(cx: &mut gpui::TestAppContext) -> gpui::Entity<Workbench> {
+        let (workbench, told) = (window(cx, false), snapshot("agent"));
+        workbench.update(cx, |this, cx| tell(this, vec![Event::Connected(told)], cx));
+        workbench
     }
 
     /// Draws the window and says whether something drawn carries `selector`.
