@@ -228,6 +228,7 @@ fn fetch_origin(git: &Git, rules: &Rules) -> Result<()> {
             "--no-recurse-submodules",
             "origin",
         ])
+        .remote_access("file:https:ssh:git")
         .within(limits)
         .run_any();
     match fetched {

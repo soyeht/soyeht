@@ -23,6 +23,8 @@ pub struct Diagnostic {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Publication {
     pub uri: String,
+    /// The document version the server computed these diagnostics for, when it named one.
+    pub version: Option<i64>,
     /// The errors, then the warnings, then the rest, each in the order the server gave them.
     pub diagnostics: Vec<Diagnostic>,
     /// The diagnostics left out because there were too many.
@@ -34,6 +36,7 @@ pub struct Publication {
 /// `None` when it does not say which document it is about, or has no list.
 pub(crate) fn publication(params: &Value) -> Option<Publication> {
     let uri = params.get("uri")?.as_str()?;
+    let version = params.get("version").and_then(Value::as_i64);
     let values = params.get("diagnostics")?.as_array()?;
     let mut diagnostics: Vec<_> = values.iter().filter_map(diagnostic).collect();
     let unreadable = values.len() - diagnostics.len();
@@ -46,6 +49,7 @@ pub(crate) fn publication(params: &Value) -> Option<Publication> {
     diagnostics.truncate(KEPT);
     Some(Publication {
         uri: uri.to_owned(),
+        version,
         diagnostics,
         omitted,
         unreadable,
@@ -198,6 +202,14 @@ mod tests {
             let severity = DiagnosticSeverity::Information;
             assert_eq!((&diagnostic.severity, &*diagnostic.source), (&severity, ""));
         }
+    }
+
+    #[test]
+    fn a_publication_keeps_its_version_when_present() {
+        let with = publication(&json!({"uri":"file:///a","version":3,"diagnostics":[]})).unwrap();
+        assert_eq!(with.version, Some(3));
+        let without = publication(&json!({"uri":"file:///a","diagnostics":[]})).unwrap();
+        assert_eq!(without.version, None);
     }
 
     #[test]

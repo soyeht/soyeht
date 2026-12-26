@@ -49,23 +49,24 @@ private func words(_ rows: [RenderedRow]) -> [String] {
     Fixture.page(items: [
       asked, Fixture.call("make", seq: 2, status: .in_progress),
       Fixture.item("a", seq: 3, text: "Done."), turnEnd("t1", seq: 4, reason: .end_turn),
-      turnEnd("t2", seq: 5, reason: .cancelled),
+      turnEnd("t2", seq: 5, reason: .cancelled), turnEnd("t3", seq: 6, reason: .error),
     ]))
   #expect(
     words(replica.view(of: "p").rows) == [
       "user:build it…", "assistant:Run make", "assistant:Done.", "end:Stopped",
+      "end:The reply ended with an error",
     ])
 
   // The call ends: it comes again with a higher `seq` and stays where it was.
   _ = try replica.apply(
-    Fixture.page(items: [Fixture.call("make", seq: 6, order: 2, status: .completed)]))
+    Fixture.page(items: [Fixture.call("make", seq: 7, order: 2, status: .completed)]))
   let rows = replica.view(of: "p").rows
-  #expect(rows.map(\.id) == ["u", "make", "a", "t2"])
+  #expect(rows.map(\.id) == ["u", "make", "a", "t2", "t3"])
   guard case .message(let call, let revision, _) = rows[1] else {
     Issue.record("not a call")
     return
   }
-  #expect(call.tool?.status == .completed && revision == 6)
+  #expect(call.tool?.status == .completed && revision == 7)
 
   // An engine that started over numbers from 1 again: nothing of the old view is left.
   _ = try replica.apply(

@@ -58,6 +58,7 @@ fn one_checkpoint_per_workspace_language_preserves_restart_state() {
             kind: RequestKind::Symbols,
             result: json!([{"name":"main"}]),
             error: None,
+            transient: false,
             public_result: None,
         },
     );
@@ -247,6 +248,30 @@ fn queued_queries_survive_restart_and_cached_facts_survive_same_revision_sync() 
     );
     assert!(server.query("symbols:file-1:7").is_none());
     assert!(!server.diagnostics.contains_key("file-1"));
+}
+
+#[test]
+fn dropping_or_superseding_requests_frees_client_slots() {
+    let mut server = rust_server();
+    server.state = LspState::Ready;
+    for revision in 1..=140u64 {
+        let context = format!("symbols:file-1:{revision}");
+        let query = Query {
+            kind: RequestKind::Symbols,
+            file_id: "file-1".into(),
+            revision,
+            uri: "file:///tmp/workspace-1/main.rs".into(),
+            position: None,
+            mutation: None,
+        };
+        assert!(server.queue(&context, query).unwrap().is_some());
+        if revision % 2 == 0 {
+            server.drop_unanswered(|item| item.file_id == "file-1");
+        } else {
+            server.retain_current_revision("file-1", revision + 1);
+        }
+    }
+    assert_eq!(server.client.pending(), 0);
 }
 
 #[test]

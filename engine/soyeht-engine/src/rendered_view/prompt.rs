@@ -309,26 +309,24 @@ pub(crate) fn holds_question(core: &Core, pane_id: &str) -> bool {
 }
 
 /// Input of any kind reached the pane: whatever question it held is over. What the terminal
-/// itself sends back (a report of its focus, of the cursor, of the device) is not input of a
-/// person: a window that gains focus or a screen that answers a query of the harness must not end
-/// a question that is still on the screen.
+/// itself sends back (a report of its focus, of the cursor, of the device), or a pointer that
+/// moves over the pane with no button held or its wheel, is not input of a person: it must not
+/// end a question that is still on the screen.
 pub(crate) fn input_sent(core: &mut Core, pane_id: &str, bytes: &str) {
     let raw = STANDARD.decode(bytes);
-    let reports = raw.as_ref().is_ok_and(|raw| made_of(raw, report_length));
-    if !reports {
-        // Input ends a question without saying which of the dialogs it answered, and one whose
-        // line was not seen may still be the dialog on the screen.
-        let service = core.rendered_views_mut();
-        if let Some(prompt) = service.prompts.get(pane_id)
-            && (prompt.at_once || prompt.unseen())
-        {
-            wait_for(&mut service.unsure, pane_id, prompt);
-        }
-        errors::log_if_failed("engine.view_prompt_settle_failed", settle(core, pane_id));
+    if passive(&raw) {
+        return;
     }
-    if !passive(&raw) {
-        say::typed(core, pane_id, raw.is_ok_and(|raw| interrupts(&raw)));
+    // Input ends a question without saying which of the dialogs it answered, and one whose
+    // line was not seen may still be the dialog on the screen.
+    let service = core.rendered_views_mut();
+    if let Some(prompt) = service.prompts.get(pane_id)
+        && (prompt.at_once || prompt.unseen())
+    {
+        wait_for(&mut service.unsure, pane_id, prompt);
     }
+    errors::log_if_failed("engine.view_prompt_settle_failed", settle(core, pane_id));
+    say::typed(core, pane_id, raw.is_ok_and(|raw| interrupts(&raw)));
 }
 
 /// `bytes` of `pane.input`, which only a person's client may call, reach the pane: what they type

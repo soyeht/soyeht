@@ -81,9 +81,7 @@ fn parse_blame(source: &str) -> Result<Vec<Blame>> {
     let mut result = Vec::new();
     let mut record: Option<BlameRecord> = None;
     for line in source.lines() {
-        if let Some(header) = header(line) {
-            record = Some(header?);
-        } else if let Some(current) = record.as_mut() {
+        if let Some(current) = record.as_mut() {
             if let Some(author) = line.strip_prefix("author ") {
                 current.author = bounded(author, 256);
             } else if let Some(summary) = line.strip_prefix("summary ") {
@@ -92,6 +90,8 @@ fn parse_blame(source: &str) -> Result<Vec<Blame>> {
                 result.push(current.finish()?);
                 record = None;
             }
+        } else if let Some(header) = header(line) {
+            record = Some(header?);
         }
     }
     if record.is_some() {
@@ -298,6 +298,23 @@ mod tests {
         assert!(result.hunks.is_empty());
         assert!(result.blame.is_empty());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn blame_lines_with_numbers_or_hex_tokens_are_not_mistaken_for_headers() {
+        let sha = "a".repeat(40);
+        let source = format!(
+            "{sha} 1 1 1\nauthor Writer\nsummary 1 2\n\trgb 255 0 0\n\
+             {sha} 2 2 1\nauthor Writer\nsummary baseline\n\t0 1 2\n\
+             {sha} 3 3 1\nauthor Writer\nsummary baseline\n\tabc 1 2\n\
+             {sha} 4 4 1\nauthor Writer\nsummary baseline\n\t// 1 2\n"
+        );
+        let blame = parse_blame(&source).unwrap();
+        assert_eq!(
+            blame.iter().map(|item| item.line).collect::<Vec<_>>(),
+            vec![0, 1, 2, 3]
+        );
+        assert_eq!(blame[0].summary, "1 2");
     }
 
     fn blame_fixture() -> String {

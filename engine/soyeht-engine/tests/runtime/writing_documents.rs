@@ -401,3 +401,173 @@ fn wait_for_path_text(path: &std::path::Path, expected: &str) {
         fs::read_to_string(path).unwrap() == expected
     });
 }
+
+#[test]
+fn beat_board_survives_shifted_and_renamed_scenes() {
+    let rig = Rig::new();
+    let (mut client, _, file_id, _) = screenplay_variant_fixture(&rig);
+    let scene_id = client.call(
+        "writing.structure",
+        json!({"fileId":file_id,"revision":"1"}),
+    )["scenes"][0]["sceneId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let beat_id = client.call(
+        "writing.beat.put",
+        json!({"fileId":file_id,"baseRevision":"1","title":"Open","body":"Clock","category":"story","order":0,"sceneId":scene_id,"idempotencyKey":"b-put"}),
+    )["beat"]["beatId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Insert a blank line above the scene: scene_id stays stable.
+    client.call(
+        "file.write",
+        json!({"fileId":file_id,"baseRevision":"1","author":local_file_author(),
+            "edits":[{"range":{"start":{"line":0,"column":0},"end":{"line":0,"column":0}},"text":"\n"}],
+            "idempotencyKey":"shift-scene"}),
+    );
+    let listed = client.call(
+        "writing.beat.list",
+        json!({"fileId":file_id,"revision":"2"}),
+    );
+    assert_eq!(listed["beats"][0]["sceneId"], scene_id);
+
+    // Rename the scene heading: beat stays, shows no link, can be edited/unlinked/deleted.
+    client.call(
+        "file.write",
+        json!({"fileId":file_id,"baseRevision":"2","author":local_file_author(),
+            "edits":[{"range":{"start":{"line":1,"column":0},"end":{"line":1,"column":20}},"text":"EXT. HARBOR - DAY"}],
+            "idempotencyKey":"rename-scene"}),
+    );
+    let listed = client.call(
+        "writing.beat.list",
+        json!({"fileId":file_id,"revision":"3"}),
+    );
+    assert!(listed["beats"][0]["sceneId"].is_null());
+    let kept = client.request(
+        "writing.beat.put",
+        json!({"fileId":file_id,"baseRevision":"3","beatId":beat_id,"title":"Edited","body":"Clock","category":"story","order":0,"sceneId":scene_id,"idempotencyKey":"b-keep"}),
+    );
+    assert!(kept.get("error").is_none(), "{kept}");
+    let unknown = client.request(
+        "writing.beat.put",
+        json!({"fileId":file_id,"baseRevision":"3","beatId":beat_id,"title":"Bad","body":"Clock","category":"story","order":0,"sceneId":"scene-missing","idempotencyKey":"b-bad"}),
+    );
+    assert_eq!(unknown["error"]["data"]["kind"], "writing_scene_not_found");
+    client.call(
+        "writing.beat.delete",
+        json!({"fileId":file_id,"baseRevision":"3","beatId":beat_id,"idempotencyKey":"b-del"}),
+    );
+    assert!(
+        client.call(
+            "writing.beat.list",
+            json!({"fileId":file_id,"revision":"3"})
+        )["beats"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn screenplay_variants_follow_moved_lines_handle_detached_and_keep_crlf() {
+    let rig = Rig::new();
+    let repo = rig.path.join("crlf-variants");
+    fs::create_dir_all(repo.join("Writing/Screenplays")).unwrap();
+    let path = repo.join("Writing/Screenplays/crlf.fountain");
+    fs::write(
+        &path,
+        "INT. STATION - NIGHT\r\n\r\nANA\r\nWhat time is it?\r\n",
+    )
+    .unwrap();
+    let mut human = rig.client();
+    let workspace = create_workspace(&mut human, "CRLF variants", &repo, "crlf-var-ws");
+    let file_id = human.call(
+        "writing.document.open",
+        json!({"workspaceId":workspace,"path":"Writing/Screenplays/crlf.fountain","kind":"screenplay","idempotencyKey":"crlf-open"}),
+    )["document"]["file"]["fileId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (_agent_client, pane) = rig.agent_in_workspace(&workspace);
+    let binding = rig.database_probe().agent_binding(&pane).unwrap();
+    let (mut agent, _) = binding_hello(&rig.path.join("engine.sock"), &binding);
+
+    let added = binding_request(
+        &mut agent,
+        2,
+        "writing.variant.add",
+        json!({"fileId":file_id,"lineId":"element-3","baseRevision":"1","text":"Late already?","idempotencyKey":"v-add-1"}),
+    );
+    assert_eq!(
+        added["result"]["variants"]["alternates"][0]["text"],
+        "What time is it?"
+    );
+    let alt_id = added["result"]["variants"]["alternates"][1]["variantId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let orig_id = added["result"]["variants"]["alternates"][0]["variantId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    human.call(
+        "writing.variant.select",
+        json!({"fileId":file_id,"lineId":"element-3","variantId":alt_id,"baseRevision":"1","idempotencyKey":"v-sel-1"}),
+    );
+    wait_for_path_text(
+        &path,
+        "INT. STATION - NIGHT\r\n\r\nANA\r\nLate already?\r\n",
+    );
+
+    // Shift line down by 1: set follows to element-4 and select works there.
+    human.call(
+        "file.write",
+        json!({"fileId":file_id,"baseRevision":"2","author":local_file_author(),
+            "edits":[{"range":{"start":{"line":0,"column":0},"end":{"line":0,"column":0}},"text":"\r\n"}],
+            "idempotencyKey":"v-shift"}),
+    );
+    let structure = human.call(
+        "writing.structure",
+        json!({"fileId":file_id,"revision":"3"}),
+    );
+    assert_eq!(structure["variants"][0]["lineId"], "element-4");
+    human.call(
+        "writing.variant.select",
+        json!({"fileId":file_id,"lineId":"element-4","variantId":orig_id,"baseRevision":"3","idempotencyKey":"v-sel-2"}),
+    );
+
+    // Change line text so set is detached: select refused, remove works without editing, add starts new set.
+    human.call(
+        "file.write",
+        json!({"fileId":file_id,"baseRevision":"4","author":local_file_author(),
+            "edits":[{"range":{"start":{"line":4,"column":0},"end":{"line":4,"column":16}},"text":"Brand new line."}],
+            "idempotencyKey":"v-detach"}),
+    );
+    let stale = human.request(
+        "writing.variant.select",
+        json!({"fileId":file_id,"lineId":"element-4","variantId":alt_id,"baseRevision":"5","idempotencyKey":"v-stale"}),
+    );
+    assert_eq!(stale["error"]["data"]["kind"], "stale_version");
+    human.call(
+        "writing.variant.remove",
+        json!({"fileId":file_id,"lineId":"element-4","variantId":alt_id,"baseRevision":"5","idempotencyKey":"v-rem-1"}),
+    );
+    for idx in 1..soyeht_protocol::limits::WRITING_VARIANTS_PER_LINE {
+        let added = binding_request(
+            &mut agent,
+            10 + idx as u64,
+            "writing.variant.add",
+            json!({"fileId":file_id,"lineId":"element-4","baseRevision":"5","text":format!("Take {idx}"),"idempotencyKey":format!("v-fill-{idx}")}),
+        );
+        assert!(added.get("error").is_none(), "{added}");
+    }
+    let refused = human.request(
+        "writing.variant.request",
+        json!({"fileId":file_id,"lineId":"element-4","baseRevision":"5","agentPaneId":pane,"idempotencyKey":"v-req-full"}),
+    );
+    assert_eq!(refused["error"]["data"]["kind"], "writing_limit_exceeded");
+}

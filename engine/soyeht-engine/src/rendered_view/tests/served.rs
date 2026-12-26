@@ -237,3 +237,19 @@ fn a_program_that_is_not_there_any_more_makes_the_view_unreadable_not_pending() 
     std::fs::remove_file(&served.program).unwrap();
     assert_eq!(served.follow()["state"], "unreadable");
 }
+
+#[test]
+fn a_served_view_that_comes_back_after_the_watch_time_is_pending_until_its_first_step() {
+    let mut served = Served::listing();
+    assert_eq!(served.follow()["state"], "live");
+    served.rig.advance((RENDERED_VIEW_WATCH_SEC as i64) * 1000);
+    advance(&mut served.rig.core).unwrap();
+    // The content was let go and is not read at once: the first read says pending, not live.
+    let back = served.read();
+    assert_eq!(back["state"], "pending");
+    assert_eq!(back["items"], json!([]));
+    // After the tick steps it again, it is live with its items.
+    let live = served.follow();
+    assert_eq!(live["state"], "live");
+    assert_eq!(live["items"][0]["text"], "hello");
+}

@@ -27,6 +27,10 @@ pub fn kind_for(section: &WritingSection) -> WritingKind {
     }
 }
 
+pub fn is_section_document(section: &WritingSection, path: &str) -> bool {
+    validate_path(path, folder_for(section), &kind_for(section)).is_ok()
+}
+
 pub fn new_document_path(
     section: &WritingSection,
     title: &str,

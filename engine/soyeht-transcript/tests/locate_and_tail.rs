@@ -272,3 +272,74 @@ fn a_record_that_is_not_there_is_an_error_the_caller_reports() {
         std::io::ErrorKind::NotFound
     );
 }
+
+#[test]
+fn a_record_replaced_with_one_as_long_or_longer_starts_the_view_again() {
+    let path = folder("replaced").join("s.jsonl");
+    write(&path, &(user_line("a1") + &user_line("b1")));
+    let mut tail = claude_tail(path.clone());
+    assert_eq!(tail.poll().unwrap().drafts.len(), 2);
+    // Same length, different bytes.
+    write(&path, &(user_line("c2") + &user_line("d2")));
+    let same_len = tail.poll().unwrap();
+    assert!(same_len.reset && same_len.drafts.len() == 2);
+    // Longer, different bytes.
+    write(
+        &path,
+        &(user_line("e3") + &user_line("f3") + &user_line("g3")),
+    );
+    let longer = tail.poll().unwrap();
+    assert!(longer.reset && longer.drafts.len() == 3);
+}
+
+fn codex_user(text: &str) -> String {
+    format!(
+        "{{\"type\":\"response_item\",\"payload\":{{\"type\":\"message\",\"role\":\"user\",\"content\":[{{\"type\":\"input_text\",\"text\":\"{text}\"}}]}}}}\n"
+    )
+}
+
+#[test]
+fn split_and_skipped_lines_keep_the_offsets_of_following_lines_exact() {
+    let path = folder("offsets").join("s.jsonl");
+    let first = codex_user("one");
+    let second = codex_user("two");
+    let (head, rest) = first.split_at(25);
+    write(&path, head);
+    let mut tail = Tail::new(path.clone(), harness("registry.codex-acp").unwrap().decoder);
+    assert!(tail.poll().unwrap().drafts.is_empty());
+    let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
+    file.write_all(rest.as_bytes()).unwrap();
+    file.write_all(second.as_bytes()).unwrap();
+    let step = tail.poll().unwrap();
+    let ids: Vec<_> = step.drafts.iter().filter_map(|d| d.item_id()).collect();
+    assert_eq!(ids, ["o0", &format!("o{}", first.len())]);
+
+    // A too-long line split over two reads, then a normal line.
+    let long = "x".repeat(RENDERED_VIEW_LINE_BYTES + 20);
+    let (lh, lr) = long.split_at(RENDERED_VIEW_LINE_BYTES / 2);
+    file.write_all(lh.as_bytes()).unwrap();
+    assert!(tail.poll().unwrap().drafts.is_empty());
+    let third_offset = first.len() + second.len() + long.len() + 1;
+    file.write_all(format!("{lr}\n{}", codex_user("three")).as_bytes())
+        .unwrap();
+    let step = tail.poll().unwrap();
+    assert_eq!(step.ignored, 1);
+    assert_eq!(
+        step.drafts[0].item_id(),
+        Some(format!("o{third_offset}").as_str())
+    );
+
+    // A line begun before the read window: the next complete line still carries its file offset.
+    let big = folder("offsets-window").join("s.jsonl");
+    let mut text = codex_user("old").repeat(RENDERED_VIEW_READ_BYTES / first.len() + 2);
+    let last_offset = text.len();
+    text.push_str(&codex_user("last"));
+    write(&big, &text);
+    let mut tail = Tail::new(big, harness("registry.codex-acp").unwrap().decoder);
+    let step = tail.poll().unwrap();
+    assert!(step.earlier);
+    assert_eq!(
+        step.drafts.last().unwrap().item_id(),
+        Some(format!("o{last_offset}").as_str())
+    );
+}

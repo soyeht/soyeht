@@ -6,8 +6,8 @@ use soyeht_protocol::{
 };
 use soyeht_writing::{
     BeatBoard, Error, HybridBlockKind, SectionEntryInput, VariantSet, advance_after,
-    format_markdown, hybrid_blocks, new_document_path, parse_screenplay, section_entries,
-    segment_slides,
+    format_markdown, hybrid_blocks, is_section_document, new_document_path, parse_screenplay,
+    section_entries, segment_slides,
 };
 
 fn position(line: u32, column: u32) -> TextPosition {
@@ -255,12 +255,13 @@ fn fountain_parser_builds_ordered_elements_scenes_and_advances() {
     assert_eq!(screenplay.scenes[0].heading, "INT. KITCHEN - NIGHT");
     assert_eq!(
         screenplay.elements[4].scene_id.as_deref(),
-        Some("scene-0-0")
+        Some(screenplay.scenes[0].scene_id.as_str())
     );
     assert_eq!(
         screenplay.elements[6].scene_id.as_deref(),
-        Some("scene-1-9")
+        Some(screenplay.scenes[1].scene_id.as_str())
     );
+    assert_ne!(screenplay.scenes[0].scene_id, screenplay.scenes[1].scene_id);
 
     assert_eq!(
         advance_after(&ScreenplayElementKind::Character, false),
@@ -415,7 +416,7 @@ fn beat(id: &str, order: u32, scene: Option<&str>) -> BeatCard {
 #[test]
 fn beat_board_links_both_directions_reorders_and_survives_reload() {
     let scenes = vec!["scene-a".to_owned(), "scene-b".to_owned()];
-    let mut board = BeatBoard::restore(Vec::new(), &scenes).unwrap();
+    let mut board = BeatBoard::restore(Vec::new()).unwrap();
     board.put(beat("a", 0, Some("scene-a")), &scenes).unwrap();
     board.put(beat("b", 1, None), &scenes).unwrap();
     assert_eq!(board.cards()[0].scene_id.as_deref(), Some("scene-a"));
@@ -423,7 +424,7 @@ fn beat_board_links_both_directions_reorders_and_survives_reload() {
     assert_eq!(board.cards()[0].beat_id, "b");
     assert_eq!(board.cards()[1].order, 1);
 
-    let restored = BeatBoard::restore(board.cards().to_vec(), &scenes).unwrap();
+    let restored = BeatBoard::restore(board.cards().to_vec()).unwrap();
     assert_eq!(restored.cards(), board.cards());
     assert_eq!(
         board.put(beat("outside", 2, Some("scene-missing")), &scenes),
@@ -480,5 +481,111 @@ fn writing_sections_are_bounded_nested_and_never_mix_types() {
             )],
         ),
         Err(Error::InvalidSectionPath)
+    );
+    let doc = |p| is_section_document(&WritingSection::Texts, p);
+    assert!(doc("Writing/Texts/---.md"));
+    assert!(!doc("Writing/Texts/assets/pic.png"));
+    assert!(!doc("Writing/Texts/.DS_Store"));
+}
+
+#[test]
+fn block_formats_handle_empty_blank_trailing_crlf_image_and_dot_prefix() {
+    use WritingFormatKind as K;
+    let f = |s, r, k, v| format_markdown(s, &r, k, v);
+    let ok = |s, r, k, v| f(s, r, k, v).unwrap();
+    assert_eq!(ok("", range(0, 0, 0, 0), K::Heading1, None), "# ");
+    assert_eq!(ok("hi\n", range(1, 0, 1, 0), K::BulletList, None), "hi\n- ");
+    assert_eq!(ok("a\n\nb", range(1, 0, 1, 0), K::Quote, None), "a\n> \nb");
+    assert_eq!(
+        ok("", range(0, 0, 0, 0), K::Image, Some("a.png")),
+        "![](a.png)"
+    );
+    assert_eq!(
+        f("a", range(0, 0, 0, 0), K::Bold, None),
+        Err(Error::EmptySelection)
+    );
+    assert_eq!(
+        ok("a\r\nb\nc\r\n", range(0, 0, 2, 1), K::BulletList, None),
+        "- a\r\n- b\n- c\r\n"
+    );
+    assert_eq!(
+        ok("a\r\n\r\nb\r\n", range(1, 0, 1, 0), K::Heading2, None),
+        "a\r\n## \r\nb\r\n"
+    );
+    assert_eq!(
+        ok("hi\r\n", range(0, 2, 0, 2), K::Image, Some("a.png")),
+        "hi![](a.png)\r\n"
+    );
+    assert_eq!(
+        hybrid_blocks(". foo", 9).unwrap()[0].kind,
+        HybridBlockKind::Paragraph
+    );
+    assert_eq!(
+        ok(". foo", range(0, 0, 0, 5), K::BulletList, None),
+        "- . foo"
+    );
+}
+
+#[test]
+fn slides_keep_fenced_code_blocks_intact() {
+    let source = concat!(
+        "# Real\n```md\n# Fake\n---\n\n\n![fake](fake.png)\n~~~\n```\n",
+        "~~~~\n```\n~~~\n---\n~~~~\n![real](real.png)\n"
+    );
+    let slides = segment_slides(source).unwrap();
+    assert_eq!(slides.len(), 1);
+    assert_eq!(slides[0].heading, "Real");
+    assert_eq!(slides[0].image_paths, vec!["real.png"]);
+}
+
+#[test]
+fn screenplay_ids_are_stable_and_character_centered_rules_hold() {
+    let base = parse_screenplay("INT. HALL - DAY\n\nINT. HALL - DAY\n").unwrap();
+    let shifted = parse_screenplay("\n\nINT. HALL - DAY\n\nINT. HALL - DAY\n").unwrap();
+    assert_eq!(base.scenes[0].scene_id, shifted.scenes[0].scene_id);
+    assert_eq!(base.scenes[1].scene_id, shifted.scenes[1].scene_id);
+    assert_ne!(base.scenes[0].scene_id, base.scenes[1].scene_id);
+
+    let src = "An action.\nJOHN\n123\n\n---\nnext\n@McCLANE\nYippee.\n\n>THE END<\nEnd.\n";
+    let parsed = parse_screenplay(src).unwrap();
+    let kinds: Vec<_> = parsed
+        .elements
+        .iter()
+        .map(|el| (&el.text[..], el.kind.clone()))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ("An action.", ScreenplayElementKind::Action),
+            ("JOHN", ScreenplayElementKind::Action),
+            ("123", ScreenplayElementKind::Action),
+            ("---", ScreenplayElementKind::Action),
+            ("next", ScreenplayElementKind::Action),
+            ("McCLANE", ScreenplayElementKind::Character),
+            ("Yippee.", ScreenplayElementKind::Dialogue),
+            (">THE END<", ScreenplayElementKind::Action),
+            ("End.", ScreenplayElementKind::Action),
+        ]
+    );
+}
+
+#[test]
+fn beat_board_keeps_orphaned_cards_and_variants_reject_cr() {
+    let scenes = vec!["scene-a".to_owned()];
+    let mut board = BeatBoard::restore(vec![beat("b1", 0, Some("scene-gone"))]).unwrap();
+    assert_eq!(board.cards()[0].scene_id.as_deref(), Some("scene-gone"));
+    assert_eq!(board.visible_cards(&scenes)[0].scene_id, None);
+    board
+        .put(beat("b1", 0, Some("scene-gone")), &scenes)
+        .unwrap();
+    assert_eq!(
+        board.put(beat("b1", 0, Some("scene-other")), &scenes),
+        Err(Error::SceneNotFound)
+    );
+    board.put(beat("b1", 0, None), &scenes).unwrap();
+    board.delete("b1").unwrap();
+    assert_eq!(
+        VariantSet::new("line-1".into(), 1, "hi\r".into(), human("W"), "v1".into()),
+        Err(Error::VariantTooLarge)
     );
 }

@@ -12,6 +12,7 @@ use std::{
 };
 
 const TYPESCRIPT_SERVER: &str = "typescript-language-server";
+const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
 
 /// Why a server cannot be started safely.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,9 +46,9 @@ pub fn restricted_launch(
     let command = config(language).ok_or(LaunchError::NoProgram)?.command;
     let root = resolved(root);
     let path = outside_search_path(search_path, &root).ok_or(LaunchError::NoProgram)?;
-    let (program, _) = find(command, &path, &root).ok_or(LaunchError::NoProgram)?;
+    let (program, real) = find(command, &path, &root).ok_or(LaunchError::NoProgram)?;
     let options = if *language == EditorLanguage::Typescript {
-        Some(typescript_options(&path, &root)?)
+        Some(typescript_options(&real, &root)?)
     } else {
         None
     };
@@ -90,26 +91,57 @@ fn outside_search_path(search_path: &OsStr, root: &Path) -> Option<OsString> {
     Some(joined)
 }
 
+/// The filenames Windows searches for `command` using `PATHEXT`. Extensionless shims are skipped
+/// when `command` has no extension, so npm's POSIX `#!/bin/sh` shim is never picked over `.cmd`.
+fn windows_candidates(command: &str, pathext: Option<&OsStr>) -> Vec<String> {
+    if Path::new(command).extension().is_some() {
+        return vec![command.to_owned()];
+    }
+    let raw = pathext
+        .and_then(OsStr::to_str)
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(DEFAULT_PATHEXT);
+    let mut names = Vec::new();
+    for entry in raw.split(';') {
+        let ext = entry.trim();
+        if ext.starts_with('.') && ext.len() > 1 {
+            let name = format!("{command}{}", ext.to_ascii_lowercase());
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+    }
+    names
+}
+
 /// The first `command` on `path` that is a file and resolves outside `root`: where it is found,
 /// and what it resolves to.
 fn find(command: &str, path: &OsStr, root: &Path) -> Option<(PathBuf, PathBuf)> {
+    let names = if cfg!(windows) {
+        windows_candidates(command, std::env::var_os("PATHEXT").as_deref())
+    } else {
+        vec![command.to_owned()]
+    };
+
     for directory in std::env::split_paths(path) {
-        let candidate = directory.join(command);
-        if !candidate.is_file() {
-            continue;
-        }
-        let Ok(real) = soyeht_platform::fs::canonicalize(&candidate) else {
-            continue;
-        };
-        if !real.starts_with(root) {
-            return Some((candidate, real));
+        for name in &names {
+            let candidate = directory.join(name);
+            if !candidate.is_file() {
+                continue;
+            }
+            let Ok(real) = soyeht_platform::fs::canonicalize(&candidate) else {
+                continue;
+            };
+            if !real.starts_with(root) {
+                return Some((candidate, real));
+            }
         }
     }
     None
 }
 
-fn typescript_options(path: &OsStr, root: &Path) -> Result<Value, LaunchError> {
-    let tsserver = installed_tsserver(path, root).ok_or(LaunchError::NoTrustedTypescript)?;
+fn typescript_options(program: &Path, root: &Path) -> Result<Value, LaunchError> {
+    let tsserver = installed_tsserver(program, root).ok_or(LaunchError::NoTrustedTypescript)?;
     Ok(json!({
         "tsserver":{"path":tsserver.to_string_lossy(),"logVerbosity":"off"},
         "disableAutomaticTypingAcquisition":true,
@@ -117,13 +149,12 @@ fn typescript_options(path: &OsStr, root: &Path) -> Result<Value, LaunchError> {
     }))
 }
 
-/// The `tsserver.js` that sits with the `typescript-language-server` found on `path`: in the
-/// `node_modules` that holds the server (where npm puts its dependencies) or in its own. The
-/// `typescript` package must be whole (a readable `package.json` with a version), because a server
-/// that cannot read its version falls back to the folder's own TypeScript, and must resolve
-/// outside the folder.
-fn installed_tsserver(path: &OsStr, root: &Path) -> Option<PathBuf> {
-    let (_, program) = find(TYPESCRIPT_SERVER, path, root)?;
+/// The `tsserver.js` that sits with the `typescript-language-server` at `program`: in the
+/// `node_modules` that holds the server (where npm puts its dependencies) or in its own, or next
+/// to an npm `.cmd` shim on Windows. The `typescript` package must be whole (a readable
+/// `package.json` with a version), because a server that cannot read its version falls back to the
+/// folder's own TypeScript, and must resolve outside `root`.
+fn installed_tsserver(program: &Path, root: &Path) -> Option<PathBuf> {
     for ancestor in program.ancestors().skip(1) {
         if ancestor
             .file_name()
@@ -132,18 +163,37 @@ fn installed_tsserver(path: &OsStr, root: &Path) -> Option<PathBuf> {
             let own = ancestor.join("node_modules");
             let shared = ancestor.parent().map(Path::to_path_buf);
             for modules in std::iter::once(own).chain(shared) {
-                let package = modules.join("typescript");
-                let tsserver = package.join("lib/tsserver.js");
-                let Ok(real) = soyeht_platform::fs::canonicalize(&tsserver) else {
-                    continue;
-                };
-                if !real.starts_with(root) && has_version(&package.join("package.json")) {
-                    return Some(real);
+                if let Some(found) = trusted_tsserver(&modules, root) {
+                    return Some(found);
                 }
             }
         }
     }
+    if program
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
+        && let Some(dir) = program.parent()
+    {
+        let modules = dir.join("node_modules");
+        for candidate in [
+            modules.join(TYPESCRIPT_SERVER).join("node_modules"),
+            modules,
+        ] {
+            if let Some(found) = trusted_tsserver(&candidate, root) {
+                return Some(found);
+            }
+        }
+    }
     None
+}
+
+fn trusted_tsserver(modules: &Path, root: &Path) -> Option<PathBuf> {
+    let package = modules.join("typescript");
+    let tsserver = package.join("lib/tsserver.js");
+    let Ok(real) = soyeht_platform::fs::canonicalize(&tsserver) else {
+        return None;
+    };
+    (!real.starts_with(root) && has_version(&package.join("package.json"))).then_some(real)
 }
 
 fn has_version(package_json: &Path) -> bool {
@@ -158,6 +208,62 @@ fn has_version(package_json: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_candidates_follow_pathext_and_skip_extensionless_shims() {
+        let default = windows_candidates(TYPESCRIPT_SERVER, None);
+        assert_eq!(
+            default,
+            [
+                "typescript-language-server.com",
+                "typescript-language-server.exe",
+                "typescript-language-server.bat",
+                "typescript-language-server.cmd",
+            ]
+        );
+        assert!(!default.contains(&TYPESCRIPT_SERVER.to_owned()));
+        let custom = windows_candidates(TYPESCRIPT_SERVER, Some(OsStr::new(".EXE;.CMD;bad;.cmd")));
+        assert_eq!(
+            custom,
+            [
+                "typescript-language-server.exe",
+                "typescript-language-server.cmd",
+            ]
+        );
+    }
+
+    #[test]
+    fn npm_cmd_shim_finds_tsserver_next_to_it_and_never_in_the_project() {
+        let root = std::env::temp_dir().join(format!("sn-restricted-cmd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let project = root.join("project");
+        let npm = root.join("npm");
+        let ts = npm.join("node_modules/typescript/lib");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&ts).unwrap();
+        let shim = npm.join("typescript-language-server.cmd");
+        std::fs::write(&shim, "@echo off\r\n").unwrap();
+        std::fs::write(ts.join("tsserver.js"), "").unwrap();
+        std::fs::write(
+            npm.join("node_modules/typescript/package.json"),
+            "{\"version\":\"5.9.2\"}",
+        )
+        .unwrap();
+
+        let project = soyeht_platform::fs::canonicalize(&project).unwrap();
+        let shim = soyeht_platform::fs::canonicalize(&shim).unwrap();
+        let expected = soyeht_platform::fs::canonicalize(&ts.join("tsserver.js")).unwrap();
+        assert_eq!(installed_tsserver(&shim, &project), Some(expected));
+        // Inside the project folder, the same layout is refused.
+        assert_eq!(
+            installed_tsserver(&shim, &soyeht_platform::fs::canonicalize(&npm).unwrap()),
+            None
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[cfg(unix)]
     mod unix {
         use super::super::*;

@@ -115,6 +115,8 @@ struct Entry {
     busy: bool,
     /// The record that was being read went away: what its next reading finds starts the view again.
     restart: bool,
+    /// The log's length and modification time at the last step that read it.
+    log_seen: Option<log_told::Seen>,
 }
 
 impl Service {
@@ -142,7 +144,14 @@ impl Entry {
             quiet: 0,
             busy: false,
             restart: false,
+            log_seen: None,
         }
+    }
+
+    fn matches(&self, binding: &Binding) -> bool {
+        self.session == binding.session
+            && self.source.same(&binding.source)
+            && self.reported == binding.reported
     }
 }
 
@@ -158,44 +167,40 @@ struct Work {
     follower: Option<Box<dyn Source>>,
     /// The log of the harness's process, when the harness names its conversation in one.
     log: Option<PathBuf>,
+    log_seen: Option<log_told::Seen>,
 }
 
 /// What a step found.
+#[derive(Default)]
 struct Done {
     path: Option<PathBuf>,
     follower: Option<Box<dyn Source>>,
     found: Found,
     /// The conversation the harness's log names, when it is not the one the step was for.
     logged: Option<String>,
+    log_seen: Option<log_told::Seen>,
 }
 
 impl Done {
-    fn nothing() -> Self {
-        Self {
-            path: None,
-            follower: None,
-            found: Found::Nothing,
-            logged: None,
-        }
-    }
-
     fn failed(error: io::Error) -> Self {
         Self {
             found: Found::Failed(error),
-            ..Self::nothing()
+            ..Self::default()
         }
     }
 
     fn logged(session: String) -> Self {
         Self {
             logged: Some(session),
-            ..Self::nothing()
+            ..Self::default()
         }
     }
 }
 
+#[derive(Default)]
 enum Found {
     /// The record is not there (yet).
+    #[default]
     Nothing,
     /// The server cannot answer now.
     Later,
@@ -205,33 +210,37 @@ enum Found {
 }
 
 impl Work {
-    fn run(self) -> Result<Done> {
+    fn run(mut self) -> Result<Done> {
         // The log comes first: a conversation it names that is not this step's moves the pane.
         if let Some(log) = self.log.as_deref() {
-            match log_told::conversation(log) {
+            match log_told::conversation(log, &mut self.log_seen) {
                 Ok(Some(session)) if session != self.session => return Ok(Done::logged(session)),
                 Ok(_) => {}
                 Err(error) => return Ok(Done::failed(error)),
             }
         }
-        if self.session.is_empty() {
-            return Ok(Done::nothing());
-        }
-        Ok(match self.source.clone() {
-            Record::File(harness) => self.read_file(harness),
-            Record::Served {
-                harness,
-                program,
-                folder,
-            } => self.list(harness, program, folder),
-        })
+        let log_seen = self.log_seen;
+        let mut done = if self.session.is_empty() {
+            Done::default()
+        } else {
+            match self.source.clone() {
+                Record::File(harness) => self.read_file(harness),
+                Record::Served {
+                    harness,
+                    program,
+                    folder,
+                } => self.list(harness, program, folder),
+            }
+        };
+        done.log_seen = log_seen;
+        Ok(done)
     }
 
     /// Reads the new lines of the record file, finding it first when it is not known.
     fn read_file(mut self, harness: &'static Harness) -> Done {
         if self.path.is_none() {
             let Some(home) = self.home.as_deref() else {
-                return Done::nothing();
+                return Done::default();
             };
             match (harness.locate)(home, &self.session) {
                 Ok(path) => {
@@ -247,7 +256,7 @@ impl Work {
             }
         }
         let Some(path) = self.path.clone() else {
-            return Done::nothing();
+            return Done::default();
         };
         let mut follower = self
             .follower
@@ -258,10 +267,10 @@ impl Work {
                 path: Some(path),
                 follower: Some(follower),
                 found: Found::Step(step),
-                logged: None,
+                ..Done::default()
             },
             // A record that was there and is gone is looked for again, by its name.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Done::nothing(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Done::default(),
             Err(error) => Done::failed(error),
         }
     }
@@ -276,7 +285,7 @@ impl Work {
             Some(Box::new(listing) as Box<dyn Source>)
         });
         let Some(mut follower) = follower else {
-            return Done::nothing();
+            return Done::default();
         };
         let found = match follower.poll() {
             Ok(step) => Found::Step(step),
@@ -288,7 +297,7 @@ impl Work {
         Done {
             follower: Some(follower),
             found,
-            ..Done::nothing()
+            ..Done::default()
         }
     }
 }
@@ -382,6 +391,7 @@ fn begin_step(core: &mut Core, pane_id: &str) -> Option<Work> {
         path: entry.path.clone(),
         follower: entry.follower.take(),
         log,
+        log_seen: entry.log_seen,
     })
 }
 
@@ -416,6 +426,7 @@ fn finish_step(core: &mut Core, pane_id: &str, epoch: &str, done: Result<Done>) 
     entry.restart |= entry.path.is_some() && done.path.is_none();
     entry.path = done.path;
     entry.follower = done.follower;
+    entry.log_seen = done.log_seen;
     match done.found {
         Found::Nothing => {
             entry.quiet = entry.quiet.saturating_add(1);
@@ -502,11 +513,9 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
         let open = core.panes.get(&id).is_some_and(|pane| !pane.stored.closed);
         let keep = open
             && core.rendered_views().entries.get(&id).is_some_and(|entry| {
-                current.as_ref().is_some_and(|binding| {
-                    binding.session == entry.session
-                        && binding.source.same(&entry.source)
-                        && binding.reported == entry.reported
-                })
+                current
+                    .as_ref()
+                    .is_some_and(|binding| entry.matches(binding))
             });
         if !keep {
             core.rendered_views_mut().entries.remove(&id);
@@ -542,18 +551,9 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
 }
 
 /// Lets go of what a record nobody reads any more holds in memory: its view and its follower. The
-/// view starts again (so the next client that reads is told to take the page whole), and the
-/// record is read again from its newest bytes. A served conversation whose pane's process is gone
-/// cannot be listed again, so its view is `pending` from then on.
+/// view starts again (so the next client that reads is told to take the page whole) and is
+/// `pending` until its next step.
 fn forget_idle(core: &mut Core, id: &str, now: i64) {
-    let Some(readable) = core
-        .rendered_views()
-        .entries
-        .get(id)
-        .map(|entry| entry.source.readable(core, id))
-    else {
-        return;
-    };
     if let Some(entry) = core.rendered_views_mut().entries.get_mut(id)
         && !entry.busy
         && (entry.follower.is_some() || entry.view.holds())
@@ -562,9 +562,7 @@ fn forget_idle(core: &mut Core, id: &str, now: i64) {
         entry.follower = None;
         entry.looked = None;
         entry.view.apply(Vec::new(), 0, true, false);
-        if !readable {
-            entry.state = RenderedViewState::Pending;
-        }
+        entry.state = RenderedViewState::Pending;
     }
 }
 
@@ -660,6 +658,25 @@ fn terminal_pane<'a>(core: &'a Core, pane_id: &str) -> Result<&'a soyeht_protoco
     Ok(&pane.stored.pane)
 }
 
+/// Gives `pane_id` the entry of the conversation it is bound to now; false when it has none.
+fn ensure_entry(core: &mut Core, pane_id: &str) -> bool {
+    let Some(binding) = record_binding(core, pane_id) else {
+        core.rendered_views_mut().entries.remove(pane_id);
+        return false;
+    };
+    let now = core.now_ms();
+    let entry = core
+        .rendered_views_mut()
+        .entries
+        .entry(pane_id.to_owned())
+        .or_insert_with(|| Entry::new(binding.clone(), now));
+    if !entry.matches(&binding) {
+        *entry = Entry::new(binding, now);
+    }
+    entry.last_read_ms = now;
+    true
+}
+
 /// `pane.view.read`.
 fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
     let read: PaneViewReadParams = model::typed_params(params)?;
@@ -678,32 +695,18 @@ fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         epoch: read.epoch,
         limit: read.limit.map(|limit| limit as usize),
     };
-    let Some(binding) = record_binding(core, &read.pane_id) else {
-        core.rendered_views_mut().entries.remove(&read.pane_id);
+    if !ensure_entry(core, &read.pane_id) {
         return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
-    };
-    let now = core.now_ms();
-    let entry = core
-        .rendered_views_mut()
-        .entries
-        .entry(read.pane_id.clone())
-        .or_insert_with(|| Entry::new(binding.clone(), now));
-    if entry.session != binding.session
-        || !entry.source.same(&binding.source)
-        || entry.reported != binding.reported
-    {
-        *entry = Entry::new(binding, now);
     }
-    entry.last_read_ms = now;
+    let now = core.now_ms();
     // A file that is due is read for the reply. A listing is a process that may take its whole
     // deadline: the tick runs it, and the change event brings the client back.
-    let due = matches!(entry.source, Record::File(_)) && now >= entry.next_step_ms;
-    let work = if due {
-        begin_step(core, &read.pane_id)
-    } else {
-        None
-    };
-    let Some(work) = work else {
+    let due = core
+        .rendered_views()
+        .entries
+        .get(&read.pane_id)
+        .is_some_and(|entry| matches!(entry.source, Record::File(_)) && now >= entry.next_step_ms);
+    let Some(work) = due.then(|| begin_step(core, &read.pane_id)).flatten() else {
         // A view that was let go and has no step to take holds the question its harness waits on.
         prompt::show(core, &read.pane_id);
         return Ok(Outcome::Reply(view_page(core, &read.pane_id, ask)?));
@@ -716,6 +719,10 @@ fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
             move || work.run(),
             move |core, done| {
                 finish_step(core, &pane_id, &epoch, done)?;
+                // The pane may have closed, or been bound to another conversation, meanwhile.
+                terminal_pane(core, &pane_id)?;
+                ensure_entry(core, &pane_id);
+                prompt::show(core, &pane_id);
                 Ok(Outcome::Reply(view_page(core, &pane_id, ask)?))
             },
         )

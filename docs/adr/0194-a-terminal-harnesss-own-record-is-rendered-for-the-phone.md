@@ -451,4 +451,4 @@ no wire handling. Alternatives:
    and when the engine starts).
 5. The clients: the phone's conversation screen, the terminal/rendered switch and the input
    sequences in `x-clientPolicy` (done for the iPhone and the iPad, contract 28 section 11); the chip
-   on the computer follows.
+   on the computer is done for the Mac.
