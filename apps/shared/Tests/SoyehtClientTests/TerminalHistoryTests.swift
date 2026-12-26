@@ -289,6 +289,28 @@
     #expect(asked == 0)
   }
 
+  /// A history drawn after replay ended suppresses both OSC 52 copies and bells, while live output
+  /// afterwards fires both.
+  @MainActor @Test func aDrawnHistorySuppressesClipboardAndBellWhileLiveOutputFires() throws {
+    let reader = try Reader(cols: 40, rows: 10)
+    var copied: [String] = []
+    var bells = 0
+    let host = TerminalHost(
+      client: reader.client, paneId: paneId, acceptsInput: true,
+      ringBell: { bells += 1 }, writeClipboard: { text, _ in copied.append(text) })
+    reader.surface.terminalDelegate = host
+    let payload = Data("\u{1b}]52;c;b2xk\u{07}\u{07}".utf8)
+    var replay = SentReplay()
+    replay.output = payload
+    replay.sizes = [StreamSize(fromOffset: "0", cols: 80, rows: 24)]
+    try reader.play(replay)
+    #expect(copied.isEmpty && bells == 0)
+
+    try reader.send(Data("\u{1b}]52;c;bmV3\u{07}\u{07}".utf8), at: payload.count)
+    reader.surface.flushOutput()
+    #expect(copied == ["new"] && bells == 1)
+  }
+
   /// Each size costs a layout of all that is drawn so far, so sizes without end, as a wrong or a
   /// remote engine could send, cost what the most a replay may have cost.
   @Test func sizesWithoutEndCostALayoutForTheMostAReplayMayHave() {

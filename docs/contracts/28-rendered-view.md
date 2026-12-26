@@ -32,7 +32,7 @@ five kinds:
 | `assistant_text` | A piece of the harness's reply. | `text` |
 | `tool_call` | A call the harness made, one line, and how it ended. | `tool` (`title` the line, `kind` the harness's name for the tool, `status` `in_progress`, `completed` or `failed`) |
 | `permission_request` | The harness waits for the person to allow a call. | `tool` (`pending`), `options` |
-| `turn_end` | The harness stopped and waits. | `stopReason` (`end_turn`, `max_tokens`, `refusal`, `cancelled`) |
+| `turn_end` | The harness stopped and waits. | `stopReason` (`end_turn`, `max_tokens`, `refusal`, `cancelled`, `error`) |
 
 - `localId` is the harness's own id of the record, the same on every read. `seq` is the **version**
   of the item: `seq` goes up by one for every item that appears or changes in a pane's view. A tool
@@ -218,7 +218,8 @@ a `tool_call` that stays `in_progress`, whether or not a question about it is sh
   the limit is followed by another at once. A line longer than `renderedViewLineBytes` is skipped and
   counted. A half-written last line waits for its newline.
 - **Tolerant.** A decoder never fails on a record it does not know: the line is counted and the
-  reader goes on. A record that became shorter was replaced, and the view starts again (`reset`).
+  reader goes on. A record that became shorter or whose last read bytes changed was replaced, and
+  the view starts again (`reset`).
   A record that is gone is `pending` and looked for again by its name; one that cannot be read is
   `unreadable`, logged once per kind of failure (the kind, never a path).
 - **Read-only.** The engine never writes a harness's record.
@@ -581,10 +582,11 @@ a `permission_request` item, and the phone answers it.
   never cut.
 - **One question at a time.** The engine holds one question per pane. It ends (the item becomes
   `completed`, with no options) when the hook says `settled`, when **any** input reaches the pane
-  (`pane.input`, from the computer or a device; a focus report of the terminal is not input of the
-  person), when the process that asked ends, when the pane closes, or when another question is
-  asked. The question lives in memory, like the session the harness told, and is shown again if
-  the engine had let the view go.
+  (`pane.input`, from the computer or a device; a focus report of the terminal, or a pointer that
+  moves over the pane with no button held or its wheel, is not input of the person), when the
+  process that asked ends, when the pane closes, or when another question is asked. The question
+  lives in memory, like the session the harness told, and is shown again if the engine had let the
+  view go.
 - **Answering.** `pane.view.answer {paneId, itemId, optionId, idempotencyKey}` types `optionId`
   into the pane as `pane.input` does (the same receipt and ordering, ADR 0117), **only while
   `itemId` is the question held and `optionId` is one of its options**. The id of a question is
@@ -771,8 +773,9 @@ never read the wire.
   and `interruptRenderedTurn` do nothing while theirs names something. `sendRenderedMessage` asks
   `pane.view.say`; what became of a message that is not in the pane is
   `renderedViews.message(of:)`, which the view says beside the field. A `pane.view.changed` while
-  a message waits reads the view even when its `state` and `lastSeq` did not change, since a
-  harness back at its prompt changes neither.
+  a message waits, or while a view that `reportsQuestions` is not `started`, reads the view even
+  when its `state` and `lastSeq` did not change, since a harness found or back at its prompt
+  changes neither.
 - **The size.** `PaneSizeClaims` (`EngineClient.paneSizes`) claims the screen's grid while a view
   shows the terminal and releases it when the last one stops, one request at a time per pane. It
   releases nothing another device holds and asks a release that failed again until it goes

@@ -93,13 +93,8 @@
       .monospacedSystemFont(ofSize: CGFloat(size), weight: .regular)
     }
 
-    private func applyTheme(to view: TerminalView) {
-      let colors = SoyehtThemeColorSet(palette: SoyehtThemeStore.shared.activeTheme.palette)
-      view.nativeBackgroundColor = UIColor(colors.face)
-      view.nativeForegroundColor = UIColor(colors.ink)
-      (view.inputAccessoryView as? PhoneTerminalAccessory)?.apply(
-        PhoneTerminalAccessoryColors(colors))
-      view.setNeedsDisplay()
+    private func applyTheme(to view: PhoneTerminalSurface) {
+      view.applyTheme(SoyehtThemeColorSet(palette: SoyehtThemeStore.shared.activeTheme.palette))
     }
     public static func dismantleUIView(_ view: PhoneTerminalSurface, coordinator: TerminalHost) {
       coordinator.detach(view)
@@ -128,6 +123,7 @@
     private var wheel = TerminalWheelAccumulator()
     /// Writing on the terminal with the Pencil types into it (Scribble).
     private var handwriting: HandwritingArea?
+    private var appliedTheme: [SwiftUI.Color] = []
 
     /// A surface with the clients' shared startup options (`TerminalOptions.soyehtStartup`).
     convenience init(font: UIFont) {
@@ -203,6 +199,19 @@
 
     /// Setting the font makes SwiftTerm measure the view again and report the grid it holds.
     func measureAgain() { font = PhoneTerminal.font(appliedFontSize) }
+
+    /// Paints the surface and its key row in the theme's colors only when they changed, so SwiftUI
+    /// updates do not drop SwiftTerm's attribute caches and redraw every row.
+    func applyTheme(_ colors: SoyehtThemeColorSet) {
+      let theme = [colors.face, colors.ink, colors.well, colors.accent, colors.onAccent]
+      guard theme != appliedTheme else { return }
+      appliedTheme = theme
+      nativeBackgroundColor = UIColor(colors.face)
+      nativeForegroundColor = UIColor(colors.ink)
+      (inputAccessoryView as? PhoneTerminalAccessory)?.apply(
+        PhoneTerminalAccessoryColors(colors))
+      setNeedsDisplay()
+    }
 
     // MARK: Zoom
 
