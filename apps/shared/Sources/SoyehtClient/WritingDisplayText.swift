@@ -88,6 +88,8 @@ public enum WritingDisplayText {
     "\(editOfPart(page)) Select fewer lines to format them."
   }
 
+  public static let formatTextChanged = "The text changed, so nothing was formatted."
+
   static func copyOfPart(_ page: FileReadResult) -> String {
     "Copied lines \(lines(of: page))."
   }

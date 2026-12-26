@@ -217,7 +217,7 @@ extension EngineClient {
         guard value.document.file.revision == revision else { throw ClientFailure.invalidFrame }
         return value
       }
-      writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
+      acceptWritingStructure(result)
       return result
     } catch {
       guard writingCounts.puts(off: fileId, error) else { throw error }
@@ -225,18 +225,50 @@ extension EngineClient {
     }
   }
 
+  /// Stores `result` without letting a stale file or sidecar revision overwrite a newer document.
+  func acceptWritingStructure(_ result: WritingStructureResult) {
+    let fileId = result.document.file.fileId
+    if let existing = writingDocuments[fileId]?.document {
+      if let current = UInt64(existing.file.revision),
+        let arrived = UInt64(result.document.file.revision), arrived < current
+      {
+        return
+      }
+      if existing.file.revision == result.document.file.revision,
+        let current = UInt64(existing.sidecarRevision),
+        let arrived = UInt64(result.document.sidecarRevision), arrived < current
+      {
+        writingDocuments[fileId] = WritingDocumentView(document: existing, structure: result)
+        return
+      }
+    }
+    writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
+  }
+
   /// Formats `range`. Refused when that is all the page the pane has and the document has more:
-  /// the lines that are not loaded would be left out without a word.
+  /// the lines that are not loaded would be left out without a word. If a newer revision changed
+  /// the text at `range`, the format is refused instead of applying to the wrong lines.
   @discardableResult
   public func formatWritingDocument(
     fileId: String, range: SoyehtProtocol.TextRange, kind: WritingFormatKind,
-    value: String? = nil, image: WebHostAttachment? = nil
+    value: String? = nil, image: WebHostAttachment? = nil, expectedText: String? = nil
   ) async throws -> WritingFormatResult {
     let key = UUID().uuidString
     let unmoved = try unmovedByHistory(fileId)
+    let there = {
+      self.editorFiles[fileId]?.viewport.flatMap { WritingViewportText.text(in: range, of: $0) }
+    }
+    let expected = expectedText ?? there()
     let result: WritingFormatResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
+      asked in
       try unmoved()
+      var revision = asked
+      if let expected, there() != expected {
+        revision = try await self.refreshWritingRevision(fileId)
+        guard there() == expected else {
+          throw ClientFailure.editorCommand(WritingDisplayText.formatTextChanged)
+        }
+      }
       if let page = self.part(covering: range, in: fileId) {
         throw ClientFailure.editorCommand(WritingDisplayText.formatOfPart(page))
       }
