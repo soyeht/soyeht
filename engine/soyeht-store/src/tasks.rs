@@ -435,6 +435,9 @@ impl Change<'_> {
         )?;
         if changed == 1 {
             self.replace_dependencies(task)?;
+            if !has_active_external_retry(task) {
+                self.clear_task_retry(&task.workspace_id, &task.task_id)?;
+            }
         }
         if changed != 1 {
             return Err(Error::TaskVersionConflict);
@@ -761,6 +764,14 @@ impl Change<'_> {
         }
         Ok(())
     }
+}
+
+fn has_active_external_retry(task: &Task) -> bool {
+    !matches!(task.state, TaskState::Completed | TaskState::Cancelled)
+        && task
+            .blocking
+            .as_ref()
+            .is_some_and(|value| value.kind == soyeht_protocol::BlockingKind::ExternalError)
 }
 
 fn blocking_name(kind: &soyeht_protocol::BlockingKind) -> &'static str {

@@ -202,13 +202,10 @@ pub fn apply_move(
     let mut updated = task.clone();
     updated.state = to;
     updated.version = next_version(task)?;
-    if matches!(
-        updated.state,
-        TaskState::Todo | TaskState::Completed | TaskState::Cancelled
-    ) {
+    if is_ended(&updated.state) {
+        end_task(&mut updated);
+    } else if updated.state == TaskState::Todo {
         updated.owner_pane_id = None;
-    }
-    if updated.state == TaskState::Todo {
         updated.race_id = None;
     }
     updated.review_badge = review_badge(&updated, updated.owner_pane_id.is_some());
@@ -288,11 +285,10 @@ pub fn apply_complete(task: &Task, params: &TaskCompleteParams) -> Result<Task> 
     required_text(&params.summary, "summary")?;
     let mut updated = task.clone();
     updated.state = TaskState::Completed;
-    updated.owner_pane_id = None;
+    end_task(&mut updated);
     updated.summary = Some(params.summary.clone());
     updated.contract_changes = Some(params.contract_changes.clone());
     updated.out_of_scope_edits = Some(params.out_of_scope_edits.clone());
-    updated.review_badge = None;
     updated.version = next_version(task)?;
     updated.phrase = phrase(&updated, &PhraseFacts::default());
     Ok(updated)
@@ -375,6 +371,16 @@ pub fn new_loop_config(params: &LoopSetParams) -> Result<LoopConfig> {
         rounds: Some(0),
         empty_results: Some(0),
     })
+}
+
+pub(crate) fn is_ended(state: &TaskState) -> bool {
+    matches!(state, TaskState::Completed | TaskState::Cancelled)
+}
+
+fn end_task(task: &mut Task) {
+    task.owner_pane_id = None;
+    task.blocking = None;
+    task.review_badge = None;
 }
 
 /// The version a task takes when it changes: the one place that bumps it.
@@ -633,20 +639,24 @@ pub(crate) mod tests {
         assert_eq!(completed.out_of_scope_edits, Some(Vec::new()));
     }
 
+    fn complete_params(task: &Task, summary: &str) -> TaskCompleteParams {
+        TaskCompleteParams {
+            workspace_id: task.workspace_id.clone(),
+            task_id: task.task_id.clone(),
+            summary: summary.into(),
+            contract_changes: Vec::new(),
+            out_of_scope_edits: Vec::new(),
+            pane_id: task.owner_pane_id.clone(),
+            session_generation: Some(1),
+            attempt: Some(task.current_attempt),
+            idempotency_key: "complete".into(),
+        }
+    }
+
     #[test]
     fn returned_review_preserves_the_attempt_owner_and_declared_completion_inputs() {
         let review = task_fixture(TaskState::InReview);
-        let params = TaskCompleteParams {
-            workspace_id: review.workspace_id.clone(),
-            task_id: review.task_id.clone(),
-            summary: "Review candidate".into(),
-            contract_changes: Vec::new(),
-            out_of_scope_edits: Vec::new(),
-            pane_id: review.owner_pane_id.clone(),
-            session_generation: Some(1),
-            attempt: Some(review.current_attempt),
-            idempotency_key: "complete".into(),
-        };
+        let params = complete_params(&review, "Review candidate");
 
         let returned = apply_review_return(&review, &params).unwrap();
 
@@ -719,6 +729,35 @@ pub(crate) mod tests {
         assert_eq!(
             errors::kind(&new_loop_config(&invalid).unwrap_err()),
             soyeht_protocol::ErrorKind::InvalidParams
+        );
+    }
+
+    #[test]
+    fn ending_a_task_clears_active_blocking() {
+        let mut blocked = task_fixture(TaskState::InReview);
+        blocked.blocking = Some(Blocking {
+            kind: BlockingKind::Dependency,
+            reason: "waiting".into(),
+            dependency_task_id: Some("WS-2".into()),
+            retry_count: None,
+        });
+        for target in [TaskState::Completed, TaskState::Cancelled] {
+            let (moved, _) = apply_move(
+                &blocked,
+                target,
+                "you".into(),
+                "done".into(),
+                "now".into(),
+                &[],
+            )
+            .unwrap();
+            assert!(moved.blocking.is_none());
+        }
+        assert!(
+            apply_complete(&blocked, &complete_params(&blocked, "done"))
+                .unwrap()
+                .blocking
+                .is_none()
         );
     }
 }

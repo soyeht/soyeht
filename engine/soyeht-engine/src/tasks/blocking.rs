@@ -1,4 +1,4 @@
-use super::{PhraseFacts, events, next_version, phrase, poll_once};
+use super::{PhraseFacts, events, is_ended, next_version, phrase, poll_once};
 use crate::{
     agents::{Changes, state::State},
     core::Core,
@@ -66,6 +66,9 @@ impl TaskBlockingChange {
 }
 
 fn dependency_action(task: &Task, dependency: &Task) -> Result<BlockingAction> {
+    if is_ended(&task.state) {
+        return Ok(BlockingAction::None);
+    }
     match dependency.state {
         TaskState::Completed => {
             let mut updated = task.clone();
@@ -101,10 +104,16 @@ fn dependency_action(task: &Task, dependency: &Task) -> Result<BlockingAction> {
 }
 
 fn external_action(task: &Task, owner_alive: bool) -> Result<BlockingAction> {
+    if is_ended(&task.state) {
+        return Ok(BlockingAction::None);
+    }
     let blocking = errors::invariant(
         task.blocking.as_ref(),
         "Scheduled task lost its blocking value",
     )?;
+    if blocking.kind != BlockingKind::ExternalError {
+        return Ok(BlockingAction::None);
+    }
     let count = blocking.retry_count.unwrap_or(0);
     let mut updated = task.clone();
     if owner_alive && count < limits::TASK_EXTERNAL_RETRIES as u32 {
@@ -163,6 +172,9 @@ impl Core {
     fn advance_dependency_rows(&mut self) -> Result<()> {
         let blocked = self.store.blocked_tasks().map_err(errors::storage)?;
         for task in blocked {
+            if is_ended(&task.state) {
+                continue;
+            }
             let Some(blocking) = task.blocking.as_ref() else {
                 continue;
             };
@@ -229,6 +241,9 @@ impl Core {
     }
 
     fn advance_external_block(&mut self, task: Task) -> Result<()> {
+        if !is_retryable_external_block(&task) {
+            return self.update_block_retry(&task, None);
+        }
         let owner = task.owner_pane_id.clone();
         let owner_alive = owner.as_deref().is_some_and(|pane| {
             self.panes.get(pane).is_some_and(|running| {
@@ -251,7 +266,8 @@ impl Core {
         )?;
         let mut state = self.agent_state(pane)?;
         if state.queue_is_full() {
-            return self.reschedule_block(&current);
+            return self
+                .update_block_retry(&current, Some(self.now_ms().saturating_add(RETRY_DELAY_MS)));
         }
         let blocking = errors::invariant(
             current.blocking.as_ref(),
@@ -276,17 +292,25 @@ impl Core {
         self.commit_block_change(Some(pane), change, Some((state, prompt.prompt_id)), None)
     }
 
-    fn reschedule_block(&mut self, task: &Task) -> Result<()> {
+    fn update_block_retry(&mut self, task: &Task, due: Option<i64>) -> Result<()> {
         let workspace = task.workspace_id.clone();
         let task_id = task.task_id.clone();
-        let due = self.now_ms().saturating_add(RETRY_DELAY_MS);
+        let action = if due.is_some() {
+            "task.block.retry_deferred"
+        } else {
+            "task.block.retry_cleared"
+        };
         StorePort::mutate(
             &mut self.store,
             "engine-task",
             &Uuid::new_v4().to_string(),
-            "task.block.retry_deferred",
+            action,
             |change| {
-                change.schedule_task_retry(&workspace, &task_id, due)?;
+                if let Some(due) = due {
+                    change.schedule_task_retry(&workspace, &task_id, due)?;
+                } else {
+                    change.clear_task_retry(&workspace, &task_id)?;
+                }
                 Ok((json!({}), Vec::new()))
             },
         )
@@ -395,6 +419,14 @@ impl Core {
     }
 }
 
+fn is_retryable_external_block(task: &Task) -> bool {
+    !is_ended(&task.state)
+        && task
+            .blocking
+            .as_ref()
+            .is_some_and(|blocking| blocking.kind == BlockingKind::ExternalError)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -498,5 +530,63 @@ mod tests {
             waiting.blocking.unwrap().kind,
             BlockingKind::MissingInformation
         );
+    }
+
+    #[test]
+    fn ended_blocked_tasks_are_not_resurrected_and_stale_retries_are_cleared() {
+        let (mut core, directory) = crate::test_panes::core_with_workspace("workspace-1");
+        crate::test_panes::insert_agent_pane(&mut core, &directory, "pane-1", "workspace-1");
+        StorePort::mutate(&mut core.store, "test", "bug1", "seed-bug1", |change| {
+            let mut dep = task_fixture(TaskState::Completed);
+            dep.workspace_id = "workspace-1".into();
+            dep.task_id = "A-2".into();
+            dep.owner_pane_id = None;
+            change.insert_task(&dep)?;
+
+            let mut ended = task_fixture(TaskState::Cancelled);
+            ended.workspace_id = "workspace-1".into();
+            ended.task_id = "A-1".into();
+            ended.owner_pane_id = None;
+            ended.blocking = Some(Blocking {
+                kind: BlockingKind::Dependency,
+                reason: "waiting".into(),
+                dependency_task_id: Some("A-2".into()),
+                retry_count: None,
+            });
+            change.insert_task(&ended)?;
+            change.schedule_task_retry("workspace-1", "A-1", 0)?;
+
+            let mut reblocked = task_fixture(TaskState::InProgress);
+            reblocked.workspace_id = "workspace-1".into();
+            reblocked.task_id = "A-3".into();
+            reblocked.blocking = Some(Blocking {
+                kind: BlockingKind::MissingInformation,
+                reason: "dependency change needs confirmation".into(),
+                dependency_task_id: None,
+                retry_count: None,
+            });
+            change.insert_task(&reblocked)?;
+            change.schedule_task_retry("workspace-1", "A-3", 0)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+
+        core.advance_task_blocking().unwrap();
+
+        let ended = core.store.task("workspace-1", "A-1").unwrap().unwrap();
+        assert_eq!(ended.state, TaskState::Cancelled);
+        let reblocked = core.store.task("workspace-1", "A-3").unwrap().unwrap();
+        assert_eq!(
+            reblocked.blocking.unwrap().kind,
+            BlockingKind::MissingInformation
+        );
+        assert!(core.agents.agent("pane-1").state.queue.is_empty());
+        assert!(
+            core.store
+                .due_task_retries(core.now_ms())
+                .unwrap()
+                .is_empty()
+        );
+        crate::test_paths::remove_after(core, directory);
     }
 }

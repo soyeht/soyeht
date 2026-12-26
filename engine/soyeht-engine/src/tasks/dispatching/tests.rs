@@ -348,3 +348,50 @@ fn a_dispatch_whose_pane_was_closed_while_it_waited_for_a_link_is_done_and_start
     assert_eq!(stage(&core, "A-1"), "prompt_accepted", "the row is done");
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn reclaiming_the_same_task_still_waits_for_idle_and_restarts_the_pane_session() {
+    let (mut core, directory) = core_with_dispatch_waiting_for_a_link();
+    let program = std::env::current_exe().unwrap();
+    let entry = json!([{"id":"test","name":"Test","command":program,"args":[],"version":"1"}]);
+    std::fs::write(directory.join("harnesses.json"), entry.to_string()).unwrap();
+
+    let pane = core.panes.get_mut("pane-1").unwrap();
+    pane.stored.pane.cwd = "/work/task".into();
+    pane.stored.pane.name = "Do the work".into();
+    pane.stored.pane.state = PaneState::Working;
+    pane.stored.instance_id = Some("prior-instance".into());
+    pane.stored.supervisor_id = Some("answering".into());
+    let before_generation = pane.stored.pane.generation;
+    let state = &mut core.agents.get_mut("pane-1").unwrap().state;
+    state.session_id = Some("prior-session".into());
+    state.has_finished_turn = false;
+    let started = link_starting_supervisor(&mut core);
+
+    core.advance_task_dispatches().unwrap();
+    assert_eq!(stage(&core, "A-1"), "worktree_created");
+    assert_eq!(
+        core.pane("pane-1").unwrap().stored.pane.generation,
+        before_generation
+    );
+    assert!(started.lock().unwrap().is_empty());
+
+    core.panes.get_mut("pane-1").unwrap().stored.pane.state = PaneState::Idle;
+    core.agents
+        .get_mut("pane-1")
+        .unwrap()
+        .state
+        .has_finished_turn = true;
+    core.clock = Arc::new(crate::ports::testing::FixedClock(core.now_ms() + 2_000));
+    core.advance_task_dispatches().unwrap();
+
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+    assert_eq!(
+        core.pane("pane-1").unwrap().stored.pane.generation,
+        before_generation + 1
+    );
+    assert!(core.agents.agent("pane-1").state.session_id.is_none());
+    assert_eq!(*started.lock().unwrap(), ["/work/task"]);
+    assert!(first_text(&core, "pane-1").contains("# Do the work"));
+    crate::test_paths::remove_after(core, directory);
+}
