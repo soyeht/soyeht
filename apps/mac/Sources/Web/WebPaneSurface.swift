@@ -52,6 +52,16 @@ struct WebPaneSurface: View {
         togglePicker: session.elementPicker.toggle, reportProblem: { client.problem = $0 })
       ZStack(alignment: .bottom) {
         viewportBody(session, viewport: session.viewport ?? pane.viewport)
+        if let failure = session.loadFailure {
+          WebLoadFailureView(
+            failure: failure,
+            canDismiss: session.webView.url != nil
+              && session.webView.url?.absoluteString != failure.url,
+            reload: session.reloadFailed, dismiss: session.dismissLoadFailure)
+        }
+        if let notice = session.notice {
+          WebNoticeBanner(message: notice, dismiss: session.dismissNotice)
+        }
         WebPickTray(
           client: client, pane: pane, picker: session.elementPicker,
           attach: attachSelection)
@@ -66,21 +76,28 @@ struct WebPaneSurface: View {
         servers: client.localServers)
     }
     .onChange(of: pane.url) { _, value in if !addressEdited { address = value ?? "" } }
+    .onChange(of: session.loadFailure) { _, failure in
+      if failure != nil, !addressEdited { address = pane.url ?? "" }
+    }
+    .onChange(of: session.notice) { _, notice in
+      if notice != nil, !addressEdited { address = pane.url ?? "" }
+    }
     .onDisappear { session.elementPicker.navigationStarted() }
   }
 
   @ViewBuilder private func viewportBody(_ session: MacWebSession, viewport: WebViewport?)
     -> some View
   {
+    let pageVisible = isVisible && session.loadFailure == nil
     if let viewport, viewport.preset != .responsive {
       ScrollView([.horizontal, .vertical]) {
-        HostedWebView(session: session, url: pane.url, isVisible: isVisible)
+        HostedWebView(session: session, url: pane.url, isVisible: pageVisible)
           .frame(width: CGFloat(viewport.width), height: CGFloat(viewport.height))
       }
       .background(MacTheme.face)
       .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
     } else {
-      HostedWebView(session: session, url: pane.url, isVisible: isVisible)
+      HostedWebView(session: session, url: pane.url, isVisible: pageVisible)
         .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control, style: .continuous))
     }
   }
@@ -92,6 +109,7 @@ struct WebPaneSurface: View {
       do {
         _ = try await client.navigateWeb(paneId: pane.paneId, url: url, action: action)
       } catch {
+        if !addressEdited { address = pane.url ?? "" }
         client.problem = error.localizedDescription
       }
     }

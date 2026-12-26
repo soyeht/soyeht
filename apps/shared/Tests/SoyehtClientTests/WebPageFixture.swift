@@ -82,6 +82,11 @@
       return .allow
     }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
+      actions.navigationStarted()
+      reader.navigationStarted()
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) { finish() }
 
     func webView(

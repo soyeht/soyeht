@@ -37,11 +37,10 @@ import WebKit
   }
 
   static func capture(webView: WKWebView, viewportRect: WebRect) async throws -> WebHostAttachment {
-    let requested = CGRect(
-      x: CGFloat(viewportRect.x) - 16, y: CGFloat(viewportRect.y) - 16,
-      width: CGFloat(viewportRect.width) + 32, height: CGFloat(viewportRect.height) + 32)
-    let rect = requested.intersection(webView.bounds)
-    guard !rect.isNull, rect.width > 0, rect.height > 0 else {
+    guard
+      let rect = WebElementPickerScripts.cropRect(
+        for: viewportRect, zoom: webView.pageZoom, in: webView.bounds)
+    else {
       throw ClientFailure.webHost(.internal_error, "The selected element is outside the viewport.")
     }
     let configuration = WKSnapshotConfiguration()
