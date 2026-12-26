@@ -92,10 +92,15 @@ pub fn serve<P: EnginePort>(
             let bytes = &available[..consumed];
             ended_at_boundary = bytes.last() == Some(&b'\n');
             for record in decoder.push(decoder.next_offset(), bytes)?.lines {
-                let request: Value = serde_json::from_slice(&record.bytes)?;
-                if let Some(response) =
-                    dispatch(&mut service, &mut initialized, instructions, request)
-                {
+                if record.bytes.trim_ascii().is_empty() {
+                    continue;
+                }
+                let response = match serde_json::from_slice::<Value>(&record.bytes) {
+                    Ok(request) => dispatch(&mut service, &mut initialized, instructions, request),
+                    // ignored: the client is told that the line is not JSON, which is all it says
+                    Err(_) => Some(Ok(failure(Value::Null, -32700, "Parse error"))),
+                };
+                if let Some(response) = response {
                     serde_json::to_writer(&mut output, &response?)?;
                     output.write_all(b"\n")?;
                     output.flush()?;
@@ -116,13 +121,18 @@ fn dispatch<P: EnginePort>(
     instructions: &str,
     request: Value,
 ) -> Option<Result<Value>> {
+    if !request.is_object() {
+        return Some(Ok(failure(Value::Null, -32600, "Invalid request")));
+    }
     let id = request.get("id")?.clone();
     if request["jsonrpc"] != "2.0" || !valid_id(&id) {
         return Some(Ok(failure(id, -32600, "Invalid request")));
     }
-    let method = request["method"].as_str();
+    let Some(method) = request["method"].as_str() else {
+        return Some(Ok(failure(id, -32600, "Invalid request")));
+    };
     let result = match method {
-        Some("initialize") => {
+        "initialize" => {
             *initialized = true;
             Ok(json!({
                 "protocolVersion":"2025-11-25",
@@ -131,12 +141,12 @@ fn dispatch<P: EnginePort>(
                 "instructions":instructions
             }))
         }
-        Some("ping") => Ok(json!({})),
-        Some("tools/list" | "tools/call") if !*initialized => {
+        "ping" => Ok(json!({})),
+        "tools/list" | "tools/call" if !*initialized => {
             return Some(Ok(failure(id, -32002, "Server not initialized")));
         }
-        Some("tools/list") => Ok(service.list()),
-        Some("tools/call") => {
+        "tools/list" => Ok(service.list()),
+        "tools/call" => {
             let params = &request["params"];
             let arguments = params
                 .get("arguments")
@@ -167,9 +177,13 @@ fn dispatch<P: EnginePort>(
             | Error::TaskContextRequired(_)
             | Error::InvalidArguments(_)),
         ) => refused(id, &error.to_string()),
+        Err(error @ Error::TimedOut) => {
+            soyeht_platform::log::failure("mcp.request_failed", &error);
+            refused(id, &error.to_string())
+        }
         Err(error) => {
             soyeht_platform::log::failure("mcp.request_failed", &error);
-            if method == Some("tools/call") {
+            if method == "tools/call" {
                 refused(
                     id,
                     &format!(
@@ -352,5 +366,26 @@ mod tests {
             replies[3]["result"]["structuredContent"]["method"],
             "task.next"
         );
+    }
+
+    #[test]
+    fn mcp_bad_json_blank_lines_and_missing_methods_keep_the_server_running() {
+        let input = concat!(
+            "\n",
+            "{not json\n",
+            "42\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":5}\n",
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"ping\"}\n"
+        );
+        let replies = replies(serve_agent(input));
+        assert_eq!(replies.len(), 4);
+        assert_eq!(replies[0]["id"], Value::Null);
+        assert_eq!(replies[0]["error"]["code"], -32700);
+        assert_eq!(replies[1]["id"], Value::Null);
+        assert_eq!(replies[1]["error"]["code"], -32600);
+        assert_eq!(replies[2]["id"], 5);
+        assert_eq!(replies[2]["error"]["code"], -32600);
+        assert_eq!(replies[3]["id"], 6);
+        assert_eq!(replies[3]["result"], json!({}));
     }
 }

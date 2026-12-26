@@ -27,17 +27,22 @@ fn context(task: bool) -> TaskContext {
 }
 
 #[test]
-fn agent_tools_override_spoofed_identity_and_require_a_current_attempt() {
-    let engine = FakeEngine {
-        role: Role::Agent,
-        calls: VecDeque::new(),
-    };
-    let mut service = Service::new(engine, context(true));
-    service
+fn agent_tools_refuse_other_task_id_accept_own_and_require_a_current_attempt() {
+    let mut service = Service::new(agent_engine(), context(true));
+    let other = service
         .call("task_comment", json!({"text":"milestone","taskId":"other"}))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        other.contains("WS-1") && other.contains("taskId"),
+        "{other}"
+    );
+    assert!(service.engine.calls.is_empty());
+    service
+        .call("task_comment", json!({"text":"milestone","taskId":"WS-1"}))
         .unwrap();
     let (method, params) = service.engine.calls.pop_front().unwrap();
-    assert_eq!(method, "task.comment");
+    assert_eq!(method, method::TASK_COMMENT);
     assert_eq!(params["workspaceId"], "workspace");
     assert_eq!(params["taskId"], "WS-1");
     assert_eq!(params["paneId"], "pane");
@@ -57,11 +62,7 @@ fn agent_tools_override_spoofed_identity_and_require_a_current_attempt() {
         "{unknown}"
     );
 
-    let engine = FakeEngine {
-        role: Role::Agent,
-        calls: VecDeque::new(),
-    };
-    let mut service = Service::new(engine, context(false));
+    let mut service = Service::new(agent_engine(), context(false));
     assert!(matches!(
         service.call(
             "task_complete",
@@ -711,7 +712,27 @@ fn a_call_that_cannot_be_made_says_which_part_of_it_is_wrong() {
         "task_block",
         json!({"type":"missing_information","reason":1}),
     );
-    assert!(shape.contains("do not match its schema"), "{shape}");
+    assert!(
+        shape.contains("do not match its schema") && shape.contains("`reason`"),
+        "{shape}"
+    );
+    let range = cause(
+        &mut service,
+        "web_read",
+        json!({"paneId":"web","screens":0}),
+    );
+    assert!(range.contains("`screens`"), "{range}");
+    let pane = cause(&mut service, "web_navigate", json!({"action":"reload"}));
+    assert!(pane.contains("needs the argument paneId"), "{pane}");
+    let mut chief = Service::new(
+        FakeEngine {
+            role: Role::Chief,
+            calls: VecDeque::new(),
+        },
+        context(false),
+    );
+    let task = cause(&mut chief, "task_show", json!({}));
+    assert!(task.contains("needs the argument taskId"), "{task}");
     assert!(cause(&mut service, "task_comment", json!([])).contains("one object"));
     let mut none = Service::new(
         FakeEngine {

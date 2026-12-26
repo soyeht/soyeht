@@ -199,7 +199,7 @@ const TOOLS: [Tool; 39] = [
         name: "loop_set",
         method: method::LOOP_SET,
         audience: Audience::Both,
-        description: "Run prompt in this pane every interval seconds while the pane is idle. maxRounds is the number of rounds after which the loop stops, whatever stopWhen says; 0 means no round limit. stopWhen three_empty also stops it after three rounds in a row in which task_next found no task; round_limit and manual add no stop of their own. enabled false stops the loop.",
+        description: "Run prompt in this pane every interval seconds while the pane is idle. maxRounds is the number of rounds after which the loop stops, whatever stopWhen says; 0 means no round limit. stopWhen three_empty also stops it after three rounds in a row in which task_next found no task; round_limit and explicit_off add no stop of their own. enabled false stops the loop.",
         schema: loop_schema,
     },
     Tool {
@@ -490,7 +490,8 @@ impl<P: EnginePort> Service<P> {
                 "`task_update` takes `{name}` from the chief only: an executor does not change how its own task is judged"
             )));
         }
-        let missing = missing_required(&schema, &params);
+        let role_schema = schema_for(tool, self.engine.role());
+        let missing = missing_required(&role_schema, &params);
         if !missing.is_empty() {
             return Err(Error::InvalidArguments(format!(
                 "`{}` needs the argument{} {}",
@@ -529,6 +530,14 @@ impl<P: EnginePort> Service<P> {
                 .as_ref()
                 .zip(context.attempt)
                 .ok_or(Error::TaskContextRequired(tool.name))?;
+            if let Some(given) = params.get("taskId")
+                && given.as_str() != Some(task_id.as_str())
+            {
+                return Err(Error::InvalidArguments(format!(
+                    "`{}` can act only on this pane's current task `{task_id}`, not another `taskId`",
+                    tool.name
+                )));
+            }
             params.insert("taskId".into(), json!(task_id));
             params.insert("paneId".into(), json!(context.pane_id));
             params.insert(
@@ -539,9 +548,21 @@ impl<P: EnginePort> Service<P> {
         }
         let value = Value::Object(params);
         soyeht_protocol::validate::parameters(tool.method, &value).map_err(|_| {
+            let field =
+                soyeht_protocol::validate::invalid_parameter(tool.method, &value).map(|field| {
+                    if tool.name == "task_block" && field == "kind" {
+                        "type".to_owned()
+                    } else {
+                        field
+                    }
+                });
+            let detail = match field {
+                Some(field) => format!(" (`{field}`)"),
+                None => String::new(),
+            };
             Error::InvalidArguments(format!(
-                "the arguments of `{}` do not match its schema: check the type, length and range \
-                 of each value against the tool's input schema",
+                "the arguments of `{}` do not match its schema{detail}: check the type, length \
+                 and range of each value against the tool's input schema",
                 tool.name
             ))
         })?;
@@ -552,24 +573,14 @@ impl<P: EnginePort> Service<P> {
 /// The fields of `task_update` that only the chief writes (the engine refuses them from an executor).
 const CHIEF_ONLY_UPDATES: [&str; 2] = ["howToVerify", "mustNotChange"];
 
-/// What the service adds to a call itself, from the pane's identity: a model need not give it.
-const FILLED_IN: [&str; 6] = [
-    "workspaceId",
-    "taskId",
-    "paneId",
-    "sessionGeneration",
-    "attempt",
-    "idempotencyKey",
-];
-
-/// The names the schema requires that `value` lacks and the service does not fill in.
+/// The names the role's schema requires that `given` lacks.
 fn missing_required<'a>(schema: &'a Value, given: &Map<String, Value>) -> Vec<&'a str> {
     schema["required"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|name| !FILLED_IN.contains(name) && !given.contains_key(*name))
+        .filter(|name| !given.contains_key(*name))
         .collect()
 }
 
@@ -638,5 +649,7 @@ fn mutating(method: &str) -> bool {
     )
 }
 
+#[cfg(test)]
+mod key_tests;
 #[cfg(test)]
 mod tests;
