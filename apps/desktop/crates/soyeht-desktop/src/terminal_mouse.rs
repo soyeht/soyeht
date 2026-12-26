@@ -56,7 +56,8 @@ pub(crate) fn attach_terminal_mouse(
         area.on_scroll_wheel(cx.listener(move |this, event, _, cx| wheel(this, &id, event, cx)));
     let id = pane_id.to_owned();
     area = area.on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-        this.terminal_hover(&id, (event.position, &event.modifiers), cx)
+        this.terminal_hover(&id, (event.position, &event.modifiers), cx);
+        hover_motion(this, &id, event);
     }));
     for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
         let [down, up, out] = [pane_id, pane_id, pane_id].map(str::to_owned);
@@ -126,7 +127,9 @@ pub(crate) fn press(wb: &mut Workbench, id: &str, event: &MouseDownEvent, cx: &m
     if let Some(bytes) = mouse::encode(mode, encoding, action, button, mods, cell) {
         if mode != mouse::Mode::Press {
             let drag = mouse::ActiveDrag::start(button, cell);
-            wb.panes.of(id).terminal.mouse_drag = Some(drag);
+            let ui = &mut wb.panes.of(id).terminal;
+            ui.mouse_drag = Some(drag);
+            ui.hover_cell = Some(cell);
             // Paint once so `follow_drag` tracks motion and an outside-the-terminal release.
             cx.notify();
         }
@@ -174,6 +177,42 @@ pub(crate) fn motion(wb: &mut Workbench, id: &str, event: &MouseMoveEvent, cx: &
         }
     }
     true
+}
+
+/// Reports pointer motion with no button held when the program asked for `?1003h` (`AnyMotion`),
+/// once per cell while the pointer is over the terminal grid.
+pub(crate) fn hover_motion(wb: &mut Workbench, id: &str, event: &MouseMoveEvent) {
+    if wb.terminal_dragging(id) || event.pressed_button.is_some() {
+        return;
+    }
+    let over = match protocol(wb, id, false) {
+        Some((mouse::Mode::AnyMotion, encoding)) => {
+            cell_under(wb, id, event.position).map(|cell| (cell, encoding))
+        }
+        _ => None,
+    };
+    let last = wb.panes.get(id).and_then(|ui| ui.terminal.hover_cell);
+    let cell = over.map(|(cell, _)| cell);
+    if cell == last {
+        return;
+    }
+    wb.panes.of(id).terminal.hover_cell = cell;
+    let mods = key_modifiers(&event.modifiers);
+    if let Some((cell, encoding)) = over
+        && let Some(bytes) = mouse::encode_motion(mouse::Mode::AnyMotion, encoding, mods, cell)
+    {
+        wb.send(soyeht_client::Command::Input {
+            pane_id: id.to_owned(),
+            bytes,
+        });
+    }
+}
+
+/// The `(row, column)` the pointer is over, or `None` when it is outside the terminal.
+fn cell_under(wb: &Workbench, id: &str, position: Point<Pixels>) -> Option<(u16, u16)> {
+    let (bounds, _) = wb.panes.get(id)?.terminal.geometry?;
+    let at = wb.terminal_cell(id, position)?;
+    (bounds.contains(&position) && !at.above && !at.below).then_some((at.row, at.column))
 }
 
 /// Ends the press the program was told of when this is the release of its button, even outside
@@ -499,6 +538,48 @@ mod tests {
             assert!(!this.state.screen("t").unwrap().scrolled_back());
             super::wheel(this, "t", &wheel(3.0, 0.0, shift), cx);
             assert!(this.state.screen("t").unwrap().scrolled_back());
+        });
+    }
+
+    #[gpui::test]
+    fn any_motion_reports_hover_once_per_cell_inside_grid_without_breaking_links(
+        cx: &mut TestAppContext,
+    ) {
+        let workbench = terminal(cx, "\x1b[?1003h\x1b[?1006hhttps://example.com");
+        let moved = |pos: Point<Pixels>, modifiers: Modifiers| MouseMoveEvent {
+            position: pos,
+            pressed_button: None,
+            modifiers,
+        };
+        let mac = cfg!(target_os = "macos");
+        let link_mods = Modifiers {
+            platform: mac,
+            control: !mac,
+            ..Modifiers::default()
+        };
+        workbench.update(cx, |this, cx| {
+            this.sent.clear();
+            let none = Modifiers::default();
+            let ev1 = moved(cell_pos(0, 2), none);
+            hover_motion(this, "t", &ev1);
+            hover_motion(this, "t", &ev1);
+            hover_motion(this, "t", &moved(cell_pos(0, 3), none));
+            hover_motion(this, "t", &moved(point(px(-5.0), px(10.0)), none));
+            assert_eq!(
+                this.sent,
+                [
+                    soyeht_client::Command::Input {
+                        pane_id: "t".into(),
+                        bytes: b"\x1b[<35;3;1M".to_vec(),
+                    },
+                    soyeht_client::Command::Input {
+                        pane_id: "t".into(),
+                        bytes: b"\x1b[<35;4;1M".to_vec(),
+                    },
+                ]
+            );
+            this.terminal_hover("t", (cell_pos(0, 2), &link_mods), cx);
+            assert!(this.hovered_link("t").is_some());
         });
     }
 }

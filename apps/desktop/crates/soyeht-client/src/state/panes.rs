@@ -128,7 +128,19 @@ impl State {
             .find(|known| known.pane_id == pane.pane_id)
         {
             Some(known) => {
+                let grid_changed = is_terminal(&pane) && pane_grid(&pane) != pane_grid(known);
+                let held = pane.sized_by.is_some();
+                let released = known.sized_by.is_some() && !held;
+                let (rows, cols) = pane_grid(&pane);
                 let before = std::mem::replace(known, pane).state;
+                if (grid_changed || held)
+                    && let Some(screen) = self.screens.get_mut(&pane_id)
+                {
+                    screen.resize(rows, cols);
+                }
+                if released {
+                    self.announced_sizes.remove(&pane_id);
+                }
                 self.note_state_change(&pane_id, Some(&before));
             }
             None => self.panes.push(pane),
@@ -157,6 +169,7 @@ impl State {
         self.panes.retain(|pane| pane.pane_id != pane_id);
         self.forget_left_pane(pane_id);
         self.screens.remove(pane_id);
+        self.announced_sizes.remove(pane_id);
         self.agents.remove(pane_id);
         self.unseen.remove(pane_id);
         self.message_flows.forget(pane_id);
@@ -183,6 +196,39 @@ impl State {
         lost.into_iter()
             .chain(next.map(Effect::FocusPane))
             .collect()
+    }
+
+    /// The natural `(rows, cols)` this window last settled for `pane_id` on this connection.
+    pub fn announced_size(&self, pane_id: &str) -> Option<(u16, u16)> {
+        self.announced_sizes.get(pane_id).copied()
+    }
+
+    /// Fits a terminal's screen to the room its view has, following contract 28 §6. Returns the
+    /// size to tell the engine when a resize should be sent.
+    pub fn fit_terminal(&mut self, pane_id: &str, rows: u16, cols: u16) -> Option<(u16, u16)> {
+        if rows == 0 || cols == 0 || !self.screens.contains_key(pane_id) {
+            return None;
+        }
+        let wanted = TerminalScreen::fitted(rows, cols);
+        if self.announced_sizes.get(pane_id) == Some(&wanted) {
+            return None;
+        }
+        self.announced_sizes.insert(pane_id.to_owned(), wanted);
+        let pane = self.pane(pane_id);
+        if let Some(sized) = pane.and_then(|pane| pane.sized_by.as_ref()) {
+            let return_to = TerminalScreen::fitted(
+                u16::try_from(sized.rows).unwrap_or(24),
+                u16::try_from(sized.cols).unwrap_or(80),
+            );
+            return (return_to != wanted).then_some(wanted);
+        }
+        let pane_size = pane.map(pane_grid);
+        let screen = self.screens.get_mut(pane_id)?;
+        if screen.size() == wanted && pane_size == Some(wanted) {
+            return None;
+        }
+        screen.resize(wanted.0, wanted.1);
+        Some(wanted)
     }
 
     pub(super) fn terminal_output(&mut self, output: StreamOutput) {
@@ -219,8 +265,88 @@ pub(super) fn is_terminal(pane: &Pane) -> bool {
     pane.mode == PaneMode::Terminal
 }
 
-pub(super) fn screen_for(pane: &Pane) -> TerminalScreen {
+pub(super) fn pane_grid(pane: &Pane) -> (u16, u16) {
     let rows = u16::try_from(pane.rows).unwrap_or(24);
     let cols = u16::try_from(pane.cols).unwrap_or(80);
+    TerminalScreen::fitted(rows, cols)
+}
+
+pub(super) fn screen_for(pane: &Pane) -> TerminalScreen {
+    let (rows, cols) = pane_grid(pane);
     TerminalScreen::new(rows, cols)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Event,
+        snapshot::Snapshot,
+        testing::{connected, event, pane, pane_json, rows, workspace},
+    };
+    use serde_json::json;
+    use soyeht_protocol::EventName;
+
+    fn updated_pane(rows: u32, cols: u32, sized_by: Option<(u32, u32)>) -> Event {
+        let mut p = pane_json("t1", "w", "terminal");
+        p["rows"] = json!(rows);
+        p["cols"] = json!(cols);
+        if let Some((r, c)) = sized_by {
+            p["sizedBy"] = json!({
+                "deviceId": "phone-1",
+                "name": "iPhone",
+                "since": "now",
+                "rows": r,
+                "cols": c,
+            });
+        }
+        event(
+            EventName::PaneUpdated,
+            json!({"eventId": "1", "at": "now", "pane": p}),
+        )
+    }
+
+    #[test]
+    fn sized_by_keeps_pane_grid_sends_natural_once_and_restores_on_release() {
+        let mut state = connected(&[("t1", "terminal")]);
+        assert_eq!(state.fit_terminal("t1", 24, 80), None);
+        assert_eq!(state.fit_terminal("t1", 0, 80), None);
+        assert_eq!(state.fit_terminal("t1", 24, 0), None);
+        state.apply(updated_pane(30, 40, Some((24, 80))));
+        assert_eq!(state.screen("t1").unwrap().size(), (30, 40));
+        // Layout changes while held: sends natural size once, leaves screen at holder's grid.
+        assert_eq!(state.fit_terminal("t1", 28, 90), Some((28, 90)));
+        assert_eq!(state.fit_terminal("t1", 28, 90), None);
+        assert_eq!(state.screen("t1").unwrap().size(), (30, 40));
+        // Release restores the pane's grid by itself.
+        state.apply(updated_pane(28, 90, None));
+        assert_eq!(state.screen("t1").unwrap().size(), (28, 90));
+        assert_eq!(state.fit_terminal("t1", 28, 90), None);
+    }
+
+    #[test]
+    fn remote_resize_updates_live_screen_without_loop_and_reconnect_restores_window_size() {
+        let mut state = connected(&[("t1", "terminal")]);
+        assert_eq!(state.fit_terminal("t1", 24, 80), None);
+        state.apply(updated_pane(10, 30, None));
+        assert_eq!(state.screen("t1").unwrap().size(), (10, 30));
+        state.apply(Event::Terminal(StreamOutput::Bytes {
+            pane_id: "t1".into(),
+            bytes: b"1234567890123456789012345\r\n".to_vec(),
+        }));
+        assert_eq!(rows(state.screen("t1").unwrap())[0].len(), 25);
+        // Same window layout does not bounce a resize back to the other client.
+        assert_eq!(state.fit_terminal("t1", 24, 80), None);
+        // Reconnect with a different remote size sends this window's size again.
+        let mut remote = pane("t1", "w", "terminal");
+        (remote.rows, remote.cols) = (40, 120);
+        state.apply(Event::Connected(Snapshot {
+            workspaces: vec![workspace("w")],
+            panes: vec![remote],
+            ..Snapshot::default()
+        }));
+        assert_eq!(state.screen("t1").unwrap().size(), (40, 120));
+        assert_eq!(state.fit_terminal("t1", 24, 80), Some((24, 80)));
+        assert_eq!(state.screen("t1").unwrap().size(), (24, 80));
+    }
 }

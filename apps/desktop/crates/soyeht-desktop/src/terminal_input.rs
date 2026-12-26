@@ -54,6 +54,8 @@ pub(crate) struct TerminalUi {
     pub drag_point: Option<DragPoint>,
     /// A button press sent to the terminal program, followed until its release.
     pub mouse_drag: Option<mouse::ActiveDrag>,
+    /// The last cell reported for any-motion (`?1003h`) pointer movement with no button held.
+    pub hover_cell: Option<(u16, u16)>,
     /// The address under the pointer while the link key is down.
     pub hover: Option<Link>,
     /// Where the context menu was opened, and the address that was under the pointer there.
@@ -102,6 +104,9 @@ impl Workbench {
         // `TerminalScreen::fitted`), and the pointer only reaches what the view draws.
         let (screen_rows, screen_columns) = self.state.screen(pane_id)?.size();
         let (view_rows, view_columns) = cell.grid(bounds);
+        if view_rows == 0 || view_columns == 0 {
+            return None;
+        }
         let grid = (screen_rows.min(view_rows), screen_columns.min(view_columns));
         let pair = |x: Pixels, y: Pixels| (f32::from(x), f32::from(y));
         Some(locate(

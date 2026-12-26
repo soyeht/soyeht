@@ -20,18 +20,24 @@ impl TerminalScreen {
     /// The line shown in a row of the view.
     fn line_at(&self, row: u16) -> usize {
         self.history
+            .unwrap_or(0)
             .saturating_sub(self.parser.screen().scrollback())
             + usize::from(row)
     }
 
+    /// The lines of the terminal, and the place in them of a cell of the view. The count of the
+    /// history is kept for the next reader.
+    fn pointed(&mut self, row: u16, column: u16) -> (Lines<'_>, Point) {
+        let lines = Lines::with_history(&mut self.parser, self.history);
+        self.history = Some(lines.history());
+        let line = lines.line_at(row);
+        (lines, Point { line, column })
+    }
+
     /// A press at a cell of the view; `clicks` is how many presses in a row this one is.
     pub fn begin_selection(&mut self, row: u16, column: u16, clicks: usize) {
-        let at = Point {
-            line: self.line_at(row),
-            column,
-        };
         let began = self.contained(None, |screen| {
-            let mut lines = Lines::new(&mut screen.parser);
+            let (mut lines, at) = screen.pointed(row, column);
             Some(Selection::begin(&mut lines, at, Unit::of_clicks(clicks)))
         });
         // A screen that started again has nothing to select.
@@ -41,18 +47,15 @@ impl TerminalScreen {
     /// The pointer moved, with the button down, to a cell of the view. It grows the selection the
     /// press began, if output has not ended it.
     pub fn extend_selection(&mut self, row: u16, column: u16) {
-        let at = Point {
-            line: self.line_at(row),
-            column,
-        };
         // A selection that output ended while the pointer was down is not begun again where the
         // pointer is: the drag that made it is over.
         let Some(mut selection) = self.selection else {
             return;
         };
         self.contained((), |screen| {
-            let mut lines = Lines::new(&mut screen.parser);
+            let (mut lines, at) = screen.pointed(row, column);
             selection.extend(&mut lines, at);
+            drop(lines);
             screen.selection = Some(selection);
         });
     }
@@ -71,7 +74,8 @@ impl TerminalScreen {
     pub fn selected_text(&mut self) -> Option<String> {
         let selection = self.selection?;
         self.contained(None, |screen| {
-            let mut lines = Lines::new(&mut screen.parser);
+            let mut lines = Lines::with_history(&mut screen.parser, screen.history);
+            screen.history = Some(lines.history());
             selection.text(&mut lines).filter(|text| !text.is_empty())
         })
     }
@@ -90,12 +94,8 @@ impl TerminalScreen {
     /// The web address or file reference shown at a cell of the view; a reference is read as
     /// `dialect` writes paths, and none is one without it.
     pub fn link_at(&mut self, row: u16, column: u16, dialect: Option<Dialect>) -> Option<Link> {
-        let at = Point {
-            line: self.line_at(row),
-            column,
-        };
         self.contained(None, |screen| {
-            let mut lines = Lines::new(&mut screen.parser);
+            let (mut lines, at) = screen.pointed(row, column);
             links::link_at(&mut lines, at, dialect)
         })
     }
@@ -105,8 +105,9 @@ impl TerminalScreen {
         let selection = self.selection?;
         self.contained(None, |screen| {
             let alternate = screen.parser.screen().alternate_screen();
-            let mut lines = Lines::new(&mut screen.parser);
+            let mut lines = Lines::with_history(&mut screen.parser, screen.history);
             let live_from = lines.history();
+            screen.history = Some(live_from);
             let print = fingerprint(&selection, &mut lines, live_from);
             Some(Guard {
                 live_from,
@@ -124,7 +125,8 @@ impl TerminalScreen {
         };
         let intact = self.contained(false, |screen| {
             let alternate = screen.parser.screen().alternate_screen();
-            let mut lines = Lines::new(&mut screen.parser);
+            let mut lines = Lines::with_history(&mut screen.parser, screen.history);
+            screen.history = Some(lines.history());
             alternate == guard.alternate
                 && fingerprint(&selection, &mut lines, guard.live_from) == guard.print
         });
@@ -436,5 +438,14 @@ mod tests {
         screen.begin_selection(1, 0, 1);
         screen.extend_selection(1, 2);
         assert_eq!(screen.selected_text().as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn combining_marks_stay_in_word_selection() {
+        let mut screen = screen(1, 20, "see cafe\u{0301} ok");
+        screen.begin_selection(0, 4, 2);
+        assert_eq!(screen.selected_text().as_deref(), Some("cafe\u{0301}"));
+        screen.begin_selection(0, 7, 2);
+        assert_eq!(screen.selected_text().as_deref(), Some("cafe\u{0301}"));
     }
 }

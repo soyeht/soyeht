@@ -59,9 +59,43 @@ pub(crate) fn link_at(lines: &mut Lines, at: Point, dialect: Option<Dialect>) ->
         start += length.max(1);
     }
     let found = file_links::find_at(dialect?, &characters, index)?;
+    let words = &glyphs[found.range.start..found.range.end];
     let mut link = link_of(glyphs, found.range.start, found.range.len());
-    link.file = Some(found.reference);
+    let mut reference = found.reference;
+    if words
+        .iter()
+        .any(|glyph| glyph.text.chars().nth(1).is_some())
+    {
+        reference.path = restore_marks(words, &reference.path);
+    }
+    link.file = Some(reference);
     Some(link)
+}
+
+/// Puts the combining marks of `glyphs` back into `path`, which was parsed from each cell's first
+/// character (preserving any backslash-to-slash normalization).
+fn restore_marks(glyphs: &[Glyph], path: &str) -> String {
+    let target: Vec<char> = path.chars().collect();
+    if target.is_empty() {
+        return path.to_owned();
+    }
+    let Some(offset) = glyphs.windows(target.len()).position(|window| {
+        window.iter().zip(&target).all(|(glyph, &ch)| {
+            let first = glyph.character();
+            first == Some(ch) || (ch == '/' && first == Some('\\'))
+        })
+    }) else {
+        return path.to_owned();
+    };
+    let mut full = String::with_capacity(path.len());
+    for (glyph, &ch) in glyphs[offset..offset + target.len()].iter().zip(&target) {
+        if ch == '/' && glyph.character() == Some('\\') {
+            full.push('/');
+        } else {
+            full.push_str(&glyph.text);
+        }
+    }
+    full
 }
 
 fn link_of(glyphs: &[Glyph], start: usize, length: usize) -> Link {
@@ -323,5 +357,20 @@ mod tests {
                 .as_deref(),
             Some("https://example.com/old")
         );
+    }
+
+    #[test]
+    fn combining_marks_stay_in_addresses_and_file_references() {
+        assert_eq!(
+            url_in(1, 60, "see https://example.com/cafe\u{0301}/x ok", 0, 10).as_deref(),
+            Some("https://example.com/cafe\u{0301}/x")
+        );
+        let mut screen = TerminalScreen::new(1, 60);
+        screen.feed("at src/cafe\u{0301}.rs:12 ok".as_bytes());
+        let link = screen.link_at(0, 7, Some(Dialect::HOST)).unwrap();
+        assert_eq!(link.url, "src/cafe\u{0301}.rs:12");
+        let reference = link.file.unwrap();
+        assert_eq!(reference.path, "src/cafe\u{0301}.rs");
+        assert_eq!(reference.line, 11);
     }
 }

@@ -61,11 +61,13 @@ impl TerminalScreen {
         self.held.whole = size.is_none();
     }
 
-    /// The program's terminal has `size` (rows, columns) from here on. Output that is drawn as it
-    /// comes is drawn at the size of the screen, so it matters only to output that waits.
+    /// The program's terminal has `size` (rows, columns) from here on.
     pub fn resized_to(&mut self, (rows, cols): (u16, u16)) {
+        let size = Self::fitted(rows, cols);
         if self.is_holding() {
-            self.held.begin(Self::fitted(rows, cols));
+            self.held.begin(size);
+        } else {
+            self.resize(size.0, size.1);
         }
     }
 
@@ -256,7 +258,7 @@ mod tests {
         let mut screen = TerminalScreen::new(4, 10);
         screen.resized_to((4, 30));
         screen.feed(b"twelve wide!\r\n");
-        assert_eq!(rows(&screen)[..2], ["twelve wid", "e!"]);
+        assert_eq!(rows(&screen)[..2], ["twelve wide!", ""]);
 
         screen.reset();
         screen.written_at(Some((4, 20)));
