@@ -293,8 +293,12 @@ fn only_while_working(core: &Core) -> Result<bool> {
 fn wish(core: &mut Core) -> Result<Wish> {
     let keep_awake = setting_is_on(core, setting::POWER_KEEP_AWAKE)?;
     let only_while_working = only_while_working(core)?;
-    core.host.power.work.followed = keep_awake && only_while_working;
-    let agents = if core.host.power.work.followed {
+    let followed = keep_awake && only_while_working;
+    if !followed {
+        core.host.power.work.reset();
+    }
+    core.host.power.work.followed = followed;
+    let agents = if followed {
         work::at_work(core)?
     } else {
         Agents::Idle

@@ -362,7 +362,8 @@ from the lock screen: the app shows the question over its authenticated connecti
 through `pane.permission.answer`, with the same rules as the
 Mac. `apns-collapse-id` is the request id, `apns-expiration` its deadline; a
 request is pushed once per device, and pending retries stop when
-`pane.permission_answered` or `pane.elicitation_answered` is published.
+`pane.permission_answered` or `pane.elicitation_answered` is published, or when
+the device unregisters or is revoked.
 Credentials stay outside the repository (`docs/push-notifications.md`);
 without them push is off. Still to come: `task.moved` to “your turn”,
 `pane.state_changed` to `no_signal`, `pane.session_lost`, and Live Activity
