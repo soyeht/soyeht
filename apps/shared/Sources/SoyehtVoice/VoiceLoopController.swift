@@ -81,11 +81,11 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   @ObservationIgnored public var onCancelReply: (@MainActor () -> Void)?
 
   @ObservationIgnored let audio: any VoiceAudio
-  @ObservationIgnored private let makeRecognizer: @MainActor () -> any SpeechRecognizing
-  @ObservationIgnored private let synthesizer: any SpeechSynthesizing
+  @ObservationIgnored private var makeRecognizer: @MainActor () -> any SpeechRecognizing
+  @ObservationIgnored private var synthesizer: any SpeechSynthesizing
   @ObservationIgnored private let frontEnd: VoiceFrontEnd
   @ObservationIgnored private let endOfTurn: any EndOfTurnDetecting
-  @ObservationIgnored private let options: VoiceLoopOptions
+  @ObservationIgnored private var options: VoiceLoopOptions
   @ObservationIgnored private let cleanup: Cleanup
 
   @ObservationIgnored private var machine: VoiceTurnMachine
@@ -283,15 +283,50 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     audio.stop()
   }
 
+  private static let recognizerTimeout = "The speech recognizer did not answer in time."
+
+  /// Clears a prior recognizer-timeout notice when the conversation moves on.
+  package func clearRecognizerTimeout() {
+    if failure == Self.recognizerTimeout { failure = nil }
+  }
+
   /// The person pressed the key or clicked to stop the avatar, or to drop what they were saying.
   public func interrupt() {
-    // The turn machine knows a sentence from the moment it is heard. One that the system is still
-    // starting for a reply nobody asked for by voice is stopped here.
-    if startingSentence, phase == .waiting {
-      stopPlayback()
-      cancelReply()
+    // The turn machine knows a sentence from the moment it is heard. One whose speaker start is
+    // held cancels the reply; one still synthesizing, queued or held is silenced without
+    // cancelling an agent turn.
+    if phase == .waiting {
+      if startingSentence {
+        stopPlayback()
+        cancelReply()
+      } else if speaking != nil || !sentences.isEmpty || held != nil {
+        stopPlayback()
+        dropReplies()
+      }
     }
     send(.interrupt)
+  }
+
+  /// Updates the voice and hearing configuration while the loop runs. A sentence currently playing
+  /// finishes without being cut; prefetched or held sentences re-synthesize with the new voice.
+  public func reconfigure(
+    recognizer: @escaping @MainActor () -> any SpeechRecognizing,
+    language: String?, vocabulary: [String],
+    synthesizer: any SpeechSynthesizing, voice: SpeechSynthesisOptions
+  ) {
+    makeRecognizer = recognizer
+    options.language = language
+    options.vocabulary = vocabulary
+    self.synthesizer = synthesizer
+    options.voice = voice
+    if let prefetched {
+      prefetched.speech.cancel()
+      self.prefetched = nil
+    }
+    if let held {
+      sentences.insert(held.sentence, at: 0)
+      self.held = nil
+    }
   }
 
   private func audioFailed(_ reason: String) {
@@ -326,7 +361,23 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   }
 
   private func send(_ input: VoiceTurnInput) {
-    for action in machine.handle(input, at: clock) { perform(action) }
+    let previous = machine.phase
+    let hadWords = !lastPartial.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    let actions = machine.handle(input, at: clock)
+    let submitted = actions.contains {
+      if case .submit = $0 { return true }
+      return false
+    }
+    let timedOut: Bool
+    if case .frame = input, previous == .finalizing, actions.contains(.discardTurn),
+      recognizer != nil, hadWords || submitted
+    {
+      timedOut = true
+    } else {
+      timedOut = false
+    }
+    for action in actions { perform(action) }
+    if timedOut, failure == nil { failure = Self.recognizerTimeout }
     state = machine.state
     phase = machine.phase
     pump()
@@ -401,13 +452,17 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   private func hear(_ text: String, final: Bool) {
     lastPartial = text
     if final {
+      recognizer?.cancel()
       recognizer = nil
       recognition += 1
     }
     let probing = machine.phase == .probing || machine.phase == .probingWait
     if !probing { partialTranscript = text }
     send(.transcript(text, final: final))
-    if probing, machine.phase == .hearing { partialTranscript = text }
+    if probing, machine.phase == .hearing {
+      partialTranscript = text
+      failure = nil
+    }
   }
 
   private func checkEndOfTurn(_ id: Int) {
@@ -428,6 +483,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   }
 
   private func submit(_ text: String, interrupted: Bool) {
+    clearRecognizerTimeout()
     let heard = interrupted ? heardOnInterruption : nil
     heardOnInterruption = nil
     played = []
@@ -450,8 +506,9 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   }
 
   /// The reply to the person's turn ended with nothing to say (it failed, or was only code).
-  public func replyEnded() {
-    awaitingReply = false
+  public func replyEnded(turnEnded: Bool = true, finishPending: Bool = true) {
+    if turnEnded { awaitingReply = false }
+    if finishPending { replies.finishPending() }
     pump()
   }
 
@@ -571,6 +628,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     // The speaker is back: what was said of it is no longer so.
     if let playbackFailure, failure == playbackFailure.localizedDescription { failure = nil }
     playbackFailure = nil
+    clearRecognizerTimeout()
     currentSpeech = speech
     currentSentence = sentence
     send(.sentenceStarted(sentence))
@@ -596,13 +654,17 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     audio.stopPlayback()
   }
 
-  private func cancelReply() {
+  private func dropReplies() {
     cutSpeaking()
     replies.cancel()
     sentences = []
     held = nil
     played = []
     awaitingReply = false
+  }
+
+  private func cancelReply() {
+    dropReplies()
     onCancelReply?()
   }
 
