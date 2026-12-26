@@ -17,6 +17,8 @@ mod behind_tests;
 mod core;
 #[cfg(test)]
 mod fakes;
+#[cfg(test)]
+mod fix_tests;
 mod ports;
 mod session;
 #[cfg(test)]
@@ -479,6 +481,11 @@ impl VoiceLoop {
     /// The reply to the person's turn ended with nothing to say (it failed, or was only code).
     pub fn reply_ended(&self) {
         self.mailbox.post(Event::ReplyEnded);
+    }
+
+    /// Whether the agent is waiting for the person's answer (a permission or a question).
+    pub fn set_awaiting_answer(&self, awaiting: bool) {
+        self.mailbox.post(Event::AwaitingAnswer(awaiting));
     }
 
     pub fn status(&self) -> LoopStatus {

@@ -62,6 +62,8 @@ pub trait VoiceSession {
     /// The reply to the person's turn ended with nothing to say, or the engine did not take the
     /// turn: the wait is over.
     fn reply_ended(&mut self);
+    /// Whether the agent is waiting for the person's answer (a permission or a question).
+    fn set_awaiting_answer(&mut self, _awaiting: bool) {}
     /// The person pressed the key or clicked to stop the avatar.
     fn interrupt(&mut self);
     fn phase(&self) -> VoiceTurnPhase;
@@ -114,6 +116,10 @@ pub struct Look<'a> {
     pub epoch: u64,
     /// The prompt the agent is working on, or none.
     pub active_prompt: Option<&'a str>,
+    /// At least one prompt waits in the pane's queue.
+    pub queued_prompts: bool,
+    /// A permission request or a question from the agent is waiting for the person's answer.
+    pub awaiting_answer: bool,
     /// What a session started now is made from.
     pub config: &'a SessionConfig,
 }
@@ -140,6 +146,8 @@ pub struct Conversation {
     /// The loop was asked to start, once the pane has been read as history.
     started: bool,
     ran_once: bool,
+    /// What the running session was made from: a change restarts it.
+    active_config: Option<SessionConfig>,
     following: bool,
     /// The pane has been read since it began to be followed (or since it was read again).
     caught_up: bool,
@@ -148,6 +156,10 @@ pub struct Conversation {
     /// The read epoch the last baseline or read saw.
     epoch: u64,
     working: bool,
+    /// A reconnect landed while a prompt waited in line: the wait ends once neither runs nor waits.
+    reread_waiting: bool,
+    /// What the running session was last told about `awaiting_answer`.
+    awaiting_answer: bool,
     /// The prompt the agent was working on at the last look.
     prompt: Option<String>,
     diff: ReplyDiff,
@@ -180,11 +192,14 @@ impl Conversation {
             mode: Mode::Off,
             started: false,
             ran_once: false,
+            active_config: None,
             following: false,
             caught_up: false,
             baselined: false,
             epoch: 0,
             working: false,
+            reread_waiting: false,
+            awaiting_answer: false,
             prompt: None,
             diff: ReplyDiff::default(),
             gate: SpeechGate::default(),
@@ -324,6 +339,8 @@ impl Conversation {
         self.mode = wanted;
         self.started = false;
         self.ran_once = false;
+        self.active_config = None;
+        self.reread_waiting = false;
         self.settle()
     }
 
@@ -342,52 +359,23 @@ impl Conversation {
     /// Looks at the pane: called whenever the window draws or the pane changes.
     pub fn observe(&mut self, look: Look<'_>) -> Vec<Step> {
         let mut steps = Vec::new();
-        if self.following && self.caught_up && !look.current {
-            // The pane is being read again (a connection began, a session started): until the page
-            // lands, what it holds is not what happened.
-            self.caught_up = false;
+        let reread = self.sync_read(&look);
+        let busy = look.active_prompt.is_some();
+        let reread_done = (reread || self.reread_waiting) && !busy && !look.queued_prompts;
+        if reread_done {
+            self.spoken.clear();
         }
-        if self.following && !self.caught_up && look.current {
-            if self.baselined {
-                // Read again: a reply first seen in this read is history, but the one the voice
-                // was speaking, and a cancellation, go on.
-                self.gate.skip_unknown(look.messages, &self.diff);
-            } else {
-                // What the pane held when it began to be followed is history, neither reported nor
-                // spoken; the loop starts after it has been read.
-                self.diff = ReplyDiff::with_history(look.messages);
-                self.gate.begin(look.messages);
-                self.baselined = true;
-            }
-            self.caught_up = true;
-            self.epoch = look.epoch;
-        } else if self.following && self.caught_up && look.current && look.epoch != self.epoch {
-            // The read began and landed between two looks: it is read again all the same.
-            self.gate.skip_unknown(look.messages, &self.diff);
-            self.epoch = look.epoch;
-        }
+        self.reread_waiting = (reread || self.reread_waiting) && !busy && look.queued_prompts;
         self.start_loop(&look, &mut steps);
+        self.sync_awaiting_answer(&look);
         self.take_from_loop(&look, &mut steps);
         let runs = |turn: &mut Spoken| turn.prompt.as_deref() == look.active_prompt;
-        if self.stopping.take_if(runs).is_some() {
-            // A stop in this same look has asked for it already.
-            if !steps.contains(&Step::Cancel) {
-                self.gate.cancel(look.messages, look.active_prompt);
-                steps.push(Step::Cancel);
-            }
+        if self.stopping.take_if(runs).is_some() && !steps.contains(&Step::Cancel) {
+            self.gate.cancel(look.messages, look.active_prompt);
+            steps.push(Step::Cancel);
         }
         self.watch_loop(&mut steps);
-        if self.caught_up {
-            for reply in self.diff.updates(look.messages) {
-                if self.started
-                    && self.gate.admits(&reply.id, look.active_prompt)
-                    && let Some(voice) = &mut self.voice
-                {
-                    voice.reply_updated(&reply.markdown, reply.is_final, &reply.id);
-                }
-            }
-        }
-        let busy = look.active_prompt.is_some();
+        let fed_reply = self.feed_replies(&look);
         if let Some(began) = look
             .active_prompt
             .filter(|prompt| self.prompt.as_deref() != Some(*prompt))
@@ -397,15 +385,107 @@ impl Conversation {
         if self.prompt.as_deref() != look.active_prompt {
             self.prompt = look.active_prompt.map(str::to_owned);
         }
-        if self.working
-            && !busy
+        if ((self.working && !busy) || reread_done)
             && let Some(voice) = &mut self.voice
         {
             voice.reply_ended();
         }
         self.working = busy;
+        self.maybe_restart(&look, fed_reply, &mut steps);
         self.face = self.face_of(busy);
         steps
+    }
+
+    fn sync_read(&mut self, look: &Look<'_>) -> bool {
+        if self.following && self.caught_up && !look.current {
+            // The pane is being read again (a connection began, a session started): until the page
+            // lands, what it holds is not what happened.
+            self.caught_up = false;
+        }
+        if self.following && !self.caught_up && look.current {
+            let reread = if self.baselined {
+                // Read again: a reply first seen in this read is history, but the one the voice
+                // was speaking, and a cancellation, go on.
+                self.gate.skip_unknown(look.messages, &self.diff);
+                true
+            } else {
+                // What the pane held when it began to be followed is history, neither reported nor
+                // spoken; the loop starts after it has been read.
+                self.diff = ReplyDiff::with_history(look.messages);
+                self.gate.begin(look.messages);
+                self.baselined = true;
+                false
+            };
+            self.caught_up = true;
+            self.epoch = look.epoch;
+            reread
+        } else if self.following && self.caught_up && look.current && look.epoch != self.epoch {
+            // The read began and landed between two looks: it is read again all the same.
+            self.gate.skip_unknown(look.messages, &self.diff);
+            self.epoch = look.epoch;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn sync_awaiting_answer(&mut self, look: &Look<'_>) {
+        if self.awaiting_answer == look.awaiting_answer {
+            return;
+        }
+        self.awaiting_answer = look.awaiting_answer;
+        if self.started
+            && let Some(voice) = &mut self.voice
+        {
+            voice.set_awaiting_answer(look.awaiting_answer);
+        }
+    }
+
+    fn feed_replies(&mut self, look: &Look<'_>) -> bool {
+        if !self.caught_up {
+            return false;
+        }
+        let mut fed = false;
+        for reply in self.diff.updates(look.messages) {
+            if self.started
+                && self.gate.admits(&reply.id, look.active_prompt)
+                && let Some(voice) = &mut self.voice
+            {
+                voice.reply_updated(&reply.markdown, reply.is_final, &reply.id);
+                fed = true;
+            }
+        }
+        fed
+    }
+
+    /// A changed setting takes effect once the loop is at rest, after any finished turn is taken.
+    fn maybe_restart(&mut self, look: &Look<'_>, fed_reply: bool, steps: &mut Vec<Step>) {
+        if !self.started
+            || self.active_config.as_ref() == Some(look.config)
+            || !self.at_rest(look, fed_reply)
+        {
+            return;
+        }
+        if let Some(voice) = &mut self.voice {
+            voice.stop();
+        }
+        self.voice = None;
+        self.started = false;
+        self.ran_once = false;
+        self.active_config = None;
+        self.start_loop(look, steps);
+    }
+
+    fn at_rest(&self, look: &Look<'_>, fed_reply: bool) -> bool {
+        let phase = self
+            .voice
+            .as_ref()
+            .map_or(VoiceTurnPhase::Off, |voice| voice.phase());
+        phase == VoiceTurnPhase::Waiting
+            && look.active_prompt.is_none()
+            && !look.queued_prompts
+            && self.spoken.is_empty()
+            && !fed_reply
     }
 
     /// The agent began the turn `prompt`: the engine took one of the turns sent, and what it
@@ -447,6 +527,7 @@ impl Conversation {
         };
         self.gate.begin(look.messages);
         self.started = true;
+        self.active_config = Some(look.config.clone());
         let started = if self.mode == Mode::Listening {
             voice.listen()
         } else {
@@ -457,6 +538,11 @@ impl Conversation {
             self.notice_help = None;
             self.end_voice();
             steps.extend(self.settle());
+        } else {
+            self.awaiting_answer = look.awaiting_answer;
+            if look.awaiting_answer {
+                voice.set_awaiting_answer(true);
+            }
         }
     }
 
@@ -479,8 +565,11 @@ impl Conversation {
                     });
                 }
                 LoopOutput::CancelReply => {
-                    self.gate.cancel(look.messages, look.active_prompt);
-                    steps.extend(self.stop_turn(look));
+                    // Words spoken while a permission or a question waits never cancel the turn.
+                    if !look.awaiting_answer {
+                        self.gate.cancel(look.messages, look.active_prompt);
+                        steps.extend(self.stop_turn(look));
+                    }
                 }
             }
         }
@@ -537,11 +626,16 @@ impl Conversation {
     }
 
     fn end_voice(&mut self) {
-        if self.mode == Mode::Listening {
-            self.voice_on = false;
+        match self.mode {
+            Mode::Listening => self.voice_on = false,
+            Mode::Speaking => self.speak_replies = false,
+            Mode::Off => {}
         }
         self.mode = Mode::Off;
         self.started = false;
+        self.ran_once = false;
+        self.active_config = None;
+        self.reread_waiting = false;
         self.voice = None;
     }
 
