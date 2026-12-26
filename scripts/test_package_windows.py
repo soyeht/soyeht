@@ -42,8 +42,8 @@ def make_plan(programs=None, arch="x86_64", revision=0):
 
 # What the installer language gives, of what the script calls.
 INSTALLER_ROUTINES = set(
-    """Add CompareText DeleteFile DirExists Exec ExpandConstant ExpandFileName FileCopy FileExists
-    FindClose FindFirst FindNext GetArrayLength GetDateTimeString IntToStr LoadStringsFromFile Log
+    """Add CompareText Copy DeleteFile DirExists Exec ExpandConstant ExpandFileName FileCopy FileExists
+    FindClose FindFirst FindNext GetArrayLength GetDateTimeString IntToStr Length LoadStringsFromFile Log
     MsgBox ParamStr RemoveBackslash RenameFile Sleep SuppressibleMsgBox Trim UninstallSilent
     WizardIsTaskSelected WizardSilent""".split()
 )
@@ -249,6 +249,10 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertIn("RemoveLoginTask(EngineTask)", self.script)
         self.assertIn("RemoveLoginTask(PtydTask)", self.script)
         self.assertIn("EngineTask = '{#EngineTask}'", self.script)
+        # Missing soyeht.exe also removes the tasks by name and tells where the kept data is.
+        self.assertIn("else if RemoveLoginTasks() then", uninstall)
+        self.assertIn("if not FileExists(Cli()) then", uninstall)
+        self.assertIn("ExpandConstant('{localappdata}\\{#DataFolder}')", uninstall)
 
     def test_an_open_window_is_waited_for_and_asked_about_before_anything_changes(self):
         starts = self.script[self.script.index("function InitializeUninstall") :]
@@ -339,6 +343,8 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertIn("PowerShellDidNotStart = -2;", self.script)
         self.assertIn("if Result = PowerShellDidNotStart then", run)
         self.assertNotIn("Result = -1", run)
+        script = self.script[self.script.index("function RunScript") :]
+        self.assertIn("Code := PowerShellDidNotStart;", script[: script.index("\nend;")])
 
     def test_the_environment_the_scripts_read_is_removed_after_use(self):
         used = set(re.findall(r"SetEnvironmentVariable\('(SOYEHT_\w+)'", self.script))
@@ -356,7 +362,10 @@ class InstallerScriptTests(unittest.TestCase):
     def test_an_upgrade_compares_the_supervisor_protocol_before_ending_anything(self):
         self.assertIn("--protocol-version", self.script)
         settle = self.script[self.script.index("procedure SettleUpgrade") :]
+        self.assertLess(settle.index("RemoveMovedAside("), settle.index("OldSupervisorProtocol("))
         self.assertLess(settle.index("OldProtocol <> NewProtocol"), settle.index("EndProgramsOfTheFolder(False)"))
+        remove = self.script[self.script.index("function RemoveMovedAside") :]
+        self.assertIn("CompareText(Found.Name, Oldest) < 0", remove[: remove.index("\nend;")])
 
 
 class BuildTests(unittest.TestCase):
@@ -446,6 +455,32 @@ class BuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaisesRegex(package.PackagingError, "--require-signature"):
                 self.run_main(folder, {}, "--require-signature")
+
+    def test_a_version_mismatch_stops_before_building(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with (
+                patch.object(common.release, "problems", return_value=["engine/Cargo.toml:1 disagrees"]),
+                patch.object(package, "cargo_build") as build,
+            ):
+                with self.assertRaisesRegex(package.PackagingError, "disagrees with contracts/release.json"):
+                    package.main(["--out", str(Path(folder) / "out"), "--inno", "ISCC.exe"])
+            build.assert_not_called()
+
+    def test_a_failed_size_or_signature_check_leaves_no_installer_behind(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with patch.object(package, "check_sizes", side_effect=package.PackagingError("too big")):
+                with self.assertRaisesRegex(package.PackagingError, "too big"):
+                    self.run_main(folder, {}, "--arch", "x86_64", "--skip-build")
+            self.assertEqual(list((Path(folder) / "out").iterdir()), [])
+        with tempfile.TemporaryDirectory() as folder:
+            def fail_installer(signtool, path):
+                if Path(path).parent == Path(folder).resolve() / "out":
+                    raise package.PackagingError("bad signature")
+
+            with patch.object(package, "verify", side_effect=fail_installer):
+                with self.assertRaisesRegex(package.PackagingError, "bad signature"):
+                    self.run_main(folder, {package.SIGN_THUMBPRINT: "AB"}, "--arch", "x86_64", "--skip-build")
+            self.assertEqual(list((Path(folder) / "out").iterdir()), [])
 
 
 class SharedPiecesTests(unittest.TestCase):

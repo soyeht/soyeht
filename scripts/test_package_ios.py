@@ -665,9 +665,34 @@ class ValidateTests(unittest.TestCase):
         status, validate, _ = self.run_package(["--validate"], {**FULL, **key}, [])
         self.assertEqual(status, 0)
         validate.assert_called_once()
-        status, validate, _ = self.run_package(["--validate"], {**FULL, **key}, ["a problem"])
+        status, validate, copied = self.run_package(["--validate"], {**FULL, **key}, ["a problem"])
         self.assertEqual(status, 1)
+        self.assertFalse(copied)
         validate.assert_not_called()
+
+    def test_a_failed_run_leaves_no_ipa_or_checksum(self):
+        key = self.api_key()
+        with tempfile.TemporaryDirectory() as temporary:
+            exported = Path(temporary) / "export.ipa"
+            exported.write_bytes(b"zip")
+            dist = Path(temporary) / "dist"
+            for patch_target in ("check_sizes", "validate"):
+                with (
+                    patch.object(package_ios, "archive_app", return_value=Path(temporary)),
+                    patch.object(package_ios, "signing_preflight"),
+                    patch.object(package_ios, "sign_app"),
+                    patch.object(package_ios, "export_archive", return_value=exported),
+                    patch.object(package_ios, "save_symbols", return_value=None),
+                    patch.object(package_ios, "verify_ipa", return_value=[]),
+                    patch.object(package_ios, "check_sizes", side_effect=PackagingError("failed") if patch_target == "check_sizes" else None),
+                    patch.object(package_ios, "validate", side_effect=PackagingError("failed") if patch_target == "validate" else None),
+                    patch.object(package_ios.release, "problems", return_value=[]),
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()),
+                ):
+                    with self.assertRaisesRegex(PackagingError, "failed"):
+                        package_ios.package(package_ios.parser().parse_args(["--validate", "--dist", str(dist)]), {**FULL, **key})
+                self.assertEqual(list(dist.glob("*.ipa*")), [], patch_target)
 
 
 class NameTests(unittest.TestCase):

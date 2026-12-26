@@ -1,8 +1,10 @@
+import contextlib
 import hashlib
 import io
 import os
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -10,6 +12,7 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 from unittest.mock import patch
 
+import package_common
 import package_linux as package
 from generated_profile import PROFILES
 # The server archive's cases live beside this file and run with it, in the same gate step.
@@ -32,7 +35,51 @@ def read_ar(data):
     return members
 
 
+def elf_header(machine, endian=1):
+    """The first 20 bytes of an ELF header, which `elf_machine` reads."""
+    return b"\x7fELF\x02" + bytes([endian]) + bytes(12) + struct.pack("<H" if endian == 1 else ">H", machine)
+
+
 class InspectionTests(unittest.TestCase):
+    def test_the_elf_machine_must_match_the_requested_architecture(self):
+        self.assertEqual(package.elf_machine(elf_header(62)), 62)
+        self.assertEqual(package.elf_machine(elf_header(183)), 183)
+        self.assertEqual(package.elf_machine(elf_header(20, endian=2)), 20)
+        with self.assertRaisesRegex(package.PackagingError, "not an ELF program"):
+            package.elf_machine(b"MZ" + bytes(20), "soyeht")
+        with tempfile.TemporaryDirectory() as folder:
+            programs = fake_programs(Path(folder), elf_header(183))
+            package.check_architecture(programs, "aarch64")
+            with self.assertRaisesRegex(package.PackagingError, "ELF machine 183, not x86_64"):
+                package.check_architecture(programs, "x86_64")
+
+    def test_a_version_mismatch_stops_before_building(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with (
+                patch.object(package_common.release, "problems", return_value=["engine/Cargo.toml:1 disagrees"]),
+                patch.object(package, "cargo_build") as build,
+            ):
+                with self.assertRaisesRegex(package.PackagingError, "disagrees with contracts/release.json"):
+                    package.main(["--out", folder])
+            build.assert_not_called()
+
+    def test_a_failed_size_check_leaves_no_package_behind(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            built = root / "built"
+            built.mkdir()
+            out = root / "out"
+            programs = fake_programs(built, elf_header(62))
+            with (
+                patch.object(package, "built_programs", return_value=programs),
+                patch.object(package, "inspect_programs", return_value=((2, 35), {"libc.so.6"})),
+                patch.object(package, "check_sizes", side_effect=package.PackagingError("too big")),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                with self.assertRaisesRegex(package.PackagingError, "too big"):
+                    package.main(["--format", "deb", "--arch", "x86_64", "--skip-build", "--out", str(out)])
+            self.assertEqual(list(out.iterdir()), [])
+
     def test_the_newest_glibc_symbol_version_is_the_floor(self):
         data = b"\0GLIBC_2.17\0GLIBC_2.34\0GLIBC_2.5\0GLIBC_PRIVATE\0GLIBCXX_3.4.30\0"
         self.assertEqual(package.glibc_floor(data), (2, 34))
@@ -341,7 +388,7 @@ class LauncherTests(unittest.TestCase):
         self.appdir = self.root / "mount"
         self.image("one")
 
-    def image(self, build, soyeht_status=0):
+    def image(self, build, soyeht_status=0, soyeht_output=None):
         folder = self.appdir / "usr/lib/soyeht"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / "BUILD_ID").write_text(build + "\n")
@@ -350,7 +397,11 @@ class LauncherTests(unittest.TestCase):
             program.write_text(f'#!/bin/sh\necho "{name} $0 $*"\n')
             program.chmod(0o755)
         command = folder / "soyeht"
-        command.write_text(f'#!/bin/sh\necho "soyeht $0 $*"\nexit {soyeht_status}\n')
+        if soyeht_output is None:
+            body = 'if [ "$1" = uninstall ]; then echo \'{"dataDeleted": false}\'; else echo "soyeht $0 $*"; fi'
+        else:
+            body = f"printf '%s\\n' '{soyeht_output}'"
+        command.write_text(f"#!/bin/sh\n{body}\nexit {soyeht_status}\n")
         command.chmod(0o755)
 
     def run_launcher(self, *arguments, path=None, os_release=None, display=None):
@@ -424,6 +475,23 @@ class LauncherTests(unittest.TestCase):
         self.image("one", soyeht_status=3)
         result = self.run_launcher("soyeht", "uninstall", "--delete-data")
         self.assertEqual(result.returncode, 3)
+        self.assertTrue(self.programs.exists())
+
+    def test_uninstall_list_flags_keep_the_copied_programs(self):
+        for flag, body in (("--list-projects", '{"projects": null}'), ("--list-windows", '{"windows": []}')):
+            self.image(flag, soyeht_output=body)
+            result = self.run_launcher("soyeht", "uninstall", flag)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn(body, result.stdout)
+            self.assertEqual(result.stderr, "")
+            self.assertTrue(self.programs.exists())
+
+    def test_uninstall_handed_over_keeps_the_copied_programs_and_says_how_to_remove_them(self):
+        self.image("one", soyeht_output='{"handedOver": true, "log": "/tmp/x.log"}')
+        result = self.run_launcher("soyeht", "uninstall")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn('"handedOver": true', result.stdout)
+        self.assertIn("outside Soyeht", result.stderr)
         self.assertTrue(self.programs.exists())
 
     def without_the_sound_library(self, release_text=None):
