@@ -2,6 +2,9 @@ package com.soyeht.next.android
 
 import androidx.compose.ui.text.input.TextFieldValue
 import com.soyeht.next.android.ui.Board
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import com.soyeht.next.android.ui.TranscriptFollow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -153,5 +156,45 @@ class BoardTest {
         assertEquals("", state.drafts["p1"].text)
         assertNull(state.choosingHarness)
         assertNull(state.harnessChoices)
+    }
+
+    @Test
+    fun a_workspace_selected_on_a_wide_screen_is_the_one_a_narrow_one_shows() {
+        val state = ComputerState()
+        state.enterWorkspace("w1")
+        state.focusedPaneId = "p1"
+        assertEquals("w1", state.workspaceId)
+        assertEquals("w1", state.phoneWorkspaceId)
+
+        state.selectWorkspace("w2")
+        assertEquals("w2", state.workspaceId)
+        assertEquals("w2", state.phoneWorkspaceId)
+        assertNull(state.focusedPaneId)
+
+        state.enterWorkspace(null)
+        assertNull(state.phoneWorkspaceId)
+        assertEquals("w2", state.workspaceId)
+    }
+
+    @Test
+    fun the_end_stays_in_view_until_the_person_scrolls_back_and_again_after() {
+        val follow = TranscriptFollow()
+        fun scrolled(by: Float) =
+            follow.onPostScroll(Offset(0f, by), Offset.Zero, NestedScrollSource.UserInput)
+
+        follow.sent("first")
+        scrolled(-20f)
+        assertTrue(follow.follows)
+        scrolled(20f)
+        assertFalse(follow.follows)
+        scrolled(-5f)
+        follow.sent("first")
+        assertFalse(follow.follows)
+
+        follow.atEnd()
+        assertTrue(follow.follows)
+        scrolled(20f)
+        follow.sent("second")
+        assertTrue(follow.follows)
     }
 }

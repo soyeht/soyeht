@@ -75,6 +75,18 @@ internal class ComputerState {
     val data = HashMap<String, PaneData>()
     val drafts = ComposerDrafts()
 
+    fun selectWorkspace(id: String) {
+        workspaceId = id
+        phoneWorkspaceId = id
+        focusedPaneId = null
+    }
+
+    fun enterWorkspace(id: String?) {
+        phoneWorkspaceId = id
+        if (id != null) workspaceId = id
+        focusedPaneId = null
+    }
+
     fun clear() {
         overview = null
         rings = emptyList()
@@ -288,9 +300,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val workspace: WorkspaceRow?
         get() = overview?.workspaces?.let { all -> all.firstOrNull { it.workspaceId == workspaceId } ?: all.firstOrNull() }
 
-    fun selectWorkspace(id: String) {
-        computer.workspaceId = id
-        computer.focusedPaneId = null
+    fun selectWorkspace(id: String) = computer.selectWorkspace(id)
+
+    /** The workspace a wide screen shows is the one a phone is in once it is turned. */
+    fun keepWhenNarrow(id: String) {
+        computer.phoneWorkspaceId = id
     }
 
     fun selectDestination(next: Destination) {
@@ -302,11 +316,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** The phone goes into a workspace from the list, or back to the list with null. */
-    fun enterWorkspace(id: String?) {
-        computer.phoneWorkspaceId = id
-        if (id != null) selectWorkspace(id)
-        computer.focusedPaneId = null
-    }
+    fun enterWorkspace(id: String?) = computer.enterWorkspace(id)
 
     fun openSettings() {
         computer.showingSettings = true
