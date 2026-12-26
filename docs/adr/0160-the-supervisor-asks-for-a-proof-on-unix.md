@@ -110,8 +110,8 @@ can read the engine's database and signal the supervisor anyway. The proof, and 
 that stops an old engine from taking the supervisor back, stay. A holder of the secret can still
 raise the recorded number past what the real engine will present; that is inside the strength the
 proof claims (below), and recovery is the same as before: stop the supervisor and delete
-`ptyd-registry.json`, which costs nothing the supervisor keeps, since it marks every process of a
-previous start as closed when it loads the registry.
+`ptyd-registry.json`, which costs nothing the supervisor keeps, since it drops every process of a
+previous start when it loads the registry.
 
 **The protocol version is 6.** An engine of this build cannot talk to a supervisor of the previous
 one (no secret file) and the other way round, so `soyeht_ptyd::wire::VERSION` goes from 5 to 6.

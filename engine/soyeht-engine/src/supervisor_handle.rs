@@ -55,7 +55,7 @@ const LATER_FAILED: &str = "engine.supervisor_follow_up_failed";
 const LATER_NOT_STARTED: &str = "engine.supervisor_follow_up_not_started";
 
 struct Connection {
-    port: Mutex<Box<dyn SupervisorPort>>,
+    port: Mutex<Option<Box<dyn SupervisorPort>>>,
     /// Set, with the mutex held, by a call that left the stream in an unknown state. Read
     /// without the mutex, so the tick can drop the link while a call is still waiting on it.
     broken: AtomicBool,
@@ -165,7 +165,7 @@ impl Supervisor {
             guarded_input: port.supports(FEATURE_GUARDED_INPUT),
             close_many: port.supports(FEATURE_CLOSE_MANY),
             connection: Arc::new(Connection {
-                port: Mutex::new(port),
+                port: Mutex::new(Some(port)),
                 broken: AtomicBool::new(false),
             }),
         }
@@ -227,19 +227,28 @@ impl Supervisor {
         // A panic inside a call leaves the stream in an unknown state too.
         let mut port = self.connection.port.lock().unwrap_or_else(|poisoned| {
             self.connection.broken.store(true, Ordering::SeqCst);
-            PoisonError::into_inner(poisoned)
+            let mut guard = PoisonError::into_inner(poisoned);
+            guard.take();
+            guard
         });
         // The caller ahead may have broken it while this one waited.
         if self.is_broken() {
+            port.take();
             return Err(Self::gone());
         }
-        let result = call_supervisor(port.as_mut(), request);
+        let Some(mut active) = port.take() else {
+            return Err(Self::gone());
+        };
+        let result = call_supervisor(active.as_mut(), request);
         if result
             .as_ref()
             .err()
             .is_some_and(errors::supervisor_link_lost)
         {
             self.connection.broken.store(true, Ordering::SeqCst);
+            // `active` drops here, shutting down the socket even while other jobs hold a clone.
+        } else {
+            *port = Some(active);
         }
         result
     }
@@ -351,7 +360,7 @@ impl Core {
     pub(crate) fn supervisor(&self) -> Result<Supervisor> {
         self.ptyd
             .clone()
-            .ok_or_else(|| errors::ptyd_unavailable(soyeht_protocol::SUPERVISOR_DISCONNECTED))
+            .ok_or_else(|| errors::ptyd_unavailable(self.supervisor_retry.unavailable_reason()))
     }
 
     /// Whether `link` is the engine's link now, not one that was replaced.

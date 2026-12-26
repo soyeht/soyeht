@@ -103,6 +103,11 @@ impl Sizes {
         self.waiting.first().is_some_and(|size| size.from < next)
     }
 
+    /// The sizes noted so far that no write has taken along yet.
+    pub(super) fn waiting_sizes(&self) -> Vec<Size> {
+        self.waiting.clone()
+    }
+
     /// What a write changes that leaves the log with output from `first` up to `next`: the sizes of
     /// that output are written, and the ones of what is before it go. None when there is nothing
     /// to change.
