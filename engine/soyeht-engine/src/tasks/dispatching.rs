@@ -48,19 +48,34 @@ struct NewExecutor {
 const WORKTREE_TIMEOUT: Duration = Duration::from_secs(300);
 
 pub(crate) struct TaskDispatchChange {
-    current: Task,
-    updated: Task,
+    workspace_id: String,
+    task_id: String,
+    task: Option<(u32, Task)>,
     checkpoint: DispatchCheckpoint,
 }
 
 impl TaskDispatchChange {
     pub(crate) fn persist(&self, change: &Change<'_>) -> soyeht_store::Result<()> {
-        change.replace_task(&self.updated, self.current.version)?;
-        change.save_dispatch_checkpoint(
-            &self.updated.workspace_id,
-            &self.updated.task_id,
-            &self.checkpoint,
-        )
+        if let Some((expected_version, updated)) = &self.task {
+            change.replace_task(updated, *expected_version)?;
+        }
+        change.save_dispatch_checkpoint(&self.workspace_id, &self.task_id, &self.checkpoint)
+    }
+}
+
+fn opened_checkpoint(checkpoint: &DispatchCheckpoint) -> DispatchCheckpoint {
+    DispatchCheckpoint {
+        stage: "pane_opened".into(),
+        ..checkpoint.clone()
+    }
+}
+
+fn pane_opened_change(task: &Task, checkpoint: &DispatchCheckpoint) -> TaskDispatchChange {
+    TaskDispatchChange {
+        workspace_id: task.workspace_id.clone(),
+        task_id: task.task_id.clone(),
+        task: None,
+        checkpoint: opened_checkpoint(checkpoint),
     }
 }
 
@@ -136,15 +151,16 @@ impl Core {
             return Ok(Outcome::Reply(result));
         };
         let claimed = super::api::task(&self.store, workspace, task_id)?;
-        let reserved = request.reserved.clone();
+        let (done, outcome) = worktree_step::start(self, &claimed, request)?;
         Ok(Outcome::Offload(Offload::new(
             "Task worktree creation timed out",
             WORKTREE_TIMEOUT,
-            move || request.prepare(),
-            move |core, prepared| {
-                worktree_step::record(core, &claimed, reserved, prepared)?
-                    .map_err(errors::Error::RecordedRpc)?;
+            move || Ok(done.map(|done| done.wait(WORKTREE_TIMEOUT))),
+            move |core, _| {
+                core.apply_background();
+                worktree_step::outcome(&outcome)?;
                 core.advance_dispatches_for(&claimed.workspace_id, &claimed.task_id)?;
+                retry::failure(core, &claimed.workspace_id, &claimed.task_id)?;
                 Ok(Outcome::Reply(result))
             },
         )))
@@ -331,9 +347,6 @@ impl Core {
             }
             retry::started(self, &pane_id);
             checkpoint.stage = "pane_opened".into();
-            self.store
-                .record_dispatch_checkpoint(workspace, task_id, &checkpoint)
-                .map_err(errors::storage)?;
         }
         if checkpoint.stage == "pane_opened" {
             self.accept_task_prompt(task, checkpoint)?;
@@ -488,10 +501,10 @@ impl Core {
             if self.pane(pane_id)?.stored.instance_id.is_none()
                 && self.agent_state(pane_id)?.session_id.is_none()
             {
-                self.start_reserved_task_pane(task, pane_id, cwd)?;
+                self.start_reserved_task_pane(task, pane_id, cwd, checkpoint)?;
                 return Ok(true);
             }
-            return self.restart_task_pane(task, pane_id, cwd, harness);
+            return self.restart_task_pane(task, pane_id, cwd, checkpoint, harness);
         }
         let preset = self.effective_task_preset(task, None)?;
         let Some(harness) = harness else {
@@ -507,6 +520,7 @@ impl Core {
             task.workspace_id, task.task_id, task.current_attempt
         );
         let created = model::pane_created(&saved.pane)?;
+        let opened = opened_checkpoint(checkpoint);
         let mutation = StorePort::mutate(
             &mut self.store,
             "engine-dispatch",
@@ -514,6 +528,7 @@ impl Core {
             "task-pane-open",
             |change| {
                 persist_new_pane(change, &saved, Some(&state))?;
+                change.save_dispatch_checkpoint(&task.workspace_id, &task.task_id, &opened)?;
                 Ok((json!({}), vec![created]))
             },
         )
@@ -527,11 +542,18 @@ impl Core {
             },
         );
         self.agents.track(pane_id.into(), state);
-        self.spawn(pane_id)?;
+        let begun = self.spawn(pane_id);
+        self.spawn_begun(pane_id, begun);
         Ok(true)
     }
 
-    fn start_reserved_task_pane(&mut self, task: &Task, pane_id: &str, cwd: &str) -> Result<()> {
+    fn start_reserved_task_pane(
+        &mut self,
+        task: &Task,
+        pane_id: &str,
+        cwd: &str,
+        checkpoint: &DispatchCheckpoint,
+    ) -> Result<()> {
         let mut saved = self
             .panes
             .get(pane_id)
@@ -543,8 +565,13 @@ impl Core {
         saved.pane.name = task.title.clone();
         saved.pane.state = PaneState::Starting;
         saved.pane.phrase = "Starting task session".into();
-        self.commit_agent(saved, state, Changes::default(), None, json!({}))?;
-        self.spawn(pane_id)?;
+        let changes = Changes {
+            task_dispatch: Some(pane_opened_change(task, checkpoint)),
+            ..Changes::default()
+        };
+        self.commit_agent(saved, state, changes, None, json!({}))?;
+        let begun = self.spawn(pane_id);
+        self.spawn_begun(pane_id, begun);
         Ok(())
     }
 
@@ -553,15 +580,13 @@ impl Core {
         task: &Task,
         pane_id: &str,
         cwd: &str,
+        checkpoint: &DispatchCheckpoint,
         harness: Option<PreparedHarness>,
     ) -> Result<bool> {
         let existing = self
             .panes
             .get(pane_id)
             .ok_or_else(|| errors::internal("Task pane disappeared"))?;
-        if existing.stored.pane.cwd == cwd && existing.stored.pane.name == task.title {
-            return Ok(true);
-        }
         let old_state = self.agent_state(pane_id)?;
         if existing.stored.pane.state != PaneState::Idle || !old_state.has_finished_turn {
             return Ok(false);
@@ -575,6 +600,10 @@ impl Core {
         let (launch, digest) = harness.of(id)?;
         crate::agents::adapter_consent::require(&self.store, &launch, None)?;
         let state = old_state.restart_for_task(launch, digest, &preset)?;
+        if state.queue_is_full() {
+            // The task's prompt opens the session: the messages that wait run in the old one first.
+            return Ok(false);
+        }
         let old_instance = existing.stored.instance_id.clone();
         let old_supervisor = existing.stored.supervisor_id.clone();
         let mut saved = existing.stored.clone();
@@ -594,6 +623,7 @@ impl Core {
         saved.sequence_base = self.pane(pane_id)?.screen.next_offset();
         let changes = Changes {
             retire_instance: old_instance.clone().zip(old_supervisor),
+            task_dispatch: Some(pane_opened_change(task, checkpoint)),
             ..Changes::default()
         };
         self.commit_agent(saved, state, changes, None, json!({}))?;
@@ -607,7 +637,8 @@ impl Core {
             // starts after the close has been sent, not beside it.
             self.close_process(instance_id);
         }
-        self.spawn_after(pane_id, old_instance.as_deref())?;
+        let begun = self.spawn_after(pane_id, old_instance.as_deref());
+        self.spawn_begun(pane_id, begun);
         Ok(true)
     }
 
@@ -678,11 +709,13 @@ impl Core {
             .ok_or_else(|| errors::internal("Task pane disappeared"))?
             .stored
             .clone();
+        let events = claimed_events(&updated, &movement, &pane_id);
         let changes = Changes {
-            events: claimed_events(&updated, &movement, &pane_id),
+            events,
             task_dispatch: Some(TaskDispatchChange {
-                current,
-                updated,
+                workspace_id: updated.workspace_id.clone(),
+                task_id: updated.task_id.clone(),
+                task: Some((current.version, updated)),
                 checkpoint,
             }),
             ..Changes::default()

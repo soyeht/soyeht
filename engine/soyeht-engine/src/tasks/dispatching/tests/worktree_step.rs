@@ -13,7 +13,10 @@ use crate::{
     offload::SharedPort,
     ports::testing::{FixedClock, Worktrees},
     spawn_retry::MAX_ATTEMPTS,
+    tasks::worktree::{CleanOutcome, PreparedWorktree, WorktreePort},
+    test_panes::Gate,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const FIRST: &str = "The worktree of this task could not be made: no room";
 const LAST: &str = "returned: its worktree could not be made: no room";
@@ -170,4 +173,87 @@ fn three_tasks_lost_for_want_of_a_worktree_end_the_loop_of_the_pane_that_took_th
     core.agents.get_mut("pane-1").unwrap().state.session_id = Some("session".into());
     assert_three_lost_tasks_end_the_loop(&mut core, "reserved");
     crate::test_paths::remove_after(core, directory);
+}
+
+struct GatedWorktrees {
+    gate: Gate,
+    calls: Arc<AtomicUsize>,
+}
+
+impl WorktreePort for GatedWorktrees {
+    fn prepare(&mut self, _repository: &Path, branch: &str) -> Result<PreparedWorktree> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        self.gate.wait();
+        Ok(PreparedWorktree {
+            path: "/work/task".into(),
+            branch: branch.into(),
+        })
+    }
+
+    fn prepare_received(&mut self, repository: &Path, branch: &str) -> Result<PreparedWorktree> {
+        self.prepare(repository, branch)
+    }
+
+    fn locate(&mut self, _repository: &Path, _branch: &str) -> Result<Option<PathBuf>> {
+        Ok(None)
+    }
+
+    fn clean(
+        &mut self,
+        _repository: &Path,
+        _worktree: &Path,
+        _branch: &str,
+    ) -> Result<CleanOutcome> {
+        Ok(CleanOutcome {
+            cleaned: true,
+            reason: None,
+        })
+    }
+}
+
+#[test]
+fn a_dispatch_request_and_the_tick_share_one_worktree_job_for_the_attempt() {
+    for tick_first in [false, true] {
+        let (mut core, directory, _) = core_waiting_for_a_worktree(0);
+        let gate = Gate::new("worktree");
+        let calls = Arc::new(AtomicUsize::new(0));
+        core.worktrees = SharedPort::new(Box::new(GatedWorktrees {
+            gate: gate.clone(),
+            calls: Arc::clone(&calls),
+        }));
+        core.background = crate::offload::Background::default();
+        let made = json!({"paneId":"pane-1"});
+
+        let offload = if tick_first {
+            core.advance_task_dispatches().unwrap();
+            gate.wait_for_arrivals(1);
+            let Outcome::Offload(offload) = core
+                .continue_dispatch(WORKSPACE, "A-1", made.clone())
+                .unwrap()
+            else {
+                panic!("the request waits for the running job")
+            };
+            offload
+        } else {
+            let Outcome::Offload(offload) = core
+                .continue_dispatch(WORKSPACE, "A-1", made.clone())
+                .unwrap()
+            else {
+                panic!("the worktree is made off the lock")
+            };
+            gate.wait_for_arrivals(1);
+            core.advance_task_dispatches().unwrap();
+            offload
+        };
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        gate.open();
+        let Outcome::Reply(reply) = offload.run_inline(&mut core).unwrap() else {
+            panic!("the dispatch replies after the job finishes")
+        };
+        assert_eq!(reply, made);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+        crate::test_paths::remove_after(core, directory);
+    }
 }

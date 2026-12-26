@@ -378,6 +378,21 @@ impl State {
             ceiling
         });
         state.next_message_seq = self.next_message_seq;
+        state.adopt_queue(self);
+        // What the engine queued for the session that ends stays behind with it.
+        let left: Vec<_> = state
+            .queue
+            .iter()
+            .map(|prompt| prompt.prompt_id.clone())
+            .collect();
+        for id in left.iter().filter(|id| belongs_to_session(id)) {
+            state.remove(id)?;
+        }
+        state.draft_until_ms = self.draft_until_ms;
+        state.retired_processes.clone_from(&self.retired_processes);
+        state
+            .retired_processes
+            .extend(self.terminals.values().filter_map(|t| t.retirement()));
         for (name, value) in [("model", &preset.model), ("effort", &preset.effort)] {
             if let Some(value) = value {
                 state
@@ -600,12 +615,10 @@ impl State {
 
     /// The place in the queue of the prompt to take next, `held` while a draft holds the queue.
     pub(super) fn next_index(&self, held: bool) -> Option<usize> {
-        if self
-            .queue
-            .iter()
-            .any(|p| super::continuation::is_package(&p.prompt_id))
-        {
-            // The package is the first prompt of its session: nothing runs before it, so a
+        if self.queue.iter().any(|p| {
+            super::continuation::is_package(&p.prompt_id) || is_task_first_prompt(&p.prompt_id)
+        }) {
+            // A package or a task's first prompt opens its session: nothing runs before it, so a
             // draft that holds it holds the person's prompts too, until the draft is sent.
             (!held).then_some(0)
         } else {
@@ -751,18 +764,35 @@ fn default_mcp_role() -> Role {
     Role::Agent
 }
 
+/// Whether the engine queued the prompt for the work of one session: a loop's tick, a task's
+/// prompt or feedback, the package of a lost session and what a move sends after it.
+fn belongs_to_session(prompt_id: &str) -> bool {
+    ["loop:", "task:", "task-feedback:"]
+        .iter()
+        .any(|kind| prompt_id.starts_with(kind))
+        || super::continuation::is_package(prompt_id)
+        || super::continuation::is_move_prompt(prompt_id)
+}
+
+fn is_task_first_prompt(prompt_id: &str) -> bool {
+    prompt_id.starts_with("task:")
+}
+
 fn prompt_priority(item: &PromptItem) -> u8 {
     if super::continuation::is_move_follow_up(&item.prompt_id) {
         // After the package a lost session queues in its place, before every other prompt.
         1
     } else if super::continuation::is_package(&item.prompt_id) {
         0
-    } else if item.origin == PromptOrigin::Human {
+    } else if is_task_first_prompt(&item.prompt_id) {
+        // A claimed task opens its new session as its first prompt (contract 03, R08).
         2
-    } else if item.prompt_id.starts_with("task-feedback:") {
+    } else if item.origin == PromptOrigin::Human {
         3
-    } else {
+    } else if item.prompt_id.starts_with("task-feedback:") {
         4
+    } else {
+        5
     }
 }
 
