@@ -26,8 +26,9 @@ impl Server {
                     if call.kind == RequestKind::Initialize {
                         self.state = LspState::Ready;
                         self.detail = None;
+                        self.request_sent_ms.remove("initialize");
                     } else if self.requests.contains_key(&call.context) {
-                        self.save_completed(call.context, call.kind, result, None);
+                        self.save_completed(call.context, call.kind, result, None, false);
                     }
                 }
                 Incoming::Failure {
@@ -37,11 +38,19 @@ impl Server {
                 } => {
                     let told = format!("Language server error {code}: {message}");
                     if call.kind == RequestKind::Initialize {
+                        self.request_sent_ms.remove("initialize");
                         // It will not become ready.
                         return Err(errors::lsp(soyeht_lsp::Error::Refused(told)));
                     }
                     if self.requests.contains_key(&call.context) {
-                        self.save_completed(call.context, call.kind, Value::Null, Some(told));
+                        let transient = !is_permanent_failure(code);
+                        self.save_completed(
+                            call.context,
+                            call.kind,
+                            Value::Null,
+                            Some(told),
+                            transient,
+                        );
                     }
                 }
                 Incoming::Diagnostics(published) => {
@@ -63,9 +72,20 @@ impl Server {
     }
 
     fn published(&mut self, published: Publication) -> Result<Option<DiagnosticUpdate>> {
-        let Some(document) = self.documents.get(&published.uri) else {
+        let Some(document) = self.documents.get(&published.uri).or_else(|| {
+            self.documents
+                .iter()
+                .find(|(uri, _)| super::uri::same_uri(uri, &published.uri))
+                .map(|(_, document)| document)
+        }) else {
             return Ok(None);
         };
+        if published
+            .version
+            .is_some_and(|version| i64::try_from(document.revision).is_ok_and(|rev| version < rev))
+        {
+            return Ok(None);
+        }
         let (file_id, revision) = (document.file_id.clone(), document.revision);
         let items = published.diagnostics.into_iter().map(wire_diagnostic);
         let (items, unsent) = bounded_diagnostics(&file_id, revision, items.collect())?;
@@ -90,6 +110,11 @@ impl Server {
             items,
         }))
     }
+}
+
+/// JSON-RPC invalid request, unknown method, and invalid parameters cannot change for the same text.
+fn is_permanent_failure(code: i64) -> bool {
+    matches!(code, -32602..=-32600)
 }
 
 fn wire_diagnostic(value: soyeht_lsp::Diagnostic) -> FileDiagnostic {

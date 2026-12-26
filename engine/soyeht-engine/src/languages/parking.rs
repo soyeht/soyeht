@@ -23,7 +23,7 @@ use crate::{
     model::RunningPane,
 };
 use soyeht_store::editor::EditorFile;
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::Path};
 
 pub(super) fn in_open_pane(file: &EditorFile, panes: &BTreeMap<String, RunningPane>) -> bool {
     file.pane_id
@@ -45,10 +45,12 @@ pub(super) fn is_open(core: &Core, file_id: &str) -> bool {
 /// Whether `server` has a reason to run: unfinished work, or an open editor on a file of its
 /// workspace and language (which it may not have been sent yet).
 fn needed(core: &Core, server: &Server) -> bool {
-    server.has_pending_work()
-        || open_editor_files(core).any(|file| {
-            file.workspace_id == server.workspace_id && file.language == server.language
-        })
+    server.has_pending_work() || serves_open_file(core, server)
+}
+
+fn serves_open_file(core: &Core, server: &Server) -> bool {
+    open_editor_files(core)
+        .any(|file| file.workspace_id == server.workspace_id && file.language == server.language)
 }
 
 pub(super) fn requires_process(core: &Core, key: &str) -> Result<bool> {
@@ -89,6 +91,12 @@ fn stop(core: &mut Core, key: &str, process: Option<String>) -> Result<()> {
     }
     core.forget_reads(&crate::read_ahead::language(key));
     core.languages.retries.forget(key);
+    let dropped = language_mut(&mut core.languages, key)?.drop_unanswered(|_| true);
+    let failed = core.fail_language_contexts(
+        &dropped,
+        errors::harness_unavailable("The language server stopped"),
+    );
+    errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
     let server = language_mut(&mut core.languages, key)?;
     let unconfirmed = server.receipts();
     server.restart("No open editor pane requires this language server")?;
@@ -150,7 +158,9 @@ fn drop_requests(core: &mut Core, key: &str, unwanted: impl Fn(&Query) -> bool) 
 }
 
 /// The files `file_ids` are no longer open where their servers knew them: the requests still
-/// waiting about them end, and a server nothing else needs starts its grace.
+/// waiting about them end, a server that other files need closes their documents, and one nothing
+/// else needs starts its grace. That one is not written to, which would keep it: a document opened
+/// there again within the grace is closed first.
 pub(crate) fn files_left(core: &mut Core, file_ids: &[String]) {
     for key in core.languages.keys() {
         let dropped = drop_requests(core, &key, |query| file_ids.contains(&query.file_id));
@@ -159,8 +169,42 @@ pub(crate) fn files_left(core: &mut Core, file_ids: &[String]) {
             errors::not_found("The file is no longer open in the editor"),
         );
         errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
+        let closing = closed_document_uris(core, &key, file_ids);
+        for uri in closing {
+            let closed = core.close_language_document(&key, &uri);
+            errors::log_if_failed("engine.lsp_close_document_failed", closed);
+        }
     }
     release_all_idle(core);
+}
+
+/// The documents of `file_ids` that no open pane shows, in a server that another open file uses.
+fn closed_document_uris(core: &Core, key: &str, file_ids: &[String]) -> Vec<String> {
+    let Some(server) = core
+        .languages
+        .get(key)
+        .filter(|server| serves_open_file(core, server))
+    else {
+        return Vec::new();
+    };
+    server
+        .documents
+        .iter()
+        .filter(|(uri, document)| {
+            file_ids.contains(&document.file_id)
+                && !open_editor_files(core).any(|file| {
+                    file.file_id == document.file_id
+                        || (file.workspace_id == server.workspace_id
+                            && file.language == server.language
+                            && super::runtime::file_uri(
+                                Path::new(&server.root),
+                                &file.relative_path,
+                            )
+                            .is_ok_and(|open_uri| open_uri == **uri))
+                })
+        })
+        .map(|(uri, _)| uri.clone())
+        .collect()
 }
 
 /// The files the editor holds for the pane `pane_id`: what a close of the pane leaves behind.
