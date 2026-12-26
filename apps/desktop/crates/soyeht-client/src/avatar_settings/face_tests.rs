@@ -258,3 +258,45 @@ fn picking_another_service_empties_the_key_field_and_a_service_that_left_resets_
         Some("local")
     );
 }
+
+#[test]
+fn empty_models_with_a_failure_is_not_installed_and_offers_no_build() {
+    let mut state = opened(true);
+    state.apply(crate::Event::Notification {
+        name: EventName::AvatarModelsChanged,
+        params: json!({"models": [], "installing": false, "failure": "build_program_missing"}),
+    });
+    let face = state.avatar_face_state().unwrap();
+    assert_eq!(
+        face.caption,
+        crate::avatar_build::failure_text("build_program_missing")
+    );
+    assert!(!matches!(
+        face.action,
+        FaceAction::MakeFace | FaceAction::TryAgain
+    ));
+}
+
+#[test]
+fn removing_the_key_at_the_default_address_sends_that_address() {
+    let mut state = opened(true);
+    let default_endpoint = "https://images.example.com/v1";
+    says(
+        &mut state,
+        Event::FaceRead {
+            providers: vec![provider(
+                "cloud",
+                true,
+                Some(default_endpoint),
+                &["images.example.com:443", "custom.example.com:443"],
+            )],
+            models: models(true, false),
+        },
+    );
+    assert!(state.avatar_face_has_key());
+    let effects = state.avatar_face_clear_key();
+    assert!(matches!(
+        sent(&effects)[..],
+        [AvatarCommand::ClearKey { endpoint: Some(address), .. }] if address == default_endpoint
+    ));
+}

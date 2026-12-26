@@ -19,6 +19,9 @@ pub fn sample_line(name: &str) -> String {
 /// What the voice test says when the chosen voice is not ready.
 pub const VOICE_TEST_NOT_READY: &str = "Choose a voice that is ready first.";
 
+/// Shown when another device updated the binding while this screen was open.
+pub const STALE_VERSION: &str = "This workspace's avatar was changed elsewhere; the new settings were loaded and your changes were kept, so you can save again.";
+
 /// The languages a recognizer is offered in (`x-clientPolicy.voice.cloudDefaultLanguages`), each in its
 /// own words. This app has no system locale to ask, as the Mac's `Locale` does, so it names a
 /// language as the Mac names it in its own tag.

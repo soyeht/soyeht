@@ -86,6 +86,11 @@ struct AgentComposerAttachmentRow: View {
           items: attachments.items.map(AgentAttachmentPresentation.init(draft:)), style: style,
           remove: { id in UUID(uuidString: id).map(attachments.remove) })
       }
+      if attachments.isPreparing {
+        Text("Adding files…")
+          .font(style.captionFont)
+          .foregroundStyle(style.secondary)
+      }
       if let notice = attachments.notice {
         Label(notice, systemImage: "exclamationmark.triangle").font(style.captionFont)
           .foregroundStyle(style.warning)
@@ -110,7 +115,7 @@ struct AgentAttachButton: View {
       .fileImporter(
         isPresented: $importing, allowedContentTypes: [.item], allowsMultipleSelection: true
       ) { result in
-        if case .success(let urls) = result { attachments.attach(urls: urls) }
+        attachments.handleImport(result)
       }
   }
 
@@ -151,12 +156,34 @@ struct AgentAttachButton: View {
       .onChange(of: photos) { _, picked in
         guard !picked.isEmpty else { return }
         photos = []
-        Task {
+        let timeout = attachments.loadTimeout
+        attachments.stageBatch {
+          var results: [AgentAttachmentResult] = []
           for item in picked {
-            guard let data = try? await item.loadTransferable(type: Data.self) else { continue }
-            let type = item.supportedContentTypes.first { $0.conforms(to: .image) } ?? .jpeg
-            attachments.attach(data: data, type: type, name: nil)
+            let data = await AgentComposerAttachments.loadWithin(timeout) { finish, setCancel in
+              let task = Task {
+                let loaded: Data?
+                do {
+                  loaded = try await item.loadTransferable(type: Data.self)
+                } catch {
+                  loaded = nil
+                }
+                finish(loaded)
+              }
+              setCancel { task.cancel() }
+            }
+            guard let data else {
+              results.append(.failure(.unreadable(name: "Photo")))
+              continue
+            }
+            results.append(
+              await Task.detached(priority: .userInitiated) {
+                Result { () throws(AgentAttachmentRejection) in
+                  try AgentAttachmentStaging.stageImage(data, name: "Photo")
+                }
+              }.value)
           }
+          return results
         }
       }
     }
@@ -200,6 +227,11 @@ struct AgentAttachmentDropTarget: ViewModifier {
         .onChange(of: isFocused, initial: true) { _, focused in
           focused ? install() : uninstall()
         }
+        .onChange(of: ObjectIdentifier(attachments)) {
+          // Another pane in the same place: the paste goes to its composer.
+          uninstall()
+          if isFocused { install() }
+        }
         .onDisappear(perform: uninstall)
     }
 
@@ -215,7 +247,9 @@ struct AgentAttachmentDropTarget: ViewModifier {
       monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
         guard
           Self.isPasteKey(
-            characters: event.charactersIgnoringModifiers, modifiers: event.modifierFlags),
+            // What the key means with Command held: V also on a keyboard that writes no Latin.
+            characters: event.characters(byApplyingModifiers: .command),
+            modifiers: event.modifierFlags),
           let source = event.window.map(ObjectIdentifier.init)
         else { return event }
         let consumed = MainActor.assumeIsolated {

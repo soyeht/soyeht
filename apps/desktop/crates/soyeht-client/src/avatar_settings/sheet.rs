@@ -43,6 +43,8 @@ pub struct Intake {
     pub failure: Option<String>,
     /// A picture is being read or added.
     pub working: bool,
+    /// The name this picture was last sent under, and the key of that request.
+    pub(crate) attempt: Option<(String, String)>,
 }
 
 /// Where a save is.
@@ -67,6 +69,8 @@ pub struct Sheet {
     pub face: super::FaceDraft,
     /// The workspace had an avatar when the screen opened: it changes it instead of giving one.
     pub has_binding: bool,
+    /// Waiting for `avatar.list` after a `stale_version` refusal to merge the engine's latest.
+    pub(crate) stale_reload: bool,
 }
 
 impl Sheet {
@@ -92,7 +96,16 @@ impl Sheet {
             saving: Saving::No,
             face: super::FaceDraft::default(),
             has_binding: binding.is_some(),
+            stale_reload: false,
         }
+    }
+
+    /// Takes `binding` for fields the person did not touch and keeps their edits.
+    pub(crate) fn merge_remote(&mut self, binding: &AvatarBinding) {
+        let remote = Draft::of_binding(binding);
+        self.draft = self.draft.merged(&self.saved, &remote);
+        self.saved = remote;
+        self.has_binding = true;
     }
 
     /// What a workspace with no avatar starts from, for what was not there when the screen opened:
@@ -313,6 +326,7 @@ impl Sheet {
             Ok(picture) => {
                 self.intake.face = picture.face();
                 self.intake.picture = Some(picture);
+                self.intake.attempt = None;
                 self.intake.failure = None;
                 if self.intake.name.trim().is_empty() {
                     self.intake.name = file_name

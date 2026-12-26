@@ -21,6 +21,9 @@ import SoyehtProtocol
 
   @ObservationIgnored private let client: EngineClient
   @ObservationIgnored private let cache: AvatarPictureCache
+  /// The idempotency key of the current `(name, picture)` attempt, reused on retry.
+  @ObservationIgnored private var pendingAttempt:
+    (name: String, picture: AvatarPicture, key: String)?
 
   public init(client: EngineClient, cache: AvatarPictureCache = AvatarPictureCache()) {
     self.client = client
@@ -92,12 +95,20 @@ import SoyehtProtocol
   /// Adds the chosen picture to the library. Returns the new avatar, or nil with `failure` set.
   public func add() async -> Avatar? {
     guard canAdd, let picture else { return nil }
+    let attemptName = trimmedName
+    let key: String
+    if let pending = pendingAttempt, pending.name == attemptName, pending.picture == picture {
+      key = pending.key
+    } else {
+      key = UUID().uuidString
+      pendingAttempt = (attemptName, picture, key)
+    }
     isWorking = true
     failure = nil
     defer { isWorking = false }
     do {
       let created = try await client.avatars.create(
-        name: trimmedName, picture: picture, cache: cache, through: client)
+        name: attemptName, picture: picture, cache: cache, idempotencyKey: key, through: client)
       discard()
       return created
     } catch {
@@ -116,5 +127,6 @@ import SoyehtProtocol
     face = nil
     name = ""
     failure = nil
+    pendingAttempt = nil
   }
 }

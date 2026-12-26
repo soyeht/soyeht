@@ -516,7 +516,10 @@ fn a_message_with_sent_bytes_and_a_named_file_that_is_missing_stages_nothing() {
     let params = json!({"paneId":pane,"text":"both","attachments":files,"idempotencyKey":"both"});
     let refused = client.request("pane.prompt", params);
     let said = refused["error"]["message"].as_str().unwrap_or_default();
-    assert!(said.contains("is not a readable file"), "{refused}");
+    assert!(
+        said.contains("is not a readable file on this computer") && !said.contains("this Mac"),
+        "{refused}"
+    );
     assert!(!rig.path.join("prompt-attachments").exists());
 }
 

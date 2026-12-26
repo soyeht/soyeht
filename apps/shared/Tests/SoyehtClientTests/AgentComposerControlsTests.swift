@@ -118,6 +118,11 @@ private enum Harness {
   #expect(Harness.controls(agent, draft: true).action == .send(enabled: true))
   #expect(Harness.controls(agent, draft: true, connected: false).action == .send(enabled: false))
   #expect(!Harness.controls(agent, draft: true).queuesOnSubmit)
+  let preparing = AgentComposerControls(
+    harnessName: "Claude", agent: agent, state: .idle, usage: nil, hasDraft: true,
+    connected: true, preparingAttachments: true)
+  #expect(preparing.action == .send(enabled: false))
+  #expect(!preparing.canSend)
 }
 
 @Test func aRunningAgentTurnsSendIntoStopAndTypingQueues() {

@@ -14,7 +14,8 @@ mod stage;
 mod vectors;
 
 pub use image_prep::{
-    IMAGE_FALLBACK_NAME, IMAGE_MAXIMUM_BYTES, IMAGE_MAXIMUM_PIXELS, image_file_name, keeps_original,
+    IMAGE_FALLBACK_NAME, IMAGE_MAXIMUM_BYTES, IMAGE_MAXIMUM_DECODE_PIXELS, IMAGE_MAXIMUM_PIXELS,
+    image_file_name, keeps_original,
 };
 pub use kinds::classify;
 pub use size::file_size;
@@ -217,6 +218,7 @@ impl List {
 pub struct Staged {
     list: List,
     notice: Option<String>,
+    preparing: usize,
 }
 
 impl Staged {
@@ -228,13 +230,39 @@ impl Staged {
         self.notice.as_deref()
     }
 
-    /// Whether the composer shows anything of this: a chip or a notice.
+    pub fn is_preparing(&self) -> bool {
+        self.preparing > 0
+    }
+
+    pub fn begin_preparing(&mut self) {
+        if self.preparing == 0 {
+            self.notice = None;
+        }
+        self.preparing += 1;
+    }
+
+    pub fn finish_preparing(&mut self, results: Vec<Result<Draft, Rejection>>) {
+        self.preparing = self.preparing.saturating_sub(1);
+        self.apply(results);
+    }
+
+    pub fn cancel_preparing(&mut self) {
+        self.preparing = self.preparing.saturating_sub(1);
+    }
+
+    /// Whether the composer shows anything of this: a chip, a preparing line, or a notice.
     pub fn is_shown(&self) -> bool {
-        !self.list.is_empty() || self.notice.is_some()
+        !self.list.is_empty() || self.is_preparing() || self.notice.is_some()
     }
 
     pub fn add(&mut self, results: Vec<Result<Draft, Rejection>>) {
-        self.notice = None;
+        if self.preparing == 0 {
+            self.notice = None;
+        }
+        self.apply(results);
+    }
+
+    fn apply(&mut self, results: Vec<Result<Draft, Rejection>>) {
         for result in results {
             if let Err(rejection) = result.and_then(|draft| self.list.add(draft)) {
                 self.notice = Some(rejection.message());
@@ -257,8 +285,9 @@ impl Staged {
     /// since. When they do not all fit in one message the returned ones win, and the notice says
     /// what did not fit.
     pub fn restore(&mut self, returned: Vec<Draft>) {
+        self.notice = None;
         let newer = self.list.take();
-        self.add(returned.into_iter().chain(newer).map(Ok).collect());
+        self.apply(returned.into_iter().chain(newer).map(Ok).collect());
     }
 }
 

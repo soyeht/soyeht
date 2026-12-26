@@ -26,7 +26,8 @@ use gpui::{
 };
 use soyeht_client::{
     agent::{Action, Controls, Menu as ConfigMenu, model_label},
-    attachments::Chip,
+    attachments::{Chip, Staged},
+    composer::can_send,
     harness_picker,
     switch::{self, Phase},
 };
@@ -52,14 +53,24 @@ impl Workbench {
             .and_then(|agent| self.state.harness_name(&agent.harness))
             .map(str::to_owned);
         let has_draft = !field.read(cx).draft().is_blank();
+        let preparing = self.staged(&pane_id).is_some_and(Staged::is_preparing);
         let switching = self.state.switch_status(&pane_id);
-        let controls = Controls::new(pane, context, harness_name.as_deref(), has_draft, connected)
-            .map(|controls| controls.during_switch(switching.as_ref()));
+        let controls = Controls::new(
+            pane,
+            context,
+            harness_name.as_deref(),
+            can_send(has_draft, preparing),
+            connected,
+        )
+        .map(|controls| controls.during_switch(switching.as_ref()));
         let placeholder = controls.as_ref().map_or_else(
             || "Starting the agent\u{2026}".to_owned(),
             |c| c.placeholder.clone(),
         );
-        field.update(cx, |field, _| field.style(palette, &placeholder));
+        field.update(cx, |field, _| {
+            field.style(palette, &placeholder);
+            field.set_submit_blocked(preparing);
+        });
         let focus_id = pane_id.clone();
         let rows = self.slash_rows(&pane_id, cx);
         field.update(cx, |field, _| field.complete_with_list(!rows.is_empty()));
@@ -85,8 +96,8 @@ impl Workbench {
             .into_any_element()
     }
 
-    /// The attachment chips above the message line, and the latest refusal; nothing while there
-    /// is neither.
+    /// The attachment chips above the message line, a plain line while files are being prepared,
+    /// and the latest refusal; nothing while there is none.
     fn attachment_row(
         &mut self,
         pane_id: &str,
@@ -94,34 +105,43 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let staged = self.staged(pane_id).filter(|staged| staged.is_shown())?;
+        let preparing = staged.is_preparing();
         let chips: Vec<Chip> = staged.items().iter().map(Chip::of_draft).collect();
         let notice = staged.notice().map(str::to_owned);
-        let chips = chips.iter().map(|chip| {
-            let (pane_id, chip_id) = (pane_id.to_owned(), chip.id.clone());
-            let remove = row()
-                .id(id("attachment-remove", &chip.id))
+        let strip = (!chips.is_empty()).then(|| {
+            let chips = chips.iter().map(|chip| {
+                let (pane_id, chip_id) = (pane_id.to_owned(), chip.id.clone());
+                let remove = row()
+                    .id(id("attachment-remove", &chip.id))
+                    .flex_none()
+                    .cursor_pointer()
+                    .own_press()
+                    .tooltip(hint(format!("Remove {}", chip.name), palette))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.remove_attachment(&pane_id, &chip_id, cx)
+                    }))
+                    .child(icon(Icon::Close, desktop::INLINE_GLYPH, palette.muted));
+                chip_view(chip, palette).child(remove).into_any_element()
+            });
+            let row = row()
                 .flex_none()
-                .cursor_pointer()
-                .own_press()
-                .tooltip(hint(format!("Remove {}", chip.name), palette))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.remove_attachment(&pane_id, &chip_id, cx)
-                }))
-                .child(icon(Icon::Close, desktop::INLINE_GLYPH, palette.muted));
-            chip_view(chip, palette).child(remove).into_any_element()
+                .gap(px(pane_interior::COMPACT_SPACING))
+                .children(chips);
+            let scroll = self.attachment_scroll(pane_id);
+            sideways_scroller(id("composer-attachments", pane_id), &scroll, row, palette)
+                .flex_none()
         });
-        let strip = row()
-            .flex_none()
-            .gap(px(pane_interior::COMPACT_SPACING))
-            .children(chips);
-        let scroll = self.attachment_scroll(pane_id);
+        let adding = preparing.then(|| {
+            div()
+                .text_size(px(pane_interior::CAPTION_POINT_SIZE))
+                .text_color(rgb(palette.secondary))
+                .child("Adding files\u{2026}")
+        });
         Some(
             column()
                 .gap(px(pane_interior::COMPACT_SPACING))
-                .child(
-                    sideways_scroller(id("composer-attachments", pane_id), &scroll, strip, palette)
-                        .flex_none(),
-                )
+                .children(strip)
+                .children(adding)
                 .children(notice.map(|text| notice_line(&text, palette)))
                 .into_any_element(),
         )
