@@ -61,6 +61,17 @@ import SoyehtWatchRelay
       endOfTurn: Self.best(of: endOfTurn) ?? SilenceEndOfTurn(), options: options)
   }
 
+  /// Updates a running loop with the avatar's current hearing and voice settings.
+  func configure(_ loop: VoiceLoopController, binding: AvatarBinding?, voice: AvatarVoice?) {
+    let engine = recognizer(named: binding?.hearing?.providerId)
+    let language = binding?.hearing?.language ?? engine.languageTag(for: recognizers.language.id)
+    let vocabulary = engine.usesVocabulary ? recognizers.vocabulary.phrases : []
+    let (synthesizer, voiceOptions) = speech(binding: binding, voice: voice)
+    loop.reconfigure(
+      recognizer: { engine.make() }, language: language, vocabulary: vocabulary,
+      synthesizer: synthesizer, voice: voiceOptions)
+  }
+
   /// The voice an avatar speaks with, and what an utterance needs besides its text: the provider
   /// the voice names when this device has it, else the entry that needs nothing installed.
   func speech(binding: AvatarBinding?, voice: AvatarVoice?) -> (

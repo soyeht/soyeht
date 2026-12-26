@@ -669,8 +669,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
   @Test func aDictationMovedToAConversationTheSystemHoldsEndsWithTheReason() async throws {
     let both = Both()
     let (gate, bench, capture, own) = (both.gate, both.bench, both.capture, both.own)
-    var reasons: [String] = []
-    capture.onEnded = { reasons.append($0.localizedDescription) }
+    let ended = Ended(capture)
     capture.start { _ in }
     #expect(await capture.opened())
     let opening = Opening(bench.session)
@@ -678,8 +677,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     #expect(own.stops == 1 && bench.session.foreignCaptureActive)
     bench.deadline.pass()
     await #expect(throws: VoiceAudioError.noInput) { try await opening.outcome() }
-    try await waitUntil { !reasons.isEmpty }
-    #expect(reasons == ["There is no microphone to listen with."])
+    try await ended.forWantOfAMicrophone()
     #expect(own.starts == 1)
     gate.letGo()
     try await bench.idle()
@@ -690,18 +688,13 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     let bench = Bench()
     let (held, next) = (FakeAudioEngine(starting: gate), FakeAudioEngine())
     let engines = Supply(held, next)
-    let capture = MicrophoneCapture(line: bench.line) { engines.next() }
-    var reasons: [String] = []
-    capture.onEnded = { reasons.append($0.localizedDescription) }
-    let heard = Tally()
-    capture.start { _ in heard.add() }
+    let (capture, ended, heard) = bench.dictation(on: engines)
     try await bench.isHeld(at: gate)
     await mainActorRuns()
-    #expect(reasons.isEmpty)
+    #expect(ended.reasons.isEmpty)
     bench.deadline.pass()
     #expect(!(await capture.opened()))
-    try await waitUntil { !reasons.isEmpty }
-    #expect(reasons == ["There is no microphone to listen with."])
+    try await ended.forWantOfAMicrophone()
     gate.letGo()
     try await bench.idle()
     #expect(held.stops == 1)
@@ -715,7 +708,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     try next.deliver()
     #expect(heard.count == 1)
     try await bench.idle()
-    #expect(next.stops == 1 && reasons.count == 1)
+    #expect(next.stops == 1 && ended.reasons.count == 1)
   }
 
   @Test func aDictationDroppedWhileJoinedLeavesTheLoopHearing() throws {
@@ -726,5 +719,82 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     capture = nil
     #expect(!session.foreignCaptureActive)
     #expect(MicrophoneCapture.ownEngineCaptures.isEmpty)
+  }
+
+  @Test func aMicrophoneChangeContinuesOnTheNewDeviceAndFailsWhenNoneCanOpen() async throws {
+    let gate = AudioGate()
+    let bench = Bench()
+    let (first, second, broken) = (
+      FakeAudioEngine(), FakeAudioEngine(), FakeAudioEngine(starting: gate)
+    )
+    let engines = Supply(first, second, broken)
+    let (capture, ended, heard) = bench.dictation(on: engines)
+    #expect(await capture.opened())
+    try first.deliver()
+    #expect(heard.count == 1)
+
+    first.change()
+    try await waitUntil { second.starts == 1 }
+    #expect(first.stops == 1 && ended.reasons.isEmpty)
+    try second.deliver()
+    #expect(heard.count == 2)
+
+    second.change()
+    try await waitUntil { gate.entered == 1 && bench.deadline.armed == 3 }
+    bench.deadline.pass()
+    try await ended.forWantOfAMicrophone()
+    #expect(second.stops == 1)
+    gate.letGo()
+    try await bench.idle()
+    #expect(broken.stops == 1)
+  }
+
+  @Test func aMicrophoneGivesUpAfterThreeSilentOpeningsAndResetsCountWhenAudioArrives() async throws
+  {
+    let bench = Bench()
+    let engines = (0..<6).map { _ in FakeAudioEngine() }
+    let supply = Supply(engines[0], engines[1], engines[2], engines[3], engines[4], engines[5])
+    let (capture, ended, _) = bench.dictation(on: supply)
+    #expect(await capture.opened())
+    // Two silent changes, then audio arrives on engine 2 and resets the count.
+    engines[0].change()
+    try await waitUntil { engines[1].starts == 1 }
+    engines[1].change()
+    try await waitUntil { engines[2].starts == 1 }
+    try engines[2].deliver()
+    engines[2].change()
+    try await waitUntil { engines[3].starts == 1 }
+    #expect(ended.reasons.isEmpty)
+
+    // Three silent openings in a row (engines 3, 4, 5) give up with the error.
+    engines[3].change()
+    try await waitUntil { engines[4].starts == 1 }
+    engines[4].change()
+    try await waitUntil { engines[5].starts == 1 }
+    engines[5].change()
+    try await ended.forWantOfAMicrophone()
+    #expect(supply.taken == 6)
+    try await bench.idle()
+  }
+}
+
+extension Bench {
+  fileprivate func dictation(on engines: Supply) -> (MicrophoneCapture, Ended, Tally) {
+    let capture = MicrophoneCapture(line: line) { engines.next() }
+    let (ended, heard) = (Ended(capture), Tally())
+    capture.start { _ in heard.add() }
+    return (capture, ended, heard)
+  }
+}
+
+/// Why a capture ended, each time it did.
+@MainActor private final class Ended {
+  private(set) var reasons: [String] = []
+  init(_ capture: MicrophoneCapture) {
+    capture.onEnded = { self.reasons.append($0.localizedDescription) }
+  }
+  func forWantOfAMicrophone() async throws {
+    try await waitUntil { !self.reasons.isEmpty }
+    #expect(reasons == ["There is no microphone to listen with."])
   }
 }

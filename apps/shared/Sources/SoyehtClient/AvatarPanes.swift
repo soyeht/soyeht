@@ -28,6 +28,11 @@ import SoyehtProtocol
         let current = client?.avatars.binding(for: pane.workspaceId) ?? binding
         let voice = current.voice ?? client?.avatars.avatar(current.avatarId)?.voice
         return kit.makeLoop(binding: current, voice: voice)
+      },
+      updateLoop: { [weak client] loop in
+        let current = client?.avatars.binding(for: pane.workspaceId) ?? binding
+        let voice = current.voice ?? client?.avatars.avatar(current.avatarId)?.voice
+        kit.configure(loop, binding: current, voice: voice)
       })
     sessions[pane.paneId] = made
     return made
@@ -97,6 +102,14 @@ import SoyehtProtocol
 
   func faceCaption(of avatarId: String) -> String {
     client?.avatars.faceCaption(for: avatarId) ?? AvatarBuildText.noPicture
+  }
+
+  func voiceSettings(for paneId: String) -> AvatarVoiceSettings? {
+    guard let pane = client?.pane(paneId), let binding = client?.avatars.binding(of: pane) else {
+      return nil
+    }
+    let voice = binding.voice ?? client?.avatars.avatar(binding.avatarId)?.voice
+    return AvatarVoiceSettings(hearing: binding.hearing, voice: voice)
   }
 
   func follow(_ paneId: String, viewer: AgentPaneViewer, _ following: Bool) {

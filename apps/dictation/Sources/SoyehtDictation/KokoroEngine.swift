@@ -57,14 +57,11 @@ public enum KokoroEngine {
     func synthesize(_ text: String, options: SpeechSynthesisOptions) async throws
       -> SynthesizedSpeech
     {
-      guard let model = holder.current else { throw Failure.notReady }
+      guard let model = try await holder.ready() else { throw Failure.notReady }
       let pieces = KokoroTextWindow.split(
         text, maxCharacters: KokoroTextWindow.limit(forSpeed: options.speed))
       guard !pieces.isEmpty else { throw SpeechSynthesisError.emptyText }
-      let voice = options.voice ?? KokoroVoices.all[0].id
-      guard options.language.map({ $0.lowercased().hasPrefix("en") }) ?? true,
-        model.availableVoices.contains(voice)
-      else { throw SpeechSynthesisError.noVoice }
+      let voice = try Self.voice(for: options, available: model.availableVoices)
 
       let rate = KokoroTTSModel.outputSampleRate
       let silence = [Float](repeating: 0, count: Int(gap * Double(rate)))
@@ -78,6 +75,22 @@ public enum KokoroEngine {
       }
       guard !samples.isEmpty else { throw SpeechSynthesisError.noAudio }
       return SynthesizedSpeech(samples: samples, sampleRate: rate)
+    }
+
+    /// An explicit voice always wins over the hearing language; the language check applies only
+    /// when choosing the fallback English voice.
+    static func voice(
+      for options: SpeechSynthesisOptions, available: some Collection<String>
+    ) throws -> String {
+      if let id = options.voice {
+        guard available.contains(id) else { throw SpeechSynthesisError.noVoice }
+        return id
+      }
+      let fallback = KokoroVoices.all[0].id
+      guard options.language.map({ $0.lowercased().hasPrefix("en") }) ?? true,
+        available.contains(fallback)
+      else { throw SpeechSynthesisError.noVoice }
+      return fallback
     }
   }
 }
