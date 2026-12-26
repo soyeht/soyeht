@@ -53,10 +53,11 @@ public struct AgentPasteboardContent: Sendable {
       }
     }
     guard let image else { return [] }
-    guard let draft = AgentAttachmentStaging.image(image.data, type: image.type, name: nil) else {
-      return [.failure(.unreadable(name: AgentAttachmentStaging.fallbackImageName))]
-    }
-    return [.success(draft)]
+    return [
+      Result { () throws(AgentAttachmentRejection) in
+        try AgentAttachmentStaging.stageImage(image.data, name: nil)
+      }
+    ]
   }
 }
 
@@ -81,7 +82,8 @@ public struct AgentPasteboardContent: Sendable {
     /// Whether the pasteboard holds something to attach. It reads only the kinds
     /// of content, so it never triggers the system's paste permission prompt.
     @MainActor public static func hasAttachableContent(_ pasteboard: UIPasteboard) -> Bool {
-      pasteboard.hasImages || pasteboard.hasURLs
+      pasteboard.hasImages
+        || pasteboard.contains(pasteboardTypes: [UTType.fileURL.identifier])
     }
 
     /// Read only from the explicit Paste attachment action, so text is not offered.

@@ -8,4 +8,4 @@ mod prompt;
 
 pub use beat::DraftBeat;
 pub use kept::KeptDrafts;
-pub use prompt::{ReturnedPrompt, Submission, returned_text};
+pub use prompt::{ReturnedPrompt, Submission, can_send, returned_text};

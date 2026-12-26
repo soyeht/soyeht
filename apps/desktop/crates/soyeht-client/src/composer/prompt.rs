@@ -36,6 +36,12 @@ pub struct ReturnedPrompt {
     pub attachments: Vec<Draft>,
 }
 
+/// Whether the composer may send right now: there is text to send and no files are being
+/// prepared. Both the Send button and Return follow this rule.
+pub fn can_send(has_draft: bool, preparing_attachments: bool) -> bool {
+    has_draft && !preparing_attachments
+}
+
 /// What the composer holds once `returned`, a message the engine did not take, is back and
 /// `newer` is what was typed since: the returned text, a blank line, then the newer text, which is
 /// never overwritten.
@@ -287,6 +293,14 @@ mod tests {
         let names: Vec<_> = staged.items().iter().map(|d| d.name.as_str()).collect();
         assert_eq!(names, ["sent", "newer"]);
         assert!(staged.notice().is_none());
+    }
+
+    #[test]
+    fn send_is_off_while_attachments_are_being_prepared() {
+        assert!(!can_send(false, false));
+        assert!(can_send(true, false));
+        assert!(!can_send(true, true));
+        assert!(!can_send(false, true));
     }
 
     #[test]

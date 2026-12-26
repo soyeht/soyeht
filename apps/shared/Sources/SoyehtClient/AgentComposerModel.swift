@@ -90,7 +90,7 @@ public struct AgentComposerControls: Equatable, Sendable {
   public init(
     harnessName: String, agent: AgentSession?, state: PaneState?, usage: TokenUsage?,
     hasDraft: Bool, connected: Bool, catalogue: [ModelInfo] = [],
-    switching: HarnessSwitchStatus? = nil
+    switching: HarnessSwitchStatus? = nil, preparingAttachments: Bool = false
   ) {
     self.harnessName = harnessName
     let options = agent?.options ?? []
@@ -108,7 +108,7 @@ public struct AgentComposerControls: Equatable, Sendable {
     contextFraction = usage.flatMap(Self.fraction)
     let running = state?.isTurnRunning ?? false
     let starting = switching.flatMap { $0.kind == .starting ? $0.title : nil }
-    canSend = hasDraft && connected && starting == nil
+    canSend = hasDraft && connected && starting == nil && !preparingAttachments
     action =
       running && starting == nil
       ? .stop(enabled: state != .cancelling && connected)

@@ -56,7 +56,7 @@ private func temporaryFile(_ name: String, contents: Data) throws -> URL {
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
   let url = directory.appendingPathComponent(name)
   try contents.write(to: url)
-  return url
+  return url.resolvingSymlinksInPath()
 }
 
 /// Staging finishes off the main actor.
@@ -170,13 +170,13 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
 
 @Test func tiffAndOversizedImagesAreReencodedForTheAgent() throws {
   let tiff = try picture(width: 300, height: 200, as: .tiff)
-  let converted = try #require(AgentAttachmentStaging.image(tiff, type: .tiff, name: nil))
+  let converted = try #require(try AgentAttachmentStaging.prepareImageData(tiff, name: nil))
   #expect(["image/png", "image/jpeg"].contains(converted.mimeType))
   #expect(converted.name.hasPrefix("Pasted image."))
   #expect(converted.name.hasSuffix(converted.mimeType == "image/png" ? ".png" : ".jpeg"))
 
   let large = try picture(width: 3_000, height: 2_000, as: .png, noise: true)
-  let prepared = try #require(AgentAttachmentStaging.image(large, type: .png, name: "big.png"))
+  let prepared = try #require(try AgentAttachmentStaging.prepareImageData(large, name: "big.png"))
   guard case .bytes(let bytes) = prepared.source else {
     Issue.record("an image is sent as bytes")
     return
@@ -184,7 +184,7 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
   #expect(try pixelSize(bytes) <= AgentAttachmentStaging.maximumImagePixels)
   #expect(bytes.count <= AgentAttachmentStaging.maximumImageBytes)
   #expect(prepared.name.hasPrefix("big."))
-  #expect(AgentAttachmentStaging.image(Data("not an image".utf8), type: .png, name: nil) == nil)
+  #expect(try AgentAttachmentStaging.prepareImageData(Data("not an image".utf8), name: nil) == nil)
 }
 
 @Test func pasteAttachesFilesAndImagesAndLeavesTextToTheTextView() throws {
@@ -274,6 +274,15 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
     #expect(composer.take().count == 1)
     #expect(composer.items.isEmpty)
   }
+
+  @Test func fileReferenceURLBecomesItsRealPath() throws {
+    let file = try temporaryFile("reference.pdf", contents: Data("%PDF-1.7".utf8))
+    let refURL = (file as NSURL).fileReferenceURL()
+    let unwrapped = try #require(refURL)
+    let staged = try AgentAttachmentStaging.file(at: unwrapped, linkHostFiles: true)
+    #expect(staged.name == "reference.pdf")
+    #expect(staged.source == .hostFile(file.standardizedFileURL.path))
+  }
 #endif
 
 @MainActor @Test func droppedFilesAndImagesAttachButPaneDragsAreLeftAlone() async throws {
@@ -293,7 +302,184 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
   let image = NSItemProvider(item: png as NSData, typeIdentifier: UTType.png.identifier)
   let dropped = try #require(NSItemProvider(contentsOf: file))
   #expect(composer.attach(providers: [dropped, image]))
+  #expect(composer.isPreparing)
   try await waitForAttachments(composer, count: 2)
-  #expect(Set(composer.items.map(\.kind)) == [.file, .image])
+  #expect(!composer.isPreparing)
+  #expect(composer.items.map(\.kind) == [.file, .image])
   #expect(composer.items.contains { $0.source == .hostFile(file.standardizedFileURL.path) })
+}
+
+@MainActor @Test func droppedBatchKeepsOrderAndNoticeAboutRefusedItem() async throws {
+  let composer = AgentComposerAttachments(linkHostFiles: true)
+  let empty = try temporaryFile("empty.txt", contents: Data())
+  let good = try temporaryFile("good.txt", contents: Data("ok".utf8))
+  let first = try #require(NSItemProvider(contentsOf: empty))
+  let second = try #require(NSItemProvider(contentsOf: good))
+  #expect(composer.attach(providers: [first, second]))
+  await settle { !composer.isPreparing }
+  #expect(composer.items.map(\.name) == ["good.txt"])
+  #expect(composer.notice == "empty.txt is empty.")
+}
+
+@Test func emptyUnreadableAndPipeFilesAreRefusedWhenAdded() throws {
+  let empty = try temporaryFile("empty.txt", contents: Data())
+  for link in [true, false] {
+    #expect(throws: AgentAttachmentRejection.empty(name: "empty.txt")) {
+      try AgentAttachmentStaging.file(at: empty, linkHostFiles: link)
+    }
+  }
+  let secret = try temporaryFile("secret.txt", contents: Data("hi".utf8))
+  try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: secret.path)
+  defer {
+    // ignored: cleanup of temporary test file permissions.
+    try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: secret.path)
+  }
+  if FileHandle(forReadingAtPath: secret.path) == nil {
+    for link in [true, false] {
+      #expect(throws: AgentAttachmentRejection.unreadable(name: "secret.txt")) {
+        try AgentAttachmentStaging.file(at: secret, linkHostFiles: link)
+      }
+    }
+  }
+  let pipeDir = FileManager.default.temporaryDirectory.appendingPathComponent(
+    "pipe-\(UUID().uuidString)")
+  try FileManager.default.createDirectory(at: pipeDir, withIntermediateDirectories: true)
+  let pipe = pipeDir.appendingPathComponent("fifo")
+  #expect(mkfifo(pipe.path, 0o600) == 0)
+  for link in [true, false] {
+    #expect(throws: AgentAttachmentRejection.unreadable(name: "fifo")) {
+      try AgentAttachmentStaging.file(at: pipe, linkHostFiles: link)
+    }
+  }
+}
+
+@Test func undecodableImagesGoAsOrdinaryFilesAndPixelBombsAreRefused() throws {
+  let svg = try temporaryFile(
+    "icon.svg", contents: Data("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".utf8))
+  let broken = try temporaryFile("broken.png", contents: Data("not a png".utf8))
+  for url in [svg, broken] {
+    for link in [true, false] {
+      let draft = try AgentAttachmentStaging.file(at: url, linkHostFiles: link)
+      #expect(draft.kind == .file, "\(url.lastPathComponent) link=\(link)")
+    }
+  }
+  let fromBytes = try AgentAttachmentStaging.bytes(
+    Data("not a png".utf8), name: "broken.png", type: .png)
+  #expect(fromBytes.kind == .file)
+
+  // Real 7_072 x 7_072 (> 50M pixels) 8-bit grayscale PNG so ImageIO reads its header.
+  let gray = try #require(
+    CGContext(
+      data: nil, width: 7_072, height: 7_072, bitsPerComponent: 8, bytesPerRow: 0,
+      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+  let bigImage = try #require(gray.makeImage())
+  let encoded = NSMutableData()
+  let dest = try #require(
+    CGImageDestinationCreateWithData(encoded, UTType.png.identifier as CFString, 1, nil))
+  CGImageDestinationAddImage(dest, bigImage, nil)
+  #expect(CGImageDestinationFinalize(dest))
+  let png = encoded as Data
+  let bomb = try temporaryFile("bomb.png", contents: png)
+  for link in [true, false] {
+    #expect(throws: AgentAttachmentRejection.tooLarge(name: "bomb.png")) {
+      try AgentAttachmentStaging.file(at: bomb, linkHostFiles: link)
+    }
+  }
+  #expect(throws: AgentAttachmentRejection.tooLarge(name: "bomb.png")) {
+    try AgentAttachmentStaging.bytes(png, name: "bomb.png", type: .png)
+  }
+}
+
+@Test func symlinkToRegularFileAttachesWhileSymlinkToFolderOrPipeIsRefused() throws {
+  let target = try temporaryFile("real.txt", contents: Data("hello".utf8))
+  let dir = target.deletingLastPathComponent()
+  let link = dir.appendingPathComponent("link.txt")
+  try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+  let linked = try AgentAttachmentStaging.file(at: link, linkHostFiles: true)
+  #expect(linked.name == "link.txt" && linked.source == .hostFile(target.standardizedFileURL.path))
+  let remote = try AgentAttachmentStaging.file(at: link, linkHostFiles: false)
+  #expect(remote.source == .bytes(Data("hello".utf8)))
+
+  let dirLink = dir.appendingPathComponent("folder-link")
+  try FileManager.default.createSymbolicLink(at: dirLink, withDestinationURL: dir)
+  #expect(throws: AgentAttachmentRejection.folder(name: "folder-link")) {
+    try AgentAttachmentStaging.file(at: dirLink, linkHostFiles: true)
+  }
+}
+
+@Test func pictureWithWrongExtensionUsesContentType() throws {
+  let bmp = try picture(width: 24, height: 24, as: .bmp)
+  let fakeBmp = try temporaryFile("actually_bmp.png", contents: bmp)
+  let reencoded = try AgentAttachmentStaging.file(at: fakeBmp, linkHostFiles: false)
+  #expect(["image/png", "image/jpeg"].contains(reencoded.mimeType))
+  guard case .bytes(let reencodedBytes) = reencoded.source else {
+    Issue.record("expected image bytes")
+    return
+  }
+  let source = try #require(CGImageSourceCreateWithData(reencodedBytes as CFData, nil))
+  #expect((CGImageSourceGetType(source) as String?) != UTType.bmp.identifier)
+
+  let jpeg = try picture(width: 24, height: 24, as: .jpeg)
+  let fakeJpeg = try temporaryFile("actually_jpeg.png", contents: jpeg)
+  let kept = try AgentAttachmentStaging.file(at: fakeJpeg, linkHostFiles: false)
+  #expect(kept.mimeType == "image/jpeg" && kept.name == "actually_jpeg.jpeg")
+}
+
+@Test func imageOverByteLimitIsDownscaledOnLocalAndRemote() throws {
+  let bmp = try picture(width: 2_200, height: 1_800, as: .bmp)
+  #expect(bmp.count > ProtocolLimits.promptAttachmentBytes)
+  let url = try temporaryFile("huge.bmp", contents: bmp)
+  for link in [true, false] {
+    let draft = try AgentAttachmentStaging.file(at: url, linkHostFiles: link)
+    #expect(draft.kind == .image)
+    guard case .bytes(let bytes) = draft.source else {
+      Issue.record("expected downscaled image bytes")
+      return
+    }
+    #expect(bytes.count <= ProtocolLimits.promptAttachmentBytes)
+    #expect(draft.thumbnail != nil)
+  }
+}
+
+@MainActor @Test func overlappingAdditionsPreserveEarlierRefusalNotice() async throws {
+  let composer = AgentComposerAttachments(linkHostFiles: false)
+  composer.stageBatch { [.failure(.empty(name: "first.txt"))] }
+  composer.stageBatch {
+    // ignored: short delay lets the first batch finish before the second.
+    try? await Task.sleep(for: .milliseconds(30))
+    return [.success(draft(bytes: 4, name: "second.bin"))]
+  }
+  await settle { !composer.isPreparing }
+  #expect(composer.items.map(\.name) == ["second.bin"])
+  #expect(composer.notice == "first.txt is empty.")
+
+  composer.stageBatch { [.success(draft(bytes: 4, name: "third.bin"))] }
+  await settle { !composer.isPreparing }
+  #expect(composer.notice == nil)
+}
+
+@MainActor @Test func hangingDroppedItemTimesOutAsUnreadable() async throws {
+  let composer = AgentComposerAttachments(linkHostFiles: true, loadTimeout: .milliseconds(40))
+  let hanging = NSItemProvider()
+  hanging.suggestedName = "hanging.png"
+  hanging.registerDataRepresentation(forTypeIdentifier: UTType.png.identifier, visibility: .all) {
+    _ in nil
+  }
+  #expect(composer.attach(providers: [hanging]))
+  #expect(composer.isPreparing)
+  await settle { !composer.isPreparing }
+  #expect(composer.items.isEmpty)
+  #expect(composer.notice == "hanging.png could not be read.")
+}
+
+@MainActor @Test func filePickerFailureIsReportedAndCancelIsSilent() {
+  let composer = AgentComposerAttachments(linkHostFiles: true)
+  composer.handleImport(.failure(CancellationError()))
+  #expect(composer.notice == nil)
+  composer.handleImport(
+    .failure(NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)))
+  #expect(composer.notice == nil)
+  composer.handleImport(
+    .failure(NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "denied"])))
+  #expect(composer.notice?.contains("denied") == true)
 }
