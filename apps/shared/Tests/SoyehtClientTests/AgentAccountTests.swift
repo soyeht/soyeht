@@ -203,6 +203,63 @@ private func pane(_ id: String, agent: AgentSession?, state: PaneState = .idle) 
   #expect(client.agentPanes["pane-agent"]?.signInFailure == nil)
 }
 
+@MainActor @Test func switchingTheHarnessClearsASignInFailure() throws {
+  let client = EngineClient(socket: "/tmp/sn-agent-account-switch/engine.sock")
+  let paneId = "pane-agent"
+  let failure = "Sign-in was cancelled."
+
+  try client.applyAgentEvent(
+    .paneAuthFinished,
+    .encoded(
+      PaneAuthFinishedEvent(
+        eventId: "1", at: "2026-10-07T00:00:00Z", paneId: paneId, ok: false, reason: failure)))
+  #expect(client.agentPanes[paneId]?.signInFailure == failure)
+
+  try client.applyAgentEvent(
+    .paneHarnessSwitchDone,
+    .encoded(
+      PaneHarnessSwitchDoneEvent(
+        eventId: "2", at: "2026-10-07T00:00:01Z", paneId: paneId,
+        fromHarness: "first", toHarness: "second", newSessionId: "session-2",
+        markerSeq: "9")))
+  #expect(client.agentPanes[paneId]?.signInFailure == nil)
+  #expect(
+    AgentSignInState(
+      agent: agent(), authMethods: client.agentPanes[paneId]?.authMethods ?? [],
+      failure: client.agentPanes[paneId]?.signInFailure) == .hidden)
+}
+
+@Test func composerConfigurabilityMatchesConnectionOperationAndSwitchState() {
+  let modelOp = ConfigOperation(
+    operationId: "operation", configId: "model", value: .v0("x"),
+    startedAt: "2026-10-07T00:00:00Z")
+  let starting = HarnessSwitchStatus(kind: .starting, title: "Starting Codex…", detail: nil)
+  let ready = AgentComposerControls(
+    harnessName: "Claude", agent: agent(), state: .idle, usage: nil, hasDraft: true,
+    connected: true)
+  #expect(ready.configurable)
+  #expect(AgentComposerControls.isConfigurable(connected: true, operation: nil, switching: false))
+
+  let offline = AgentComposerControls(
+    harnessName: "Claude", agent: agent(), state: .idle, usage: nil, hasDraft: true,
+    connected: false)
+  #expect(!offline.configurable)
+  #expect(!AgentComposerControls.isConfigurable(connected: false, operation: nil, switching: false))
+
+  let busy = AgentComposerControls(
+    harnessName: "Claude", agent: agent(operation: modelOp), state: .idle, usage: nil,
+    hasDraft: true, connected: true)
+  #expect(!busy.configurable)
+  #expect(
+    !AgentComposerControls.isConfigurable(connected: true, operation: modelOp, switching: false))
+
+  let switching = AgentComposerControls(
+    harnessName: "Claude", agent: agent(), state: .idle, usage: nil, hasDraft: true,
+    connected: true, switching: starting)
+  #expect(!switching.configurable)
+  #expect(!AgentComposerControls.isConfigurable(connected: true, operation: nil, switching: true))
+}
+
 @Test func reconnectWaitsLongerAfterEachRefusalUpToACeilingAndStartsOverAfterAConnection() {
   var backoff = ReconnectBackoff()
   let waits = (0..<8).map { _ in backoff.next() }

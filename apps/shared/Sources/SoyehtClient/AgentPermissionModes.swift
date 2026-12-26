@@ -83,7 +83,12 @@ extension EngineClient {
   }
 
   public func cyclePermissionMode(_ paneId: String) {
-    guard let next = permissionModes(paneId: paneId)?.nextInCycle else { return }
+    guard
+      AgentComposerControls.isConfigurable(
+        connected: connected, operation: pane(paneId)?.agent?.operation,
+        switching: HarnessSwitchModel.isSwitching(agentPanes[paneId]?.harnessSwitch)),
+      let next = permissionModes(paneId: paneId)?.nextInCycle
+    else { return }
     setPermissionMode(paneId, to: next.id)
   }
 
