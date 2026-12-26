@@ -101,30 +101,40 @@ pub fn is_pending(requests: &[Request], workspace_id: &str, pane_id: &str, ident
     })
 }
 
-/// Tells which requests are new. Retaining what was seen keeps a reconnect from announcing it
-/// again.
+/// Tells which requests are new and which left the pending set. Retaining what was seen keeps a
+/// reconnect from announcing it again.
 #[derive(Debug, Default)]
 pub struct Cursor {
     seen: HashSet<String>,
+    active: HashSet<String>,
     seeded: bool,
 }
 
 impl Cursor {
-    /// The requests of `current` the person has not been told about. While the engine is out of
-    /// reach nothing is new, and the first connected view only seeds the cursor.
-    pub fn new_requests(&mut self, current: &[Request], connected: bool) -> Vec<Request> {
+    /// What changed in `current` since the last connected view: requests not seen before, and
+    /// identities that were pending and are no longer. While the engine is out of reach nothing
+    /// changes, and the first connected view only seeds the cursor.
+    pub fn update(&mut self, current: &[Request], connected: bool) -> (Vec<Request>, Vec<String>) {
         if !connected {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
-        let first = !self.seeded;
-        self.seeded = true;
+        let current_ids: HashSet<String> = current.iter().map(Request::identity).collect();
+        if !self.seeded {
+            self.seeded = true;
+            self.seen.extend(current_ids.iter().cloned());
+            self.active = current_ids;
+            return (Vec::new(), Vec::new());
+        }
         let new: Vec<Request> = current
             .iter()
             .filter(|request| !self.seen.contains(&request.identity()))
             .cloned()
             .collect();
-        self.seen.extend(current.iter().map(Request::identity));
-        if first { Vec::new() } else { new }
+        let mut settled: Vec<String> = self.active.difference(&current_ids).cloned().collect();
+        settled.sort();
+        self.seen.extend(current_ids.iter().cloned());
+        self.active = current_ids;
+        (new, settled)
     }
 }
 
@@ -244,7 +254,7 @@ mod tests {
                     .iter()
                     .map(|identity| request(identity, "w"))
                     .collect();
-                let new = cursor.new_requests(&current, step["connected"].as_bool().unwrap());
+                let (new, _) = cursor.update(&current, step["connected"].as_bool().unwrap());
                 let identities: Vec<String> = new.iter().map(Request::identity).collect();
                 assert_eq!(
                     identities,
@@ -318,5 +328,33 @@ mod tests {
                 text(&item["name"])
             );
         }
+    }
+
+    #[test]
+    fn the_cursor_reports_settled_requests_only_while_connected() {
+        let mut cursor = Cursor::default();
+        let first = request("a:1:p", "w");
+        let second = request("b:1:q", "w");
+
+        let (new, settled) = cursor.update(std::slice::from_ref(&first), true);
+        assert!(new.is_empty() && settled.is_empty());
+
+        // A lost connection takes nothing away.
+        let (new, settled) = cursor.update(&[], false);
+        assert!(new.is_empty() && settled.is_empty());
+
+        // Reconnecting with a new request and the first gone reports both.
+        let (new, settled) = cursor.update(std::slice::from_ref(&second), true);
+        assert_eq!(
+            new.iter().map(Request::identity).collect::<Vec<_>>(),
+            ["b:1:q"]
+        );
+        assert_eq!(settled, ["a:1:p"]);
+
+        // Answering the remaining request settles it once.
+        let (new, settled) = cursor.update(&[], true);
+        assert!(new.is_empty() && settled == ["b:1:q"]);
+        let (new, settled) = cursor.update(&[], true);
+        assert!(new.is_empty() && settled.is_empty());
     }
 }

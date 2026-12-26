@@ -40,6 +40,12 @@ struct GeneralPreferencesPanel: View {
       )
       .tint(MacTheme.accent)
       .accessibilityIdentifier("agent-attention-notifications")
+      if notifications.blockedBySystem {
+        Text("Turned off for Soyeht in System Settings > Notifications.")
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+          .accessibilityIdentifier("agent-attention-notifications-blocked")
+      }
       Text(
         "On by default. Tabs and the app bar still show requests; "
           + "Dock badges depend on macOS notification settings."
@@ -53,6 +59,11 @@ struct GeneralPreferencesPanel: View {
     }
     .frame(maxWidth: .infinity, alignment: .topLeading)
     .padding(MacTheme.Space.x14)
+    .task { await notifications.refreshPermission() }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification))
+    { _ in
+      Task { await notifications.refreshPermission() }
+    }
   }
 }
 
