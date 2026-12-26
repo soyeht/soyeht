@@ -104,7 +104,12 @@ fn engine_of(
             params["deviceName"].as_str().unwrap(),
             prove["params"]["proof"].as_str().unwrap(),
         ));
-        let answer = json!({"jsonrpc":"2.0","id":prove["id"],"result":{"status":"pending"}});
+        // The newer engine of the tests is one that asks the person for a code (ADR 0164).
+        let mut proved = json!({"status":"pending"});
+        if code == ID_CODE {
+            proved["approvalCode"] = json!("482913");
+        }
+        let answer = json!({"jsonrpc":"2.0","id":prove["id"],"result":proved});
         let result = match decision {
             Decision::Allows | Decision::AllowsFirst => {
                 json!({"requestId":REQUEST,"approved":true,"deviceToken":"token-1","deviceId":"device-1"})
@@ -136,19 +141,19 @@ fn link_with(code: &str, address: std::net::SocketAddr, engine_key: &VerifyingKe
     format!("soyeht-next://pair?engineId={ENGINE_ID}&address={address}&code={code}&engineKey={key}")
 }
 
+/// Pairs a phone with what `link` names: the access it got, and what it was told on the way.
+fn paired(link: &str) -> (Credential, Vec<Progress>) {
+    let mut seen = Vec::new();
+    let mut tell = |progress| seen.push(progress);
+    let credential = pair(link, "Phone", None, &mut tell, &Cancel::default()).unwrap();
+    (credential, seen)
+}
+
 #[test]
 fn a_device_pairs_with_the_engine_whose_key_the_link_names() {
     let engine_key = SigningKey::from_bytes(&[0x11; 32]);
     let (address, server) = engine(engine_key.clone(), Decision::Allows);
-    let mut seen = Vec::new();
-    let credential = pair(
-        &link(address, &engine_key.verifying_key()),
-        "Phone",
-        None,
-        &mut |progress| seen.push(progress),
-        &Cancel::default(),
-    )
-    .unwrap();
+    let (credential, seen) = paired(&link(address, &engine_key.verifying_key()));
     server.join().unwrap();
     assert!(matches!(seen.first(), Some(Progress::Fingerprint(print)) if print.len() == 64));
     assert_eq!(seen.last(), Some(&Progress::WaitingForApproval));
@@ -161,15 +166,16 @@ fn a_device_pairs_with_the_engine_whose_key_the_link_names() {
 fn a_link_that_names_the_window_by_id_pairs_without_ever_sending_the_code() {
     let engine_key = SigningKey::from_bytes(&[0x11; 32]);
     let (address, server) = engine_of(engine_key.clone(), Decision::Allows, None, ID_CODE);
-    pair(
-        &link_with(ID_CODE, address, &engine_key.verifying_key()),
-        "Phone",
-        None,
-        &mut |_| {},
-        &Cancel::default(),
-    )
-    .unwrap();
+    let (_, seen) = paired(&link_with(ID_CODE, address, &engine_key.verifying_key()));
     server.join().unwrap();
+    // The code that engine asks the person for is told before the wait, for the device to show.
+    assert_eq!(
+        seen[1..],
+        [
+            Progress::ApprovalCode("482 913".to_owned()),
+            Progress::WaitingForApproval
+        ]
+    );
 }
 
 /// A server that is not the engine knows the engine's id, which is public, and answers as it

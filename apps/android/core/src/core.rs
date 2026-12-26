@@ -17,7 +17,10 @@ use soyeht_client::{
     terminal_input::Typed,
 };
 use soyeht_protocol::{
-    client_policy::{CLIENT_NAME_ANDROID, CLIENT_NAME_ANDROID_DEV},
+    client_policy::{
+        CLIENT_NAME_ANDROID, CLIENT_NAME_ANDROID_DEV, PAIRING_CODE_INSTRUCTION,
+        PAIRING_CODE_MISMATCH, PAIRING_CODE_TITLE,
+    },
     limits, pairing_link,
 };
 use std::{
@@ -50,8 +53,20 @@ pub trait PairingListener: Send + Sync {
     /// The code of this device's key, to compare with the one the computer shows (the short
     /// comparison code, ADR 0152; the whole fingerprint when it has none).
     fn fingerprint(&self, fingerprint: String);
+    /// The code to type on a computer that asks for one, and the words around it.
+    fn approval_code(&self, code: ApprovalCode);
     /// The computer has the proof and waits for the person to allow access.
     fn waiting_for_approval(&self);
+}
+
+/// What the phone shows when the computer asks the person to type a code (ADR 0164): the title, the
+/// code, what to do with it, and what to do when the comparison code after it does not match.
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct ApprovalCode {
+    pub code: String,
+    pub title: String,
+    pub instruction: String,
+    pub mismatch: String,
 }
 
 /// The name this phone gives itself when it pairs, which the person reads on the computer: its maker
@@ -194,6 +209,12 @@ impl Core {
                     let code = pairing_link::comparison_code(&fingerprint);
                     listener.fingerprint(code.unwrap_or(fingerprint));
                 }
+                device::Progress::ApprovalCode(code) => listener.approval_code(ApprovalCode {
+                    code,
+                    title: PAIRING_CODE_TITLE.to_owned(),
+                    instruction: PAIRING_CODE_INSTRUCTION.to_owned(),
+                    mismatch: PAIRING_CODE_MISMATCH.to_owned(),
+                }),
                 device::Progress::WaitingForApproval => listener.waiting_for_approval(),
             },
             &cancel,
