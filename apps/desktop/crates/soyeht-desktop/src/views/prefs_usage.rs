@@ -132,8 +132,9 @@ impl Workbench {
 
 /// The detail of a reading: its windows, or why there are none, and its source.
 fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
+    let now = timestamp::now();
     let shown = Presentation(reading);
-    let stale = reading.state == UsageState::Stale;
+    let stale = shown.is_stale();
     let dot = if reading.state == UsageState::Ok {
         palette.success()
     } else {
@@ -158,16 +159,16 @@ fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
             vec![message("Sign in in your terminal.".to_owned()).into_any_element()]
         }
         UsageState::NoAccess => {
-            vec![message("Allow access in Settings.".to_owned()).into_any_element()]
+            vec![message(shown.unavailable_message()).into_any_element()]
         }
         _ => match &reading.primary {
             Some(primary) => {
-                let mut rows = vec![window_row(primary, stale, palette)];
+                let mut rows = vec![window_row(primary, stale, now, palette)];
                 rows.extend(
                     reading
                         .secondary
                         .iter()
-                        .map(|window| window_row(window, stale, palette)),
+                        .map(|window| window_row(window, stale, now, palette)),
                 );
                 rows.extend(
                     shown
@@ -188,8 +189,8 @@ fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
     };
     let reset = match (&activity, shown.window()) {
         (Some(_), _) => usage::ACTIVITY_RESET.to_owned(),
-        (None, Some(window)) => usage::reset_text(Some(&window.resets_at), timestamp::now()),
-        (None, None) => usage::reset_text(None, timestamp::now()),
+        (None, Some(window)) => usage::reset_text(Some(&window.resets_at), now),
+        (None, None) => usage::reset_text(None, now),
     };
     hairline_box(palette)
         .w(px(desktop::USAGE_DETAIL_WIDTH))
@@ -223,7 +224,7 @@ fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
                 format!(
                     "Source: {} \u{b7} {}",
                     usage::source_name(&reading.source),
-                    usage::age_text(reading, timestamp::now())
+                    usage::age_text(reading, now)
                 ),
             )
             .truncate(),
@@ -239,7 +240,7 @@ fn micro(palette: &Palette, text: String) -> Div {
 }
 
 /// One window: its label, the percentage and the reset above a bar in the band's color.
-fn window_row(window: &UsageWindow, stale: bool, palette: &Palette) -> AnyElement {
+fn window_row(window: &UsageWindow, stale: bool, now: f64, palette: &Palette) -> AnyElement {
     let used = window.used.clamp(0.0, 1.0);
     let color = band_color(Band::of(used), palette);
     let fill = div()
@@ -266,7 +267,7 @@ fn window_row(window: &UsageWindow, stale: bool, palette: &Palette) -> AnyElemen
                 )
                 .child(micro(
                     palette,
-                    usage::reset_text(Some(&window.resets_at), timestamp::now()),
+                    usage::reset_text(Some(&window.resets_at), now),
                 )),
         )
         .child(

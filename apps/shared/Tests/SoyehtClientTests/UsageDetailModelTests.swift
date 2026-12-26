@@ -8,6 +8,8 @@ private var colors: SoyehtThemeColorSet {
   SoyehtThemeColorSet(palette: TerminalColorTheme.neoMilk.palette)
 }
 
+private let testNow = UsageTimestamp.date(from: "2026-09-12T12:05:00Z")!
+
 private func reading(
   _ state: UsageState, windows: [(String, Double)] = [], reason: UsageUnavailableReason? = nil
 ) -> UsageReading {
@@ -22,7 +24,7 @@ private func reading(
 
 @Test func aCurrentReadingListsItsWindowsWithTheirBandsAndNoHint() {
   let model = UsageDetailModel(
-    reading(.ok, windows: [("5-hour", 0.9), ("Weekly", 0.3)]), onThisMac: true)
+    reading(.ok, windows: [("5-hour", 0.9), ("Weekly", 0.3)]), onThisMac: true, now: testNow)
   #expect(model.providerName == "Codex")
   #expect(model.isCurrent)
   #expect(model.statusColor(in: colors) == colors.success)
@@ -39,7 +41,8 @@ private func reading(
 
 @Test func aStaleReadingMutesItsBarsAndSaysWhyItWasNotReplaced() {
   let model = UsageDetailModel(
-    reading(.stale, windows: [("Weekly", 0.5)], reason: .rate_limited), onThisMac: true)
+    reading(.stale, windows: [("Weekly", 0.5)], reason: .rate_limited), onThisMac: true,
+    now: testNow)
   #expect(!model.isCurrent)
   guard case .windows(let rows, let hint) = model.content else {
     Issue.record("expected the windows")
@@ -51,7 +54,9 @@ private func reading(
 
 @Test func aReadingThatCannotBeShownGivesOneNotice() {
   func notice(_ reading: UsageReading, onThisMac: Bool = true) -> String? {
-    guard case .notice(let notice) = UsageDetailModel(reading, onThisMac: onThisMac).content
+    guard
+      case .notice(let notice) = UsageDetailModel(reading, onThisMac: onThisMac, now: testNow)
+        .content
     else { return nil }
     return notice.message
   }
@@ -103,7 +108,7 @@ private func reading(
 @Test func theStatusDotIsTheSameColourOnTheMacAndThePhone() {
   for state in [UsageState.ok, .stale, .login_needed, .no_access, .unavailable] {
     let colours = [true, false].map {
-      UsageDetailModel(reading(state, windows: [("Weekly", 0.5)]), onThisMac: $0)
+      UsageDetailModel(reading(state, windows: [("Weekly", 0.5)]), onThisMac: $0, now: testNow)
         .statusColor(in: colors)
     }
     #expect(colours[0] == colours[1], "\(state)")
@@ -125,8 +130,10 @@ private func reading(
       ForEach(states, id: \.self) { state in
         Circle()
           .fill(
-            UsageDetailModel(reading(state, windows: [("Weekly", 0.5)]), onThisMac: false)
-              .statusColor(in: set)
+            UsageDetailModel(
+              reading(state, windows: [("Weekly", 0.5)]), onThisMac: false, now: testNow
+            )
+            .statusColor(in: set)
           )
           .frame(width: 18, height: 18)
       }
