@@ -9,14 +9,18 @@ use std::{
     path::PathBuf,
 };
 
+/// How many of the last bytes read are kept and compared at their place before reading on, so a
+/// record replaced with one as long or longer is known to be another one.
+const TAIL_MARK_BYTES: usize = 64;
+
 /// What one step of a [`Tail`] found.
 #[derive(Debug, Default)]
 pub struct Step {
     pub drafts: Vec<Draft>,
     /// The lines the step could not use: not JSON, too long, or a kind the decoder does not know.
     pub ignored: u32,
-    /// The record is shorter than before, so it was replaced or rewritten: the step started again
-    /// from the newest bytes and what came before is no longer true.
+    /// The record was replaced or rewritten: the step started again from the newest bytes and what
+    /// came before is no longer true.
     pub reset: bool,
     /// The record has history before the first line this step read.
     pub earlier: bool,
@@ -38,6 +42,8 @@ pub struct Tail {
     line_start: u64,
     /// The start of a line not finished yet.
     pending: Vec<u8>,
+    /// The last bytes read ending at `offset`, to tell when the record was replaced in place.
+    mark: Vec<u8>,
     /// Drop bytes up to the next newline: the line began before the bytes this tail read, or it is
     /// too long.
     skipping: bool,
@@ -53,6 +59,7 @@ impl Tail {
             offset: 0,
             line_start: 0,
             pending: Vec::new(),
+            mark: Vec::new(),
             skipping: false,
         }
     }
@@ -65,26 +72,62 @@ impl Tail {
         let len = file.metadata()?.len();
         let window = RENDERED_VIEW_READ_BYTES as u64;
         let mut step = Step::default();
-        if !self.started || len < self.offset {
+        let replaced = self.started && len >= self.offset && !self.matches(&mut file)?;
+        if !self.started || len < self.offset || replaced {
             step.reset = self.started;
             self.started = true;
             self.decoder = (self.make)();
             self.pending.clear();
+            self.mark.clear();
             self.offset = len.saturating_sub(window);
             self.line_start = self.offset;
             self.skipping = self.offset > 0;
             step.earlier = self.offset > 0;
+            file.seek(SeekFrom::Start(self.offset))?;
+        } else if self.mark.is_empty() {
+            file.seek(SeekFrom::Start(self.offset))?;
         }
-        file.seek(SeekFrom::Start(self.offset))?;
         let mut chunk = Vec::new();
         file.take(window).read_to_end(&mut chunk)?;
+        self.remember(&chunk);
         self.consume(&chunk, &mut step);
         self.offset += chunk.len() as u64;
         step.more = self.offset < len;
         Ok(step)
     }
 
+    /// Whether the bytes at the end of what was read before are still there, leaving `file` at
+    /// `self.offset` when they are.
+    fn matches(&self, file: &mut File) -> io::Result<bool> {
+        if self.mark.is_empty() {
+            return Ok(true);
+        }
+        file.seek(SeekFrom::Start(self.offset - self.mark.len() as u64))?;
+        let mut seen = [0u8; TAIL_MARK_BYTES];
+        let seen = &mut seen[..self.mark.len()];
+        match file.read_exact(seen) {
+            Ok(()) => Ok(seen == self.mark.as_slice()),
+            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn remember(&mut self, chunk: &[u8]) {
+        if chunk.len() >= TAIL_MARK_BYTES {
+            self.mark.clear();
+            self.mark
+                .extend_from_slice(&chunk[chunk.len() - TAIL_MARK_BYTES..]);
+        } else if !chunk.is_empty() {
+            let keep = TAIL_MARK_BYTES.saturating_sub(chunk.len());
+            if self.mark.len() > keep {
+                self.mark.drain(..self.mark.len() - keep);
+            }
+            self.mark.extend_from_slice(chunk);
+        }
+    }
+
     fn consume(&mut self, chunk: &[u8], step: &mut Step) {
+        let mut pos = self.offset;
         let mut rest = chunk;
         while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
             let (line, after) = rest.split_at(end);
@@ -94,7 +137,8 @@ impl Tail {
             } else {
                 self.finish(step);
             }
-            self.line_start += (line.len() + 1) as u64;
+            pos += (end + 1) as u64;
+            self.line_start = pos;
             self.pending.clear();
             rest = &after[1..];
         }

@@ -53,6 +53,10 @@ impl Core {
             .ok_or_else(|| errors::internal("Language server disappeared"))?
             .queue(context, query)?;
         if let Some(value) = outbound {
+            let now = self.now_ms();
+            if let Some(server) = self.languages.get_mut(key) {
+                server.note_request_sent(context, now);
+            }
             self.send_language_value(key, &value)?;
         } else {
             self.persist_language_server(key, Vec::new())?;
@@ -92,6 +96,11 @@ impl Core {
             let formatting = query
                 .as_ref()
                 .is_some_and(|query| query.kind == RequestKind::Formatting);
+            let transient = self
+                .languages
+                .get(key)
+                .and_then(|server| server.completed(&context))
+                .is_some_and(|completed| completed.transient);
             let result = match if formatting {
                 self.complete_language_format(key, &context)
             } else {
@@ -119,14 +128,16 @@ impl Core {
                     client.outbox.send(frame);
                 }
             }
-            if formatting
-                && result.is_ok()
-                && let Some(file_id) = query.map(|query| query.file_id)
-            {
+            let formatted = query
+                .filter(|_| formatting && result.is_ok())
+                .map(|query| query.file_id);
+            if transient || formatted.is_some() {
                 if let Some(server) = self.languages.get_mut(key) {
                     server.remove_request(&context);
                 }
                 self.persist_language_server(key, Vec::new())?;
+            }
+            if let Some(file_id) = formatted {
                 let file = self.editor.stored(&file_id)?.clone();
                 self.track_language_file(&file);
             }
@@ -173,7 +184,7 @@ impl Core {
             TextBuffer::new(text.clone()).byte_at(position)?;
         }
         let workspace = crate::model::workspace(&self.store, &file.workspace_id)?;
-        let uri = super::runtime::file_uri(Path::new(&workspace.path), &file.relative_path)?;
+        let uri = super::runtime::workspace_file_uri(&workspace, &file.relative_path)?;
         let lsp_position = position.map(|value| PositionValue {
             line: value.line,
             character: value.column,

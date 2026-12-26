@@ -164,6 +164,47 @@ fn the_messages_a_new_process_loses_are_counted_from_the_start() {
 }
 
 #[test]
+fn diagnostics_match_equivalent_uris_and_drop_older_versions() {
+    let mut server = waiting_server();
+    server.documents.insert(
+        "file:///C:/work/caf%C3%A9.rs".into(),
+        OpenDocument {
+            file_id: "win".into(),
+            revision: 3,
+            generation: 1,
+        },
+    );
+    let publish = |uri: &str, version: Option<i64>, message: &str| {
+        let mut params = json!({"uri": uri, "diagnostics": [diagnostic(1, message)]});
+        if let Some(version) = version {
+            params["version"] = json!(version);
+        }
+        encode(&json!({"jsonrpc":"2.0","method":"textDocument/publishDiagnostics","params":params}))
+            .unwrap()
+    };
+    // Older version is dropped even when the URI matches.
+    let stale = server
+        .accept(&publish("file:///c%3a/work/caf%c3%a9.rs", Some(2), "old"))
+        .unwrap();
+    assert!(stale.is_empty());
+    assert!(!server.diagnostics.contains_key("win"));
+
+    // Current version with differing drive/colon/hex case is accepted.
+    let current = server
+        .accept(&publish("file:///c%3a/work/caf%c3%a9.rs", Some(3), "now"))
+        .unwrap();
+    assert_eq!(current.len(), 1);
+    assert_eq!(current[0].file_id, "win");
+    assert_eq!(current[0].items[0].message, "now");
+
+    // Unversioned publication is taken as now.
+    let unversioned = server
+        .accept(&publish("file:///c%3A/work/caf%c3%a9.rs", None, "latest"))
+        .unwrap();
+    assert_eq!(unversioned[0].items[0].message, "latest");
+}
+
+#[test]
 fn a_long_message_that_has_come_in_part_does_not_stop_the_server_from_being_stored() {
     let stored = |server: Server| {
         let mut service = Service::default();

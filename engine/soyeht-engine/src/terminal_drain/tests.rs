@@ -440,3 +440,157 @@ fn a_dead_pane_that_is_still_open_does_not_wake_the_tick() {
     let fresh = drained(true);
     assert!(has_news(&Ok(fresh)));
 }
+
+fn exited_instance(exit_code: i32) -> soyeht_ptyd::wire::Instance {
+    soyeht_ptyd::wire::Instance {
+        instance_id: "shell-instance".into(),
+        supervisor_id: "scripted".into(),
+        spawn: crate::test_panes::pty_spawn("key"),
+        pid: 7,
+        closed: false,
+        exit_code: Some(exit_code),
+    }
+}
+
+fn link_scripted_exit(core: &mut Core, outputs: Vec<Output>, exit_code: i32) {
+    let queue = Arc::new(Mutex::new(VecDeque::from(outputs)));
+    core.link_supervisor(Box::new(crate::test_panes::Answering(move |request| {
+        Ok(match request {
+            Request::Drain { from_seq, .. } => {
+                let next = queue.lock().unwrap().pop_front().unwrap_or(Output {
+                    from_seq,
+                    next_seq: from_seq,
+                    end_seq: from_seq,
+                    bytes: String::new(),
+                    gap: None,
+                    exited: true,
+                });
+                Response::Output(next)
+            }
+            Request::List => Response::Instances(vec![exited_instance(exit_code)]),
+            _ => Response::Ok,
+        })
+    })));
+}
+
+#[test]
+fn a_pane_is_marked_exited_only_when_the_last_byte_was_read() {
+    let (mut core, _, root, id) = core_with_output(false);
+    link_scripted_exit(
+        &mut core,
+        vec![
+            Output {
+                from_seq: 0,
+                next_seq: 5,
+                end_seq: 11,
+                bytes: STANDARD.encode("hello"),
+                gap: None,
+                exited: true,
+            },
+            Output {
+                from_seq: 5,
+                next_seq: 11,
+                end_seq: 11,
+                bytes: STANDARD.encode(" world"),
+                gap: None,
+                exited: true,
+            },
+        ],
+        42,
+    );
+
+    drain_and_apply(&mut core, &id);
+    assert_ne!(core.panes[&id].stored.pane.state, PaneState::Dead);
+    assert_eq!(core.panes[&id].stored.pane.exit_code, None);
+
+    drain_and_apply(&mut core, &id);
+    let pane = &core.panes[&id].stored.pane;
+    assert_eq!(pane.state, PaneState::Dead);
+    assert_eq!(pane.phrase, "Shell exited");
+    assert_eq!(pane.exit_code, Some(42));
+    crate::test_paths::remove_after(core, root);
+}
+
+#[test]
+fn an_exit_is_not_missed_with_no_bytes_or_a_gap() {
+    let (mut core, _, root, id) = core_with_output(false);
+    link_scripted_exit(
+        &mut core,
+        vec![Output {
+            from_seq: 0,
+            next_seq: 0,
+            end_seq: 0,
+            bytes: String::new(),
+            gap: None,
+            exited: true,
+        }],
+        7,
+    );
+    drain_and_apply(&mut core, &id);
+    assert_eq!(core.panes[&id].stored.pane.state, PaneState::Dead);
+    assert_eq!(core.panes[&id].stored.pane.exit_code, Some(7));
+    crate::test_paths::remove_after(core, root);
+
+    let (mut core, _, root, id) = core_with_output(false);
+    link_scripted_exit(
+        &mut core,
+        vec![Output {
+            from_seq: 100,
+            next_seq: 100,
+            end_seq: 100,
+            bytes: String::new(),
+            gap: Some(soyeht_ptyd::wire::Gap {
+                from_seq: 0,
+                to_seq: 100,
+            }),
+            exited: true,
+        }],
+        9,
+    );
+    drain_and_apply(&mut core, &id);
+    assert_eq!(core.panes[&id].screen.next_offset(), 100);
+    assert_eq!(core.panes[&id].stored.pane.state, PaneState::Dead);
+    assert_eq!(core.panes[&id].stored.pane.exit_code, Some(9));
+    crate::test_paths::remove_after(core, root);
+}
+
+#[test]
+fn an_exit_is_not_missed_after_an_engine_restart() {
+    let (mut core, root) = crate::test_panes::core_with_workspace("workspace");
+    let id = insert_terminal_pane(&mut core, &root, "shell", false);
+    let running = core.panes.get_mut(&id).unwrap();
+    running.stored.pane.record = true;
+    running.screen.recording = true;
+    let stored = running.stored.clone();
+    crate::ports::StorePort::mutate(&mut core.store, "test", &id, "seed", |change| {
+        crate::panes::persist_new_pane(change, &stored, None)?;
+        Ok((serde_json::json!({}), Vec::new()))
+    })
+    .unwrap();
+    core.panes
+        .get_mut(&id)
+        .unwrap()
+        .screen
+        .append_data_flushed(0, b"hello".to_vec())
+        .unwrap();
+    drop(core);
+
+    let mut core = Core::open(&root).unwrap();
+    link_scripted_exit(
+        &mut core,
+        vec![Output {
+            from_seq: 5,
+            next_seq: 5,
+            end_seq: 5,
+            bytes: String::new(),
+            gap: None,
+            exited: true,
+        }],
+        13,
+    );
+    core.adopt(&id, &exited_instance(13)).unwrap();
+    drain_and_apply(&mut core, &id);
+    assert_eq!(core.panes[&id].stored.pane.state, PaneState::Dead);
+    assert_eq!(core.panes[&id].stored.pane.exit_code, Some(13));
+    crate::test_paths::remove_after(core, root);
+}

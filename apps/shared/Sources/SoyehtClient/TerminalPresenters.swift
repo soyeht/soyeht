@@ -414,4 +414,26 @@ extension EngineClient: PaneSizeControl {
     guard let holder = pane(paneId)?.sizedBy else { return false }
     return holder.deviceId == connectionActor?.deviceId
   }
+
+  /// The size-holder chip for `paneId`, when it is a terminal pane held by another device.
+  public func paneSizeChip(for paneId: String) -> PaneSizeClaims.Chip? {
+    guard let pane = pane(paneId), pane.mode == .terminal,
+      paneSizeHeldElsewhere(paneId), let holder = pane.sizedBy
+    else { return nil }
+    return PaneSizeClaims.Chip(device: holder.name, releasing: releasingPaneSizes.contains(paneId))
+  }
+
+  /// Releases another device's size hold on `paneId` once; a second call in flight sends nothing.
+  @discardableResult
+  public func takeBackPaneSize(_ paneId: String) -> Bool {
+    guard connected, pane(paneId)?.mode == .terminal, paneSizeHeldElsewhere(paneId),
+      !releasingPaneSizes.contains(paneId)
+    else { return false }
+    releasingPaneSizes.insert(paneId)
+    Task {
+      defer { releasingPaneSizes.remove(paneId) }
+      do { try await releasePaneSize(paneId) } catch is CancellationError {} catch { tell(error) }
+    }
+    return true
+  }
 }

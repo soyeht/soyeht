@@ -68,24 +68,27 @@ impl CommandPort for SystemGit {
     }
 
     fn head_file(&mut self, git: &Probe, repository: &Path, path: &Path) -> Result<Option<String>> {
-        validate_relative(path)?;
+        let path = git_path(path)?;
         let repository = Folder {
             probe: git,
             path: repository,
         };
-        if !has_head(&repository)? || !head_has_path(&repository, path)? {
+        if !has_head(&repository)? || !head_has_path(&repository, &path)? {
             return Ok(None);
         }
-        let spec = object_spec(path)?;
         let output = run(
             &repository,
-            [OsString::from("cat-file"), OsString::from("blob"), spec],
+            [
+                OsString::from("cat-file"),
+                OsString::from("blob"),
+                OsString::from(format!("HEAD:{path}")),
+            ],
         )?;
         text(output).map(Some)
     }
 
     fn blame(&mut self, git: &Probe, repository: &Path, path: &Path) -> Result<String> {
-        validate_relative(path)?;
+        let path = git_path(path)?;
         text(run(
             &Folder {
                 probe: git,
@@ -99,7 +102,7 @@ impl CommandPort for SystemGit {
                 OsString::from("--line-porcelain"),
                 OsString::from("HEAD"),
                 OsString::from("--"),
-                path.as_os_str().to_owned(),
+                OsString::from(path),
             ],
         )?)
     }
@@ -117,7 +120,7 @@ fn has_head(repository: &Folder) -> Result<bool> {
     Ok(output.status.success())
 }
 
-fn head_has_path(repository: &Folder, path: &Path) -> Result<bool> {
+fn head_has_path(repository: &Folder, path: &str) -> Result<bool> {
     let output = run(
         repository,
         [
@@ -126,21 +129,23 @@ fn head_has_path(repository: &Folder, path: &Path) -> Result<bool> {
             OsString::from("--full-tree"),
             OsString::from("HEAD"),
             OsString::from("--"),
-            path.as_os_str().to_owned(),
+            OsString::from(path),
         ],
     )?;
     Ok(!output.stdout.is_empty())
 }
 
-fn object_spec(path: &Path) -> Result<OsString> {
-    let mut spec = String::from("HEAD:");
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => {
-                if spec.len() > "HEAD:".len() {
-                    spec.push('/');
-                }
-                spec.push_str(part.to_str().ok_or(Error::InvalidUtf8)?);
+/// The relative `path` in git's form, with `/` between its parts on every system. A `\` that is
+/// part of a name, which only Windows does not allow, stays.
+fn git_path(path: &Path) -> Result<String> {
+    if path.as_os_str().is_empty() {
+        return Err(Error::InvalidPath);
+    }
+    let mut parts = Vec::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(segment) => {
+                parts.push(segment.to_str().ok_or(Error::InvalidUtf8)?);
             }
             Component::CurDir => {}
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
@@ -148,24 +153,10 @@ fn object_spec(path: &Path) -> Result<OsString> {
             }
         }
     }
-    if spec.len() == "HEAD:".len() {
+    if parts.is_empty() {
         return Err(Error::InvalidPath);
     }
-    Ok(OsString::from(spec))
-}
-
-fn validate_relative(path: &Path) -> Result<()> {
-    if path.as_os_str().is_empty()
-        || path.components().any(|part| {
-            matches!(
-                part,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        })
-    {
-        return Err(Error::InvalidPath);
-    }
-    Ok(())
+    Ok(parts.join("/"))
 }
 
 fn run<I, S>(repository: &Folder, arguments: I) -> Result<Output>
@@ -229,32 +220,23 @@ mod tests {
     use std::fs;
 
     #[test]
-    fn path_validation_is_component_based() {
-        assert!(validate_relative(Path::new("src/lib.rs")).is_ok());
-        assert_eq!(
-            validate_relative(Path::new("../outside")),
-            Err(Error::InvalidPath)
-        );
-        assert_eq!(
-            validate_relative(Path::new("/outside")),
-            Err(Error::InvalidPath)
-        );
-        assert_eq!(validate_relative(Path::new("")), Err(Error::InvalidPath));
-    }
-
-    #[test]
-    fn object_spec_uses_forward_slashes_and_rejects_empty_or_escaping_paths() {
-        let joined = Path::new("nested").join("src").join("lib.rs");
-        assert_eq!(
-            object_spec(&joined).unwrap(),
-            OsString::from("HEAD:nested/src/lib.rs")
-        );
-        assert_eq!(
-            object_spec(Path::new("./nested/src/lib.rs")).unwrap(),
-            OsString::from("HEAD:nested/src/lib.rs")
-        );
-        assert_eq!(object_spec(Path::new(".")), Err(Error::InvalidPath));
-        assert_eq!(object_spec(Path::new("../a")), Err(Error::InvalidPath));
+    fn git_path_normalizes_separators_and_rejects_unsafe_components() {
+        assert_eq!(git_path(Path::new("src/lib.rs")), Ok("src/lib.rs".into()));
+        let native = if cfg!(windows) {
+            "packages/app/src/lib.rs"
+        } else {
+            r"packages\app\src/lib.rs"
+        };
+        let mixed = Path::new(r"packages\app\src/lib.rs");
+        assert_eq!(git_path(mixed), Ok(native.into()));
+        assert_eq!(git_path(Path::new("./src/lib.rs")), Ok("src/lib.rs".into()));
+        for invalid in ["../outside", "/outside", "", "."] {
+            assert_eq!(
+                git_path(Path::new(invalid)),
+                Err(Error::InvalidPath),
+                "{invalid}"
+            );
+        }
     }
 
     #[cfg(unix)]

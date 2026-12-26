@@ -666,3 +666,61 @@ fn what_is_kept_of_a_refused_hook_goes_with_its_pane() {
     rig.core.release_closed_pane(&pane).unwrap();
     assert!(!rig.core.rendered_views().refused.contains_key(&pane));
 }
+
+#[test]
+fn a_read_whose_step_adopts_from_log_or_meets_a_bind_answers_pending_with_the_new_epoch() {
+    let mut rig = Rig::read_once();
+    let old_epoch = rig.epoch.clone().unwrap();
+    let hook = rig.pane_connection();
+    rig.advance(interval());
+    let outcome = read(
+        &mut rig.core,
+        &json!({"paneId": rig.pane, "afterSeq": "1", "epoch": old_epoch}),
+    )
+    .unwrap();
+    // A bind lands while the read is offloaded.
+    let page = drive(&mut rig, outcome, |rig| {
+        rig.bind(&hook, "registry.claude-acp", OTHER).unwrap();
+    })
+    .unwrap();
+    assert_eq!(page["state"], "pending");
+    assert_eq!(page["harness"], "registry.claude-acp");
+    assert_eq!(page["reset"], true);
+    let mid_epoch = page["epoch"].as_str().unwrap().to_owned();
+    assert_ne!(mid_epoch, old_epoch);
+
+    // A pane that closes while its record is read has no view: the client keeps what it shows.
+    rig.advance(interval());
+    let outcome = read(&mut rig.core, &json!({"paneId": rig.pane})).unwrap();
+    let closed = rig.pane.clone();
+    let refused = drive(&mut rig, outcome, |rig| {
+        rig.core.panes.get_mut(&closed).unwrap().stored.closed = true;
+    });
+    assert!(refused.is_err());
+    rig.core.panes.get_mut(&closed).unwrap().stored.closed = false;
+
+    // A step learns a new session from the log and adopts it via `bind::adopt`.
+    let pane = rig.pane.clone();
+    let adopted = "0190aaaa-bbbb-cccc-dddd-eeeeffff0003";
+    finish_step(
+        &mut rig.core,
+        &pane,
+        &mid_epoch,
+        Ok(Done::logged(adopted.into())),
+    )
+    .unwrap();
+    ensure_entry(&mut rig.core, &pane);
+    let page = view_page(
+        &rig.core,
+        &pane,
+        Ask {
+            after: None,
+            epoch: None,
+            limit: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(page["state"], "pending");
+    assert_eq!(page["harness"], "registry.claude-acp");
+    assert_ne!(page["epoch"].as_str().unwrap(), mid_epoch);
+}

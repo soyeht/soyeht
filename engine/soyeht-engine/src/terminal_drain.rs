@@ -39,12 +39,12 @@ fn drain_job(pane_id: &str) -> String {
 /// What a drain job read from the supervisor, with no lock.
 pub(crate) struct Read {
     pub(crate) output: Output,
-    /// The exit status the supervisor recorded, looked up when the output says the process
-    /// exited. The supervisor records it just after it marks the process exited, so a status
-    /// that is not there yet stays unknown rather than guessed.
+    /// The exit status the supervisor recorded, looked up when the read reached the end of an
+    /// exited process. The supervisor records it just after it marks the process exited, so a
+    /// status that is not there yet stays unknown rather than guessed.
     pub(crate) exit_code: Option<i64>,
-    /// The output says the process exited and the pane did not know yet. A process that is
-    /// already known to be dead keeps saying so until it is closed; that is not news.
+    /// The read reached the end of an exited process and the pane did not know yet. A process
+    /// that is already known to be dead keeps saying so until it is closed; that is not news.
     exit_news: bool,
 }
 
@@ -106,7 +106,7 @@ pub(crate) fn read_output(
     else {
         return Err(errors::ptyd_unavailable("Invalid output response"));
     };
-    let exit_news = output.exited && look_up_exit;
+    let exit_news = output.exited && output.next_seq >= output.end_seq && look_up_exit;
     let exit_code = if exit_news {
         exit_code_of(supervisor, instance_id)?
     } else {
@@ -245,7 +245,8 @@ impl Core {
         if !bytes.is_empty() && self.terminal_captures.contains_key(id) {
             self.observe_terminal(id, bytes)?;
         }
-        if output.exited && saved.pane.state != PaneState::Dead {
+        if output.exited && output.next_seq >= output.end_seq && saved.pane.state != PaneState::Dead
+        {
             let mut dead = saved;
             dead.pane.exit_code = exit_code;
             dead.pane.state = PaneState::Dead;

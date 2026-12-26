@@ -28,8 +28,8 @@ struct PaneCardHeader: View {
       actionCount: actionCount,
       hasSummary: showsSummary, hasStatus: pane.mode == .agent,
       summaryIsOptional: pane.mode == .terminal,
-      // A terminal's harness chip takes the place an agent's mode chip has; a pane has one.
-      hasMode: showsModeChip || harness != nil)
+      // A terminal's harness or size chip takes the place an agent's mode chip has.
+      hasMode: showsModeChip || harness != nil || showsSizeChip)
     return content(plan: plan)
       .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .medium))
       .foregroundStyle(MacTheme.secondary)
@@ -92,6 +92,7 @@ struct PaneCardHeader: View {
         RaceKeepButton { confirmingKeep = true }.layoutPriority(4)
       }
       if showsModeChip { PaneModeChip(client: client, paneId: pane.paneId) }
+      if showsSizeChip { PaneSizeChip(client: client, paneId: pane.paneId) }
       if let harness { harnessChip(harness) }
       if plan.actionPlacement == .inline {
         inlineActions
@@ -126,6 +127,9 @@ struct PaneCardHeader: View {
   private var showsModeChip: Bool {
     pane.mode == .agent && PaneModeChip.isShown(client: client, paneId: pane.paneId)
   }
+
+  /// Whether another device holds this terminal pane's size.
+  private var showsSizeChip: Bool { client.paneSizeChip(for: pane.paneId) != nil }
 
   @ViewBuilder private var summary: some View {
     if pane.mode == .agent {

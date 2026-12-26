@@ -33,6 +33,13 @@ fn core_with_a_pending_write() -> (Core, std::path::PathBuf, String) {
     (core, directory, key)
 }
 
+/// When the tick has to look at the language servers next.
+fn next_due(core: &Core) -> Option<std::time::Duration> {
+    let mut next = crate::tick_due::Next::default();
+    crate::languages::watching::due(core, &mut next);
+    next.soonest()
+}
+
 #[test]
 fn the_failure_of_a_write_the_server_no_longer_holds_does_not_close_the_new_server() {
     let (mut core, _directory, key) = core_with_a_pending_write();
@@ -102,22 +109,21 @@ fn a_write_with_no_job_is_sent_again_by_the_tick_and_once() {
 #[test]
 fn a_server_with_nothing_to_do_waits_for_a_notice_when_the_watch_is_heard() {
     let (mut core, _directory, key) = core_with_a_pending_write();
-    let wait = |core: &Core| {
-        let mut next = crate::tick_due::Next::default();
-        super::super::watching::due(core, &mut next);
-        next.soonest()
-    };
     // Without the watch the server is read on every run, as it always was.
-    assert_eq!(wait(&core), Some(std::time::Duration::ZERO));
+    assert_eq!(next_due(&core), Some(std::time::Duration::ZERO));
 
     core.watch.pretend_active();
     // A write that no job carries is work.
-    assert_eq!(wait(&core), Some(std::time::Duration::ZERO));
+    assert_eq!(next_due(&core), Some(std::time::Duration::ZERO));
     language_mut(&mut core.languages, &key)
         .unwrap()
         .pending_writes
         .clear();
-    assert_eq!(wait(&core), None, "nothing is announced, nothing is read");
+    assert_eq!(
+        next_due(&core),
+        None,
+        "nothing is announced, nothing is read"
+    );
     assert!(super::super::watching::instances(&core).contains(&"language-process".to_owned()));
     // The sweep is due while only a language server lives (no pane has a process).
     for pane in core.panes.values_mut() {
@@ -129,7 +135,7 @@ fn a_server_with_nothing_to_do_waits_for_a_notice_when_the_watch_is_heard() {
 
     // A notice of the supervisor is work, and so is a read that ended.
     core.watch.pretend_notice("language-process", 5);
-    assert_eq!(wait(&core), Some(std::time::Duration::ZERO));
+    assert_eq!(next_due(&core), Some(std::time::Duration::ZERO));
 }
 
 /// What the supervisor was asked to close.
@@ -574,11 +580,9 @@ fn a_confirmed_write_parks_the_server_unless_an_editor_of_its_language_is_open()
     core.watch.pretend_active();
     core.settle_language_write(&key, "op".into(), Ok(Some(4)));
     // Nothing needs it: it runs until the grace ends, and the tick is told when that is.
-    let mut next = crate::tick_due::Next::default();
-    crate::languages::watching::due(&core, &mut next);
     let grace = soyeht_protocol::limits::LSP_IDLE_GRACE_MS as u64;
     assert_eq!(
-        next.soonest(),
+        next_due(&core),
         Some(std::time::Duration::from_millis(grace))
     );
     assert!(process_is_held(&core, &key));
@@ -724,6 +728,7 @@ fn a_new_process_is_not_told_of_a_file_closed_since() {
     );
 }
 
+mod fixes;
 mod parts;
 mod pending;
 mod retry;
