@@ -151,7 +151,7 @@ var
 begin
   if not Exec(PowerShell(), '-NoProfile -NonInteractive -Command "' + Script + '"', '', SW_HIDE,
     ewWaitUntilTerminated, Code) then
-    Code := -1;
+    Code := PowerShellDidNotStart;
   ClearScriptEnvironment();
   Log('powershell exit code ' + IntToStr(Code));
   Result := Code;
@@ -320,37 +320,36 @@ begin
   end;
 end;
 
-// The moved-aside copy of a program of this install, or '' when it was not there.
-function MovedCopyOf(Name: String): String;
-var
-  Index: Integer;
-begin
-  Result := '';
-  for Index := 0 to MovedAside.Count - 1 do
-    if CompareText(Originals[Index], ExpandConstant('{app}\') + Name) = 0 then
-      Result := MovedAside[Index];
-end;
-
 // Deletes every program moved aside, now and by earlier upgrades; one that still runs stays
-// and is removed by the next install or the uninstall. Returns whether any stayed.
-function RemoveMovedAside(): Boolean;
+// and is removed by the next install or the uninstall. Returns whether any stayed, and sets
+// RunningSupervisor to the oldest moved supervisor that stayed ('' if none).
+function RemoveMovedAside(var RunningSupervisor: String): Boolean;
 var
   Found: TFindRec;
-  Folder: String;
+  Folder, Oldest: String;
 begin
   Result := False;
+  RunningSupervisor := '';
+  Oldest := '';
   Folder := ExpandConstant('{app}\');
   if FindFirst(Folder + 'soyeht*.exe.*.old', Found) then
   begin
     try
       repeat
         if not DeleteFile(Folder + Found.Name) then
+        begin
           Result := True;
+          if (CompareText(Copy(Found.Name, 1, Length('soyeht-ptyd.exe.')), 'soyeht-ptyd.exe.') = 0) and
+            ((Oldest = '') or (CompareText(Found.Name, Oldest) < 0)) then
+            Oldest := Found.Name;
+        end;
       until not FindNext(Found);
     finally
       FindClose(Found);
     end;
   end;
+  if Oldest <> '' then
+    RunningSupervisor := Folder + Oldest;
 end;
 
 // Ends what runs from the install folder, only the programs this installer puts there (soyeht*)
@@ -384,13 +383,10 @@ begin
     '{ exit 1 } else { exit 0 }') = 1;
 end;
 
-// The protocol the moved-aside supervisor speaks, '' when there was none or it cannot say.
-function OldSupervisorProtocol(): String;
-var
-  Old: String;
+// The protocol a moved-aside supervisor speaks, '' when it cannot say.
+function OldSupervisorProtocol(Old: String): String;
 begin
   Result := '';
-  Old := MovedCopyOf('soyeht-ptyd.exe');
   if Old <> '' then
   begin
     // Run a copy, under a name Windows will start: the moved file ends in .old.
@@ -407,16 +403,18 @@ end;
 // nothing is ended and the person is told what happens.
 procedure SettleUpgrade();
 var
-  OldProtocol, NewProtocol, Supervisor: String;
+  OldProtocol, NewProtocol, Supervisor, Unused: String;
 begin
-  Supervisor := MovedCopyOf('soyeht-ptyd.exe');
-  OldProtocol := OldSupervisorProtocol();
-  NewProtocol := Probe(ExpandConstant('{app}\soyeht-ptyd.exe'), '--protocol-version');
-  Log('supervisor protocol: old "' + OldProtocol + '", new "' + NewProtocol + '"');
-  if not RemoveMovedAside() then
+  if not RemoveMovedAside(Supervisor) then
     exit;
   // Something that was running still runs from a moved file.
-  if (Supervisor <> '') and FileExists(Supervisor) and ((OldProtocol = '') or (OldProtocol <> NewProtocol)) then
+  if Supervisor <> '' then
+  begin
+    OldProtocol := OldSupervisorProtocol(Supervisor);
+    NewProtocol := Probe(ExpandConstant('{app}\soyeht-ptyd.exe'), '--protocol-version');
+    Log('supervisor protocol: old "' + OldProtocol + '", new "' + NewProtocol + '"');
+  end;
+  if (Supervisor <> '') and ((OldProtocol = '') or (OldProtocol <> NewProtocol)) then
     Tell('{#AppName} was updated, and the new terminal supervisor speaks a different protocol from the ' +
       'one that is running. The running engine and supervisor keep the previous build until they restart. ' +
       'To use the new build, quit {#AppName}, then sign out and in again, or end both soyeht-engine.exe and ' +
@@ -429,7 +427,7 @@ begin
   else
   begin
     EndProgramsOfTheFolder(False);
-    RemoveMovedAside();
+    RemoveMovedAside(Unused);
   end;
 end;
 
@@ -545,14 +543,25 @@ begin
     else if Code <> 0 then
       Tell('{#AppName} could not unregister its login tasks (exit code ' + IntToStr(Code) + '). ' +
         'Install {#AppName} again and remove it, or delete its tasks in Task Scheduler.', True);
-  end;
+  end
+  else if RemoveLoginTasks() then
+    Log('{#AppName} unregistered its login tasks by name, since its command line was missing.')
+  else
+    Tell('{#AppName} could not unregister its login tasks (its command line was missing). ' +
+      'Install {#AppName} again and remove it, or delete its tasks in Task Scheduler.', True);
   // What the window started is in no task, and a running program cannot be deleted.
   EndProgramsOfTheFolder(True);
-  if DeleteData and FileExists(Cli()) then
+  if DeleteData then
   begin
-    Code := RunCli('uninstall --delete-data --yes');
-    if Code <> 0 then
-      Tell('{#AppName} was removed, but its data could not be deleted. It is in the ' +
-        'data folder of {#AppName} in your local application data.', True);
+    if not FileExists(Cli()) then
+      Tell('{#AppName} was removed, but its data was not deleted because its command line was ' +
+        'missing. It is in ' + ExpandConstant('{localappdata}\{#DataFolder}') + '.', True)
+    else
+    begin
+      Code := RunCli('uninstall --delete-data --yes');
+      if Code <> 0 then
+        Tell('{#AppName} was removed, but its data could not be deleted. It is in ' +
+          ExpandConstant('{localappdata}\{#DataFolder}') + '.', True);
+    end;
   end;
 end;

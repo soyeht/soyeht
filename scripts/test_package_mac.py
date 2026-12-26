@@ -66,7 +66,7 @@ class SizeBeforeSigningTests(unittest.TestCase):
     """The image is measured before it is signed and notarized (the slow and paid part), and the
     finished image once more."""
 
-    def run_package(self, size, ad_hoc, ceiling=1000):
+    def run_package(self, size, ad_hoc, ceiling=1000, problems=(), sign_error=None):
         steps = []
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
@@ -81,6 +81,11 @@ class SizeBeforeSigningTests(unittest.TestCase):
             def step(name, result=None):
                 return patch.object(package_mac, name, side_effect=lambda *a, **k: steps.append(name) or result)
 
+            def sign_image(*a, **k):
+                steps.append("sign_file")
+                if sign_error is not None:
+                    raise sign_error
+
             signing = package_mac.Signing() if ad_hoc else package_mac.Signing("Developer ID Application: Example (ABCDE12345)", "ABCDE12345", ("--keychain-profile", "p"))
             options = package_mac.parser().parse_args(["--dist", str(folder / "dist")] + (["--ad-hoc"] if ad_hoc else []))
             with patch.object(package_common, "SIZE_CEILINGS", sizes), \
@@ -89,20 +94,23 @@ class SizeBeforeSigningTests(unittest.TestCase):
                     patch.object(package_mac, "build_app", return_value=folder / "built.app"), \
                     patch.object(package_mac, "assemble", return_value=folder / "Soyeht Next.app"), \
                     patch.object(package_mac, "make_image", side_effect=make_image), \
-                    patch.object(package_mac, "write_checksum", return_value="sum"), \
+                    patch.object(package_mac, "write_checksum", return_value="sum") as write, \
                     patch.object(package_mac, "report"), \
                     patch.object(package_mac, "verify_bundle", return_value=[]), \
-                    patch.object(package_mac, "verify_image", return_value=[]), \
+                    patch.object(package_mac, "verify_image", return_value=list(problems)), \
                     step("thin_libraries"), step("save_symbols"), step("strip_app"), step("sign_bundle"), \
-                    step("notarize_and_staple_app"), step("sign_file"), step("notarize_and_staple_image"):
+                    step("notarize_and_staple_app"), patch.object(package_mac, "sign_file", side_effect=sign_image), \
+                    step("notarize_and_staple_image"):
                 self.stderr = io.StringIO()
                 try:
-                    with contextlib.redirect_stderr(self.stderr):
-                        package_mac.package(options, {})
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(self.stderr):
+                        self.status = package_mac.package(options, {})
                 except PackagingError as failure:
-                    self.left = sorted((folder / "dist").rglob("*.dmg"))
+                    self.checksum_written = write.called
+                    self.left = sorted((folder / "dist").rglob("*.dmg*"))
                     return steps, str(failure)
-                self.left = sorted((folder / "dist").rglob("*.dmg"))
+                self.checksum_written = write.called
+                self.left = sorted((folder / "dist").rglob("*.dmg*"))
         return steps, None
 
     def test_an_image_over_its_ceiling_stops_before_it_is_signed_or_notarized(self):
@@ -148,6 +156,17 @@ class SizeBeforeSigningTests(unittest.TestCase):
     def test_an_ad_hoc_image_over_its_ceiling_still_fails(self):
         _, failure = self.run_package(1001, ad_hoc=True)
         self.assertIn("over its ceiling", failure)
+
+    def test_a_failed_check_or_signing_step_leaves_no_image_or_checksum(self):
+        _, failure = self.run_package(100, ad_hoc=True, problems=["bad signature"])
+        self.assertIsNone(failure)
+        self.assertEqual(self.status, 1)
+        self.assertEqual(self.left, [])
+        self.assertFalse(self.checksum_written)
+        _, failure = self.run_package(100, ad_hoc=False, ceiling=1_000_000, sign_error=PackagingError("sign failed"))
+        self.assertIn("sign failed", failure)
+        self.assertEqual(self.left, [])
+        self.assertFalse(self.checksum_written)
 
     def checks(self, size, ceiling):
         with patch.object(package_mac, "check_sizes", wraps=package_mac.check_sizes) as counted:
@@ -555,6 +574,16 @@ class SharedHelperTests(unittest.TestCase):
                 checksum.read_text(),
                 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a.dmg\n",
             )
+
+    def test_remove_outputs_deletes_the_package_and_its_checksum(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            image = Path(temporary) / "a.dmg"
+            image.write_bytes(b"abc")
+            checksum = package_common.write_checksum(image)
+            package_common.remove_outputs([image])
+            self.assertFalse(image.exists())
+            self.assertFalse(checksum.exists())
+            package_common.remove_outputs([image])  # already gone
 
     def test_a_failed_command_names_itself_and_what_it_said(self):
         with self.assertRaisesRegex(PackagingError, "status 3"):

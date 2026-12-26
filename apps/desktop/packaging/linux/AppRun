@@ -69,11 +69,21 @@ if [ "${1:-}" = soyeht ]; then
     shift
     if [ "${1:-}" = uninstall ]; then
         status=0
-        "$programs/soyeht" "$@" || status=$?
-        # Only a command that ran to the end removes the programs: a refused or cancelled
-        # `--delete-data` leaves everything as it was.
+        output=$("$programs/soyeht" "$@") || status=$?
+        if [ -n "$output" ]; then
+            printf '%s\n' "$output"
+        fi
+        # Only an uninstall that finished here removes the programs: a read-only `--list-*`, a
+        # refused or cancelled `--delete-data`, or a hand-over from a Soyeht terminal keeps them.
         if [ "$status" -eq 0 ]; then
-            rm -rf "$base"
+            case "$output" in
+                *'"handedOver": true'*)
+                    printf '%s\n' "The programs stay for that run; run the same command again from a terminal outside Soyeht to remove them." >&2
+                    ;;
+                *'"dataDeleted":'*)
+                    rm -rf "$base"
+                    ;;
+            esac
         fi
         exit "$status"
     fi

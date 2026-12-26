@@ -69,6 +69,7 @@ from package_common import (
     info_problems,
     logged,
     masked,
+    remove_outputs,
     run,
     signature_details,
     verification_status,
@@ -455,21 +456,29 @@ def package(options, environment):
     exported = export_archive(signing, WORK)
     folder = options.dist
     ipa = artifact_path(folder, made.version, OPERATING_SYSTEM, ARTIFACT_ARCHITECTURE, "ipa")
-    ipa.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(exported, ipa)
-    symbols = save_symbols(archive_path(), artifact_path(folder / "symbols", made.version, OPERATING_SYSTEM, ARTIFACT_ARCHITECTURE, "dSYM.zip"))
-    problems = verify_ipa(ipa, signing.team, made)
-    checksum = write_checksum(ipa)
-    print(f"\nIPA       {ipa}\nChecksum  {checksum}")
-    print(f"Symbols   {symbols or 'the archive has none'}  (keep it with the release; it is not part of the package)")
-    print("Signing   Apple Distribution")
-    for problem in problems:
-        print(f"PROBLEM: {problem}", file=sys.stderr)
-    check_sizes([ipa])
-    if key and not problems:
-        validate(ipa, key)
-        print("Validation  App Store Connect accepted the file. It was not uploaded.")
-    return 1 if problems else 0
+    try:
+        ipa.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(exported, ipa)
+        symbols = save_symbols(archive_path(), artifact_path(folder / "symbols", made.version, OPERATING_SYSTEM, ARTIFACT_ARCHITECTURE, "dSYM.zip"))
+        problems = verify_ipa(ipa, signing.team, made)
+        print(f"\nIPA       {ipa}")
+        print(f"Symbols   {symbols or 'the archive has none'}  (keep it with the release; it is not part of the package)")
+        print("Signing   Apple Distribution")
+        for problem in problems:
+            print(f"PROBLEM: {problem}", file=sys.stderr)
+        check_sizes([ipa])
+        if problems:
+            remove_outputs([ipa])
+            return 1
+        if key:
+            validate(ipa, key)
+            print("Validation  App Store Connect accepted the file. It was not uploaded.")
+        checksum = write_checksum(ipa)
+        print(f"Checksum  {checksum}")
+    except Exception:
+        remove_outputs([ipa])
+        raise
+    return 0
 
 
 def main(argv=None):
