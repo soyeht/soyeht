@@ -83,20 +83,19 @@ public struct SlashCatalog: Sendable {
     return (text, text.count)
   }
 
-  /// The prompt to send for composer text. Only `/skill arguments` for a
-  /// skill the harness does not advertise under its own name changes.
+  /// The prompt to send for composer text. A `/skill` for a Soyeht skill uses the harness's
+  /// `$name` copy first, then its bare `name`, and otherwise points the agent at `SKILL.md`.
   public func prompt(for text: String) -> String {
     guard text.hasPrefix("/") else { return text }
     let parts = text.dropFirst().split(maxSplits: 1, whereSeparator: \.isWhitespace)
     guard let first = parts.first else { return text }
     let name = String(first)
     let arguments = parts.count > 1 ? String(parts[1]) : ""
-    guard !commands.contains(where: { $0.name == name }),
-      let skill = skills.first(where: { $0.name == name })
-    else { return text }
+    guard let skill = skills.first(where: { $0.name == name }) else { return text }
     if commands.contains(where: { $0.name == "$" + name }) {
       return arguments.isEmpty ? "$\(name)" : "$\(name) \(arguments)"
     }
+    if commands.contains(where: { $0.name == name }) { return text }
     let manifest = WorkspaceFolderPolicy.join(skill.path, "SKILL.md")
     let request = "Use the Soyeht skill \"\(name)\": read \(manifest) and follow it."
     return arguments.isEmpty ? request : request + "\n\n" + arguments

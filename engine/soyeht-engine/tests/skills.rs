@@ -231,3 +231,49 @@ fn an_agent_loads_invokes_and_writes_skills_and_its_commands_reach_clients() {
         "Skill notes: Say notes done. Arguments: tomorrow",
     );
 }
+
+#[test]
+fn an_unreadable_workspace_skills_folder_does_not_stop_other_announcements() {
+    let rig = Rig::new();
+    let mut client = rig.client();
+    subscribe(&mut client);
+    let first_dir = rig.path.join("ws-a");
+    let second_dir = rig.path.join("ws-b");
+    fs::create_dir_all(first_dir.join(".agents").join("skills")).unwrap();
+    fs::create_dir_all(second_dir.join(".agents").join("skills")).unwrap();
+    let first = client.call(
+        "workspace.create",
+        json!({"name":"A","path":first_dir,"idempotencyKey":"ws-a"}),
+    )["workspace"]["workspaceId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let second = client.call(
+        "workspace.create",
+        json!({"name":"B","path":second_dir,"idempotencyKey":"ws-b"}),
+    )["workspace"]["workspaceId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    client.call("skills.list", json!({"workspaceId":first}));
+    client.call("skills.list", json!({"workspaceId":second}));
+    client.messages.clear();
+
+    let (broken_dir, good_dir, good_id) = if first < second {
+        (&first_dir, &second_dir, second)
+    } else {
+        (&second_dir, &first_dir, first)
+    };
+    let broken_root = broken_dir.join(".agents").join("skills");
+    fs::remove_dir_all(&broken_root).unwrap();
+    fs::write(&broken_root, "not a directory").unwrap();
+
+    let skill_dir = good_dir.join(".agents").join("skills").join("deploy");
+    fs::create_dir_all(&skill_dir).unwrap();
+    fs::write(
+        skill_dir.join("SKILL.md"),
+        "---\nname: deploy\ndescription: Deploys.\n---\n",
+    )
+    .unwrap();
+    client.wait_for_notification("skills.changed", |event| event["workspaceId"] == good_id);
+}

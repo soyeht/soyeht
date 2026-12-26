@@ -4,7 +4,8 @@ use crate::{Error, MANIFEST, Manifest, Problem, Result, manifest};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::limits::{SKILL_BYTES, SKILL_ENTRIES};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
 };
 
@@ -71,6 +72,9 @@ impl Store {
     pub fn create(&self, name: &str, description: &str, instructions: &str) -> Result<Entry> {
         let directory = self.directory(name)?;
         let text = manifest::render(name, description, instructions);
+        if text.len() > SKILL_BYTES {
+            return Err(Error::Invalid(Problem::TooLarge));
+        }
         manifest::parse(name, &text).map_err(Error::Invalid)?;
         fs::create_dir_all(&self.root)?;
         match fs::create_dir(&directory) {
@@ -158,18 +162,27 @@ impl Store {
 }
 
 fn read_manifest(path: &Path) -> std::result::Result<(String, String), Problem> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Err(Problem::MissingManifest);
         }
         // ignored: `Unreadable` is the typed problem the skill list shows.
         Err(_) => return Err(Problem::Unreadable),
     };
-    if metadata.len() > SKILL_BYTES as u64 {
+    if file
+        .metadata()
+        .is_ok_and(|metadata| metadata.len() > SKILL_BYTES as u64)
+    {
         return Err(Problem::TooLarge);
     }
-    let bytes = fs::read(path).map_err(|_| Problem::Unreadable)?;
+    let mut bytes = Vec::new();
+    file.take(SKILL_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Problem::Unreadable)?;
+    if bytes.len() > SKILL_BYTES {
+        return Err(Problem::TooLarge);
+    }
     let revision = format!("{:x}", Sha256::digest(&bytes));
     let text = String::from_utf8(bytes).map_err(|_| Problem::NotText)?;
     Ok((revision, text))
@@ -348,5 +361,34 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn create_and_read_enforce_the_manifest_size_limit() {
+        let store = store();
+        let oversized = "x".repeat(SKILL_BYTES);
+        assert!(matches!(
+            store.create("huge", "Too big.", &oversized),
+            Err(Error::Invalid(Problem::TooLarge))
+        ));
+        assert!(store.list().unwrap().is_empty());
+
+        let header = "---\nname: exact\ndescription: Fits.\n---\n\n";
+        let at_limit = format!("{header}{}", "a".repeat(SKILL_BYTES - header.len()));
+        assert_eq!(at_limit.len(), SKILL_BYTES);
+        fs::create_dir_all(store.root().join("exact")).unwrap();
+        fs::write(store.root().join("exact").join(MANIFEST), &at_limit).unwrap();
+        assert_eq!(store.read("exact").unwrap().1.len(), SKILL_BYTES);
+
+        fs::write(
+            store.root().join("exact").join(MANIFEST),
+            format!("{at_limit}b"),
+        )
+        .unwrap();
+        assert!(matches!(
+            store.read("exact"),
+            Err(Error::Invalid(Problem::TooLarge))
+        ));
+        fs::remove_dir_all(store.root()).unwrap();
     }
 }
