@@ -3,7 +3,7 @@
 //! telling the engine about a draft.
 
 use crate::{
-    composer_field::{ComposerEvent, ComposerField, new_field},
+    composer_field::{ComposerEvent, ComposerField, new_form_field},
     views::selectable::selected_text,
     workbench::Workbench,
 };
@@ -186,7 +186,7 @@ impl Workbench {
         {
             Some(field) => field.clone(),
             None => {
-                let field = new_field(palette, cx);
+                let field = new_form_field(palette, cx);
                 let (owner, request_id) = (pane_id.to_owned(), request_id.to_owned());
                 cx.subscribe(
                     &field,
@@ -399,5 +399,22 @@ impl Workbench {
             }
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::workbench::machines::testing;
+    use gpui::{Focusable, TestAppContext};
+
+    #[gpui::test]
+    fn elicitation_fields_are_tab_stops(cx: &mut TestAppContext) {
+        let workbench = testing::agent_window(cx);
+        workbench.update(cx, |this, cx| {
+            let first = this.form_field("t", "req-1", "a", "First", cx);
+            let second = this.form_field("t", "req-1", "b", "Second", cx);
+            assert!(first.focus_handle(cx).tab_stop);
+            assert!(second.focus_handle(cx).tab_stop);
+        });
     }
 }
