@@ -305,28 +305,21 @@ impl StorePort for MemoryStore {
         Ok(None)
     }
 
-    fn open_web_permission(
+    fn open_web_permissions(&self) -> StoreResult<Vec<WebPermissionRequest>> {
+        Ok(Vec::new())
+    }
+
+    fn open_web_session_permissions_for_site(
         &self,
-        _pane_id: &str,
-        _kind: &soyeht_protocol::PermissionRequestKind,
+        _workspace_id: &str,
         _domain: &str,
-        _task_id: Option<&str>,
-    ) -> StoreResult<Option<WebPermissionRequest>> {
-        Ok(None)
+    ) -> StoreResult<Vec<WebPermissionRequest>> {
+        Ok(Vec::new())
     }
 
     fn web_permission_request(
         &self,
         _request_id: &str,
-    ) -> StoreResult<Option<WebPermissionRequest>> {
-        Ok(None)
-    }
-
-    fn web_permission_for_operation(
-        &self,
-        _pane_id: &str,
-        _kind: &soyeht_protocol::PermissionRequestKind,
-        _operation_key: &str,
     ) -> StoreResult<Option<WebPermissionRequest>> {
         Ok(None)
     }
