@@ -445,6 +445,23 @@ async fn an_agent_opens_a_project_page_with_its_address_set_before_the_host_load
     // No navigation went to the host: the page took no address from a command, and no session
     // question was asked about 127.0.0.1.
     assert!(nothing_sent(&mut host_receiver).await);
+    // Agent commands on a project page never probe cookies or grant 127.0.0.1.
+    assert!(matches!(
+        core.dispatch(
+            &agent,
+            request(
+                40,
+                soyeht_protocol::method::WEB_SNAPSHOT,
+                json!({"paneId":pane}),
+            ),
+        ),
+        Ok(Outcome::Queued)
+    ));
+    let snapshot = next_json(&mut host_receiver).await;
+    assert_eq!(
+        snapshot["params"]["args"]["_soyehtAccess"]["session"],
+        "granted"
+    );
     // The same file focuses it again, for the agent as for a person.
     let again = reply(
         &mut core,

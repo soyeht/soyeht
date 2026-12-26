@@ -302,13 +302,19 @@ impl Core {
         // its streak (`ensure_supervisor`).
         let _ = core.connect_supervisor();
         core.system_event(event::ENGINE_RESTARTED, json!({"generation":generation}))?;
-        // A build that was running when the engine stopped is failed now, so `building` only ever
-        // names a build that is running.
-        crate::avatars::interrupt_builds(&mut core);
-        // A commit that was reading the folder when the engine stopped is asked for again.
-        crate::moves::reconcile(&mut core);
+        core.end_what_the_last_engine_left();
         crate::store_backups::remove_old(&mut core);
         Ok(core)
+    }
+
+    /// The questions, the builds and the commits the last engine was in the middle of.
+    fn end_what_the_last_engine_left(&mut self) {
+        self.expire_orphaned_web_permissions();
+        // A build that was running when the engine stopped is failed now, so `building` only ever
+        // names a build that is running.
+        crate::avatars::interrupt_builds(self);
+        // A commit that was reading the folder when the engine stopped is asked for again.
+        crate::moves::reconcile(self);
     }
 
     pub(crate) fn system_event(&mut self, method: &str, params: Value) -> Result<()> {

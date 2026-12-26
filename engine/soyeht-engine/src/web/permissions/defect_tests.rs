@@ -1,0 +1,251 @@
+use super::{
+    tests::{
+        answer_permission, click, host_answers, is_silent, open_eval_request, open_request,
+        opened_pane, probe_click_session, queued, setup, signed_in,
+    },
+    *,
+};
+use crate::ports::testing::FixedClock;
+use crate::web::test_support::{bind_agent, connect_local, next_json, reply, request};
+use serde_json::json;
+use soyeht_protocol::limits;
+use std::sync::Arc;
+
+#[tokio::test]
+async fn allow_once_page_code_does_not_authorize_another_caller_or_script() {
+    let (mut core, host, mut host_rx, caller, mut caller_rx, pane, root) = setup().await;
+    let raw = json!({"paneId":pane,"js":"1+1","idempotencyKey":"shared-key"});
+    queued(&mut core, &caller, request(10, method::WEB_EVALUATE, raw));
+    let first = open_eval_request(&core, &pane);
+    answer_permission(&mut core, &host, &pane, &first.request_id, "allow", "a1");
+    let cmd = next_json(&mut host_rx).await;
+    host_answers(&mut core, &host, &cmd, json!({"value":"2"}));
+    assert_eq!(next_json(&mut caller_rx).await["result"]["value"], "2");
+
+    // Another agent reusing the same idempotencyKey with different JS must be asked anew.
+    let (other, _other_rx) = connect_local(&mut core, "other-agent", json!([])).await;
+    bind_agent(&mut core, &other, &pane, &root);
+    let evil = json!({"paneId":pane,"js":"alert(1)","idempotencyKey":"shared-key"});
+    queued(&mut core, &other, request(11, method::WEB_EVALUATE, evil));
+    assert!(is_silent(&mut host_rx).await);
+    let second = open_eval_request(&core, &pane);
+    assert_ne!(second.request_id, first.request_id);
+    assert_eq!(
+        second.public.presentation.unwrap().command.as_deref(),
+        Some("alert(1)")
+    );
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn evaluate_permission_shows_the_whole_code() {
+    let (mut core, _host, _host_rx, caller, _caller_rx, pane, root) = setup().await;
+    let long = "x".repeat(limits::WEB_EVALUATE_BYTES);
+    let raw = json!({"paneId":pane,"js":long,"idempotencyKey":"long-js"});
+    queued(&mut core, &caller, request(12, method::WEB_EVALUATE, raw));
+    let pending = open_eval_request(&core, &pane);
+    assert_eq!(pending.public.title, "Run page code?");
+    let shown = pending.public.presentation.unwrap();
+    assert!(!shown.preview_omitted);
+    assert_eq!(shown.command, Some(long));
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn permission_answer_fails_when_pane_moved_to_another_site_and_keeps_grant_scoped() {
+    let (mut core, host, mut host_rx, caller, mut caller_rx, pane, root) = setup().await;
+    probe_click_session(
+        &mut core,
+        &host,
+        &mut host_rx,
+        &caller,
+        &pane,
+        20,
+        "site-change",
+    )
+    .await;
+    let pending = core.store.open_web_permissions().unwrap().pop().unwrap();
+    // Pane navigates to another site before the person answers.
+    reply(
+        &mut core,
+        &host,
+        request(
+            21,
+            method::WEB_HOST_NAVIGATED,
+            json!({"paneId":pane,"navigationGeneration":"2","url":"https://other.test/",
+                "title":"Other","idempotencyKey":"nav-other"}),
+        ),
+    );
+    answer_permission(
+        &mut core,
+        &host,
+        &pane,
+        &pending.request_id,
+        "workspace",
+        "a2",
+    );
+    assert!(is_silent(&mut host_rx).await);
+    let failed = next_json(&mut caller_rx).await;
+    assert_eq!(failed["error"]["data"]["kind"], "stale_reference");
+    assert_eq!(
+        core.panes[&pane].stored.pane.web_session,
+        Some(WebSessionState::Anonymous)
+    );
+    let ws = core.panes[&pane].stored.pane.workspace_id.clone();
+    assert!(
+        core.store
+            .web_session_grant(&ws, "example.test", None)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        core.store
+            .web_session_grant(&ws, "other.test", None)
+            .unwrap()
+            .is_none()
+    );
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn a_site_allowed_while_a_call_asks_the_page_is_not_asked_about_again() {
+    let (mut core, host, mut host_rx, caller, _caller_rx, pane, root) = setup().await;
+    let (raw, params) = click(&pane, "late-grant");
+    let id = core
+        .queue_web_command(&caller, json!(30), method::WEB_CLICK, &raw, params)
+        .unwrap();
+    let _ = next_json(&mut host_rx).await;
+    let workspace_id = core.panes[&pane].stored.pane.workspace_id.clone();
+    StorePort::mutate(&mut core.store, "engine", "seed-grant", "seed", |change| {
+        change.save_web_session_grant(&WebSessionGrant {
+            workspace_id,
+            domain: "example.test".into(),
+            scope: WebSessionGrantScope::Workspace,
+            granted_by: "mac".into(),
+            created_ms: 1_000,
+        })?;
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+    signed_in(&mut core, &host, &json!(id), &pane);
+    assert!(core.store.open_web_permissions().unwrap().is_empty());
+    let sent = next_json(&mut host_rx).await;
+    assert_eq!(
+        sent["params"]["args"][INTERNAL_ACCESS_KEY]["session"],
+        "granted"
+    );
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn resuming_after_permission_resets_waiter_deadline_to_command_timeout() {
+    let (mut core, host, mut host_rx, caller, mut caller_rx, pane, root) = setup().await;
+    let raw = json!({"paneId":pane,"js":"1","idempotencyKey":"dl"});
+    queued(&mut core, &caller, request(40, method::WEB_EVALUATE, raw));
+    let pending = open_eval_request(&core, &pane);
+    // Answer 500 ms before permission expiry: command must still get its full 30 s timeout.
+    let answered_at = 1_000 + QUESTION_TIMEOUT_MS - 500;
+    core.clock = Arc::new(FixedClock(answered_at));
+    answer_permission(&mut core, &host, &pane, &pending.request_id, "allow", "a4");
+    let _ = next_json(&mut host_rx).await;
+    core.clock = Arc::new(FixedClock(answered_at + 29_999));
+    core.advance_web_commands().unwrap();
+    assert!(is_silent(&mut caller_rx).await);
+    core.clock = Arc::new(FixedClock(answered_at + 30_000));
+    core.advance_web_commands().unwrap();
+    assert_eq!(
+        next_json(&mut caller_rx).await["error"]["data"]["kind"],
+        "web_host_unavailable"
+    );
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn restart_expires_orphaned_web_permissions_and_keeps_the_panes() {
+    let (mut core, host, mut host_rx, caller, _caller_rx, known, root) = setup().await;
+    queued(&mut core, &caller, open_request(50, "orphan-open"));
+    let pane = opened_pane(&core, &known);
+    let probe = next_json(&mut host_rx).await;
+    signed_in(&mut core, &host, &probe["id"], &pane);
+    assert_eq!(core.store.open_web_permissions().unwrap().len(), 1);
+    drop(core);
+
+    let mut restored = Core::open(&root).unwrap();
+    assert!(restored.store.open_web_permissions().unwrap().is_empty());
+    assert!(!restored.panes[&pane].stored.closed);
+    assert!(!restored.panes[&known].stored.closed);
+    let events = restored.store.replay(0).unwrap().1;
+    assert!(
+        events
+            .iter()
+            .any(|ev| ev.method == event::PANE_PERMISSION_ANSWERED)
+    );
+    crate::test_paths::remove_after(restored, root);
+}
+
+#[tokio::test]
+async fn workspace_answer_resolves_other_open_site_questions_and_deny_preserves_grant() {
+    let (mut core, host, mut host_rx, caller, mut caller_rx, pane1, root) = setup().await;
+    let ws = core.panes[&pane1].stored.pane.workspace_id.clone();
+    let pane2 = reply(
+        &mut core,
+        &host,
+        request(
+            60,
+            method::WEB_OPEN,
+            json!({"workspaceId":ws,"url":"https://example.test/two","newPane":true,
+                "idempotencyKey":"open-p2"}),
+        ),
+    )["paneId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    probe_click_session(&mut core, &host, &mut host_rx, &caller, &pane1, 61, "c1").await;
+    probe_click_session(&mut core, &host, &mut host_rx, &caller, &pane2, 62, "c2").await;
+    let open = core.store.open_web_permissions().unwrap();
+    assert_eq!(open.len(), 2);
+    answer_permission(
+        &mut core,
+        &host,
+        &open[0].pane_id,
+        &open[0].request_id,
+        "workspace",
+        "a6",
+    );
+    assert!(core.store.open_web_permissions().unwrap().is_empty());
+    let resumed1 = next_json(&mut host_rx).await;
+    let resumed2 = next_json(&mut host_rx).await;
+    host_answers(&mut core, &host, &resumed1, json!({"completed":true}));
+    host_answers(&mut core, &host, &resumed2, json!({"completed":true}));
+    let _ = next_json(&mut caller_rx).await;
+    let _ = next_json(&mut caller_rx).await;
+    assert_eq!(
+        core.panes[&pane2].stored.pane.web_session,
+        Some(WebSessionState::Granted)
+    );
+
+    // A later deny on another question does not clear Granted on a pane whose site is granted.
+    let dummy = core
+        .new_web_permission(
+            &WebPermission {
+                agent: true,
+                domain: "example.test".into(),
+                task_id: None,
+                session: SessionAccess::Probe,
+                evaluation: false,
+                background: false,
+                request_id: None,
+                expires_ms: None,
+            },
+            &click(&pane1, "c3").1,
+            PermissionRequestKind::WebSession,
+        )
+        .unwrap();
+    core.persist_web_permission(&dummy).unwrap();
+    answer_permission(&mut core, &host, &pane1, &dummy.request_id, "deny", "a7");
+    assert_eq!(
+        core.panes[&pane1].stored.pane.web_session,
+        Some(WebSessionState::Granted)
+    );
+    crate::test_paths::remove_after(core, root);
+}

@@ -216,21 +216,14 @@ pub trait StorePort {
         domain: &str,
         task_id: Option<&str>,
     ) -> StoreResult<Option<WebSessionGrant>>;
-    fn open_web_permission(
+    fn open_web_permissions(&self) -> StoreResult<Vec<WebPermissionRequest>>;
+    fn open_web_session_permissions_for_site(
         &self,
-        pane_id: &str,
-        kind: &soyeht_protocol::PermissionRequestKind,
+        workspace_id: &str,
         domain: &str,
-        task_id: Option<&str>,
-    ) -> StoreResult<Option<WebPermissionRequest>>;
+    ) -> StoreResult<Vec<WebPermissionRequest>>;
     fn web_permission_request(&self, request_id: &str)
     -> StoreResult<Option<WebPermissionRequest>>;
-    fn web_permission_for_operation(
-        &self,
-        pane_id: &str,
-        kind: &soyeht_protocol::PermissionRequestKind,
-        operation_key: &str,
-    ) -> StoreResult<Option<WebPermissionRequest>>;
     fn expired_web_permissions(&self, now_ms: i64) -> StoreResult<Vec<WebPermissionRequest>>;
 }
 
@@ -417,14 +410,16 @@ impl StorePort for Store {
         Store::web_session_grant(self, workspace_id, domain, task_id)
     }
 
-    fn open_web_permission(
+    fn open_web_permissions(&self) -> StoreResult<Vec<WebPermissionRequest>> {
+        Store::open_web_permissions(self)
+    }
+
+    fn open_web_session_permissions_for_site(
         &self,
-        pane_id: &str,
-        kind: &soyeht_protocol::PermissionRequestKind,
+        workspace_id: &str,
         domain: &str,
-        task_id: Option<&str>,
-    ) -> StoreResult<Option<WebPermissionRequest>> {
-        Store::open_web_permission(self, pane_id, kind, domain, task_id)
+    ) -> StoreResult<Vec<WebPermissionRequest>> {
+        Store::open_web_session_permissions_for_site(self, workspace_id, domain)
     }
 
     fn web_permission_request(
@@ -432,15 +427,6 @@ impl StorePort for Store {
         request_id: &str,
     ) -> StoreResult<Option<WebPermissionRequest>> {
         Store::web_permission_request(self, request_id)
-    }
-
-    fn web_permission_for_operation(
-        &self,
-        pane_id: &str,
-        kind: &soyeht_protocol::PermissionRequestKind,
-        operation_key: &str,
-    ) -> StoreResult<Option<WebPermissionRequest>> {
-        Store::web_permission_for_operation(self, pane_id, kind, operation_key)
     }
 
     fn expired_web_permissions(&self, now_ms: i64) -> StoreResult<Vec<WebPermissionRequest>> {

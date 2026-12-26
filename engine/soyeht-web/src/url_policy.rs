@@ -43,7 +43,9 @@ fn has_non_port_scheme(input: &str) -> bool {
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic())
         && chars.all(|value| value.is_ascii_alphanumeric() || matches!(value, '+' | '-' | '.'));
-    valid_scheme && !suffix.chars().all(|value| value.is_ascii_digit())
+    let port = suffix.split(['/', '?', '#']).next().unwrap_or_default();
+    let has_port = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+    valid_scheme && !has_port
 }
 
 fn parse_bare(input: &str) -> Result<Url> {

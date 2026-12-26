@@ -5,12 +5,12 @@ use serde_json::json;
 use soyeht_protocol::{ErrorKind, WebCommandKind};
 use std::{path::PathBuf, sync::Arc};
 
-async fn connect(core: &mut Core, host: bool) -> (String, outbox::Receiver) {
+pub(super) async fn connect(core: &mut Core, host: bool) -> (String, outbox::Receiver) {
     let capabilities = if host { json!(["web_host"]) } else { json!([]) };
     connect_local(core, "web-permission-test", capabilities).await
 }
 
-async fn setup() -> (
+pub(super) async fn setup() -> (
     Core,
     String,
     outbox::Receiver,
@@ -63,7 +63,7 @@ async fn setup() -> (
 }
 
 /// The host's answer to `command`, a `web.command` request it received.
-fn host_answers(core: &mut Core, host: &str, command: &Value, value: Value) {
+pub(super) fn host_answers(core: &mut Core, host: &str, command: &Value, value: Value) {
     core.web_host_response(
         host,
         json!({"jsonrpc":"2.0","id":command["id"],
@@ -72,7 +72,7 @@ fn host_answers(core: &mut Core, host: &str, command: &Value, value: Value) {
     .unwrap();
 }
 
-fn click(pane: &str, operation: &str) -> (Value, WebCommandParams) {
+pub(super) fn click(pane: &str, operation: &str) -> (Value, WebCommandParams) {
     let raw = json!({"paneId":pane,"ref":"node-1","idempotencyKey":operation});
     let params = WebCommandParams {
         pane_id: pane.into(),
@@ -117,6 +117,67 @@ async fn agent_web_commands_publish_one_bounded_driving_interval() {
     crate::test_paths::remove_after(core, root);
 }
 
+/// The host's answer to the question whether the page's site has the person's cookies.
+pub(super) fn signed_in(core: &mut Core, host: &str, id: &Value, pane: &str) {
+    core.web_host_response(
+        host,
+        json!({"jsonrpc":"2.0","id":id,"result":{"paneId":pane,"cookiesPresent":true}}),
+    )
+    .unwrap();
+}
+
+pub(super) fn queued(core: &mut Core, caller: &str, request: Value) {
+    assert!(matches!(
+        core.dispatch(caller, request),
+        Ok(Outcome::Queued)
+    ));
+}
+
+pub(super) fn open_eval_request(core: &Core, pane: &str) -> WebPermissionRequest {
+    core.store
+        .open_web_permissions()
+        .unwrap()
+        .into_iter()
+        .find(|item| item.pane_id == pane && item.kind == PermissionRequestKind::WebEvaluate)
+        .unwrap()
+}
+
+pub(super) fn answer_permission(
+    core: &mut Core,
+    host: &str,
+    pane: &str,
+    req: &str,
+    option: &str,
+    key: &str,
+) -> Value {
+    reply(
+        core,
+        host,
+        request(
+            90,
+            method::PANE_PERMISSION_ANSWER,
+            json!({"paneId":pane,"requestId":req,"optionId":option,"idempotencyKey":key}),
+        ),
+    )
+}
+
+pub(super) async fn probe_click_session(
+    core: &mut Core,
+    host: &str,
+    host_rx: &mut crate::outbox::Receiver,
+    caller: &str,
+    pane: &str,
+    req_id: u64,
+    key: &str,
+) {
+    let (raw, params) = click(pane, key);
+    let id = core
+        .queue_web_command(caller, json!(req_id), method::WEB_CLICK, &raw, params)
+        .unwrap();
+    let _ = next_json(host_rx).await;
+    signed_in(core, host, &json!(id), pane);
+}
+
 #[tokio::test]
 async fn signed_in_session_waits_for_a_person_and_workspace_grant_is_reused() {
     let (mut core, host, mut host_rx, caller, mut caller_rx, pane, root) = setup().await;
@@ -129,35 +190,20 @@ async fn signed_in_session_waits_for_a_person_and_workspace_grant_is_reused() {
         probe["params"]["args"][INTERNAL_ACCESS_KEY]["session"],
         "probe"
     );
-    core.web_host_response(
-        &host,
-        json!({"jsonrpc":"2.0","id":id,"result":{"paneId":pane,"cookiesPresent":true}}),
-    )
-    .unwrap();
-    let pending = core
-        .store
-        .open_web_permission(
-            &pane,
-            &PermissionRequestKind::WebSession,
-            "example.test",
-            None,
-        )
-        .unwrap()
-        .unwrap();
+    signed_in(&mut core, &host, &json!(id), &pane);
+    let pending = core.store.open_web_permissions().unwrap().pop().unwrap();
     assert_eq!(pending.public.options.len(), 2);
     assert_eq!(
         core.panes[&pane].stored.pane.web_session,
         Some(WebSessionState::PermissionRequired)
     );
-    let answer = reply(
+    let answer = answer_permission(
         &mut core,
         &host,
-        request(
-            11,
-            "pane.permission.answer",
-            json!({"paneId":pane,
-            "requestId":pending.request_id,"optionId":"workspace","idempotencyKey":"answer"}),
-        ),
+        &pane,
+        &pending.request_id,
+        "workspace",
+        "answer",
     );
     assert_eq!(answer["by"], "mac");
     let resumed = next_json(&mut host_rx).await;
@@ -183,25 +229,16 @@ async fn signed_in_session_waits_for_a_person_and_workspace_grant_is_reused() {
 async fn evaluation_waits_for_one_time_permission_and_reuses_its_receipt() {
     let (mut core, host, mut host_rx, caller, mut caller_rx, pane, root) = setup().await;
     let raw = json!({"paneId":pane,"js":"document.title","idempotencyKey":"eval-one"});
-    assert!(matches!(
-        core.dispatch(&caller, request(20, "web.evaluate", raw.clone())),
-        Ok(Outcome::Queued)
-    ));
-    let pending = core
-        .store
-        .web_permission_for_operation(&pane, &PermissionRequestKind::WebEvaluate, "eval-one")
-        .unwrap()
-        .unwrap();
+    queued(&mut core, &caller, request(20, "web.evaluate", raw.clone()));
+    let pending = open_eval_request(&core, &pane);
     assert_eq!(pending.public.options[0].option_id, "allow");
-    let answer = reply(
+    let answer = answer_permission(
         &mut core,
         &host,
-        request(
-            21,
-            "pane.permission.answer",
-            json!({"paneId":pane,
-            "requestId":pending.request_id,"optionId":"allow","idempotencyKey":"allow"}),
-        ),
+        &pane,
+        &pending.request_id,
+        "allow",
+        "allow",
     );
     assert_eq!(answer["optionId"], "allow");
     let allowed = next_json(&mut host_rx).await;
@@ -228,62 +265,36 @@ async fn evaluation_waits_for_one_time_permission_and_reuses_its_receipt() {
 }
 
 #[tokio::test]
-async fn evaluation_denial_is_durable_for_the_operation() {
+async fn evaluation_denial_asks_again_on_retry() {
     let (mut core, host, _host_rx, caller, mut caller_rx, pane, root) = setup().await;
     let raw = json!({"paneId":pane,"js":"document.title","idempotencyKey":"eval-deny"});
-    assert!(matches!(
-        core.dispatch(&caller, request(24, "web.evaluate", raw.clone())),
-        Ok(Outcome::Queued)
-    ));
-    let pending = core
-        .store
-        .web_permission_for_operation(&pane, &PermissionRequestKind::WebEvaluate, "eval-deny")
-        .unwrap()
-        .unwrap();
-    reply(
-        &mut core,
-        &host,
-        request(
-            25,
-            "pane.permission.answer",
-            json!({"paneId":pane,"requestId":pending.request_id,
-                "optionId":"deny","idempotencyKey":"deny"}),
-        ),
-    );
+    queued(&mut core, &caller, request(24, "web.evaluate", raw.clone()));
+    let pending = open_eval_request(&core, &pane);
+    answer_permission(&mut core, &host, &pane, &pending.request_id, "deny", "deny");
     assert_eq!(
         next_json(&mut caller_rx).await["error"]["data"]["kind"],
         "unauthorized"
     );
-    let denied = core.queue_web_command(
-        &caller,
-        json!(26),
-        "web.evaluate",
-        &raw,
-        WebCommandParams {
-            pane_id: pane,
-            command: WebCommandKind::Evaluate,
-            args: json!({"js":"document.title"}),
-            timeout_ms: 30_000,
-            operation_key: "eval-deny".into(),
-        },
-    );
-    assert!(denied.is_err_and(|error| errors::kind(&error) == ErrorKind::Unauthorized));
+    let retried = core.dispatch(&caller, request(26, "web.evaluate", raw));
+    assert!(matches!(retried, Ok(Outcome::Queued)));
+    let next = open_eval_request(&core, &pane);
+    assert_ne!(next.request_id, pending.request_id);
     crate::test_paths::remove_after(core, root);
 }
 
 #[tokio::test]
 async fn expired_permission_is_answered_by_the_system_and_fails_the_waiter() {
     let (mut core, host, mut host_rx, caller, mut caller_rx, pane, root) = setup().await;
-    let (raw, params) = click(&pane, "expires");
-    let id = core
-        .queue_web_command(&caller, json!(30), "web.click", &raw, params)
-        .unwrap();
-    let _ = next_json(&mut host_rx).await;
-    core.web_host_response(
+    probe_click_session(
+        &mut core,
         &host,
-        json!({"jsonrpc":"2.0","id":id,"result":{"paneId":pane,"cookiesPresent":true}}),
+        &mut host_rx,
+        &caller,
+        &pane,
+        30,
+        "expires",
     )
-    .unwrap();
+    .await;
     core.clock = Arc::new(FixedClock(1_000 + QUESTION_TIMEOUT_MS));
     core.advance_web_permissions().unwrap();
     let expired = next_json(&mut caller_rx).await;
@@ -305,25 +316,16 @@ async fn expired_permission_is_answered_by_the_system_and_fails_the_waiter() {
 async fn durable_permission_answer_survives_a_host_disconnect() {
     let (mut core, host, _host_rx, caller, mut caller_rx, pane, root) = setup().await;
     let raw = json!({"paneId":pane,"js":"document.title","idempotencyKey":"host-gone"});
-    assert!(matches!(
-        core.dispatch(&caller, request(40, "web.evaluate", raw)),
-        Ok(Outcome::Queued)
-    ));
-    let pending = core
-        .store
-        .web_permission_for_operation(&pane, &PermissionRequestKind::WebEvaluate, "host-gone")
-        .unwrap()
-        .unwrap();
+    queued(&mut core, &caller, request(40, "web.evaluate", raw));
+    let pending = open_eval_request(&core, &pane);
     core.clients.get_mut(&host).unwrap().web_host = false;
-    let answer = reply(
+    let answer = answer_permission(
         &mut core,
         &host,
-        request(
-            41,
-            "pane.permission.answer",
-            json!({"paneId":pane,"requestId":pending.request_id,
-                "optionId":"allow","idempotencyKey":"host-gone-answer"}),
-        ),
+        &pane,
+        &pending.request_id,
+        "allow",
+        "host-gone-answer",
     );
     assert_eq!(answer["optionId"], "allow");
     assert_eq!(
@@ -332,7 +334,7 @@ async fn durable_permission_answer_survives_a_host_disconnect() {
     );
     assert!(
         core.store
-            .web_permission_for_operation(&pane, &PermissionRequestKind::WebEvaluate, "host-gone",)
+            .web_permission_request(&pending.request_id)
             .unwrap()
             .unwrap()
             .result
@@ -371,7 +373,7 @@ async fn bound_agents_cannot_open_or_control_web_panes_in_another_workspace() {
 const OPENED: &str = "https://example.test/";
 
 /// The pane a `web.open` made, which is the one that is not `known`.
-fn opened_pane(core: &Core, known: &str) -> String {
+pub(super) fn opened_pane(core: &Core, known: &str) -> String {
     let opened: Vec<_> = core
         .panes
         .values()
@@ -384,13 +386,13 @@ fn opened_pane(core: &Core, known: &str) -> String {
 }
 
 /// Whether nothing reaches `receiver` in a short while.
-async fn is_silent(receiver: &mut outbox::Receiver) -> bool {
+pub(super) async fn is_silent(receiver: &mut outbox::Receiver) -> bool {
     tokio::time::timeout(std::time::Duration::from_millis(100), receiver.next())
         .await
         .is_err()
 }
 
-fn open_request(id: u64, key: &str) -> Value {
+pub(super) fn open_request(id: u64, key: &str) -> Value {
     request(
         id,
         "web.open",
@@ -421,11 +423,7 @@ async fn an_agent_opened_pane_asks_the_host_about_the_session_before_it_loads() 
         probe["params"]["args"][INTERNAL_ACCESS_KEY]["session"],
         "probe"
     );
-    core.web_host_response(
-        &host,
-        json!({"jsonrpc":"2.0","id":probe["id"],"result":{"paneId":pane,"cookiesPresent":true}}),
-    )
-    .unwrap();
+    signed_in(&mut core, &host, &probe["id"], &pane);
 
     let mut asked = None;
     while asked.is_none() {
@@ -469,10 +467,7 @@ async fn an_agent_opened_pane_asks_the_host_about_the_session_before_it_loads() 
 #[tokio::test]
 async fn an_agent_opened_pane_without_a_session_answers_once_the_host_accepts_the_address() {
     let (mut core, host, mut host_rx, caller, mut caller_rx, known, root) = setup().await;
-    assert!(matches!(
-        core.dispatch(&caller, open_request(62, "agent-open-anonymous")),
-        Ok(Outcome::Queued)
-    ));
+    queued(&mut core, &caller, open_request(62, "agent-open-anonymous"));
     let pane = opened_pane(&core, &known);
     let probe = next_json(&mut host_rx).await;
     core.web_host_response(
@@ -583,11 +578,7 @@ async fn session_question(
 ) -> Value {
     let probe = next_json(host_rx).await;
     assert_eq!(probe["params"]["paneId"], pane);
-    core.web_host_response(
-        host,
-        json!({"jsonrpc":"2.0","id":probe["id"],"result":{"paneId":pane,"cookiesPresent":true}}),
-    )
-    .unwrap();
+    signed_in(core, host, &probe["id"], pane);
     loop {
         let event = next_json(viewer_rx).await;
         if event["method"] == "pane.permission_requested" {
@@ -601,10 +592,7 @@ async fn a_denied_open_closes_its_empty_pane_and_a_retry_asks_again() {
     let (mut core, host, mut host_rx, caller, mut caller_rx, known, root) = setup().await;
     let (viewer, mut viewer_rx) = connect(&mut core, false).await;
     core.clients.get_mut(&viewer).unwrap().events = true;
-    assert!(matches!(
-        core.dispatch(&caller, open_request(70, "denied-open")),
-        Ok(Outcome::Queued)
-    ));
+    queued(&mut core, &caller, open_request(70, "denied-open"));
     let first = opened_pane(&core, &known);
     let asked = session_question(&mut core, &host, &mut host_rx, &mut viewer_rx, &first).await;
     reply(
@@ -624,10 +612,7 @@ async fn a_denied_open_closes_its_empty_pane_and_a_retry_asks_again() {
     assert!(is_silent(&mut host_rx).await);
 
     // The refusal left no receipt: the same call is asked again, in a pane of its own.
-    assert!(matches!(
-        core.dispatch(&caller, open_request(72, "denied-open")),
-        Ok(Outcome::Queued)
-    ));
+    queued(&mut core, &caller, open_request(72, "denied-open"));
     let probe = next_json(&mut host_rx).await;
     let second = probe["params"]["paneId"].as_str().unwrap();
     assert_ne!(second, first);
@@ -638,17 +623,11 @@ async fn a_denied_open_closes_its_empty_pane_and_a_retry_asks_again() {
 #[tokio::test]
 async fn a_host_refusal_closes_the_empty_pane_and_a_retry_joins_a_call_still_waiting() {
     let (mut core, host, mut host_rx, caller, mut caller_rx, known, root) = setup().await;
-    assert!(matches!(
-        core.dispatch(&caller, open_request(73, "joined-open")),
-        Ok(Outcome::Queued)
-    ));
+    queued(&mut core, &caller, open_request(73, "joined-open"));
     let pane = opened_pane(&core, &known);
     let command = next_json(&mut host_rx).await;
     // The same call again, while the host is still working: one pane, one command, two answers.
-    assert!(matches!(
-        core.dispatch(&caller, open_request(74, "joined-open")),
-        Ok(Outcome::Queued)
-    ));
+    queued(&mut core, &caller, open_request(74, "joined-open"));
     assert_eq!(opened_pane(&core, &known), pane);
     assert!(is_silent(&mut host_rx).await);
     host_answers(&mut core, &host, &command, json!({"accepted":true}));
@@ -660,10 +639,7 @@ async fn a_host_refusal_closes_the_empty_pane_and_a_retry_joins_a_call_still_wai
     assert_eq!(answered, [json!(73), json!(74)]);
 
     // A refusal by the host closes the pane the call made.
-    assert!(matches!(
-        core.dispatch(&caller, open_request(75, "refused-open")),
-        Ok(Outcome::Queued)
-    ));
+    queued(&mut core, &caller, open_request(75, "refused-open"));
     let refused = next_json(&mut host_rx).await;
     let refused_pane = refused["params"]["paneId"].as_str().unwrap().to_owned();
     let kind = ErrorKind::NavigationRefused;

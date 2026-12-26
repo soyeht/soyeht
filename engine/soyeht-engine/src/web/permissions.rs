@@ -1,3 +1,5 @@
+mod rules;
+
 use super::host::WebWaiter;
 use crate::{
     agents::questions::QUESTION_TIMEOUT_MS,
@@ -7,14 +9,19 @@ use crate::{
     ports::StorePort,
     tasks::ports::TaskStorePort,
 };
+use rules::{
+    command_domain, decision_by_text, evaluate_presentation, page_changed_error, pane_host,
+    permission_answer, permission_decision, permission_events, permission_options,
+    permission_title, session_access, waiter_matches_site,
+};
 use serde_json::{Value, json};
+use soyeht_platform::log;
 use soyeht_protocol::{
     Actor, DecisionBy, PaneMode, PanePermissionAnswerParams, PanePermissionAnswerResult,
-    PermissionOption, PermissionOptionKind, PermissionRequest, PermissionRequestKind,
-    PermissionResult, Role, WebCommandKind, WebCommandParams, WebSessionState, event, method,
+    PermissionRequest, PermissionRequestKind, PermissionResult, Role, RpcError, WebCommandKind,
+    WebCommandParams, WebSessionState, event, method,
 };
 use soyeht_store::web::{WebPermissionRequest, WebSessionGrant, WebSessionGrantScope};
-use soyeht_web::NormalizedUrl;
 use uuid::Uuid;
 
 const INTERNAL_ACCESS_KEY: &str = "_soyehtAccess";
@@ -134,6 +141,9 @@ impl Core {
             .ok_or_else(|| errors::not_found("Web pane not found"))?;
         self.authorize_web_workspace(&actor, &pane.stored.pane.workspace_id)?;
         let agent = matches!(actor.role, Role::Agent | Role::Chief);
+        // A project page is sandboxed and stays on its own address: it has no session to ask about.
+        let project_page =
+            pane.stored.pane.project_path.is_some() && params.args.get("url").is_none();
         let domain = if agent {
             command_domain(params, pane.stored.pane.url.as_deref())?
         } else {
@@ -143,6 +153,7 @@ impl Core {
         let incognito = pane.stored.pane.incognito == Some(true);
         let granted = agent
             && !incognito
+            && !project_page
             && StorePort::web_session_grant(
                 &self.store,
                 &pane.stored.pane.workspace_id,
@@ -155,7 +166,7 @@ impl Core {
             agent,
             domain,
             task_id,
-            session: session_access(agent, incognito, granted),
+            session: session_access(agent, incognito, granted || project_page),
             evaluation: !agent && method == method::WEB_EVALUATE,
             background: false,
             request_id: None,
@@ -204,25 +215,30 @@ impl Core {
         params: &WebCommandParams,
         kind: PermissionRequestKind,
     ) -> Result<PermissionDecision> {
-        let existing = if kind == PermissionRequestKind::WebEvaluate {
-            StorePort::web_permission_for_operation(
-                &self.store,
-                &params.pane_id,
-                &kind,
-                &params.operation_key,
-            )
+        if kind == PermissionRequestKind::WebEvaluate {
+            let pending = self.web_waiters.values().any(|waiter| {
+                waiter.pane_id == params.pane_id
+                    && waiter.command == WebCommandKind::Evaluate
+                    && waiter.permission.request_id.is_some()
+            });
+            if pending {
+                return Err(errors::pane_busy(
+                    "Another page code permission is already pending for this pane",
+                ));
+            }
         } else {
-            StorePort::open_web_permission(
+            let workspace_id = self.pane(&params.pane_id)?.stored.pane.workspace_id.clone();
+            let existing = StorePort::open_web_session_permissions_for_site(
                 &self.store,
-                &params.pane_id,
-                &kind,
+                &workspace_id,
                 &permission.domain,
-                permission.task_id.as_deref(),
             )
-        }
-        .map_err(errors::storage)?;
-        if let Some(request) = existing {
-            return Ok(permission_decision(request));
+            .map_err(errors::storage)?
+            .into_iter()
+            .find(|request| request.pane_id == params.pane_id);
+            if let Some(request) = existing {
+                return Ok(permission_decision(request));
+            }
         }
         let request = self.new_web_permission(permission, params, kind)?;
         self.persist_web_permission(&request)?;
@@ -241,14 +257,19 @@ impl Core {
             .ok_or_else(|| errors::internal("Permission deadline is outside timestamp range"))?
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let request_id = Uuid::new_v4().to_string();
+        let presentation = if kind == PermissionRequestKind::WebEvaluate {
+            evaluate_presentation(params)
+        } else {
+            None
+        };
         let public = PermissionRequest {
             request_id: request_id.clone(),
             pane_id: params.pane_id.clone(),
             generation: pane.generation,
-            prompt_id: params.operation_key.clone(),
+            prompt_id: request_id.clone(),
             title: permission_title(&kind).into(),
             detail: permission.domain.clone(),
-            presentation: None,
+            presentation,
             options: permission_options(&kind, permission.task_id.is_some()),
             expires_at,
             kind: Some(kind.clone()),
@@ -312,11 +333,25 @@ impl Core {
             self.web_waiters.insert(waiter_id.into(), waiter);
             return Err(errors::invalid("Unexpected web session probe response"));
         }
-        let decision = self.ensure_web_permission(
-            &waiter.permission,
-            &waiter.params,
-            PermissionRequestKind::WebSession,
-        );
+        // The person may have allowed the site while this call was asking the page.
+        let granted = self.pane(&waiter.pane_id).and_then(|pane| {
+            StorePort::web_session_grant(
+                &self.store,
+                &pane.stored.pane.workspace_id,
+                &waiter.permission.domain,
+                waiter.permission.task_id.as_deref(),
+            )
+            .map_err(errors::storage)
+        });
+        let decision = match granted {
+            Ok(Some(_)) => Ok(PermissionDecision::Allowed),
+            Ok(None) => self.ensure_web_permission(
+                &waiter.permission,
+                &waiter.params,
+                PermissionRequestKind::WebSession,
+            ),
+            Err(error) => Err(error),
+        };
         let decision = match decision {
             Ok(decision) => decision,
             Err(error) => {
@@ -387,7 +422,30 @@ impl Core {
         let saved = self.permission_pane_state(&request, allowed)?;
         let result_value = serde_json::to_value(&result)
             .map_err(|_| errors::internal("Permission result serialization failed"))?;
-        let events = permission_events(&request, &saved, &result)?;
+        let mut events = permission_events(&request, &saved, &result)?;
+        let mut extras = Vec::new();
+        if grant == Some(WebSessionGrantScope::Workspace) {
+            for other in StorePort::open_web_session_permissions_for_site(
+                &self.store,
+                &request.workspace_id,
+                &request.domain,
+            )
+            .map_err(errors::storage)?
+            .into_iter()
+            .filter(|other| {
+                other.request_id != request.request_id && other.expires_ms > self.now_ms()
+            }) {
+                let other_result = PanePermissionAnswerResult {
+                    request_id: other.request_id.clone(),
+                    result: PermissionResult::Selected,
+                    option_id: Some("workspace".into()),
+                    by: by.clone(),
+                };
+                let other_saved = self.permission_pane_state(&other, true)?;
+                events.extend(permission_events(&other, &other_saved, &other_result)?);
+                extras.push((other, other_result, other_saved));
+            }
+        }
         let grant = grant.map(|scope| WebSessionGrant {
             workspace_id: request.workspace_id.clone(),
             domain: request.domain.clone(),
@@ -406,6 +464,10 @@ impl Core {
                 change.save_web_session_grant(grant)?;
             }
             write_pane(change, &saved)?;
+            for (other, other_result, other_saved) in &extras {
+                change.answer_web_permission(&other.request_id, other_result)?;
+                write_pane(change, other_saved)?;
+            }
             Ok((result_value, events))
         })?;
         if !mutation.repeated {
@@ -413,7 +475,15 @@ impl Core {
                 .get_mut(&request.pane_id)
                 .ok_or_else(|| errors::internal("Web pane disappeared"))?
                 .stored = saved;
-            self.resume_web_permission(&request.request_id, allowed, &request.kind)?;
+            for (other, _, other_saved) in &extras {
+                if let Some(running) = self.panes.get_mut(&other.pane_id) {
+                    running.stored = other_saved.clone();
+                }
+            }
+            self.resume_web_permission(&request, allowed)?;
+            for (other, _, _) in extras {
+                self.resume_web_permission(&other, true)?;
+            }
         }
         Ok(mutation.result)
     }
@@ -429,11 +499,12 @@ impl Core {
             .ok_or_else(|| errors::not_found("Web pane not found"))?
             .stored
             .clone();
-        if request.kind == PermissionRequestKind::WebSession {
-            saved.pane.web_session = Some(if allowed {
+        if request.kind == PermissionRequestKind::WebSession && saved.pane.incognito != Some(true) {
+            let site = pane_host(&saved.pane).unwrap_or_else(|| request.domain.clone());
+            saved.pane.web_session = Some(if allowed && site == request.domain {
                 WebSessionState::Granted
             } else {
-                WebSessionState::Anonymous
+                self.site_session(&saved.pane.workspace_id, &site)?
             });
         }
         Ok(saved)
@@ -456,14 +527,15 @@ impl Core {
 
     fn resume_web_permission(
         &mut self,
-        request_id: &str,
+        request: &WebPermissionRequest,
         allowed: bool,
-        kind: &PermissionRequestKind,
     ) -> Result<()> {
         let ids: Vec<_> = self
             .web_waiters
             .iter()
-            .filter(|(_, waiter)| waiter.permission.request_id.as_deref() == Some(request_id))
+            .filter(|(_, waiter)| {
+                waiter.permission.request_id.as_deref() == Some(request.request_id.as_str())
+            })
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
@@ -475,9 +547,41 @@ impl Core {
                 self.reject_removed_waiter(waiter, "Web permission was denied")?;
                 continue;
             }
+            let pane = self.pane(&waiter.pane_id)?.stored.pane.clone();
+            if !waiter_matches_site(&pane, request, &waiter) {
+                self.fail_removed_waiter(waiter, page_changed_error())?;
+                continue;
+            }
+            if request.kind == PermissionRequestKind::WebSession
+                && StorePort::web_session_grant(
+                    &self.store,
+                    &request.workspace_id,
+                    &request.domain,
+                    waiter.permission.task_id.as_deref(),
+                )
+                .map_err(errors::storage)?
+                .is_none()
+            {
+                // Of another task than the one that was allowed: it has a question of its own, one
+                // for all its waiting calls.
+                let decision = self.ensure_web_permission(
+                    &waiter.permission,
+                    &waiter.params,
+                    PermissionRequestKind::WebSession,
+                )?;
+                let PermissionDecision::Pending(next) = decision else {
+                    self.reject_removed_waiter(waiter, "Web permission was denied")?;
+                    continue;
+                };
+                waiter.deadline_ms = next.expires_ms;
+                waiter.permission.request_id = Some(next.request_id);
+                waiter.permission.expires_ms = Some(next.expires_ms);
+                self.web_waiters.insert(id, waiter);
+                continue;
+            }
             waiter.permission.request_id = None;
             waiter.permission.expires_ms = None;
-            if *kind == PermissionRequestKind::WebSession {
+            if request.kind == PermissionRequestKind::WebSession {
                 waiter.permission.session = SessionAccess::Granted;
             } else {
                 waiter.permission.evaluation = true;
@@ -487,7 +591,10 @@ impl Core {
         Ok(())
     }
 
-    fn resume_one_web_waiter(&mut self, id: &str, waiter: WebWaiter) -> Result<()> {
+    fn resume_one_web_waiter(&mut self, id: &str, mut waiter: WebWaiter) -> Result<()> {
+        waiter.deadline_ms = self
+            .now_ms()
+            .saturating_add(i64::from(waiter.params.timeout_ms));
         self.web_waiters.insert(id.into(), waiter);
         if self.send_web_waiter(id).is_err() {
             self.fail_web_waiter(id, "Web host unavailable after permission")?;
@@ -496,7 +603,10 @@ impl Core {
     }
 
     fn reject_removed_waiter(&mut self, waiter: WebWaiter, message: &str) -> Result<()> {
-        let error = errors::wire(errors::unauthorized(message));
+        self.fail_removed_waiter(waiter, errors::wire(errors::unauthorized(message)))
+    }
+
+    fn fail_removed_waiter(&mut self, waiter: WebWaiter, error: RpcError) -> Result<()> {
         for (caller, request) in waiter.callers {
             if let Some(client) = self.clients.get(&caller) {
                 client
@@ -505,6 +615,35 @@ impl Core {
             }
         }
         self.abandon_open(&waiter.method, &waiter.pane_id)
+    }
+
+    /// Whether the person allowed the session of `site` in the whole workspace.
+    pub(super) fn site_session(&self, workspace: &str, site: &str) -> Result<WebSessionState> {
+        let grant = StorePort::web_session_grant(&self.store, workspace, site, None)
+            .map_err(errors::storage)?;
+        Ok(if grant.is_some() {
+            WebSessionState::Granted
+        } else {
+            WebSessionState::Anonymous
+        })
+    }
+
+    /// Ends the questions the last engine left open: the calls that waited for them are gone. One
+    /// that cannot be ended is logged, and does not keep the engine from starting. An empty pane
+    /// stays, because a person may have opened it.
+    pub(crate) fn expire_orphaned_web_permissions(&mut self) {
+        let open = match StorePort::open_web_permissions(&self.store).map_err(errors::storage) {
+            Ok(open) => open,
+            Err(error) => {
+                log::failure("engine.web_questions_unread", &error);
+                return;
+            }
+        };
+        for request in open {
+            if let Err(error) = self.expire_web_permission(request) {
+                log::failure("engine.web_question_not_ended", &error);
+            }
+        }
     }
 
     pub(crate) fn advance_web_permissions(&mut self) -> Result<()> {
@@ -543,174 +682,11 @@ impl Core {
             .ok_or_else(|| errors::internal("Web pane disappeared"))?
             .stored = saved;
         self.publish(&mutation.events)?;
-        self.resume_web_permission(&request.request_id, false, &request.kind)
+        self.resume_web_permission(&request, false)
     }
 }
 
-/// The site a command is about: the address a navigation is sent to (the page the pane is on now
-/// is not the one whose cookies it would send), else the page the pane is on.
-fn command_domain(params: &WebCommandParams, current: Option<&str>) -> Result<String> {
-    let target = if params.command == WebCommandKind::Navigate {
-        params.args.get("url").and_then(Value::as_str)
-    } else {
-        None
-    };
-    let url = target
-        .or(current)
-        .ok_or_else(|| errors::invalid("Web pane has no current URL"))?;
-    Ok(NormalizedUrl::parse(url)?.host().to_owned())
-}
-
-fn session_access(agent: bool, incognito: bool, granted: bool) -> SessionAccess {
-    if !agent {
-        SessionAccess::Human
-    } else if incognito {
-        SessionAccess::Incognito
-    } else if granted {
-        SessionAccess::Granted
-    } else {
-        SessionAccess::Probe
-    }
-}
-
-fn permission_decision(request: WebPermissionRequest) -> PermissionDecision {
-    match request.result.as_ref() {
-        None => PermissionDecision::Pending(Box::new(request)),
-        Some(result)
-            if result.result == PermissionResult::Selected
-                && result.option_id.as_deref() != Some("deny") =>
-        {
-            PermissionDecision::Allowed
-        }
-        Some(_) => PermissionDecision::Denied,
-    }
-}
-
-fn permission_events(
-    request: &WebPermissionRequest,
-    saved: &crate::model::StoredPane,
-    result: &PanePermissionAnswerResult,
-) -> Result<Vec<(String, Value)>> {
-    let mut events = vec![model::permission_answered(&request.pane_id, result)?];
-    if request.kind == PermissionRequestKind::WebSession {
-        events.push(model::pane_updated(&saved.pane)?);
-    }
-    Ok(events)
-}
-
-fn permission_answer(
-    request: &WebPermissionRequest,
-    params: &PanePermissionAnswerParams,
-    now: i64,
-    by: &DecisionBy,
-) -> Result<(
-    PanePermissionAnswerResult,
-    bool,
-    Option<WebSessionGrantScope>,
-)> {
-    let expired = request.expires_ms <= now;
-    let option = request
-        .public
-        .options
-        .iter()
-        .find(|option| option.option_id == params.option_id)
-        .ok_or_else(|| errors::invalid("Unknown web permission option"))?;
-    let allowed = !expired
-        && matches!(
-            option.kind,
-            PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways
-        );
-    let grant = session_grant(request, option, allowed)?;
-    Ok((
-        PanePermissionAnswerResult {
-            request_id: request.request_id.clone(),
-            result: if expired {
-                PermissionResult::Expired
-            } else {
-                PermissionResult::Selected
-            },
-            option_id: (!expired).then(|| params.option_id.clone()),
-            by: by.clone(),
-        },
-        allowed,
-        grant,
-    ))
-}
-
-fn session_grant(
-    request: &WebPermissionRequest,
-    option: &PermissionOption,
-    allowed: bool,
-) -> Result<Option<WebSessionGrantScope>> {
-    if !allowed || request.kind != PermissionRequestKind::WebSession {
-        return Ok(None);
-    }
-    match option.option_id.as_str() {
-        "task" => request
-            .task_id
-            .clone()
-            .map(WebSessionGrantScope::Task)
-            .map(Some)
-            .ok_or_else(|| errors::invalid("Web permission has no active task")),
-        "workspace" => Ok(Some(WebSessionGrantScope::Workspace)),
-        _ => Err(errors::invalid("Invalid web session permission option")),
-    }
-}
-
-fn permission_title(kind: &PermissionRequestKind) -> &'static str {
-    match kind {
-        PermissionRequestKind::WebSession => "Use the signed-in web session?",
-        PermissionRequestKind::WebEvaluate => "Run page code?",
-        PermissionRequestKind::Agent => "Agent permission",
-    }
-}
-
-fn permission_options(kind: &PermissionRequestKind, task: bool) -> Vec<PermissionOption> {
-    let mut options = Vec::new();
-    if *kind == PermissionRequestKind::WebSession {
-        if task {
-            options.push(permission_option(
-                "task",
-                PermissionOptionKind::AllowOnce,
-                "This task only",
-            ));
-        }
-        options.push(permission_option(
-            "workspace",
-            PermissionOptionKind::AllowAlways,
-            "Always in this workspace",
-        ));
-    } else {
-        options.push(permission_option(
-            "allow",
-            PermissionOptionKind::AllowOnce,
-            "Allow once",
-        ));
-    }
-    options.push(permission_option(
-        "deny",
-        PermissionOptionKind::RejectOnce,
-        "Deny",
-    ));
-    options
-}
-
-fn permission_option(id: &str, kind: PermissionOptionKind, name: &str) -> PermissionOption {
-    PermissionOption {
-        option_id: id.into(),
-        kind,
-        name: name.into(),
-    }
-}
-
-fn decision_by_text(by: &DecisionBy) -> &'static str {
-    match by {
-        DecisionBy::Mac => "mac",
-        DecisionBy::Iphone => "iphone",
-        DecisionBy::Rule => "rule",
-        DecisionBy::System => "system",
-    }
-}
-
+#[cfg(test)]
+mod defect_tests;
 #[cfg(test)]
 mod tests;
