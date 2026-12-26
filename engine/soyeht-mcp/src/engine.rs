@@ -8,6 +8,7 @@ use soyeht_protocol::{
     handshake, limits, method, web,
 };
 use std::{
+    io,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -58,6 +59,8 @@ pub struct Client {
     socket_path: PathBuf,
     binding: String,
     socket: Stream,
+    /// The connection cannot be used again: the next request dials another.
+    lost: bool,
     next_id: u64,
     role: Role,
 }
@@ -68,6 +71,7 @@ impl Client {
             socket_path: socket.to_owned(),
             binding: binding.to_owned(),
             socket: open(socket)?,
+            lost: false,
             next_id: 0,
             role: Role::Agent,
         };
@@ -82,15 +86,33 @@ impl Client {
             env!("CARGO_PKG_VERSION"),
             Some(&self.binding),
         ))?;
-        let welcome: Welcome = self.request_typed("hello", hello)?;
+        let welcome: Welcome = self.request_typed(method::HELLO, hello)?;
         handshake::expect_welcome(&welcome, true)?;
         self.role = welcome.role;
         Ok(())
     }
 
-    fn reconnect(&mut self) -> Result<()> {
+    fn dial_and_handshake(&mut self) -> Result<()> {
         self.socket = open(&self.socket_path)?;
         self.handshake()
+    }
+
+    fn reconnect(&mut self) -> Result<()> {
+        self.lost = true;
+        let mut attempt = self.dial_and_handshake();
+        for delay in RECONNECT_DELAYS_MS {
+            match attempt {
+                Ok(()) => break,
+                Err(ref error) if reconnectable(error) => {
+                    std::thread::sleep(Duration::from_millis(delay));
+                    attempt = self.dial_and_handshake();
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        attempt?;
+        self.lost = false;
+        Ok(())
     }
 
     fn read(&mut self) -> Result<Value> {
@@ -121,22 +143,22 @@ impl Client {
         write_json(
             &mut self.socket,
             &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
-        )?;
+        )
+        .map_err(timeout_or_protocol)?;
         let mut attachment = AttachmentAssembler::new(limits::WEB_SCREENSHOT_BYTES)?;
         loop {
-            let response: Value =
-                match Frame::read_from(&mut self.socket)?.ok_or(Error::UnexpectedFrame)? {
-                    Frame::Attachment { header, bytes } => {
-                        attachment.push(header, &bytes)?;
-                        continue;
-                    }
-                    Frame::Json(bytes) => serde_json::from_slice(&bytes)?,
-                    Frame::Terminal { .. } => return Err(Error::UnexpectedFrame),
-                };
-            if response["id"] != id {
-                if attachment.is_pending() {
-                    return Err(Error::UnexpectedFrame);
+            let response: Value = match Frame::read_from(&mut self.socket)
+                .map_err(timeout_or_protocol)?
+                .ok_or(Error::UnexpectedFrame)?
+            {
+                Frame::Attachment { header, bytes } => {
+                    attachment.push(header, &bytes)?;
+                    continue;
                 }
+                Frame::Json(bytes) => serde_json::from_slice(&bytes)?,
+                Frame::Terminal { .. } => return Err(Error::UnexpectedFrame),
+            };
+            if response["id"] != id {
                 continue;
             }
             if let Some(error) = response.get("error") {
@@ -192,24 +214,26 @@ impl EnginePort for Client {
         &self.role
     }
 
-    fn request(&mut self, method: &str, params: Value) -> Result<Value> {
-        match self.request_value(method, params.clone()) {
-            Err(error) if reconnectable(&error) => {
-                self.reconnect()?;
-                self.request_value(method, params)
-            }
-            result => result,
-        }
-    }
-
     fn request_with_attachment(&mut self, method: &str, params: Value) -> Result<EngineResponse> {
-        match self.request_response(method, params.clone()) {
+        if self.lost {
+            self.reconnect()?;
+        }
+        let result = match self.request_response(method, params.clone()) {
             Err(error) if reconnectable(&error) => {
                 self.reconnect()?;
                 self.request_response(method, params)
             }
             result => result,
-        }
+        };
+        // The deadline can pass in the middle of a frame, and what follows on that connection
+        // would be read as the start of another.
+        self.lost = matches!(result, Err(Error::TimedOut));
+        result
+    }
+
+    fn request(&mut self, method: &str, params: Value) -> Result<Value> {
+        self.request_with_attachment(method, params)
+            .map(|response| response.value)
     }
 }
 
@@ -225,6 +249,7 @@ fn reply_timeout(method: &str) -> Duration {
 }
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+const RECONNECT_DELAYS_MS: [u64; 5] = [100, 200, 400, 800, 1000];
 
 fn open(socket: &Path) -> Result<Stream> {
     let stream = connect(socket)?;
@@ -233,11 +258,28 @@ fn open(socket: &Path) -> Result<Stream> {
     Ok(stream)
 }
 
-fn reconnectable(error: &Error) -> bool {
+fn is_timeout(error: &Error) -> bool {
     matches!(
-        error,
-        Error::Io(_) | Error::Protocol(_) | Error::UnexpectedFrame
+        error.io_kind(),
+        Some(io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock)
     )
+}
+
+fn timeout_or_protocol(error: soyeht_protocol::Error) -> Error {
+    let error = Error::from(error);
+    if is_timeout(&error) {
+        Error::TimedOut
+    } else {
+        error
+    }
+}
+
+fn reconnectable(error: &Error) -> bool {
+    !is_timeout(error)
+        && matches!(
+            error,
+            Error::Io(_) | Error::Protocol(_) | Error::UnexpectedFrame
+        )
 }
 
 #[cfg(test)]
@@ -272,10 +314,7 @@ mod tests {
 
     #[test]
     fn framed_engine_connection_proves_the_binding_and_preserves_remote_errors() {
-        let directory = scratch().join(format!("mcp-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let socket = directory.join(ENGINE_SOCKET);
-        let listener = Listener::bind(&socket).unwrap();
+        let (directory, socket, listener) = bind_temp_socket("mcp");
         let server = thread::spawn(move || {
             let mut stream = listener.accept().unwrap();
             write_json(&mut stream, &json!({"jsonrpc":"2.0","method":"auth.challenge","params":{"eventId":"0","at":"now","nonce":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","engineId":"engine"}})).unwrap();
@@ -294,16 +333,12 @@ mod tests {
         assert!(
             matches!(error, Error::Remote(error) if error.data.kind == soyeht_protocol::ErrorKind::StaleAttempt)
         );
-        server.join().unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
+        finish(server, &directory);
     }
 
     #[test]
     fn request_reconnects_after_engine_restart_and_reuses_idempotency_key() {
-        let directory = scratch().join(format!("mcp-restart-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let socket = directory.join(ENGINE_SOCKET);
-        let listener = Listener::bind(&socket).unwrap();
+        let (directory, socket, listener) = bind_temp_socket("mcp-restart");
         let server = thread::spawn(move || {
             let mut first = accept_client(&listener);
             let original: Value = read_json(&mut first).unwrap().unwrap();
@@ -315,11 +350,7 @@ mod tests {
             assert_eq!(repeated["method"], original["method"]);
             assert_eq!(repeated["params"], original["params"]);
             let id = repeated["id"].clone();
-            write_json(
-                &mut second,
-                &json!({"jsonrpc":"2.0","id":id,"result":{"empty":true}}),
-            )
-            .unwrap();
+            answer(&mut second, &id, &json!({"empty":true}));
         });
         let mut client = Client::connect(&socket, "secret").unwrap();
         let result = client
@@ -329,16 +360,12 @@ mod tests {
             )
             .unwrap();
         assert_eq!(result, json!({"empty":true}));
-        server.join().unwrap();
-        std::fs::remove_dir_all(directory).unwrap();
+        finish(server, &directory);
     }
 
     #[test]
     fn screenshot_bytes_are_committed_only_by_the_matching_response_reference() {
-        let directory = scratch().join(format!("mcp-image-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let socket = directory.join(ENGINE_SOCKET);
-        let listener = Listener::bind(&socket).unwrap();
+        let (directory, socket, listener) = bind_temp_socket("mcp-image");
         let server = thread::spawn(move || {
             let mut stream = accept_client(&listener);
             let request: Value = read_json(&mut stream).unwrap().unwrap();
@@ -350,14 +377,7 @@ mod tests {
             }
             .write_to(&mut stream)
             .unwrap();
-            write_json(
-                &mut stream,
-                &json!({"jsonrpc":"2.0","id":id,"result":{"paneId":"web","image":{
-                    "attachmentId":attachment_id,"mimeType":"image/png",
-                    "name":"screenshot.png","bytes":"9"
-                }}}),
-            )
-            .unwrap();
+            answer_image(&mut stream, &id, attachment_id);
         });
         let mut client = Client::connect(&socket, "secret").unwrap();
         let response = client
@@ -366,8 +386,110 @@ mod tests {
         let attachment = response.attachment.unwrap();
         assert_eq!(attachment.bytes, b"png-bytes");
         assert_eq!(attachment.reference.mime_type, "image/png");
+        finish(server, &directory);
+    }
+
+    #[test]
+    fn mcp_non_matching_frame_between_attachment_chunks_and_answer_is_skipped() {
+        let (directory, socket, listener) = bind_temp_socket("mcp-interleaved");
+        let server = thread::spawn(move || {
+            let mut stream = accept_client(&listener);
+            let request: Value = read_json(&mut stream).unwrap().unwrap();
+            let attachment_id = "00112233-4455-4677-8899-aabbccddeeff";
+            let header = attachment_header(attachment_id).unwrap();
+            for chunk in [&b"png-"[..], &b"bytes"[..]] {
+                Frame::Attachment {
+                    header,
+                    bytes: chunk.to_vec(),
+                }
+                .write_to(&mut stream)
+                .unwrap();
+                write_json(
+                    &mut stream,
+                    &json!({"jsonrpc":"2.0","method":soyeht_protocol::event::PANE_UPDATED,"params":{}}),
+                )
+                .unwrap();
+            }
+            answer_image(&mut stream, &request["id"], attachment_id);
+        });
+        let mut client = Client::connect(&socket, "secret").unwrap();
+        let response = client
+            .request_with_attachment(method::WEB_SCREENSHOT, json!({"paneId":"web"}))
+            .unwrap();
+        assert_eq!(response.attachment.unwrap().bytes, b"png-bytes");
+        finish(server, &directory);
+    }
+
+    #[test]
+    fn mcp_reconnect_waits_for_a_restarting_engine_socket() {
+        let (directory, socket, listener) = bind_temp_socket("mcp-backoff");
+        let rebind = socket.clone();
+        let server = thread::spawn(move || {
+            let mut first = accept_client(&listener);
+            let original: Value = read_json(&mut first).unwrap().unwrap();
+            drop(first);
+            drop(listener);
+            thread::sleep(Duration::from_millis(250));
+            let listener = Listener::bind(&rebind).unwrap();
+            let mut second = accept_client(&listener);
+            let repeated: Value = read_json(&mut second).unwrap().unwrap();
+            assert_eq!(repeated["params"], original["params"]);
+            answer(&mut second, &repeated["id"], &json!({"empty":true}));
+        });
+        let mut client = Client::connect(&socket, "secret").unwrap();
+        let result = client
+            .request(method::TASK_NEXT, json!({"idempotencyKey":"k"}))
+            .unwrap();
+        assert_eq!(result, json!({"empty":true}));
+        finish(server, &directory);
+    }
+
+    #[test]
+    fn mcp_timed_out_call_is_not_retried_and_the_next_dials_again() {
+        let (directory, socket, listener) = bind_temp_socket("mcp-timeout");
+        let server = thread::spawn(move || {
+            let mut stream = accept_client(&listener);
+            let _request: Value = read_json(&mut stream).unwrap().unwrap();
+            let mut second = accept_client(&listener);
+            let next: Value = read_json(&mut second).unwrap().unwrap();
+            assert_eq!(next["method"], method::TASK_LIST);
+            answer(&mut second, &next["id"], &json!({"tasks":[]}));
+        });
+        let mut client = Client::connect(&socket, "secret").unwrap();
+        let error = client.request(method::TASK_NEXT, json!({})).unwrap_err();
+        assert!(matches!(error, Error::TimedOut), "{error}");
+        let text = error.to_string();
+        assert!(
+            text.contains("took too long") && text.contains("may still have an effect"),
+            "{text}"
+        );
+        let next = client.request(method::TASK_LIST, json!({})).unwrap();
+        assert_eq!(next, json!({"tasks":[]}));
+        finish(server, &directory);
+    }
+
+    fn bind_temp_socket(prefix: &str) -> (PathBuf, PathBuf, Listener) {
+        let directory = scratch().join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let socket = directory.join(ENGINE_SOCKET);
+        let listener = Listener::bind(&socket).unwrap();
+        (directory, socket, listener)
+    }
+
+    fn finish(server: thread::JoinHandle<()>, directory: &Path) {
         server.join().unwrap();
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn answer(stream: &mut Stream, id: &Value, result: &Value) {
+        write_json(stream, &json!({"jsonrpc":"2.0","id":id,"result":result})).unwrap();
+    }
+
+    fn answer_image(stream: &mut Stream, id: &Value, attachment_id: &str) {
+        let image = json!({
+            "attachmentId":attachment_id,"mimeType":"image/png","name":"screenshot.png","bytes":"9"
+        });
+        answer(stream, id, &json!({"paneId":"web","image":image}));
     }
 
     fn accept_client(listener: &Listener) -> Stream {

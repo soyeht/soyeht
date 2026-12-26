@@ -143,3 +143,34 @@ fn a_hook_ends_by_its_own_deadline_however_slowly_the_engine_answers() {
     assert!(logged.contains(r#""kind":"deadline""#), "{logged}");
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn hook_and_cli_closed_stdout_pipe_ends_quietly_with_status_zero() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_soyeht"))
+        .arg("--version")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{:?}", output.status);
+    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+}
+
+#[test]
+fn experiment_hook_without_engine_ends_quietly_before_harness_timeout() {
+    let directory = scratch_dir("next-eh");
+    let started = Instant::now();
+    let mut hook = Command::new(env!("CARGO_BIN_EXE_soyeht"))
+        .args(["--profile", "dev", "--data-dir"])
+        .arg(&directory)
+        .args(["__experiment-hook", "cap"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    hook.stdin.take().unwrap().write_all(b"{bad").unwrap();
+    ends_quietly(hook, started);
+    std::fs::remove_dir_all(directory).unwrap();
+}

@@ -320,7 +320,7 @@ pub(super) fn loop_schema() -> Value {
             ("maxRounds", json!({"type":"integer","minimum":0})),
             (
                 "stopWhen",
-                json!({"type":"string","enum":["round_limit","three_empty","manual"]}),
+                json!({"type":"string","enum":["round_limit","three_empty","explicit_off"]}),
             ),
             ("enabled", json!({"type":"boolean"})),
         ]),

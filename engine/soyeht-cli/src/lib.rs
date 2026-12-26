@@ -77,7 +77,7 @@ impl Client {
     }
 
     pub fn connect_hook(directory: &Path) -> Result<Self> {
-        Self::connect_as(directory, None, "soyeht-hook", COMMAND)
+        Self::connect_as(directory, None, "soyeht-hook", SESSION_HOOK)
     }
 
     fn connect_as(

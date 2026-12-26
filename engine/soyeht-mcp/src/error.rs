@@ -20,6 +20,8 @@ pub enum Error {
     ToolForbidden(&'static str),
     /// A tool that acts on the pane's current task, called by a pane that has none.
     TaskContextRequired(&'static str),
+    /// The engine did not answer within the call timeout; the call may still have taken effect.
+    TimedOut,
 }
 
 impl fmt::Display for Error {
@@ -51,11 +53,25 @@ impl fmt::Display for Error {
                 "`{name}` acts on this pane's current task and the pane has none; a task reaches \
                  the pane in a prompt, or through task_next"
             ),
+            Self::TimedOut => formatter.write_str(
+                "the call took too long and may still have an effect; check the current state \
+                 before trying again",
+            ),
         }
     }
 }
 
 /// A failure the service cannot give the model logs as its class, never its message.
+impl Error {
+    pub fn io_kind(&self) -> Option<io::ErrorKind> {
+        match self {
+            Self::Io(error) => Some(error.kind()),
+            Self::Protocol(soyeht_protocol::Error::Io(error)) => Some(error.kind()),
+            _ => None,
+        }
+    }
+}
+
 impl soyeht_platform::log::Failure for Error {
     fn failure_kind(&self) -> String {
         match self {
@@ -68,6 +84,7 @@ impl soyeht_platform::log::Failure for Error {
             Self::RequestIdExhausted => "request_id_exhausted".to_owned(),
             Self::ResponseMissingResult => "response_missing_result".to_owned(),
             Self::ResponseMissingAttachment => "response_missing_attachment".to_owned(),
+            Self::TimedOut => "timed_out".to_owned(),
             Self::InvalidArguments(_)
             | Self::UnknownTool(_)
             | Self::ToolForbidden(_)

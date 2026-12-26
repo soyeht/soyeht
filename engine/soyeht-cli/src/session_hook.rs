@@ -251,7 +251,8 @@ pub fn end_by_the_deadline() {
         std::thread::sleep(HOOK_DEADLINE);
         if answers() {
             log::event("cli.session_hook_ended", &[("kind", "deadline")]);
-            println!("{{}}");
+            // ignored: a hook always exits 0 even if stdout is closed or unwritable
+            let _ = crate::write_line("{}");
             std::process::exit(0);
         }
     });

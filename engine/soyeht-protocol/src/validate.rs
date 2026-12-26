@@ -33,97 +33,132 @@ pub fn result(method: &str, value: &Value) -> Result<()> {
     }
 }
 
+/// Returns the first parameter name (or dotted path) that fails validation for `method`, if known.
+pub fn invalid_parameter(method: &str, value: &Value) -> Option<String> {
+    let Ok(schema) = schema() else {
+        return None;
+    };
+    let definition = schema["x-methods"].get(method)?;
+    first_invalid(schema, &definition["params"], value).filter(|field| !field.is_empty())
+}
+
 fn valid(schema: &Value, rule: &Value, value: &Value) -> bool {
+    first_invalid(schema, rule, value).is_none()
+}
+
+fn first_invalid(schema: &Value, rule: &Value, value: &Value) -> Option<String> {
     if let Some(reference) = rule.get("$ref").and_then(Value::as_str) {
         let Some(target) = reference
             .strip_prefix("#/$defs/")
             .and_then(|name| schema["$defs"].get(name))
         else {
-            return false;
+            return Some(String::new());
         };
-        return valid(schema, target, value);
+        return first_invalid(schema, target, value);
     }
     if let Some(branches) = rule.get("oneOf").and_then(Value::as_array) {
-        return branches
+        return (branches
             .iter()
             .filter(|branch| valid(schema, branch, value))
             .count()
-            == 1;
+            != 1)
+            .then(String::new);
     }
     if rule
         .get("enum")
         .and_then(Value::as_array)
         .is_some_and(|options| !options.contains(value))
     {
-        return false;
+        return Some(String::new());
     }
     match rule.get("type").and_then(Value::as_str) {
-        None => true,
-        Some("null") => value.is_null(),
-        Some("boolean") => value.is_boolean(),
-        Some("string") => {
-            let Some(text) = value.as_str() else {
-                return false;
-            };
-            let length = text.chars().count() as u64;
-            if rule
-                .get("minLength")
-                .and_then(Value::as_u64)
-                .is_some_and(|minimum| length < minimum)
-                || rule
-                    .get("maxLength")
-                    .and_then(Value::as_u64)
-                    .is_some_and(|maximum| length > maximum)
-            {
-                return false;
-            }
-            if let Some(pattern) = rule.get("pattern").and_then(Value::as_str)
-                && !matches_pattern(pattern, text)
-            {
-                return false;
-            }
-            rule.get("contentEncoding").and_then(Value::as_str) != Some("base64")
-                || STANDARD.decode(text).is_ok()
-        }
-        Some(kind @ ("integer" | "number")) => {
-            if kind == "integer" && !value.is_i64() && !value.is_u64() {
-                return false;
-            }
-            let Some(number) = value.as_f64() else {
-                return false;
-            };
-            !rule
-                .get("minimum")
-                .and_then(Value::as_f64)
-                .is_some_and(|minimum| number < minimum)
-                && !rule
-                    .get("maximum")
-                    .and_then(Value::as_f64)
-                    .is_some_and(|maximum| number > maximum)
-        }
-        Some("array") => value
-            .as_array()
-            .is_some_and(|items| items.iter().all(|item| valid(schema, &rule["items"], item))),
-        Some("object") => {
-            let Some(object) = value.as_object() else {
-                return false;
-            };
-            if rule["required"].as_array().is_some_and(|keys| {
-                keys.iter()
-                    .any(|key| key.as_str().is_none_or(|key| !object.contains_key(key)))
-            }) {
-                return false;
-            }
-            rule["properties"].as_object().is_some_and(|properties| {
-                properties.iter().all(|(key, child)| {
-                    object
-                        .get(key)
-                        .is_none_or(|value| valid(schema, child, value))
-                })
-            })
-        }
-        _ => false,
+        None => None,
+        Some("null") => (!value.is_null()).then(String::new),
+        Some("boolean") => (!value.is_boolean()).then(String::new),
+        Some("string") => (!valid_string(rule, value)).then(String::new),
+        Some(kind @ ("integer" | "number")) => (!valid_number(kind, rule, value)).then(String::new),
+        Some("array") => match value.as_array() {
+            Some(items) => items
+                .iter()
+                .find_map(|item| first_invalid(schema, &rule["items"], item)),
+            None => Some(String::new()),
+        },
+        Some("object") => first_invalid_object(schema, rule, value),
+        _ => Some(String::new()),
     }
+}
+
+fn valid_string(rule: &Value, value: &Value) -> bool {
+    let Some(text) = value.as_str() else {
+        return false;
+    };
+    let length = text.chars().count() as u64;
+    if rule
+        .get("minLength")
+        .and_then(Value::as_u64)
+        .is_some_and(|minimum| length < minimum)
+        || rule
+            .get("maxLength")
+            .and_then(Value::as_u64)
+            .is_some_and(|maximum| length > maximum)
+    {
+        return false;
+    }
+    if let Some(pattern) = rule.get("pattern").and_then(Value::as_str)
+        && !matches_pattern(pattern, text)
+    {
+        return false;
+    }
+    rule.get("contentEncoding").and_then(Value::as_str) != Some("base64")
+        || STANDARD.decode(text).is_ok()
+}
+
+fn valid_number(kind: &str, rule: &Value, value: &Value) -> bool {
+    if kind == "integer" && !value.is_i64() && !value.is_u64() {
+        return false;
+    }
+    let Some(number) = value.as_f64() else {
+        return false;
+    };
+    !rule
+        .get("minimum")
+        .and_then(Value::as_f64)
+        .is_some_and(|minimum| number < minimum)
+        && !rule
+            .get("maximum")
+            .and_then(Value::as_f64)
+            .is_some_and(|maximum| number > maximum)
+}
+
+fn first_invalid_object(schema: &Value, rule: &Value, value: &Value) -> Option<String> {
+    let Some(object) = value.as_object() else {
+        return Some(String::new());
+    };
+    if let Some(keys) = rule["required"].as_array() {
+        for key in keys {
+            let Some(name) = key.as_str() else {
+                return Some(String::new());
+            };
+            if !object.contains_key(name) {
+                return Some(name.to_owned());
+            }
+        }
+    }
+    let Some(properties) = rule["properties"].as_object() else {
+        return Some(String::new());
+    };
+    for (key, child) in properties {
+        if let Some(child_value) = object.get(key)
+            && let Some(sub) = first_invalid(schema, child, child_value)
+        {
+            return Some(if sub.is_empty() {
+                key.clone()
+            } else {
+                format!("{key}.{sub}")
+            });
+        }
+    }
+    None
 }
 
 /// The patterns the schema uses: a `Decimal` (an unsigned 64-bit number without a leading zero) and a

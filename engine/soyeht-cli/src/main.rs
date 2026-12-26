@@ -20,7 +20,11 @@ use soyeht_cli::{Client, Error, Result};
 use soyeht_protocol::{
     data_directory::resolve, handshake::PANE_BINDING_ENV, profile::SELECTION_ENV,
 };
-use std::path::PathBuf;
+use std::{
+    io::{self, Write},
+    path::PathBuf,
+    time::Duration,
+};
 
 /// What a command prints: the JSON every command answers with, or a text meant to be read or
 /// pasted as it is.
@@ -80,7 +84,9 @@ fn run(hook: &mut bool) -> Result<Output> {
         }
     }
     let args: Vec<_> = args.collect();
-    *hook = args.first().is_some_and(|arg| arg == "__session-hook");
+    *hook = args
+        .first()
+        .is_some_and(|arg| matches!(arg.as_str(), "__session-hook" | "__experiment-hook"));
     // The version needs no profile and no engine.
     if args.first().is_some_and(|arg| arg == "version") {
         return match args.len() {
@@ -161,40 +167,87 @@ fn run(hook: &mut bool) -> Result<Output> {
     Ok(answered(&args, report))
 }
 
+/// Writes `line` and a newline to standard output without `println!`. A closed pipe returns
+/// `Ok(false)`, and the command ends quietly with its own status; any other write error is returned.
+pub(crate) fn write_line(line: &str) -> io::Result<bool> {
+    write_line_to(io::stdout().lock(), line)
+}
+
+fn write_line_to(mut writer: impl Write, line: &str) -> io::Result<bool> {
+    let result = writer
+        .write_all(line.as_bytes())
+        .and_then(|()| writer.write_all(b"\n"))
+        .and_then(|()| writer.flush());
+    match result {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn fail(error: &Error) -> ! {
+    eprintln!("{}", error.report());
+    std::process::exit(1);
+}
+
 fn main() {
     let mut hook = false;
-    let printed = run(&mut hook).and_then(|output| match output {
-        Output::Json(value) => serde_json::to_string_pretty(&value).map_err(Error::from),
-        Output::Text(text) => Ok(text.trim_end().to_owned()),
+    let outcome = run(&mut hook).and_then(|output| match output {
+        Output::Json(value) => serde_json::to_string_pretty(&value)
+            .map(|text| (text, 0))
+            .map_err(Error::from),
+        Output::Text(text) => Ok((text.trim_end().to_owned(), 0)),
+        Output::Incomplete(report) => serde_json::to_string_pretty(&report)
+            .map(|text| (text, 1))
+            .map_err(Error::from),
         Output::Exit(status) => std::process::exit(status),
-        Output::Incomplete(report) => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).map_err(Error::from)?
-            );
-            std::process::exit(1)
-        }
     });
     // The deadline of the hook answered, and is ending the process.
-    while hook && !session_hook::answers() {
-        std::thread::park();
+    if hook && !session_hook::answers() {
+        std::thread::park_timeout(Duration::from_secs(1));
+        std::process::exit(0);
     }
-    match printed {
-        Ok(output) => println!("{output}"),
+    match outcome {
+        Ok((output, status)) => match write_line(&output) {
+            Ok(_) if status != 0 => std::process::exit(status),
+            Ok(_) => {}
+            Err(error) if hook => session_hook::ended_quietly(&Error::from(error)),
+            Err(error) => fail(&error.into()),
+        },
         Err(error) if hook => {
             session_hook::ended_quietly(&error);
-            println!("{{}}");
+            // ignored: a hook always exits 0 even if stdout is closed or unwritable
+            let _ = write_line("{}");
         }
-        Err(error) => {
-            eprintln!("{}", error.report());
-            std::process::exit(1);
-        }
+        Err(error) => fail(&error),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct FailingWriter(io::ErrorKind);
+
+    impl Write for FailingWriter {
+        fn write(&mut self, _buf: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(self.0))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn hook_and_cli_write_line_ignores_broken_pipe_and_reports_other_errors() {
+        let mut out = Vec::new();
+        assert!(write_line_to(&mut out, "ok").unwrap());
+        assert_eq!(out, b"ok\n");
+        assert!(!write_line_to(FailingWriter(io::ErrorKind::BrokenPipe), "ok").unwrap());
+        let error =
+            write_line_to(FailingWriter(io::ErrorKind::PermissionDenied), "ok").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    }
 
     #[test]
     fn only_a_revocation_ends_as_incomplete() {

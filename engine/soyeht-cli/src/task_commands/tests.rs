@@ -283,3 +283,26 @@ fn remaining_lifecycle_coordination_and_loop_commands_build_valid_parameters() {
         ),
     ]);
 }
+
+#[test]
+fn loop_set_stop_conditions_match_protocol_schema() {
+    let schema: Value = serde_json::from_str(soyeht_protocol::SCHEMA).unwrap();
+    let stop = &schema["$defs"]["LoopStopWhen"];
+    let allowed: Vec<&str> = stop["enum"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    for condition in &allowed {
+        let request = parse_loop(
+            &["set", "pane", "Work", "30", "10", condition, "true"],
+            "key",
+        )
+        .unwrap_or_else(|error| {
+            panic!("rejected protocol stopWhen {condition} (allowed: {allowed:?}): {error}")
+        });
+        assert_valid(request);
+    }
+    assert!(parse_loop(&["set", "pane", "Work", "30", "10", "bogus", "true"], "key").is_err());
+}
