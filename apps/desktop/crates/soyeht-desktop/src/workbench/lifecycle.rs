@@ -14,7 +14,7 @@ impl Workbench {
         self.state.select_workspace(workspace_id);
         self.announce_focus();
         self.close_menu(cx);
-        self.focus_request = self.state.focused_pane().map(|pane| pane.pane_id.clone());
+        self.focus_pane_or_window(cx);
         self.stage.reveal.clone_from(&self.focus_request);
         cx.notify();
     }

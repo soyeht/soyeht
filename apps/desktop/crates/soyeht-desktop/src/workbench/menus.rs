@@ -12,10 +12,11 @@ impl Workbench {
             // The new pane lands among the others, which are shown again (ADR 0184).
             self.stage.zoom.leave();
         }
+        let restore = self.menus.current().is_some_and(takes_window_focus);
         if self.menus.toggle(menu.clone(), Instant::now()) {
             // The popup of another control is measured again.
             crate::views::menus::control_forgotten(cx);
-            self.on_menu_changed();
+            self.on_menu_changed(restore, cx);
             if self.menus.is_open(&menu) {
                 match &menu {
                     Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
@@ -24,23 +25,36 @@ impl Workbench {
                     Menu::Inbox => crate::inbox_flow::begin(self, cx),
                     _ => {}
                 }
+                if takes_window_focus(&menu) {
+                    self.field_request = Some(self.focus.clone());
+                }
             }
             cx.notify();
         }
     }
 
     pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        let restore = self.menus.current().is_some_and(takes_window_focus);
         if self.menus.close() {
-            self.on_menu_changed();
+            self.on_menu_changed(restore, cx);
             cx.notify();
         }
     }
 
-    /// Escape: closes a list inside Preferences first, else the open menu. Returns whether
-    /// anything closed, so the key is not passed on.
+    /// Escape: closes a list or form inside Preferences first, else the open menu. Returns
+    /// whether anything closed, so the key is not passed on.
     pub(crate) fn escape_menu(&mut self, cx: &mut Context<Self>) -> bool {
         if self.prefs.mode_menu.take().is_some() {
             cx.notify();
+            return true;
+        }
+        if self.prefs_open() && self.prefs.skill_form.is_some() {
+            self.cancel_skill(cx);
+            return true;
+        }
+        if self.prefs_open() && (self.prefs.cloud.form.is_some() || self.prefs.cloud.key.is_some())
+        {
+            crate::cloud_form::cancel(self, cx);
             return true;
         }
         if !self.menus.any_open() {
@@ -65,9 +79,10 @@ impl Workbench {
 
     /// Drops state that belongs only to a menu once that menu is no longer open: the cloud forms
     /// of Preferences (typed keys, undo history, armed buttons) and the harness switch draft.
-    fn on_menu_changed(&mut self) {
+    fn on_menu_changed(&mut self, restore: bool, cx: &mut Context<Self>) {
         if !self.prefs_open() {
             self.prefs.cloud = crate::cloud_form::CloudUi::default();
+            self.prefs.skill_form = None;
         }
         if self.switch.as_ref().is_some_and(|draft| {
             !self
@@ -76,17 +91,24 @@ impl Workbench {
         }) {
             self.switch = None;
         }
+        if restore && !self.menus.any_open() {
+            self.focus_pane_or_window(cx);
+        }
     }
 
     /// A click outside the open menu closed it.
     pub(crate) fn dismiss_menu(&mut self, cx: &mut Context<Self>) {
+        let now = Instant::now();
         // A list inside Preferences closes before the panel does.
-        if self.prefs.mode_menu.take().is_some() {
+        if self.prefs.dismiss_mode_menu(now) {
             cx.notify();
             return;
         }
-        if self.menus.dismiss(Instant::now()) {
-            self.on_menu_changed();
+        let held_keys = self.menus.current().is_some_and(takes_window_focus);
+        if self.menus.dismiss(now) {
+            self.on_menu_changed(false, cx);
+            // What was clicked may take the keyboard; the next frame gives it back if nothing did.
+            self.sheet_holds_keys |= held_keys;
             cx.notify();
         }
     }
@@ -112,11 +134,20 @@ impl Workbench {
     pub(crate) fn select_destination(&mut self, destination: Destination, cx: &mut Context<Self>) {
         self.hide_start();
         self.destination = destination;
+        self.focus_pane_or_window(cx);
         if destination == Destination::Tasks {
             self.refresh_tasks();
         }
         cx.notify();
     }
+}
+
+/// Menus without a field of their own take the keyboard from any pane behind them while open.
+fn takes_window_focus(menu: &Menu) -> bool {
+    !matches!(
+        menu,
+        Menu::Harness(_) | Menu::Inbox | Menu::StartFolder | Menu::StartAgent
+    )
 }
 
 #[cfg(test)]

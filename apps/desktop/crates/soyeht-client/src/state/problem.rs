@@ -219,4 +219,52 @@ mod tests {
         let missing = Error::Io(std::io::Error::from(std::io::ErrorKind::NotFound));
         assert_eq!(missing.failure_kind(), "io:NotFound");
     }
+
+    #[test]
+    fn a_failed_start_keeps_the_engines_reason_and_says_the_message_is_back() {
+        let mut state = State {
+            failed_start: Some(crate::new_agent::NewAgent::default()),
+            ..State::default()
+        };
+        state.apply(Event::Problem {
+            cause: "not_found".to_owned(),
+            message: "Folder does not exist".to_owned(),
+        });
+        assert!(state.take_failed_start().is_some());
+        assert_eq!(
+            state.problem(),
+            Some("Folder does not exist. Your message is back in the form.")
+        );
+
+        state.dismiss_problem();
+        state.failed_start = Some(crate::new_agent::NewAgent::default());
+        assert!(state.take_failed_start().is_some());
+        assert_eq!(
+            state.problem(),
+            Some("The agent could not start. Your message is back in the form.")
+        );
+    }
+
+    #[test]
+    fn starting_an_agent_clears_prior_problems_and_never_repeats_the_return_note() {
+        use super::super::workspaces::FolderOpening;
+
+        let mut state = State::default();
+        let form = crate::new_agent::NewAgent::default();
+        state.report(kind::LINK_NOT_OPENED, "Couldn't open link.");
+        let opening = FolderOpening::New {
+            name: "work".to_owned(),
+            path: "/work".to_owned(),
+        };
+        state.begin_start(1, &form, opening);
+        assert_eq!(state.problem(), None);
+        state.apply(Event::OpenFailed { ticket: 1 });
+        assert!(state.take_failed_start().is_some());
+        let expected = "The agent could not start. Your message is back in the form.";
+        assert_eq!(state.problem(), Some(expected));
+
+        state.failed_start = Some(form);
+        assert!(state.take_failed_start().is_some());
+        assert_eq!(state.problem(), Some(expected));
+    }
 }

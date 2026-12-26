@@ -5,7 +5,7 @@
 use crate::composer_field::{ComposerEvent, ComposerField, new_field};
 use crate::destination::Destination;
 use crate::{open_menu::Menu, workbench::Workbench};
-use gpui::{App, Context, Entity, ScrollHandle, Window};
+use gpui::{App, Context, Entity, Focusable, ScrollHandle, Window};
 use soyeht_client::{
     Connection, State,
     needs_you::{self, Filter, Row},
@@ -144,11 +144,18 @@ pub(crate) fn settle(workbench: &mut Workbench, window: &mut Window, cx: &mut Co
         workbench.inbox.is_some(),
         workbench.menus.is_open(&Menu::Inbox),
     ) {
-        workbench.inbox = None;
-        workbench.focus_request = workbench
-            .state
-            .focused_pane()
-            .map(|pane| pane.pane_id.clone());
+        let search = workbench
+            .inbox
+            .take()
+            .map(|inbox| inbox.search.focus_handle(cx));
+        let held = window.focused(cx);
+        // A menu or a field that the person went to keeps the keyboard.
+        if !workbench.menus.any_open()
+            && workbench.field_request.is_none()
+            && (held.is_none() || held == search || held.as_ref() == Some(&workbench.focus))
+        {
+            workbench.focus_pane_or_window(cx);
+        }
     }
     let Some(inbox) = workbench.inbox.as_mut() else {
         return;

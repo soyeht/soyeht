@@ -58,6 +58,7 @@ pub(crate) fn open(window: &mut Workbench, cx: &mut Context<Workbench>) {
 
 pub(crate) fn cancel(window: &mut Workbench, cx: &mut Context<Workbench>) {
     if window.machines.adding.take().is_some() {
+        window.focus_pane_or_window(cx);
         cx.notify();
     }
 }
