@@ -168,6 +168,76 @@ fn task_restart_keeps_binding_and_transcript_sequence_but_opens_a_fresh_session(
 }
 
 #[test]
+fn task_restart_keeps_waiting_messages_revision_and_retired_processes_behind_task_prompt() {
+    let mut prior = state();
+    prior
+        .enqueue("from person".into(), PromptOrigin::Human, "now".into())
+        .unwrap();
+    prior
+        .enqueue_identified(
+            "agent-msg:1".into(),
+            "from peer".into(),
+            PromptOrigin::Automatic,
+            "now".into(),
+        )
+        .unwrap();
+    for id in [
+        "loop:one",
+        "task:workspace-1:WS-0:1",
+        "task-feedback:WS-0:1",
+    ] {
+        prior
+            .enqueue_identified(id.into(), id.into(), PromptOrigin::Automatic, "now".into())
+            .unwrap();
+    }
+    prior.retired_processes.push(RetiredAgentProcess {
+        instance_key: "old-key".into(),
+        instance_id: "old-instance".into(),
+        supervisor_id: "sup".into(),
+    });
+    let preset = TaskExecutor {
+        workspace_default: false,
+        harness: Some("test".into()),
+        model: None,
+        effort: None,
+        permission_mode: None,
+    };
+
+    let mut restarted = prior
+        .restart_for_task(prior.launch.clone(), "digest".into(), &preset)
+        .unwrap();
+
+    assert_eq!(restarted.queue.len(), 2);
+    assert!(restarted.queue_revision > prior.queue_revision);
+    assert_eq!(restarted.retired_processes.len(), 1);
+    restarted
+        .enqueue_identified(
+            "task:workspace-1:WS-1:2".into(),
+            "task prompt".into(),
+            PromptOrigin::Automatic,
+            "now".into(),
+        )
+        .unwrap();
+    assert!(restarted.queue_revision > prior.queue_revision);
+    assert_eq!(
+        drain_ready(&mut restarted, 3),
+        vec!["task prompt", "from person", "from peer"]
+    );
+}
+
+fn drain_ready(state: &mut State, count: u32) -> Vec<String> {
+    state.phase = Phase::Ready;
+    state.requested_options.clear();
+    (1..=count)
+        .map(|generation| {
+            let prompt = state.take_next(generation, 1, false).unwrap().unwrap();
+            state.active = None;
+            prompt.text
+        })
+        .collect()
+}
+
+#[test]
 fn restored_queue_obeys_draft_priority_open_requests_and_serial_changes() {
     let mut state = state();
     state.phase = Phase::Ready;
@@ -231,15 +301,10 @@ fn feedback_is_queued_after_people_and_before_loop_ticks() {
         ]
     );
 
-    state.phase = Phase::Ready;
-    state.requested_options.clear();
-    let mut delivered = Vec::new();
-    for generation in 1..=3 {
-        let prompt = state.take_next(generation, 1, false).unwrap().unwrap();
-        delivered.push(prompt.text);
-        state.active = None;
-    }
-    assert_eq!(delivered, vec!["person", "fix CI", "pull work"]);
+    assert_eq!(
+        drain_ready(&mut state, 3),
+        vec!["person", "fix CI", "pull work"]
+    );
 }
 
 #[test]

@@ -403,9 +403,7 @@ fn apply_from(
     let Roster { set, parked, .. } = &mut window.machines;
     if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
         let place = TerminalPlace::new(room, &parked.stage, parked.destination);
-        let shown = events
-            .iter()
-            .any(|event| !matches!(event, Event::Terminal(_)));
+        let shown = !events.iter().all(|e| matches!(e, Event::Terminal(_)));
         for event in events {
             if id == &MachineId::local()
                 && let Event::PromptTaken { pane_id, typed, .. } = &event
@@ -439,6 +437,7 @@ pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     window.machines.parked.insert(left, incoming);
     hand_to_moves(window);
     window.close_menu(cx);
+    window.focus_pane_or_window(cx);
     window.sync_web();
     window.refresh_web_addresses(cx);
     window.forget_closed_panes();

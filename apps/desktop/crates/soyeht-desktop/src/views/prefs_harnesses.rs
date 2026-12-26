@@ -206,7 +206,7 @@ impl Workbench {
             .relative()
             .flex_none()
             .child(
-                chip_frame(palette, Icon::Shield, label)
+                chip_frame(palette, Icon::Shield, label, has_modes)
                     .id(id("default-mode", &harness.id))
                     .when_some(modes, |chip, _| chip.cursor_pointer())
                     .own_press()
@@ -392,12 +392,12 @@ fn current_choice(option: &ConfigOption) -> Option<String> {
     )
 }
 
-/// A hairline chip with an icon, a label and a chevron: it opens the choices of an option.
+/// A hairline chip with an icon and a label: read-only, with no menu chevron.
 fn chip(palette: &Palette, glyph: Icon, label: &str) -> AnyElement {
-    chip_frame(palette, glyph, label).into_any_element()
+    chip_frame(palette, glyph, label, false).into_any_element()
 }
 
-fn chip_frame(palette: &Palette, glyph: Icon, label: &str) -> Div {
+fn chip_frame(palette: &Palette, glyph: Icon, label: &str, menu: bool) -> Div {
     field_row(palette)
         .h(px(desktop::PREFERENCES_CHIP_HEIGHT))
         .flex_none()
@@ -411,5 +411,38 @@ fn chip_frame(palette: &Palette, glyph: Icon, label: &str) -> Div {
             palette.secondary,
         ))
         .child(chip_label(label))
-        .child(chip_chevron(palette))
+        .when(menu, |chip| {
+            chip.debug_selector(|| "prefs-chip-menu".to_owned())
+                .child(chip_chevron(palette))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, Window};
+
+    struct ChipView {
+        menu: bool,
+    }
+
+    impl gpui::Render for ChipView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let palette = crate::theme::ThemeName::NeoMilk.palette();
+            if self.menu {
+                chip_frame(palette, Icon::Shield, "Agent default", true).into_any_element()
+            } else {
+                chip(palette, Icon::Cpu, "Agent default")
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn only_a_chip_with_a_menu_draws_the_menu_chevron(cx: &mut TestAppContext) {
+        for menu in [false, true] {
+            let (_, window) = cx.add_window_view(|_, _| ChipView { menu });
+            window.run_until_parked();
+            assert_eq!(window.debug_bounds("prefs-chip-menu").is_some(), menu);
+        }
+    }
 }

@@ -9,6 +9,7 @@ use crate::{
     picture::{paint_picture, painted, swap_picture},
     theme::Palette,
     web_page::WebPage,
+    workbench::{CopySelection, Paste},
 };
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, ContentMask, Context, Corners, ElementInputHandler,
@@ -227,15 +228,24 @@ impl WebSurface {
         match edit_of(keystroke) {
             Some(Edit::Copy) => self.copy(false, cx),
             Some(Edit::Cut) => self.copy(true, cx),
-            Some(Edit::Paste) => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.page.view().insert_text(&text);
-                }
-            }
+            Some(Edit::Paste) => self.paste_clipboard(cx),
             Some(Edit::SelectAll) => self.page.view().select_all(),
             _ => return false,
         }
         true
+    }
+
+    fn insert_text(&self, text: &str) {
+        if !text.is_empty() {
+            self.page.control().note(PersonInput::InsertedText);
+        }
+        self.page.view().insert_text(text);
+    }
+
+    fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+            self.insert_text(&text);
+        }
     }
 
     /// Puts what is selected on the page on the clipboard, and removes it when `cut`.
@@ -415,6 +425,8 @@ impl Render for WebSurface {
             .bg(rgb(self.palette.face))
             .track_focus(&self.focus)
             .key_context("WebSurface")
+            .on_action(cx.listener(|this, _: &CopySelection, _, cx| this.copy(false, cx)))
+            .on_action(cx.listener(|this, _: &Paste, _, cx| this.paste_clipboard(cx)))
             .on_key_down(cx.listener(Self::key_down))
             .on_key_up(cx.listener(Self::key_up))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
@@ -482,10 +494,7 @@ impl EntityInputHandler for WebSurface {
         _context: &mut Context<Self>,
     ) {
         // Text an input method or the emoji picker commits is the person's, as a key is.
-        if !text.is_empty() {
-            self.page.control().note(PersonInput::InsertedText);
-        }
-        self.page.view().insert_text(text);
+        self.insert_text(text);
     }
 
     fn replace_and_mark_text_in_range(

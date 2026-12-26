@@ -84,7 +84,7 @@ fn the_prompts_of_a_moved_task_end_as_cancelled_turns_and_the_others_stay() {
 
     assert_eq!(ids(&core), ["person", "task-feedback:A-10:1", "loop:one"]);
     let ended = |id: &str| (event::PANE_TURN_ENDED.to_owned(), json!(id));
-    assert_eq!(told, [ended(FEEDBACK), ended(FIRST)]);
+    assert_eq!(told, [ended(FIRST), ended(FEEDBACK)]);
     let state = core.agent_state(PANE).unwrap();
     assert!(
         !state.queue_paused,
@@ -101,7 +101,7 @@ fn the_prompts_of_a_moved_task_end_as_cancelled_turns_and_the_others_stay() {
         .map(|item| item.text.lines().next().unwrap_or_default())
         .collect();
     let notice = "Turn cancelled by the user.";
-    assert_eq!(said, [FEEDBACK, notice, "# Do the work", notice]);
+    assert_eq!(said, ["# Do the work", notice, FEEDBACK, notice]);
     crate::test_paths::remove_after(core, directory);
 }
 

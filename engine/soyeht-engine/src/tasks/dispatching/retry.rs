@@ -20,8 +20,14 @@ use crate::{
 use serde_json::json;
 use soyeht_protocol::{RpcError, Task};
 use soyeht_store::tasks::DispatchCheckpoint;
-use std::collections::BTreeMap;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex},
+};
 use uuid::Uuid;
+
+/// The settled result of an in-flight worktree job, shared with any request waiting for it.
+pub(super) type WorktreeOutcome = Arc<Mutex<Option<std::result::Result<(), RpcError>>>>;
 
 #[derive(Default)]
 pub(crate) struct DispatchRetries {
@@ -30,6 +36,8 @@ pub(crate) struct DispatchRetries {
     /// How many tasks each pane lost, one after the other, because it could not start for them. It
     /// ends the loop of the pane (`looping::end_after_lost_tasks`).
     pub(super) lost: BTreeMap<String, u32>,
+    /// Worktree jobs running off the Core lock, by workspace, task and attempt.
+    in_flight: BTreeMap<(String, String, u32), WorktreeOutcome>,
 }
 
 /// A dispatch that waits to try again: which step, for which claim of its task, and the last failure.
@@ -81,6 +89,18 @@ impl DispatchRetries {
         self.lost.remove(pane);
     }
 
+    pub(super) fn track_in_flight(&mut self, task: &Task, outcome: WorktreeOutcome) {
+        self.in_flight.insert(attempt_key(task), outcome);
+    }
+
+    pub(super) fn in_flight(&self, task: &Task) -> Option<WorktreeOutcome> {
+        self.in_flight.get(&attempt_key(task)).cloned()
+    }
+
+    pub(super) fn clear_in_flight(&mut self, task: &Task) {
+        self.in_flight.remove(&attempt_key(task));
+    }
+
     /// One more task that `pane` lost; how many in a row that makes.
     fn count_lost_task(&mut self, pane: &str) -> u32 {
         let lost = self.lost.entry(pane.to_owned()).or_default();
@@ -91,6 +111,14 @@ impl DispatchRetries {
 
 fn key(task: &Task) -> (String, String) {
     (task.workspace_id.clone(), task.task_id.clone())
+}
+
+fn attempt_key(task: &Task) -> (String, String, u32) {
+    (
+        task.workspace_id.clone(),
+        task.task_id.clone(),
+        task.current_attempt,
+    )
 }
 
 /// What a dispatch needs before its first prompt, each made by a job of its own.
