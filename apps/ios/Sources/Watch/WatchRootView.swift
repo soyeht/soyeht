@@ -46,6 +46,13 @@ struct WatchRootView: View {
             Text(notice).font(.footnote).foregroundStyle(SoyehtThemeColors.secondary)
               .privacySensitive()
           }
+          if let faceNotice = companion.faceNotice {
+            Text(faceNotice)
+              .font(.footnote)
+              .foregroundStyle(SoyehtThemeColors.secondary)
+              .multilineTextAlignment(.center)
+            Button("Try again") { companion.retryFace() }.buttonStyle(WatchButtonStyle())
+          }
           if let ask = companion.ask { WatchAskView(companion: companion, ask: ask) }
           if let said = companion.speakingText
             ?? (companion.replyText.isEmpty ? nil : companion.replyText)

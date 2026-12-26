@@ -46,12 +46,23 @@ import SoyehtWatchRelay
     latest = held.last(where: AvatarReplyDiff.isReply).map {
       Self.reply($0.localId, markdown: $0.text, final: $0.complete, in: workspaceId)
     }
+    session.onHistoryLoaded = { [weak self] in self?.caughtUp($0) }
     session.onReply = { [weak self] in self?.receive($0) }
   }
 
   func close() {
+    session.onHistoryLoaded = nil
     session.onReply = nil
     flushing?.cancel()
+  }
+
+  private func caughtUp(_ messages: [TranscriptMessage]) {
+    gate.begin(over: messages)
+    guard let last = messages.last(where: AvatarReplyDiff.isReply) else { return }
+    let shown = Self.reply(last.localId, markdown: last.text, final: last.complete, in: workspaceId)
+    guard latest != shown else { return }
+    latest = shown
+    onText?(shown)
   }
 
   private static func reply(
