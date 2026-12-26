@@ -2,12 +2,13 @@
 //! waits for an answer that comes later, and the start of the thread that serves the views.
 
 use crate::{
-    Error, Frame, Navigation, PageState, Result, ViewSink, ViewUpdate,
+    Error, Frame, Navigation, OptionMenu, PageState, Placement, Result, ViewOptions, ViewSink,
+    ViewUpdate,
     policy::{self, PageLimit},
 };
 use std::sync::{
     Arc, Mutex, PoisonError,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
 use std::time::Duration;
@@ -20,6 +21,11 @@ pub(crate) const SCRIPT_TIMEOUT: Duration = Duration::from_secs(20);
 /// How long a capture of the page waits for an answer.
 pub(crate) const CAPTURE_TIMEOUT: Duration = Duration::from_secs(45);
 
+struct PendingOptionMenu {
+    menu: OptionMenu,
+    respond: Box<dyn FnOnce(Option<u32>) + Send>,
+}
+
 /// What the other threads see of a view.
 pub(crate) struct Shared {
     /// The latest picture, where the page is drawn off screen; it stays empty where the page is a
@@ -27,6 +33,8 @@ pub(crate) struct Shared {
     frame: Mutex<Option<Frame>>,
     state: Mutex<PageState>,
     navigations: AtomicU64,
+    crashed: AtomicBool,
+    option_menu: Mutex<Option<PendingOptionMenu>>,
     /// The origin the view may not leave, when it shows a page the engine serves.
     limit: Mutex<Option<PageLimit>>,
     sink: ViewSink,
@@ -38,6 +46,8 @@ impl Shared {
             frame: Mutex::new(None),
             state: Mutex::new(PageState::default()),
             navigations: AtomicU64::new(0),
+            crashed: AtomicBool::new(false),
+            option_menu: Mutex::new(None),
             limit: Mutex::new(None),
             sink,
         }
@@ -91,7 +101,11 @@ impl Shared {
     }
 
     /// Keeps `state` and tells the window, when it is not what the window already has.
+    /// A crashed page keeps its crashed state until a new navigation begins.
     pub fn set_state(&self, state: PageState) {
+        if self.crashed() {
+            return;
+        }
         let mut current = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         if *current != state {
             *current = state;
@@ -105,10 +119,89 @@ impl Shared {
         self.navigations.load(Ordering::Relaxed)
     }
 
-    /// A navigation began: counts it and tells the window.
+    /// A navigation began: counts it, clears any prior crash state, and tells the window.
     pub fn navigation_began(&self) {
+        self.crashed.store(false, Ordering::Release);
         let count = self.navigations.fetch_add(1, Ordering::Relaxed) + 1;
         self.tell(ViewUpdate::Navigating { count });
+    }
+
+    /// Whether the web process of the page ended unexpectedly.
+    pub fn crashed(&self) -> bool {
+        self.crashed.load(Ordering::Acquire)
+    }
+
+    /// Marks the page's web process as terminated, keeping the address and title so Reload stays
+    /// usable while clearing loading and history flags, and tells the window.
+    pub fn mark_crashed(&self) {
+        self.crashed.store(true, Ordering::Release);
+        let mut current = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        *current = crashed_state(&current);
+        drop(current);
+        self.tell(ViewUpdate::Crashed);
+    }
+
+    /// The `<select>` list the page is asking to show, if any.
+    pub fn option_menu(&self) -> Option<OptionMenu> {
+        self.option_menu
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .map(|pending| pending.menu.clone())
+    }
+
+    /// Presents a `<select>` list to the window, dismissing any previous one.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn set_option_menu(
+        &self,
+        menu: OptionMenu,
+        respond: impl FnOnce(Option<u32>) + Send + 'static,
+    ) {
+        let previous = self
+            .option_menu
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(PendingOptionMenu {
+                menu,
+                respond: Box::new(respond),
+            });
+        if let Some(previous) = previous {
+            (previous.respond)(None);
+        }
+        self.tell(ViewUpdate::OptionMenu);
+    }
+
+    /// Dismisses any open `<select>` list and tells the window if one was open.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn clear_option_menu(&self) {
+        let previous = self
+            .option_menu
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(previous) = previous {
+            (previous.respond)(None);
+            self.tell(ViewUpdate::OptionMenu);
+        }
+    }
+
+    /// Answers the open `<select>` list matching `id` with the chosen item, or `None` to close it.
+    pub fn choose_option(&self, id: u64, index: Option<u32>) {
+        let pending = {
+            let mut slot = self
+                .option_menu
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if slot.as_ref().is_some_and(|pending| pending.menu.id == id) {
+                slot.take()
+            } else {
+                None
+            }
+        };
+        if let Some(pending) = pending {
+            (pending.respond)(index);
+            self.tell(ViewUpdate::OptionMenu);
+        }
     }
 }
 
@@ -164,6 +257,21 @@ macro_rules! shared_view_calls {
         pub fn navigations(&self) -> u64 {
             self.shared.navigations()
         }
+
+        /// Whether the web process of the page ended unexpectedly.
+        pub fn crashed(&self) -> bool {
+            self.shared.crashed()
+        }
+
+        /// The `<select>` list the page is asking to show, if any.
+        pub fn option_menu(&self) -> Option<$crate::OptionMenu> {
+            self.shared.option_menu()
+        }
+
+        /// Answers the page's `<select>` list with the chosen item, or `None` to close it.
+        pub fn choose_option(&self, id: u64, index: Option<u32>) {
+            self.shared.choose_option(id, index);
+        }
     };
 }
 pub(crate) use shared_view_calls;
@@ -213,6 +321,7 @@ pub(crate) fn refuse_environment(names: &[&str], why: &'static str) -> Result<()
 }
 
 /// What a navigation loads, with the address in the form the web view takes.
+#[derive(Clone)]
 pub(crate) enum Target<Address> {
     Url(Address),
     Back,
@@ -242,18 +351,98 @@ impl<Address> Target<Address> {
     }
 }
 
+/// The page's state after its process exited: keeps the address and title so the address bar and
+/// reload button stay usable while clearing loading and history flags.
+fn crashed_state(previous: &PageState) -> PageState {
+    PageState {
+        url: previous.url.clone(),
+        title: previous.title.clone(),
+        loading: false,
+        progress: 1.0,
+        can_go_back: false,
+        can_go_forward: false,
+    }
+}
+
+/// What a retired view navigates to once recreated: the requested address, or the last web
+/// address it held when asked to reload or step through history (which died with the process).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn recovery_target<Address: Clone>(
+    target: &Target<Address>,
+    last_url: &str,
+    address: impl FnOnce(&str) -> Option<Address>,
+) -> Option<Target<Address>> {
+    match target {
+        Target::Url(url) => Some(Target::Url(url.clone())),
+        Target::Back | Target::Forward | Target::Reload | Target::ReloadIgnoringCache => {
+            // ignored: an address that cannot be opened again leaves nothing to recover.
+            Target::new(Navigation::Url(last_url), address).ok()
+        }
+    }
+}
+
+/// A view whose browser process exited and whose controller was disposed, kept so the next
+/// navigation or reload recreates it while retaining concurrent navigation, placement, size, and
+/// focus requests.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) struct DeadView<Address> {
+    pub options: ViewOptions,
+    pub shared: Arc<Shared>,
+    pub placement: Option<Placement>,
+    pub last_url: String,
+    pub focused: bool,
+    pub pending_target: Option<Target<Address>>,
+    pub recreating: bool,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl<Address> DeadView<Address> {
+    /// Records the latest navigation target; returns `true` when this call should start building
+    /// the replacement view and `false` when a recreation is already in flight.
+    pub fn begin_navigate(&mut self, target: Target<Address>) -> bool {
+        self.pending_target = Some(target);
+        if self.recreating {
+            return false;
+        }
+        self.recreating = true;
+        true
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        self.options.width = width;
+        self.options.height = height;
+    }
+
+    pub fn place(&mut self, placement: Placement) {
+        self.placement = Some(placement);
+    }
+
+    pub fn set_focus(&mut self, focused: bool) {
+        self.focused = focused;
+    }
+
+    pub fn build_failed(&mut self) {
+        self.recreating = false;
+        self.pending_target = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
 
-    #[test]
-    fn a_state_that_changed_is_told_once_and_a_navigation_is_counted() {
+    /// What a view shares, and every update it told.
+    fn heard() -> (Shared, Arc<Mutex<Vec<ViewUpdate>>>) {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&heard);
-        let shared = Shared::new(Arc::new(move |update| {
-            sink.lock().unwrap().push(update);
-        }));
+        let shared = Shared::new(Arc::new(move |update| sink.lock().unwrap().push(update)));
+        (shared, heard)
+    }
+
+    #[test]
+    fn a_state_that_changed_is_told_once_and_a_navigation_is_counted() {
+        let (shared, heard) = heard();
         let state = PageState {
             url: "https://example.com/".into(),
             ..PageState::default()
@@ -305,6 +494,51 @@ mod tests {
     }
 
     #[test]
+    fn web_crash_is_reported_and_cleared_when_a_new_navigation_begins() {
+        let (shared, heard) = heard();
+        assert!(!shared.crashed());
+        shared.mark_crashed();
+        assert!(shared.crashed());
+        shared.navigation_began();
+        assert!(!shared.crashed());
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [ViewUpdate::Crashed, ViewUpdate::Navigating { count: 1 }]
+        );
+    }
+
+    #[test]
+    fn web_option_menu_delivers_its_choice_once_and_ignores_stale_ids() {
+        let shared = Shared::new(Arc::new(|_| {}));
+        let chosen = Arc::new(Mutex::new(Vec::new()));
+        let first = Arc::clone(&chosen);
+        let menu = |id| OptionMenu {
+            id,
+            rect: crate::Rect::default(),
+            items: vec![],
+        };
+        shared.set_option_menu(menu(1), move |pick| first.lock().unwrap().push((1, pick)));
+        assert_eq!(shared.option_menu().map(|m| m.id), Some(1));
+        // A stale id does nothing.
+        shared.choose_option(99, Some(0));
+        assert_eq!(shared.option_menu().map(|m| m.id), Some(1));
+        // Opening a second menu dismisses the first.
+        let second = Arc::clone(&chosen);
+        shared.set_option_menu(menu(2), move |pick| second.lock().unwrap().push((2, pick)));
+        shared.choose_option(2, Some(3));
+        assert!(shared.option_menu().is_none());
+        // Clearing an open menu dismisses it with None.
+        let third = Arc::clone(&chosen);
+        shared.set_option_menu(menu(3), move |pick| third.lock().unwrap().push((3, pick)));
+        shared.clear_option_menu();
+        assert!(shared.option_menu().is_none());
+        assert_eq!(
+            *chosen.lock().unwrap(),
+            [(1, None), (2, Some(3)), (3, None)]
+        );
+    }
+
+    #[test]
     fn an_answer_that_never_comes_is_a_timeout_and_a_gone_thread_is_closed() {
         let (reply, answer) = mpsc::channel::<Result<u8>>();
         assert_eq!(
@@ -318,5 +552,134 @@ mod tests {
             await_answer(&answer, Duration::from_millis(5)),
             Err(Error::Closed)
         );
+    }
+
+    #[test]
+    fn a_crashed_web_state_keeps_the_address_for_reload_and_recovery_uses_it() {
+        let before = PageState {
+            url: "https://example.com/page".into(),
+            title: "Example".into(),
+            loading: true,
+            progress: 0.5,
+            can_go_back: true,
+            can_go_forward: true,
+        };
+        assert_eq!(
+            crashed_state(&before),
+            PageState {
+                url: "https://example.com/page".into(),
+                title: "Example".into(),
+                loading: false,
+                progress: 1.0,
+                can_go_back: false,
+                can_go_forward: false,
+            }
+        );
+
+        let text = |url: &str| Some(url.to_owned());
+        let reload = recovery_target(&Target::<String>::Reload, &before.url, text);
+        assert!(matches!(reload, Some(Target::Url(u)) if u == before.url));
+        let fresh = recovery_target(
+            &Target::Url("https://other.example/".to_owned()),
+            &before.url,
+            text,
+        );
+        assert!(matches!(fresh, Some(Target::Url(u)) if u == "https://other.example/"));
+        assert!(recovery_target(&Target::<String>::Reload, "", text).is_none());
+        assert!(recovery_target(&Target::<String>::Back, "about:blank", text).is_none());
+    }
+
+    #[test]
+    fn a_crashed_web_state_is_not_overwritten_until_a_navigation_begins() {
+        let shared = Shared::new(Arc::new(|_| {}));
+        shared.set_state(PageState {
+            url: "https://example.com/".into(),
+            title: "Example".into(),
+            loading: true,
+            progress: 0.5,
+            can_go_back: true,
+            can_go_forward: true,
+        });
+        shared.mark_crashed();
+        // A late pre-crash or dying-handler refresh must not overwrite the crashed state.
+        shared.set_state(PageState {
+            url: String::new(),
+            title: String::new(),
+            loading: true,
+            progress: 0.5,
+            can_go_back: true,
+            can_go_forward: false,
+        });
+        assert_eq!(
+            shared.state(),
+            PageState {
+                url: "https://example.com/".into(),
+                title: "Example".into(),
+                loading: false,
+                progress: 1.0,
+                can_go_back: false,
+                can_go_forward: false,
+            }
+        );
+        // Once a new navigation begins, state updates apply normally again.
+        shared.navigation_began();
+        shared.set_state(PageState {
+            url: "https://other.example/".into(),
+            title: "Other".into(),
+            loading: false,
+            progress: 1.0,
+            can_go_back: false,
+            can_go_forward: false,
+        });
+        assert_eq!(shared.state().url, "https://other.example/");
+    }
+
+    #[test]
+    fn dead_web_view_keeps_concurrent_navigation_placement_size_and_focus_while_recreating() {
+        let shared = Arc::new(Shared::new(Arc::new(|_| {})));
+        let mut dead = DeadView {
+            options: ViewOptions {
+                profile: None,
+                scratch: None,
+                background: 0,
+                width: 800,
+                height: 600,
+            },
+            shared,
+            placement: None,
+            last_url: "https://before.example/".into(),
+            focused: false,
+            pending_target: None,
+            recreating: false,
+        };
+        assert!(dead.begin_navigate(Target::Reload));
+        // While recreating, a second navigation, resize, placement, and focus are all kept.
+        assert!(!dead.begin_navigate(Target::Url("https://next.example/".to_owned())));
+        dead.resize(1200, 900);
+        let placed = Placement {
+            window: crate::WindowHandle(1),
+            page: crate::Rect {
+                x: 10.0,
+                y: 20.0,
+                width: 1200.0,
+                height: 900.0,
+            },
+            clip: crate::Rect::default(),
+            scale: 1.0,
+            visible: true,
+        };
+        dead.place(placed);
+        dead.set_focus(true);
+        assert_eq!(dead.options.width, 1200);
+        assert_eq!(dead.options.height, 900);
+        assert_eq!(dead.placement, Some(placed));
+        assert!(dead.focused);
+        assert!(matches!(
+            dead.pending_target,
+            Some(Target::Url(ref url)) if url == "https://next.example/"
+        ));
+        dead.build_failed();
+        assert!(!dead.recreating);
+        assert!(dead.pending_target.is_none());
     }
 }

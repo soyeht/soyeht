@@ -1,12 +1,18 @@
 use super::*;
 use serde_json::json;
 use soyeht_protocol::WebCommandKind;
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 /// A page that answers from a table and remembers what it was asked.
 struct FakePage {
     incognito: bool,
-    cookies: bool,
+    cookies: Result<bool, HostError>,
+    generation: AtomicU64,
+    bump_on_script: bool,
+    bump_on_picture: bool,
     info: Mutex<PageInfo>,
     answers: Vec<(&'static str, String)>,
     asked: Mutex<Vec<String>>,
@@ -18,7 +24,10 @@ impl FakePage {
     fn new() -> Arc<Self> {
         Arc::new(Self {
             incognito: false,
-            cookies: false,
+            cookies: Ok(false),
+            generation: AtomicU64::new(7),
+            bump_on_script: false,
+            bump_on_picture: false,
             info: Mutex::new(PageInfo {
                 url: "https://example.com/".into(),
                 title: "Example".into(),
@@ -34,8 +43,16 @@ impl FakePage {
     fn with(answers: Vec<(&'static str, String)>, cookies: bool, incognito: bool) -> Arc<Self> {
         let mut page = Arc::into_inner(Self::new()).unwrap();
         page.answers = answers;
-        page.cookies = cookies;
+        page.cookies = Ok(cookies);
         page.incognito = incognito;
+        Arc::new(page)
+    }
+
+    /// A page that can be read, on a site without cookies, with something of it changed.
+    fn changed(change: impl FnOnce(&mut Self)) -> Arc<Self> {
+        let readable = Self::with(vec![("maxNodes", READ.into())], false, false);
+        let mut page = Arc::into_inner(readable).unwrap();
+        change(&mut page);
         Arc::new(page)
     }
 
@@ -50,6 +67,9 @@ impl Page for FakePage {
     fn incognito(&self) -> bool {
         self.incognito
     }
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
     fn navigate(&self, target: &Target) -> Result<(), HostError> {
         self.navigated.lock().unwrap().push(target.clone());
         Ok(())
@@ -57,11 +77,11 @@ impl Page for FakePage {
     fn info(&self) -> PageInfo {
         self.info.lock().unwrap().clone()
     }
-    fn generation(&self) -> u64 {
-        7
-    }
     fn run_script(&self, source: &str) -> Result<String, HostError> {
         self.asked.lock().unwrap().push(source.to_owned());
+        if self.bump_on_script {
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        }
         self.answers
             .iter()
             .find(|(prefix, _)| source.contains(prefix))
@@ -69,6 +89,9 @@ impl Page for FakePage {
             .ok_or(HostError::Internal("no answer"))
     }
     fn picture(&self) -> Result<Picture, HostError> {
+        if self.bump_on_picture {
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        }
         Ok(Picture {
             width: 50,
             height: 40,
@@ -81,7 +104,7 @@ impl Page for FakePage {
         &self.handoff
     }
     fn has_cookies(&self, _: &str) -> Result<bool, HostError> {
-        Ok(self.cookies)
+        self.cookies.clone()
     }
 }
 
@@ -323,13 +346,28 @@ fn a_navigation_goes_to_an_address_or_back_forward_or_again() {
 }
 
 #[test]
-fn an_agent_that_has_not_been_allowed_is_told_when_the_site_has_cookies_and_nothing_runs() {
-    let page = FakePage::with(vec![("maxNodes", READ.into())], true, false);
-    let outcome = host(&page).execute(&command(WebCommandKind::Snapshot, "probe", json!({})));
-    let result = outcome.result.unwrap();
-    assert_eq!(result.cookies_present, Some(true));
-    assert!(result.value.is_none());
-    assert!(page.asked.lock().unwrap().is_empty());
+fn an_agent_not_yet_allowed_waits_for_the_person_when_the_site_has_or_may_have_cookies() {
+    let unread = Err(HostError::Internal("the cookies could not be read"));
+    for cookies in [Ok(true), unread] {
+        let page = FakePage::changed(|page| page.cookies = cookies);
+        let outcome = host(&page).execute(&command(WebCommandKind::Snapshot, "probe", json!({})));
+        let result = outcome.result.unwrap();
+        assert_eq!(result.cookies_present, Some(true));
+        assert!(result.value.is_none());
+        assert!(page.asked.lock().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn a_snapshot_aborts_as_stale_when_the_page_navigates_mid_capture() {
+    for on_picture in [false, true] {
+        let page = FakePage::changed(|page| {
+            page.bump_on_script = !on_picture;
+            page.bump_on_picture = on_picture;
+        });
+        let outcome = snapshot_of(&page, json!({"screenshot": on_picture}));
+        assert_eq!(error_kind(&outcome), ErrorKind::StaleReference);
+    }
 }
 
 #[test]

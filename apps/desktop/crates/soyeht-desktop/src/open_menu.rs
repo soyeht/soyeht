@@ -31,6 +31,8 @@ pub enum Menu {
     More(String),
     /// The context menu of a terminal pane: the pane.
     Terminal(String),
+    /// A `<select>` list of a web pane: the pane.
+    WebOption(String),
     /// The folder chip of the "Start with an agent" form: the folders to start in.
     StartFolder,
     /// The agent chip of the "Start with an agent" form.
@@ -106,6 +108,7 @@ impl OpenMenu {
             | Menu::Loop(id)
             | Menu::More(id)
             | Menu::Terminal(id)
+            | Menu::WebOption(id)
             | Menu::Format { pane_id: id, .. }
             | Menu::Notice { pane_id: id, .. } => Some(id),
             Menu::NewPane
@@ -148,6 +151,13 @@ impl OpenMenu {
             Some(menu)
         };
         true
+    }
+
+    /// Opens `menu`, replacing any currently open menu.
+    pub fn open(&mut self, menu: Menu) {
+        self.start_over();
+        self.dismissed = None;
+        self.open = Some(menu);
     }
 
     /// Closes the open menu. Returns whether one was open.

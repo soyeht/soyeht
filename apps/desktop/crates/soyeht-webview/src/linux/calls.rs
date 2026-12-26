@@ -2,7 +2,7 @@
 //! the cookies of an address. The answer arrives on the GTK thread and is sent to whoever waits.
 
 use super::ffi::{Api, Ptr};
-use crate::{Navigation, Result};
+use crate::{Error, Navigation, Result};
 use std::{
     ffi::{CStr, CString, c_char},
     sync::mpsc::Sender,
@@ -66,6 +66,15 @@ pub(super) unsafe fn copy_string(text: *const c_char) -> String {
         .into_owned()
 }
 
+/// Turns the cookie lookup's presence flag and error state into a result.
+pub(super) fn cookies_result(present: bool, failed: bool) -> Result<bool> {
+    if failed {
+        Err(Error::Page("the cookies could not be read"))
+    } else {
+        Ok(present)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +86,13 @@ mod tests {
             c_string("https://example.com/").unwrap().to_bytes(),
             b"https://example.com/"
         );
+    }
+
+    #[test]
+    fn web_cookie_lookup_error_returns_err_instead_of_no_cookies() {
+        assert_eq!(cookies_result(true, false), Ok(true));
+        assert_eq!(cookies_result(false, false), Ok(false));
+        assert!(matches!(cookies_result(false, true), Err(Error::Page(_))));
+        assert!(matches!(cookies_result(true, true), Err(Error::Page(_))));
     }
 }

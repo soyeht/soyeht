@@ -1,4 +1,11 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+/// How long consecutive letters stay part of one `<select>` typeahead query.
+const TYPEAHEAD_TIMEOUT: Duration = Duration::from_millis(800);
 
 /// What a new view is made with.
 #[derive(Debug, Clone)]
@@ -54,6 +61,10 @@ pub enum ViewUpdate {
     /// The person worked in the page itself: a page that is a window of its own takes their
     /// pointer and keys, which the program's window does not see.
     Person,
+    /// The web process of the page ended unexpectedly.
+    Crashed,
+    /// The page's `<select>` list opened or closed (`WebView::option_menu`).
+    OptionMenu,
 }
 
 /// Where a view reports. It runs on the thread of the web view and must not block.
@@ -120,6 +131,239 @@ pub struct Rect {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+}
+
+/// One item of a page's `<select>` list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OptionMenuItem {
+    pub label: String,
+    pub enabled: bool,
+    pub selected: bool,
+    pub group_label: bool,
+    pub group_child: bool,
+}
+
+/// A `<select>` list the page asked the window to show, at `rect` in logical pixels of the page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OptionMenu {
+    pub id: u64,
+    pub rect: Rect,
+    pub items: Vec<OptionMenuItem>,
+}
+
+impl OptionMenuItem {
+    pub fn selectable(&self) -> bool {
+        self.enabled && !self.group_label
+    }
+}
+
+impl OptionMenu {
+    pub fn initial_selection(&self) -> Option<usize> {
+        self.items
+            .iter()
+            .position(|item| item.selectable() && item.selected)
+            .or_else(|| self.edge_selectable(false))
+    }
+
+    pub fn edge_selectable(&self, last: bool) -> Option<usize> {
+        if last {
+            self.items.iter().rposition(OptionMenuItem::selectable)
+        } else {
+            self.items.iter().position(OptionMenuItem::selectable)
+        }
+    }
+
+    pub fn next_selectable(&self, current: Option<usize>, step: isize) -> Option<usize> {
+        let len = self.items.len();
+        if len == 0 {
+            return None;
+        }
+        let mut index = match current {
+            Some(index) => index,
+            None => return self.edge_selectable(step < 0),
+        };
+        for _ in 0..len {
+            index = if step >= 0 {
+                (index + 1) % len
+            } else {
+                (index + len - 1) % len
+            };
+            if self.items[index].selectable() {
+                return Some(index);
+            }
+        }
+        None
+    }
+
+    /// Next selectable item whose trimmed label starts with `prefix` (case-insensitive),
+    /// wrapping around the list. Starts at `start` when `include_start`, else the item after it.
+    pub fn find_by_prefix(
+        &self,
+        prefix: &str,
+        start: Option<usize>,
+        include_start: bool,
+    ) -> Option<usize> {
+        let len = self.items.len();
+        if len == 0 || prefix.is_empty() {
+            return None;
+        }
+        let first = match start {
+            Some(index) if include_start => index % len,
+            Some(index) => (index + 1) % len,
+            None => 0,
+        };
+        for offset in 0..len {
+            let index = (first + offset) % len;
+            let item = &self.items[index];
+            if item.selectable() && item.label.trim_start().to_lowercase().starts_with(prefix) {
+                return Some(index);
+            }
+        }
+        None
+    }
+}
+
+/// Incremental prefix search inside an open `<select>` list, matching browser behaviour.
+#[derive(Debug, Default)]
+pub struct OptionTypeahead {
+    query: String,
+    last_at: Option<Instant>,
+}
+
+impl OptionTypeahead {
+    pub fn clear(&mut self) {
+        self.query.clear();
+        self.last_at = None;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.query.is_empty()
+    }
+
+    /// Appends `ch` typed at `now` and returns the next matching option index, if any.
+    pub fn push(
+        &mut self,
+        ch: char,
+        now: Instant,
+        menu: &OptionMenu,
+        current: Option<usize>,
+    ) -> Option<usize> {
+        if ch.is_control() || (self.query.is_empty() && ch.is_whitespace()) {
+            return None;
+        }
+        if self
+            .last_at
+            .is_some_and(|at| now.saturating_duration_since(at) > TYPEAHEAD_TIMEOUT)
+        {
+            self.query.clear();
+        }
+        self.last_at = Some(now);
+        for lower in ch.to_lowercase() {
+            self.query.push(lower);
+        }
+        let single = self.query.chars().count() == 1;
+        if let Some(found) = menu.find_by_prefix(&self.query, current, !single) {
+            return Some(found);
+        }
+        // Pressing the same letter repeatedly cycles through options beginning with it.
+        let mut chars = self.query.chars();
+        if let Some(first) = chars.next()
+            && chars.all(|c| c == first)
+        {
+            let one = first.to_string();
+            return menu.find_by_prefix(&one, current, false);
+        }
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(label: &str, enabled: bool, selected: bool, group_label: bool) -> OptionMenuItem {
+        OptionMenuItem {
+            label: label.into(),
+            enabled,
+            selected,
+            group_label,
+            group_child: false,
+        }
+    }
+
+    #[test]
+    fn web_option_menu_navigation_skips_disabled_and_group_labels() {
+        let menu = OptionMenu {
+            id: 1,
+            rect: Rect::default(),
+            items: vec![
+                item("Group", true, false, true),
+                item("First", true, false, false),
+                item("Disabled", false, false, false),
+                item("Selected", true, true, false),
+            ],
+        };
+        assert_eq!(menu.initial_selection(), Some(3));
+        assert_eq!(menu.next_selectable(Some(3), 1), Some(1));
+        assert_eq!(menu.next_selectable(Some(1), 1), Some(3));
+        assert_eq!(menu.next_selectable(Some(1), -1), Some(3));
+        assert_eq!(menu.edge_selectable(false), Some(1));
+        assert_eq!(menu.edge_selectable(true), Some(3));
+    }
+
+    #[test]
+    fn web_option_menu_prefix_search_wraps_and_skips_non_selectable() {
+        let menu = OptionMenu {
+            id: 1,
+            rect: Rect::default(),
+            items: vec![
+                item("Apple", true, false, true),
+                item("Apricot", true, false, false),
+                item("Avocado", false, false, false),
+                item("  Banana", true, false, false),
+                item("Blueberry", true, false, false),
+            ],
+        };
+        assert_eq!(menu.find_by_prefix("a", None, true), Some(1));
+        assert_eq!(menu.find_by_prefix("b", Some(1), false), Some(3));
+        assert_eq!(menu.find_by_prefix("b", Some(3), false), Some(4));
+        assert_eq!(menu.find_by_prefix("bl", Some(3), true), Some(4));
+        assert_eq!(menu.find_by_prefix("bl", Some(4), true), Some(4));
+        assert_eq!(menu.find_by_prefix("a", Some(4), false), Some(1));
+        assert_eq!(menu.find_by_prefix("z", Some(1), false), None);
+    }
+
+    #[test]
+    fn web_option_menu_typeahead_matches_prefix_and_cycles_repeated_letters() {
+        let menu = OptionMenu {
+            id: 1,
+            rect: Rect::default(),
+            items: vec![
+                item("Apple", true, false, false),
+                item("Apricot", true, false, false),
+                item("Banana", true, false, false),
+                item("Blueberry", true, false, false),
+            ],
+        };
+        let mut search = OptionTypeahead::default();
+        let t0 = Instant::now();
+        // First 'a' from Apple moves to next 'a' option (Apricot).
+        assert_eq!(search.push('a', t0, &menu, Some(0)), Some(1));
+        // Repeated 'a' quickly cycles back to Apple.
+        let t1 = t0 + Duration::from_millis(100);
+        assert_eq!(search.push('a', t1, &menu, Some(1)), Some(0));
+        // After the timeout, typing "bl" moves to Banana then Blueberry.
+        let t2 = t1 + TYPEAHEAD_TIMEOUT + Duration::from_millis(50);
+        assert_eq!(search.push('b', t2, &menu, Some(0)), Some(2));
+        assert_eq!(
+            search.push('l', t2 + Duration::from_millis(100), &menu, Some(2)),
+            Some(3)
+        );
+        assert_eq!(
+            search.push('u', t2 + Duration::from_millis(200), &menu, Some(3)),
+            Some(3)
+        );
+    }
 }
 
 /// Where a page that is a window of the system's own sits over the window of the program, and
