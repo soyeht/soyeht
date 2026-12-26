@@ -12,6 +12,46 @@ use std::path::PathBuf;
 
 type Staging = Vec<Result<Draft, Rejection>>;
 
+enum Pasted<'a> {
+    Files(Vec<PathBuf>),
+    Image { bytes: &'a [u8], mime_type: &'a str },
+}
+
+/// What a paste offers to attach: copied files, or a copied picture without text
+/// (`PasteOffer::offers_attachments`).
+fn pasted_attachments(item: &ClipboardItem) -> Option<Pasted<'_>> {
+    let mut files = Vec::new();
+    let (mut image, mut text) = (None, false);
+    for entry in item.entries() {
+        match entry {
+            ClipboardEntry::ExternalPaths(paths) => files.extend(paths.paths().iter().cloned()),
+            ClipboardEntry::Image(held) if image.is_none() => {
+                image = Some((held.bytes.as_slice(), held.format.mime_type()));
+            }
+            ClipboardEntry::String(held) if !held.text().is_empty() => text = true,
+            _ => {}
+        }
+    }
+    let offer = PasteOffer {
+        files: files.len(),
+        image: image.is_some(),
+        text,
+    };
+    if !offer.offers_attachments() {
+        return None;
+    }
+    if !files.is_empty() {
+        Some(Pasted::Files(files))
+    } else {
+        image.map(|(bytes, mime_type)| Pasted::Image { bytes, mime_type })
+    }
+}
+
+/// Whether a paste carries files or a picture to attach, rather than text to insert.
+pub(crate) fn carries_files(item: &ClipboardItem) -> bool {
+    pasted_attachments(item).is_some()
+}
+
 impl Workbench {
     pub(crate) fn staged(&self, pane_id: &str) -> Option<&Staged> {
         self.panes.get(pane_id)?.staged.as_ref()
@@ -112,39 +152,22 @@ impl Workbench {
         item: &ClipboardItem,
         cx: &mut Context<Self>,
     ) -> bool {
-        let mut files = Vec::new();
-        let (mut image, mut text) = (None, false);
-        for entry in item.entries() {
-            match entry {
-                ClipboardEntry::ExternalPaths(paths) => files.extend(paths.paths().iter().cloned()),
-                ClipboardEntry::Image(held) if image.is_none() => image = Some(held.clone()),
-                ClipboardEntry::String(held) if !held.text().is_empty() => text = true,
-                _ => {}
-            }
-        }
-        let offer = PasteOffer {
-            files: files.len(),
-            image: image.is_some(),
-            text,
-        };
-        if !offer.offers_attachments() {
+        let Some(pasted) = pasted_attachments(item) else {
             return false;
-        }
-        match (files.is_empty(), image) {
-            (false, _) => self.attach_paths(pane_id, files, cx),
-            (true, Some(image)) => {
+        };
+        match pasted {
+            Pasted::Files(files) => self.attach_paths(pane_id, files, cx),
+            Pasted::Image { bytes, mime_type } => {
+                let (bytes, mime_type) = (bytes.to_vec(), mime_type.to_owned());
                 let work = cx.background_spawn(async move {
                     vec![
-                        stage_image(&image.bytes, image.format.mime_type(), None).ok_or(
-                            Rejection::Unreadable {
-                                name: IMAGE_FALLBACK_NAME.to_owned(),
-                            },
-                        ),
+                        stage_image(&bytes, &mime_type, None).ok_or(Rejection::Unreadable {
+                            name: IMAGE_FALLBACK_NAME.to_owned(),
+                        }),
                     ]
                 });
                 self.finish_staging(pane_id, work, cx);
             }
-            (true, None) => {}
         }
         true
     }
@@ -240,5 +263,44 @@ mod tests {
             assert!(matches!(taken(cx, false, way, &file), Source::HostFile(_)));
         }
         std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn text_with_an_image_pastes_as_text_while_an_image_or_file_attaches() {
+        let image = || {
+            ClipboardEntry::Image(gpui::Image::from_bytes(
+                gpui::ImageFormat::Png,
+                vec![1, 2, 3],
+            ))
+        };
+        let text = |s: &str| {
+            ClipboardItem::new_string(s.to_owned())
+                .entries
+                .pop()
+                .unwrap()
+        };
+        let file = ClipboardEntry::ExternalPaths(ExternalPaths(
+            [PathBuf::from("a.txt")].into_iter().collect(),
+        ));
+
+        let cell = ClipboardItem {
+            entries: vec![image(), text("42")],
+        };
+        assert!(!carries_files(&cell));
+
+        let picture = ClipboardItem {
+            entries: vec![image()],
+        };
+        assert!(carries_files(&picture));
+
+        let picture_blank = ClipboardItem {
+            entries: vec![image(), text("")],
+        };
+        assert!(carries_files(&picture_blank));
+
+        let file_with_name = ClipboardItem {
+            entries: vec![file, text("a.txt")],
+        };
+        assert!(carries_files(&file_with_name));
     }
 }

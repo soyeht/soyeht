@@ -249,7 +249,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
         ComposerFocusReturn {
           let selected = client.selectedPaneId
           if PopoverFocusReturn.reachesComposer(of: paneId, selectedPane: selected) {
-            promptFocused = true
+            focusComposer()
           }
         })
     #endif
@@ -270,7 +270,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
       }
       .onChange(of: client.selectedPaneId == paneId && isVisible, initial: true) { _, selected in
         if InitialComposerFocus.shared.claim(selectedAndShown: selected) {
-          Task { @MainActor in promptFocused = true }
+          Task { @MainActor in focusComposer() }
         }
       }
       .onChange(of: promptFocused) { _, focused in promptFocusChanged(focused) }
@@ -698,13 +698,20 @@ extension AgentConversationView where HarnessControl == EmptyView {
       Task { @MainActor in
         // The pane can have been left again or covered before this runs; the note then stays for
         // the next time. So does that of a composer that kept the keyboard under an overlay.
-        guard client.selectedPaneId == paneId, takesKeyboard, !promptFocused,
-          client.drafts.hadFocus(paneId)
+        guard client.selectedPaneId == paneId, takesKeyboard, client.drafts.hadFocus(paneId)
         else { return }
-        let asked = returning.ask()
-        promptFocused = true
-        // The cursor is placed when the field takes the keyboard. The note and the place stay for the
-        // next time if it never does.
+        focusComposer()
+      }
+    }
+
+    private func focusComposer() {
+      guard !promptFocused else { return }
+      client.drafts.caret(for: paneId).keep(in: prompt)
+      let asked = returning.ask()
+      promptFocused = true
+      Task { @MainActor in
+        // The cursor is placed when the field takes the keyboard. The note and the place stay for
+        // the next time if it never does.
         do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
         returning.waited(for: asked)
       }

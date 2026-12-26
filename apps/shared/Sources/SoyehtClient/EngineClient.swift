@@ -646,7 +646,9 @@ public final class EngineClient {
         {
           switch pane.mode {
           case .terminal:
-            if !self.terminalStreams.contains(paneId) { try await self.subscribe(paneId) }
+            // A screen that shows one terminal at a time was emptied above.
+            let shown = Self.followsEveryTerminal || self.terminalPresenters.isPresented(paneId)
+            if !shown || !self.terminalStreams.contains(paneId) { try await self.subscribe(paneId) }
           case .agent:
             await self.hydratePresentedAgentPanes([
               PresentedPane(paneId: paneId, isVisible: true)

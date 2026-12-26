@@ -112,7 +112,11 @@
     var onShown: ((Bool) -> Void)?
     var claimsKeyboardFocus = false {
       didSet {
-        if claimsKeyboardFocus && !oldValue { claimFocus() }
+        if claimsKeyboardFocus && !oldValue {
+          claimFocus()
+        } else if oldValue && !claimsKeyboardFocus && onActivate != nil {
+          releaseFocus()
+        }
       }
     }
     var appliedFontSize = TerminalFontSizePolicy.defaultSize
@@ -168,11 +172,23 @@
       return became
     }
 
+    /// Another pane of the board is in front. After the turn in which that pane may claim the
+    /// keyboard, so that it does not go down and up between two terminals.
+    private func releaseFocus() {
+      DispatchQueue.main.async {
+        DispatchQueue.main.async { [weak self] in
+          guard let self, !self.claimsKeyboardFocus, self.isFirstResponder else { return }
+          _ = self.resignFirstResponder()
+        }
+      }
+    }
+
     private func claimFocus() {
       guard window != nil else { return }
       // SwiftUI inserts the view before its transition settles; claim focus on the next turn.
       DispatchQueue.main.async { [weak self] in
-        guard let self, self.window != nil, !self.isFirstResponder else { return }
+        guard let self, self.claimsKeyboardFocus, self.window != nil, !self.isFirstResponder
+        else { return }
         _ = self.becomeFirstResponder()
       }
     }
@@ -257,7 +273,7 @@
     @objc private func scrolled(_ gesture: UIPanGestureRecognizer) {
       let terminal = getTerminal()
       let target = TerminalWheelTarget(
-        mouseReporting: terminal.mouseMode != .off,
+        mouseReporting: allowMouseReporting && terminal.mouseMode != .off,
         alternateScreen: terminal.isCurrentBufferAlternate && terminal.alternateScrollMode)
       guard target != .scrollback else {
         wheel.reset()
