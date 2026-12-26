@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use soyeht_protocol::limits::{SKILL_BYTES, SKILL_ENTRIES};
 use std::{
     fs, io,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Debug, Clone)]
@@ -104,7 +104,7 @@ impl Store {
     pub fn delete(&self, name: &str) -> Result<()> {
         let directory = self.existing(name)?;
         if fs::symlink_metadata(&directory)?.file_type().is_symlink() {
-            fs::remove_file(&directory)?;
+            remove_symlink(&directory)?;
         } else {
             fs::remove_dir_all(&directory)?;
         }
@@ -114,10 +114,15 @@ impl Store {
     /// Folder names come from people and agents, so any spelling is
     /// addressable as long as it stays one plain component of the root.
     fn directory(&self, name: &str) -> Result<PathBuf> {
+        let mut components = Path::new(name).components();
+        let one_normal = matches!(
+            (components.next(), components.next()),
+            (Some(Component::Normal(_)), None)
+        );
         let plain = !name.is_empty()
             && !name.starts_with('.')
             && !name.contains(['/', '\\', '\0'])
-            && name.chars().count() <= manifest::NAME_CHARS * 2;
+            && one_normal;
         if !plain {
             return Err(Error::InvalidName);
         }
@@ -168,6 +173,17 @@ fn read_manifest(path: &Path) -> std::result::Result<(String, String), Problem> 
     let revision = format!("{:x}", Sha256::digest(&bytes));
     let text = String::from_utf8(bytes).map_err(|_| Problem::NotText)?;
     Ok((revision, text))
+}
+
+fn remove_symlink(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        fs::remove_dir(path)
+    }
+    #[cfg(not(windows))]
+    {
+        fs::remove_file(path)
+    }
 }
 
 fn write_atomically(path: &Path, text: &str) -> io::Result<()> {
@@ -289,5 +305,48 @@ mod tests {
             ))
         ));
         fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn a_broken_folder_with_a_very_long_name_is_listed_and_can_be_deleted() {
+        let store = store();
+        let long_name = "a".repeat(manifest::NAME_CHARS * 2 + 20);
+        fs::create_dir_all(store.root().join(&long_name)).unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, long_name);
+        store.delete(&long_name).unwrap();
+        assert!(store.list().unwrap().is_empty());
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deleting_a_symlink_removes_only_the_link_and_keeps_its_target() {
+        let store = store();
+        let target = std::env::temp_dir().join(format!("soyeht-target-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&target).unwrap();
+        let marker = target.join("keep.txt");
+        fs::write(&marker, "still here").unwrap();
+        fs::create_dir_all(store.root()).unwrap();
+        std::os::unix::fs::symlink(&target, store.root().join("linked")).unwrap();
+
+        store.delete("linked").unwrap();
+        assert!(!store.root().join("linked").exists());
+        assert!(marker.exists(), "delete must never follow the link");
+
+        fs::remove_dir_all(&target).unwrap();
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn delete_refuses_names_that_leave_the_store() {
+        let store = store();
+        for bad in ["", ".", "..", "../outside", "a/b", "a\\b", ".hidden"] {
+            assert!(
+                matches!(store.delete(bad), Err(Error::InvalidName)),
+                "{bad}"
+            );
+        }
     }
 }

@@ -86,6 +86,24 @@ private struct EmptyVault: ProviderKeyVault {
   }
 }
 
+@Test func explicitKokoroVoiceWinsOverNonEnglishHearingLanguage() throws {
+  let available = Set(KokoroEngine.voices.map(\.id))
+  let chosen = try KokoroEngine.KokoroSpeechSynthesizer.voice(
+    for: SpeechSynthesisOptions(voice: "af_heart", language: "pt-BR"), available: available)
+  #expect(chosen == "af_heart")
+  #expect(throws: SpeechSynthesisError.noVoice) {
+    try KokoroEngine.KokoroSpeechSynthesizer.voice(
+      for: SpeechSynthesisOptions(voice: nil, language: "pt-BR"), available: available)
+  }
+  #expect(throws: SpeechSynthesisError.noVoice) {
+    try KokoroEngine.KokoroSpeechSynthesizer.voice(
+      for: SpeechSynthesisOptions(voice: "missing", language: "en-US"), available: available)
+  }
+  let fallback = try KokoroEngine.KokoroSpeechSynthesizer.voice(
+    for: SpeechSynthesisOptions(voice: nil, language: "en-US"), available: available)
+  #expect(fallback == KokoroEngine.voices[0].id)
+}
+
 // MARK: The pieces a text is cut into
 
 @Test func aShortTextIsOnePiece() {

@@ -360,8 +360,9 @@ private struct CustomHarnessEditor: View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
       PreferenceSheetHeader(
         title: original == nil ? "Add custom agent" : "Edit custom agent",
-        summary: "Use an installed ACP-compatible command. No install command is ever run."
-      ) { isPresented = false }
+        summary: "Use an installed ACP-compatible command. No install command is ever run.",
+        canCancel: !submitting
+      ) { if !submitting { isPresented = false } }
       PreferenceSheetField(client, "Display name · required", text: $name, prompt: "My agent")
       PreferenceSheetField(client, "Command · required", text: $command, prompt: "agent-command")
       PreferenceSheetField(client, "Version · required", text: $version, prompt: "custom")
@@ -371,6 +372,11 @@ private struct CustomHarnessEditor: View {
       PreferenceSheetField(
         client, "Environment · key=value per line", text: $environment,
         prompt: "OPTION=value", lines: true)
+      if parsedEnvironment == nil {
+        Text("Each line needs NAME=value")
+          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+          .foregroundStyle(MacTheme.danger)
+      }
       Text(
         "The command inherits your login environment. PATH, HOME, USER and Soyeht profile variables cannot be overridden."
       )
@@ -381,22 +387,28 @@ private struct CustomHarnessEditor: View {
         Spacer()
         Button(original == nil ? "Add agent" : "Save changes") { save() }
           .buttonStyle(.floatingPrimary)
+          .keyboardShortcut(.defaultAction)
           .disabled(!valid || submitting)
       }
     }
     .padding(MacTheme.Space.x24)
     .macSheetSurface(.harnessEditor)
     .foregroundStyle(MacTheme.ink)
-    .closesOnEscape { isPresented = false }
+    .interactiveDismissDisabled(submitting)
+    .closesOnEscape { if !submitting { isPresented = false } }
   }
 
   private var parsedEnvironment: [HarnessEnvironmentVariable]? {
-    let lines = environment.split(whereSeparator: \.isNewline).map(String.init)
+    let lines = environment.split(whereSeparator: \.isNewline)
+      .map(String.init)
+      .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     guard !lines.isEmpty else { return [] }
     var values: [HarnessEnvironmentVariable] = []
     for line in lines {
       let pieces = line.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-      guard pieces.count == 2, !pieces[0].isEmpty else { return nil }
+      guard pieces.count == 2, !pieces[0].trimmingCharacters(in: .whitespaces).isEmpty else {
+        return nil
+      }
       values.append(HarnessEnvironmentVariable(key: String(pieces[0]), value: String(pieces[1])))
     }
     return values
@@ -410,7 +422,7 @@ private struct CustomHarnessEditor: View {
   }
 
   private func save() {
-    guard let environment = parsedEnvironment else { return }
+    guard !submitting, let environment = parsedEnvironment else { return }
     submitting = true
     failure = nil
     let launch = HarnessLaunch(

@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import SoyehtVoice
+import os
 
 /// The microphone, as every dictation engine uses it: the permission request and one running
 /// audio engine whose buffers go to the engine's sink.
@@ -22,6 +23,8 @@ import SoyehtVoice
 
   /// The frames of one tap buffer, for every capture of the app.
   nonisolated static let tapBufferFrames: AVAudioFrameCount = 1_024
+  /// Consecutive openings that deliver no audio before giving up on device changes.
+  private static let maxSilentOpens = 3
 
   private struct Weak {
     weak var capture: MicrophoneCapture?
@@ -41,6 +44,9 @@ import SoyehtVoice
   private let makeEngine: @SystemAudio @Sendable () -> any MicrophoneEngine
   /// The engine of its own, from the request to start it until it is let go of.
   private var own: SystemAudioUse<any MicrophoneEngine>?
+  /// Counts the engines asked for, so a change on one that was let go of is ignored.
+  private var opens = 0
+  private var silentOpens = 0
   private var sink: Sink?
   private var keeper: FormatKeeper?
   /// Set while this capture listens through the voice loop's session instead of its own engine.
@@ -121,6 +127,7 @@ import SoyehtVoice
   }
 
   public func stop() {
+    silentOpens = 0
     // The engine stops a moment later than this returns: what it still delivers is not passed on.
     keeper?.end()
     keeper = nil
@@ -153,9 +160,34 @@ import SoyehtVoice
   }
 
   private func openOwnEngine(_ sink: @escaping Sink) {
+    opens += 1
+    let mine = opens
+    let delivered = OSAllocatedUnfairLock(initialState: false)
+    let monitored: Sink = { buffer in
+      delivered.withLock { if !$0 { $0 = true } }
+      sink(buffer)
+    }
+    let changed: @Sendable () -> Void = { [weak self] in
+      Task { @MainActor in
+        guard let self, self.opens == mine, let sink = self.sink else { return }
+        if delivered.withLock({ $0 }) {
+          self.silentOpens = 0
+        } else {
+          self.silentOpens += 1
+          if self.silentOpens >= Self.maxSilentOpens {
+            self.fail(VoiceAudioError.noInput)
+            return
+          }
+        }
+        self.closeOwnEngine()
+        self.openOwnEngine(sink)
+      }
+    }
     let opening = SystemAudioUse<any MicrophoneEngine>(
       on: line, orThrow: VoiceAudioError.noInput, make: makeEngine,
-      start: { engine, checkWanted in try engine.start(sink, checkWanted: checkWanted) },
+      start: { engine, checkWanted in
+        try engine.start(monitored, changed: changed, checkWanted: checkWanted)
+      },
       stop: { $0.stop() })
     own = opening
     Self.live = Self.live.filter { $0.capture != nil }
@@ -172,6 +204,7 @@ import SoyehtVoice
   }
 
   private func closeOwnEngine() {
+    opens += 1
     own?.close()
     own = nil
   }
@@ -190,6 +223,7 @@ import SoyehtVoice
   /// The voice loop stops: an engine of the capture's own again, or an end with the reason.
   func handBack() {
     joined = nil
+    silentOpens = 0
     if let sink { openOwnEngine(sink) }
   }
 

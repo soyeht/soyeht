@@ -159,7 +159,7 @@ fn two_clients_choose_after_an_engine_restart_and_no_text_is_lost() {
 }
 
 #[test]
-fn a_conflict_survives_an_engine_restart_and_ending_it_keeps_the_outside_text_in_history() {
+fn a_conflict_survives_an_engine_restart_and_edits_until_the_person_chooses() {
     let mut rig = Rig::new();
     let (file_id, path) = conflicted_note(&mut rig);
     let mut client = rig.client();
@@ -172,8 +172,9 @@ fn a_conflict_survives_an_engine_restart_and_ending_it_keeps_the_outside_text_in
     );
     assert_eq!(history(&mut client, &file_id), []);
 
-    // A command of the writing pane ends the conflict as a key does.
-    client.call(
+    // Neither a command of the writing pane nor a key ends it. A save on the way would be one more
+    // version in the history at the end.
+    let formatted = client.call(
         "writing.format",
         json!({
             "fileId":file_id,"baseRevision":"2","kind":"bold",
@@ -181,21 +182,19 @@ fn a_conflict_survives_an_engine_restart_and_ending_it_keeps_the_outside_text_in
             "idempotencyKey":"bold-in-conflict"
         }),
     );
-    let saved = |file: &Value| file["dirty"] == false;
-    wait_for_editor_file(&mut client, &file_id, saved);
-    assert_eq!(fs::read_to_string(&path).unwrap(), "**mine** base\n");
+    assert_eq!(formatted["file"]["conflicted"], true);
+    type_at_start(&mut client, &file_id, "3", "z");
 
-    let file = (file_id.as_str(), path.as_path());
-    type_over_an_outside_write(&mut client, file, ("3", "more "), "lost-token-43\n");
-    type_at_start(&mut client, &file_id, "4", "z");
-    wait_for_editor_file(&mut client, &file_id, saved);
-    assert_eq!(fs::read_to_string(&path).unwrap(), "zmore **mine** base\n");
+    let shown = wait_for_editor_file(&mut client, &file_id, |file| file["revision"] == "4");
+    assert_eq!(shown["conflicted"], true);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "lost-token-42\n");
+    client.call("file.save", choice(&shown, "draft"));
+    wait_for_editor_file(&mut client, &file_id, |file| file["dirty"] == false);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "z**mine** base\n");
     assert_eq!(
         history(&mut client, &file_id),
         [
-            version("you", "zmore **mine** base"),
-            version("external change", "lost-token-43"),
-            version("you", "**mine** base"),
+            version("you", "z**mine** base"),
             version("external change", "lost-token-42"),
         ]
     );

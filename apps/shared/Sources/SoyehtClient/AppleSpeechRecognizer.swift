@@ -7,19 +7,30 @@ import Foundation
 @MainActor public final class AppleSpeechRecognizer: SpeechRecognizing {
   private let capture = MicrophoneCapture()
   private let session = RecognitionSession()
+  private let requestSpeech: @MainActor () async -> SFSpeechRecognizerAuthorizationStatus
+  private let requestMicrophone: @MainActor () async -> DictationAuthorization
   private var request: SFSpeechAudioBufferRecognitionRequest?
   private var task: SFSpeechRecognitionTask?
 
-  public init() {}
+  public convenience init() {
+    self.init(
+      requestSpeech: { await SystemCallback.value { SFSpeechRecognizer.requestAuthorization($0) } },
+      requestMicrophone: { await MicrophoneCapture.authorization() })
+  }
+
+  init(
+    requestSpeech: @escaping @MainActor () async -> SFSpeechRecognizerAuthorizationStatus,
+    requestMicrophone: @escaping @MainActor () async -> DictationAuthorization
+  ) {
+    self.requestSpeech = requestSpeech
+    self.requestMicrophone = requestMicrophone
+  }
 
   public func authorize() async -> DictationAuthorization {
-    let speech = await SystemCallback.value { SFSpeechRecognizer.requestAuthorization($0) }
+    let speech = await requestSpeech()
     guard speech == .authorized else { return .denied(.speechRecognition) }
-    let microphone = await MicrophoneCapture.authorization()
+    let microphone = await requestMicrophone()
     guard microphone == .authorized else { return microphone }
-    guard Self.recognizer(for: nil)?.isAvailable == true else {
-      return .unavailable("Speech recognition is not available for this language now.")
-    }
     return .authorized
   }
 
@@ -27,19 +38,19 @@ import Foundation
     _ options: SpeechSessionOptions, onEvent: @escaping @MainActor (SpeechEvent) -> Void
   ) throws {
     cancel()
-    guard let recognizer = Self.recognizer(for: options.language) else {
+    guard let recognizer = Self.recognizer(for: options.language), recognizer.isAvailable else {
       throw DictationError.unavailable
     }
     let request = SFSpeechAudioBufferRecognitionRequest()
     request.shouldReportPartialResults = true
     if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
     capture.start(Self.feed(request))
-    let events = session.begin(onEvent)
-    capture.onEnded = { [weak self] error in
-      // The reason is the last word: the system's own cancellation that follows is not heard.
-      events(.failed(error.localizedDescription))
-      self?.cancel()
+    // Every terminal event closes the microphone in one place before notifying the caller.
+    let events = session.begin { [weak self] event in
+      if case .partial = event {} else { self?.cancel() }
+      onEvent(event)
     }
+    capture.onEnded = { error in events(.failed(error.localizedDescription)) }
     self.request = request
     task = recognizer.recognitionTask(with: request, resultHandler: Self.report(to: events))
   }
@@ -88,10 +99,12 @@ import Foundation
   }
 }
 
-enum DictationError: LocalizedError {
+enum DictationError: LocalizedError, Equatable {
   case unavailable
 
-  var errorDescription: String? { "Dictation is not available on this device." }
+  var errorDescription: String? {
+    "Speech recognition is not available for this language now."
+  }
 }
 
 extension DictationEngine {

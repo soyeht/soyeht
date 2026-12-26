@@ -51,6 +51,13 @@ public struct ReplyFeed: Sendable {
     for id in order { replies[id]?.cancelled = true }
   }
 
+  /// Every reply seen so far will not grow further.
+  public mutating func finishPending() {
+    for id in order where replies[id]?.cancelled == false {
+      replies[id]?.final = true
+    }
+  }
+
   /// Some reply that was not cancelled has more to come.
   public var hasPending: Bool { replies.values.contains { !$0.final && !$0.cancelled } }
 }

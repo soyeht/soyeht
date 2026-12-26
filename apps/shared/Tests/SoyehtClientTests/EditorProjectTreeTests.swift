@@ -118,3 +118,10 @@ private func paths(_ tree: EditorProjectTree) -> [String] { tree.rows.map(\.node
   tree.apply(listing("", [("build", true), ("src", true)], ignored: ["build"]))
   #expect(tree.rows.first?.node.ignored == true)
 }
+
+@Test func nodeCreationDirectoryUsesFolderOrFileParent() {
+  let tree = loadedTree()
+  #expect(tree.node(at: "src")?.creationDirectory == "src")
+  #expect(tree.node(at: "src/lib.rs")?.creationDirectory == "src")
+  #expect(tree.node(at: "README.md")?.creationDirectory == EditorProjectTree.root)
+}

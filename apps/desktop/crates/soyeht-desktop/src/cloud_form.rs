@@ -105,6 +105,19 @@ fn close(wb: &mut Workbench) {
     }
 }
 
+/// Drops every key that was typed with its field, as the undo history of the field holds it too. The
+/// rest of an open form stays.
+pub(crate) fn forget_keys(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    let form = wb.prefs.cloud.form.take().map(|form| CloudForm {
+        key: field(wb.theme.palette(), cx, new_secret_field, true),
+        ..form
+    });
+    wb.prefs.cloud = CloudUi {
+        form,
+        ..CloudUi::default()
+    };
+}
+
 /// Whether the provider needs a key is a switch of the form: with no key the field goes away.
 pub(crate) fn toggle_key(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     if let Some(form) = wb.prefs.cloud.form.as_mut() {

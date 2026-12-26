@@ -121,11 +121,11 @@ struct EditorProjectPanel: View {
     }
     Button("New File") {
       select(node.path)
-      beginCreate(.file)
+      beginCreate(.file, in: node.creationDirectory)
     }
     Button("New Folder") {
       select(node.path)
-      beginCreate(.directory)
+      beginCreate(.directory, in: node.creationDirectory)
     }
     Divider()
     Button("Rename") { beginRename(node.path) }
@@ -184,8 +184,8 @@ struct EditorProjectPanel: View {
     }
   }
 
-  private func beginCreate(_ kind: ProjectEntryKind) {
-    let parent = tree.creationDirectory
+  private func beginCreate(_ kind: ProjectEntryKind, in directory: String? = nil) {
+    let parent = directory ?? tree.creationDirectory
     draftName = ""
     editing = .create(parent: parent, kind: kind)
     if parent != EditorProjectTree.root {

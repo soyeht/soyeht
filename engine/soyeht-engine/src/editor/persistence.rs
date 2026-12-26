@@ -52,7 +52,7 @@ impl Core {
     ) -> Result<Value> {
         let file = prepared.file.clone();
         let mutation = self.mutate(connection, method, params, |change| {
-            prepared.persist(change)?;
+            change.save_editor_file(&file)?;
             Ok((result, Vec::new()))
         })?;
         if !mutation.repeated {

@@ -222,13 +222,19 @@ fn editor_disk_reload_and_conflict_preserve_both_versions_until_resolution() {
         .collect();
     assert!(event_names.contains(&"file.changed_on_disk".to_owned()));
     assert!(event_names.contains(&"file.conflict".to_owned()));
-    client.call(
+    let edited = client.call(
         "file.write",
         json!({
             "fileId":file_id,"baseRevision":"3","author":local_file_author(),
             "edits":[{"range":{"start":{"line":0,"column":0},"end":{"line":0,"column":5}},"text":"chosen"}],
-            "idempotencyKey":"resolve-conflict"
+            "idempotencyKey":"edit-in-conflict"
         }),
+    );
+    assert_eq!(edited["file"]["conflicted"], true);
+    client.call(
+        "file.save",
+        json!({"fileId":file_id,"keep":"draft","baseRevision":"4",
+            "diskRevision":conflicted["diskRevision"]}),
     );
     wait_for_editor_file(&mut client, &file_id, |file| {
         file["conflicted"] == false && file["dirty"] == false

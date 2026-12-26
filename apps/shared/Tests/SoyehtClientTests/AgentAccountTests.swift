@@ -271,3 +271,40 @@ private func pane(_ id: String, agent: AgentSession?, state: PaneState = .idle) 
   backoff.reset()
   #expect(backoff.next() == .seconds(1))
 }
+
+@MainActor @Test func pressingSwitchAccountOrSignOutTwiceWhileInFlightSendsOneRequest() async {
+  let client = EngineClient(socket: "/tmp/sn-agent-account-dedup/engine.sock")
+  client.connected = true
+  let paneId = "pane-agent"
+  var sent: [RequestMethod] = []
+  var pending: CheckedContinuation<JsonValue, Error>?
+  client.requestStub = { method, _ in
+    sent.append(method)
+    return try await withCheckedThrowingContinuation { pending = $0 }
+  }
+
+  /// Answers the request that waits, and waits until the pane may ask again.
+  func answer() async {
+    pending?.resume(returning: .object([:]))
+    pending = nil
+    while client.agentPanes[paneId]?.accountRequestUnderWay == true { await Task.yield() }
+  }
+  let switching = AgentAccountItem(
+    action: .switchTo(methodId: "login"), title: "Switch account", systemImage: "person",
+    accessibilityIdentifier: "switch")
+  client.run(switching, paneId: paneId)
+  #expect(client.agentPanes[paneId]?.accountRequestUnderWay == true)
+  client.run(switching, paneId: paneId)
+  while pending == nil { await Task.yield() }
+  #expect(sent == [.paneAuthStart])
+
+  await answer()
+
+  client.signOutAgent(paneId)
+  #expect(client.agentPanes[paneId]?.accountRequestUnderWay == true)
+  client.signOutAgent(paneId)
+  while pending == nil { await Task.yield() }
+  #expect(sent == [.paneAuthStart, .paneAuthLogout])
+
+  await answer()
+}

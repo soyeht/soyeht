@@ -57,11 +57,6 @@ impl Rig {
             );
         }
     }
-
-    fn text(&mut self) -> String {
-        let file_id = self.file_id.clone();
-        self.fixture.text(&file_id)
-    }
 }
 
 #[tokio::test]
@@ -131,9 +126,9 @@ async fn a_choice_made_on_other_texts_or_on_none_is_refused_and_loses_nothing() 
     fs::write(rig.path(), "another\n").unwrap();
     rig.tick_for(2_000);
     rig.assert_refused_as_stale(&before);
-    let mut other_draft = rig.shown();
-    other_draft["baseRevision"] = json!("1");
-    rig.assert_refused_as_stale(&other_draft);
+    let before = rig.shown();
+    rig.type_text("z");
+    rig.assert_refused_as_stale(&before);
     for missing in ["baseRevision", "diskRevision"] {
         let mut shown = rig.shown();
         shown.as_object_mut().unwrap().remove(missing);
@@ -146,7 +141,35 @@ async fn a_choice_made_on_other_texts_or_on_none_is_refused_and_loses_nothing() 
     rig.tick_for(61_000);
     assert!(rig.conflicted());
     assert_eq!(rig.on_disk(), "another\n");
-    assert_eq!(rig.text(), DRAFT);
+    assert_eq!(rig.text(), format!("z{DRAFT}"));
+}
+
+#[tokio::test]
+async fn keeping_the_draft_after_typing_saves_the_text_typed_last() {
+    let mut rig = Rig::in_conflict().await;
+    rig.type_text("z");
+    rig.tick_for(2_000);
+    assert!(rig.conflicted());
+    let shown = rig.shown();
+    rig.keep("draft", &shown).unwrap();
+    rig.tick_for(TICK_MS);
+    let typed = format!("z{DRAFT}");
+    assert_eq!(rig.on_disk(), typed);
+    assert_eq!(rig.history(), [mine(&typed), outside(OUTSIDE)]);
+}
+
+#[tokio::test]
+async fn keeping_the_disk_after_typing_gives_the_disk_text_and_puts_the_draft_in_history() {
+    let mut rig = Rig::in_conflict().await;
+    rig.type_text("z");
+    let shown = rig.shown();
+    rig.keep("disk", &shown).unwrap();
+    assert_eq!(rig.text(), OUTSIDE);
+    assert_eq!(rig.on_disk(), OUTSIDE);
+    assert_eq!(
+        rig.history(),
+        [mine(&format!("z{DRAFT}")), outside(OUTSIDE)]
+    );
 }
 
 #[tokio::test]

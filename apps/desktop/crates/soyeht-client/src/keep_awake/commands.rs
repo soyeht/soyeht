@@ -24,8 +24,8 @@ impl Command {
     /// for its answer. A read that fails leaves the switch as it was.
     pub fn failure(&self) -> Option<Event> {
         match self {
-            Self::Load => None,
-            Self::SetKeepAwake(_) | Self::SetBatteryFloor(_) => Some(Event::Refused),
+            Self::Load | Self::SetBatteryFloor(_) => None,
+            Self::SetKeepAwake(_) => Some(Event::Refused),
         }
     }
 

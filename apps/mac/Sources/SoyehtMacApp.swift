@@ -279,6 +279,8 @@ final class AgentAttentionNotifications {
   private let settings = AgentAttentionNotificationSettings()
   private var cursor = AgentAttentionNotificationCursor()
   var enabled: Bool { settings.enabled }
+  private(set) var systemPermission: AgentAttentionNotificationSettings.Permission = .notDetermined
+  var blockedBySystem: Bool { settings.isBlockedBySystem(permission: systemPermission) }
   private(set) var pendingRoute: AgentAttentionRoute?
 
   init() {
@@ -290,6 +292,10 @@ final class AgentAttentionNotifications {
 
   func clearPendingRoute() { pendingRoute = nil }
 
+  func refreshPermission() async {
+    systemPermission = await permission()
+  }
+
   private func requestAuthorization() async -> Bool {
     do {
       return try await center.requestAuthorization(options: [.alert, .badge])
@@ -300,7 +306,11 @@ final class AgentAttentionNotifications {
   }
 
   func setEnabled(_ requested: Bool) async {
-    settings.setEnabled(requested ? await requestAuthorization() : false)
+    settings.setEnabled(requested)
+    if requested {
+      let _ = await requestAuthorization()  // ignored: refreshPermission reads the resulting status
+    }
+    await refreshPermission()
   }
 
   /// What the engine of this computer asks of the person: only it raises this computer's
@@ -312,7 +322,10 @@ final class AgentAttentionNotifications {
   func observe(_ requests: [AgentAttentionRequest], workspaces: [Workspace], connected: Bool) {
     NSApp.dockTile.badgeLabel = requests.isEmpty ? nil : String(requests.count)
     NSApp.dockTile.display()
-    let newRequests = cursor.newRequests(in: requests, connected: connected)
+    let (newRequests, settled) = cursor.update(in: requests, connected: connected)
+    if !settled.isEmpty {
+      center.removeDeliveredNotifications(withIdentifiers: settled)
+    }
     guard settings.shouldPost(appIsActive: NSApp.isActive), !newRequests.isEmpty else { return }
     var notifications: [UNNotificationRequest] = []
     for request in newRequests {
@@ -341,17 +354,25 @@ final class AgentAttentionNotifications {
   }
 
   private func deliver(_ notifications: [UNNotificationRequest]) async {
-    switch settings.delivery(appIsActive: NSApp.isActive, permission: await permission()) {
+    let status = await permission()
+    systemPermission = status
+    switch settings.delivery(appIsActive: NSApp.isActive, permission: status) {
     case .skip: return
     case .askThenPost:
-      // The answer is the system's; a refusal turns the setting off, as the toggle does.
+      // A refusal leaves the person's setting on so turning it on in System Settings later works.
       let granted = await requestAuthorization()
-      settings.setEnabled(granted)
+      await refreshPermission()
       if !granted { return }
     case .post: break
     }
     for notification in notifications {
-      do { try await center.add(notification) } catch {
+      guard cursor.isActive(notification.identifier) else { continue }
+      do {
+        try await center.add(notification)
+        if !cursor.isActive(notification.identifier) {
+          center.removeDeliveredNotifications(withIdentifiers: [notification.identifier])
+        }
+      } catch {
         Self.logger.error("Could not post agent-attention notification")
       }
     }
@@ -366,4 +387,31 @@ extension Notification.Name {
   static let selectSoyehtWorkspaceView = Notification.Name("selectSoyehtWorkspaceView")
   static let showSoyehtEditorPalette = Notification.Name("showSoyehtEditorPalette")
   static let toggleSoyehtProjectPanel = Notification.Name("toggleSoyehtProjectPanel")
+}
+
+@MainActor final class WorkspaceWindowRef {
+  weak var window: NSWindow?
+}
+
+struct WorkspaceWindowReader: NSViewRepresentable {
+  let onWindow: @MainActor (NSWindow?) -> Void
+
+  func makeNSView(context: Context) -> ReaderView {
+    let view = ReaderView()
+    view.onWindow = onWindow
+    return view
+  }
+
+  func updateNSView(_ nsView: ReaderView, context: Context) {
+    nsView.onWindow = onWindow
+    onWindow(nsView.window)
+  }
+
+  final class ReaderView: NSView {
+    var onWindow: (@MainActor (NSWindow?) -> Void)?
+    override func viewDidMoveToWindow() {
+      super.viewDidMoveToWindow()
+      onWindow?(window)
+    }
+  }
 }

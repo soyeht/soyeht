@@ -11,6 +11,21 @@ struct AvatarReadEpoch: Equatable {
   var replays: UInt64 = 0
 }
 
+/// The voice and hearing settings of an avatar pane, observed so changes take effect while running.
+struct AvatarVoiceSettings: Equatable, Sendable {
+  var hearingProvider: String?
+  var hearingLanguage: String?
+  var voiceProvider: String?
+  var voiceId: String?
+
+  init(hearing: AvatarHearing? = nil, voice: AvatarVoice? = nil) {
+    hearingProvider = hearing?.providerId
+    hearingLanguage = hearing?.language
+    voiceProvider = voice?.providerId
+    voiceId = voice?.voiceId
+  }
+}
+
 /// What an avatar pane asks of the client it lives in: the pane's conversation and the means to
 /// continue it. `EngineClient` is the host; a test passes its own.
 @MainActor protocol AvatarPaneHost: AnyObject {
@@ -37,10 +52,13 @@ struct AvatarReadEpoch: Equatable {
   /// What the pane says in place of the face of `avatarId` while this device has no package for it
   /// (contract 19 section 10): how the face is being made, or why it was not.
   func faceCaption(of avatarId: String) -> String
+  /// The avatar's current voice and hearing settings, or nil when not observed.
+  func voiceSettings(for paneId: String) -> AvatarVoiceSettings?
 }
 
 extension AvatarPaneHost {
   func faceCaption(of avatarId: String) -> String { AvatarBuildText.noPicture }
+  func voiceSettings(for paneId: String) -> AvatarVoiceSettings? { nil }
 }
 
 /// The conversation with a workspace's avatar: the pane, the face, the voice. It wires what exists
@@ -93,11 +111,13 @@ extension AvatarPaneHost {
 
   @ObservationIgnored private let host: any AvatarPaneHost
   @ObservationIgnored private let makeLoop: @MainActor () -> VoiceLoopController
+  @ObservationIgnored private let updateLoop: (@MainActor (VoiceLoopController) -> Void)?
   @ObservationIgnored private let preferences: UserDefaults
   @ObservationIgnored private let speakKey: String
   @ObservationIgnored private let viewer = AgentPaneViewer()
   @ObservationIgnored private var loop: VoiceLoopController?
   @ObservationIgnored private var mode = AvatarPaneMode.off
+  @ObservationIgnored private var voiceSettings: AvatarVoiceSettings?
   @ObservationIgnored private var stageShown = false
   @ObservationIgnored private var closed = false
   /// The read epoch the last look saw, none before the first look.
@@ -106,11 +126,31 @@ extension AvatarPaneHost {
   @ObservationIgnored private var replayed = false
   /// The diff and the gate were made for this follow: a later read adds to them.
   @ObservationIgnored private var baselined = false
-  /// A read of the pane did not land and is asked for again by the next look, a few times.
-  @ObservationIgnored private var readFailed = false
+  /// A read of the pane that did not land, with what the pane held then: it is asked for again
+  /// when the pane has news, a few times. A change of the voice alone is no news of the pane.
+  private struct FailedRead: Equatable {
+    let count: Int
+    let last: String?
+    let activePrompt: String?
+
+    init(messages: [TranscriptMessage], activePrompt: String?) {
+      count = messages.count
+      last = messages.last?.text
+      self.activePrompt = activePrompt
+    }
+  }
+  @ObservationIgnored private var failedRead: FailedRead?
+  /// What was already known when the voice began, and prompts started since then before the first
+  /// page read landed.
+  private struct VoiceStart {
+    var known: Set<String>
+    var started: Set<String> = []
+  }
+
   /// The voice began, and the read that makes what the pane holds history for it has not landed:
   /// the next read that lands does it.
-  @ObservationIgnored private(set) var voiceStartPending = false
+  var voiceStartPending: Bool { voiceStart != nil }
+  @ObservationIgnored private var voiceStart: VoiceStart?
   @ObservationIgnored private var readTries = 0
   /// The failure of the running loop that the person closed: it is not said again.
   @ObservationIgnored private var closedFailure: String?
@@ -139,7 +179,8 @@ extension AvatarPaneHost {
     paneId: String, workspaceId: String, avatarId: String, host: any AvatarPaneHost,
     stage: AvatarStageModel?,
     preferences: UserDefaults = .standard,
-    makeLoop: @escaping @MainActor () -> VoiceLoopController
+    makeLoop: @escaping @MainActor () -> VoiceLoopController,
+    updateLoop: (@MainActor (VoiceLoopController) -> Void)? = nil
   ) {
     self.paneId = paneId
     self.avatarId = avatarId
@@ -147,6 +188,7 @@ extension AvatarPaneHost {
     self.stage = stage
     self.preferences = preferences
     self.makeLoop = makeLoop
+    self.updateLoop = updateLoop
     speakKey = "soyeht.avatar.speak.\(workspaceId)"
     stage?.voice = { [weak self] in self?.heardVoice() }
     watch()
@@ -287,7 +329,7 @@ extension AvatarPaneHost {
 
   /// Nothing waits for the voice that was starting.
   private func forgetStart() {
-    voiceStartPending = false
+    voiceStart = nil
     unheard = []
   }
 
@@ -309,7 +351,9 @@ extension AvatarPaneHost {
       if caughtUp {
         beginVoice(over: host.transcript(of: paneId))
       } else {
-        voiceStartPending = true
+        var known = Set(host.transcript(of: paneId).compactMap(\.promptId))
+        if let active = host.activePrompt(of: paneId) { known.insert(active) }
+        voiceStart = VoiceStart(known: known)
       }
     }
     let asked = host.readEpoch(of: paneId)
@@ -318,24 +362,35 @@ extension AvatarPaneHost {
     // read: the look that saw the epoch change has begun another.
     guard following, host.readEpoch(of: paneId) == asked else { return }
     guard landed else {
-      readFailed = true
+      failedRead = FailedRead(
+        messages: host.transcript(of: paneId), activePrompt: host.activePrompt(of: paneId))
       return
     }
-    readFailed = false
+    failedRead = nil
     readTries = 0
+    // A turn that began just now may not have been looked at yet.
+    noteTurn(host.activePrompt(of: paneId))
     let messages = host.transcript(of: paneId)
     if !caughtUp {
+      let started = voiceStart?.started ?? []
+      let history =
+        started.isEmpty
+        ? messages
+        : messages.filter { $0.promptId.map { !started.contains($0) } ?? true }
       if baselined, !replayed {
-        gate.skipUnknown(in: messages, to: diff)
+        gate.skipUnknown(in: history, to: diff)
       } else {
-        diff = AvatarReplyDiff(history: messages)
-        gate.begin(over: messages)
+        diff = AvatarReplyDiff(history: history)
+        gate.begin(over: history)
+        if replayed {
+          loop?.replyEnded(turnEnded: host.activePrompt(of: paneId) == nil, finishPending: true)
+        }
         baselined = true
         replayed = false
       }
-      if voiceStartPending {
-        beginVoice(over: messages)
-        voiceStartPending = false
+      if voiceStart != nil {
+        beginVoice(over: history)
+        voiceStart = nil
       }
       caughtUp = true
       // What the page holds past the baseline (a reply that goes on) is reported by a look now:
@@ -344,6 +399,12 @@ extension AvatarPaneHost {
     } else if voiceStarts {
       beginVoice(over: messages)
     }
+  }
+
+  /// The turn that runs, when it began after a voice whose first read has not landed.
+  private func noteTurn(_ active: String?) {
+    guard let active, voiceStart?.known.contains(active) == false else { return }
+    voiceStart?.started.insert(active)
   }
 
   private func makeConnectedLoop() -> VoiceLoopController {
@@ -360,7 +421,7 @@ extension AvatarPaneHost {
         try await sending.value
       } catch {
         voiceNotice = error.localizedDescription
-        loop?.replyEnded()
+        loop?.replyEnded(turnEnded: true, finishPending: false)
       }
     }
   }
@@ -372,10 +433,12 @@ extension AvatarPaneHost {
 
   /// Sends the person's words, said here or on the watch, as the pane's next prompt.
   func submit(_ text: String) -> Task<Void, any Error> {
+    loop?.clearRecognizerTimeout()
     leaving += 1
     return Task {
       defer { leaving -= 1 }
       sentPrompt = try await host.submit(text, to: paneId)
+      if let sentPrompt { voiceStart?.started.insert(sentPrompt) }
     }
   }
 
@@ -418,7 +481,7 @@ extension AvatarPaneHost {
     following = wanted
     caughtUp = false
     baselined = false
-    readFailed = false
+    failedRead = nil
     readTries = 0
     host.follow(paneId, viewer: viewer, wanted)
     watch()
@@ -431,6 +494,7 @@ extension AvatarPaneHost {
     var messages: [TranscriptMessage]?
     var activePrompt: String?
     var epoch = AvatarReadEpoch()
+    var settings: AvatarVoiceSettings?
     var voice: (state: VoiceTurnState, phase: VoiceTurnPhase, listens: Bool)?
     var failure: String?
     var lacksSpeaker = false
@@ -440,6 +504,7 @@ extension AvatarPaneHost {
     Look(
       messages: following ? host.transcript(of: paneId) : nil,
       activePrompt: host.activePrompt(of: paneId), epoch: host.readEpoch(of: paneId),
+      settings: host.voiceSettings(for: paneId),
       voice: loop.map { ($0.state, $0.phase, $0.listens) }, failure: loop?.failure,
       lacksSpeaker: loop?.lacksSpeaker ?? false)
   }
@@ -465,17 +530,26 @@ extension AvatarPaneHost {
     if let known = epoch, known != look.epoch, following {
       // The pane is read again: what it said meanwhile is history too.
       caughtUp = false
-      readFailed = false
+      failedRead = nil
       readTries = 0
       if known.replays != look.epoch.replays { replayed = true }
       Task { await catchUp() }
-    } else if readFailed, following, readTries + 1 < ClientPolicy.capsFollowedReadTries {
-      // A read that did not land is asked for again when the pane has news, a few times.
-      readFailed = false
+    } else if let failed = failedRead, following,
+      readTries + 1 < ClientPolicy.capsFollowedReadTries,
+      failed != FailedRead(messages: look.messages ?? [], activePrompt: look.activePrompt)
+    {
+      failedRead = nil
       readTries += 1
       Task { await catchUp() }
     }
     epoch = look.epoch
+    if let current = look.settings {
+      if let previous = voiceSettings, previous != current, mode != .off, let loop {
+        updateLoop?(loop)
+      }
+      voiceSettings = current
+    }
+    noteTurn(look.activePrompt)
     if sentPrompt == look.activePrompt { sentPrompt = nil }
     if let stopping, stopping == look.activePrompt {
       self.stopping = nil
@@ -505,6 +579,7 @@ extension AvatarPaneHost {
       for update in diff.updates(from: messages) { reply(update, activePrompt: look.activePrompt) }
     }
     let busy = look.activePrompt != nil
+    if !working, busy, look.voice?.phase != .waitingReply { loop?.clearRecognizerTimeout() }
     if working, !busy { loop?.replyEnded() }
     working = busy
   }
