@@ -290,3 +290,45 @@ fn writing_documents_reuse_owned_files_and_restore_preferences_and_structure() {
     assert_eq!(restored_document["fullWidth"], true);
     assert_eq!(restored_document["file"]["paneId"], pane_id);
 }
+
+#[test]
+fn writing_section_list_skips_non_documents_and_preferences_replays_after_edit() {
+    let rig = Rig::new();
+    fs::create_dir_all(rig.path.join("Writing/Texts/assets")).unwrap();
+    fs::write(rig.path.join("Writing/Texts/notes.md"), "hello\n").unwrap();
+    fs::write(rig.path.join("Writing/Texts/---.md"), "odd\n").unwrap();
+    fs::write(rig.path.join("Writing/Texts/.DS_Store"), "junk").unwrap();
+    fs::write(rig.path.join("Writing/Texts/assets/pic.png"), "png").unwrap();
+
+    let mut client = rig.client();
+    let workspace = create_workspace(&mut client, "List & prefs", &rig.path, "list-prefs-ws");
+    let entries = client.call(
+        "writing.section.list",
+        json!({"workspaceId":workspace,"section":"texts","limit":50}),
+    )["entries"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(entries.len(), 2);
+    let odd = entries
+        .iter()
+        .find(|entry| entry["path"] == "Writing/Texts/---.md")
+        .unwrap();
+    assert_eq!(odd["title"], "---.md");
+    let refused = client.request(
+        "writing.document.open",
+        json!({"workspaceId":workspace,"path":"Writing/Texts/assets/pic.png","kind":"text","idempotencyKey":"open-asset"}),
+    );
+    assert_eq!(refused["error"]["data"]["kind"], "writing_section_refused");
+
+    let opened = client.call(
+        "writing.document.open",
+        json!({"workspaceId":workspace,"path":"Writing/Texts/notes.md","kind":"text","idempotencyKey":"open-notes"}),
+    );
+    let file_id = opened["document"]["file"]["fileId"].as_str().unwrap();
+    let pref_params =
+        json!({"fileId":file_id,"baseRevision":"1","focusMode":true,"idempotencyKey":"pref-once"});
+    let saved = client.call("writing.preferences.set", pref_params.clone());
+    client.type_text(&opened["document"], 0, "!");
+    assert_eq!(client.call("writing.preferences.set", pref_params), saved);
+}

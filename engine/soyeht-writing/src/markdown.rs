@@ -79,37 +79,40 @@ fn byte_range(source: &str, range: &TextRange) -> Result<(usize, usize)> {
 
 fn byte_at(source: &str, position: &TextPosition) -> Result<usize> {
     let mut offset = 0usize;
-    let line = source
-        .split_inclusive('\n')
-        .nth(position.line as usize)
-        .ok_or(Error::InvalidPosition)?;
-    for prior in source.split_inclusive('\n').take(position.line as usize) {
+    for (index, raw_line) in source.split('\n').enumerate() {
+        if index == position.line as usize {
+            let content = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+            let mut utf16 = 0usize;
+            for (byte, ch) in content.char_indices() {
+                if utf16 == position.column as usize {
+                    return Ok(offset + byte);
+                }
+                utf16 += ch.len_utf16();
+                if utf16 > position.column as usize {
+                    return Err(Error::InvalidRange);
+                }
+            }
+            return if utf16 == position.column as usize {
+                Ok(offset + content.len())
+            } else {
+                Err(Error::InvalidPosition)
+            };
+        }
         offset = offset
-            .checked_add(prior.len())
+            .checked_add(raw_line.len() + 1)
             .ok_or(Error::InvalidPosition)?;
     }
-    let content = line.strip_suffix('\n').unwrap_or(line);
-    let mut utf16 = 0usize;
-    for (byte, ch) in content.char_indices() {
-        if utf16 == position.column as usize {
-            return Ok(offset + byte);
-        }
-        utf16 += ch.len_utf16();
-        if utf16 > position.column as usize {
-            return Err(Error::InvalidRange);
-        }
-    }
-    if utf16 == position.column as usize {
-        Ok(offset + content.len())
-    } else {
-        Err(Error::InvalidPosition)
-    }
+    Err(Error::InvalidPosition)
 }
 
 fn wrap(source: &str, start: usize, end: usize, left: &str, right: &str) -> Result<String> {
     if start == end {
         return Err(Error::EmptySelection);
     }
+    splice_wrap(source, start, end, left, right)
+}
+
+fn splice_wrap(source: &str, start: usize, end: usize, left: &str, right: &str) -> Result<String> {
     let mut output = String::with_capacity(source.len() + left.len() + right.len());
     output.push_str(&source[..start]);
     output.push_str(left);
@@ -130,15 +133,14 @@ fn wrap_value(
     let destination = value
         .filter(|value| !value.is_empty())
         .ok_or(Error::MissingFormatValue)?;
-    if destination.len() > 4096 || start == end {
-        return Err(if start == end {
-            Error::EmptySelection
-        } else {
-            Error::MissingFormatValue
-        });
+    if destination.len() > 4096 {
+        return Err(Error::MissingFormatValue);
+    }
+    if !image && start == end {
+        return Err(Error::EmptySelection);
     }
     let left = if image { "![" } else { "[" };
-    wrap(source, start, end, left, &format!("]({destination})"))
+    splice_wrap(source, start, end, left, &format!("]({destination})"))
 }
 
 fn selected_lines(source: &str, start: usize, end: usize) -> (usize, usize) {
@@ -149,27 +151,40 @@ fn selected_lines(source: &str, start: usize, end: usize) -> (usize, usize) {
     (line_start, line_end)
 }
 
-fn prefix_lines(source: &str, start: usize, end: usize, prefix: &str) -> Result<String> {
+fn format_selected_lines(
+    source: &str,
+    start: usize,
+    end: usize,
+    mut format_line: impl FnMut(usize, &str) -> String,
+) -> Result<String> {
     let (line_start, line_end) = selected_lines(source, start, end);
     let selected = &source[line_start..line_end];
     let body = selected
-        .lines()
-        .map(|line| format!("{prefix}{}", strip_block_prefix(line)))
+        .split('\n')
+        .enumerate()
+        .map(|(index, line)| {
+            let (content, ending) = match line.strip_suffix('\r') {
+                Some(content) => (content, "\r"),
+                None => (line, ""),
+            };
+            format!(
+                "{}{ending}",
+                format_line(index, strip_block_prefix(content))
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n");
     replace_lines(source, line_start, line_end, &body)
 }
 
+fn prefix_lines(source: &str, start: usize, end: usize, prefix: &str) -> Result<String> {
+    format_selected_lines(source, start, end, |_, body| format!("{prefix}{body}"))
+}
+
 fn numbered_lines(source: &str, start: usize, end: usize) -> Result<String> {
-    let (line_start, line_end) = selected_lines(source, start, end);
-    let selected = &source[line_start..line_end];
-    let body = selected
-        .lines()
-        .enumerate()
-        .map(|(index, line)| format!("{}. {}", index + 1, strip_block_prefix(line)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    replace_lines(source, line_start, line_end, &body)
+    format_selected_lines(source, start, end, |index, body| {
+        format!("{}. {body}", index + 1)
+    })
 }
 
 fn replace_lines(source: &str, start: usize, end: usize, body: &str) -> Result<String> {
@@ -192,11 +207,15 @@ fn strip_block_prefix(line: &str) -> &str {
             return body;
         }
     }
-    let numbered = trimmed.split_once(". ");
-    if numbered.is_some_and(|(number, _)| number.chars().all(|ch| ch.is_ascii_digit())) {
-        return numbered.map_or(trimmed, |(_, body)| body);
+    if let Some(body) = numbered_body(trimmed) {
+        return body;
     }
     trimmed
+}
+
+fn numbered_body(line: &str) -> Option<&str> {
+    let (number, body) = line.split_once(". ")?;
+    (!number.is_empty() && number.chars().all(|ch| ch.is_ascii_digit())).then_some(body)
 }
 
 fn block_kind(lines: &[&str], index: usize, in_fence: &mut bool) -> HybridBlockKind {
@@ -234,9 +253,7 @@ fn list_item(line: &str) -> bool {
     ["- ", "* ", "+ "]
         .iter()
         .any(|prefix| line.starts_with(prefix))
-        || line
-            .split_once(". ")
-            .is_some_and(|(number, _)| number.chars().all(|ch| ch.is_ascii_digit()))
+        || numbered_body(line).is_some()
 }
 
 fn table_line(lines: &[&str], index: usize) -> bool {

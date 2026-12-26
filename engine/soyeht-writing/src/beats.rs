@@ -8,15 +8,15 @@ pub struct BeatBoard {
 }
 
 impl BeatBoard {
-    pub fn restore(mut cards: Vec<BeatCard>, scene_ids: &[String]) -> Result<Self> {
+    /// A card whose scene is no longer in the text is kept: its link shows as none.
+    pub fn restore(mut cards: Vec<BeatCard>) -> Result<Self> {
         if cards.len() > limits::WRITING_BEAT_CARDS {
             return Err(Error::BeatLimit);
         }
-        let scenes: HashSet<&str> = scene_ids.iter().map(String::as_str).collect();
         let mut ids = HashSet::new();
         let mut links = 0usize;
         for card in &cards {
-            validate_card(card, &scenes)?;
+            validate_card_fields(card)?;
             if !ids.insert(card.beat_id.as_str()) {
                 return Err(Error::InvalidBeat);
             }
@@ -35,12 +35,23 @@ impl BeatBoard {
     }
 
     pub fn put(&mut self, card: BeatCard, scene_ids: &[String]) -> Result<()> {
-        let scenes: HashSet<&str> = scene_ids.iter().map(String::as_str).collect();
-        validate_card(&card, &scenes)?;
+        validate_card_fields(&card)?;
         let existing = self
             .cards
             .iter()
             .position(|item| item.beat_id == card.beat_id);
+        let unchanged_link =
+            existing.is_some_and(|index| self.cards[index].scene_id == card.scene_id);
+        if !unchanged_link {
+            let scenes: HashSet<&str> = scene_ids.iter().map(String::as_str).collect();
+            if card
+                .scene_id
+                .as_deref()
+                .is_some_and(|scene| !scenes.contains(scene))
+            {
+                return Err(Error::SceneNotFound);
+            }
+        }
         if existing.is_none() && self.cards.len() >= limits::WRITING_BEAT_CARDS {
             return Err(Error::BeatLimit);
         }
@@ -83,22 +94,37 @@ impl BeatBoard {
     pub fn cards(&self) -> &[BeatCard] {
         &self.cards
     }
+
+    pub fn visible_cards(&self, scene_ids: &[String]) -> Vec<BeatCard> {
+        visible_beats(&self.cards, scene_ids)
+    }
 }
 
-fn validate_card(card: &BeatCard, scenes: &HashSet<&str>) -> Result<()> {
+pub fn visible_beats(cards: &[BeatCard], scene_ids: &[String]) -> Vec<BeatCard> {
+    let scenes: HashSet<&str> = scene_ids.iter().map(String::as_str).collect();
+    cards
+        .iter()
+        .cloned()
+        .map(|mut card| {
+            if card
+                .scene_id
+                .as_deref()
+                .is_some_and(|scene| !scenes.contains(scene))
+            {
+                card.scene_id = None;
+            }
+            card
+        })
+        .collect()
+}
+
+fn validate_card_fields(card: &BeatCard) -> Result<()> {
     if card.beat_id.is_empty()
         || card.title.is_empty()
         || card.title.len() > limits::WRITING_TITLE_BYTES
         || card.body.len() > limits::WRITING_VARIANT_BYTES
     {
         return Err(Error::InvalidBeat);
-    }
-    if card
-        .scene_id
-        .as_deref()
-        .is_some_and(|scene| !scenes.contains(scene))
-    {
-        return Err(Error::SceneNotFound);
     }
     Ok(())
 }
