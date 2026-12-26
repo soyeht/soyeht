@@ -52,6 +52,9 @@ impl PreparedWritingSectionList {
         for file in &mut files {
             file.relative = format!("{folder}/{}", file.relative);
         }
+        files.retain(|file| {
+            soyeht_writing::is_section_document(&self.request.section, &file.relative)
+        });
         Ok(ScannedWritingSectionList {
             request: self.request,
             files,
@@ -155,13 +158,20 @@ fn structure_result(file: &EditorFile, record: &WritingDocumentRecord) -> Result
     let text = file.draft_text.as_deref().unwrap_or(&file.disk_text);
     let (slides, mut scenes, elements) = structure(&record.kind, text)?;
     decorate_scenes(&mut scenes, &record.sidecar);
+    let scene_ids: Vec<String> = scenes.iter().map(|scene| scene.scene_id.clone()).collect();
+    let beats = soyeht_writing::visible_beats(&record.sidecar.beat_cards, &scene_ids);
+    let variants = if record.kind == WritingKind::Screenplay {
+        super::variants::visible_variants(&elements, text, &record.sidecar.line_variants)
+    } else {
+        record.sidecar.line_variants.clone()
+    };
     serde_json::to_value(WritingStructureResult {
         document: public_document(file, record)?,
         slides,
         scenes,
         elements,
-        variants: record.sidecar.line_variants.clone(),
-        beats: record.sidecar.beat_cards.clone(),
+        variants,
+        beats,
         word_count: word_count(text),
         truncated: false,
     })
@@ -234,11 +244,20 @@ fn cursor_start(
 }
 
 fn title(path: &str) -> String {
-    Path::new(path)
+    let parsed = Path::new(path);
+    let stem = parsed
         .file_stem()
         .and_then(|value| value.to_str())
         .unwrap_or(path)
-        .replace(['-', '_'], " ")
+        .replace(['-', '_'], " ");
+    if !stem.trim().is_empty() && stem.len() <= limits::WRITING_TITLE_BYTES {
+        return stem;
+    }
+    let name = parsed
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or(path);
+    name[..name.floor_char_boundary(limits::WRITING_TITLE_BYTES)].to_owned()
 }
 
 fn timestamp(value: i64) -> String {

@@ -291,6 +291,11 @@ impl Core {
         params: &Value,
     ) -> Result<Value> {
         let request: WritingPreferencesParams = parameters(params, "preferences")?;
+        if let Some(result) =
+            self.repeated_mutation(connection, method::WRITING_PREFERENCES_SET, params)?
+        {
+            return Ok(result);
+        }
         let file = self.editor.stored(&request.file_id)?.clone();
         require_revision(&request.base_revision, file.revision)?;
         let mut record = self.writing_record(&file.file_id)?;

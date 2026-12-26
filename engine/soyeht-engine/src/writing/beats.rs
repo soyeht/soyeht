@@ -21,7 +21,7 @@ impl Core {
         let context = self.beat_context(&request.file_id, &request.revision)?;
         authorize_agent_workspace(self, &author, &context.file.workspace_id)?;
         serde_json::to_value(WritingBeatListResult {
-            beats: context.board.cards().to_vec(),
+            beats: context.board.visible_cards(&context.scene_ids),
         })
         .map_err(|_| errors::internal("Writing beat list cannot be encoded"))
     }
@@ -53,10 +53,9 @@ impl Core {
         context.board.move_to(&beat_id, request.order as usize)?;
         let beat = context
             .board
-            .cards()
-            .iter()
+            .visible_cards(&context.scene_ids)
+            .into_iter()
             .find(|card| card.beat_id == beat_id)
-            .cloned()
             .ok_or_else(|| errors::internal("Saved writing beat is unavailable"))?;
         self.persist_beat_change(
             connection,
@@ -109,7 +108,7 @@ impl Core {
             .into_iter()
             .map(|scene| scene.scene_id)
             .collect::<Vec<_>>();
-        let board = BeatBoard::restore(record.sidecar.beat_cards.clone(), &scene_ids)?;
+        let board = BeatBoard::restore(record.sidecar.beat_cards.clone())?;
         Ok(BeatContext {
             file,
             record,
