@@ -57,3 +57,24 @@ private func name(_ band: UsageBand?) -> String? {
       "\(item["name"].string ?? "")")
   }
 }
+
+@Test func readingsFollowTheSharedPresentationVectors() throws {
+  let presentationVector = try ContractVector.load("usage-presentation")
+  for item in ContractVector.cases(presentationVector, "readings") {
+    let reading = try item["reading"].decoded(UsageReading.self)
+    let shown = UsagePresentation(reading)
+    let label = item["name"].string ?? ""
+    #expect(shown.displayedWindow?.label == item["window"].string, "\(label)")
+    #expect(shown.percentage == item["percentage"].string, "\(label)")
+    #expect(name(shown.band) == item["band"].string, "\(label)")
+    let emphasis =
+      switch shown.emphasis {
+      case .current: "current"
+      case .lastKnown: "lastKnown"
+      case .none: "none"
+      }
+    #expect(emphasis == item["emphasis"].string, "\(label)")
+    #expect(shown.unavailableMessage == item["unavailableMessage"].string, "\(label)")
+    #expect(shown.staleHint == item["staleHint"].string, "\(label)")
+  }
+}

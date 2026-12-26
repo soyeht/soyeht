@@ -75,12 +75,13 @@ pub struct RefreshBatch {
     panicked: Vec<UsageProvider>,
 }
 
-/// One provider after a commit: what the ring shows now, and whether it is a fresh success to
-/// store.
+/// One provider after a commit: what the ring shows now, and whether it should be stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Committed {
     pub shown: Reading,
     pub fresh: bool,
+    /// Whether `shown` replaces what is stored on disk: a fresh reading, or an expired plan.
+    pub persist: bool,
     pub changed: bool,
     /// This answer is to be logged as a signed-out provider: the first one of a streak, and
     /// then each time the count of reads reaches a power of two.
@@ -182,6 +183,21 @@ impl Service {
         self.reading(provider)
             .map(|reading| reading.for_display(now_sec))
             .unwrap_or_else(|| self.not_checked(provider, now_sec))
+    }
+
+    /// Marks any `ok` reading that has passed the freshness window (or is too far in the future)
+    /// as `stale` in place, returning the readings that changed so the engine publishes them once
+    /// without reading any provider.
+    pub fn expire_stale(&mut self, now_sec: u64) -> Vec<Reading> {
+        let mut expired = Vec::new();
+        for reading in &mut self.readings {
+            let display = reading.for_display(now_sec);
+            if display.state != reading.state {
+                *reading = display.clone();
+                expired.push(display);
+            }
+        }
+        expired
     }
 
     fn reading(&self, provider: &UsageProvider) -> Option<&Reading> {
@@ -354,10 +370,12 @@ impl Service {
                 kept_or_failed(kept, outcome.reading, streak, batch.now_sec)
             };
             let changed = previous.as_ref() != Some(&shown);
+            let persist = fresh || (changed && clears_last_reading(&shown));
             replace(&mut self.readings, shown.clone());
             committed.push(Committed {
                 shown,
                 fresh,
+                persist,
                 changed,
                 log_signed_out,
                 log_panicked: false,
@@ -383,7 +401,7 @@ impl Service {
     /// A provider whose reader panicked has no reading to fold in. It is released, so that the
     /// next refresh reads it, and counted as an attempt, so that the schedule waits its interval
     /// and a reader that always panics is not started again on every tick. What the ring shows is
-    /// left as it was.
+    /// left as it was, except that a reading past the freshness limit becomes last known.
     fn commit_panicked(&mut self, provider: &UsageProvider, now_sec: u64) -> Committed {
         self.in_flight.retain(|item| item != provider);
         if *provider == UsageProvider::Opencode {
@@ -391,14 +409,20 @@ impl Service {
         }
         self.policy.record(provider, now_sec, None);
         let log_panicked = self.track_panicked(provider, true);
-        let shown = self
-            .reading(provider)
-            .cloned()
+        let previous = self.reading(provider).cloned();
+        let shown = previous
+            .as_ref()
+            .map(|reading| reading.for_display(now_sec))
             .unwrap_or_else(|| self.not_checked(provider, now_sec));
+        let changed = previous.is_some() && previous.as_ref() != Some(&shown);
+        if changed {
+            replace(&mut self.readings, shown.clone());
+        }
         Committed {
             shown,
             fresh: false,
-            changed: false,
+            persist: false,
+            changed,
             log_signed_out: false,
             log_panicked,
         }
@@ -480,14 +504,23 @@ impl Service {
     }
 }
 
+/// Whether `reading` clears the old numbers, also across a restart (contract 10): the account has
+/// no active plan. Every other failure keeps them as last known.
+fn clears_last_reading(reading: &Reading) -> bool {
+    reading.unavailable_reason == Some(UsageUnavailableReason::PlanExpired)
+}
+
 /// The failure's reading, or the last good one kept as last known. A current reading survives
-/// its first failure unchanged.
-fn kept_or_failed(
+/// its first failure unchanged. An expired plan clears the last reading at once.
+pub(super) fn kept_or_failed(
     previous: Option<&Reading>,
     failure: Reading,
     streak: u32,
     now_sec: u64,
 ) -> Reading {
+    if clears_last_reading(&failure) {
+        return failure;
+    }
     match previous.filter(|reading| reading.has_data()) {
         Some(previous) if streak == 1 && previous.for_display(now_sec).state == UsageState::Ok => {
             previous.clone()

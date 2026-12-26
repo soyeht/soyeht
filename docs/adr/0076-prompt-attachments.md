@@ -120,12 +120,16 @@ message instead of failing the load.
 `AgentAttachmentDraft` and `AgentAttachmentList` (model and limits),
 `AgentAttachmentStaging` (kind and MIME type from `UTType`; images re-encoded
 as PNG or JPEG when the type is not inline-ready, such as TIFF or HEIC, or
-when larger than 2048 pixels or 700 KB; 160-pixel thumbnails),
+when larger than 2048 pixels or 700 KB; 160-pixel thumbnails). The type is what the
+bytes say, not the name; an image of more than 50 million pixels is refused before it is
+decoded, and a file named as an image that cannot be decoded goes as an ordinary file,
 `AgentPasteboardContent` (copied files attach, Finder's file name text
 notwithstanding; an image attaches unless the copy is text),
 `AgentComposerAttachments` (the composer's list and staging off the main
 actor) and `AgentAttachmentPresentation` (chip text and icon). On the Mac,
 files other than images are linked by path; a paired device sends bytes.
+While files are being prepared the composer says so and does not send; a dropped item
+or a photo that has not arrived after 60 seconds is refused as unreadable.
 `EngineClient.promptAttachments` merges picked web elements with the
 composer's files, so there is one send path.
 

@@ -251,7 +251,7 @@ fn on_the_host(attachment: PromptAttachment) -> Result<PreparedAttachment> {
 
 fn unreadable(attachment: &PromptAttachment) -> errors::Error {
     errors::invalid(format!(
-        "Attachment {} is not a readable file on this Mac",
+        "Attachment {} is not a readable file on this computer",
         attachment.name
     ))
 }

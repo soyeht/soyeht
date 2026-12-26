@@ -557,13 +557,14 @@ prompt in an agent pane of any workspace, contract 04 R17, or stores a message f
 runs a known harness, below; exactly one of `targetPaneId` and `targetName` names the
 recipient, a name is compared without case, accents or surrounding space; `inReplyTo` is the `m:ID`
 of the message being answered, and when it names a message the sender has open (for a terminal pane, one the
-engine still keeps), the reply goes to
+engine still keeps) from a pane whose name is or was the one given, the reply goes to
 the pane that sent that message, whatever workspace that pane is in and whatever panes of that name
-the sender's own workspace holds; otherwise a name that exactly one candidate of the sender's own
+the sender's own workspace holds, and is `not_found` when that pane is gone; otherwise a name that exactly one candidate of the sender's own
 workspace carries is that pane, and when the own workspace has none or several, the candidates of
 every workspace count and several are `invalid_params` that lists them; the candidates are the agent
 panes and the terminal panes that run a known harness other than Gemini CLI (contract 29, section 2), so a
-terminal and an agent of one name are ambiguous; `inReplyTo` is only a hint, so a stale or unknown one is ignored; a web page and a
+terminal and an agent of one name are ambiguous; a stale or unknown `inReplyTo` is ignored when
+one candidate carries the name, and `invalid_params` when several do; a web page and a
 terminal pane that runs that one, a shell or any other program are never candidates, and a name or an id
 that is one is `not_found` with the reason: a page has no recorded creator to receive messages, and
 the terminal runs no harness Soyeht knows, or one that takes no message; a sender in a terminal pane whose command

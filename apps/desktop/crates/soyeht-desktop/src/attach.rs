@@ -4,9 +4,7 @@
 
 use crate::workbench::Workbench;
 use gpui::{AppContext, ClipboardEntry, ClipboardItem, Context, PathPromptOptions, Task};
-use soyeht_client::attachments::{
-    Draft, IMAGE_FALLBACK_NAME, PasteOffer, Rejection, Staged, stage_image,
-};
+use soyeht_client::attachments::{Draft, PasteOffer, Rejection, Staged, stage_image};
 use soyeht_client::{machines, state::problem::kind};
 use std::path::PathBuf;
 
@@ -14,7 +12,7 @@ type Staging = Vec<Result<Draft, Rejection>>;
 
 enum Pasted<'a> {
     Files(Vec<PathBuf>),
-    Image { bytes: &'a [u8], mime_type: &'a str },
+    Image(&'a [u8]),
 }
 
 /// What a paste offers to attach: copied files, or a copied picture without text
@@ -26,7 +24,7 @@ fn pasted_attachments(item: &ClipboardItem) -> Option<Pasted<'_>> {
         match entry {
             ClipboardEntry::ExternalPaths(paths) => files.extend(paths.paths().iter().cloned()),
             ClipboardEntry::Image(held) if image.is_none() => {
-                image = Some((held.bytes.as_slice(), held.format.mime_type()));
+                image = Some(held.bytes.as_slice());
             }
             ClipboardEntry::String(held) if !held.text().is_empty() => text = true,
             _ => {}
@@ -43,7 +41,7 @@ fn pasted_attachments(item: &ClipboardItem) -> Option<Pasted<'_>> {
     if !files.is_empty() {
         Some(Pasted::Files(files))
     } else {
-        image.map(|(bytes, mime_type)| Pasted::Image { bytes, mime_type })
+        image.map(Pasted::Image)
     }
 }
 
@@ -114,6 +112,9 @@ impl Workbench {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
+        if paths.is_empty() {
+            return;
+        }
         // The pane's engine: the one whose replica lists the pane.
         let machine = self
             .state
@@ -157,15 +158,9 @@ impl Workbench {
         };
         match pasted {
             Pasted::Files(files) => self.attach_paths(pane_id, files, cx),
-            Pasted::Image { bytes, mime_type } => {
-                let (bytes, mime_type) = (bytes.to_vec(), mime_type.to_owned());
-                let work = cx.background_spawn(async move {
-                    vec![
-                        stage_image(&bytes, &mime_type, None).ok_or(Rejection::Unreadable {
-                            name: IMAGE_FALLBACK_NAME.to_owned(),
-                        }),
-                    ]
-                });
+            Pasted::Image(bytes) => {
+                let bytes = bytes.to_vec();
+                let work = cx.background_spawn(async move { vec![stage_image(&bytes)] });
                 self.finish_staging(pane_id, work, cx);
             }
         }
@@ -186,23 +181,59 @@ impl Workbench {
     fn finish_staging(&mut self, pane_id: &str, work: Task<Staging>, cx: &mut Context<Self>) {
         let pane_id = pane_id.to_owned();
         let machine = self.machines.in_view().clone();
+        self.panes
+            .of(&pane_id)
+            .staged
+            .get_or_insert_default()
+            .begin_preparing();
+        self.sync_submit_blocked(&pane_id, cx);
+        cx.notify();
         cx.spawn(async move |this, cx| {
             let results = work.await;
             // Once the window is gone the update fails, and nobody waits for the files.
             this.update(cx, |this, cx| {
                 // The pane belongs to the machine it was staged on, which may not be in view now.
+                // Take back the preparing mark if this pane's UI state is still held, drop the
+                // files, and log the drop.
                 if this.machines.in_view() != &machine {
+                    if let Some(staged) = this
+                        .panes
+                        .get_mut(&pane_id)
+                        .and_then(|ui| ui.staged.as_mut())
+                    {
+                        staged.cancel_preparing();
+                        this.sync_submit_blocked(&pane_id, cx);
+                    }
+                    soyeht_platform::log::event(
+                        "desktop.attachments_dropped_machine_changed",
+                        &[("count", &results.len().to_string())],
+                    );
+                    cx.notify();
+                    return;
+                }
+                if this.state.pane(&pane_id).is_none() {
+                    if let Some(ui) = this.panes.get_mut(&pane_id) {
+                        ui.staged = None;
+                        this.sync_submit_blocked(&pane_id, cx);
+                    }
                     return;
                 }
                 this.panes
                     .of(&pane_id)
                     .staged
                     .get_or_insert_default()
-                    .add(results);
+                    .finish_preparing(results);
+                this.sync_submit_blocked(&pane_id, cx);
                 cx.notify();
             })
         })
         .detach();
+    }
+
+    fn sync_submit_blocked(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let preparing = self.staged(pane_id).is_some_and(Staged::is_preparing);
+        let field = self.composer_field(pane_id, cx);
+        field.update(cx, |field, _| field.set_submit_blocked(preparing));
     }
 
     /// Says something went wrong with a request the person made, in the banner under the top bar.

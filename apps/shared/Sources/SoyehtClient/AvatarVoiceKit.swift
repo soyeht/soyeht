@@ -73,16 +73,28 @@ import SoyehtWatchRelay
   }
 
   /// The voice an avatar speaks with, and what an utterance needs besides its text: the provider
-  /// the voice names when this device has it, else the entry that needs nothing installed.
+  /// the voice names when this device can use it now, else the entry that needs nothing installed
+  /// (with no voice ID from another provider).
   func speech(binding: AvatarBinding?, voice: AvatarVoice?) -> (
     any SpeechSynthesizing, SpeechSynthesisOptions
   ) {
-    let provider = voice.flatMap { speechProvider(id: $0.providerId) } ?? synthesis.fallback
-    // The voice's model is held in memory only from the first loop that uses it.
-    models.store(.voice, provider.id)?.loadIfInstalled()
+    let platform = DictationPlatform.current
+    if let voice, let named = speechProvider(id: voice.providerId),
+      named.unavailableReason(on: platform) == nil
+    {
+      // The voice's model is held in memory only from the first loop that uses it.
+      let store = models.store(.voice, named.id)
+      store?.loadIfInstalled()
+      if store?.isReady ?? true {
+        return (
+          named.make(),
+          SpeechSynthesisOptions(voice: voice.voiceId, language: binding?.hearing?.language)
+        )
+      }
+    }
     return (
-      provider.make(),
-      SpeechSynthesisOptions(voice: voice?.voiceId, language: binding?.hearing?.language)
+      synthesis.fallback.make(),
+      SpeechSynthesisOptions(voice: nil, language: binding?.hearing?.language)
     )
   }
 

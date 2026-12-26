@@ -137,20 +137,24 @@ impl State {
             .filter(|model| !model.installed)
             .collect();
         let models = match &self.avatar_face.models {
-            Some(status) => ModelFacts {
-                known: true,
-                installed: missing.is_empty(),
-                installing: status.installing,
-                failure: status
-                    .failure
-                    .clone()
-                    .or_else(|| missing.iter().find_map(|model| model.reason.clone())),
-                step: self.avatar_face.step.clone(),
-                bytes: missing
-                    .iter()
-                    .filter_map(|model| model.bytes.as_deref()?.parse::<u64>().ok())
-                    .sum(),
-            },
+            Some(status) => {
+                // An empty list with a failure means the builder could not report what is installed.
+                let unread = status.models.is_empty() && status.failure.is_some();
+                ModelFacts {
+                    known: true,
+                    installed: !unread && missing.is_empty(),
+                    installing: status.installing,
+                    failure: status
+                        .failure
+                        .clone()
+                        .or_else(|| missing.iter().find_map(|model| model.reason.clone())),
+                    step: self.avatar_face.step.clone(),
+                    bytes: missing
+                        .iter()
+                        .filter_map(|model| model.bytes.as_deref()?.parse::<u64>().ok())
+                        .sum(),
+                }
+            }
             None => ModelFacts::default(),
         };
         let facts = FaceFacts {
@@ -230,9 +234,10 @@ impl State {
         let Some(provider) = self.avatar_face_provider() else {
             return Vec::new();
         };
+        // Send the address in use even when it is the provider's default: omitting it clears all keys.
         let command = AvatarCommand::ClearKey {
             provider_id: provider.id.clone(),
-            endpoint: self.face_endpoint(),
+            endpoint: self.face_address(),
         };
         if !self.begin() {
             return Vec::new();

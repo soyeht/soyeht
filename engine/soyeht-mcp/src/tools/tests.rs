@@ -317,6 +317,7 @@ fn a_resize_takes_sides_up_to_the_contracts_extent() {
 
 #[test]
 fn every_advertised_tool_builds_protocol_valid_parameters() {
+    let mut covered = std::collections::BTreeSet::new();
     let mut agent = Service::new(
         FakeEngine {
             role: Role::Agent,
@@ -324,46 +325,50 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
         },
         context(true),
     );
-    for (name, arguments) in [
-        ("task_next", json!({})),
-        ("task_show", json!({})),
-        ("task_update", json!({"version":1,"title":"Revised"})),
-        ("task_comment", json!({"text":"Milestone"})),
-        ("task_subitem_add", json!({"text":"Plan"})),
-        ("task_subitem_done", json!({"subitemId":"WS-1-T01"})),
-        (
-            "task_block",
-            json!({"type":"missing_information","reason":"Input required"}),
-        ),
-        ("task_release", json!({})),
-        ("task_request_review", json!({})),
-        (
-            "task_complete",
-            json!({"summary":"Done","contractChanges":[],"outOfScopeEdits":[]}),
-        ),
-        (
-            "loop_set",
-            json!({"prompt":"Continue","interval":5,"maxRounds":10,"stopWhen":"round_limit","enabled":true}),
-        ),
-        (
-            "report_problem",
-            json!({"kind":"tool_failed","text":"task_complete fails every time"}),
-        ),
-        (
-            "writing_structure",
-            json!({"fileId":"file-1","revision":"1"}),
-        ),
-        (
-            "writing_variant_add",
-            json!({"fileId":"file-1","lineId":"element-3","baseRevision":"1","text":"Another take."}),
-        ),
-    ] {
-        assert!(
-            service_call_succeeded(&mut agent, name, arguments),
-            "{name} did not produce protocol-valid parameters"
-        );
-    }
-    assert_web_tools(&mut agent);
+    assert_valid_tools(
+        &mut agent,
+        &mut covered,
+        &[
+            ("list_agents", json!({})),
+            (
+                "message_agent",
+                json!({"targetName":"Livia","text":"Hello"}),
+            ),
+            ("task_next", json!({})),
+            ("task_show", json!({})),
+            ("task_update", json!({"version":1,"title":"Revised"})),
+            ("task_comment", json!({"text":"Milestone"})),
+            ("task_subitem_add", json!({"text":"Plan"})),
+            ("task_subitem_done", json!({"subitemId":"WS-1-T01"})),
+            (
+                "task_block",
+                json!({"type":"missing_information","reason":"Input required"}),
+            ),
+            ("task_release", json!({})),
+            ("task_request_review", json!({})),
+            (
+                "task_complete",
+                json!({"summary":"Done","contractChanges":[],"outOfScopeEdits":[]}),
+            ),
+            (
+                "loop_set",
+                json!({"prompt":"Continue","interval":5,"maxRounds":10,"stopWhen":"round_limit","enabled":true}),
+            ),
+            (
+                "report_problem",
+                json!({"kind":"tool_failed","text":"task_complete fails every time"}),
+            ),
+            (
+                "writing_structure",
+                json!({"fileId":"file-1","revision":"1"}),
+            ),
+            (
+                "writing_variant_add",
+                json!({"fileId":"file-1","lineId":"element-3","baseRevision":"1","text":"Another take."}),
+            ),
+        ],
+    );
+    assert_web_tools(&mut agent, &mut covered);
     let web_open = agent
         .engine
         .calls
@@ -372,15 +377,7 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
         .map(|(_, params)| params)
         .unwrap();
     assert_eq!(web_open["workspaceId"], "workspace");
-    assert!(web_open["idempotencyKey"].as_str().is_some());
-    let snapshot = agent
-        .engine
-        .calls
-        .iter()
-        .find(|(method, _)| method == "web.snapshot")
-        .map(|(_, params)| params)
-        .unwrap();
-    assert!(snapshot.get("idempotencyKey").is_none());
+    assert_calls_match_mutating(&agent.engine.calls);
 
     let mut chief = Service::new(
         FakeEngine {
@@ -389,92 +386,128 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
         },
         context(false),
     );
-    for (name, arguments) in [
-        (
-            "task_create",
-            json!({"title":"Build","mustNotChange":"Existing behavior","executor":{"workspaceDefault":true}}),
-        ),
-        ("task_show", json!({"taskId":"WS-1"})),
-        ("task_list", json!({"limit":20})),
-        (
-            "task_update",
-            json!({"taskId":"WS-1","version":1,"priority":"high"}),
-        ),
-        (
-            "task_comment",
-            json!({"taskId":"WS-1","text":"Review this"}),
-        ),
-        (
-            "task_dispatch",
-            json!({"taskId":"WS-1","preset":{"workspaceDefault":true}}),
-        ),
-        ("task_unblock", json!({"taskId":"WS-1"})),
-        (
-            "loop_set",
-            json!({"prompt":"Coordinate","interval":5,"maxRounds":10,"stopWhen":"three_empty","enabled":true}),
-        ),
-        (
-            "open_pane",
-            json!({"mode":"agent","harness":"claude-code","permissionMode":"plan"}),
-        ),
-        ("open_pane", json!({"mode":"editor","path":"README.md"})),
-        ("list_harnesses", json!({})),
-        ("list_harnesses", json!({"limit":8})),
-    ] {
+    assert_chief_tools(&mut chief, &mut covered);
+    assert_calls_match_mutating(&chief.engine.calls);
+
+    let all: std::collections::BTreeSet<&str> = TOOLS.iter().map(|tool| tool.name).collect();
+    assert_eq!(covered, all);
+}
+
+fn assert_chief_tools(
+    service: &mut Service<FakeEngine>,
+    covered: &mut std::collections::BTreeSet<&'static str>,
+) {
+    assert_valid_tools(
+        service,
+        covered,
+        &[
+            (
+                "task_create",
+                json!({"title":"Build","mustNotChange":"Existing behavior","executor":{"workspaceDefault":true}}),
+            ),
+            ("task_show", json!({"taskId":"WS-1"})),
+            ("task_list", json!({"limit":20})),
+            (
+                "task_update",
+                json!({"taskId":"WS-1","version":1,"priority":"high"}),
+            ),
+            (
+                "task_comment",
+                json!({"taskId":"WS-1","text":"Review this"}),
+            ),
+            (
+                "task_dispatch",
+                json!({"taskId":"WS-1","preset":{"workspaceDefault":true}}),
+            ),
+            ("task_unblock", json!({"taskId":"WS-1"})),
+            (
+                "loop_set",
+                json!({"prompt":"Coordinate","interval":5,"maxRounds":10,"stopWhen":"three_empty","enabled":true}),
+            ),
+            (
+                "open_pane",
+                json!({"mode":"agent","harness":"claude-code","permissionMode":"plan"}),
+            ),
+            ("open_pane", json!({"mode":"editor","path":"README.md"})),
+            ("list_harnesses", json!({})),
+            ("list_harnesses", json!({"limit":8})),
+        ],
+    );
+}
+
+fn assert_web_tools(
+    service: &mut Service<FakeEngine>,
+    covered: &mut std::collections::BTreeSet<&'static str>,
+) {
+    assert_valid_tools(
+        service,
+        covered,
+        &[
+            (
+                "web_open",
+                json!({"url":"localhost:3000","workspaceId":"spoofed"}),
+            ),
+            ("web_navigate", json!({"paneId":"web","action":"reload"})),
+            ("web_snapshot", json!({"paneId":"web","screenshot":true})),
+            ("web_click", json!({"paneId":"web","ref":"e1"})),
+            (
+                "web_type",
+                json!({"paneId":"web","ref":"e1","text":"Hello","submit":true}),
+            ),
+            ("web_press", json!({"paneId":"web","key":"Enter"})),
+            ("web_hover", json!({"paneId":"web","ref":"e2"})),
+            (
+                "web_select",
+                json!({"paneId":"web","ref":"e3","value":"one"}),
+            ),
+            (
+                "web_scroll",
+                json!({"paneId":"web","ref":"e4","dx":0,"dy":600}),
+            ),
+            (
+                "web_wait",
+                json!({"paneId":"web","text":"Ready","timeoutMs":5000}),
+            ),
+            (
+                "web_evaluate",
+                json!({"paneId":"web","js":"document.title"}),
+            ),
+            ("web_screenshot", json!({"paneId":"web","fullPage":false})),
+            ("web_read", json!({"paneId":"web","screens":6})),
+            ("web_console", json!({"paneId":"web","since":"0"})),
+            ("web_network", json!({"paneId":"web","since":"0"})),
+            ("web_resize", json!({"paneId":"web","preset":"responsive"})),
+            ("web_close", json!({"paneId":"web"})),
+        ],
+    );
+}
+
+fn assert_valid_tools(
+    service: &mut Service<FakeEngine>,
+    covered: &mut std::collections::BTreeSet<&'static str>,
+    cases: &[(&'static str, Value)],
+) {
+    for (name, arguments) in cases {
+        covered.insert(name);
         assert!(
-            service_call_succeeded(&mut chief, name, arguments),
+            service.call(name, arguments.clone()).is_ok(),
             "{name} did not produce protocol-valid parameters"
         );
     }
 }
 
-fn assert_web_tools(service: &mut Service<FakeEngine>) {
-    for (name, arguments) in [
-        (
-            "web_open",
-            json!({"url":"localhost:3000","workspaceId":"spoofed"}),
-        ),
-        ("web_navigate", json!({"paneId":"web","action":"reload"})),
-        ("web_snapshot", json!({"paneId":"web","screenshot":true})),
-        ("web_click", json!({"paneId":"web","ref":"e1"})),
-        (
-            "web_type",
-            json!({"paneId":"web","ref":"e1","text":"Hello","submit":true}),
-        ),
-        ("web_press", json!({"paneId":"web","key":"Enter"})),
-        ("web_hover", json!({"paneId":"web","ref":"e2"})),
-        (
-            "web_select",
-            json!({"paneId":"web","ref":"e3","value":"one"}),
-        ),
-        (
-            "web_scroll",
-            json!({"paneId":"web","ref":"e4","dx":0,"dy":600}),
-        ),
-        (
-            "web_wait",
-            json!({"paneId":"web","text":"Ready","timeoutMs":5000}),
-        ),
-        (
-            "web_evaluate",
-            json!({"paneId":"web","js":"document.title"}),
-        ),
-        ("web_screenshot", json!({"paneId":"web","fullPage":false})),
-        ("web_read", json!({"paneId":"web","screens":6})),
-        ("web_console", json!({"paneId":"web","since":"0"})),
-        ("web_network", json!({"paneId":"web","since":"0"})),
-        ("web_resize", json!({"paneId":"web","preset":"responsive"})),
-        ("web_close", json!({"paneId":"web"})),
-    ] {
+fn assert_calls_match_mutating(calls: &VecDeque<(String, Value)>) {
+    for (method, params) in calls {
+        assert_eq!(
+            params.get("idempotencyKey").is_some(),
+            mutating(method),
+            "{method}: {params}"
+        );
         assert!(
-            service_call_succeeded(service, name, arguments),
-            "{name} did not produce protocol-valid parameters"
+            soyeht_protocol::validate::parameters(method, params).is_ok(),
+            "{method}: {params}"
         );
     }
-}
-
-fn service_call_succeeded(service: &mut Service<FakeEngine>, name: &str, arguments: Value) -> bool {
-    service.call(name, arguments).is_ok()
 }
 
 /// A host that answers with a picture of this many bytes.
