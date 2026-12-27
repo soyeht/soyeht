@@ -15,8 +15,8 @@ use crate::{
         ui::{close_button, select_box, switch},
     },
 };
-use gpui::{App, Entity};
-use soyeht_client::{harness_picker, tasks};
+use gpui::{App, Entity, Stateful};
+use soyeht_client::{Connection, harness_picker, tasks};
 use soyeht_protocol::TaskPriority;
 
 /// The wording of the form.
@@ -27,6 +27,19 @@ const WHO_WILL_RUN: &str = "WHO WILL RUN";
 const USE_DEFAULT: &str = "Use workspace default";
 const CREATE_IN_LIST: &str = "Create in list";
 const CREATE_AND_DISPATCH: &str = "Create and dispatch";
+
+/// The card at the top of the surface and never taller than it: a longer form scrolls.
+fn over_the_surface(card: Stateful<Div>) -> AnyElement {
+    column()
+        .absolute()
+        .top(px(space::X8))
+        .bottom(px(space::X8))
+        .left_0()
+        .right_0()
+        .items_center()
+        .child(card)
+        .into_any_element()
+}
 
 impl Workbench {
     pub(super) fn new_task_sheet(
@@ -54,17 +67,20 @@ impl Workbench {
             ),
         );
         let submitting = form.submitting.is_some();
+        let connected = self.state.connection == Connection::Connected;
+        let error = form.error.clone();
         let (priority, worktree, choice) =
             (form.priority.clone(), form.create_worktree, form.choice);
         let dependencies: Vec<String> = form.dependencies.iter().cloned().collect();
         let runner =
             tasks::runner_title(form.workspace_default, harness_name.as_deref(), None, None);
         let default_runner = form.workspace_default;
-        let fields = (
+        let fields = [
             form.title.clone(),
             form.description.clone(),
+            form.how_to_verify.clone(),
             form.must_not_change.clone(),
-        );
+        ];
         let choices = self.new_task_choices(choice, palette, cx);
         let options = [
             (NewChoice::Priority, Icon::Hash, priority_label(&priority)),
@@ -79,14 +95,11 @@ impl Workbench {
                 tasks::dependency_title(&dependencies),
             ),
         ];
-        Some(
+        Some(over_the_surface(
             sheet::card(palette, "new-task-sheet")
-                .absolute()
-                .top(px(space::X8 + space::X18))
-                .left_0()
-                .right_0()
-                .mx_auto()
                 .w(px(layout::NEW_TASK_SHEET_WIDTH))
+                .max_h_full()
+                .overflow_y_scroll()
                 .child(sheet_header(palette, cx))
                 .child(fields_section(palette, &fields, cx))
                 .child(
@@ -125,9 +138,20 @@ impl Workbench {
                         })),
                 )
                 .children(choices)
-                .child(footer(palette, hint, valid && !submitting, valid, cx))
-                .into_any_element(),
-        )
+                .children(error.map(|message| {
+                    div()
+                        .text_size(px(type_scale::CONTROL))
+                        .text_color(rgb(palette.danger()))
+                        .child(SharedString::from(message))
+                }))
+                .child(footer(
+                    palette,
+                    hint,
+                    valid && connected && !submitting,
+                    valid,
+                    cx,
+                )),
+        ))
     }
 
     /// The switch that runs the task with the workspace's default agent.
@@ -262,7 +286,12 @@ impl Workbench {
             })
             .collect(),
             NewChoice::Dependencies => {
-                let workspace = self.tasks_workspace().unwrap_or_default();
+                let workspace = self
+                    .tasks_ui
+                    .form
+                    .as_ref()
+                    .and_then(|form| form.workspace_id.clone())
+                    .unwrap_or_default();
                 let held: Vec<(String, String)> = self
                     .state
                     .tasks_in(&workspace)
@@ -350,34 +379,28 @@ fn sheet_header(palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyEl
     )
 }
 
-/// The title, the description and what must not change, each in a well.
-fn fields_section(
-    palette: &Palette,
-    fields: &(
-        Entity<ComposerField>,
-        Entity<ComposerField>,
-        Entity<ComposerField>,
-    ),
-    cx: &App,
-) -> Div {
+/// The title, the description, how to verify and what must not change, each in a well.
+fn fields_section(palette: &Palette, fields: &[Entity<ComposerField>; 4], cx: &App) -> Div {
+    let line = |heading: &'static str, field: &Entity<ComposerField>| {
+        column()
+            .gap(px(space::X6))
+            .child(label(palette, heading))
+            .child(single_line(palette, field, cx))
+    };
     column()
-        .gap(px(space::X14))
-        .child(
-            column()
-                .gap(px(space::X8))
-                .child(label(palette, "TITLE \u{b7} REQUIRED"))
-                .child(single_line(palette, &fields.0, cx)),
-        )
+        .gap(px(space::X10))
+        .child(line("TITLE \u{b7} REQUIRED", &fields[0]))
         .child(editor(
             palette,
             "DESCRIPTION \u{b7} REQUIRED",
-            (&fields.1, layout::TASK_EDITOR_HEIGHT),
+            (&fields[1], layout::TASK_EDITOR_HEIGHT),
             cx,
         ))
+        .child(line("HOW TO VERIFY \u{b7} OPTIONAL", &fields[2]))
         .child(editor(
             palette,
             "MUST NOT CHANGE \u{b7} REQUIRED",
-            (&fields.2, layout::TASK_EDITOR_HEIGHT),
+            (&fields[3], layout::TASK_EDITOR_HEIGHT),
             cx,
         ))
 }

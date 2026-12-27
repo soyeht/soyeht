@@ -405,11 +405,20 @@ impl Workbench {
             .iter()
             .map(|task| {
                 let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
-                crate::views::menus::on_pick(
-                    crate::views::menus::item(palette, &task.task_id, tasks::dispatch_label(task)),
-                    cx,
-                    move |this, cx| this.dispatch_task(&workspace, &task_id, cx),
-                )
+                let busy = self
+                    .tasks_ui
+                    .is_dispatching(&task.workspace_id, &task.task_id);
+                let row =
+                    crate::views::menus::item(palette, &task.task_id, tasks::dispatch_label(task));
+                if busy {
+                    row.opacity(crate::theme::pane_interior::DISABLED_OPACITY)
+                        .cursor_default()
+                        .into_any_element()
+                } else {
+                    crate::views::menus::on_pick(row, cx, move |this, cx| {
+                        this.dispatch_task(&workspace, &task_id, cx)
+                    })
+                }
             })
             .collect();
         Some(

@@ -519,12 +519,6 @@ INLINE_LITERALS = [
     (MAC + "TaskWorkspaceViews.swift", 'heading("", width: {})', "layout", "taskListCommentsWidth"),
     (
         MAC + "TaskWorkspaceViews.swift",
-        'heading("UPDATED", width: {})',
-        "layout",
-        "taskListUpdatedWidth",
-    ),
-    (
-        MAC + "TaskWorkspaceViews.swift",
         ".frame(minWidth: {}, maxWidth: .infinity, alignment: .leading)",
         "layout",
         "taskListTitleMinimumWidth",
@@ -546,12 +540,6 @@ INLINE_LITERALS = [
         ".frame(maxWidth: .infinity, minHeight: {})",
         "layout",
         "taskToolbarHeight",
-    ),
-    (
-        MAC + "TaskWorkspaceViews.swift",
-        'Image(systemName: "ellipsis").font(.system(size: {}, weight: .medium))',
-        "glyph",
-        "taskSheetMore",
     ),
     (
         MAC + "PreferencesPanel.swift",

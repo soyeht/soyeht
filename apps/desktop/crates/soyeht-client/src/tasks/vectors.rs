@@ -266,3 +266,21 @@ fn the_new_task_form_says_what_is_missing() {
         assert_eq!(title, text(&case["text"]));
     }
 }
+
+#[test]
+fn the_moves_of_each_state_match_the_vector() {
+    let listed = cases("moves");
+    assert!(!listed.is_empty());
+    for case in listed {
+        let from = state(&case["state"]);
+        let expected: Vec<(TaskState, &str)> = case["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| (state(&entry["to"]), text(&entry["title"])))
+            .collect();
+        let actual: Vec<(TaskState, &str)> =
+            moves(&from).into_iter().map(|m| (m.to, m.title)).collect();
+        assert_eq!(actual, expected, "{from:?}");
+    }
+}

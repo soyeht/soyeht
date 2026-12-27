@@ -141,6 +141,7 @@ impl Render for Workbench {
             // Escape cancels the drag of a pane before the pane in front takes the key.
             .capture_key_down(cx.listener(Self::pane_drag_key))
             .on_key_down(cx.listener(Self::key_down))
+            .on_key_down(cx.listener(Self::tasks_key))
             .on_mouse_up(MouseButton::Left, pane_drag::ended(cx))
             .on_mouse_up_out(MouseButton::Left, pane_drag::ended(cx))
             .on_action(cx.listener(Self::new_terminal))

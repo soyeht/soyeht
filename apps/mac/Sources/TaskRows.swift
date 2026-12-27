@@ -51,8 +51,8 @@ struct TaskOwnerChip: View {
     return panes.first { $0.paneId == owner }?.name ?? owner
   }
 
-  func commentCount(of task: TaskRecord) -> Int {
-    taskDetails[task.taskId]?.comments.count ?? 0
+  func commentCount(of task: TaskRecord) -> Int? {
+    taskDetails[TaskKey(task)]?.comments.count
   }
 }
 
@@ -98,4 +98,16 @@ extension BlockingKind {
 
 extension AttemptResult {
   var title: String { TaskPresentation.title(self) }
+}
+
+/// How many comments a task has, once the app has read them.
+struct TaskCommentCount: View {
+  let count: Int?
+
+  var body: some View {
+    if let count {
+      Label("\(count)", systemImage: "message")
+        .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .semibold))
+    }
+  }
 }

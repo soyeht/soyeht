@@ -10,7 +10,7 @@ struct TaskSheetCloseButton: View {
     Button(action: action) {
       Image(systemName: "xmark").font(.system(size: MacTheme.TypeScale.label, weight: .medium))
         .foregroundStyle(MacTheme.muted)
-    }.buttonStyle(.plain)
+    }.buttonStyle(.plain).accessibilityLabel("Close")
   }
 }
 
@@ -20,22 +20,43 @@ struct TaskDetailSheet: View {
   let taskId: String
   let close: () -> Void
 
-  private var detail: TaskShowResult? { client.taskDetails[taskId] }
-  private var task: TaskRecord? { detail?.task ?? client.tasks.first { $0.taskId == taskId } }
+  private var key: TaskKey { TaskKey(workspaceId: workspaceId, taskId: taskId) }
+  private var detail: TaskShowResult? { client.taskDetails[key] }
+  private var task: TaskRecord? {
+    client.tasks.first { TaskKey($0) == key } ?? detail?.task
+  }
+  private var canSendComment: Bool {
+    client.connected && !client.taskCommentsInFlight.contains(key)
+      && client.taskCommentDrafts[key]?.contains { !$0.isWhitespace } == true
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
       detailHeader
       if let task {
         ScrollView { detailContent(task) }.scrollIndicators(.never)
-        commentPreview
-        actionPreview
+        if let failure = client.openTaskRefusal {
+          Text(failure).font(MacTheme.ui(MacTheme.TypeScale.control))
+            .foregroundStyle(MacTheme.danger)
+        }
+        commentComposer
+        dispatchAction(task)
       } else {
-        ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        Text("This task is no longer in the list.")
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
       }
     }
     .padding(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 20))
     .macSheetSurface(.taskDetail).foregroundStyle(MacTheme.ink).closesOnEscape(close)
+    .onAppear { client.openTask = key }
+    .onDisappear { if client.openTask == key { client.openTask = nil } }
+    .onChange(of: client.connected) { _, connected in
+      if connected && detail == nil {
+        client.refreshTask(workspaceId: workspaceId, taskId: taskId)
+      }
+    }
   }
 
   private var detailHeader: some View {
@@ -43,9 +64,6 @@ struct TaskDetailSheet: View {
       Text(taskId).font(MacTheme.mono(MacTheme.TypeScale.control, weight: .semibold))
         .foregroundStyle(MacTheme.muted)
       Spacer()
-      Image(systemName: "arrow.up.left.and.arrow.down.right")
-        .font(.system(size: MacTheme.TypeScale.label, weight: .medium)).foregroundStyle(
-          MacTheme.muted)
       TaskSheetCloseButton(action: close)
     }
   }
@@ -66,18 +84,36 @@ struct TaskDetailSheet: View {
       subitems
       attempts
       summary(task)
-      driftReview
+      driftReview(task)
       timeline
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private func taskFacts(_ task: TaskRecord) -> some View {
     HStack(spacing: MacTheme.Space.x8) {
-      DetailStatePill(state: task.state)
+      stateMenu(task)
       TaskPriorityChip(priority: task.priority)
       if let name = client.ownerName(of: task) { TaskOwnerChip(name: name) }
       if let badge = task.reviewBadge { DetailPill(text: badge.title, color: badge.color) }
     }
+  }
+
+  private func stateMenu(_ task: TaskRecord) -> some View {
+    let canMove = client.connected && !client.isTaskInFlight(task)
+    return FloatingMenuPopover {
+      DetailStatePill(state: task.state)
+    } choices: { dismiss in
+      TaskPresentation.moves(from: task.state).map { move in
+        FloatingMenuChoice(
+          move.title, destructive: move.to == .cancelled, enabled: canMove
+        ) {
+          client.moveTask(task, to: move.to, reason: ClientPolicy.taskMoveReason)
+          dismiss()
+        }
+      }
+    }
+    .disabled(!canMove)
+    .accessibilityLabel("State: \(task.state.title)")
   }
 
   private func runnerFacts(_ task: TaskRecord) -> some View {
@@ -153,15 +189,15 @@ struct TaskDetailSheet: View {
     }
   }
 
-  private var driftReview: some View {
+  private func driftReview(_ task: TaskRecord) -> some View {
     let lines = TaskPresentation.driftFindings(detail?.comments ?? [])
     return DetailGroup(title: "Drift review") {
       DeclarationList(
         title: "Contract changes",
-        values: detail?.task.contractChanges?.map(TaskPresentation.contractChange) ?? [])
+        values: task.contractChanges?.map(TaskPresentation.contractChange) ?? [])
       DeclarationList(
         title: "Out-of-scope edits",
-        values: detail?.task.outOfScopeEdits?.map(TaskPresentation.outOfScopeEdit) ?? [])
+        values: task.outOfScopeEdits?.map(TaskPresentation.outOfScopeEdit) ?? [])
       if lines.isEmpty {
         Text("No reviewer findings.").font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
@@ -203,27 +239,53 @@ struct TaskDetailSheet: View {
     detail.map(TaskPresentation.timeline) ?? []
   }
 
-  private var commentPreview: some View {
+  private var commentComposer: some View {
     HStack(spacing: MacTheme.Space.x8) {
-      Text("Comment…").font(MacTheme.ui(MacTheme.TypeScale.caption))
-        .foregroundStyle(MacTheme.muted)
-      Spacer()
-      Image(systemName: "arrow.up").font(.system(size: MacTheme.TypeScale.label, weight: .semibold))
-        .foregroundStyle(MacTheme.secondary)
-    }.floatingField()
-      .accessibilityHidden(true)
+      TextField("Comment…", text: draft)
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
+        .textFieldStyle(.plain)
+        .disabled(!client.connected || client.taskCommentsInFlight.contains(key))
+        .keepsHostPathsOut(of: draft, for: client)
+        .onSubmit(sendComment)
+      Button(action: sendComment) {
+        Image(systemName: "arrow.up")
+          .font(.system(size: MacTheme.TypeScale.label, weight: .semibold))
+          .foregroundStyle(canSendComment ? MacTheme.ink : MacTheme.muted)
+      }
+      .buttonStyle(.plain)
+      .disabled(!canSendComment)
+      .accessibilityLabel("Send comment")
+    }
+    .floatingField()
   }
 
-  private var actionPreview: some View {
-    HStack(spacing: MacTheme.Space.x10) {
-      PreviewAction(title: "Dispatch to pane", icon: "paperplane", trailing: true)
-      PreviewAction(title: "Send for review", icon: "eye", trailing: false)
-      Spacer()
-      Image(systemName: "ellipsis").font(
-        .system(size: DesignTokens.Glyph.taskSheetMore, weight: .medium)
-      )
-      .foregroundStyle(MacTheme.muted)
-    }.accessibilityHidden(true)
+  @ViewBuilder
+  private func dispatchAction(_ task: TaskRecord) -> some View {
+    if !TaskPresentation.readyToDispatch([task]).isEmpty {
+      HStack {
+        Button {
+          client.dispatchTask(task)
+        } label: {
+          Label("Dispatch to pane", systemImage: "paperplane")
+        }
+        .buttonStyle(.floatingPrimary)
+        .disabled(!client.connected || client.isTaskInFlight(task))
+        Spacer()
+      }
+    }
+  }
+
+  private var draft: Binding<String> {
+    Binding {
+      client.taskCommentDrafts[key] ?? ""
+    } set: {
+      client.taskCommentDrafts[key] = $0
+    }
+  }
+
+  private func sendComment() {
+    guard canSendComment else { return }
+    client.sendTaskComment(key)
   }
 }
 
@@ -239,27 +301,6 @@ struct DetailStatePill: View {
     .foregroundStyle(MacTheme.onAccent)
     .padding(.horizontal, MacTheme.Space.x10).padding(.vertical, MacTheme.Space.x4)
     .background(state.color, in: Capsule())
-  }
-}
-
-struct PreviewAction: View {
-  let title: String
-  let icon: String
-  let trailing: Bool
-
-  var body: some View {
-    HStack(spacing: MacTheme.Space.x6) {
-      Image(systemName: icon).font(.system(size: MacTheme.TypeScale.caption, weight: .semibold))
-      Text(title).font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
-      if trailing {
-        Image(systemName: "chevron.down").font(
-          .system(size: MacTheme.TypeScale.small, weight: .semibold)
-        )
-        .foregroundStyle(MacTheme.muted)
-      }
-    }
-    .foregroundStyle(MacTheme.ink)
-    .floatingField()
   }
 }
 

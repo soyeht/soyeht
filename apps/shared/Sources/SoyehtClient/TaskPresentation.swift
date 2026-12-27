@@ -39,6 +39,39 @@ public enum TaskPresentation {
     }
   }
 
+  public struct StateMove: Equatable, Sendable {
+    public let to: TaskState
+    public let title: String
+
+    public init(to: TaskState, title: String) {
+      self.to = to
+      self.title = title
+    }
+  }
+
+  /// The state moves a person may make from `state`, in menu order.
+  public static func moves(from state: TaskState) -> [StateMove] {
+    switch state {
+    case .todo:
+      [StateMove(to: .cancelled, title: "Cancel task")]
+    case .in_progress:
+      [
+        StateMove(to: .in_review, title: "Send for review"),
+        StateMove(to: .todo, title: "Return to To do"),
+        StateMove(to: .cancelled, title: "Cancel task"),
+      ]
+    case .in_review:
+      [
+        StateMove(to: .completed, title: "Mark as completed"),
+        StateMove(to: .cancelled, title: "Cancel task"),
+      ]
+    case .completed:
+      [StateMove(to: .cancelled, title: "Cancel task")]
+    case .cancelled:
+      [StateMove(to: .todo, title: "Return to To do")]
+    }
+  }
+
   /// The board's columns: cancelled tasks get a column only when there are some.
   public static func boardStates(_ tasks: [TaskRecord]) -> [TaskState] {
     withCancelled([.todo, .in_progress, .in_review, .completed], tasks)

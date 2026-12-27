@@ -178,3 +178,16 @@ private func state(_ name: String?) throws -> TaskState {
     #expect(TaskNewTaskPlace(hasTasks: count > 0).rawValue == item["place"].string)
   }
 }
+
+@Test func eachStateOffersTheMovesTheVectorSays() throws {
+  let cases = ContractVector.cases(try vector(), "moves")
+  #expect(!cases.isEmpty)
+  for item in cases {
+    let from = try state(item["state"].string)
+    let expected = try (item["moves"].array ?? []).map { entry in
+      TaskPresentation.StateMove(
+        to: try state(entry["to"].string), title: try #require(entry["title"].string))
+    }
+    #expect(TaskPresentation.moves(from: from) == expected)
+  }
+}

@@ -166,3 +166,19 @@ pub(super) fn comment_count(count: usize, palette: &Palette) -> Div {
         .child(icon(Icon::Comment, CARD_GLYPH, palette.muted))
         .child(count.to_string())
 }
+
+/// Makes `element` a stop of the Tab key, with a line around it while it has the keyboard. Return
+/// and Space click it, as GPUI does for whatever has the focus. It is passed over while it is not
+/// `reachable`.
+pub(super) fn tab_stop(
+    element: gpui::Stateful<Div>,
+    reachable: bool,
+    palette: &Palette,
+) -> gpui::Stateful<Div> {
+    element
+        .border_1()
+        .border_color(gpui::transparent_black())
+        .tab_index(0)
+        .tab_stop(reachable)
+        .focus_visible(|style| style.border_color(rgb(palette.accent)))
+}

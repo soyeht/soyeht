@@ -496,7 +496,6 @@ object Layout {
     const val taskListOwnerWidth: Float = 120.0f
     const val taskListWorktreeWidth: Float = 90.0f
     const val taskListCommentsWidth: Float = 40.0f
-    const val taskListUpdatedWidth: Float = 90.0f
     const val taskListTitleMinimumWidth: Float = 220.0f
     const val taskEditorHeight: Float = 96.0f
     const val taskFieldHeight: Float = 40.0f
@@ -515,7 +514,6 @@ object Glyph {
     const val chevron: Float = 11.0f
     const val taskToolbarIcon: Float = 13.0f
     const val taskToolbarChevron: Float = 10.0f
-    const val taskSheetMore: Float = 16.0f
     const val chipChevron: Float = 8.0f
 }
 

@@ -164,6 +164,8 @@ pub enum Event {
         workspace_id: String,
         task_id: String,
     },
+    /// The engine accepted the comment sent under `ticket`; the comment itself arrives by event.
+    TaskCommented { ticket: u64 },
     /// What the engine told an editor pane.
     Editor(EditorEvent),
     /// What the engine told the writing panes and the lists of their sections.

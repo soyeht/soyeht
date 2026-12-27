@@ -43,7 +43,17 @@ public final class EngineClient {
   public internal(set) var agentCatalogueLoadCounts: [String: Int] = [:]
   public internal(set) var tasks: [TaskRecord] = [] { didSet { raceIndex = .init(tasks) } }
   var raceIndex = HarnessRace.Index()
-  public internal(set) var taskDetails: [String: TaskShowResult] = [:]
+  public internal(set) var taskDetails: [TaskKey: TaskShowResult] = [:]
+  /// Tasks whose dispatch or state move is on its way to the engine.
+  public internal(set) var tasksInFlight: Set<TaskKey> = []
+  /// Tasks with a comment on its way to the engine.
+  public internal(set) var taskCommentsInFlight: Set<TaskKey> = []
+  /// The task whose detail is open. A refusal about it is told in `openTaskRefusal`, because the
+  /// window's own alert waits behind a sheet.
+  public var openTask: TaskKey? { didSet { openTaskRefusal = nil } }
+  public internal(set) var openTaskRefusal: String?
+  /// The comment being written on each task, kept while its detail is closed.
+  public var taskCommentDrafts: [TaskKey: String] = [:]
   public internal(set) var attentionByWorkspace: [String: [AttentionItem]] = [:]
   public internal(set) var paneLoops: [String: LoopConfig] = [:]
   /// The usage readings of the providers; the client asks the engine, the replica keeps them.

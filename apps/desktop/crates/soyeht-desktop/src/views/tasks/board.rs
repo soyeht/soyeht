@@ -3,7 +3,7 @@
 
 use super::chips::{
     CARD_GLYPH, comment_count, count_pill, muted_mono, owner_chip, priority_tag, status_row,
-    task_title,
+    tab_stop, task_title,
 };
 use crate::{
     theme::{Palette, layout, pane_interior, space, type_scale},
@@ -120,7 +120,12 @@ impl Workbench {
             task.task_id.clone(),
         );
         let opened_in = workspace.clone();
-        column()
+        let selected = self
+            .tasks_ui
+            .selected
+            .as_ref()
+            .is_some_and(|(workspace, id)| *workspace == task.workspace_id && *id == task.task_id);
+        let card = column()
             .id(id("task-card", &task.task_id))
             .gap(px(space::X7))
             .px(px(space::X12))
@@ -173,26 +178,18 @@ impl Workbench {
                             )
                     }))
                     .child(div().flex_1())
-                    .child(comment_count(comments, palette)),
+                    .children(comments.map(|count| comment_count(count, palette))),
             )
-            .when(
-                self.tasks_ui
-                    .selected
-                    .as_ref()
-                    .is_some_and(|(workspace, id)| {
-                        *workspace == task.workspace_id && *id == task.task_id
-                    }),
-                |card| card.bg(rgb(palette.well)),
-            )
-            .into_any_element()
+            .when(selected, |card| card.bg(rgb(palette.well)));
+        tab_stop(card, self.tasks_ui.form.is_none(), palette).into_any_element()
     }
 
-    /// The name of the pane that owns a task and how many comments it has.
-    pub(super) fn task_facts(&self, task: &Task) -> (Option<String>, usize) {
+    /// The name of the pane that owns a task and how many comments it has when its detail was read.
+    pub(super) fn task_facts(&self, task: &Task) -> (Option<String>, Option<usize>) {
         let comments = self
             .state
             .task_detail(&task.workspace_id, &task.task_id)
-            .map_or(0, |detail| detail.comments.len());
+            .map(|detail| detail.comments.len());
         (self.owner_name(task), comments)
     }
 

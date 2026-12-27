@@ -1,14 +1,15 @@
 //! The detail of a task: a panel at the side of the surface with what the engine knows of it.
 
-use super::chips::{capsule, owner_chip, priority_chip, role_color, state_chip};
+use super::chips::{capsule, owner_chip, priority_chip, role_color, state_chip, tab_stop};
 use crate::{
     neo::{self, Float},
-    theme::{Palette, desktop, layout, radius, space, type_scale},
-    views::{controls::flat_block, prelude::*},
+    theme::{Palette, desktop, layout, menu, pane_interior, radius, space, type_scale},
+    views::{
+        controls::flat_block, form_fields::single_line, menus, prelude::*, sheet, ui::pressable,
+    },
 };
-use soyeht_client::tasks;
-use soyeht_protocol::Task;
-use soyeht_protocol::{Attempt, Subitem, SubitemState};
+use soyeht_client::{Connection, tasks};
+use soyeht_protocol::{Attempt, Subitem, SubitemState, Task};
 
 /// A section of the detail: a small heading over its content.
 fn group(palette: &Palette, heading: impl Into<SharedString>, content: Div) -> Div {
@@ -65,9 +66,13 @@ impl Workbench {
         let (workspace_id, task_id) = self.tasks_ui.selected.clone()?;
         let task = self.state.task(&workspace_id, &task_id).cloned();
         let body = match &task {
-            Some(task) => self.task_content(task, palette),
-            None => text_block("Loading\u{2026}", palette.secondary),
+            Some(task) => self.task_content(task, palette, cx),
+            None => text_block("This task is no longer in the list.", palette.secondary),
         };
+        let comment_bar = task
+            .is_some()
+            .then(|| self.comment_bar(palette, cx))
+            .flatten();
         Some(
             neo::floating(palette, Float::Sheet, radius::PANEL)
                 .id(id("task-sheet", &task_id))
@@ -80,7 +85,7 @@ impl Workbench {
                 .flex()
                 .flex_col()
                 .gap(px(space::X12))
-                .px(px(space::X18 + space::X2))
+                .px(px(space::X18))
                 .py(px(space::X18))
                 .occlude()
                 .child(
@@ -106,17 +111,27 @@ impl Workbench {
                         .overflow_y_scroll()
                         .child(body),
                 )
+                .children(comment_bar)
                 .into_any_element(),
         )
     }
 
-    fn task_content(&self, task: &Task, palette: &'static Palette) -> Div {
+    /// Whether the engine can take what the detail offers.
+    fn connected(&self) -> bool {
+        self.state.connection == Connection::Connected
+    }
+
+    fn task_content(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let detail = self.state.task_detail(&task.workspace_id, &task.task_id);
         let comments = detail.map_or_else(Vec::new, |detail| detail.comments.clone());
+        let subitems = detail.map_or_else(Vec::new, |detail| detail.subitems.clone());
+        let attempts = detail.map_or_else(Vec::new, |detail| detail.attempts.clone());
         let timeline = detail.map(tasks::timeline).unwrap_or_default();
+        let head = self.task_head(task, palette, cx);
+        let drift = self.drift(task, &comments, palette);
         column()
             .gap(px(space::X12))
-            .child(self.task_head(task, palette))
+            .child(head)
             .child(group(
                 palette,
                 "Description",
@@ -143,14 +158,8 @@ impl Workbench {
                     text_block(blocking.reason.clone(), palette.ink),
                 )
             }))
-            .child(subitems_group(
-                detail.map_or(&[], |detail| detail.subitems.as_slice()),
-                palette,
-            ))
-            .child(attempts_group(
-                detail.map_or(&[], |detail| detail.attempts.as_slice()),
-                palette,
-            ))
+            .child(subitems_group(&subitems, palette))
+            .child(attempts_group(&attempts, palette))
             .child(group(
                 palette,
                 "Summary",
@@ -159,21 +168,34 @@ impl Workbench {
                     None => text_block("No summary yet.", palette.secondary),
                 },
             ))
-            .child(group(
-                palette,
-                "Drift review",
-                self.drift(task, &comments, palette),
-            ))
+            .child(group(palette, "Drift review", drift))
             .child(timeline_group(timeline, palette))
     }
 
-    /// The title, the state, priority, owner and review badge, and who runs the task.
-    fn task_head(&self, task: &Task, palette: &'static Palette) -> Div {
+    /// The title, the state menu, priority, owner, review badge, dispatch button and runner.
+    fn task_head(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let owner = self.owner_name(task);
+        let state_chip = self.state_chip(task, palette, cx);
+        let moves = (self.tasks_ui.state_menu).then(|| self.state_moves(task, palette, cx));
+        let dispatch_button = (!tasks::ready_to_dispatch(&[task]).is_empty()).then(|| {
+            let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
+            let enabled = self.connected()
+                && !self
+                    .tasks_ui
+                    .is_dispatching(&task.workspace_id, &task.task_id);
+            pressable(
+                sheet::button(palette, id("task-detail-dispatch", &task.task_id), true)
+                    .child(icon(Icon::Send, desktop::INLINE_GLYPH, palette.face))
+                    .child("Dispatch to pane"),
+                enabled,
+                cx,
+                move |this, cx| this.dispatch_task(&workspace, &task_id, cx),
+            )
+        });
         let facts = row()
             .gap(px(space::X8))
             .flex_wrap()
-            .child(state_chip(&task.state, palette))
+            .child(state_chip)
             .child(priority_chip(&task.priority, palette))
             .children(owner.map(|name| owner_chip(&name, palette)))
             .children(task.review_badge.as_ref().map(|badge| {
@@ -185,6 +207,7 @@ impl Workbench {
             }));
         let runner = row()
             .gap(px(space::X8))
+            .flex_wrap()
             .child(
                 row()
                     .gap(px(space::X6))
@@ -208,7 +231,8 @@ impl Workbench {
                         "{} \u{b7} attempt {}",
                         worktree.branch, task.current_attempt
                     )))
-            }));
+            }))
+            .children(dispatch_button);
         column()
             .gap(px(space::X12))
             .child(
@@ -216,7 +240,94 @@ impl Workbench {
                     .child(SharedString::from(task.title.clone())),
             )
             .child(facts)
+            .children(moves)
             .child(runner)
+    }
+
+    /// The state chip, which opens the moves of the task under it.
+    fn state_chip(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
+        let chevron_color = if task.state == soyeht_protocol::TaskState::InProgress {
+            palette.on_accent
+        } else {
+            role_color(tasks::state_role(&task.state), palette)
+        };
+        let glyph = if self.tasks_ui.state_menu {
+            Icon::ChevronUp
+        } else {
+            Icon::ChevronDown
+        };
+        let chip = state_chip(&task.state, palette).id(id("task-state-chip", &task.task_id));
+        let chip = tab_stop(chip, self.tasks_ui.form.is_none(), palette)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(space::X4))
+            .cursor_pointer()
+            .own_press()
+            .child(icon(glyph, desktop::CHEVRON_GLYPH, chevron_color))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_task_state_menu(cx)));
+        div().child(chip)
+    }
+
+    /// The moves a person may make from the state of the task. They are in the flow of the detail, as
+    /// the choices of the new-task form are, so that they push what is under them and scroll with it.
+    fn state_moves(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
+        let choices = tasks::moves(&task.state);
+        let enabled =
+            self.connected() && !self.tasks_ui.is_moving(&task.workspace_id, &task.task_id);
+        let items: Vec<AnyElement> = choices
+            .into_iter()
+            .map(|choice| {
+                let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
+                let row = tab_stop(
+                    menus::item(palette, choice.title, choice.title),
+                    enabled,
+                    palette,
+                )
+                .when(!enabled, |item| {
+                    item.opacity(pane_interior::DISABLED_OPACITY)
+                        .cursor_default()
+                });
+                if enabled {
+                    menus::on_pick(row, cx, move |this, cx| {
+                        this.tasks_ui.state_menu = false;
+                        this.focus_pane_or_window(cx);
+                        this.move_task(&workspace, &task_id, choice.to.clone(), cx);
+                    })
+                } else {
+                    row.into_any_element()
+                }
+            })
+            .collect();
+        flat_block(palette)
+            .p(px(menu::PADDING))
+            .child(menus::list(items))
+    }
+
+    /// The one-line comment field and send button at the foot of the detail sheet.
+    fn comment_bar(&self, palette: &'static Palette, cx: &mut Context<Self>) -> Option<Div> {
+        let comment = self.tasks_ui.open_comment()?;
+        let has_text = !comment.field.read(cx).draft().text().trim().is_empty();
+        let can_send = self.connected() && comment.sending.is_none() && has_text;
+        let field = comment.field.clone();
+        Some(
+            row()
+                .gap(px(space::X8))
+                .pt(px(space::X10))
+                .border_t_1()
+                .border_color(rgb(palette.well))
+                .child(grow().child(single_line(palette, &field, cx)))
+                .child(pressable(
+                    sheet::button(palette, "task-comment-send".into(), true).child(icon(
+                        Icon::Send,
+                        desktop::INLINE_GLYPH,
+                        palette.face,
+                    )),
+                    can_send,
+                    cx,
+                    |this, cx| this.submit_task_comment(cx),
+                )),
+        )
     }
 
     /// What the reviewer found: the contract changes and edits out of scope the task declares,
