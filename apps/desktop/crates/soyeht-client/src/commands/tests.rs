@@ -93,6 +93,16 @@ fn requests_use_the_generated_method_names_and_wire_shapes() {
         ),
         (24.into(), 80.into())
     );
+    let release = body(Command::ReleaseSize {
+        pane_id: "p".into(),
+    });
+    assert_eq!(release["method"], "pane.size.release");
+    assert_eq!(release["params"]["paneId"], "p");
+    assert!(
+        release["params"]["idempotencyKey"]
+            .as_str()
+            .is_some_and(|key| key.len() == 36)
+    );
     let create = body(Command::CreateTerminal {
         workspace_id: "w".into(),
         harness: None,

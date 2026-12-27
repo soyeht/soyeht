@@ -447,8 +447,9 @@ catalogue (`docs/avatar-image-catalogue.md`), and then builds the package from t
   long or a job that took longer than its deadline, `build_program_missing` the `soyeht` program that is not next to
   the engine, and the build's own kinds are the build's. The words are `soyeht_image::Error::kind`, which `soyeht avatar frame` prints on standard error as `kind`,
   and a kind that is not in the list is `build_failed`: a failure is a kind and never a message.
-- **Not done here.** The engine does not look at the frames it made: the build does (`no_face`, `lips_outside`,
-  `frame_size`, ...), and a picture that is bad is the build's failure, which a client offers to try again. Choosing among
+- **Not done here.** `soyeht avatar frame` decodes each picture the provider returns (refusing damaged,
+  oversized, or wrong-size pictures before writing them); deeper face checks (`no_face`, `lips_outside`, ...)
+  stay in the build, whose failure a client offers to try again. Choosing among
   several tries of one frame (`soyeht avatar check`) is left until the thresholds of `check` have been tuned on real
   outputs (`docs/avatar-image-catalogue.md`). The picture is sent to the provider: a screen says what the provider
   receives before the first use, as the catalogue's `sends` and `license` say.

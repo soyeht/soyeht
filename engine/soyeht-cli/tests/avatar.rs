@@ -97,9 +97,20 @@ fn the_catalogue_lists_providers_and_the_person_stores_and_clears_a_key_without_
     assert_eq!(after["keyHosts"][0], "api.example.test:443");
     assert!(!listed.to_string().contains("sk-never-shown"));
 
-    let (ok, cleared, _) = avatar(&data.0, &["key", "clear", id], "");
+    let (ok, cleared, _) = avatar(
+        &data.0,
+        &["key", "clear", id, "--endpoint", "api.example.test:443"],
+        "",
+    );
     assert!(ok);
     assert_eq!(cleared["cleared"], 1);
+    let (ok, again, _) = avatar(
+        &data.0,
+        &["key", "clear", id, "--endpoint", "api.example.test:443"],
+        "",
+    );
+    assert!(ok);
+    assert_eq!(again["cleared"], 0);
     let (_, listed, _) = avatar(&data.0, &["providers"], "");
     assert!(
         listed["providers"]

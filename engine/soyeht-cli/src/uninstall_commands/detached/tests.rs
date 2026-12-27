@@ -610,3 +610,57 @@ fn a_handed_over_run_waits_for_the_window_to_close() {
     assert!(rig.layout.data.join("soyeht.db").is_file());
     drop(window);
 }
+
+#[test]
+fn windows_detached_run_leaves_no_log_on_success_and_writes_one_on_failure() {
+    let mut rig = Rig::new("win-log");
+    rig.layout.system = System::Windows;
+    let executable = rig.root.join("soyeht.exe");
+    fs::write(&executable, "program").unwrap();
+    let commands = Yes::default();
+    let log = log_of(&rig);
+    let options = Options {
+        detach: true,
+        remove_app: false,
+        ..DELETE_AFTER
+    };
+    start(
+        &rig.layout,
+        &commands,
+        &options,
+        &rig.root.join("base"),
+        &executable,
+        &log,
+        |_, _, _| Ok(()),
+    )
+    .unwrap();
+    assert!(!log.parent().unwrap().exists(), "no log folder on start");
+
+    let run_options = Options {
+        detach: false,
+        ..options
+    };
+    let ends = |log: &Path, closed: bool| {
+        run(
+            &rig.layout,
+            &commands,
+            &run_options,
+            (&rig.root.join("base"), Duration::ZERO),
+            &executable,
+            |_, _| Ok(closed),
+            &Telling {
+                log,
+                alert: false,
+                handed: false,
+            },
+        )
+    };
+    // Failure creates the log with details.
+    assert!(ends(&log, false).is_err());
+    let kept = fs::read_to_string(&log).unwrap();
+    assert!(kept.contains(UNINSTALL_STILL_OPEN), "{kept}");
+
+    // A later success leaves neither its own log nor the earlier one or folder.
+    ends(&log_file(&rig.root.join("logs"), "prod", 43), true).unwrap();
+    assert!(!log.parent().unwrap().exists());
+}

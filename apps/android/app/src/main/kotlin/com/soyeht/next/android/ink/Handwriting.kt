@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,6 +17,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** What the recognizer was doing when it failed: [verb] finishes "Could not ... the model". */
 enum class Step(val verb: String) {
@@ -79,6 +81,7 @@ class Handwriting(
     private val locale: () -> Locale = { Locale.getDefault() },
     sdk: Int = Build.VERSION.SDK_INT,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+    private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
     /** The platform writes in text fields itself: no ink area, no model. */
     val platformHandles = sdk >= PLATFORM_HANDWRITING_SDK
@@ -95,8 +98,11 @@ class Handwriting(
 
     // The model in use, once ML Kit was asked: the system language's, its base language's, or English (the first the recognizer has).
     private var model: InkModel? by mutableStateOf(null)
+    private var resolvedTag: String? = null
     private var reader: InkReader? = null
     private var started = false
+    private val startLock = Mutex()
+    private val readerLock = Mutex()
 
     // The check, install or removal in flight: turning the recognizer off cancels it, so a late result sets nothing.
     private var job: Job? = null
@@ -124,42 +130,47 @@ class Handwriting(
         } else {
             job?.cancel()
             job = null
-            reader?.close()
-            reader = null
             state = ModelState.Checking
+            scope.launch { closeReader() }
         }
     }
 
-    private fun live(): InkEngine {
-        if (!started) {
-            engine.start()
-            started = true
+    private suspend fun live(): InkEngine {
+        startLock.withLock {
+            if (!started) {
+                withContext(io) { engine.start() }
+                started = true
+            }
         }
         return engine
     }
 
-    private fun resolve(): InkModel? {
-        model?.let { return it }
-        val library = live()
-        return HandwritingLanguage.tags(locale()).firstNotNullOfOrNull { library.modelFor(it) }?.also { model = it }
-    }
-
-    /** Runs [found] with the model in use; with none for this language the state says so, and when ML Kit cannot start it says [step] failed. */
-    private inline fun withModel(step: Step, found: (InkModel) -> Unit) {
-        val wanted = try {
-            resolve()
-        } catch (failure: Exception) {
-            state = failed(step, failure)
-            return
+    private suspend fun closeReader() {
+        readerLock.withLock {
+            reader?.close()
+            reader = null
         }
-        if (wanted == null) state = ModelState.NoModel else found(wanted)
     }
 
-    private fun launchStep(step: Step, work: suspend (InkEngine) -> ModelState) {
+    private suspend fun resolve(): InkModel? {
+        val tag = locale().toLanguageTag()
+        if (tag == resolvedTag && model != null) return model
+        val library = live()
+        val found = HandwritingLanguage.tags(locale()).firstNotNullOfOrNull { library.modelFor(it) }
+        if (found != model) {
+            closeReader()
+            model = found
+        }
+        resolvedTag = tag
+        return found
+    }
+
+    private fun launchStep(step: Step, work: suspend (InkEngine, InkModel) -> ModelState) {
         job?.cancel()
         job = scope.launch {
             val result = try {
-                work(engine)
+                val wanted = resolve()
+                if (wanted == null) ModelState.NoModel else work(engine, wanted)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -172,33 +183,29 @@ class Handwriting(
     /** Asks the model manager whether the model is on the device. Nothing is downloaded. */
     fun refresh() {
         if (!active || job?.isActive == true) return
-        withModel(Step.Check) { wanted ->
-            launchStep(Step.Check) { if (it.isDownloaded(wanted)) ModelState.Installed else ModelState.NotInstalled }
+        launchStep(Step.Check) { engine, wanted ->
+            if (engine.isDownloaded(wanted)) ModelState.Installed else ModelState.NotInstalled
         }
     }
 
     /** The person pressed Install: the model downloads, once. */
     fun install() {
         if (!active || state == ModelState.Downloading) return
-        withModel(Step.Download) { wanted ->
-            state = ModelState.Downloading
-            launchStep(Step.Download) {
-                it.download(wanted)
-                ModelState.Installed
-            }
+        state = ModelState.Downloading
+        launchStep(Step.Download) { engine, wanted ->
+            engine.download(wanted)
+            ModelState.Installed
         }
     }
 
     /** The person removed the model: the recognizer is closed and the files go. */
     fun remove() {
         if (!active) return
-        withModel(Step.Remove) { wanted ->
-            reader?.close()
-            reader = null
-            launchStep(Step.Remove) {
-                it.delete(wanted)
-                ModelState.NotInstalled
-            }
+        state = ModelState.Checking
+        launchStep(Step.Remove) { engine, wanted ->
+            closeReader()
+            engine.delete(wanted)
+            ModelState.NotInstalled
         }
     }
 
@@ -221,15 +228,18 @@ class Handwriting(
      */
     suspend fun recognize(strokes: List<InkStroke>, before: String, width: Float, height: Float): String? {
         if (!ready || strokes.isEmpty()) return null
-        val wanted = model ?: return null
-        return try {
-            val current = reader ?: live().reader(wanted).also { reader = it }
-            current.read(strokes, before, width, height)
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failure: Exception) {
-            log("recognize", failure)
-            null
+        return readerLock.withLock {
+            if (!ready) return@withLock null
+            val wanted = model ?: return@withLock null
+            try {
+                val current = reader ?: live().reader(wanted).also { reader = it }
+                current.read(strokes, before, width, height)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                log("recognize", failure)
+                null
+            }
         }
     }
 

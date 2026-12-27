@@ -348,7 +348,9 @@ person, and only a later uninstall removes it. A notification returns once it is
 says it was read: where only a notification could say that a machine still lists this computer, or
 that something was left alone, the log stays too and the notification names the file; one that only
 says the uninstall is done removes it. A run that did not finish, or left something behind,
-keeps its log, and its message names the file. Every uninstall of a profile that finishes, typed
+keeps its log, and its message names the file. On Windows, the detached child runs without an open
+log handle and writes the log file only when a failure or unread message must stay, so a successful
+run leaves neither log nor folder behind. Every uninstall of a profile that finishes, typed
 at a terminal included, also removes the logs that earlier runs of that profile kept.
 
 `ptyd.sock` and `ptyd.sock.secret` go when the supervisor ends in order: its program is gone, or
@@ -362,9 +364,11 @@ plain ssh login with no lingering), `uninstall` and `service uninstall` ask it f
 unit file of the profile there is nothing to ask; with unit files, the command removes them and
 their `default.target.wants` links itself, and says that the manager drops the units when it next
 starts. A manager that runs and could not be reached still has the units loaded and starts an ended
-program again after the units' restart delay, so the command then waits three times that delay and
-fails when a program holds its lock. Inside a Soyeht terminal the hand-over needs the manager: with
-a unit file there and no answer, nothing is changed. **A failed uninstall leaves no record:**
+program again after the units' restart delay, so when a unit file was there or a program was
+ended (a repeated uninstall finds no unit file any more), the command waits three times that delay
+and fails when a program holds its lock. When the manager is reachable, any dangling `default.target.wants` link
+is removed even if its unit file is already missing. Inside a Soyeht terminal the hand-over needs
+the manager: with a unit file there and no answer, nothing is changed. **A failed uninstall leaves no record:**
 when a registration could not be removed or a program could not be ended, the file `uninstalled`
 (below) is removed again, so no program runs, or is started by its registration, under one.
 
@@ -464,7 +468,9 @@ The keys and the paired access are deleted from the account's login keychain onl
 until `security` exits
 with 44 (no item); its message is in the person's language and is never read. What could not be
 removed does not stop the rest: the report is printed with `"leftBehind"`, which names each thing and
-why, and the command exits with status 1. Running it again tries them again.
+why, and the command exits with status 1. When another profile has data and a paired machine's
+Keychain item could not be removed, that machine is kept in `uninstall-machines.json`, which only an
+uninstall reads, so a second run knows which items to try again. Running it again tries them again.
 
 **What `--delete-data` leaves on purpose:** this computer's entry on a paired machine that was not
 asked or did not answer (above); the project folders, unless `--delete-projects`; the
@@ -562,8 +568,10 @@ error is a terminal (someone typed `--after`) prints as any command does and sho
   refused, before anything changes, unless the program is inside an app whose `Info.plist` names the
   profile's bundle identifier, and never for a place of the legacy app;
 - on Linux, when the program runs from the folder the AppImage copied its programs to
-  (`soyeht-next-appimage/programs`, ADR 0121), that folder is removed. The AppImage file and a
-  package's files are the person's and the package manager's;
+  (`soyeht-next-appimage/programs`, ADR 0121), that folder is removed only when no other profile
+  uses it (no registered unit or running program of another profile pointing into it); if it stays,
+  `"appKept"` says so. The AppImage file and a package's files are the person's and the package
+  manager's;
 - on Windows it removes nothing: the installer's uninstaller is the one path (ADR 0123).
 
 ## 8. Two profiles on one machine

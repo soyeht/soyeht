@@ -88,9 +88,10 @@ fn afterwards(executable: &Path) -> &'static str {
 }
 
 /// Opens the installer's uninstaller, which outlives this window; the window ends itself.
+/// It has a window of its own to say what failed, so it gets no log, which would stay behind.
 pub fn open_installer(uninstaller: &Path) -> io::Result<()> {
-    let log = std::env::temp_dir().join("soyeht-next-uninstaller.log");
-    soyeht_platform::process::detached::spawn_detached(uninstaller, &[], &log).map(drop)
+    let folder = std::env::temp_dir();
+    soyeht_platform::process::detached::spawn_detached_in(&folder, uninstaller, &[], None).map(drop)
 }
 
 /// Marks this window as open on the profile's data, so that an uninstall asked from another

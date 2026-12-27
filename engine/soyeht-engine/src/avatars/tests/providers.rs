@@ -119,13 +119,18 @@ fn a_key_goes_for_one_address_or_for_every_address_and_forgetting_what_is_not_th
     let cleared = rig
         .call(
             "avatar.provider.key.clear",
-            json!({"providerId": CLOUD, "endpoint": ADDRESS}),
+            json!({"providerId": CLOUD, "endpoint": "images.example.com:443"}),
         )
         .unwrap();
     assert_eq!(
         cleared["provider"]["keyHosts"],
         json!(["other.example.com:443"])
     );
+    let bad = rig.call(
+        "avatar.provider.key.clear",
+        json!({"providerId": CLOUD, "endpoint": "mailto:user@example.com"}),
+    );
+    assert_eq!(kind(&bad), ErrorKind::InvalidParams);
     let cleared = rig
         .call("avatar.provider.key.clear", json!({"providerId": CLOUD}))
         .unwrap();

@@ -37,6 +37,43 @@ class InkTest {
         return stroke(*points.toTypedArray())
     }
 
+    /** A slanted zigzag: back and forth across [span], drifting right by [drift] each pass. */
+    private fun slantedZigzag(span: Float, drift: Float, passes: Int): InkStroke {
+        val points = (0..passes).map { i -> (i * drift + if (i % 2 == 0) 0f else span) to (i * 2f) }
+        return stroke(*points.toTypedArray())
+    }
+
+    /** Advancing cursive loops ("ee", "see", "hello"): each loop moves forward [step] and backs [loop]. */
+    private fun advancingLoops(count: Int, step: Float, loop: Float): InkStroke {
+        val pts = mutableListOf(0f to 20f)
+        for (i in 0 until count) {
+            val base = i * step
+            pts += (base + step) to 0f
+            pts += (base + step - loop) to 20f
+        }
+        pts += (count * step + step) to 20f
+        return stroke(*pts.toTypedArray())
+    }
+
+    @Test
+    fun cursiveLoopsAndLettersMovingRightAreNotScratchOutsWhileZigzagsAre() {
+        assertFalse(StrokeShapes.isScratchOut(advancingLoops(4, step = 40f, loop = 15f), unit = 2f))
+        assertFalse(StrokeShapes.isScratchOut(stroke(0f to 0f, 100f to 0f, 0f to 60f, 100f to 60f), unit = 2f)) // z
+        assertFalse(StrokeShapes.isScratchOut(stroke(0f to 40f, 20f to 0f, 40f to 40f, 60f to 0f, 80f to 40f), unit = 2f)) // m/w
+        assertTrue(StrokeShapes.isScratchOut(slantedZigzag(span = 100f, drift = 0f, passes = 4), unit = 2f))
+        assertTrue(StrokeShapes.isScratchOut(slantedZigzag(span = 80f, drift = 5f, passes = 5), unit = 2f))
+    }
+
+    @Test
+    fun aScribbleErasesADotAndStraightLines() {
+        val session = InkSession(unit = 2f)
+        assertEquals(InkOutcome.Written, session.finish(stroke(60f to 5f, 60f to 35f))) // vertical line
+        assertEquals(InkOutcome.Written, session.finish(stroke(40f to 20f, 40f to 20f))) // dot beside writing
+        assertEquals(InkOutcome.Written, session.finish(stroke(10f to 20f, 90f to 20f))) // horizontal line
+        assertEquals(InkOutcome.Erased(3), session.finish(scribble(0f, 0f, 110f, turns = 6, height = 40f)))
+        assertTrue(session.isEmpty)
+    }
+
     @Test
     fun aShortQuickTouchIsATapAndAStrokeIsNot() {
         assertTrue(StrokeShapes.isTap(stroke(10f to 10f, 11f to 11f), slop = 12f))
@@ -167,7 +204,7 @@ class InkTest {
             override fun saved() = on
             override fun save(on: Boolean) { this.on = on }
         }
-        val handwriting = Handwriting(choice, ReadyEngine(reader), { Locale.US }, sdk = 32, CoroutineScope(Dispatchers.Unconfined))
+        val handwriting = Handwriting(choice, ReadyEngine(reader), { Locale.US }, sdk = 32, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         handwriting.enable(true)
         return Writing(handwriting, refresh, scope, unit = 1f, read = read, write = write, focus = focus)
     }
