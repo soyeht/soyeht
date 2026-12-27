@@ -10,6 +10,45 @@ fn another_voice() -> SessionConfig {
     }
 }
 
+/// A conversation by voice whose last spoken turn the engine refused.
+fn refused() -> (Conversation, Rc<RefCell<Probe>>) {
+    let (mut conversation, probe) = talking_started();
+    probe.borrow_mut().outputs = vec![turn("hello")];
+    conversation.observe(look(&[], None));
+    conversation.turn_refused("hello");
+    (conversation, probe)
+}
+
+#[test]
+fn a_refusal_gives_way_to_the_failure_that_ends_the_voice_and_to_no_other() {
+    let (mut conversation, probe) = refused();
+    probe.borrow_mut().help = Some(Help::MicrophoneDenied);
+    probe.borrow_mut().failure = Some("No microphone.".into());
+    conversation.observe(look(&[], None));
+    let said = conversation.notice().map(str::to_owned);
+    assert_eq!(
+        said.as_deref(),
+        Some("The engine did not take what you said.")
+    );
+    assert_eq!(conversation.remedy_on(System::Windows), None);
+    probe.borrow_mut().phase = None;
+    conversation.observe(look(&[], None));
+    assert_eq!(conversation.notice(), Some("No microphone."));
+    assert!(conversation.remedy_on(System::Windows).is_some());
+}
+
+#[test]
+fn a_refusal_gives_way_to_a_voice_that_cannot_start() {
+    let (mut conversation, probe) = refused();
+    probe.borrow_mut().refuse = Some("No microphone.".into());
+    let config = &another_voice();
+    conversation.observe(Look {
+        config,
+        ..look(&[], None)
+    });
+    assert_eq!(conversation.notice(), Some("No microphone."));
+}
+
 #[test]
 fn changing_settings_restarts_the_running_session_and_unchanged_settings_do_not() {
     let (mut conversation, probe) = talking_started();

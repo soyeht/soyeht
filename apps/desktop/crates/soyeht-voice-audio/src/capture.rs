@@ -64,6 +64,19 @@ mod tests {
     }
 
     #[test]
+    fn twenty_four_bit_samples_scale_into_the_models_range() {
+        let mut capture = Capture::new(1, 16_000);
+        let samples = [
+            cpal::I24::from_sample(0.5_f32),
+            cpal::I24::from_sample(-0.5_f32),
+            cpal::I24::EQUILIBRIUM,
+        ];
+        let out = capture.push(&samples);
+        assert!(out.iter().all(|sample| (-1.0..=1.0).contains(sample)));
+        assert!((out[0] - 0.5).abs() < 1e-3 && (out[1] + 0.5).abs() < 1e-3 && out[2] == 0.0);
+    }
+
+    #[test]
     fn a_buffer_that_ends_in_half_a_frame_drops_the_half() {
         let mut capture = Capture::new(2, 16_000);
         assert_eq!(capture.push(&[0.2_f32, 0.4, 0.9]), [0.3]);
