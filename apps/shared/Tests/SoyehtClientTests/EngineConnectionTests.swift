@@ -207,9 +207,8 @@
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     #expect(try String(contentsOf: source, encoding: .utf8) == "let value = 4\n")
 
-    try await write("6")
-    try "let value = 7\n".write(to: source, atomically: true, encoding: .utf8)
-    try await until { client.editorFiles[opened.file.fileId]?.file.conflicted == true }
+    try await makeConflict(
+      client, fileId: opened.file.fileId, source: source, draft: "6", disk: "7")
     let draft = try await client.previewEditorFile(fileId: opened.file.fileId, source: .draft)
     let disk = try await client.previewEditorFile(fileId: opened.file.fileId, source: .disk)
     #expect(draft.lines.first?.text == "let value = 6")
@@ -223,17 +222,33 @@
     try await until { !client.panes.contains { $0.paneId == opened.pane.paneId } }
   }
 
+  /// Writes `draft` to the buffer and `disk` to `source` until the engine sees the conflict.
+  /// If the test was held past autosave, the buffer became clean; retrying restores it without
+  /// sleeping.
+  @MainActor private func makeConflict(
+    _ client: EngineClient, fileId: String, source: URL, draft: String, disk: String
+  ) async throws {
+    for _ in 0..<20 where client.editorFiles[fileId]?.file.conflicted != true {
+      _ = try await client.writeEditorFile(
+        fileId: fileId,
+        baseRevision: try #require(client.editorFiles[fileId]?.file.revision),
+        edits: value(draft))
+      guard client.editorFiles[fileId]?.file.dirty == true else { continue }
+      try "let value = \(disk)\n".write(to: source, atomically: true, encoding: .utf8)
+      try await until {
+        guard let file = client.editorFiles[fileId]?.file else { return false }
+        return file.conflicted || !file.dirty
+      }
+    }
+    #expect(client.editorFiles[fileId]?.file.conflicted == true)
+  }
+
   /// A choice made on a disk text that changed again is refused with both texts kept; the
   /// next one, made on the newest, leaves the disk as it is and reads it into the pane.
   @MainActor private func exerciseDiskChoice(_ client: EngineClient, fileId: String, source: URL)
     async throws
   {
-    _ = try await client.writeEditorFile(
-      fileId: fileId,
-      baseRevision: try #require(client.editorFiles[fileId]?.file.revision),
-      edits: value("8"))
-    try "let value = 9\n".write(to: source, atomically: true, encoding: .utf8)
-    try await until { client.editorFiles[fileId]?.file.conflicted == true }
+    try await makeConflict(client, fileId: fileId, source: source, draft: "8", disk: "9")
     let shown = try await client.previewEditorFile(fileId: fileId, source: .disk)
     try "let value = 0\n".write(to: source, atomically: true, encoding: .utf8)
     try await until {
