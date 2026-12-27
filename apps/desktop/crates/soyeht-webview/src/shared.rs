@@ -150,6 +150,15 @@ impl Shared {
         self.tell(ViewUpdate::Crashed);
     }
 
+    /// Clears the crash notice after a blank view is rebuilt with nothing to load, and tells the
+    /// window so it draws the blank state again.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn clear_crashed(&self) {
+        if self.crashed.swap(false, Ordering::AcqRel) {
+            self.tell(ViewUpdate::State);
+        }
+    }
+
     /// The `<select>` list the page is asking to show, if any.
     pub fn option_menu(&self) -> Option<OptionMenu> {
         self.option_menu
@@ -511,9 +520,18 @@ mod tests {
         assert!(shared.crashed());
         shared.navigation_began();
         assert!(!shared.crashed());
+        shared.mark_crashed();
+        shared.clear_crashed();
+        shared.clear_crashed();
+        assert!(!shared.crashed());
         assert_eq!(
             *heard.lock().unwrap(),
-            [ViewUpdate::Crashed, ViewUpdate::Navigating { count: 1 }]
+            [
+                ViewUpdate::Crashed,
+                ViewUpdate::Navigating { count: 1 },
+                ViewUpdate::Crashed,
+                ViewUpdate::State,
+            ]
         );
     }
 

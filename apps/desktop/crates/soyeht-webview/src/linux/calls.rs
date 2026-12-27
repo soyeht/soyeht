@@ -75,6 +75,36 @@ pub(super) fn cookies_result(present: bool, failed: bool) -> Result<bool> {
     }
 }
 
+/// Cancels every download started on `context` so no file reaches the disk (contract 11).
+pub(super) fn refuse_downloads(api: &'static Api, context: Ptr) {
+    if context.is_null() || api.webkit_download_cancel.is_none() {
+        return;
+    }
+    // SAFETY: `context` is a live `WebKitWebContext` and `api` is `'static`, so the handler data
+    // stays valid for as long as the context lives.
+    unsafe {
+        (api.g_signal_connect_data)(
+            context,
+            c"download-started".as_ptr(),
+            (on_download_started as *const ()).cast_mut().cast(),
+            std::ptr::from_ref(api).cast_mut().cast(),
+            None,
+            0,
+        );
+    }
+}
+
+unsafe extern "C" fn on_download_started(_context: Ptr, download: Ptr, data: Ptr) {
+    // SAFETY: `data` is the `'static` `Api` passed by `refuse_downloads`.
+    let api = unsafe { &*data.cast::<Api>() };
+    if !download.is_null()
+        && let Some(cancel) = api.webkit_download_cancel
+    {
+        // SAFETY: `download` is alive for the call of the signal handler.
+        unsafe { cancel(download) };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
