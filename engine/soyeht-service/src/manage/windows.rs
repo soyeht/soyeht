@@ -5,7 +5,7 @@
 //! of what was registered. Whether a task runs is asked of PowerShell, since the column
 //! `schtasks` prints is translated to the language of the system.
 
-use super::{Install, Manager, path_text, remove_definition, write_definition};
+use super::{Install, Manager, path_text, remove_definition, with_definition};
 use crate::{
     commands::Commands,
     error::{Error, Result},
@@ -66,11 +66,13 @@ impl<C: Commands> Manager<'_, C> {
         if let Some(folder) = file.parent() {
             ensure_private_dir(folder)?;
         }
-        write_definition(&file, &encode_task_file(install.text))?;
-        // `/F` replaces a task of the same name, and leaves its running instance alone.
-        let name = self.name(component);
-        let arguments = ["/Create", "/TN", name, "/XML", path_text(&file)?, "/F"];
-        self.require("schtasks create", SCHTASKS, &arguments)?;
+        let bytes = encode_task_file(install.text);
+        with_definition(&file, &bytes, || {
+            // `/F` replaces a task of the same name, and leaves its running instance alone.
+            let name = self.name(component);
+            let arguments = ["/Create", "/TN", name, "/XML", path_text(&file)?, "/F"];
+            self.require("schtasks create", SCHTASKS, &arguments)
+        })?;
         if !install.start || self.task_known_to_run(component) {
             Ok(())
         } else {
@@ -91,27 +93,35 @@ impl<C: Commands> Manager<'_, C> {
             return Ok(());
         }
         match self.task_runs(component) {
-            Ok(true) => self.task_end(component),
-            Ok(false) => Ok(()),
+            Ok(true) => self.task_end(component)?,
+            // A program that the window started is not the task's, so it is not waited for.
+            Ok(false) => return Ok(()),
             // Nobody says whether it runs, so it is ended all the same. The scheduler refuses to
             // end a task that does not run: a failure only when the program is still there.
             Err(unknown) => match self.task_end(component) {
                 // ignored: why it refused; that nobody says whether the task runs explains more
-                Err(_) if self.program_runs(component)? => Err(unknown),
-                _ => Ok(()),
+                Err(_) if self.program_runs(component)? => return Err(unknown),
+                _ => {}
             },
         }
+        // `/End` returns before the program is gone, and with it its singleton lock.
+        self.wait_for_end(component)?;
+        Ok(())
     }
 
     pub(super) fn task_uninstall(&self, component: Component) -> Result<()> {
+        let mut first = Ok(());
         if self.task_exists(component)? {
             if self.task_known_to_run(component) {
-                self.task_end(component)?;
+                first = first.and(self.task_end(component));
             }
             let name = self.name(component);
-            self.require("schtasks delete", SCHTASKS, &["/Delete", "/TN", name, "/F"])?;
+            let deleted =
+                self.require("schtasks delete", SCHTASKS, &["/Delete", "/TN", name, "/F"]);
+            first = first.and(deleted);
         }
-        remove_definition(&self.file(component))
+        let removed = remove_definition(&self.file(component));
+        first.and(removed)
     }
 
     /// `(registered, running)`: registered when the scheduler has the task.

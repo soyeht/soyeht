@@ -6,7 +6,10 @@ use super::{
     *,
 };
 use crate::{
-    commands::fake::{Recorder, ok},
+    commands::{
+        CommandOutput,
+        fake::{Recorder, no, ok},
+    },
     layout::test_layout,
     testing::Scratch,
 };
@@ -103,4 +106,61 @@ fn a_link_with_the_right_text_is_still_replaced_by_a_file() {
             .file_type()
             .is_symlink()
     );
+}
+
+#[test]
+fn failed_install_restores_previous_definition_or_removes_new_one_after_retries() {
+    for system in [System::Macos, System::Linux, System::Windows] {
+        let scratch = Scratch::new(&format!("rollback-{}", system.name()));
+        let layout = test_layout(system, &scratch.0);
+        let file = layout.definition_file(Component::Ptyd);
+        let failing = || {
+            let file_check = file.clone();
+            Recorder::answering(move |call| match call {
+                ["launchctl", "print", target] if target.matches('/').count() == 1 => ok(""),
+                ["launchctl", "print", _] => no(),
+                ["launchctl", "bootstrap", ..] => {
+                    // File stays written while launchd retries.
+                    assert!(file_check.is_file());
+                    CommandOutput {
+                        success: false,
+                        stderr: "5: Input/output error".to_owned(),
+                        ..no()
+                    }
+                }
+                ["systemctl", "--user", "enable", ..] | ["schtasks", "/Create", ..] => {
+                    CommandOutput {
+                        success: false,
+                        stderr: "registration failed".to_owned(),
+                        ..no()
+                    }
+                }
+                _ => ok(""),
+            })
+        };
+        // Fresh install: file is removed after failure (and all macOS retries).
+        let fresh = failing();
+        assert!(
+            Manager::new(&layout, &fresh)
+                .install(&programs(), &[Component::Ptyd])
+                .is_err()
+        );
+        assert!(!file.exists(), "{system:?}");
+        if system == System::Macos {
+            assert_eq!(fresh.pauses.borrow().len(), 4);
+        }
+        // Update over existing bytes: old bytes are restored on failure.
+        write_definition(&file, b"previous-definition").unwrap();
+        let update = failing();
+        assert!(
+            Manager::new(&layout, &update)
+                .install(&programs(), &[Component::Ptyd])
+                .is_err()
+        );
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            b"previous-definition",
+            "{system:?}"
+        );
+    }
 }

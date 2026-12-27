@@ -139,6 +139,7 @@ impl<'a, C: Commands> Manager<'a, C> {
         if let Err(error) = soyeht_platform::fs::clear_uninstalled(&self.layout.data) {
             soyeht_platform::log::failure("service.uninstall_marker_failed", &error);
         }
+        self.start_implied_supervisor(components)?;
         for (component, text) in texts {
             let install = Install {
                 text: &text,
@@ -150,7 +151,7 @@ impl<'a, C: Commands> Manager<'a, C> {
                 System::Windows => self.task_install(component, &install)?,
             }
         }
-        self.start_implied_supervisor(components)
+        Ok(())
     }
 
     /// Whether a program of `component` runs now, found by the singleton lock it holds in the
@@ -292,10 +293,19 @@ impl<'a, C: Commands> Manager<'a, C> {
             Err(error) => return Err(error.into()),
         }
         soyeht_platform::log::event("service.program_ended", &[("component", component.name())]);
+        if !self.wait_for_end(component)? {
+            return Err(Error::StillRunning);
+        }
+        Ok(true)
+    }
+
+    /// Waits up to [`END_WAIT`] for `component` to let go of its singleton lock. Returns `true`
+    /// when the lock is free.
+    fn wait_for_end(&self, component: Component) -> Result<bool> {
         let mut waited = Duration::ZERO;
         while self.program_runs(component)? {
             if waited >= END_WAIT {
-                return Err(Error::StillRunning);
+                return Ok(false);
             }
             self.commands.pause(END_POLL);
             waited += END_POLL;
@@ -315,11 +325,14 @@ impl<'a, C: Commands> Manager<'a, C> {
         self.start_implied_supervisor(components)?;
         for component in ordered(components) {
             let running = match self.status(component) {
-                // The question is not the start: the task is run without the answer, and one that
-                // runs is not started twice. On the other systems the tool that did not answer is
-                // the one that would start it.
+                // The question is not the start: the task is run without the answer (it exists,
+                // or `task_status` would have answered `registered: false`), and one that runs is
+                // not started twice. On the other systems the tool that did not answer is the one
+                // that would start it.
                 Err(Error::ManagerUnreachable(_)) if self.layout.system == System::Windows => false,
-                status => status?.running,
+                Ok(status) if !status.registered => return Err(Error::NotRegistered),
+                Ok(status) => status.running,
+                Err(error) => return Err(error),
             };
             if running || self.program_runs(component)? {
                 continue;
@@ -494,6 +507,32 @@ pub(crate) fn write_definition(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     write_atomic(path, bytes, WriteMode::OwnerOnly)?;
     Ok(())
+}
+
+/// Writes `bytes` to `path` and runs `register`. If `register` fails, restores the previous
+/// regular file's bytes (or removes `path` when none existed) and returns `register`'s error.
+pub(crate) fn with_definition(
+    path: &Path,
+    bytes: &[u8],
+    register: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let previous = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Some(fs::read(path)?),
+        Ok(_) => None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    write_definition(path, bytes)?;
+    let result = register();
+    if result.is_err() {
+        // ignored: rolling back the definition after registration failed; the registration error
+        // is what is reported.
+        let _ = match previous {
+            Some(old) => write_definition(path, &old),
+            None => remove_definition(path),
+        };
+    }
+    result
 }
 
 /// Removes a file the seam wrote; one that is already gone is what was wanted.
