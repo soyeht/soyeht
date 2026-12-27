@@ -21,8 +21,9 @@ use soyeht_platform::program::{GONE_EXIT_STATUS, unit::CONDITION};
 /// The status systemd gives a unit whose program could not be executed (`203/EXEC`).
 const EXEC_FAILED_STATUS: u8 = 203;
 
-/// `text` as one word of an `ExecStart=` line: quoted, with the characters systemd would
+/// `text` as one argument word of an `ExecStart=` line: quoted, with the characters systemd would
 /// otherwise read (`\`, `"`, the `%` specifiers and the `$` variables) escaped.
+/// Systemd does not expand `$` in the executable path, only in arguments.
 fn exec_word(text: &str) -> String {
     format!("\"{}\"", quoted(text).replace('$', "$$"))
 }
@@ -47,9 +48,8 @@ pub(super) fn render(definition: &Definition) -> String {
         text.push_str(&format!("After={after}\n"));
     }
     text.push_str("StartLimitIntervalSec=0\n\n[Service]\nType=simple\n");
-    let words: Vec<String> = std::iter::once(&definition.program)
-        .chain(&definition.arguments)
-        .map(|word| exec_word(word))
+    let words: Vec<String> = std::iter::once(format!("\"{}\"", quoted(&definition.program)))
+        .chain(definition.arguments.iter().map(|word| exec_word(word)))
         .collect();
     text.push_str(&format!("ExecStart={}\n", words.join(" ")));
     for (name, value) in &definition.environment {
@@ -129,5 +129,16 @@ StandardError=append:/data/next/logs/engine.log\n\n\
         ));
         assert!(text.contains("Environment=\"GREETING=100%% \\\"quoted\\\" $x\"\n"));
         assert!(text.contains("ConditionPathExists=/My Apps/50%%/next \"x\"/soyeht-engine\n"));
+    }
+
+    #[test]
+    fn systemd_service_program_keeps_single_dollar_while_arguments_double_it() {
+        let mut definition = sample("soyeht-next-test-engine.service");
+        definition.program = "/home/alice/$apps/soyeht-engine".into();
+        definition.arguments = vec!["--dir".into(), "/home/alice/$data".into()];
+        let text = render(&definition);
+        assert!(text.contains(
+            "ExecStart=\"/home/alice/$apps/soyeht-engine\" \"--dir\" \"/home/alice/$$data\"\n"
+        ));
     }
 }

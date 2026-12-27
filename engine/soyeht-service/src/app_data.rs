@@ -11,6 +11,7 @@
 
 use crate::{
     commands::Commands,
+    data::FINDER_FILE,
     error::{Error, Result},
     guard,
     layout::Layout,
@@ -232,7 +233,7 @@ fn other_profile_has_data(layout: &Layout, base: &Path) -> Result<bool> {
                     let another_profile = folders
                         .iter()
                         .any(|folder| folder.as_os_str().eq_ignore_ascii_case(&path));
-                    let kept = [PROJECTS_DIRECTORY, UNINSTALL_RETRY_FILE]
+                    let kept = [PROJECTS_DIRECTORY, UNINSTALL_RETRY_FILE, FINDER_FILE]
                         .iter()
                         .any(|kept| name.eq_ignore_ascii_case(kept));
                     if !kept && !another_profile {
@@ -442,6 +443,18 @@ mod tests {
             assert_eq!(commands.lines().len(), 3, "{}", profile.name);
             fs::remove_dir_all(base(&scratch)).unwrap();
         }
+    }
+
+    #[test]
+    fn finder_ds_store_alone_in_other_profile_does_not_keep_service_keychain_items() {
+        let scratch = Scratch::short("appdsstore");
+        let layout = rig(&scratch, &DEV);
+        let prod = data_directory(&PROD, Some(base(&scratch))).unwrap();
+        fs::create_dir_all(&prod).unwrap();
+        fs::write(prod.join(FINDER_FILE), "finder").unwrap();
+        let commands = keychain(&layout, 0);
+        assert_eq!(removed(&layout, &scratch, &commands), MacAppData::default());
+        assert_eq!(commands.lines().len(), 3);
     }
 
     #[test]
