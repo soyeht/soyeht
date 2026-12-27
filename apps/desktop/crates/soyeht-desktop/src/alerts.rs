@@ -9,6 +9,7 @@
 //! it, waits for the click and reports back to the window.
 
 use crate::{
+    alert_locks::AlertLocks,
     destination::Destination,
     os_notify::{self, Outcome, Stop, Toast},
     workbench::Workbench,
@@ -25,6 +26,7 @@ use std::{
     env::VarError,
     mem::replace,
     panic::{AssertUnwindSafe, catch_unwind},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -83,6 +85,8 @@ pub(crate) struct Alerts {
     saturated: bool,
     /// The kind of the failure last logged: a repeat of it is not logged again.
     failing: Option<String>,
+    /// Per-profile locks that keep multiple windows of this profile from double-posting.
+    locks: AlertLocks,
 }
 
 /// One of the [`MAX_THREADS`]: held by a notification's thread, released when the thread ends or
@@ -147,7 +151,12 @@ impl Alerts {
             inbox: Some(inbox),
             saturated: false,
             failing: None,
+            locks: AlertLocks::new(None),
         }
+    }
+
+    pub(crate) fn set_folder(&mut self, folder: Option<PathBuf>) {
+        self.locks = AlertLocks::new(folder);
     }
 
     /// Whether this skip is the first since a thread slot was last taken: the one that is logged.
@@ -288,6 +297,7 @@ impl Workbench {
         }
         if new.is_empty()
             || !attention::should_post(self.alerts.enabled, cx.active_window().is_some())
+            || !self.alerts.locks.may_post()
         {
             return;
         }
@@ -313,6 +323,11 @@ impl Workbench {
         let Some(inbox) = self.alerts.inbox.take() else {
             return;
         };
+        cx.observe_window_activation(window, |this, window, _| {
+            this.alerts.locks.set_active(window.is_window_active());
+        })
+        .detach();
+        self.alerts.locks.set_active(window.is_window_active());
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(report) = inbox.recv().await {
                 let handled = this.update_in(cx, |this, window, cx| {
