@@ -57,7 +57,17 @@
       contentRect: host.frame, styleMask: .borderless, backing: .buffered, defer: false)
     defer { withExtendedLifetime(window) {} }
     window.contentView = host
-    settle(host) { descendants(of: host).allSatisfy { !$0.hasVerticalScroller } }
+    let hidden: () -> Bool = {
+      let views = descendants(of: host)
+      return !views.isEmpty
+        && views.allSatisfy { !$0.hasVerticalScroller && $0.scrollerStyle == .overlay }
+    }
+    settle(host) {
+      hidden()
+        && descendants(of: host).allSatisfy {
+          ($0.documentView?.frame.height ?? 0) > $0.contentSize.height
+        }
+    }
     let scrollViews = descendants(of: host)
     #expect(!scrollViews.isEmpty)
     for scrollView in scrollViews {
@@ -71,7 +81,7 @@
       scrollView.scrollerStyle = .legacy
       scrollView.hasVerticalScroller = true
     }
-    settle(host) { descendants(of: host).allSatisfy { !$0.hasVerticalScroller } }
+    settle(host, until: hidden)
     for scrollView in descendants(of: host) {
       #expect(!scrollView.hasVerticalScroller)
       #expect(scrollView.scrollerStyle == .overlay)

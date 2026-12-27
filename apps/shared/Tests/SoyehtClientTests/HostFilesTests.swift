@@ -196,7 +196,11 @@
       }
       var field = try typing(into: opened[0].1, of: opened[0].0)
       field.insertText("ask", replacementRange: field.selectedRange())
-      #expect(await settles(within: 10000) { model.seen.last == "ask" })
+      #expect(
+        await settles(within: 10000) {
+          model.seen.filter { $0 == "ask" }.count >= windows
+            && opened.allSatisfy { $0.1.stringValue == "ask" }
+        }, shownNow())
       field = try typing(into: opened[0].1, of: opened[0].0)
       field.moveToEndOfDocument(nil)
       field.insertText(path, replacementRange: field.selectedRange())

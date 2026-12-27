@@ -218,7 +218,7 @@ import Testing
 
     func unmount() async throws {
       window.contentView = NSView()
-      try await settle()
+      try await settle { self.isRestoring }
     }
 
     private var transcript: NSScrollView? { transcriptScrollView(in: host) }
