@@ -44,8 +44,18 @@ private func make(_ url: URL) throws {
   try inScratchCache { root, location in
     #expect(!NemotronModelHolder(location: location).isInstalled)
     #expect(!KokoroModelHolder(location: location).isInstalled)
+    #expect(!location.hasFiles)
     let empty = try isEmpty(root)
     #expect(empty)
+  }
+}
+
+@Test func hasFilesIsFalseForEmptyFolderAndTrueOnceAnEntryExists() throws {
+  try inScratchCache { _, location in
+    try make(location.directory)
+    #expect(!location.hasFiles)
+    try Data([1]).write(to: location.directory.appendingPathComponent("part"))
+    #expect(location.hasFiles)
   }
 }
 

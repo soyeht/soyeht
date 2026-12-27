@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
+import os
 
 @testable import SoyehtClient
 
@@ -62,6 +63,7 @@ import Testing
   async throws
 {
   let rig = Rig()
+  #expect(!rig.recognizer.streamsPartials)
   let received = try await events(
     rig, options: SpeechSessionOptions(language: "pt-BR", vocabulary: ["Soyeht"])
   ) { $0 == .final("open the editor") }
@@ -73,15 +75,23 @@ import Testing
       "name=\"prompt\"\r\n\r\nSoyeht"))
 }
 
-@MainActor @Test func aCaptureThatEndsWithoutBeingStoppedIsReportedAsAFailure() throws {
+@MainActor @Test func aCaptureThatEndsWithoutBeingStoppedTranscribesWhatWasRecorded() async throws {
   struct Gone: LocalizedError { var errorDescription: String? { "The audio went away." } }
   let rig = Rig()
   var received: [SpeechEvent] = []
   try rig.recognizer.start(SpeechSessionOptions()) { received.append($0) }
   try hear(rig.capture)
   rig.capture.onEnded?(Gone())
-  #expect(received == [.failed("The audio went away.")])
-  #expect(rig.transport.requests.isEmpty)
+  await settle { received.count == 2 }
+  #expect(received == [.finishing, .final("open the editor")])
+  #expect(rig.transport.requests.count == 1)
+
+  // Nothing recorded: report the failure as before.
+  var emptyReceived: [SpeechEvent] = []
+  try rig.recognizer.start(SpeechSessionOptions()) { emptyReceived.append($0) }
+  rig.capture.onEnded?(Gone())
+  #expect(emptyReceived == [.failed("The audio went away.")])
+  #expect(rig.transport.requests.count == 1)
 }
 
 @MainActor @Test func nothingIsSentWhileTheListenerIsStillListening() throws {
@@ -162,11 +172,34 @@ import Testing
   #expect(!rig.recognizer.recordingWasCut)
 
   // The limit is a number of samples, so the cut is proven on the recording itself.
-  let recording = CloudSpeechRecognizer.Recording(limit: 3)
+  let limitHits = OSAllocatedUnfairLock(initialState: 0)
+  let recording = CloudSpeechRecognizer.Recording(limit: 3) { limitHits.withLock { $0 += 1 } }
   recording.append([1, 2])
-  #expect(!recording.wasCut)
+  #expect(!recording.wasCut && limitHits.withLock { $0 } == 0)
   recording.append([3, 4])
-  #expect(recording.wasCut)
+  recording.append([5, 6])
+  #expect(recording.wasCut && limitHits.withLock { $0 } == 1)
   #expect(recording.samples == [1, 2, 3])
   #expect(CloudSpeechRecognizer.maximumSeconds == 600)
+}
+
+@MainActor @Test func hittingTheRecordingLimitOnAudioThreadStopsCaptureAndTranscribes()
+  async throws
+{
+  let tenSeconds = try silentBuffer(frames: WaveAudio.recordingSampleRate * 10)
+  var received: [SpeechEvent] = []
+  let rig = Rig()
+  try rig.recognizer.start(SpeechSessionOptions()) { received.append($0) }
+  let sink = try #require(rig.capture.sink)
+  await withCheckedContinuation { done in
+    DispatchQueue.global(qos: .userInteractive).async {
+      for _ in 0..<61 { sink(tenSeconds) }
+      done.resume()
+    }
+  }
+  await settle { received.count == 2 }
+  #expect(received == [.finishing, .final("open the editor")])
+  #expect(rig.recognizer.recordingWasCut)
+  #expect(rig.capture.stops >= 1)
+  #expect(rig.transport.requests.count == 1)
 }

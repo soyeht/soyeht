@@ -73,6 +73,7 @@ import os
 }
 
 @MainActor final class LoopFakeRecognizer: SpeechRecognizing {
+  var streamsPartials = true
   var authorization = DictationAuthorization.authorized
   var gates: [CheckedContinuation<Void, Never>] = []
   var held = false

@@ -161,9 +161,16 @@ struct DictationModelStatus: View {
     VStack(alignment: .leading, spacing: PaneInteriorMetrics.compactSpacing) {
       note("Not installed. Download size: \(info.sizeDescription).")
       license
-      Button("Install", action: actions.install)
-        .buttonStyle(PanePillButtonStyle(.primary, style: style))
-        .accessibilityIdentifier("dictation-model-install")
+      HStack(spacing: PaneInteriorMetrics.rowSpacing) {
+        Button("Install", action: actions.install)
+          .buttonStyle(PanePillButtonStyle(.primary, style: style))
+          .accessibilityIdentifier("dictation-model-install")
+        if store.hasPartialFiles {
+          Button("Remove partial download", action: actions.remove)
+            .buttonStyle(PanePillButtonStyle(.destructive, style: style))
+            .accessibilityIdentifier("dictation-model-remove-partial")
+        }
+      }
     }
   }
 

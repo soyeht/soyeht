@@ -1,5 +1,12 @@
 import Foundation
 import Observation
+import os
+
+/// An installer error that says whether partial files on disk are at fault and should be wiped on
+/// retry instead of resumed.
+public protocol DictationModelError: Error {
+  var filesAtFault: Bool { get }
+}
 
 /// What an engine tells the download plumbing while it fetches and loads its model.
 public enum DictationModelStage: Equatable, Sendable {
@@ -59,13 +66,17 @@ public struct DictationModelInfo: Sendable {
   public let isInstalled: @Sendable () -> Bool
   /// Deletes the downloaded files and drops the loaded model.
   public let remove: @Sendable () throws -> Void
+  /// Whether any files (complete or partial) exist on disk for this model.
+  public let hasFiles: @Sendable () -> Bool
   public let olderCopy: OlderModelCopy?
 
   public init(
     sizeDescription: String, licenseName: String, licenseURL: URL? = nil,
     commercialUse: Bool = true, install: @escaping DictationModelInstaller,
     isInstalled: @escaping @Sendable () -> Bool,
-    remove: @escaping @Sendable () throws -> Void, olderCopy: OlderModelCopy? = nil
+    remove: @escaping @Sendable () throws -> Void,
+    hasFiles: @escaping @Sendable () -> Bool = { false },
+    olderCopy: OlderModelCopy? = nil
   ) {
     self.sizeDescription = sizeDescription
     self.licenseName = licenseName
@@ -74,6 +85,7 @@ public struct DictationModelInfo: Sendable {
     self.install = install
     self.isInstalled = isInstalled
     self.remove = remove
+    self.hasFiles = hasFiles
     self.olderCopy = olderCopy
   }
 }
@@ -101,6 +113,8 @@ public enum DictationModelPhase: Equatable, Sendable {
   public private(set) var phase: DictationModelPhase = .notInstalled
   /// The model is on disk, so the engine may be chosen. It stays true after a failed load.
   public private(set) var isInstalled: Bool
+  /// Files from a stopped or failed download remain on disk while the model is not installed.
+  public private(set) var hasPartialFiles: Bool
   /// Why the last removal failed, until the next one succeeds.
   public private(set) var removalFailure: String?
   /// A copy an earlier build left on disk, until the person removes it.
@@ -110,10 +124,16 @@ public enum DictationModelPhase: Equatable, Sendable {
   /// Which run is current, so a run that was cancelled never reports over the next one.
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private var whenReady: (@MainActor () -> Void)?
+  /// The last failure blamed the files on disk, so Retry starts from nothing instead of resuming.
+  @ObservationIgnored private var wipeOnRetry = false
+  /// Cancelled runs that have not yet finished winding down.
+  @ObservationIgnored private var windingDown = 0
 
   public init(_ info: DictationModelInfo) {
     self.info = info
-    isInstalled = info.isInstalled()
+    let installed = info.isInstalled()
+    isInstalled = installed
+    hasPartialFiles = !installed && info.hasFiles()
     olderCopy = info.olderCopy?.find()
   }
 
@@ -126,12 +146,14 @@ public enum DictationModelPhase: Equatable, Sendable {
     guard running == nil, phase != .ready else { return }
     self.whenReady = whenReady
     removalFailure = nil
-    // Retry of a model that is marked as installed but did not load: its files may be gone, and
-    // an offline load of them fails every time. Start from nothing.
-    if case .failed = phase, isInstalled {
+    // Retry after a failed load or a file-level download failure starts from nothing; a network
+    // failure keeps partial files so the download resumes.
+    if case .failed = phase, isInstalled || wipeOnRetry {
       do {
         try info.remove()
         isInstalled = false
+        hasPartialFiles = false
+        wipeOnRetry = false
       } catch {
         removalFailure = error.localizedDescription
         return
@@ -143,7 +165,7 @@ public enum DictationModelPhase: Equatable, Sendable {
   /// At launch: loads a model that is already on disk. Never downloads, so it does nothing
   /// for a model that is not installed.
   public func loadIfInstalled() {
-    guard isInstalled, running == nil, phase != .ready else { return }
+    guard isInstalled, running == nil, phase == .notInstalled else { return }
     run(starting: .preparing)
   }
 
@@ -152,10 +174,14 @@ public enum DictationModelPhase: Equatable, Sendable {
   public func cancel() {
     guard let task = running else { return }
     generation += 1
+    windingDown += 1
     task.cancel()
     running = nil
     whenReady = nil
+    wipeOnRetry = false
     isInstalled = info.isInstalled()
+    // Wait for the cancelled run to end before offering partial-file removal.
+    hasPartialFiles = false
     phase = .notInstalled
     // What was stopped was the load of a model that is on disk (a Retry): load it again, or the
     // row would say "Installed" for a model that is not loaded.
@@ -164,14 +190,21 @@ public enum DictationModelPhase: Equatable, Sendable {
 
   /// Deletes the downloaded files. Not while an install runs.
   public func remove() {
-    guard running == nil else { return }
+    guard running == nil, windingDown == 0 else { return }
     do {
       try info.remove()
       removalFailure = nil
       isInstalled = false
+      hasPartialFiles = false
+      wipeOnRetry = false
       phase = .notInstalled
     } catch {
       removalFailed(error, event: "dictation_model_not_removed")
+      isInstalled = info.isInstalled()
+      hasPartialFiles = !isInstalled && info.hasFiles()
+      // `info.remove()` drops the loaded model before it deletes the files: load what is left.
+      phase = .notInstalled
+      loadIfInstalled()
     }
   }
 
@@ -198,19 +231,37 @@ public enum DictationModelPhase: Equatable, Sendable {
     generation += 1
     let mine = generation
     let install = info.install
+    let preparing = OSAllocatedUnfairLock(initialState: stage == .preparing)
     running = Task { [weak self] in
       do {
-        try await install { stage in
-          Task { @MainActor in self?.apply(stage, of: mine) }
+        try await install { reported in
+          if case .preparing = reported { preparing.withLock { $0 = true } }
+          Task { @MainActor in self?.apply(reported, of: mine) }
         }
         self?.finish(.ready, of: mine)
       } catch is CancellationError {
         // Never the raw text of a cancellation: a stopped install is not a failure.
         self?.finish(.notInstalled, of: mine)
       } catch {
-        self?.finish(.failed(error.localizedDescription), of: mine)
+        self?.fail(error, of: mine, preparing: preparing.withLock { $0 })
       }
     }
+  }
+
+  private func fail(_ error: any Error, of mine: Int, preparing: Bool) {
+    let wipe = Self.filesAtFault(error, preparing: preparing)
+    finish(.failed(error.localizedDescription), of: mine, wipeOnRetry: wipe)
+  }
+
+  /// Model-reported file errors, file/decoding/CoreML errors, or preparing-stage errors wipe
+  /// partial files on retry; network and HTTP errors resume where they stopped.
+  static func filesAtFault(_ error: any Error, preparing: Bool) -> Bool {
+    if let modelError = error as? any DictationModelError { return modelError.filesAtFault }
+    if error is URLError || (error as NSError).domain == NSURLErrorDomain { return false }
+    if let cocoa = error as? CocoaError, cocoa.isFileError { return true }
+    if error is DecodingError { return true }
+    if (error as NSError).domain == "com.apple.CoreML" { return true }
+    return preparing
   }
 
   private func apply(_ stage: DictationModelStage, of mine: Int) {
@@ -221,15 +272,21 @@ public enum DictationModelPhase: Equatable, Sendable {
     }
   }
 
-  private func finish(_ result: DictationModelPhase, of mine: Int) {
+  private func finish(_ result: DictationModelPhase, of mine: Int, wipeOnRetry: Bool = false) {
     guard mine == generation else {
+      windingDown = max(0, windingDown - 1)
       // A run that was cancelled ends after the fact: the disk is what it says.
-      if running == nil { isInstalled = info.isInstalled() }
+      if running == nil, windingDown == 0 {
+        isInstalled = info.isInstalled()
+        hasPartialFiles = !isInstalled && info.hasFiles()
+      }
       return
     }
     running = nil
     phase = result
     isInstalled = info.isInstalled()
+    hasPartialFiles = !isInstalled && windingDown == 0 && info.hasFiles()
+    self.wipeOnRetry = wipeOnRetry
     let callback = whenReady
     whenReady = nil
     if result == .ready { callback?() }

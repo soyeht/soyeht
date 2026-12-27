@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import SoyehtVoice
 @preconcurrency import Speech
 
 /// Dictation through Apple's Speech framework, on the device when the recognizer supports
@@ -57,7 +58,30 @@ import Foundation
 
   /// A recognizer for the tag, or for the device's language when there is no tag.
   private static func recognizer(for language: String?) -> SFSpeechRecognizer? {
-    SFSpeechRecognizer(locale: language.map(Locale.init(identifier:)) ?? .current)
+    if let language { return SFSpeechRecognizer(locale: Locale(identifier: language)) }
+    var found: SFSpeechRecognizer?
+    _ = systemLocale { locale in
+      found = SFSpeechRecognizer(locale: locale)
+      return found != nil
+    }
+    return found
+  }
+
+  /// The device locale when Speech accepts it, else without its extensions, else the first of
+  /// `preferredLanguages` it accepts. Nothing the person did not list is guessed.
+  nonisolated static func systemLocale(
+    current: Locale = .current,
+    preferredLanguages: [String] = Locale.preferredLanguages,
+    hasRecognizer: (Locale) -> Bool
+  ) -> Locale? {
+    var tried: Set<String> = []
+    let candidates =
+      [current, Locale(identifier: SpeechVoiceDefault.tag(current.identifier))]
+      + preferredLanguages.map { Locale(identifier: SpeechVoiceDefault.tag($0)) }
+    for candidate in candidates where tried.insert(candidate.identifier).inserted {
+      if hasRecognizer(candidate) { return candidate }
+    }
+    return nil
   }
 
   /// The audio tap runs on the audio thread, so it is built outside the main actor.
@@ -76,7 +100,7 @@ import Foundation
       let isFinal = result?.isFinal ?? false
       let failure = error?.localizedDescription
       Task { @MainActor in
-        if let event = SpeechEvent(text: text, isFinal: isFinal, failure: failure) {
+        for event in SpeechEvent.from(text: text, isFinal: isFinal, failure: failure) {
           onEvent(event)
         }
       }

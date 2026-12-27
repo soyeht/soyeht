@@ -4,7 +4,8 @@ import Testing
 @testable import SoyehtVoice
 
 @MainActor private func makeLoop(
-  voiceDelay: Duration = .zero, options requested: VoiceLoopOptions = VoiceLoopOptions()
+  voiceDelay: Duration = .zero, options requested: VoiceLoopOptions = VoiceLoopOptions(),
+  streamsPartials: Bool = true
 ) -> (
   controller: VoiceLoopController, audio: FakeAudio, voice: FakeVoice, activity: ScriptedActivity,
   lastRecognizer: () -> LoopFakeRecognizer?
@@ -21,6 +22,7 @@ import Testing
     audio: audio,
     recognizer: {
       let next = LoopFakeRecognizer()
+      next.streamsPartials = streamsPartials
       recognizers.append(next)
       return next
     }, synthesizer: voice, activity: activity, options: options)
@@ -166,5 +168,44 @@ import Testing
   controller.replyEnded()
   await hear(3, level: 0.9, on: controller, activity: activity)
   #expect(controller.failure == nil)
+  controller.stop()
+}
+
+@MainActor @Test func nonStreamingRecognizerWaitsPastFinalizeTimeoutCanInterruptAndReportsFailure()
+  async throws
+{
+  var options = VoiceLoopOptions()
+  options.turn.finalizeTimeoutMs = 300
+  let (controller, _, _, activity, lastRecognizer) = makeLoop(
+    options: options, streamsPartials: false)
+  var turns: [VoiceTurn] = []
+  controller.onTurn = { turns.append($0) }
+  try await controller.start()
+
+  // Waits past finalizeTimeoutMs and delivers the turn when the cloud answer arrives.
+  await hear(3, level: 0.9, on: controller, activity: activity)
+  await hear(11, level: 0.1, on: controller, activity: activity)
+  try await waitUntil { controller.phase == .finalizing }
+  await hear(20, level: 0.1, on: controller, activity: activity)
+  #expect(controller.phase == .finalizing && lastRecognizer()?.cancelled == false)
+  lastRecognizer()?.onEvent?(.final("cloud answer"))
+  #expect(turns == [VoiceTurn(text: "cloud answer")])
+  controller.replyEnded()
+
+  // The person can interrupt while waiting for the cloud answer.
+  await hear(3, level: 0.9, on: controller, activity: activity)
+  await hear(11, level: 0.1, on: controller, activity: activity)
+  try await waitUntil { controller.phase == .finalizing }
+  let pending = try #require(lastRecognizer())
+  controller.interrupt()
+  #expect(controller.phase == .waiting && pending.cancelled)
+
+  // A failure from the cloud recognizer is reported like any other.
+  await hear(3, level: 0.9, on: controller, activity: activity)
+  await hear(11, level: 0.1, on: controller, activity: activity)
+  try await waitUntil { controller.phase == .finalizing }
+  lastRecognizer()?.onEvent?(.failed("The provider did not answer in time."))
+  #expect(controller.phase == .waiting)
+  #expect(controller.failure == "The provider did not answer in time.")
   controller.stop()
 }

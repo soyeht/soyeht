@@ -24,6 +24,7 @@ public enum SmartTurnEngine {
       install: { report in try await SmartTurnModelHolder.shared.install(report: report) },
       isInstalled: { SmartTurnModelHolder.shared.isInstalled },
       remove: { try SmartTurnModelHolder.shared.remove() },
+      hasFiles: { SmartTurnModelHolder.shared.hasFiles },
       olderCopy: SmartTurnModelHolder.shared.olderCopy),
     availability: { LocalModelAvailability.appleSiliconWithEnoughMemory() },
     make: { SmartTurnModelHolder.shared.current.map(SmartTurnEndOfTurn.init) })
