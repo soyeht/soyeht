@@ -83,11 +83,14 @@ mod tests {
     #[test]
     fn a_program_that_was_asked_to_stop_asks_nothing_and_leaves_with_success() {
         let mut asked = 0;
-        let forgotten = || {
+        let mut forgotten = || {
             asked += 1;
             false
         };
-        assert_eq!(leave_with(Stop::Asked, forgotten), 0);
+        assert_eq!(leave_with(Stop::Asked, &mut forgotten), 0);
+        let replaced = leave_with(Stop::ProgramReplaced, &mut forgotten);
+        assert_ne!(replaced, 0);
+        assert_ne!(replaced, GONE_EXIT_STATUS);
         assert_eq!(asked, 0);
     }
 

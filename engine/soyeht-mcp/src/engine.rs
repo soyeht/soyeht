@@ -249,7 +249,9 @@ fn reply_timeout(method: &str) -> Duration {
 }
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
-const RECONNECT_DELAYS_MS: [u64; 5] = [100, 200, 400, 800, 1000];
+/// The waits between two dials of a lost engine, some twelve seconds in all: an engine that starts
+/// again as its new version (ADR 0130) may first copy and migrate its database.
+const RECONNECT_DELAYS_MS: [u64; 10] = [100, 200, 400, 800, 1000, 2000, 2000, 2000, 2000, 2000];
 
 fn open(socket: &Path) -> Result<Stream> {
     let stream = connect(socket)?;
