@@ -71,8 +71,21 @@ pub(super) struct Cleanup {
 
 impl Drop for Cleanup {
     fn drop(&mut self) {
-        if self.armed
-            && let Err(error) = fs::remove_file(&self.temporary)
+        if !self.armed {
+            return;
+        }
+        // On Windows a temporary file that copied the read-only attribute of its target cannot be
+        // removed until that attribute is cleared.
+        #[cfg(windows)]
+        if let Ok(metadata) = fs::symlink_metadata(&self.temporary) {
+            let mut permissions = metadata.permissions();
+            if permissions.readonly() {
+                permissions.set_readonly(false);
+                // ignored: best effort before removing the temporary file; any failure surfaces below.
+                let _ = fs::set_permissions(&self.temporary, permissions);
+            }
+        }
+        if let Err(error) = fs::remove_file(&self.temporary)
             && error.kind() != io::ErrorKind::NotFound
         {
             crate::log::failure("platform.write_atomic_cleanup_failed", &error);

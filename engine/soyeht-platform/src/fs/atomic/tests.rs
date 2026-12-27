@@ -260,3 +260,23 @@ fn the_name_rule_matches_only_this_module_s_temporary_files() {
         assert!(!is_temporary_name(OsStr::new(ordinary)), "{ordinary}");
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn replacing_a_read_only_target_on_windows_fails_without_leaving_a_temporary_file() {
+    let directory = scratch("readonly-win");
+    let target = directory.join("locked.txt");
+    fs::write(&target, "old").unwrap();
+    let mut permissions = fs::metadata(&target).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&target, permissions.clone()).unwrap();
+
+    let error = write_atomic(&target, b"new", WriteMode::KeepPermissions).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(fs::read(&target).unwrap(), b"old");
+    assert_eq!(leftovers(&directory), Vec::<String>::new());
+
+    permissions.set_readonly(false);
+    fs::set_permissions(&target, permissions).unwrap();
+    fs::remove_dir_all(&directory).unwrap();
+}
