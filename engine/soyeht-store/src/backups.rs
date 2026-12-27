@@ -23,6 +23,47 @@ pub(crate) fn file_name(schema: u32, id: Uuid) -> String {
     format!("before-v{schema}-{id}.db")
 }
 
+/// The temporary name a copy is written under until it is whole and flushed.
+pub(crate) fn part_name(schema: u32, id: Uuid) -> String {
+    format!("{}.part", file_name(schema, id))
+}
+
+/// The rollback journal SQLite may leave beside a copy written under [`part_name`].
+pub(crate) fn part_journal_path(part: &Path) -> PathBuf {
+    let mut name = part.as_os_str().to_os_string();
+    name.push("-journal");
+    PathBuf::from(name)
+}
+
+/// Whether `name` is an unfinished copy of ours, or the rollback journal SQLite may leave beside it.
+fn is_part(name: &str) -> bool {
+    let name = name.strip_suffix("-journal").unwrap_or(name);
+    name.strip_suffix(".part").and_then(schema_of).is_some()
+}
+
+/// Walks every entry in `folder` (both startup cleanup and background pruning run off the Core lock).
+fn walk(folder: &Path, mut visit: impl FnMut(fs::DirEntry) -> io::Result<()>) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        visit(entry?)?;
+    }
+    Ok(())
+}
+
+/// Removes unfinished copies from a killed migration before a new copy needs the space.
+/// Only the engine opens the store (under its singleton lock), so no other copy is in flight.
+pub(crate) fn remove_parts(backups: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(backups)?.is_dir() {
+        return Ok(());
+    }
+    walk(backups, |entry| {
+        if entry.file_name().to_str().is_some_and(is_part) && entry.file_type()?.is_file() {
+            // ignored: a leftover that cannot be removed does not block a copy with room left.
+            let _ = fs::remove_file(entry.path());
+        }
+        Ok(())
+    })
+}
+
 /// The schema in a name exactly as [`file_name`] writes it. Any other file is not ours.
 fn schema_of(name: &str) -> Option<u32> {
     let (schema, id) = name
@@ -73,20 +114,20 @@ impl Backups {
     /// at, nobody can say which are the newest, and that is a failure.
     fn newest_first(&self) -> io::Result<Vec<(u32, SystemTime, PathBuf)>> {
         let mut found = Vec::new();
-        for entry in fs::read_dir(&self.folder)? {
-            let entry = entry?;
+        walk(&self.folder, |entry| {
             let Some(schema) = entry.file_name().to_str().and_then(schema_of) else {
-                continue;
+                return Ok(());
             };
             if schema > SCHEMA_VERSION {
-                continue;
+                return Ok(());
             }
             // Of the entry itself: a link, or a folder, with such a name is not a backup.
             let metadata = entry.metadata()?;
             if metadata.is_file() {
                 found.push((schema, metadata.modified()?, entry.path()));
             }
-        }
+            Ok(())
+        })?;
         found.sort_unstable_by(|a, b| b.cmp(a));
         Ok(found)
     }
@@ -218,5 +259,72 @@ mod tests {
         backups.remove_old().unwrap();
         assert_eq!(left(&backups), ["v7 0", "v7 1"]);
         fs::remove_dir_all(backups.folder).unwrap();
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_nothing_and_returns_its_own_error() {
+        let profile = std::env::temp_dir().join(format!("soyeht-backup-fail-{}", Uuid::new_v4()));
+        fs::create_dir(&profile).unwrap();
+        let bad = profile.join("not-a-db");
+        fs::write(&bad, "this is not a database, and long enough").unwrap();
+        let connection = rusqlite::Connection::open(&bad).unwrap();
+        let error = crate::database::backup_before_migration(&connection, &profile).unwrap_err();
+        assert!(matches!(error, crate::database::Error::Sql(_)));
+        assert_eq!(fs::read_dir(folder(&profile)).unwrap().count(), 0);
+        fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
+    fn a_migration_clears_leftovers_keeps_other_names_and_leaves_only_the_final_backup() {
+        let profile = std::env::temp_dir().join(format!("soyeht-backup-part-{}", Uuid::new_v4()));
+        let dir = folder(&profile);
+        fs::create_dir_all(&dir).unwrap();
+        let old = rusqlite::Connection::open(profile.join("soyeht.db")).unwrap();
+        old.execute_batch("PRAGMA user_version=0").unwrap();
+        drop(old);
+        let leftover = dir.join(part_name(SCHEMA_VERSION, Uuid::new_v4()));
+        let journal = part_journal_path(&leftover);
+        fs::write(&leftover, "partial").unwrap();
+        fs::write(&journal, "journal").unwrap();
+        let similar = dir.join("before-v44-monday.db.part");
+        let suffixed = dir.join(format!("{}.old", part_name(SCHEMA_VERSION, Uuid::new_v4())));
+        let a_folder = dir.join(part_name(SCHEMA_VERSION, Uuid::new_v4()));
+        fs::write(&similar, "keep").unwrap();
+        fs::write(&suffixed, "keep").unwrap();
+        fs::create_dir(&a_folder).unwrap();
+        #[cfg(unix)]
+        let (target, link) = {
+            let target = profile.join("outside");
+            let link = dir.join(part_name(SCHEMA_VERSION, Uuid::new_v4()));
+            fs::write(&target, "keep").unwrap();
+            soyeht_platform::fs::symlink(&target, &link).unwrap();
+            (target, link)
+        };
+        let _store = Store::open(&profile).unwrap();
+        assert!(!leftover.exists() && !journal.exists());
+        assert_eq!(fs::read_to_string(&similar).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(&suffixed).unwrap(), "keep");
+        assert!(a_folder.is_dir());
+        #[cfg(unix)]
+        {
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(fs::read_to_string(&target).unwrap(), "keep");
+        }
+        let mut created = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok().filter(|e| e.file_type().unwrap().is_file()))
+            .map(|e| e.file_name().into_string().unwrap())
+            .filter(|name| {
+                !matches!(name.as_str(), "before-v44-monday.db.part") && !name.ends_with(".old")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(created.len(), 1);
+        assert_eq!(schema_of(&created.pop().unwrap()), Some(SCHEMA_VERSION));
+        fs::remove_dir_all(profile).unwrap();
     }
 }
