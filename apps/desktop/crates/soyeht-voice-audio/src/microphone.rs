@@ -1,10 +1,10 @@
 //! The microphone: the default input device of the system, as 16 kHz mono samples.
 
 use crate::capture::Capture;
-use crate::device::{ends_stream, open_error, open_stream};
+use crate::device::{ends_stream, open_error, open_stream, with_sample_format};
 use crate::line::OpenStream;
 use cpal::traits::{DeviceTrait, HostTrait};
-use cpal::{FromSample, Sample, SampleFormat, SizedSample};
+use cpal::{FromSample, Sample, SizedSample};
 use soyeht_voice::{AudioError, Cutoff, MicSink, Microphone};
 
 /// How the microphone asks for a stream that delivers to a sink, unless it is cut first.
@@ -63,14 +63,7 @@ fn build_input(sink: MicSink) -> Result<cpal::Stream, AudioError> {
         .map_err(|error| open_error(&error, AudioError::NoInput))?;
     let format = config.sample_format();
     let config = config.config();
-    match format {
-        SampleFormat::F32 => build::<f32>(&device, config, sink),
-        SampleFormat::I16 => build::<i16>(&device, config, sink),
-        SampleFormat::I32 => build::<i32>(&device, config, sink),
-        SampleFormat::U16 => build::<u16>(&device, config, sink),
-        SampleFormat::F64 => build::<f64>(&device, config, sink),
-        _ => Err(AudioError::Open),
-    }
+    with_sample_format!(format, build, &device, config, sink)
 }
 
 fn build<T>(

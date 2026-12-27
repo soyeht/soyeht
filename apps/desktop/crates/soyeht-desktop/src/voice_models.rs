@@ -360,7 +360,8 @@ impl VoiceModels {
                 if let Some(job) = lock(&self.jobs).get_mut(model.id) {
                     job.phase = Phase::Failed(install_failure_text(error));
                 }
-                (self.wake)();
+                // The runtime may have been downloaded before the model failed, so re-check disk.
+                self.look();
                 return;
             }
             done += file.size;
