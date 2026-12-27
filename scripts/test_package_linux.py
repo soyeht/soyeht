@@ -477,6 +477,40 @@ class LauncherTests(unittest.TestCase):
         self.assertFalse(list(self.programs.glob(".*.new.*")))
         self.assertFalse(list(self.programs.glob("programs*")), "no folder nested by a swap")
 
+    def test_a_copy_that_fails_leaves_the_installed_programs_whole_and_says_so(self):
+        self.run_launcher()
+        before = {path.name: path.read_bytes() for path in self.programs.iterdir()}
+        self.image("two")
+        for name in ("soyeht-desktop", "soyeht-engine"):
+            (self.appdir / "usr/lib/soyeht" / name).write_text("#!/bin/sh\necho two\n")
+        tools = self.root / "cp-tools"
+        tools.mkdir()
+        # The disk is full at the second program: the first one was already copied.
+        (tools / "cp").write_text(
+            f'#!/bin/sh\ncase "$*" in *soyeht-engine*) exit 1 ;; esac\nexec "{shutil.which("cp")}" "$@"\n'
+        )
+        (tools / "cp").chmod(0o755)
+        result = self.run_launcher(path=f"{tools}:{os.environ['PATH']}")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Check the free disk space", result.stderr)
+        self.assertEqual({path.name: path.read_bytes() for path in self.programs.iterdir()}, before)
+        self.assertEqual(self.run_launcher().stdout.strip(), "two")
+
+    def test_an_older_image_runs_the_later_version_that_is_installed(self):
+        self.image("0.10.0+aaaa")
+        self.run_launcher()
+        self.image("0.9.1+bbbb")
+        for arguments in ((), ("soyeht", "service", "status")):
+            result = self.run_launcher(*arguments)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("Soyeht 0.10.0 is already installed", result.stderr)
+            self.assertIn(str(self.programs), result.stdout)
+        self.assertEqual((self.programs / "BUILD_ID").read_text(), "0.10.0+aaaa\n")
+        for build in ("0.10.0+cccc", "0.10.1+dddd", "1.0.0+eeee"):
+            self.image(build)
+            self.assertEqual(self.run_launcher().stderr, "")
+            self.assertEqual((self.programs / "BUILD_ID").read_text(), build + "\n")
+
     @unittest.skipUnless(shutil.which("flock"), "the launcher cleans leftovers only under flock")
     def test_leftovers_of_a_launch_that_was_killed_are_removed(self):
         self.run_launcher()

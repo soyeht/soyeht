@@ -26,29 +26,41 @@ current() {
     [ -f "$programs/BUILD_ID" ] && cmp -s "$programs/BUILD_ID" "$source_folder/BUILD_ID"
 }
 
-# Copies `$2` to a hidden name inside `programs` and renames it over `$1`, removing its own hidden
-# file if either step fails.
-install_one() {
-    target=$programs/.$1.new.$$
-    rm -f "$target"
-    if ! cp "$2" "$target" || ! mv -f "$target" "$programs/$1"; then
-        rm -f "$target" 2>/dev/null || true
-        return 1
-    fi
+# The version of a copy as three numbers: `0.2.0` of a `BUILD_ID` that reads `0.2.0+<hash>`.
+version_of() {
+    sed -n '1s/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$1" 2>/dev/null
 }
 
-# On an update, replace each file inside `programs` via a rename (with `BUILD_ID` last) so the
-# folder itself stays and a running engine keeps its file and still finds its siblings. A first
-# install copies to a staging folder and renames it into place.
+# True when the copy in `programs` is of a later version than this image. An older AppImage opened by
+# mistake must not put its programs under a running engine and over data it cannot read.
+newer_installed() {
+    installed=$(version_of "$programs/BUILD_ID")
+    carried=$(version_of "$source_folder/BUILD_ID")
+    [ -n "$installed" ] && [ -n "$carried" ] && [ "$installed" != "$carried" ] || return 1
+    first=$(printf '%s\n' "$installed" "$carried" | LC_ALL=C sort -t. -k1,1n -k2,2n -k3,3n | head -n 1)
+    [ "$first" = "$carried" ]
+}
+
+# On an update, copy every file to a hidden name inside `programs`, and only when all of them are
+# there rename each over the old one (with `BUILD_ID` last): a full disk leaves the old programs
+# whole, the folder itself stays, and a running engine keeps its file and still finds its siblings.
+# A first install copies to a staging folder and renames it into place. Every step says its own
+# failure, because the caller asks for the result and `set -e` does not hold there.
 swap() {
     if [ -d "$programs" ]; then
         for source in "$source_folder"/*; do
             [ -f "$source" ] || continue
-            name=$(basename "$source")
-            [ "$name" = BUILD_ID ] && continue
-            install_one "$name" "$source"
+            if ! cp "$source" "$programs/.$(basename "$source").new.$$"; then
+                rm -f "$programs"/.*.new.$$
+                return 1
+            fi
         done
-        install_one BUILD_ID "$source_folder/BUILD_ID"
+        for source in "$source_folder"/*; do
+            name=$(basename "$source")
+            [ -f "$source" ] && [ "$name" != BUILD_ID ] || continue
+            mv -f "$programs/.$name.new.$$" "$programs/$name" || return 1
+        done
+        mv -f "$programs/.BUILD_ID.new.$$" "$programs/BUILD_ID"
         return
     fi
     staging=$base/programs.new.$$
@@ -69,17 +81,41 @@ swap() {
 # lock the leftovers of a launch that was killed half way are removed; without `flock` they are
 # left, since another launch's copy in progress could not be told from them.
 refresh() {
-    mkdir -p "$base"
-    chmod 700 "$base"
+    mkdir -p "$base" && chmod 700 "$base" || return 1
     if command -v flock >/dev/null 2>&1; then
         (
-            flock 9
+            flock 9 || exit 1
             rm -rf "$base"/programs.old.* "$base"/programs.new.* "$programs"/.*.new.*
-            current || swap
+            current || newer_installed || swap
         ) 9>"$base/.lock"
     else
         swap
     fi
+}
+
+# Said on the terminal, and in a dialog when the session has a screen and a tool to draw one.
+say_and_stop() {
+    printf '%s\n' "$1" >&2
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        if command -v zenity >/dev/null 2>&1; then
+            zenity --error --title=Soyeht --no-markup --text="$1" 2>/dev/null || true
+        elif command -v kdialog >/dev/null 2>&1; then
+            kdialog --title Soyeht --error "$1" 2>/dev/null || true
+        elif command -v notify-send >/dev/null 2>&1; then
+            notify-send Soyeht "$1" 2>/dev/null || true
+        fi
+    fi
+    exit 1
+}
+
+# Leaves in `programs` the programs to run: this image's, or a later version that is already there.
+prepare() {
+    current && return
+    if newer_installed; then
+        echo "Soyeht $installed is already installed, so it is used instead of this older AppImage ($carried)." >&2
+        return
+    fi
+    refresh || say_and_stop "Soyeht could not copy its programs to $programs. Check the free disk space and open it again."
 }
 
 # True when `soyeht` is asked to run `uninstall` after any leading options `soyeht` accepts.
@@ -130,11 +166,11 @@ if [ "${1:-}" = soyeht ]; then
         fi
         exec "$runner" "$@"
     fi
-    current || refresh
+    prepare
     exec "$programs/soyeht" "$@"
 fi
 
-current || refresh
+prepare
 
 # The window links the system's sound library (ALSA: the voice, ADR 0174), and a program whose
 # library is missing does not start at all. An AppImage opened from a menu has no terminal to say
@@ -163,21 +199,6 @@ sound_library_hint() {
         *" suse "* | *" opensuse "*) echo "sudo zypper install libasound2" ;;
         *) echo "install the ALSA library (libasound.so.2) with your package manager" ;;
     esac
-}
-
-# Said on the terminal, and in a dialog when the session has a screen and a tool to draw one.
-say_and_stop() {
-    printf '%s\n' "$1" >&2
-    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
-        if command -v zenity >/dev/null 2>&1; then
-            zenity --error --title=Soyeht --no-markup --text="$1" 2>/dev/null || true
-        elif command -v kdialog >/dev/null 2>&1; then
-            kdialog --title Soyeht --error "$1" 2>/dev/null || true
-        elif command -v notify-send >/dev/null 2>&1; then
-            notify-send Soyeht "$1" 2>/dev/null || true
-        fi
-    fi
-    exit 1
 }
 
 if missing_sound_library; then

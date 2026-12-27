@@ -42,12 +42,14 @@ The AppImage is a pinned type 2 runtime (checked by sha256) followed by a `mksqu
 - AppImage: its `AppRun` copies `usr/lib/soyeht` out of the image to
   `$XDG_DATA_HOME/soyeht-next-appimage/programs` (default `~/.local/share`) the first time each
   build runs, and runs the window, the command line and everything they start from there. A first
-  install copies to a staging folder and renames it into place; an update copies each file to a
-  hidden name inside `programs` and renames it over the old one, with `BUILD_ID` last, under a
-  lock, so a running engine keeps its file and still finds the other programs beside it, and two
+  install copies to a staging folder and renames it into place; an update copies every file to
+  a hidden name inside `programs` and, once all of them are there, renames each over the old one, with
+  `BUILD_ID` last, under a lock (a full disk leaves the old programs whole, and the launcher says so), so a running engine keeps its file and still finds the other programs beside it, and two
   windows copy once. Units written by `soyeht service install` through the AppImage therefore point
   at that folder, which survives the AppImage being moved, renamed or upgraded (a new build
-  refreshes the folder in place). The folder carries "next", like every machine identifier of the
+  refreshes the folder in place). An AppImage of an older version than the copy replaces nothing: it
+  runs the later programs and says so, because a running engine takes the programs that appear in its
+  folder (ADR 0130) and an older engine refuses the later version's database. The folder carries "next", like every machine identifier of the
   rewrite (ADR 0112), and is outside the data directory, so
   `--delete-data` does not delete programs that are running.
 
