@@ -41,12 +41,14 @@ The AppImage is a pinned type 2 runtime (checked by sha256) followed by a `mksqu
   are not on the path.
 - AppImage: its `AppRun` copies `usr/lib/soyeht` out of the image to
   `$XDG_DATA_HOME/soyeht-next-appimage/programs` (default `~/.local/share`) the first time each
-  build runs, and runs the window, the command line and everything they start from there. The
-  copy is made beside the old one and swapped in with renames, under a lock, so a running engine
-  keeps its files and two windows copy once. Units written by `soyeht service install` through
-  the AppImage therefore point at that folder, which survives the AppImage being moved, renamed
-  or upgraded (a new build refreshes the folder in place). The folder carries "next", like every
-  machine identifier of the rewrite (ADR 0112), and is outside the data directory, so
+  build runs, and runs the window, the command line and everything they start from there. A first
+  install copies to a staging folder and renames it into place; an update copies each file to a
+  hidden name inside `programs` and renames it over the old one, with `BUILD_ID` last, under a
+  lock, so a running engine keeps its file and still finds the other programs beside it, and two
+  windows copy once. Units written by `soyeht service install` through the AppImage therefore point
+  at that folder, which survives the AppImage being moved, renamed or upgraded (a new build
+  refreshes the folder in place). The folder carries "next", like every machine identifier of the
+  rewrite (ADR 0112), and is outside the data directory, so
   `--delete-data` does not delete programs that are running.
 
 **Nothing registers the login services by itself.** A `.deb` script runs as root and cannot reach
@@ -120,12 +122,10 @@ not covered.
 ## Consequences
 
 - A program that is missing at the moment of an automatic restart is not retried. An engine that
-  exits while the programs are briefly missing (for example during the swap of `AppRun`, or a
-  developer relinking the folder) stays stopped until the next login, `service start` or a
-  window's autostart. That is
+  exits while the programs are briefly missing (for example a developer relinking the folder)
+  stays stopped until the next login, `service start` or a window's autostart. That is
   the price of not restarting for ever a service whose program was removed with its package, which
-  fills the log and burns a processor with nothing the person can see; the swap itself leaves the
-  old programs in place until the new ones are complete, so the gap is short, and `soyeht service
+  fills the log and burns a processor with nothing the person can see, and `soyeht service
   start` says plainly when the programs are not there.
 - `ConditionPathExists=` alone did not do this. On a real user manager systemd did not apply the
   condition to the automatic restarts of a unit that was running, so a removed package left both
