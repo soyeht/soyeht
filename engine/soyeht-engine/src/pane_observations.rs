@@ -76,18 +76,20 @@ impl ObservationQueue {
             return Ok(QueueOutcome::GapExtended);
         }
         if self.rows.len() == self.capacity {
-            let first = self
+            // Keep queued labels intact; only observations and gaps after the last
+            // label collapse into the overflow gap so sequence order stays true.
+            let collapse_from = self
                 .rows
-                .front()
-                .ok_or_else(|| errors::internal("Full observation queue was empty"))?;
+                .iter()
+                .rposition(|queued| matches!(queued, RecordedRow::Label(_)))
+                .map_or(0, |index| index + 1);
+            let first = self.rows.get(collapse_from).unwrap_or(&row);
             let (pane_id, pane_kind, harness, first_timestamp_ms, first_sequence) =
                 row_start(first);
-            let pane_id = pane_id.to_owned();
-            let harness = harness.clone();
             let mut gap = ObservationGap {
-                pane_id,
+                pane_id: pane_id.to_owned(),
                 pane_kind,
-                harness,
+                harness: harness.clone(),
                 first_timestamp_ms,
                 last_timestamp_ms: first_timestamp_ms,
                 first_sequence,
@@ -95,11 +97,9 @@ impl ObservationQueue {
                 dropped_observations: None,
                 dropped_bytes: None,
             };
-            let rows = self.rows.drain(..).chain(std::iter::once(row));
-            for lost in rows {
+            for lost in self.rows.drain(collapse_from..).chain(std::iter::once(row)) {
                 extend_gap(&mut gap, &lost)?;
             }
-            self.rows.clear();
             gap.validate()?;
             self.gap = Some(gap);
             return Ok(QueueOutcome::GapExtended);
