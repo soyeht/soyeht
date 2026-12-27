@@ -71,10 +71,10 @@ instead of reporting a success that started nothing.
   `apt remove`/`purge` removes the programs and never touches `~/.local/share/soyeht-next`. The
   `prerm` says on `remove` what ends by itself, how to drop
   the units of a person whose programs were not running, and where the data stays.
-- AppImage: `AppImage soyeht uninstall [--delete-data]` runs the same command and, only when it
-  finished here (not on `--list-*` or a hand-over from a Soyeht terminal, which keeps the programs
-  for the handed-over run and says to run the command again from outside Soyeht), deletes the
-  copied programs. The AppImage file itself is deleted by the person.
+- AppImage: `AppImage soyeht uninstall [--delete-data]` runs `soyeht` without re-copying the
+  programs and passes `--remove-app` (except for `--list-*`), so `soyeht` removes the copied
+  programs when no other profile uses them (contract 13, section 7). The AppImage file itself is
+  deleted by the person.
 
 **Dependencies are read from the programs, not remembered.** The script reads the newest glibc
 symbol version in the programs and writes `libc6 (>= X)`; it reads `DT_NEEDED` and fails on a
@@ -194,7 +194,8 @@ the same bytes for the same commit).
 - **A way out (amendment 2026-12-21).** The installer keeps `uninstall.sh`
   (`scripts/server_uninstall.sh`) beside the programs: the owner asked that an uninstall leave
   nothing, and the guide's two commands left the lingering the installer had turned on. The script
-  runs `soyeht uninstall` (with `--delete-data` when asked), removes the programs, the link and the
+  runs `soyeht --profile prod uninstall` (with `--delete-data`, `--delete-projects` and `--yes`
+  when asked), shows its report on both success and failure, removes the programs, the link and the
   folders the installer made (once empty), and turns lingering off only when the installer's marker
   says it was the installer that turned it on; when `soyeht uninstall` hands over from a Soyeht
   terminal, the programs stay for that run and the script says to run the same command again from

@@ -31,7 +31,7 @@ mod system;
 #[cfg(test)]
 mod testing;
 
-pub use app_data::{MacAppData, remove_mac_app_data};
+pub use app_data::{MacAppData, UNINSTALL_RETRY_FILE, is_own_data, remove_mac_app_data};
 pub use commands::{CommandOutput, Commands, Real, Shown};
 pub use data::{ProjectFolders, Projects, Removal, plan_removal, project_folders};
 pub use definition::Definition;

@@ -88,7 +88,7 @@ class ServerArchiveTests(unittest.TestCase):
 class ServerInstallTests(unittest.TestCase):
     """`install.sh` run as a person would, with stand-in programs that record how they were called."""
 
-    program = '#!/bin/sh\necho "$0 $*" >> "$RECORD"\n[ "$1" != uninstall ] || echo \'{"dataDeleted": false}\'\n'
+    program = '#!/bin/sh\necho "$0 $*" >> "$RECORD"\n[ "$3" != uninstall ] || echo \'{"dataDeleted": false}\'\n'
 
     def setUp(self):
         self.folder = Path(tempfile.mkdtemp())
@@ -215,7 +215,7 @@ class ServerInstallTests(unittest.TestCase):
         data.mkdir(parents=True)
         result = self.uninstall()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.recorded()[-1].split(" ", 1)[1], "uninstall")
+        self.assertEqual(self.recorded()[-1].split(" ", 1)[1], "--profile prod uninstall")
         self.assertFalse((self.home / ".local/lib/soyeht-next").exists())
         self.assertFalse(os.path.lexists(self.home / ".local/bin/soyeht"))
         self.assertTrue(data.is_dir())
@@ -247,12 +247,13 @@ class ServerInstallTests(unittest.TestCase):
         self.assertFalse((self.home / ".local/lib").exists())
 
     def test_uninstall_passes_the_data_flags_to_soyeht_and_a_refusal_removes_nothing(self):
-        self.stub("soyeht", self.program + '[ "$1" = uninstall ] && exit 2\nexit 0\n')
+        self.stub("soyeht", self.program + '[ "$3" = uninstall ] && echo \'{"error": "refused"}\' && exit 2\nexit 0\n')
         self.assertEqual(self.install("--no-service").returncode, 0)
-        result = self.uninstall("--delete-data", "--yes")
+        result = self.uninstall("--delete-data", "--delete-projects", "--yes")
         self.assertEqual(result.returncode, 1)
         self.assertIn("left in place", result.stderr)
-        self.assertEqual(self.recorded()[-1].split(" ", 1)[1], "uninstall --delete-data --yes")
+        self.assertEqual(self.recorded()[-1].split(" ", 1)[1], "--profile prod uninstall --delete-data --delete-projects --yes")
+        self.assertIn("refused", result.stdout)
         self.assertTrue((self.home / ".local/lib/soyeht-next/soyeht-engine").is_file())
         self.assertTrue((self.home / ".local/bin/soyeht").is_symlink())
 

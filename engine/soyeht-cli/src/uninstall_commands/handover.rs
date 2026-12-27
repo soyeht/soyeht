@@ -158,8 +158,11 @@ fn announcement(window_open: bool, log: &Path) -> String {
 }
 
 /// Starts `program` in a session of its own, away from the folders it deletes, writing to `log`.
+/// Windows does not delete a file a program holds open, so there the program starts without one
+/// and [`detached`] writes the log when there is something to keep.
 pub(super) fn in_a_session(program: &Path, arguments: &[&OsStr], log: &Path) -> io::Result<()> {
     let folder = std::env::temp_dir();
+    let log = (!cfg!(windows)).then_some(log);
     soyeht_platform::process::detached::spawn_detached_in(&folder, program, arguments, log)
         .map(drop)
 }

@@ -373,14 +373,19 @@ begin
     'Live ''soyeht*'' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } } }');
 end;
 
-function WindowRuns(): Boolean;
+function WindowCheck(): Integer;
 begin
   SetEnvironmentVariable('SOYEHT_END_FOLDER', ExpandConstant('{app}'));
   Result := RunScript(
     '$d = $env:SOYEHT_END_FOLDER.TrimEnd([char]92) + [char]92; ' +
     'if (Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and ' +
     '$_.ExecutablePath.StartsWith($d, [StringComparison]::OrdinalIgnoreCase) -and $_.Name -like ''soyeht-desktop*'' }) ' +
-    '{ exit 1 } else { exit 0 }') = 1;
+    '{ exit 1 } else { exit 0 }');
+end;
+
+function WindowRuns(): Boolean;
+begin
+  Result := WindowCheck() = 1;
 end;
 
 // The protocol a moved-aside supervisor speaks, '' when it cannot say.
@@ -455,15 +460,16 @@ end;
 // ---- uninstall ----------------------------------------------------------------------------
 
 // Whether a window of the install folder is still open after a few seconds: the one whose button
-// opened this uninstaller ends by itself.
-function WindowStays(): Boolean;
+// opened this uninstaller ends by itself. 1 is open and 0 closed;
+// anything else is a check that did not work.
+function WindowStays(): Integer;
 var
   Look: Integer;
 begin
   for Look := 1 to WindowLooks do
   begin
-    Result := WindowRuns();
-    if not Result then
+    Result := WindowCheck();
+    if Result <> 1 then
       exit;
     Sleep(500);
   end;
@@ -473,12 +479,29 @@ end;
 // is the person's to close, and Cancel changes nothing. A silent run has nobody to ask and ends
 // it with the rest (CurUninstallStepChanged).
 function InitializeUninstall(): Boolean;
+var
+  State: Integer;
 begin
   Result := True;
-  while WindowStays() do
+  while True do
   begin
-    if UninstallSilent() then
+    State := WindowStays();
+    if State = 0 then
       exit;
+    if UninstallSilent() then
+    begin
+      if State <> 1 then
+        Log('the check for open windows ended with ' + IntToStr(State) + '; the silent uninstall goes on');
+      exit;
+    end;
+    if State <> 1 then
+    begin
+      Log('the check for open windows ended with ' + IntToStr(State) + '; asking');
+      if SuppressibleMsgBox('{#AppName} may still be open, and text that is not saved in it would be lost. ' +
+        'Close it, then press Retry to continue, or Cancel.', mbConfirmation, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
+        Result := False;
+      exit;
+    end;
     if SuppressibleMsgBox('A {#AppName} window is open. Text that is not saved in it would be lost. ' +
       'Close it, then press Retry.', mbConfirmation, MB_RETRYCANCEL, IDCANCEL) <> IDRETRY then
     begin
