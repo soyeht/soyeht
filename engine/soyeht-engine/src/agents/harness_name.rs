@@ -4,15 +4,16 @@
 //! name and the label its panes carry) and no table of nicknames exists beside it.
 
 use super::{
+    catalog::{self, SetupProbe},
     naming::harness_label,
-    registry::{self, BUILTIN_PREFIX},
+    registry::{self, BUILTIN_PREFIX, PreparedHarness},
 };
 use crate::{
     core::Core,
     errors::{self, Result},
 };
 use soyeht_protocol::HarnessLaunch;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
 /// Words a name may carry or lack: "Claude Code" and "Claude" are one harness, as "codex-acp"
 /// and "Codex" are.
@@ -61,58 +62,117 @@ fn described(launches: &[HarnessLaunch]) -> String {
         .join(", ")
 }
 
-/// The id of the harness `requested` names among `launches`: an id as it is, else the one harness
-/// whose id, name or label `requested` matches (when two match, the one that is `ready`, if only
-/// one is: the catalogue holds the person's own entry beside the built-in one). A name that
-/// matches none, or still more than one, is refused with the ids it could have meant, so the
-/// caller corrects itself in one step.
-fn pick(
-    launches: &[HarnessLaunch],
-    requested: &str,
-    ready: impl Fn(&str) -> bool,
-) -> Result<String> {
-    if let Some(launch) = launches.iter().find(|launch| launch.id == requested) {
-        return Ok(launch.id.clone());
-    }
-    let wanted = keys(requested);
-    let mut matching: Vec<HarnessLaunch> = launches
-        .iter()
-        .filter(|launch| !keys_of(launch).is_disjoint(&wanted))
-        .cloned()
-        .collect();
-    if matching.len() > 1 {
-        let usable: Vec<HarnessLaunch> = matching
-            .iter()
-            .filter(|launch| ready(&launch.id))
-            .cloned()
-            .collect();
-        if !usable.is_empty() {
-            matching = usable;
-        }
-    }
+fn unknown_error(requested: &str, launches: &[HarnessLaunch]) -> errors::Error {
     let echoed: String = requested.chars().take(ECHOED_CHARS).collect();
-    match matching.as_slice() {
-        [one] => Ok(one.id.clone()),
-        [] => Err(errors::harness_unavailable(format!(
-            "No harness is called \"{echoed}\". Use the id of one of: {}",
-            described(launches)
-        ))),
-        several => Err(errors::harness_unavailable(format!(
-            "\"{echoed}\" names more than one harness; use the id of one of: {}",
-            described(several)
-        ))),
-    }
+    errors::harness_unavailable(format!(
+        "No harness is called \"{echoed}\". Use the id of one of: {}",
+        described(launches)
+    ))
 }
 
-/// The id of the catalogue harness `requested` names (see [`pick`]).
-pub(crate) fn resolve(core: &Core, requested: &str) -> Result<String> {
-    let launches: Vec<HarnessLaunch> = registry::listed_entries(&core.directory)?
+fn ambiguous_error(requested: &str, launches: &[HarnessLaunch]) -> errors::Error {
+    let echoed: String = requested.chars().take(ECHOED_CHARS).collect();
+    errors::harness_unavailable(format!(
+        "\"{echoed}\" names more than one harness; use the id of one of: {}",
+        described(launches)
+    ))
+}
+
+fn matching_indices(launches: &[HarnessLaunch], requested: &str) -> Vec<usize> {
+    if let Some(index) = launches.iter().position(|launch| launch.id == requested) {
+        return vec![index];
+    }
+    let wanted = keys(requested);
+    launches
+        .iter()
+        .enumerate()
+        .filter(|(_, launch)| !keys_of(launch).is_disjoint(&wanted))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+/// When more than one matches, those that are ready, if any is: the catalogue holds the person's own
+/// entry beside the built-in one.
+fn narrowed<T>(matching: Vec<T>, is_ready: impl Fn(&T) -> bool) -> Vec<T> {
+    if matching.len() < 2 {
+        return matching;
+    }
+    let (ready, others): (Vec<_>, Vec<_>) = matching.into_iter().partition(is_ready);
+    if ready.is_empty() { others } else { ready }
+}
+
+/// One matching catalogue harness probed and (when its executable was found) prepared off the lock.
+struct Candidate {
+    probe: SetupProbe,
+    prepared: Option<Result<PreparedHarness>>,
+}
+
+/// What looking up a requested harness name off the lock found, to be judged under the lock.
+pub(crate) struct Lookup {
+    requested: String,
+    candidates: Vec<Candidate>,
+}
+
+/// Reads the catalogue off the lock, matches `requested` against it, and probes and prepares each
+/// matching harness so the Core lock only judges setup state.
+pub(crate) fn prepare(directory: &Path, requested: &str) -> Result<Lookup> {
+    let entries = registry::listed_entries(directory)?;
+    let launches: Vec<HarnessLaunch> = entries.iter().map(|entry| entry.launch.clone()).collect();
+    let indices = matching_indices(&launches, requested);
+    if indices.is_empty() {
+        return Err(unknown_error(requested, &launches));
+    }
+    let candidates = indices
         .into_iter()
-        .map(|entry| entry.launch)
+        .filter_map(|index| entries.get(index).cloned())
+        .map(|entry| {
+            let probe = catalog::probe_entry(entry.clone());
+            let prepared = probe.is_resolved().then(|| registry::prepare_entry(entry));
+            Candidate { probe, prepared }
+        })
         .collect();
-    pick(&launches, requested, |id| {
-        core.require_harness_ready(id).is_ok()
+    Ok(Lookup {
+        requested: requested.to_owned(),
+        candidates,
     })
+}
+
+/// Chooses the harness from `lookup` under the lock and requires it to be ready: an exact id as
+/// it is, else the one harness that matches (when two match, the one that is ready, if only one
+/// is). Refuses an ambiguous or unready harness without touching the disk.
+pub(crate) fn finish(core: &Core, lookup: Lookup) -> Result<(String, PreparedHarness)> {
+    let is_ready = |candidate: &Candidate| core.require_setup_ready(&candidate.probe).is_ok();
+    let candidates = narrowed(lookup.candidates, is_ready);
+    if candidates.len() > 1 {
+        let launches: Vec<HarnessLaunch> = candidates
+            .iter()
+            .map(|candidate| candidate.probe.launch().clone())
+            .collect();
+        return Err(ambiguous_error(&lookup.requested, &launches));
+    }
+    let Some(only) = candidates.into_iter().next() else {
+        return Err(errors::harness_unavailable("Harness is not configured"));
+    };
+    core.require_setup_ready(&only.probe)?;
+    let id = only.probe.launch().id.clone();
+    let prepared = only
+        .prepared
+        .ok_or_else(|| errors::harness_unavailable("Harness executable is unavailable"))??;
+    Ok((id, prepared))
+}
+
+/// What [`prepare`] and [`finish`] choose, for tests of the names alone.
+#[cfg(test)]
+fn pick(launches: &[HarnessLaunch], wanted: &str, ready: impl Fn(&str) -> bool) -> Result<String> {
+    let matching = matching_indices(launches, wanted)
+        .into_iter()
+        .filter_map(|index| launches.get(index).cloned())
+        .collect();
+    match narrowed(matching, |launch: &HarnessLaunch| ready(&launch.id)).as_slice() {
+        [one] => Ok(one.id.clone()),
+        [] => Err(unknown_error(wanted, launches)),
+        several => Err(ambiguous_error(wanted, several)),
+    }
 }
 
 #[cfg(test)]
