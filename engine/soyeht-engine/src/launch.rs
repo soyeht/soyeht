@@ -64,9 +64,10 @@ pub async fn run(hooks: impl FnOnce(&Path) -> Arc<dyn Hooks>) -> Result<Stop> {
         })
         .await;
     }
-    // Local clients always have loopback. Tailnet listeners follow the interfaces
-    // inside the engine (ADR 0078): a missing address is logged, reported to clients
-    // and retried, and a late address starts listening without a restart.
+    // Local clients talk over the local endpoint; loopback is skipped when another account's
+    // engine holds the port. Tailnet listeners follow the interfaces inside the engine (ADR 0078):
+    // a missing address is logged, reported to clients and retried, and a late address starts
+    // listening without a restart.
     server::run(Config {
         directory,
         profile,

@@ -104,8 +104,12 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
         admission: Admission::default(),
         catalog_tx: catalog_tx.clone(),
     };
-    for address in config.listen {
-        let listener = network::listen(address)?;
+    let fixed = network::bind_fixed(&config.listen, config.tailnet_port.is_some())?;
+    if fixed.is_empty() {
+        // Without a loopback listener, do not fall back to another engine's port in pairing links.
+        network::update_pair_address(&core, SocketAddr::from(([127, 0, 0, 1], 0))).await?;
+    }
+    for listener in fixed {
         network::update_pair_address(&core, listener.local_addr()?).await?;
         let serving = serve_tcp(listener, accept.clone(), ListenerKind::Fixed);
         tasks.spawn(async move { Ok::<(), Error>(serving.await?) });
@@ -626,5 +630,78 @@ mod tests {
         release.send(()).unwrap();
         drop(core);
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    fn test_config(directory: PathBuf, listen: SocketAddr, tailnet_port: Option<u16>) -> Config {
+        Config {
+            directory,
+            profile: &soyeht_protocol::profile::DEV,
+            listen: vec![listen],
+            tailnet_port,
+            supervisor_program: None,
+            hooks: Arc::new(crate::hooks::NoHooks),
+        }
+    }
+
+    // Two threads: on Windows `connect` blocks until the engine has proved itself.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn engine_starts_when_profile_port_is_taken_and_explicit_listen_fails() {
+        let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = occupied.local_addr().unwrap();
+        let explicit_dir =
+            std::env::temp_dir().join(format!("soyeht-listen-taken-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&explicit_dir).unwrap();
+        let refused = run(test_config(explicit_dir.clone(), taken, None))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            refused,
+            Error::Io(error) if error.kind() == std::io::ErrorKind::AddrInUse
+        ));
+
+        let profile_dir =
+            std::env::temp_dir().join(format!("soyeht-profile-taken-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        let server = tokio::spawn(run(test_config(
+            profile_dir.clone(),
+            taken,
+            Some(taken.port()),
+        )));
+        let socket = profile_dir.join(ENGINE_SOCKET);
+        let welcome = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Ok(mut stream) = soyeht_platform::local::connect(&socket) {
+                    return tokio::task::spawn_blocking(move || {
+                        assert!(Frame::read_from(&mut stream).unwrap().is_some());
+                        let hello = serde_json::json!({
+                            "jsonrpc": "2.0", "id": 1, "method": "hello",
+                            "params": {"client": "t", "clientVersion": "1",
+                                "protocolVersion": 1, "capabilities": []}
+                        });
+                        Frame::Json(serde_json::to_vec(&hello).unwrap())
+                            .write_to(&mut stream)
+                            .unwrap();
+                        let Some(Frame::Json(bytes)) = Frame::read_from(&mut stream).unwrap()
+                        else {
+                            panic!("expected json reply");
+                        };
+                        serde_json::from_slice::<Value>(&bytes).unwrap()
+                    })
+                    .await
+                    .unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(welcome["result"]["role"], "human_local");
+        server.abort();
+        // ignored: the server task was aborted once the local endpoint answered.
+        let _ = server.await;
+        for directory in [explicit_dir, profile_dir] {
+            // ignored: tasks the engine left may still hold its files, which Windows then keeps.
+            let _ = std::fs::remove_dir_all(directory);
+        }
     }
 }
