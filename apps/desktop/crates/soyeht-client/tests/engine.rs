@@ -10,7 +10,10 @@ use soyeht_client::{
     editor::{EditorCommand, selection::Motion},
 };
 use soyeht_platform::local::Listener;
-use soyeht_protocol::{ErrorKind, EventName, PromptAttachmentKind, error_code, frame::Frame};
+use soyeht_protocol::{
+    ErrorKind, EventName, PromptAttachmentKind, client_policy::RECONNECT_DELAY_MS, error_code,
+    frame::Frame,
+};
 use std::path::PathBuf;
 
 #[path = "support/fake_engine.rs"]
@@ -317,8 +320,8 @@ fn an_engine_that_ends_after_a_connection_is_started_again() {
 
     let (listener, remote) = bring_up(&path);
     wait_for(&inbox, |event| matches!(event, Event::Connected(_)));
-
-    // The engine goes away: a connection was made, so the next absence is started again.
+    std::thread::sleep(std::time::Duration::from_millis(RECONNECT_DELAY_MS + 100));
+    // The engine goes away: a connection held long enough, so the next absence is started again.
     drop(remote);
     drop(listener);
     let _ = std::fs::remove_file(&path);

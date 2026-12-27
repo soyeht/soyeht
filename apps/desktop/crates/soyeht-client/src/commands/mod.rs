@@ -516,6 +516,9 @@ impl Command {
             || matches!(self, Self::Editor(crate::editor::EditorCommand::Current { .. }))
             || matches!(self, Self::Editor(write @ crate::editor::EditorCommand::Write { .. })
                 if write.failure_is_shown_by_the_pane(error))
+            // The pane was closed while its subscription waited: there is nothing left to say.
+            || matches!((self, error), (Self::Subscribe { .. }, crate::Error::Remote(refusal))
+                if refusal.data.kind == soyeht_protocol::ErrorKind::NotFound)
     }
 
     /// The wait before the command is sent, when it has one.
@@ -526,18 +529,22 @@ impl Command {
         }
     }
 
-    /// The worker that runs the command. A folder listing has one of its own: it can wait seconds
-    /// on a question on the engine's screen, and what is fetched must not wait behind it.
+    /// The worker that runs the command. Typing has its own lane so it never waits behind any
+    /// other command. A subscription has one too: fifty of them follow a reconnection and must not
+    /// delay what the person does, and a new terminal must not wait behind a slow fetch. A folder
+    /// listing has one because it can wait seconds on a question on the engine's screen.
     pub(crate) fn lane(&self) -> Lane {
         match self {
+            Self::Input { .. } => Lane::Input,
+            Self::Subscribe { .. } => Lane::Streams,
             Self::ListFolder { .. } => Lane::Listings,
             _ if self.is_background() => Lane::Fetches,
             _ => Lane::Commands,
         }
     }
 
-    /// Fetches that the interface does not wait on. They run apart from the commands that carry
-    /// the person's typing, so a burst of them never delays a keystroke.
+    /// Fetches that the interface does not wait on. They run apart from what the person does, so a
+    /// burst of them never delays it.
     pub fn is_background(&self) -> bool {
         matches!(
             self,
@@ -566,7 +573,9 @@ impl Command {
 /// Which of a connection's workers runs a command; each takes its own in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lane {
+    Input,
     Commands,
+    Streams,
     Fetches,
     Listings,
 }

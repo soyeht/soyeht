@@ -14,12 +14,18 @@ use crate::{
     reconnect::Backoff,
     session::EventSink,
 };
-use soyeht_protocol::{ErrorKind, client_policy::DEVICE_CONNECTION_LIMIT};
+use soyeht_protocol::{
+    ErrorKind,
+    client_policy::{DEVICE_CONNECTION_LIMIT, RECONNECT_DELAY_MS},
+};
 use std::{
     path::Path,
     sync::atomic::Ordering,
     time::{Duration, Instant},
 };
+
+/// How long a subscribed connection must hold before backoff and autostart reset.
+const HEALTHY_CONNECTION: Duration = Duration::from_millis(RECONNECT_DELAY_MS);
 
 pub(super) fn supervise(
     target: &Target,
@@ -47,16 +53,12 @@ pub(super) fn supervise(
             error: ended,
             route,
             held,
+            held_for,
         } = run_connection(target, client, events, shared);
-        if shared.rpc().is_some() {
+        if held_for.is_some_and(|duration| duration >= HEALTHY_CONNECTION) {
             last_end = None;
         }
-        note_connection(
-            shared.rpc().is_some(),
-            &mut backoff,
-            &mut may_start,
-            &mut watch,
-        );
+        note_connection(held_for, &mut backoff, &mut may_start, &mut watch);
         shared.set(None);
         shared.disarm();
         shared.connected.store(false, Ordering::Relaxed);
@@ -147,18 +149,21 @@ pub(super) fn settle_service_change(shared: &Shared) -> bool {
     shared.service_changed.swap(false, Ordering::Relaxed)
 }
 
-/// What a finished connection changes: one that was made resets the wait, allows the next start
-/// of an engine and is an engine that answered this window.
+/// What a finished connection changes: one whose feed was accepted counts as an engine that
+/// answered this window, and one that held long enough resets the wait and allows the next start.
 pub(super) fn note_connection(
-    made: bool,
+    held_for: Option<Duration>,
     backoff: &mut Backoff,
     may_start: &mut bool,
     watch: &mut Watch,
 ) {
-    if made {
+    let Some(duration) = held_for else {
+        return;
+    };
+    watch.engine_answered();
+    if duration >= HEALTHY_CONNECTION {
         backoff.reset();
         *may_start = true;
-        watch.engine_answered();
     }
 }
 

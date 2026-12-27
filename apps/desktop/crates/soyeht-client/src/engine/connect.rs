@@ -17,6 +17,7 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 
 /// Where the connection goes: the engine on this computer, the one a paired device dials, or the
@@ -44,6 +45,8 @@ pub(super) struct Ended {
     /// The connection was closed before the client said anything but what it says first, because
     /// of which engine answered (or because the set of machines held it). The person decides.
     pub(super) held: Option<Held>,
+    /// How long the connection stayed up after `events.subscribe` succeeded; none when it did not.
+    pub(super) held_for: Option<Duration>,
 }
 
 impl From<Error> for Ended {
@@ -52,6 +55,7 @@ impl From<Error> for Ended {
             error,
             route: None,
             held: None,
+            held_for: None,
         }
     }
 }
@@ -83,7 +87,7 @@ pub(super) fn run_connection(
         .clone()
         .filter(|_| target.is_local())
         .filter(|_| !shared.host_refused.swap(false, Ordering::Relaxed));
-    let (error, admission) = serve(target, link, client, events, shared, host);
+    let (error, admission, held_for) = serve(target, link, client, events, shared, host);
     // The `ssh` of the route ends with the route.
     drop(ssh);
     let route = match target {
@@ -94,7 +98,12 @@ pub(super) fn run_connection(
     .map(|reason| RouteEnd { reason, kind: None });
     // A hold the set of machines put on this connection while it was up ends it the same way.
     let held = admission.or_else(|| shared.take_hold());
-    Ended { error, route, held }
+    Ended {
+        error,
+        route,
+        held,
+        held_for,
+    }
 }
 
 /// How a route that was up ended: lost, or refused for its version.
@@ -155,18 +164,18 @@ fn serve(
     events: &EventSink,
     shared: &Shared,
     host: Option<Arc<Host>>,
-) -> (Error, Option<Held>) {
+) -> (Error, Option<Held>, Option<Duration>) {
+    // A hold, wake or stop can close the connection from here on, the greeting included.
+    shared.arm(Arc::clone(&link.close));
     let session = match Session::open(link, events.clone(), host, Arc::clone(&shared.moves)) {
         Ok(session) => session,
-        Err(error) => return (error, None),
+        Err(error) => return (error, None, None),
     };
-    // A hold can close the connection from here on, a handshake that is not over included.
-    shared.arm(&session.rpc);
     // Which engine answered is checked before `hello`: a connection that is held says nothing.
     if let Some(Admission::Hold(held)) = shared.gate.as_ref().map(|gate| gate(session.engine_id()))
     {
         session.rpc.close();
-        return (session.wait(), Some(held));
+        return (session.wait(), Some(held), None);
     }
     let handshake = match target {
         Target::Local(_) | Target::Ssh { .. } => session.handshake(client),
@@ -200,7 +209,10 @@ fn serve(
         session.subscribe_events(since)
     });
     match started {
-        Ok(()) => (session.wait(), None),
+        Ok(()) => {
+            let subscribed_at = Instant::now();
+            (session.wait(), None, Some(subscribed_at.elapsed()))
+        }
         Err(error) => {
             session.rpc.close();
             let reader = session.wait();
@@ -214,7 +226,7 @@ fn serve(
             } else {
                 error
             };
-            (explained, None)
+            (explained, None, None)
         }
     }
 }

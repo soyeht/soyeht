@@ -771,3 +771,16 @@ fn creating_a_skill_carries_its_ticket_in_the_answer() {
         Some(Event::SkillCreated { ticket: 9 })
     ));
 }
+
+#[test]
+fn commands_for_typing_and_for_subscriptions_have_lanes_of_their_own() {
+    assert_eq!(input("p", "x").lane(), Lane::Input);
+    let subscribe = Command::Subscribe {
+        pane_id: "p".into(),
+    };
+    assert_eq!(subscribe.lane(), Lane::Streams);
+    // One that comes after its pane was closed is no problem to show.
+    let refused = |kind| subscribe.failure_is_shown_in_place(&crate::testing::refused(kind));
+    assert!(refused(soyeht_protocol::ErrorKind::NotFound));
+    assert!(!refused(soyeht_protocol::ErrorKind::InternalError));
+}

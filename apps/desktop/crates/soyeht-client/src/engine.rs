@@ -24,21 +24,20 @@ use crate::{
     device::Credential,
     editor,
     event::Event,
-    folder_picker,
-    input_send::PaneInputs,
-    keep_awake,
+    folder_picker, keep_awake,
     machines::{self, Gate, Held},
     r#move::Inbox,
     paging, pairing, preferences,
     rpc::Rpc,
     session::EventSink,
     state::State,
+    transport::Closer,
     web_host::Host,
     writing,
 };
 use soyeht_platform::log::Failure;
 use soyeht_protocol::{
-    EngineStatusParams, PaneInputResult, Request,
+    EngineStatusParams, Request,
     client_policy::{self, CLIENT_NAME_DESKTOP, CLIENT_NAME_DESKTOP_DEV},
 };
 use std::{
@@ -46,7 +45,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
     time::Duration,
@@ -68,6 +67,12 @@ const EVENT_QUEUE: usize = 1024;
 #[derive(Default)]
 struct Shared {
     rpc: Mutex<Option<Arc<Rpc>>>,
+    /// The number of the last request that opens something, and that number when a connection was
+    /// last lost: the window forgot the requests up to it (`State::disconnected`), so one that
+    /// still waits in a queue is refused, and does not open on the next connection what the
+    /// person may have asked for again.
+    last_ticket: AtomicU64,
+    lost_ticket: AtomicU64,
     stopped: Arc<AtomicBool>,
     /// The browser of this window, which answers the engine's `web.command`; none when the window
     /// has no web view.
@@ -99,9 +104,9 @@ struct Shared {
     nudged: AtomicBool,
     /// A connection is open, or being opened, and none of the requests above means anything to it.
     connected: AtomicBool,
-    /// The connection being opened or served, which a hold closes at any point of it, the
-    /// handshake included.
-    closer: Mutex<Option<Arc<Rpc>>>,
+    /// The connection being opened or served, which a hold, wake or stop closes at any point of
+    /// it, the greeting and handshake included.
+    closer: Mutex<Option<Closer>>,
     /// The engine of the last connection offered `pairing-code`: it asks for the person's code, and
     /// applies the rules that come with it (ADR 0164).
     asks_for_code: AtomicBool,
@@ -131,20 +136,47 @@ impl Shared {
     }
 
     fn set(&self, rpc: Option<Arc<Rpc>>) {
+        if rpc.is_none() {
+            self.lost_ticket
+                .store(self.last_ticket.load(Ordering::Acquire), Ordering::Release);
+        } else {
+            // A wake during the handshake that just ended asks for nothing more.
+            self.nudged.store(false, Ordering::Relaxed);
+        }
         *self.rpc.lock().unwrap_or_else(PoisonError::into_inner) = rpc;
     }
 
-    /// Makes `rpc` the connection a hold closes. A hold that came before is acted on now: the
-    /// hold and this publish meet in one of the two orders, and either way one sees the other.
-    fn arm(&self, rpc: &Arc<Rpc>) {
-        *self.closer.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(rpc));
-        if self
-            .held
+    /// Whether `command` opens something and was asked of a connection that is gone.
+    fn is_forgotten(&self, command: &Command) -> bool {
+        command
+            .ticket()
+            .is_some_and(|ticket| ticket <= self.lost_ticket.load(Ordering::Acquire))
+    }
+
+    /// Makes `closer` the connection a hold, wake or stop closes. One that came before is acted on
+    /// now, so the two orders cannot miss each other.
+    fn arm(&self, closer: Closer) {
+        *self.closer.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&closer));
+        if self.stopped.load(Ordering::Relaxed)
+            || self.nudged.load(Ordering::Relaxed)
+            || self
+                .held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
+        {
+            closer();
+        }
+    }
+
+    fn close_current(&self) {
+        let closer = self
+            .closer
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
-        {
-            rpc.close();
+            .clone();
+        if let Some(close) = closer {
+            close();
         }
     }
 
@@ -345,9 +377,9 @@ impl Engine {
     /// alone, and none ends it and dials at once.
     pub fn wake(&self) {
         let Some(rpc) = self.shared.rpc() else {
-            if !self.shared.connected.load(Ordering::Relaxed) {
-                self.shared.nudged.store(true, Ordering::Relaxed);
-            }
+            // Abort a stuck greeting/handshake too, and ask the supervisor to dial at once.
+            self.shared.nudged.store(true, Ordering::Relaxed);
+            self.shared.close_current();
             return;
         };
         let shared = Arc::clone(&self.shared);
@@ -404,6 +436,7 @@ impl Engine {
     /// Ends the connection and stops reconnecting.
     pub fn stop(&self) {
         self.shared.stopped.store(true, Ordering::Relaxed);
+        self.shared.close_current();
         self.resync();
     }
 }
@@ -417,15 +450,7 @@ pub struct Holder(Arc<Shared>);
 impl Holder {
     pub fn hold(&self, held: Held) {
         *self.0.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(held);
-        let closer = self
-            .0
-            .closer
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(rpc) = closer {
-            rpc.close();
-        }
+        self.0.close_current();
     }
 }
 
@@ -456,31 +481,15 @@ impl Drop for Engine {
     }
 }
 
-/// The next command, pruning the senders of panes that have gone quiet while it waits.
-fn next_command(queue: &mpsc::Receiver<Command>, inputs: &mut PaneInputs) -> Option<Command> {
-    loop {
-        let Some(wait) = inputs.next_prune() else {
-            // ignored: every sender is gone: the application is quitting.
-            return queue.recv().ok();
-        };
-        match queue.recv_timeout(wait) {
-            Ok(command) => return Some(command),
-            Err(mpsc::RecvTimeoutError::Timeout) => inputs.prune_idle(),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return None,
-        }
-    }
-}
-
 fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Arc<Shared>) {
     let mut carry = None;
-    let mut inputs = pane_inputs(events, shared);
     loop {
         let next = match carry.take() {
             Some(command) => command,
-            None => match next_command(queue, &mut inputs) {
-                Some(command) => command,
-                // Every sender is gone: the application is quitting.
-                None => return,
+            None => match queue.recv() {
+                Ok(command) => command,
+                // ignored: every sender is gone: the application is quitting.
+                Err(_) => return,
             },
         };
         let command = commands::coalesce(next, queue, &mut carry);
@@ -488,23 +497,6 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Arc<Shared
             remote::without_local_face(command)
         } else {
             command
-        };
-        // Typing goes to a sender of the pane's own, so a terminal that takes no input holds
-        // back neither the commands behind it nor another pane's keys.
-        let command = match command {
-            Command::Input { pane_id, bytes } => {
-                if let Err(error) = inputs.send(&pane_id, bytes)
-                    && !report(events, &error)
-                {
-                    return;
-                }
-                continue;
-            }
-            Command::ClosePane { pane_id } => {
-                inputs.close(&pane_id);
-                Command::ClosePane { pane_id }
-            }
-            other => other,
         };
         match packages::run(shared, &command, events) {
             Some(true) => continue,
@@ -517,6 +509,7 @@ fn work(queue: &mpsc::Receiver<Command>, events: &EventSink, shared: &Arc<Shared
             .flatten();
         let outcome = match (refused, shared.rpc()) {
             (Some(words), _) => Err(Error::NotOffered(words)),
+            _ if shared.is_forgotten(&command) => Err(Error::Disconnected),
             (None, Some(rpc)) => execute(&rpc, &command),
             (None, None) => Err(Error::Disconnected),
         };
@@ -608,28 +601,6 @@ fn execute(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
     }
 }
 
-/// The senders of the typing of each pane: each request goes to the engine on the connection the
-/// application has when it is sent, retried with the same idempotency key on connection loss or
-/// timeout (`input_send`).
-fn pane_inputs(events: &EventSink, shared: &Arc<Shared>) -> PaneInputs {
-    let for_deliver = Arc::clone(shared);
-    let for_connected = Arc::clone(shared);
-    let events = events.clone();
-    PaneInputs::new(
-        move |request| {
-            let rpc = for_deliver.rpc().ok_or(Error::Disconnected)?;
-            let result = rpc.call(request)?;
-            let accepted = serde_json::from_value::<PaneInputResult>(result)?.accepted_bytes;
-            Ok(usize::try_from(accepted).unwrap_or(usize::MAX))
-        },
-        move || for_connected.rpc().is_some_and(|rpc| !rpc.is_lost()),
-        move |error| {
-            // Nobody is left to tell when the application is gone.
-            report(&events, error);
-        },
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -656,15 +627,29 @@ mod tests {
         backoff.next();
         let mut may_start = false;
         // Nothing connected: nothing changes, and the data deleted is not an uninstall yet.
-        note_connection(false, &mut backoff, &mut may_start, &mut watch);
+        note_connection(None, &mut backoff, &mut may_start, &mut watch);
         std::fs::remove_file(directory.join(soyeht_platform::fs::ENGINE_LOCK)).unwrap();
         assert!(!may_start);
         assert!(!watch.uninstalled());
-        // A connection that was made.
-        note_connection(true, &mut backoff, &mut may_start, &mut watch);
+        // A connection that dropped too soon counts as an engine, without resetting backoff.
+        note_connection(
+            Some(Duration::from_millis(100)),
+            &mut backoff,
+            &mut may_start,
+            &mut watch,
+        );
+        assert!(!may_start);
+        assert!(watch.uninstalled(), "the window had an engine");
+        assert_ne!(backoff.next(), first);
+        // A connection that held long enough resets both backoff and autostart.
+        note_connection(
+            Some(Duration::from_millis(client_policy::RECONNECT_DELAY_MS)),
+            &mut backoff,
+            &mut may_start,
+            &mut watch,
+        );
         assert!(may_start);
         assert_eq!(backoff.next(), first);
-        assert!(watch.uninstalled(), "the window had an engine");
         std::fs::remove_dir_all(&directory).unwrap();
     }
 
