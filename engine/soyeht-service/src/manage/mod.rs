@@ -193,6 +193,7 @@ impl<'a, C: Commands> Manager<'a, C> {
             soyeht_platform::log::failure("service.uninstall_marker_failed", &error);
         }
         let mut deferred = None;
+        let mut ended_any = false;
         for component in ordered(components).into_iter().rev() {
             let unregistered = match self.layout.system {
                 System::Macos => self.launchd_uninstall(component),
@@ -201,14 +202,18 @@ impl<'a, C: Commands> Manager<'a, C> {
             };
             // A registration that cannot be removed still leaves the program to end, and the
             // other component to unregister.
-            let ended = self.end_running(component);
+            let ended = self.end_running(component).map(|ended| ended_any |= ended);
             for failure in [unregistered, ended] {
                 if let Err(error) = failure {
                     deferred.get_or_insert(error);
                 }
             }
         }
-        if unseen_units && let Err(error) = self.stayed_down(components) {
+        // One that was between two starts was not ended here, so all are looked at.
+        if unseen
+            && (unseen_units || ended_any)
+            && let Err(error) = self.stayed_down(components)
+        {
             deferred.get_or_insert(error);
         }
         // The task is gone, so nothing starts the engine again to put the system's settings
@@ -266,9 +271,9 @@ impl<'a, C: Commands> Manager<'a, C> {
     /// [`Error::StillRunning`] when the program still holds its lock after the wait, or holds it
     /// without a process to ask (a program of an older build, which wrote none); the system's
     /// error when the process cannot be asked (another account's, or one that is exiting).
-    fn end_running(&self, component: Component) -> Result<()> {
+    fn end_running(&self, component: Component) -> Result<bool> {
         if !self.program_runs(component)? {
-            return Ok(());
+            return Ok(false);
         }
         let Some(process) =
             soyeht_platform::fs::singleton_process(&self.layout.data, component.lock())?
@@ -277,13 +282,13 @@ impl<'a, C: Commands> Manager<'a, C> {
             return if self.program_runs(component)? {
                 Err(Error::StillRunning)
             } else {
-                Ok(())
+                Ok(false)
             };
         };
         match self.commands.terminate(process) {
             Ok(()) => {}
             // Ended between the lock and the request.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.into()),
         }
         soyeht_platform::log::event("service.program_ended", &[("component", component.name())]);
@@ -295,7 +300,7 @@ impl<'a, C: Commands> Manager<'a, C> {
             self.commands.pause(END_POLL);
             waited += END_POLL;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Starts each registered component, the supervisor first. A component that already runs is

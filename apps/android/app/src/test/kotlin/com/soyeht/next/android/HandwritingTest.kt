@@ -16,7 +16,9 @@ import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -36,11 +38,12 @@ class HandwritingTest {
         }
     }
 
-    private class FakeReader(val log: MutableList<String>) : InkReader {
+    private class FakeReader(val log: MutableList<String>, val readGate: CompletableDeferred<Unit>? = null) : InkReader {
         var closed = false
 
         override suspend fun read(strokes: List<InkStroke>, before: String, width: Float, height: Float): String? {
             log += "read"
+            readGate?.await()
             return "word"
         }
 
@@ -60,11 +63,14 @@ class HandwritingTest {
         private var initialized = false
         private val once = Once()
         var gate: CompletableDeferred<Unit>? = null
+        var readGate: CompletableDeferred<Unit>? = null
+        var startThread: String? = null
         val readers = mutableListOf<FakeReader>()
 
         // Like the library's own initialize: it throws when called a second time in the same process.
         override fun start() {
             val work = {
+                startThread = Thread.currentThread().name
                 calls += "start"
                 check(!initialized) { "already initialized" }
                 initialized = true
@@ -94,20 +100,25 @@ class HandwritingTest {
         override suspend fun delete(model: InkModel) {
             calls += "delete"
             if (failDelete) throw IllegalStateException("no")
+            gate?.await()
             downloaded = false
         }
 
         override fun reader(model: InkModel): InkReader {
             calls += "reader"
-            return FakeReader(calls).also { readers += it }
+            return FakeReader(calls, readGate).also { readers += it }
         }
     }
 
     private val portuguese = { Locale.forLanguageTag("pt-BR") }
     private val strokes = listOf(InkStroke(listOf(InkPoint(0f, 0f, 0L), InkPoint(5f, 5f, 10L))))
 
-    private fun handwriting(choice: Remembered, engine: FakeEngine, sdk: Int = 32) =
-        Handwriting(choice, engine, portuguese, sdk, CoroutineScope(Dispatchers.Unconfined))
+    private fun handwriting(
+        choice: Remembered,
+        engine: FakeEngine,
+        sdk: Int = 32,
+        locale: () -> Locale = portuguese,
+    ) = Handwriting(choice, engine, locale, sdk, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
 
     @Test
     fun whileOffNothingIsCalledNotAtConstructionNorForAnyEntryPoint() = runBlocking {
@@ -314,7 +325,7 @@ class HandwritingTest {
             override suspend fun delete(model: InkModel) = Unit
             override fun reader(model: InkModel): InkReader = FakeReader(mutableListOf())
         }
-        val handwriting = Handwriting(Remembered(), engine, portuguese, sdk = 32, CoroutineScope(Dispatchers.Unconfined))
+        val handwriting = Handwriting(Remembered(), engine, portuguese, sdk = 32, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         handwriting.enable(true)
         assertEquals(ModelState.Failed(Step.Check), handwriting.state)
         cancelNext = false
@@ -327,5 +338,53 @@ class HandwritingTest {
         cancelNext = false
         handwriting.retry()
         assertEquals(ModelState.Installed, handwriting.state)
+    }
+
+    @Test
+    fun languageChangeResolvesAgainAndClosesTheOldReader() = runBlocking {
+        var current = Locale.US
+        val engine = FakeEngine(models = setOf("en", "pt")).apply { downloaded = true }
+        val handwriting = handwriting(Remembered(), engine, locale = { current })
+        handwriting.enable(true)
+        assertEquals("word", handwriting.recognize(strokes, "", 100f, 100f))
+        val oldReader = engine.readers.single()
+        current = Locale.forLanguageTag("pt-BR")
+        handwriting.refresh()
+        assertTrue(oldReader.closed)
+        assertEquals(Locale.forLanguageTag("pt").getDisplayLanguage(current), handwriting.language)
+    }
+
+    @Test
+    fun startRunsOffTheCallerThreadOnceAndBeforeModelLookup() = runBlocking {
+        val caller = Thread.currentThread().name
+        val engine = FakeEngine()
+        val handwriting = Handwriting(Remembered(), engine, portuguese, sdk = 32, this, Dispatchers.IO)
+        handwriting.enable(true)
+        while (handwriting.state == ModelState.Checking) yield()
+        assertNotEquals(caller, engine.startThread)
+        assertEquals("start", engine.calls.first())
+        handwriting.refresh()
+        assertEquals(1, engine.calls.count { it == "start" })
+    }
+
+    @Test
+    fun removeIsNotReadyAndWaitsForInFlightRecognitionBeforeClosingReader() = runBlocking {
+        val readGate = CompletableDeferred<Unit>()
+        val deleteGate = CompletableDeferred<Unit>()
+        val engine = FakeEngine().apply { downloaded = true; this.readGate = readGate }
+        val handwriting = handwriting(Remembered(), engine)
+        handwriting.enable(true)
+        val inFlight = async { handwriting.recognize(strokes, "", 100f, 100f) }
+        yield()
+        engine.gate = deleteGate
+        handwriting.remove()
+        assertFalse(handwriting.ready)
+        assertNull(handwriting.recognize(strokes, "", 100f, 100f))
+        assertFalse(engine.readers.single().closed)
+        readGate.complete(Unit)
+        assertEquals("word", inFlight.await())
+        assertTrue(engine.readers.single().closed)
+        deleteGate.complete(Unit)
+        assertEquals(ModelState.NotInstalled, handwriting.state)
     }
 }

@@ -1,7 +1,7 @@
 //! What can go wrong between the person's choice and the picture that comes back. Every variant
 //! names a cause the person or the agent can act on, and none carries a key or a path.
 
-use std::{fmt, io};
+use std::{fmt, io, time::Duration};
 
 #[derive(Debug)]
 pub enum Error {
@@ -33,8 +33,8 @@ pub enum Error {
     },
     /// The service refused the key.
     Unauthorized,
-    /// The service asked to slow down.
-    RateLimited,
+    /// The service asked to slow down, for this long when it said so.
+    RateLimited(Option<Duration>),
     /// The service answered with an error. `reason` is the short text it gave, when it gave one.
     Provider { status: u16, reason: Option<String> },
     /// The service could not be reached, or curl failed before an answer.
@@ -85,7 +85,7 @@ store it with `soyeht avatar key set PROVIDER --endpoint ADDRESS`",
                 "The picture is {width}x{height}; this provider needs both sides to be a multiple of {multiple}"
             ),
             Self::Unauthorized => formatter.write_str("The service refused the key"),
-            Self::RateLimited => {
+            Self::RateLimited(_) => {
                 formatter.write_str("The service asked to slow down; try again later")
             }
             Self::Provider {
@@ -158,9 +158,10 @@ impl Error {
             Self::SourceSize { .. } => "picture_size",
             Self::Picture(_) => "picture",
             Self::Unreachable => "provider_unreachable",
-            Self::RateLimited | Self::Provider { .. } | Self::BadResponse(_) | Self::JobFailed => {
-                "provider_failed"
-            }
+            Self::RateLimited(_)
+            | Self::Provider { .. }
+            | Self::BadResponse(_)
+            | Self::JobFailed => "provider_failed",
             Self::TimedOut => "timed_out",
             Self::UnknownFrame(_) | Self::Data(_) | Self::Io(_) => "io",
         }
@@ -190,7 +191,7 @@ mod tests {
                 multiple: 16,
             },
             Error::Unauthorized,
-            Error::RateLimited,
+            Error::RateLimited(None),
             Error::Provider {
                 status: 500,
                 reason: None,

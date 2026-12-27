@@ -158,8 +158,23 @@ pub(super) fn plan(
 }
 
 impl AppFiles {
-    /// Whether something was removed.
-    pub(super) fn remove(&self, commands: &impl Commands) -> Result<bool> {
+    /// Whether something was removed, and why it stayed when another profile still uses it.
+    pub(super) fn remove(
+        &self,
+        layout: &Layout,
+        base: &Path,
+        commands: &impl Commands,
+    ) -> Result<(bool, Option<String>)> {
+        self.remove_checking(layout, base, commands, process_exe)
+    }
+
+    pub(super) fn remove_checking(
+        &self,
+        layout: &Layout,
+        base: &Path,
+        commands: &impl Commands,
+        exe_of: impl Fn(u32) -> Option<PathBuf>,
+    ) -> Result<(bool, Option<String>)> {
         match self {
             Self::Bundle(bundle) => {
                 let path = bundle
@@ -168,7 +183,7 @@ impl AppFiles {
                 // The system's own tool, so the person can put the app back from the Trash.
                 let output = commands.run("/usr/bin/trash", &[path])?;
                 if output.success {
-                    Ok(true)
+                    Ok((true, None))
                 } else {
                     Err(invalid("The app could not be moved to the Trash"))
                 }
@@ -176,13 +191,92 @@ impl AppFiles {
             Self::CopiedPrograms(folder) => {
                 // A link is not followed: only the folder AppRun made is removed.
                 if !fs::symlink_metadata(folder)?.is_dir() {
-                    return Ok(false);
+                    return Ok((false, None));
+                }
+                if let Some(other) = other_profile_using(layout, base, folder, exe_of) {
+                    return Ok((
+                        false,
+                        Some(format!(
+                            "the copied programs in {} were kept because the {other} profile still uses them",
+                            folder.display()
+                        )),
+                    ));
                 }
                 fs::remove_dir_all(folder)?;
-                Ok(true)
+                Ok((true, None))
             }
         }
     }
+}
+
+/// The name of another profile that still uses the copied programs in `folder`: a registered
+/// systemd unit of it points in there, or a running program of it (engine, supervisor or open
+/// window) runs from there. The folder of the programs is not enough to look at: an update moves
+/// the old ones aside while they run.
+fn other_profile_using(
+    layout: &Layout,
+    base: &Path,
+    folder: &Path,
+    exe_of: impl Fn(u32) -> Option<PathBuf>,
+) -> Option<&'static str> {
+    let folder = resolved(folder);
+    let unit_dir =
+        soyeht_platform::program::unit::user_directory(&layout.home, layout.config_home.as_deref());
+    for profile in soyeht_protocol::profile::PROFILES
+        .iter()
+        .filter(|profile| profile.name != layout.profile.name)
+    {
+        for unit in [profile.engine_systemd_unit, profile.ptyd_systemd_unit] {
+            match fs::read_to_string(unit_dir.join(unit)) {
+                Ok(text) => {
+                    if soyeht_platform::program::unit::program_of(&text)
+                        .is_some_and(|program| resolved(Path::new(&program)).starts_with(&folder))
+                    {
+                        return Some(profile.name);
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    soyeht_platform::log::failure("uninstall.unit_unreadable", &error);
+                    return Some(profile.name);
+                }
+            }
+        }
+        let Ok(other_data) =
+            soyeht_protocol::data_directory::data_directory(profile, Some(base.to_path_buf()))
+        else {
+            continue;
+        };
+        let mut other_layout = layout.clone();
+        other_layout.profile = profile;
+        other_layout.data = other_data;
+        if running_from(&other_layout, &folder, &exe_of) {
+            return Some(profile.name);
+        }
+    }
+    None
+}
+
+fn running_from(layout: &Layout, folder: &Path, exe_of: &impl Fn(u32) -> Option<PathBuf>) -> bool {
+    let mut pids = Vec::new();
+    for lock in [
+        soyeht_platform::fs::PTYD_LOCK,
+        soyeht_platform::fs::ENGINE_LOCK,
+    ] {
+        if let Ok(Some(pid)) = soyeht_platform::fs::singleton_process(&layout.data, lock) {
+            pids.push(pid);
+        }
+    }
+    if let Ok(windows) = super::open_windows(layout, 0) {
+        pids.extend(windows);
+    }
+    pids.into_iter()
+        .any(|pid| exe_of(pid).is_some_and(|exe| resolved(&exe).starts_with(folder)))
+}
+
+fn process_exe(pid: u32) -> Option<PathBuf> {
+    // ignored: a process that ended or cannot be inspected is skipped here.
+    fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
 /// The folder of the programs of this profile's app, when the program at `executable` is one of
