@@ -11,8 +11,14 @@ use std::time::Duration;
 const MAX_RESPONSE_BYTES: usize = 48 * 1024 * 1024;
 /// Longest text of the service's own error message that is kept.
 const REASON_CHARS: usize = 200;
-/// `curl`'s exit code for its own timeout.
+/// `curl` exit codes for timeout, cut transfer, non-HTTP reply, and oversized answer.
+const CURL_UNSUPPORTED_OR_HTTP09: i32 = 1;
+const CURL_WEIRD_SERVER_REPLY: i32 = 8;
+const CURL_PARTIAL_FILE: i32 = 18;
 const CURL_TIMED_OUT: i32 = 28;
+const CURL_GOT_NOTHING: i32 = 52;
+const CURL_RECV_ERROR: i32 = 56;
+const CURL_FILESIZE_EXCEEDED: i32 = 63;
 
 pub(crate) fn invalid(_: Invalid) -> Error {
     Error::InvalidRequest("a value curl cannot be given")
@@ -31,17 +37,35 @@ pub(crate) fn request(url: &str, https_only: bool) -> Result<Request> {
 /// Sends `request` and returns the body of a success. `key` is the key the request carries, so
 /// that the service's own words never repeat it.
 pub(crate) fn send(request: Request, key: Option<&Secret>, timeout: Duration) -> Result<Vec<u8>> {
+    send_limited(request, key, timeout, MAX_RESPONSE_BYTES)
+}
+
+fn send_limited(
+    request: Request,
+    key: Option<&Secret>,
+    timeout: Duration,
+    max_bytes: usize,
+) -> Result<Vec<u8>> {
     let response = request
-        .send(&curl::system_program(), timeout, MAX_RESPONSE_BYTES)
+        .send(&curl::system_program(), timeout, max_bytes)
         .map_err(|error| match error {
             SendError::Exit(Some(CURL_TIMED_OUT)) => Error::TimedOut,
+            SendError::Exit(Some(CURL_PARTIAL_FILE | CURL_GOT_NOTHING | CURL_RECV_ERROR)) => {
+                Error::BadResponse("the answer was cut off")
+            }
+            SendError::Exit(Some(CURL_FILESIZE_EXCEEDED))
+            | SendError::Run(soyeht_process::Error::OutputTooLarge { .. }) => {
+                Error::BadResponse("the answer was too large")
+            }
+            SendError::Exit(Some(CURL_UNSUPPORTED_OR_HTTP09 | CURL_WEIRD_SERVER_REPLY))
+            | SendError::Malformed => Error::BadResponse("not an HTTP answer"),
             SendError::Run(error) if error.timed_out() => Error::TimedOut,
-            SendError::Run(_) | SendError::Exit(_) | SendError::Malformed => Error::Unreachable,
+            SendError::Run(_) | SendError::Exit(_) => Error::Unreachable,
         })?;
     match response.status {
         200..=299 => Ok(response.body),
         401 | 403 => Err(Error::Unauthorized),
-        429 => Err(Error::RateLimited),
+        429 => Err(Error::RateLimited(retry_after(&response.body))),
         status => Err(Error::Provider {
             status,
             reason: reason(&response.body, key),
@@ -57,6 +81,17 @@ pub(crate) fn send_json(
 ) -> Result<Value> {
     serde_json::from_slice(&send(request, key, timeout)?)
         .map_err(|_| Error::BadResponse("not JSON"))
+}
+
+/// How long the service asks to wait, when the JSON of a 429 says it (in seconds).
+fn retry_after(body: &[u8]) -> Option<Duration> {
+    // ignored: an answer that is not JSON names no time.
+    let value: Value = serde_json::from_slice(body).ok()?;
+    let seconds = value
+        .get("retry_after")
+        .or_else(|| value.pointer("/error/retry_after"))
+        .and_then(|v| v.as_u64().or_else(|| v.as_f64().map(|f| f.ceil() as u64)))?;
+    Some(Duration::from_secs(seconds))
 }
 
 /// The service's own short explanation, from `{"error":{"message":"..."}}` or `{"error":"..."}`,
@@ -99,5 +134,51 @@ mod tests {
             reason(echoed, Some(&key)).as_deref(),
             Some("Incorrect key [key] provided")
         );
+    }
+
+    fn raw_server(reply: &'static [u8]) -> String {
+        use std::io::{Read, Write};
+        let addr = std::net::SocketAddr::from(([127, 0, 0, 1], 0));
+        let listener = soyeht_platform::net::listen(addr).unwrap();
+        let bound = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                // ignored: tests only drain the request before writing the raw reply
+                let _ = stream.read(&mut buf);
+                // ignored: peer may close early
+                let _ = stream.write_all(reply);
+            }
+        });
+        format!("http://{bound}")
+    }
+
+    #[test]
+    fn image_oversized_cut_and_non_http_answers_are_bad_responses_not_unreachable() {
+        let timeout = Duration::from_secs(10);
+        let big = raw_server(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 200\r\nConnection: close\r\n\r\n\
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\
+            aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        );
+        let req = request(&big, false).unwrap();
+        let err = send_limited(req, None, timeout, 64).unwrap_err();
+        assert!(
+            matches!(err, Error::BadResponse(msg) if msg.contains("large")),
+            "{err}"
+        );
+        let cut =
+            raw_server(b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\nhi");
+        let req = request(&cut, false).unwrap();
+        let err = send_limited(req, None, timeout, 1000).unwrap_err();
+        assert!(
+            matches!(err, Error::BadResponse(msg) if msg.contains("cut")),
+            "{err}"
+        );
+        let raw = raw_server(b"not http at all\r\n\r\n");
+        let req = request(&raw, false).unwrap();
+        let err = send_limited(req, None, timeout, 1000).unwrap_err();
+        assert!(matches!(err, Error::BadResponse(_)), "{err}");
     }
 }
