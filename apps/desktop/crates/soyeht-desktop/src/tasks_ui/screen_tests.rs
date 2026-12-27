@@ -150,4 +150,7 @@ fn the_keyboard_opens_a_task_and_the_menu_of_its_state(cx: &mut TestAppContext) 
     assert!(workbench.read_with(window, |this, _| {
         !this.tasks_ui.state_menu && this.tasks_ui.selected.is_some()
     }));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(workbench.read_with(window, |this, _| this.tasks_ui.selected.is_none()));
 }

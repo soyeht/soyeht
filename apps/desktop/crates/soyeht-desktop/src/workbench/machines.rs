@@ -446,6 +446,7 @@ pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     window.forget_closed_panes();
     window.restore_returned_prompts(cx);
     window.restore_failed_start(cx);
+    window.sync_comment_drafts(cx);
     cx.notify();
 }
 

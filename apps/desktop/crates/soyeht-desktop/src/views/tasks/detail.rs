@@ -175,7 +175,8 @@ impl Workbench {
     /// The title, the state menu, priority, owner, review badge, dispatch button and runner.
     fn task_head(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let owner = self.owner_name(task);
-        let state_control = self.state_control(task, palette, cx);
+        let state_chip = self.state_chip(task, palette, cx);
+        let moves = (self.tasks_ui.state_menu).then(|| self.state_moves(task, palette, cx));
         let dispatch_button = (!tasks::ready_to_dispatch(&[task]).is_empty()).then(|| {
             let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
             let enabled = self.connected()
@@ -194,7 +195,7 @@ impl Workbench {
         let facts = row()
             .gap(px(space::X8))
             .flex_wrap()
-            .child(state_control)
+            .child(state_chip)
             .child(priority_chip(&task.priority, palette))
             .children(owner.map(|name| owner_chip(&name, palette)))
             .children(task.review_badge.as_ref().map(|badge| {
@@ -239,66 +240,37 @@ impl Workbench {
                     .child(SharedString::from(task.title.clone())),
             )
             .child(facts)
+            .children(moves)
             .child(runner)
     }
 
-    /// The state chip and its flat menu of valid moves, reachable by pointer and keyboard.
-    fn state_control(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
+    /// The state chip, which opens the moves of the task under it.
+    fn state_chip(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let chevron_color = if task.state == soyeht_protocol::TaskState::InProgress {
             palette.on_accent
         } else {
             role_color(tasks::state_role(&task.state), palette)
         };
-        let chip = tab_stop(
-            state_chip(&task.state, palette).id(id("task-state-chip", &task.task_id)),
-            self.tasks_ui.form.is_none(),
-            palette,
-        )
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(space::X4))
-        .cursor_pointer()
-        .own_press()
-        .child(icon(
-            if self.tasks_ui.state_menu {
-                Icon::ChevronUp
-            } else {
-                Icon::ChevronDown
-            },
-            desktop::CHEVRON_GLYPH,
-            chevron_color,
-        ))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_task_state_menu(cx)));
-        let menu_panel = self.tasks_ui.state_menu.then(|| {
-            neo::floating(palette, Float::Menu, radius::CONTROL)
-                .id("task-state-menu")
-                .absolute()
-                .top_full()
-                .left_0()
-                .mt(px(space::X4))
-                .p(px(menu::PADDING))
-                .min_w(px(menu::MIN_WIDTH))
-                .occlude()
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                    this.tasks_ui.state_menu = false;
-                    cx.notify();
-                }))
-                .child(self.state_moves(task, palette, cx))
-        });
-        div()
-            .relative()
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" && this.tasks_ui.state_menu {
-                    this.toggle_task_state_menu(cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(chip)
-            .children(menu_panel)
+        let glyph = if self.tasks_ui.state_menu {
+            Icon::ChevronUp
+        } else {
+            Icon::ChevronDown
+        };
+        let chip = state_chip(&task.state, palette).id(id("task-state-chip", &task.task_id));
+        let chip = tab_stop(chip, self.tasks_ui.form.is_none(), palette)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(space::X4))
+            .cursor_pointer()
+            .own_press()
+            .child(icon(glyph, desktop::CHEVRON_GLYPH, chevron_color))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_task_state_menu(cx)));
+        div().child(chip)
     }
 
-    /// The moves a person may make from the state of the task.
+    /// The moves a person may make from the state of the task. They are in the flow of the detail, as
+    /// the choices of the new-task form are, so that they push what is under them and scroll with it.
     fn state_moves(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let choices = tasks::moves(&task.state);
         let enabled =
@@ -319,6 +291,7 @@ impl Workbench {
                 if enabled {
                     menus::on_pick(row, cx, move |this, cx| {
                         this.tasks_ui.state_menu = false;
+                        this.focus_pane_or_window(cx);
                         this.move_task(&workspace, &task_id, choice.to.clone(), cx);
                     })
                 } else {
@@ -326,7 +299,9 @@ impl Workbench {
                 }
             })
             .collect();
-        div().child(menus::list(items))
+        flat_block(palette)
+            .p(px(menu::PADDING))
+            .child(menus::list(items))
     }
 
     /// The one-line comment field and send button at the foot of the detail sheet.

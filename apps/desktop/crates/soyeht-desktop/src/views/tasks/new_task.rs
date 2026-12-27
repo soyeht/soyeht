@@ -3,7 +3,7 @@
 
 use crate::composer_field::ComposerField;
 use crate::{
-    popup_fit, shortcuts,
+    shortcuts,
     tasks_ui::NewChoice,
     theme::{Palette, desktop, layout, pane_interior, space, type_scale},
     views::{
@@ -15,7 +15,7 @@ use crate::{
         ui::{close_button, select_box, switch},
     },
 };
-use gpui::{App, Entity};
+use gpui::{App, Entity, Stateful};
 use soyeht_client::{Connection, harness_picker, tasks};
 use soyeht_protocol::TaskPriority;
 
@@ -27,6 +27,19 @@ const WHO_WILL_RUN: &str = "WHO WILL RUN";
 const USE_DEFAULT: &str = "Use workspace default";
 const CREATE_IN_LIST: &str = "Create in list";
 const CREATE_AND_DISPATCH: &str = "Create and dispatch";
+
+/// The card at the top of the surface and never taller than it: a longer form scrolls.
+fn over_the_surface(card: Stateful<Div>) -> AnyElement {
+    column()
+        .absolute()
+        .top(px(space::X8))
+        .bottom(px(space::X8))
+        .left_0()
+        .right_0()
+        .items_center()
+        .child(card)
+        .into_any_element()
+}
 
 impl Workbench {
     pub(super) fn new_task_sheet(
@@ -84,16 +97,8 @@ impl Workbench {
         ];
         Some(
             sheet::card(palette, "new-task-sheet")
-                .absolute()
-                .top(px(space::X8))
-                .left_0()
-                .right_0()
-                .mx_auto()
                 .w(px(layout::NEW_TASK_SHEET_WIDTH))
-                .max_h(px(popup_fit::height_from(
-                    space::X8,
-                    self.window.height - layout::TOP_BAR_HEIGHT,
-                )))
+                .max_h_full()
                 .overflow_y_scroll()
                 .child(sheet_header(palette, cx))
                 .child(fields_section(palette, &fields, cx))
@@ -145,9 +150,9 @@ impl Workbench {
                     valid && connected && !submitting,
                     valid,
                     cx,
-                ))
-                .into_any_element(),
+                )),
         )
+        .map(over_the_surface)
     }
 
     /// The switch that runs the task with the workspace's default agent.

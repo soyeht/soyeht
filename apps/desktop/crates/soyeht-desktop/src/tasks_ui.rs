@@ -309,6 +309,7 @@ impl Workbench {
     pub(crate) fn close_task(&mut self, cx: &mut Context<Self>) {
         self.tasks_ui.selected = None;
         self.tasks_ui.state_menu = false;
+        self.focus_pane_or_window(cx);
         cx.notify();
     }
 
@@ -429,6 +430,9 @@ impl Workbench {
             awaiting_error: false,
         };
         self.focus_field_when_drawn(&form.title, cx);
+        // The detail would be under the form, with its controls still in reach of the Tab key.
+        self.tasks_ui.selected = None;
+        self.tasks_ui.state_menu = false;
         self.tasks_ui.form = Some(form);
         cx.notify();
     }
@@ -463,8 +467,9 @@ impl Workbench {
         ])
     }
 
-    /// Tab goes through the cards or rows of the surface and what is open over it.
-    pub(crate) fn tasks_tab_key(
+    /// Tab goes through the cards or rows of the surface and what is open over it, and Escape closes
+    /// what is open, the last opened first.
+    pub(crate) fn tasks_key(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
@@ -473,17 +478,21 @@ impl Workbench {
         let modifiers = &event.keystroke.modifiers;
         if self.destination != Destination::Tasks
             || self.sheet_is_modal()
-            || event.keystroke.key != "tab"
+            || self.rename.is_some()
+            || self.menus.any_open()
             || modifiers.control
             || modifiers.alt
             || modifiers.platform
         {
             return;
         }
-        if modifiers.shift {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
+        match event.keystroke.key.as_str() {
+            "tab" if modifiers.shift => window.focus_prev(cx),
+            "tab" => window.focus_next(cx),
+            "escape" if self.tasks_ui.form.is_some() => self.close_new_task(cx),
+            "escape" if self.tasks_ui.state_menu => self.toggle_task_state_menu(cx),
+            "escape" if self.tasks_ui.selected.is_some() => self.close_task(cx),
+            _ => return,
         }
         cx.stop_propagation();
     }
@@ -517,7 +526,7 @@ impl Workbench {
         if self.sheet_is_modal() {
             return;
         }
-        if self.tasks_ui.form.is_some() {
+        if self.tasks_ui.form.is_some() && self.destination == Destination::Tasks {
             self.submit_new_task(dispatch, cx);
         } else {
             cx.propagate();
