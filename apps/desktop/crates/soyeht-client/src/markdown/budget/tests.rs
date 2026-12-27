@@ -257,3 +257,21 @@ fn the_tail_of_a_huge_paragraph_or_code_block_ends_with_its_end() {
         );
     }
 }
+
+#[test]
+fn cuts_inside_multibyte_runs_never_panic_or_drop_the_rest() {
+    let body = format!("x{} **end**", "😀".repeat(7_500));
+    let tail = shown_tail(&parse(&body), 1);
+    assert!(tail.tail);
+    assert!(texts(&tail.blocks).last().unwrap().ends_with("end"));
+
+    let head_len = PAGE_WEIGHT * BYTES_PER_UNIT - 2;
+    let source = format!("{} **😀more** tail", "a".repeat(head_len));
+    let page = shown(&parse(&source), 1);
+    let [Block::Paragraph(runs)] = &page.blocks[..] else {
+        panic!("one paragraph expected");
+    };
+    assert!(runs.iter().all(|run| !run.text.is_empty()));
+    let shown_text: String = runs.iter().map(|run| run.text.as_str()).collect();
+    assert!(!shown_text.contains("tail"));
+}

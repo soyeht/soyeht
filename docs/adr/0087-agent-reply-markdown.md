@@ -31,8 +31,10 @@ A rule changes by changing the vector first. The rules beyond CommonMark itself:
   after the parse, with one rule on both clients (`contracts/vectors/web-links.json`,
   `WebLinkRouting.links` and `markdown::link_blocks`): an `http://` or `https://` address up
   to the next space, angle bracket or quote, without the punctuation of the sentence after it
-  (`. , ; : ! ? ) ] }`), with a host and no name or password. The desktop never links inside
-  code (a code span or block) or over a link the author wrote.
+  (`. , ; : ! ? ) ] }`), with a host and no name or password. A link whose shown text is itself
+  an address of another host also becomes plain text (so bare-linkification links the shown
+  address), while the same host with another path, a slash or `http` for `https` stays as it is.
+  The desktop never links inside code (a code span or block) or over a link the author wrote.
 - An image is its alt text, linked to the image when the address is allowed.
 - Raw HTML, and a task list's `[ ]` or `[x]`, stay as typed.
 - A line break (soft or hard) is a `\n` in the text, in the style around it.

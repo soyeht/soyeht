@@ -31,7 +31,7 @@ enum MarkdownStreaming {
   static func close(_ text: String) -> String {
     let characters = Array(text)
     var open: Open = []
-    var fence: Character?
+    var fence: (marker: Character, length: Int)?
     var start = 0
     while start < characters.count {
       var end = start
@@ -39,25 +39,48 @@ enum MarkdownStreaming {
       let next = min(end + 1, characters.count)
       let line = characters[start..<next]
       let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
-      let marker: Character? = ["`", "~"].first { trimmed.starts(with: [$0, $0, $0]) }
-      switch (fence, marker) {
-      case (let opened?, let marker?) where opened == marker:
-        if trimmed.drop(while: { $0 == marker }).allSatisfy(\.isWhitespace) { fence = nil }
-      case (.some, _): break
-      case (nil, let marker?):
+      let run = fenceRun(trimmed)
+      if let opened = fence {
+        if let run, run.marker == opened.marker, run.length >= opened.length,
+          run.rest.allSatisfy(\.isWhitespace)
+        {
+          fence = nil
+        }
+      } else if let run, run.marker != "`" || !run.rest.contains("`") {
         open.removeAll()
-        fence = marker
-      case (nil, nil) where trimmed.allSatisfy(\.isWhitespace): open.removeAll()
-      case (nil, nil): scan(characters, from: start, to: next, open: &open)
+        fence = (run.marker, run.length)
+      } else if trimmed.allSatisfy(\.isWhitespace) {
+        open.removeAll()
+      } else {
+        scan(characters, from: start, to: next, open: &open)
       }
       start = next
     }
     guard fence == nil else { return text }
+    var closed = text
     if let last = open.last, last.begin + last.delimiter.text.count == characters.count {
       open.removeLast()
-      return String(characters[..<last.begin]) + open.reversed().map(\.delimiter.text).joined()
+      closed = String(characters[..<last.begin])
     }
-    return text + open.reversed().map(\.delimiter.text).joined()
+    for entry in open.reversed() {
+      if case .code(let length) = entry.delimiter {
+        let trailing = closed.reversed().prefix(while: { $0 == "`" }).count
+        let needed = trailing < length ? length - trailing : length
+        closed += String(repeating: "`", count: needed)
+      } else {
+        closed += entry.delimiter.text
+      }
+    }
+    return closed
+  }
+
+  private static func fenceRun(_ trimmed: ArraySlice<Character>) -> (
+    marker: Character, length: Int, rest: ArraySlice<Character>
+  )? {
+    guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
+    let rest = trimmed.drop(while: { $0 == marker })
+    let length = trimmed.count - rest.count
+    return length >= 3 ? (marker, length, rest) : nil
   }
 
   /// Tracks the delimiters of one line, `from` up to (not including) `to`.
@@ -84,6 +107,13 @@ enum MarkdownStreaming {
         index += 2
       } else if (current == "*" || current == "~") && run == 2 {
         toggle(current == "*" ? .bold : .strike, at: index, before: before, after: after, &open)
+        index += run
+      } else if current == "*" && run == 3 {
+        if let before, !before.isWhitespace,
+          let position = open.lastIndex(where: { $0.delimiter == .bold })
+        {
+          open.remove(at: position)
+        }
         index += run
       } else {
         index += run
