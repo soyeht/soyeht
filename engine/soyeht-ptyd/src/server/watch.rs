@@ -15,11 +15,13 @@ use crate::{
     },
     wire_kind,
 };
-use soyeht_platform::{local::Stream, log};
+use soyeht_platform::{
+    local::{End as _, Stream},
+    log,
+};
 use soyeht_protocol::frame::{read_json, write_json};
 use std::{
     collections::{BTreeMap, VecDeque},
-    net::Shutdown,
     sync::{
         Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
@@ -86,12 +88,7 @@ impl Watch {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         if let Some(stream) = stream {
-            // One side at a time: macOS refuses to shut both once the peer has ended its own side,
-            // and a write in progress would go on.
-            for side in [Shutdown::Write, Shutdown::Read] {
-                // ignored: the peer may have closed it already; either way the watch ends here.
-                let _ = stream.shutdown(side);
-            }
+            stream.end();
         }
     }
 }
@@ -366,6 +363,7 @@ mod tests {
     use soyeht_platform::local::pair;
     use soyeht_protocol::limits;
     use std::io::{Read, Write};
+    use std::net::Shutdown;
     use std::time::Instant;
 
     /// A supervisor with no process and no engine before it. A watch never writes the registry,

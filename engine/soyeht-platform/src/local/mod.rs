@@ -31,6 +31,7 @@ use std::{fmt, fs, io, path::Path};
 
 #[cfg(feature = "tokio")]
 pub mod asynchronous;
+mod end;
 mod endpoint;
 mod handshake;
 #[cfg(any(windows, test))]
@@ -38,6 +39,7 @@ mod tcp;
 #[cfg(unix)]
 mod unix;
 
+pub use end::End;
 #[cfg(windows)]
 pub use tcp::{Listener, Stream, connect, pair, peer_is_same_user};
 /// The listener and the connection of an endpoint that asks for the proof; see "Proof" above. On

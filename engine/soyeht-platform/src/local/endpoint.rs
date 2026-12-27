@@ -249,7 +249,7 @@ macro_rules! shared_proving_methods {
         }
 
         fn close(&self) {
-            drop(self.shutdown(std::net::Shutdown::Both));
+            super::End::end(self);
         }
     };
 }

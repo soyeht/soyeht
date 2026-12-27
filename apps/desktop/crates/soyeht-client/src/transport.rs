@@ -2,7 +2,7 @@
 //! only produces the two halves of a connection and a way to cut it.
 
 use crate::Result;
-use soyeht_platform::local;
+use soyeht_platform::local::{self, End as _};
 use std::{
     io::{Read, Write},
     path::Path,
@@ -30,13 +30,6 @@ pub fn link(stream: local::Stream) -> Result<Link> {
     Ok(Link {
         reader: Box::new(reader),
         writer: Box::new(writer),
-        close: Arc::new(move || {
-            // A socket that is already closed has nothing left to shut down.
-            if let Err(error) = stream.shutdown(std::net::Shutdown::Both)
-                && error.kind() != std::io::ErrorKind::NotConnected
-            {
-                soyeht_platform::log::failure("desktop.engine_close_failed", &error);
-            }
-        }),
+        close: Arc::new(move || stream.end()),
     })
 }

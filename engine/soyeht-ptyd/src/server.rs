@@ -13,7 +13,7 @@ use crate::{
 };
 use soyeht_platform::{
     fs::{LockError, PTYD_LOCK, lock_singleton_at_start},
-    local::{BindError, ProvedListener, Stream, peer_is_same_user, remove_proved},
+    local::{BindError, End as _, ProvedListener, Stream, peer_is_same_user, remove_proved},
     log::{self, repeats::Repeats},
     program::Stop,
 };
@@ -25,7 +25,6 @@ use soyeht_protocol::{
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
-use std::net::Shutdown;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak, atomic::AtomicBool};
 use std::thread;
@@ -289,8 +288,7 @@ fn connection(stream: &mut Stream, shared: Arc<Mutex<State>>) -> Result<()> {
             state.watchers.close_all();
         }
         if let Some((_, old)) = state.active.take() {
-            // ignored: the superseded engine connection may already be closed; either way it ends here.
-            let _ = old.shutdown(Shutdown::Both);
+            old.end();
         }
         state.active = Some((connection_id.clone(), stream.try_clone()?));
         if let Err(error) = send(stream, &welcome(&state)) {
