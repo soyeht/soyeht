@@ -219,7 +219,7 @@ fn a_restored_terminal_hides_stale_osc_state_while_the_supervisor_is_away() {
     .unwrap();
     drop(core);
 
-    let mut core = Core::open(&root).unwrap();
+    let core = Core::open(&root).unwrap();
     let pane = &core.panes[&id].stored.pane;
     assert_eq!(pane.state, soyeht_protocol::PaneState::Unknown);
     assert_eq!(pane.source, soyeht_protocol::StateSource::None);
