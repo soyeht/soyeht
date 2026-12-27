@@ -456,10 +456,22 @@ fn executable_names(command: &str) -> impl Iterator<Item = String> {
 }
 
 #[cfg(windows)]
+const WINDOWS_EXTENSIONS: [&str; 4] = ["exe", "cmd", "bat", "com"];
+
+#[cfg(windows)]
+fn has_windows_extension(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| {
+        WINDOWS_EXTENSIONS
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    })
+}
+
+#[cfg(windows)]
 fn executable_names(command: &str) -> impl Iterator<Item = String> {
-    let typed = Path::new(command).extension().is_some();
+    let typed = has_windows_extension(Path::new(command));
     std::iter::once(command.to_owned()).chain(
-        ["exe", "cmd", "bat", "com"]
+        WINDOWS_EXTENSIONS
             .into_iter()
             .filter(move |_| !typed)
             .map(move |extension| format!("{command}.{extension}")),
@@ -476,12 +488,7 @@ fn is_executable(path: &Path) -> bool {
 /// Windows runs a file by its extension, not by a permission bit.
 #[cfg(windows)]
 fn is_executable(path: &Path) -> bool {
-    path.is_file()
-        && path.extension().is_some_and(|extension| {
-            ["exe", "cmd", "bat", "com"]
-                .iter()
-                .any(|known| extension.eq_ignore_ascii_case(known))
-        })
+    path.is_file() && has_windows_extension(path)
 }
 
 pub fn executable(command: &str) -> Option<PathBuf> {
@@ -606,3 +613,26 @@ pub(crate) fn terminal_program(entry: &RegistryEntry) -> Option<PathBuf> {
 
 #[cfg(test)]
 pub(super) mod tests;
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn dotted_command_gets_windows_extensions_while_known_extensions_stay_as_typed() {
+        let python: Vec<String> = executable_names("python3.12").collect();
+        assert_eq!(
+            python,
+            [
+                "python3.12",
+                "python3.12.exe",
+                "python3.12.cmd",
+                "python3.12.bat",
+                "python3.12.com",
+            ]
+        );
+        for typed in ["claude.exe", "npm.CMD", "tool.Bat", "edit.com"] {
+            assert_eq!(executable_names(typed).collect::<Vec<_>>(), [typed]);
+        }
+    }
+}

@@ -41,7 +41,8 @@ const ANTIGRAVITY: &str = "registry.antigravity-acp";
 
 /// The folder of Soyeht's own files that a harness reads at its start: hook settings and plugins.
 const HOOK_FILES: &str = "harness-hooks";
-/// The folder of the logs of the harnesses that name their conversation in one.
+/// The folder of the files of one process: the log of a harness that names its conversation in one,
+/// and the settings of a harness that is a script. They go when the pane closes.
 pub(super) const LOG_FILES: &str = "harness-logs";
 /// Whether the harnesses whose hook is one command line (they have no argument list to give) are
 /// given it. The line is quoted for the shell each of them runs it through, which is proven on Unix
@@ -168,7 +169,7 @@ pub(super) fn start(
         ));
     };
     match way {
-        Way::Claude => claude(data_directory, program, hook_binding, tools),
+        Way::Claude => claude(data_directory, program, instance_key, hook_binding, tools),
         Way::Codex => codex(data_directory, program, LINE_HOOKS, tools),
         Way::Gemini => gemini(data_directory, program),
         Way::Cursor => cursor(data_directory),
@@ -234,15 +235,32 @@ impl Tools {
     }
 }
 
+fn is_batch_script(program: &Path) -> bool {
+    program.extension().is_some_and(|extension| {
+        extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+    })
+}
+
+/// The settings file of one process, from the arguments it was started with: a script is given one
+/// (see `claude`).
+pub(super) fn settings_file(argv: &[String]) -> Option<&Path> {
+    let at = argv.iter().position(|argument| argument == "--settings")?;
+    let path = Path::new(argv.get(at + 1)?);
+    path.parent()?.ends_with(LOG_FILES).then_some(path)
+}
+
 /// `--settings` carries the hooks, `--session-id` the id Soyeht chose, and `--mcp-config` the Soyeht
 /// server, which is added to the person's own and inherits the pane's environment. `--mcp-config`
 /// takes every word up to the next option, so it is never the last one. Where an administrator
 /// manages the servers Claude Code refuses to start with the option, so the pane starts without the
 /// server, as it does when the server is not installed. The hook of a failed turn is written only
 /// for a release its package shows to have it: of one installed another way it is not known.
+/// An argument of a script (`claude.cmd`, as npm installs it) may hold no quote, so a script is
+/// given both as files.
 fn claude(
     data_directory: &Path,
     program: &Path,
+    instance_key: &str,
     hook_binding: &Binding,
     tools: &Tools,
 ) -> Result<Start> {
@@ -251,15 +269,27 @@ fn claude(
     let turn_failure = installed_release(program, CLAUDE_PACKAGE)
         .is_some_and(|release| release >= TURN_FAILURE_FROM);
     add_view_hooks(&mut settings, data_directory, turn_failure)?;
+    let script = is_batch_script(program);
     let mut args = Vec::new();
     if let Some((server, server_args)) = &tools.server
         && !defaults_taken(&tools.claude_managed)
     {
-        args = vec!["--mcp-config".into(), claude_servers(server, server_args)];
+        let servers = claude_servers(server, server_args);
+        let value = if script {
+            hook_file(data_directory, "claude-mcp-config.json", &servers)?
+        } else {
+            servers.to_string()
+        };
+        args = vec!["--mcp-config".into(), value];
         settings["autoMode"] = auto_mode::setting();
     }
-    let settings = serde_json::to_string(&settings)
-        .map_err(|_| errors::internal("Terminal hook settings could not be encoded"))?;
+    let settings = if script {
+        let folder = data_directory.join(LOG_FILES);
+        json_file(folder, &format!("{instance_key}.json"), &settings)?
+    } else {
+        serde_json::to_string(&settings)
+            .map_err(|_| errors::internal("Terminal hook settings could not be encoded"))?
+    };
     args.extend([
         "--settings".into(),
         settings,
@@ -286,9 +316,9 @@ fn claude_managed_servers() -> PathBuf {
 }
 
 /// The Soyeht server as the value of Claude Code's `--mcp-config`.
-fn claude_servers(command: &str, args: &[String]) -> String {
+fn claude_servers(command: &str, args: &[String]) -> Value {
     let server = json!({"type":"stdio","command":command,"args":args});
-    json!({"mcpServers":{SERVER_NAME:server}}).to_string()
+    json!({"mcpServers":{SERVER_NAME:server}})
 }
 
 /// The events of Codex's hooks that tell Soyeht the session and the state of its question dialog.
@@ -494,12 +524,15 @@ fn antigravity(data_directory: &Path, instance_key: &str) -> Result<Start> {
     })
 }
 
-/// Writes `content` as JSON to `relative` under the harness hook files, unless it is already
-/// there, and returns the path as text.
 fn hook_file(data_directory: &Path, relative: &str, content: &Value) -> Result<String> {
-    let path = data_directory.join(HOOK_FILES).join(relative);
-    // Every folder from the hook files' own down is private, not only the last.
-    let mut folder = data_directory.join(HOOK_FILES);
+    json_file(data_directory.join(HOOK_FILES), relative, content)
+}
+
+/// Writes `content` as JSON to `relative` under `folder`, unless it is already there, and returns
+/// the path as text.
+fn json_file(mut folder: PathBuf, relative: &str, content: &Value) -> Result<String> {
+    let path = folder.join(relative);
+    // Every folder from the given one down is private, not only the last.
     ensure_private_dir(&folder)?;
     if let Some(inner) = Path::new(relative).parent() {
         for part in inner.components() {
