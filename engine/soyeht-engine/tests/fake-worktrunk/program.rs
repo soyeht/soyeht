@@ -154,11 +154,11 @@ fn main() -> ExitCode {
                 fs::write(path.join(BRANCH_FILE), &branch).unwrap();
             }
             // The worktree is made; the answer takes as long as the test says.
-            fs::write(marker(repository, "test-wt-made"), "").unwrap();
             if let Some(millis) = fs::read_to_string(marker(repository, "test-wt-delay-ms"))
                 .ok()
                 .and_then(|text| text.trim().parse().ok())
             {
+                fs::write(marker(repository, "test-wt-made"), "").unwrap();
                 thread::sleep(Duration::from_millis(millis));
             }
             println!(
