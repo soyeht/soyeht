@@ -8,7 +8,7 @@
 
 use super::project_files::is_save_temporary;
 use crate::disk_walk::refuse_under_lock;
-use soyeht_platform::fs::rename_no_replace;
+use soyeht_platform::fs::{rename_no_replace, same_entry};
 use soyeht_protocol::{ProjectEntry, ProjectEntryKind};
 use std::{
     collections::{BTreeSet, hash_map::DefaultHasher},
@@ -378,25 +378,6 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.to_owned())
 }
 
-/// Whether both paths name the same entry, as a case-only rename on a case-insensitive volume
-/// does.
-#[cfg(unix)]
-fn same_entry(left: &Path, right: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    match (fs::symlink_metadata(left), fs::symlink_metadata(right)) {
-        (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
-        _ => false,
-    }
-}
-
-#[cfg(windows)]
-fn same_entry(left: &Path, right: &Path) -> bool {
-    matches!(
-        (soyeht_platform::fs::canonicalize(left), soyeht_platform::fs::canonicalize(right)),
-        (Ok(left), Ok(right)) if left == right
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -575,6 +556,13 @@ mod tests {
         assert!(project.rename("src", "src/inner/src").is_err());
         project.rename("src/new", "docs/new").unwrap();
         assert!(sandbox.root.join("docs/new/renamed.rs").is_file());
+        // A link is an entry of its own: it never takes the place of the file it points to.
+        soyeht_platform::fs::symlink("README.md", sandbox.root.join("alias.md")).unwrap();
+        let text = fs::read(sandbox.root.join("README.md")).unwrap();
+        let refused = project.rename("alias.md", "README.md").unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(sandbox.root.join("README.md")).unwrap(), text);
+        fs::remove_file(sandbox.root.join("alias.md")).unwrap();
         project.rename("README.md", "readme.md").unwrap();
         assert!(
             project

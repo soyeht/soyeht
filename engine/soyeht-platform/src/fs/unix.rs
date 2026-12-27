@@ -161,6 +161,12 @@ pub(super) fn roots() -> io::Result<Vec<std::path::PathBuf>> {
     Ok(Vec::new())
 }
 
+/// What tells the entry at `path` from every other; a link is asked about itself.
+pub(super) fn entry(path: &Path) -> io::Result<(u64, u64)> {
+    let found = std::fs::symlink_metadata(path)?;
+    Ok((found.dev(), found.ino()))
+}
+
 pub(super) fn remove_link(path: &Path, _: &fs::Metadata) -> io::Result<()> {
     fs::remove_file(path)
 }
