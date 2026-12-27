@@ -19,7 +19,7 @@ pub(crate) const FOLDER_LIMIT: (&str, Duration) = (
 );
 
 /// The folder the pane is asked for in, or its workspace's; nothing looks at the disk here.
-fn requested_directory(core: &Core, create: &PaneCreateParams) -> Result<String> {
+pub(crate) fn requested_directory(core: &Core, create: &PaneCreateParams) -> Result<String> {
     let workspace = model::workspace(&core.store, &create.workspace_id)?;
     let requested = create.cwd.as_deref().unwrap_or(&workspace.path);
     if !Path::new(requested).is_absolute() {
@@ -45,7 +45,7 @@ pub(super) fn agent(
         move |directory| {
             let cwd = process_directory(&requested)?;
             let prepared = crate::agents::registry::prepare(directory, &harness)?;
-            Ok(Prepared::Agent(prepared, Some(cwd)))
+            Ok(Prepared::Agent(prepared, cwd))
         },
         move |core, connection, params, prepared| {
             let request = (method::PANE_CREATE, params);
@@ -70,13 +70,7 @@ pub(super) fn shell(
         move |_| process_directory(&requested),
         move |core, connection, params, cwd| {
             let request = (method::PANE_CREATE, params);
-            core.create_process_pane(
-                connection,
-                request,
-                &create,
-                Prepared::Shell(Some(cwd)),
-                None,
-            )
+            core.create_process_pane(connection, request, &create, Prepared::Shell(cwd), None)
         },
     ))
 }

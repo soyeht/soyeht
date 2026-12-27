@@ -77,6 +77,8 @@ pub(super) struct Assignment<'a> {
     /// The binding the workspace had, when it had one.
     pub(super) before: Option<AvatarBinding>,
     pub(super) harness: PreparedHarness,
+    /// The workspace's folder, which only a new pane needs.
+    pub(super) cwd: Result<String>,
 }
 
 /// Binds the avatar and starts its pane in one change: the pane is an agent of the binding's
@@ -93,6 +95,7 @@ pub(super) fn start(
 ) -> Result<Outcome> {
     let create = create_request(assignment.request, &assignment.avatar.name);
     core.check_agent_pane(connection, &create, &assignment.harness)?;
+    let cwd = assignment.cwd?;
     let carried = queued_prompts(core, &assignment.binding.workspace_id);
     close_open(core, connection, &assignment.binding.workspace_id)?;
     let binding = assignment.binding;
@@ -126,7 +129,7 @@ pub(super) fn start(
         connection,
         (method::AVATAR_ASSIGN, params),
         &create,
-        Prepared::Agent(assignment.harness, None),
+        Prepared::Agent(assignment.harness, cwd),
         Some(extras),
     )
 }
@@ -205,6 +208,7 @@ pub(super) fn update(
         mut binding,
         before,
         harness,
+        ..
     } = assignment;
     if switches {
         let switch = PaneHarnessSwitchParams {
