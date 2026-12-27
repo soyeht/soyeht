@@ -18,8 +18,14 @@ import VisionKit
   static var danger: Color { SoyehtThemeColors.danger }
 }
 struct PhoneHome: View {
+  private enum ScanOutcome {
+    case code(String)
+    case failure(String)
+  }
+
   @Bindable var model: PhoneModel
   @State private var scanning = false
+  @State private var scanOutcome: ScanOutcome?
   @State private var uri = ""
   @State private var forgetFromMenu = false
   @State private var showingSettings = false
@@ -30,18 +36,21 @@ struct PhoneHome: View {
         // The dictation shortcut found one engine installed: open the install step.
         if prompt != nil { showingSettings = true }
       }
+      .onChange(of: model.client != nil) { _, paired in
+        if paired { uri = "" }
+      }
       .sheet(isPresented: $showingSettings) {
         if let client = model.client {
           PhoneSettings(client: client)
         }
       }
-      .sheet(isPresented: $scanning) {
+      .sheet(isPresented: $scanning, onDismiss: handleScanOutcome) {
         QRScanner { value in
+          scanOutcome = .code(value)
           scanning = false
-          model.pair(value)
         } failure: { message in
+          scanOutcome = .failure(message)
           scanning = false
-          model.problem = message
         }
         .overlay(alignment: .topTrailing) {
           Button("Close") { scanning = false }.buttonStyle(.borderedProminent).padding(24)
@@ -49,7 +58,9 @@ struct PhoneHome: View {
       }
       .alert(
         "Could not complete",
-        isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })
+        isPresented: Binding(
+          get: { model.problem != nil && !scanning && !showingSettings },
+          set: { if !$0 { model.problem = nil } })
       ) {
         Button("OK") { model.problem = nil }
       } message: {
@@ -123,9 +134,7 @@ struct PhoneHome: View {
               .textInputAutocapitalization(.never).autocorrectionDisabled()
               .textFieldStyle(.roundedBorder).accessibilityIdentifier("pairing-uri")
             Button("Connect") {
-              let value = uri
-              uri = ""
-              model.pair(value)
+              model.pair(uri)
             }
             .disabled(uri.isEmpty)
           }.padding(.top, 10)
@@ -138,24 +147,31 @@ struct PhoneHome: View {
     }
   }
   private func pairingView(_ session: PairingSession) -> some View {
-    VStack(spacing: 22) {
-      ProgressView()
-      Text(
-        session.approvalCode == nil ? "Confirm on the computer" : ClientPolicy.pairingCodeTitle
-      )
-      .font(.system(.title2, design: .rounded, weight: .bold)).multilineTextAlignment(.center)
-      Text(session.status).multilineTextAlignment(.center)
-      if let code = session.approvalCode {
-        pairingCode(code).accessibilityIdentifier("pairing-approval-code")
-        pairingNote(ClientPolicy.pairingCodeInstruction)
-        Text(session.comparisonCode).font(.system(.body, design: .monospaced))
-        pairingNote(ClientPolicy.pairingCodeMismatch)
-      } else {
-        pairingNote(PairingCopy.compareOnDevice)
-        pairingCode(session.comparisonCode)
+    GeometryReader { proxy in
+      ScrollView {
+        VStack(spacing: 22) {
+          ProgressView()
+          Text(
+            session.approvalCode == nil ? "Confirm on the computer" : ClientPolicy.pairingCodeTitle
+          )
+          .font(.system(.title2, design: .rounded, weight: .bold)).multilineTextAlignment(.center)
+          Text(session.status).multilineTextAlignment(.center)
+          if let code = session.approvalCode {
+            pairingCode(code).accessibilityIdentifier("pairing-approval-code")
+            pairingNote(ClientPolicy.pairingCodeInstruction)
+            Text(session.comparisonCode).font(.system(.body, design: .monospaced))
+            pairingNote(ClientPolicy.pairingCodeMismatch)
+          } else {
+            pairingNote(PairingCopy.compareOnDevice)
+            pairingCode(session.comparisonCode)
+          }
+          Button("Cancel", role: .cancel) { model.cancelPairing() }
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
       }
-      Button("Cancel", role: .cancel) { model.cancelPairing() }
-    }.padding(28)
+      .scrollBounceBehavior(.basedOnSize)
+    }
   }
   private func pairingNote(_ text: String) -> some View {
     Text(text).font(.footnote).foregroundStyle(PhonePalette.secondary)
@@ -179,7 +195,17 @@ struct PhoneHome: View {
         model.problem = "Allow camera access in Settings or use the pairing link."
         return
       }
+      scanOutcome = nil
       scanning = true
+    }
+  }
+
+  private func handleScanOutcome() {
+    guard let outcome = scanOutcome else { return }
+    scanOutcome = nil
+    switch outcome {
+    case .code(let value): model.pair(value)
+    case .failure(let message): model.problem = message
     }
   }
 }

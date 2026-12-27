@@ -24,26 +24,33 @@ final class PhoneModel {
     // engine client is resumed for it, and let go again when the last watch is gone and the app
     // is still in the background (contract 21 section 11).
     watch.wake = { [weak self] in self?.resume(quiet: true) }
-    watch.onIdle = { [weak self] in
-      if UIApplication.shared.applicationState == .background { self?.client?.stop() }
-    }
+    watch.onIdle = { [weak self] in self?.stopIfBackgroundIdle() }
   }
 
-  /// `quiet`: a watch woke the app with no one looking. A credential that cannot be read then
-  /// is not an alert for later, and is read again the next time (the Keychain may not be open
-  /// yet); the person sees the problem only when they open the app.
+  /// `quiet`: a watch or background notice woke the app with no one looking. A credential that
+  /// cannot be read then is not an alert for later, and is read again the next time (the Keychain
+  /// may not be open yet); the person sees the problem only when they open the app.
+  func loadCredential(quiet: Bool = false) {
+    guard !loaded else { return }
+    do {
+      if let saved = try CredentialVault.load() {
+        credential = saved
+        client = EngineClient(credential: saved)
+        watch.attach(client)
+      }
+      loaded = true
+    } catch { if !quiet { problem = error.localizedDescription } }
+  }
+
   func resume(quiet: Bool = false) {
-    if !loaded {
-      do {
-        if let saved = try CredentialVault.load() {
-          credential = saved
-          client = EngineClient(credential: saved)
-          watch.attach(client)
-        }
-        loaded = true
-      } catch { if !quiet { problem = error.localizedDescription } }
-    }
+    loadCredential(quiet: quiet)
     client?.start()
+  }
+
+  func stopIfBackgroundIdle() {
+    if UIApplication.shared.applicationState == .background, !watch.hasSessions {
+      client?.stop()
+    }
   }
   /// A link another app or a web page opened: the person is asked before it pairs (ADR 0129).
   /// The camera and the paste field pair at once through `pair`.
@@ -89,6 +96,7 @@ final class PhoneModel {
         try CredentialVault.save(paired)
         client?.stop()
         credential = paired
+        requestedPaneId = nil
         client = EngineClient(credential: paired)
         watch.attach(client)
         self.pairing = nil
@@ -115,12 +123,13 @@ final class PhoneModel {
     } catch {
       await retry.postUndelivered()
     }
-    if UIApplication.shared.applicationState == .background, !watch.hasSessions { client.stop() }
+    stopIfBackgroundIdle()
   }
   func forgetMac() {
     do {
       try CredentialVault.forget()
       credential = nil
+      requestedPaneId = nil
       // Best effort, silent by design: a Mac this device no longer knows should stop
       // sending alerts, and the forgotten Mac cannot be retried from here.
       if let forgotten = client {

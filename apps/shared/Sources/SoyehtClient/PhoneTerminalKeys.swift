@@ -74,3 +74,38 @@ struct PhoneTerminalKey: Equatable {
 
   static var all: [PhoneTerminalKey] { scrolling + [dismiss] }
 }
+
+/// Decides when a key in the accessory row fires and when an arrow repeats, so scrolling the row
+/// does not send a key and VoiceOver (which sends only touch-up-inside) sends each press once.
+struct PhoneTerminalKeyTrigger: Equatable {
+  enum Effect: Equatable {
+    case none
+    case fire
+    case fireAndRepeat
+    case stopRepeating
+    case stopRepeatingAndFire
+  }
+
+  private var pressedRepeatingKey: String?
+
+  mutating func touchDown(_ key: PhoneTerminalKey) -> Effect {
+    guard key.repeats else { return .none }
+    pressedRepeatingKey = key.id
+    return .fireAndRepeat
+  }
+
+  mutating func touchUpInside(_ key: PhoneTerminalKey) -> Effect {
+    if key.repeats {
+      let alreadyFired = pressedRepeatingKey == key.id
+      pressedRepeatingKey = nil
+      return alreadyFired ? .stopRepeating : .stopRepeatingAndFire
+    }
+    return .fire
+  }
+
+  mutating func touchCancelled() -> Effect {
+    guard pressedRepeatingKey != nil else { return .none }
+    pressedRepeatingKey = nil
+    return .stopRepeating
+  }
+}

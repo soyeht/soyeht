@@ -10,13 +10,20 @@ struct PhoneProjectTrustSheet: View, ProjectTrustLook {
   let selectedWorkspaceId: String?
 
   var body: some View {
-    VStack(alignment: .leading, spacing: DesignTokens.Space.x16) {
-      Text(ProjectTrustPresentation.title).font(.headline)
-      ProjectTrustSheetFlow(client: client, selectedWorkspaceId: selectedWorkspaceId, look: self)
+    GeometryReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: DesignTokens.Space.x16) {
+          Text(ProjectTrustPresentation.title).font(.headline)
+          ProjectTrustSheetFlow(
+            client: client, selectedWorkspaceId: selectedWorkspaceId, look: self)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(DesignTokens.Space.x18)
+        .frame(minHeight: proxy.size.height)
+      }
+      .scrollBounceBehavior(.basedOnSize)
     }
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .padding(DesignTokens.Space.x18)
-    .presentationDetents([.medium])
+    .presentationDetents([.medium, .large])
     .tint(PhonePalette.accent)
   }
 

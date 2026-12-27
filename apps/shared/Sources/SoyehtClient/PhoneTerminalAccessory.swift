@@ -30,6 +30,7 @@
     private var buttons: [String: UIButton] = [:]
     private var repeatDelay: DispatchWorkItem?
     private var repeatTimer: Timer?
+    private var keyTrigger = PhoneTerminalKeyTrigger()
     private var controlReset: AnyCancellable?
 
     private static let repeatAfter: TimeInterval = 0.6
@@ -60,7 +61,10 @@
 
     override func willMove(toWindow newWindow: UIWindow?) {
       super.willMove(toWindow: newWindow)
-      if newWindow == nil { stopRepeating() }
+      if newWindow == nil {
+        _ = keyTrigger.touchCancelled()
+        stopRepeating()
+      }
     }
 
     func apply(_ colors: PhoneTerminalAccessoryColors) {
@@ -84,11 +88,11 @@
       addSubview(scroll)
       addSubview(dismiss)
       NSLayoutConstraint.activate([
-        scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
+        scroll.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor),
         scroll.topAnchor.constraint(equalTo: topAnchor),
         scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
         scroll.trailingAnchor.constraint(equalTo: dismiss.leadingAnchor),
-        dismiss.trailingAnchor.constraint(equalTo: trailingAnchor),
+        dismiss.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor),
         dismiss.topAnchor.constraint(equalTo: topAnchor),
         dismiss.bottomAnchor.constraint(equalTo: bottomAnchor),
         row.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
@@ -112,10 +116,19 @@
       button.addAction(
         UIAction { [weak self, weak button] _ in
           guard let self, let button else { return }
-          self.pressed(key, button)
+          self.handle(self.keyTrigger.touchDown(key), for: key, button: button)
         }, for: .touchDown)
-      for event: UIControl.Event in [.touchUpInside, .touchUpOutside, .touchCancel] {
-        button.addAction(UIAction { [weak self] _ in self?.stopRepeating() }, for: event)
+      button.addAction(
+        UIAction { [weak self, weak button] _ in
+          guard let self, let button else { return }
+          self.handle(self.keyTrigger.touchUpInside(key), for: key, button: button)
+        }, for: .touchUpInside)
+      for event: UIControl.Event in [.touchUpOutside, .touchCancel] {
+        button.addAction(
+          UIAction { [weak self] _ in
+            guard let self else { return }
+            if self.keyTrigger.touchCancelled() == .stopRepeating { self.stopRepeating() }
+          }, for: event)
       }
       buttons[key.id] = button
       return button
@@ -152,7 +165,21 @@
 
     // MARK: Keys
 
-    private func pressed(_ key: PhoneTerminalKey, _ button: UIButton) {
+    private func handle(
+      _ effect: PhoneTerminalKeyTrigger.Effect, for key: PhoneTerminalKey, button: UIButton
+    ) {
+      switch effect {
+      case .none: break
+      case .fire: pressed(key, button, repeats: false)
+      case .fireAndRepeat: pressed(key, button, repeats: true)
+      case .stopRepeating: stopRepeating()
+      case .stopRepeatingAndFire:
+        stopRepeating()
+        pressed(key, button, repeats: false)
+      }
+    }
+
+    private func pressed(_ key: PhoneTerminalKey, _ button: UIButton, repeats: Bool) {
       UIDevice.current.playInputClick()
       guard let terminal else { return }
       switch key.action {
@@ -166,6 +193,7 @@
         terminal.allowMouseReporting.toggle()
         button.isSelected = !terminal.allowMouseReporting
       case .dismissKeyboard:
+        _ = keyTrigger.touchCancelled()
         stopRepeating()
         _ = terminal.resignFirstResponder()
       case .arrow(let direction):
@@ -174,7 +202,7 @@
           terminal.send(Self.arrow(direction, in: terminal))
         }
         send()
-        startRepeating(send)
+        if repeats { startRepeating(send) }
       }
     }
 

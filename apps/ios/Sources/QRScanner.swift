@@ -38,7 +38,9 @@ struct QRScanner: UIViewControllerRepresentable {
   }
   override func viewDidAppear(_ animated: Bool) {
     super.viewDidAppear(animated)
+    guard !delivered else { return }
     do { try scanner.startScanning() } catch {
+      delivered = true
       failure("Could not start the camera. Use the pairing link.")
     }
   }
@@ -60,6 +62,8 @@ struct QRScanner: UIViewControllerRepresentable {
     _ dataScanner: DataScannerViewController,
     becameUnavailableWithError error: DataScannerViewController.ScanningUnavailable
   ) {
+    guard !delivered else { return }
+    delivered = true
     failure("Scanning was interrupted. Try again or use the pairing link.")
   }
 }
