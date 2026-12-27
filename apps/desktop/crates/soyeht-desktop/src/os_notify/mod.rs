@@ -12,7 +12,7 @@ use soyeht_platform::log::Failure;
 #[cfg_attr(not(any(target_os = "linux", windows)), path = "unsupported.rs")]
 mod imp;
 
-/// The name the system shows for this application, and the desktop entry it matches.
+/// The name the system shows for this application.
 #[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 const APP_NAME: &str = "Soyeht";
 

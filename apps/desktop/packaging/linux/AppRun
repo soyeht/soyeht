@@ -26,23 +26,42 @@ current() {
     [ -f "$programs/BUILD_ID" ] && cmp -s "$programs/BUILD_ID" "$source_folder/BUILD_ID"
 }
 
-# Copy to a new folder and swap it in with renames, so a running engine keeps the files it was
-# started from and a failed copy leaves the old programs in place. A rename onto a folder that
-# exists would put the new one inside it, so the old one is moved away first, and a launch that
-# finds a folder in place after that (another launch won the race) discards its own copy.
+# Copies `$2` to a hidden name inside `programs` and renames it over `$1`, removing its own hidden
+# file if either step fails.
+install_one() {
+    target=$programs/.$1.new.$$
+    rm -f "$target"
+    if ! cp "$2" "$target" || ! mv -f "$target" "$programs/$1"; then
+        rm -f "$target" 2>/dev/null || true
+        return 1
+    fi
+}
+
+# On an update, replace each file inside `programs` via a rename (with `BUILD_ID` last) so the
+# folder itself stays and a running engine keeps its file and still finds its siblings. A first
+# install copies to a staging folder and renames it into place.
 swap() {
+    if [ -d "$programs" ]; then
+        for source in "$source_folder"/*; do
+            [ -f "$source" ] || continue
+            name=$(basename "$source")
+            [ "$name" = BUILD_ID ] && continue
+            install_one "$name" "$source"
+        done
+        install_one BUILD_ID "$source_folder/BUILD_ID"
+        return
+    fi
     staging=$base/programs.new.$$
     rm -rf "$staging"
-    cp -R "$source_folder" "$staging"
-    if [ -d "$programs" ]; then
-        mv "$programs" "$base/programs.old.$$" 2>/dev/null || true
+    if ! cp -R "$source_folder" "$staging"; then
+        rm -rf "$staging" 2>/dev/null || true
+        return 1
     fi
     if [ -e "$programs" ]; then
         rm -rf "$staging"
     else
         mv "$staging" "$programs"
     fi
-    rm -rf "$base/programs.old.$$"
 }
 
 # Two windows opened together copy once: the second waits for the first and finds it done. The
@@ -55,7 +74,7 @@ refresh() {
     if command -v flock >/dev/null 2>&1; then
         (
             flock 9
-            rm -rf "$base"/programs.old.* "$base"/programs.new.*
+            rm -rf "$base"/programs.old.* "$base"/programs.new.* "$programs"/.*.new.*
             current || swap
         ) 9>"$base/.lock"
     else
