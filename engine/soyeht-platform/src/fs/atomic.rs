@@ -77,6 +77,8 @@ impl Drop for Cleanup {
         // On Windows a temporary file that copied the read-only attribute of its target cannot be
         // removed until that attribute is cleared.
         #[cfg(windows)]
+        // The lint is about Unix, where this makes a file that everyone can write.
+        #[allow(clippy::permissions_set_readonly_false)]
         if let Ok(metadata) = fs::symlink_metadata(&self.temporary) {
             let mut permissions = metadata.permissions();
             if permissions.readonly() {

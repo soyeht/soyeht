@@ -276,6 +276,7 @@ fn replacing_a_read_only_target_on_windows_fails_without_leaving_a_temporary_fil
     assert_eq!(fs::read(&target).unwrap(), b"old");
     assert_eq!(leftovers(&directory), Vec::<String>::new());
 
+    #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     fs::set_permissions(&target, permissions).unwrap();
     fs::remove_dir_all(&directory).unwrap();
