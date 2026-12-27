@@ -500,3 +500,98 @@ fn macos_stop_and_uninstall_remove_jobs_from_both_gui_and_user_domains() {
         ]
     );
 }
+
+#[test]
+fn windows_service_stop_waits_for_the_engine_before_putting_power_back() {
+    let (_scratch, layout) = installed(
+        System::Windows,
+        "stop-power-wait",
+        &task_scheduler("running"),
+        &[Component::Engine],
+    );
+    let held = running_programs(&layout);
+    struct DelayedEnd {
+        held: Held,
+        pauses: Cell<usize>,
+        power: Cell<bool>,
+    }
+    impl Commands for DelayedEnd {
+        fn run(&self, program: &str, _: &[&str]) -> Result<CommandOutput> {
+            Ok(ok(if program == "powershell.exe" {
+                "running"
+            } else {
+                ""
+            }))
+        }
+        fn pause(&self, _: Duration) {
+            let count = self.pauses.get() + 1;
+            self.pauses.set(count);
+            if count == 2 {
+                self.held.borrow_mut().clear();
+            }
+        }
+        fn put_power_back(&self, _: &Path) {
+            self.power.set(true);
+        }
+    }
+    let commands = DelayedEnd {
+        held,
+        pauses: Cell::new(0),
+        power: Cell::new(false),
+    };
+    Manager::new(&layout, &commands)
+        .stop(&[Component::Engine])
+        .unwrap();
+    assert_eq!(commands.pauses.get(), 2);
+    assert!(commands.power.get());
+}
+
+#[test]
+fn service_uninstall_removes_definitions_when_stopping_fails_and_reports_first_error() {
+    for system in [System::Macos, System::Linux, System::Windows] {
+        let (_scratch, layout) = installed(
+            system,
+            &format!("uninstall-stop-fail-{}", system.name()),
+            &Recorder::answering(|call| {
+                if call[0] == "powershell.exe" {
+                    ok("stopped")
+                } else {
+                    ok("")
+                }
+            }),
+            &[Component::Engine],
+        );
+        let link = (system == System::Linux).then(|| {
+            let link = wants_link(&layout);
+            std::fs::write(&link, "").unwrap();
+            link
+        });
+        let recorder = Recorder::answering(|call| match call {
+            ["launchctl", "print", _] => ok("state = running\n"),
+            ["powershell.exe", ..] => ok("running"),
+            ["launchctl", "bootout", ..]
+            | ["systemctl", "--user", "disable", ..]
+            | ["schtasks", "/End", ..] => CommandOutput {
+                success: false,
+                stderr: "stop failed".to_owned(),
+                ..no()
+            },
+            _ => ok(""),
+        });
+        let error = Manager::new(&layout, &recorder)
+            .uninstall(&[Component::Engine])
+            .unwrap_err();
+        assert!(matches!(error, Error::Failed { .. }), "{system:?}: {error}");
+        assert!(
+            !layout.definition_file(Component::Engine).exists(),
+            "{system:?}"
+        );
+        if let Some(link) = link {
+            assert!(!link.exists());
+        }
+        assert_eq!(
+            soyeht_platform::fs::uninstall_record(&layout.data).unwrap(),
+            None
+        );
+    }
+}

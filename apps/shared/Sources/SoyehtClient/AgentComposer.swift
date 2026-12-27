@@ -258,9 +258,11 @@ struct AgentComposer<HarnessControl: View>: View {
     }
 
     /// The field has the keyboard. Answers the request, if there is one.
-    mutating func took(wholeDraftSelected: Bool) -> Bool {
+    mutating func took(wholeDraftSelected: Bool, hasPlacedCursor: Bool) -> Bool {
       defer { asked = nil }
-      return asked != nil && (!overdue || wholeDraftSelected)
+      // A click was first, and its cursor stays.
+      guard asked != nil, !hasPlacedCursor else { return false }
+      return !overdue || wholeDraftSelected
     }
   }
 #endif
@@ -311,6 +313,7 @@ struct AgentComposer<HarnessControl: View>: View {
     guard kept == nil else { return }
     kept = offset(in: text)
     #if os(macOS)
+      selection = nil
       given = nil
     #endif
   }
@@ -319,10 +322,19 @@ struct AgentComposer<HarnessControl: View>: View {
     /// The cursor of the field, in UTF-16, while the field has the keyboard.
     private var cursor: Int? { editor.map { NSMaxRange($0.selectedRange()) } }
 
+    /// Whether the field already has the window's keyboard.
+    var hasKeyboard: Bool { editor != nil }
+
     /// Whether the field has the keyboard and all of its text, which is not empty, is selected.
     var selectsAll: Bool {
       guard let editor, !editor.string.isEmpty else { return false }
       return editor.selectedRange().length == editor.string.utf16.count
+    }
+
+    /// Whether the field has the keyboard and a cursor of its own, as a click leaves it.
+    var hasPlacedCursor: Bool {
+      guard let editor, !editor.string.isEmpty else { return false }
+      return editor.selectedRange().length != editor.string.utf16.count
     }
 
     /// The composer has the keyboard back, and its cursor goes to `offset`. SwiftUI puts `selection`

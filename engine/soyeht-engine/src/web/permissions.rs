@@ -89,6 +89,9 @@ impl WebPermission {
         if self.background {
             access["background"] = json!(true);
         }
+        if self.agent && params.command != WebCommandKind::Navigate && !self.domain.is_empty() {
+            access["site"] = json!(self.domain);
+        }
         args.insert(INTERNAL_ACCESS_KEY.into(), access);
         Ok(())
     }
@@ -144,8 +147,9 @@ impl Core {
         // A project page is sandboxed and stays on its own address: it has no session to ask about.
         let project_page =
             pane.stored.pane.project_path.is_some() && params.args.get("url").is_none();
+        let current_url = self.current_web_url(&params.pane_id);
         let domain = if agent {
-            command_domain(params, pane.stored.pane.url.as_deref())?
+            command_domain(params, current_url.as_deref())?
         } else {
             String::new()
         };
@@ -548,7 +552,8 @@ impl Core {
                 continue;
             }
             let pane = self.pane(&waiter.pane_id)?.stored.pane.clone();
-            if !waiter_matches_site(&pane, request, &waiter) {
+            let current_url = self.current_web_url(&waiter.pane_id);
+            if !waiter_matches_site(&pane, current_url.as_deref(), request, &waiter) {
                 self.fail_removed_waiter(waiter, page_changed_error())?;
                 continue;
             }

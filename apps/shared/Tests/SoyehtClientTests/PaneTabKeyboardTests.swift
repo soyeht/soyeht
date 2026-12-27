@@ -475,14 +475,20 @@
   }
 
   /// A click in the draft selects the pane and then puts the cursor: it is not moved to where it was
-  /// before.
-  @MainActor @Test func aClickInTheDraftKeepsItsCursor() async throws {
+  /// before. `restoring`: the composer was already to have the keyboard back, with that cursor.
+  @MainActor @Test(arguments: [false, true])
+  func aClickInTheDraftKeepsItsCursor(restoring: Bool) async throws {
     let tabs = try await TabWindow.composing(from: .editor, caret: 2)
     defer { tabs.close() }
     tabs.select(.editor)
     try await tabs.drawn()
 
-    tabs.client.selectByClick(TabKind.agent.paneId)
+    if restoring {
+      tabs.select(.agent)
+      tabs.layOut()
+    } else {
+      tabs.client.selectByClick(TabKind.agent.paneId)
+    }
     let composer = try #require(tabs.composer)
     #expect(tabs.window.makeFirstResponder(composer))
     try #require(tabs.composing).setSelectedRange(NSRange(location: 1, length: 0))

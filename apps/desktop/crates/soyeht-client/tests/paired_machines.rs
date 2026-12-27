@@ -369,7 +369,8 @@ fn pairing_with_a_second_machine_keeps_the_first_and_each_keeps_its_own_credenti
 /// command line names.
 #[test]
 fn leaving_revokes_on_the_machines_that_answer_and_keeps_the_others() {
-    let mut session = session("paired-leave", &["a-box"]);
+    // Its `ssh` ends at once: one that waited for pipes nobody opens would outlive the test.
+    let mut session = session("paired-leave", &[]);
     let ssh = session.add("a-box");
     let answers = session.add_paired("studio", paired_engine("studio").credential);
     connected(&session, &answers);

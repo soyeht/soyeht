@@ -5,7 +5,7 @@ use super::{
     *,
 };
 use crate::{
-    commands::fake::{Recorder, ok, state},
+    commands::fake::{Recorder, no, ok, state},
     layout::test_layout,
     testing::Scratch,
 };
@@ -113,4 +113,121 @@ fn an_engine_only_start_on_linux_asks_for_no_supervisor_that_is_not_registered()
         mentions(&recorder, " start "),
         "the engine itself is started"
     );
+}
+
+#[test]
+fn start_fails_not_registered_even_when_lock_is_held_or_linux_unit_is_disabled() {
+    for system in [System::Macos, System::Linux, System::Windows] {
+        let scratch = Scratch::new(&format!("unreg-held-{}", system.name()));
+        let layout = test_layout(system, &scratch.0);
+        let _lock =
+            soyeht_platform::fs::lock_singleton(&layout.data, Component::Engine.lock()).unwrap();
+        let recorder = Recorder::answering(|_| no());
+        let error = Manager::new(&layout, &recorder)
+            .start(&[Component::Engine])
+            .unwrap_err();
+        assert!(matches!(error, Error::NotRegistered), "{system:?}: {error}");
+    }
+    let (_scratch, layout) = installed(
+        System::Linux,
+        "linux-disabled-start",
+        &Recorder::default(),
+        &[Component::Engine],
+    );
+    let disabled = Recorder::answering(|call| {
+        if call.contains(&"is-enabled") {
+            state("disabled")
+        } else {
+            state("inactive")
+        }
+    });
+    let error = Manager::new(&layout, &disabled)
+        .start(&[Component::Engine])
+        .unwrap_err();
+    assert!(matches!(error, Error::NotRegistered), "{error}");
+    assert!(!mentions(&disabled, " start "), "{:?}", disabled.lines());
+}
+
+#[test]
+fn install_of_engine_alone_on_linux_starts_supervisor_before_engine_and_leaves_running_alone() {
+    let (_scratch, layout) = installed(
+        System::Linux,
+        "linux-install-engine-only",
+        &idle_services(System::Linux),
+        &[Component::Ptyd],
+    );
+    let (ptyd, engine) = (
+        layout.profile.ptyd_systemd_unit,
+        layout.profile.engine_systemd_unit,
+    );
+    let free = idle_services(System::Linux);
+    Manager::new(&layout, &free)
+        .install(&programs(), &[Component::Engine])
+        .unwrap();
+    let lines = free.lines();
+    let ptyd_start = lines
+        .iter()
+        .position(|line| line == &format!("systemctl --user start {ptyd}"))
+        .unwrap();
+    let engine_enable = lines
+        .iter()
+        .position(|line| line == &format!("systemctl --user enable --now {engine}"))
+        .unwrap();
+    assert!(ptyd_start < engine_enable, "{lines:?}");
+
+    let _lock = soyeht_platform::fs::lock_singleton(&layout.data, Component::Ptyd.lock()).unwrap();
+    let held = idle_services(System::Linux);
+    Manager::new(&layout, &held)
+        .install(&programs(), &[Component::Engine])
+        .unwrap();
+    assert!(
+        !mentions(&held, &format!("start {ptyd}")),
+        "{:?}",
+        held.lines()
+    );
+}
+
+#[test]
+fn macos_start_reloads_a_stopped_loaded_agent_and_leaves_a_running_one_alone() {
+    let (_scratch, layout) = installed(
+        System::Macos,
+        "mac-start-reload",
+        &launchd(true, false),
+        &[Component::Engine],
+    );
+    let stopped = launchd(true, true);
+    Manager::new(&layout, &stopped)
+        .start(&[Component::Engine])
+        .unwrap();
+    let lines = stopped.lines();
+    let out = lines.iter().position(|l| l.contains("bootout")).unwrap();
+    let load = lines.iter().position(|l| l.contains("bootstrap")).unwrap();
+    assert!(out < load && !mentions(&stopped, "kickstart"), "{lines:?}");
+
+    let running = Recorder::answering(|_| ok("state = running\n"));
+    Manager::new(&layout, &running)
+        .start(&[Component::Engine])
+        .unwrap();
+    assert!(!mentions(&running, "bootout") && !mentions(&running, "bootstrap"));
+}
+
+#[test]
+fn macos_service_status_sees_an_agent_running_in_the_user_domain() {
+    let (_scratch, layout) = installed(
+        System::Macos,
+        "mac-status-user",
+        &launchd(true, false),
+        &[Component::Engine],
+    );
+    let engine = layout.profile.engine_launchd_label;
+    let user_target = format!("user/501/{engine}");
+    let recorder = Recorder::answering(move |call| match call {
+        ["launchctl", "print", target] if *target == user_target => ok("state = running\n"),
+        ["launchctl", "print", _] => no(),
+        _ => ok(""),
+    });
+    let status = Manager::new(&layout, &recorder)
+        .status(Component::Engine)
+        .unwrap();
+    assert!(status.registered && status.running);
 }

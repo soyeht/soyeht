@@ -165,25 +165,29 @@ import Testing
       defer { window.close() }
       #expect(!caret.selectsAll)
       var returning = ComposerReturn()
-      var answers = [returning.took(wholeDraftSelected: true)]
+      var answers = [returning.took(wholeDraftSelected: true, hasPlacedCursor: false)]
       #expect(answers == [false], "nothing was asked")
 
       let first = returning.ask()
-      answers = [returning.took(wholeDraftSelected: false)]
+      answers = [returning.took(wholeDraftSelected: false, hasPlacedCursor: false)]
       let second = returning.ask()
       returning.waited(for: first)
-      answers.append(returning.took(wholeDraftSelected: false))
+      answers.append(returning.took(wholeDraftSelected: false, hasPlacedCursor: false))
       #expect(answers == [true, true], "the wait of the first is not the second's")
 
       returning.waited(for: second)
       returning.waited(for: returning.ask())
       #expect(window.makeFirstResponder(own))
-      answers = (0..<2).map { _ in returning.took(wholeDraftSelected: caret.selectsAll) }
+      answers = (0..<2).map { _ in
+        returning.took(wholeDraftSelected: caret.selectsAll, hasPlacedCursor: caret.hasPlacedCursor)
+      }
       #expect(answers == [true, false], "it is answered once")
 
       returning.waited(for: returning.ask())
       try #require(own.currentEditor()).selectedRange = NSRange(location: 3, length: 0)
-      answers = [returning.took(wholeDraftSelected: caret.selectsAll)]
+      answers = [
+        returning.took(wholeDraftSelected: caret.selectsAll, hasPlacedCursor: caret.hasPlacedCursor)
+      ]
       #expect(answers == [false], "a click put the cursor there")
     }
 

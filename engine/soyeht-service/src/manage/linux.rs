@@ -3,7 +3,7 @@
 //! `enable` links the unit into the user's `default.target`, which the user's manager starts at
 //! login (and, with lingering enabled by the person, at boot).
 
-use super::{Install, Manager, remove_definition, write_definition};
+use super::{Install, Manager, remove_definition, with_definition};
 use crate::{
     commands::Commands,
     error::{Error, Result},
@@ -47,24 +47,25 @@ impl<C: Commands> Manager<'_, C> {
 
     pub(super) fn systemd_install(&self, component: Component, install: &Install) -> Result<()> {
         let file = self.file(component);
-        let existed = file.is_file();
-        write_definition(&file, install.text.as_bytes())?;
-        if let Err(error) = self.systemd_do("systemctl daemon-reload", &["daemon-reload"]) {
-            if !existed {
-                // ignored: rolling back a unit file we just wrote; the daemon-reload error is what matters.
-                let _ = remove_definition(&file);
+        with_definition(&file, install.text.as_bytes(), || {
+            self.systemd_do("systemctl daemon-reload", &["daemon-reload"])?;
+            // `--now` starts a unit that is not running and leaves one that is; without it the unit
+            // is only enabled, for a program that already runs.
+            let unit = self.name(component);
+            let arguments: &[&str] = if install.start {
+                &["enable", "--now", unit]
+            } else {
+                &["enable", unit]
+            };
+            self.systemd_do("systemctl enable", arguments)
+        })
+        .inspect_err(|_| {
+            // `enable --now` can have linked a unit it could not start, and its file is gone now.
+            if !file.is_file() {
+                // ignored: the registration error is what is reported
+                let _ = remove_definition(&self.wants_link(component));
             }
-            return Err(error);
-        }
-        // `--now` starts a unit that is not running and leaves one that is; without it the unit
-        // is only enabled, for a program that already runs.
-        let unit = self.name(component);
-        let arguments: &[&str] = if install.start {
-            &["enable", "--now", unit]
-        } else {
-            &["enable", unit]
-        };
-        self.systemd_do("systemctl enable", arguments)
+        })
     }
 
     pub(super) fn systemd_start(&self, component: Component) -> Result<()> {
@@ -85,16 +86,20 @@ impl<C: Commands> Manager<'_, C> {
     pub(super) fn systemd_uninstall(&self, component: Component, unseen: bool) -> Result<()> {
         let file = self.file(component);
         if unseen {
-            remove_definition(&self.wants_link(component))?;
-            return remove_definition(&file);
+            let link = remove_definition(&self.wants_link(component));
+            let unit = remove_definition(&file);
+            return link.and(unit);
         }
-        if file.is_file() {
+        let disabled = if file.is_file() {
             let unit = self.name(component);
-            self.systemd_do("systemctl disable", &["disable", "--now", unit])?;
-        }
-        remove_definition(&self.wants_link(component))?;
-        remove_definition(&file)?;
-        self.systemd_do("systemctl daemon-reload", &["daemon-reload"])
+            self.systemd_do("systemctl disable", &["disable", "--now", unit])
+        } else {
+            Ok(())
+        };
+        let link = remove_definition(&self.wants_link(component));
+        let unit = remove_definition(&file);
+        let reloaded = self.systemd_do("systemctl daemon-reload", &["daemon-reload"]);
+        disabled.and(link).and(unit).and(reloaded)
     }
 
     /// The link by which `systemctl enable` has the person's manager start the unit at login.

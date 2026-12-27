@@ -1,7 +1,7 @@
 //! The thread of the web view: a COM apartment of its own and a message loop, which WebView2
-//! needs, and a window that only receives the jobs the rest of the program posts. A job runs in
-//! the loop, so it runs again inside a wait that pumps messages; nothing here is borrowed across
-//! such a wait.
+//! needs, and a window that only receives the jobs the rest of the program posts. A job never
+//! begins inside another job's wait, though system callbacks still run while pumping messages, so
+//! nothing here is borrowed across such a wait.
 
 use super::{host, overrides, view::ViewCtx};
 use crate::{
@@ -59,9 +59,6 @@ static JOBS: Mutex<Queue> = Mutex::new(Queue {
 /// The window that receives the jobs, as the integer its handle is; zero before the thread starts.
 static WAKE: AtomicIsize = AtomicIsize::new(0);
 
-/// One environment creation's waiting callers for a user data folder.
-type EnvWaiter = mpsc::Sender<Result<(u64, ICoreWebView2Environment)>>;
-
 /// What the web view thread holds. Only that thread touches it.
 pub(crate) struct Ui {
     views: RefCell<HashMap<u64, Rc<ViewCtx>>>,
@@ -70,14 +67,13 @@ pub(crate) struct Ui {
     dead: RefCell<HashMap<u64, DeadView<Vec<u16>>>>,
     /// One environment for each user data folder, shared by its views, tagged with a generation id.
     environments: RefCell<HashMap<PathBuf, (u64, ICoreWebView2Environment)>>,
-    /// Profile folders whose environment is currently being created, with waiters to notify once
-    /// the single creation finishes.
-    creating_environments: RefCell<HashMap<PathBuf, Vec<EnvWaiter>>>,
     next_env: Cell<u64>,
     /// The private folders whose stale neighbours were removed already.
     scratched: RefCell<HashSet<PathBuf>>,
     /// The hook that follows each window a page sits over, by the window's handle.
     pub(super) hooks: RefCell<HashMap<isize, HWINEVENTHOOK>>,
+    /// Whether `run_jobs` is already on the stack so `WM_JOBS` inside a pump does not re-enter it.
+    running: Cell<bool>,
 }
 
 thread_local! {
@@ -90,10 +86,10 @@ impl Ui {
             views: RefCell::new(HashMap::new()),
             dead: RefCell::new(HashMap::new()),
             environments: RefCell::new(HashMap::new()),
-            creating_environments: RefCell::new(HashMap::new()),
             next_env: Cell::new(1),
             scratched: RefCell::new(HashSet::new()),
             hooks: RefCell::new(HashMap::new()),
+            running: Cell::new(false),
         }
     }
 
@@ -140,39 +136,6 @@ impl Ui {
 
     pub(super) fn environment(&self, folder: &PathBuf) -> Option<(u64, ICoreWebView2Environment)> {
         self.environments.borrow().get(folder).cloned()
-    }
-
-    /// Joins an in-flight environment creation for `folder` if one is running, returning a receiver
-    /// for its outcome; otherwise claims creation for this caller and returns `None`.
-    pub(super) fn begin_environment(
-        &self,
-        folder: &PathBuf,
-    ) -> Option<mpsc::Receiver<Result<(u64, ICoreWebView2Environment)>>> {
-        let mut creating = self.creating_environments.borrow_mut();
-        if let Some(waiters) = creating.get_mut(folder) {
-            let (tx, rx) = mpsc::channel();
-            waiters.push(tx);
-            return Some(rx);
-        }
-        creating.insert(folder.clone(), Vec::new());
-        None
-    }
-
-    /// Completes an in-flight environment creation for `folder`, notifying any callers waiting on
-    /// it.
-    pub(super) fn finish_environment(
-        &self,
-        folder: &PathBuf,
-        result: &Result<(u64, ICoreWebView2Environment)>,
-    ) {
-        let Some(waiters) = self.creating_environments.borrow_mut().remove(folder) else {
-            return;
-        };
-        for waiter in waiters {
-            if waiter.send(result.clone()).is_err() {
-                // The waiter timed out and left; there is nobody to tell.
-            }
-        }
     }
 
     pub(super) fn keep_environment(
@@ -368,11 +331,15 @@ unsafe extern "system" fn wake_proc(window: HWND, message: u32, w: WPARAM, l: LP
     unsafe { DefWindowProcW(window, message, w, l) }
 }
 
-/// Runs every waiting job. The queue is not held while one runs: a job may wait, and post.
+/// Runs every waiting job in order. A `WM_JOBS` dispatched inside a job's pump returns at once;
+/// the outermost loop drains any jobs queued meanwhile once the running job finishes.
 fn run_jobs() {
     let Some(ui) = current() else {
         return;
     };
+    if ui.running.replace(true) {
+        return;
+    }
     loop {
         let job = JOBS
             .lock()
@@ -381,7 +348,10 @@ fn run_jobs() {
             .pop_front();
         match job {
             Some(job) => job(&ui),
-            None => return,
+            None => {
+                ui.running.set(false);
+                return;
+            }
         }
     }
 }

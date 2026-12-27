@@ -17,7 +17,7 @@ use std::{
 };
 
 /// How long a listener waits after an accept the process had no descriptor for.
-const OUT_OF_DESCRIPTORS_PAUSE: Duration = Duration::from_millis(100);
+pub(super) const OUT_OF_DESCRIPTORS_PAUSE: Duration = Duration::from_millis(100);
 
 /// The wrong proofs, which anyone who reaches the endpoint can send as often as they like.
 static REFUSALS: Repeats = Repeats::new("local.proof_refused");
@@ -25,7 +25,7 @@ static REFUSALS: Repeats = Repeats::new("local.proof_refused");
 /// The accepts that failed for lack of descriptors. A process at its limit goes in and out of it
 /// with each connection that comes and goes, so it is told as what a peer causes is: when the lines
 /// stop, it is over.
-static EXHAUSTED: Repeats = Repeats::new("local.accept_out_of_descriptors");
+pub(super) static EXHAUSTED: Repeats = Repeats::new("local.accept_out_of_descriptors");
 
 /// The connections of a listener that proved the secret, and the thread that examines them.
 pub(super) struct Accepting<S> {

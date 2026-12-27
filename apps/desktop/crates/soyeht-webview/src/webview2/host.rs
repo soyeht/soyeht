@@ -261,8 +261,14 @@ pub(super) fn hide(host: HWND) {
 /// Puts the host over the part of its pane that is on screen, and shows or hides it. Returns
 /// where the page goes inside the host.
 pub(super) fn place(host: HWND, placement: &Placement) -> Layout {
-    let owner = HWND(placement.window.0 as *mut std::ffi::c_void);
     let found = layout(placement, client_origin(placement.window));
+    apply(host, placement.window, &found);
+    found
+}
+
+/// Applies a computed `Layout` to `host`, updating its owner, position, and visibility.
+pub(super) fn apply(host: HWND, owner_window: WindowHandle, found: &Layout) {
+    let owner = HWND(owner_window.0 as *mut std::ffi::c_void);
     // SAFETY: the host is this thread's window; an owner that is not a window is refused by the
     // system and leaves the host unowned.
     unsafe {
@@ -292,5 +298,4 @@ pub(super) fn place(host: HWND, placement: &Placement) -> Layout {
             // The call says whether the window was shown before, which is no news.
         }
     }
-    found
 }

@@ -312,12 +312,14 @@ fn a_registered_agent_that_is_not_loaded_is_started_by_loading_it() {
         .start(&[Component::Ptyd])
         .unwrap();
     assert!(!mentions(&running, "kickstart") && !mentions(&running, "bootstrap"));
-    // A loaded agent that is not running is kicked.
+    // A loaded agent that is not running is booted out and loaded from disk.
     let idle = launchd(true, true);
     Manager::new(&layout, &idle)
         .start(&[Component::Ptyd])
         .unwrap();
-    assert!(mentions(&idle, "launchctl kickstart gui/501/"));
+    assert!(mentions(&idle, "launchctl bootout gui/501/"));
+    assert!(mentions(&idle, "launchctl bootstrap gui/501 "));
+    assert!(!mentions(&idle, "kickstart"));
 }
 
 #[test]
