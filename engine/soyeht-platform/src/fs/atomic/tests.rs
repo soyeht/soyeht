@@ -44,6 +44,29 @@ fn an_owner_only_file_is_owner_only_from_the_moment_it_holds_bytes() {
     fs::remove_dir_all(&directory).unwrap();
 }
 
+/// A scanner that has the file open without letting it be replaced, as many do for a moment.
+#[cfg(windows)]
+#[test]
+fn a_file_another_program_holds_for_a_moment_is_replaced_once_it_lets_go() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    const NOT_DELETED: u32 = 3;
+    let directory = scratch("held");
+    let target = directory.join("notes.txt");
+    fs::write(&target, "old").unwrap();
+    let mut options = OpenOptions::new();
+    let held = options.read(true).share_mode(NOT_DELETED).open(&target);
+    let held = held.unwrap();
+    let writer = thread::spawn({
+        let target = target.clone();
+        move || write_atomic(&target, b"new", WriteMode::KeepPermissions)
+    });
+    thread::sleep(std::time::Duration::from_millis(60));
+    drop(held);
+    writer.join().unwrap().unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"new");
+    fs::remove_dir_all(&directory).unwrap();
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;

@@ -179,9 +179,10 @@ mod tests {
     #[test]
     fn the_units_folder_follows_an_absolute_config_home_only() {
         let home = Path::new("/home/a");
+        let named = crate::testing::rooted("/cfg");
         assert_eq!(
-            user_directory(home, Some(Path::new("/cfg"))),
-            Path::new("/cfg/systemd/user")
+            user_directory(home, Some(&named)),
+            named.join("systemd/user")
         );
         for config_home in [None, Some(Path::new("relative"))] {
             assert_eq!(

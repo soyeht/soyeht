@@ -73,6 +73,8 @@ mod harness_catalogue_and_mcp;
 // Both of its tests are for Unix only.
 #[cfg(unix)]
 mod harness_race;
+// It holds the disk with the gate of `disk_work_off_the_lock`.
+#[cfg(unix)]
 mod harness_read_off_the_lock;
 mod harness_switch;
 mod harness_switch_first_turn;
@@ -124,6 +126,7 @@ mod rendered_view_served;
 mod report_problem;
 mod rig_logs;
 mod sent_message;
+mod soyeht_command;
 mod task_attempts;
 mod task_dispatch;
 mod task_dispatch_away;
@@ -141,6 +144,9 @@ mod terminal_sender;
 mod terminal_status;
 mod workspace_and_writing;
 mod workspace_trust;
+// It holds the disk with the gate of `disk_work_off_the_lock`.
+#[cfg(unix)]
+mod writing_count_off_the_lock;
 mod writing_documents;
 
 /// Polls `observe` until it returns `Ok`; at the deadline the test fails with `what` and the

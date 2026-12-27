@@ -247,6 +247,8 @@ fn the_hook_of_a_failed_turn_is_written_only_for_a_release_known_to_have_it() {
     }
 }
 
+// Windows gets no hook on its command line (`LINE_HOOKS`).
+#[cfg(unix)]
 #[test]
 fn codex_gets_an_override_of_its_configuration_for_each_event_and_no_file() {
     let directory = folder();

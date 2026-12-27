@@ -4,6 +4,7 @@
 //! pane runs presents it in `hello` and speaks for the pane, for messaging only, for as long as
 //! the pane runs that process. The shell commands are Unix ones, so the module is Unix only.
 
+pub(super) use super::soyeht_command::{soyeht, soyeht_command, stderr};
 use super::{
     agent_message_names::{queue, rename},
     *,
@@ -512,28 +513,6 @@ pub(super) fn tool_names(reply: &Value) -> Vec<&str> {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect()
-}
-
-/// `soyeht ARGS` as a program in a terminal pane runs it, with `binding` as the pane's variable.
-pub(super) fn soyeht_command(rig: &Rig, binding: Option<&str>, args: &[&str]) -> Command {
-    let mut command = Command::new(sibling_binary("soyeht"));
-    command
-        .args(["--profile", "dev", "--data-dir"])
-        .arg(&rig.path)
-        .args(args)
-        .env_clear();
-    if let Some(binding) = binding {
-        command.env("SOYEHT_PANE_BINDING", binding);
-    }
-    command
-}
-
-pub(super) fn soyeht(rig: &Rig, binding: Option<&str>, args: &[&str]) -> std::process::Output {
-    soyeht_command(rig, binding, args).output().unwrap()
-}
-
-pub(super) fn stderr(output: &std::process::Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// What `soyeht-mcp` answers `initialize` and `tools/list` with, started with `binding`.

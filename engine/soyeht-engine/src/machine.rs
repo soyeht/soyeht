@@ -298,7 +298,7 @@ mod tests {
 
         core.host.keeps_running_after_logout = Some(true);
         assert_eq!(greet(&mut core).1["keepsRunningAfterLogout"], true);
-        std::fs::remove_dir_all(directory).unwrap();
+        crate::test_paths::remove_after(core, directory);
     }
 
     #[tokio::test]
@@ -319,7 +319,7 @@ mod tests {
         assert!(welcome["machine"].get("user").is_none());
         assert!(status.get("keepsRunningAfterLogout").is_none());
         drop(release);
-        std::fs::remove_dir_all(directory).unwrap();
+        crate::test_paths::remove_after(core, directory);
     }
 
     #[tokio::test(start_paused = true)]
@@ -358,6 +358,6 @@ mod tests {
         tokio::time::sleep(period).await;
         assert!(status(&core).get("keepsRunningAfterLogout").is_none());
         following.abort();
-        std::fs::remove_dir_all(directory).unwrap();
+        crate::test_paths::remove_after(core, directory);
     }
 }
