@@ -16,7 +16,7 @@ use crate::{
 };
 use serde_json::Value;
 use soyeht_platform::{
-    fs::{ENGINE_LOCK, LockError, lock_singleton_at_start},
+    fs::{ENGINE_LOCK, LockError, OpenOptionsPrivateExt as _, lock_singleton_at_start},
     local::{BindError, asynchronous::Listener},
     log,
     shutdown::Stop,
@@ -24,6 +24,7 @@ use soyeht_platform::{
 use soyeht_protocol::{
     AttachmentRef,
     attachment::attachment_frames,
+    data_directory::DATA_IS_NEWER,
     frame::Frame,
     profile::{ENGINE_SOCKET, Profile},
 };
@@ -66,6 +67,27 @@ fn singleton(directory: &Path) -> crate::errors::Result<File> {
     }
 }
 
+fn write_newer_data_note(directory: &Path) {
+    let result = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .owner_only()
+        .open_no_follow(&directory.join(DATA_IS_NEWER));
+    if let Err(error) = result {
+        log::failure("engine.data_is_newer_note_failed", &error);
+    }
+}
+
+fn clear_newer_data_note(directory: &Path) {
+    match fs::remove_file(directory.join(DATA_IS_NEWER)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            log::failure("engine.data_is_newer_note_clear_failed", &error);
+        }
+        _ => {}
+    }
+}
+
 pub async fn run(config: Config) -> crate::errors::Result<Stop> {
     if config
         .listen
@@ -75,7 +97,18 @@ pub async fn run(config: Config) -> crate::errors::Result<Stop> {
         return Err(Error::ListenerAddressNotPermitted);
     }
     let _lock = singleton(&config.directory)?;
-    let mut core = Core::open_with(&config.directory, config.hooks)?;
+    let mut core = match Core::open_with(&config.directory, config.hooks) {
+        Ok(core) => {
+            clear_newer_data_note(&config.directory);
+            core
+        }
+        Err(error) => {
+            if matches!(error, Error::Storage(soyeht_store::Error::FutureVersion(_))) {
+                write_newer_data_note(&config.directory);
+            }
+            return Err(error);
+        }
+    };
     core.use_port_of(config.profile);
     core.host.power.use_helper_of(config.profile);
     if let Some(program) = config.supervisor_program {
@@ -520,6 +553,8 @@ fn send_attachment_response(
 mod catalog_tests;
 #[cfg(test)]
 mod event_replay_tests;
+#[cfg(test)]
+mod future_version_tests;
 #[cfg(test)]
 mod handshake_tests;
 #[cfg(test)]

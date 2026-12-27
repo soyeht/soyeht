@@ -21,6 +21,11 @@ pub const RESTART_SUPERVISOR_FLAG: &str = "--restart-supervisor";
 /// of the `ssh` route (contract 22, section 4.1). Two that find no engine start one.
 pub const START_LOCK: &str = "desktop-start.lock";
 
+/// The note, in the data directory, that an engine writes while holding `engine.lock` when it
+/// refuses to open a database of a newer schema, and removes once an engine opens the database.
+/// A waiting window reads it to tell the person to update instead of timing out.
+pub const DATA_IS_NEWER: &str = "data-is-newer";
+
 /// The folder, in the system's folder for application data, that the Linux AppImage copies its
 /// programs to (ADR 0121). The packaged `AppRun` names it too, and a test compares them.
 pub const APPIMAGE_FOLDER: &str = "soyeht-next-appimage";

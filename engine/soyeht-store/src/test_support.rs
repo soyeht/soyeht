@@ -465,6 +465,13 @@ impl DatabaseProbe {
         u64::try_from(count).map_err(|_| Error::TestFixture("negative test request count"))
     }
 
+    /// Makes the database one of the next version of Soyeht, and says which schema that is.
+    pub fn raise_schema(&self) -> Result<u32> {
+        let next = crate::database::SCHEMA_VERSION + 1;
+        self.connection.pragma_update(None, "user_version", next)?;
+        Ok(next)
+    }
+
     pub fn engine_generation(&self) -> Result<u64> {
         let value: String = self.connection.query_row(
             "SELECT value FROM metadata WHERE key='engine_generation'",

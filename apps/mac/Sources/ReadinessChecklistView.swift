@@ -32,7 +32,15 @@ struct ReadinessChecklistView: View {
           .accessibilityIdentifier("readiness-refresh")
       }
       group(checklist.rows.filter { $0.kind != .harness })
-      if engine == .thisComputerDown, service.offersStart {
+      if let notice = service.newerDataNotice(for: engine) {
+        Text(notice)
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.warning)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.vertical, MacTheme.Space.x6)
+          .readinessRow(identifier: "readiness-data-is-newer")
+      } else if engine == .thisComputerDown, service.offersStart {
         EngineStartRow(setup: service, onPane: onPane)
       }
       if engine == .thisComputerDown, offersDiagnostics {

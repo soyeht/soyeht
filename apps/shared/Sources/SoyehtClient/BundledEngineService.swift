@@ -269,26 +269,41 @@
     }
 
     public static let declinedKey = "soyeht.engineService.declined"
+    /// The engine's note (`soyeht_protocol::data_directory::DATA_IS_NEWER`, contract 07).
+    static let newerDataFileName = "data-is-newer"
+    static let newerDataMessage =
+      "This Soyeht is older than the data on this computer. "
+      + "Install the latest version to open it. Your data was not changed."
 
     public private(set) var phase: Phase
     /// The person said no to the question. Observed, so the answer takes the question away.
     private var declined: Bool
+    /// The engine left `data-is-newer` in the data directory because this app is older than it.
+    private var dataIsNewer = false
     @ObservationIgnored private let service: BundledEngineService?
     @ObservationIgnored private let preferences: any ClientPreferenceStore
+    @ObservationIgnored private let dataDirectory: URL?
+    @ObservationIgnored private var clearedStaleNewerData = false
 
     public convenience init() {
-      self.init(service: BundledEngineService(), preferences: UserDefaultsClientPreferenceStore())
+      self.init(
+        service: BundledEngineService(), preferences: UserDefaultsClientPreferenceStore(),
+        dataDirectory: ActiveProfile.dataDirectory)
     }
 
-    public init(service: BundledEngineService?, preferences: any ClientPreferenceStore) {
+    public init(
+      service: BundledEngineService?, preferences: any ClientPreferenceStore,
+      dataDirectory: URL? = nil
+    ) {
       self.service = service
       self.preferences = preferences
+      self.dataDirectory = dataDirectory ?? service?.dataDirectory
       declined = preferences.bool(forKey: Self.declinedKey)
       phase = service == nil ? .unavailable : .checking
     }
 
     /// Whether the app should put its question to the person now.
-    public var shouldAsk: Bool { phase == .offered && !declined }
+    public var shouldAsk: Bool { phase == .offered && !declined && !dataIsNewer }
 
     /// The question on screen: asked only while no engine answers.
     public func question(engineConnected: Bool) -> QuestionPresentation? {
@@ -301,15 +316,73 @@
       if answer == .confirm { await enable() } else { decline() }
     }
 
+    /// Why this computer's engine did not answer when it refused newer data; `nil` otherwise.
+    public func newerDataNotice(for engine: EngineInView) -> String? {
+      engine == .thisComputerDown && dataIsNewer ? Self.newerDataMessage : nil
+    }
+
     /// Whether the setup list should offer to start Soyeht. The caller shows it only while the
     /// engine is not reachable, so `.ready` counts: services that are registered and right but
     /// not answering (stopped by the person, crashed, or not loaded again by the system) get the
     /// explicit button. Nothing starts them at launch, so a stop is respected.
     public var offersStart: Bool {
-      switch phase {
+      guard !dataIsNewer else { return false }
+      return switch phase {
       case .offered, .ready, .failed, .moveFirst: true
       case .unavailable, .checking, .working: false
       }
+    }
+
+    /// Watches for `data-is-newer` while this computer's engine does not answer, ending as soon
+    /// as it connects. Removes a leftover file once at start before the first look.
+    public func watchDataIsNewer(connected: Bool) async {
+      await watchDataIsNewer(connected: connected) {
+        do {
+          try await Task.sleep(for: .seconds(1))
+          return true
+        } catch {
+          return false
+        }
+      }
+    }
+
+    func watchDataIsNewer(connected: Bool, waitNext: @MainActor () async -> Bool) async {
+      guard
+        let file = dataDirectory?.appending(
+          path: Self.newerDataFileName, directoryHint: .notDirectory)
+      else { return }
+      if !clearedStaleNewerData {
+        clearedStaleNewerData = true
+        await Self.removeStaleNewerData(at: file)
+      }
+      if connected {
+        dataIsNewer = false
+        return
+      }
+      while !Task.isCancelled {
+        let exists = await Self.newerDataExists(at: file)
+        if Task.isCancelled { break }
+        dataIsNewer = exists
+        if !(await waitNext()) { break }
+      }
+    }
+
+    private static func removeStaleNewerData(at file: URL) async {
+      await Task.detached(priority: .utility) {
+        do {
+          try FileManager.default.removeItem(at: file)
+        } catch CocoaError.fileNoSuchFile {
+          // No leftover note from an earlier, older app.
+        } catch {
+          clientLogger.notice("mac.newer_data_clear_failed")
+        }
+      }.value
+    }
+
+    private static func newerDataExists(at file: URL) async -> Bool {
+      await Task.detached(priority: .utility) {
+        FileManager.default.fileExists(atPath: file.path)
+      }.value
     }
 
     /// At launch: when the services are registered for another path than this bundle's, write them

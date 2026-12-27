@@ -174,6 +174,9 @@ struct SoyehtMacApp: App {
       .task { machines.start() }
       .task { updateChecker.start() }
       .task { await engineService.refresh() }
+      .task(id: client.connected) {
+        await engineService.watchDataIsNewer(connected: client.connected)
+      }
       .task { await appRelocation.removeLeftovers() }
       .task { await crashNotice.start() }
       .modifier(
