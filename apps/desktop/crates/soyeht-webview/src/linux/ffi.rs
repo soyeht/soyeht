@@ -34,10 +34,9 @@ const GDK: &[&str] = &["libgdk-3.so.0"];
 const GLIB: &[&str] = &["libglib-2.0.so.0"];
 const GOBJECT: &[&str] = &["libgobject-2.0.so.0"];
 const CAIRO: &[&str] = &["libcairo.so.2"];
-const WEBKIT: &[&str] = &["libwebkit2gtk-4.1.so.0", "libwebkit2gtk-4.0.so.37"];
-const JSC: &[&str] = &[
-    "libjavascriptcoregtk-4.1.so.0",
-    "libjavascriptcoregtk-4.0.so.18",
+const WEBKIT_PAIRS: &[(&str, &str)] = &[
+    ("libwebkit2gtk-4.1.so.0", "libjavascriptcoregtk-4.1.so.0"),
+    ("libwebkit2gtk-4.0.so.37", "libjavascriptcoregtk-4.0.so.18"),
 ];
 
 struct Libraries {
@@ -63,6 +62,20 @@ fn open(names: &[&str]) -> Result<Library> {
     ))
 }
 
+fn open_pair<T, E>(
+    pairs: &[(&str, &str)],
+    mut load: impl FnMut(&str) -> std::result::Result<T, E>,
+) -> Result<(T, T)> {
+    for (first, second) in pairs {
+        if let (Ok(a), Ok(b)) = (load(first), load(second)) {
+            return Ok((a, b));
+        }
+    }
+    Err(Error::Unavailable(
+        "the system web view (WebKitGTK) is not installed",
+    ))
+}
+
 macro_rules! symbols {
     ($($library:ident { $($field:ident ( $($argument:ty),* ) $(-> $returns:ty)? ;)* })*) => {
         /// Every function the web view calls.
@@ -70,19 +83,26 @@ macro_rules! symbols {
             $($(pub $field: unsafe extern "C" fn($($argument),*) $(-> $returns)?,)*)*
             /// `g_object_new`, which takes a list of property names and values.
             pub object_new: unsafe extern "C" fn(GType, *const c_char, ...) -> Ptr,
+            /// Optional download cancellation; systems without it still open pages.
+            pub webkit_download_cancel: Option<unsafe extern "C" fn(Ptr)>,
             _libraries: Libraries,
         }
 
         impl Api {
             pub fn load() -> Result<Self> {
+                let (webkit, jsc) = open_pair(WEBKIT_PAIRS, |name| {
+                    // SAFETY: loading a shared library runs its initializers, which for these
+                    // system libraries only register types and read no argument from this program.
+                    unsafe { Library::new(name) }
+                })?;
                 let libraries = Libraries {
                     gtk: open(GTK)?,
                     gdk: open(GDK)?,
                     glib: open(GLIB)?,
                     gobject: open(GOBJECT)?,
                     cairo: open(CAIRO)?,
-                    webkit: open(WEBKIT)?,
-                    jsc: open(JSC)?,
+                    webkit,
+                    jsc,
                 };
                 $($(
                     let $field = {
@@ -106,7 +126,22 @@ macro_rules! symbols {
                     .map_err(|_| Error::Unavailable("the system web view has an unexpected version"))?;
                     *symbol
                 };
-                Ok(Self { $($($field,)*)* object_new, _libraries: libraries })
+                // SAFETY: `webkit_download_cancel` takes a `WebKitDownload*` and returns void.
+                let webkit_download_cancel = match unsafe {
+                    libraries
+                        .webkit
+                        .get::<unsafe extern "C" fn(Ptr)>(b"webkit_download_cancel\0")
+                } {
+                    Ok(symbol) => Some(*symbol),
+                    // ignored: a WebKitGTK build without `webkit_download_cancel` opens pages as today.
+                    Err(_) => None,
+                };
+                Ok(Self {
+                    $($($field,)*)*
+                    object_new,
+                    webkit_download_cancel,
+                    _libraries: libraries,
+                })
             }
         }
     };
@@ -214,5 +249,50 @@ symbols! {
     }
     jsc {
         jsc_value_to_string(Ptr) -> *mut c_char;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load_from<'a>(
+        installed: &'a [&'a str],
+    ) -> impl FnMut(&str) -> std::result::Result<String, ()> + 'a {
+        move |name| installed.contains(&name).then(|| name.to_owned()).ok_or(())
+    }
+
+    #[test]
+    fn webkit_and_jsc_libraries_are_loaded_as_a_matched_pair() {
+        let both_41 = [
+            "libwebkit2gtk-4.1.so.0",
+            "libjavascriptcoregtk-4.1.so.0",
+            "libwebkit2gtk-4.0.so.37",
+            "libjavascriptcoregtk-4.0.so.18",
+        ];
+        assert_eq!(
+            open_pair(WEBKIT_PAIRS, load_from(&both_41)).unwrap(),
+            (
+                "libwebkit2gtk-4.1.so.0".into(),
+                "libjavascriptcoregtk-4.1.so.0".into()
+            )
+        );
+        let mixed_with_40_pair = [
+            "libwebkit2gtk-4.0.so.37",
+            "libjavascriptcoregtk-4.1.so.0",
+            "libjavascriptcoregtk-4.0.so.18",
+        ];
+        assert_eq!(
+            open_pair(WEBKIT_PAIRS, load_from(&mixed_with_40_pair)).unwrap(),
+            (
+                "libwebkit2gtk-4.0.so.37".into(),
+                "libjavascriptcoregtk-4.0.so.18".into()
+            )
+        );
+        let mismatched_only = ["libwebkit2gtk-4.0.so.37", "libjavascriptcoregtk-4.1.so.0"];
+        assert!(matches!(
+            open_pair(WEBKIT_PAIRS, load_from(&mismatched_only)),
+            Err(Error::Unavailable(_))
+        ));
     }
 }

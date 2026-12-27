@@ -102,7 +102,14 @@ impl Backend {
         let options = options.clone();
         let for_view = Arc::clone(&shared);
         self.ask(START_TIMEOUT, move |gtk, reply| {
-            reply_with(&reply, view::create(gtk, id, &options, for_view));
+            match view::create(gtk, id, &options, for_view) {
+                Ok(()) => {
+                    if reply.send(Ok(())).is_err() {
+                        view::destroy(gtk, id);
+                    }
+                }
+                Err(error) => reply_with(&reply, Err(error)),
+            }
         })?;
         Ok(WebView {
             id,

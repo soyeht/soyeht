@@ -2,7 +2,7 @@
 
 use super::{
     Gtk,
-    calls::{Pending, Target, cookies_result, copy_string, target},
+    calls::{Pending, Target, cookies_result, copy_string, refuse_downloads, target},
     ffi::{self, Api, GBool, Ptr},
     private_directory,
 };
@@ -327,6 +327,7 @@ pub(super) fn create(gtk: &Gtk, id: u64, options: &ViewOptions, shared: Arc<Shar
         None => {
             // SAFETY: a context that keeps nothing on disk.
             let context = unsafe { (api.webkit_web_context_new_ephemeral)() };
+            refuse_downloads(api, context);
             (context, Some(context))
         }
     };
@@ -432,6 +433,7 @@ fn persistent_context(gtk: &Gtk, profile: &Path) -> Result<Ptr> {
             return Err(Error::Unavailable("the web profile could not be opened"));
         }
         let context = (api.webkit_web_context_new_with_website_data_manager)(manager);
+        refuse_downloads(api, context);
         let cookies = (api.webkit_website_data_manager_get_cookie_manager)(manager);
         (api.webkit_cookie_manager_set_persistent_storage)(
             cookies,

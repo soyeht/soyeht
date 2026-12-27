@@ -44,6 +44,32 @@ return el.value.slice(el.selectionStart,el.selectionEnd);}\
 return String(win.getSelection()||'');\
 })()";
 
+/// Buttons that went down on the page and have not come up yet, one bit per button.
+#[derive(Default)]
+struct PressedButtons(u8);
+
+impl PressedButtons {
+    fn bit(button: Button) -> u8 {
+        match button {
+            Button::Primary => 1 << 0,
+            Button::Middle => 1 << 1,
+            Button::Secondary => 1 << 2,
+        }
+    }
+
+    fn press(&mut self, button: Button) {
+        self.0 |= Self::bit(button);
+    }
+
+    fn release(&mut self, button: Button) {
+        self.0 &= !Self::bit(button);
+    }
+
+    fn contains(&self, button: Button) -> bool {
+        self.0 & Self::bit(button) != 0
+    }
+}
+
 /// What `WebSurface` tells the workbench without triggering a full-window redraw on every frame.
 pub(crate) enum WebSurfaceEvent {
     OptionMenuChanged,
@@ -61,9 +87,9 @@ pub(crate) struct WebSurface {
     picture: Option<(Arc<RenderImage>, u32)>,
     /// Whether the page was last told that it has the keyboard.
     told_focus: bool,
-    /// A button went down on the page and has not come up: its release is the page's, wherever
-    /// the pointer is when it comes.
-    pressed: bool,
+    /// Buttons that went down on the page and have not come up: their release is the page's,
+    /// wherever the pointer is when it comes.
+    pressed: PressedButtons,
     /// Something of the window is drawn over the page (a menu, a popover): a page that is a
     /// window of its own would be above it, so it is taken off the screen meanwhile.
     covered: bool,
@@ -99,7 +125,7 @@ impl WebSurface {
             sent_size: (0, 0),
             picture: None,
             told_focus: false,
-            pressed: false,
+            pressed: PressedButtons::default(),
             covered: false,
             option_menu: None,
             highlighted: None,
@@ -270,7 +296,7 @@ impl WebSurface {
             }
             button => {
                 if let Some(button) = button_of(button) {
-                    self.pressed = true;
+                    self.pressed.press(button);
                     view.pointer(Pointer::Down { x, y, button }, modifiers);
                 }
             }
@@ -291,16 +317,16 @@ impl WebSurface {
     /// A button released outside the page, which went down on it: the page learns of it, and the
     /// release still belongs to whatever is under the pointer.
     fn mouse_up_out(&mut self, event: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
-        if self.pressed {
+        if button_of(event.button).is_some_and(|button| self.pressed.contains(button)) {
             self.release(event);
         }
     }
 
     fn release(&mut self, event: &MouseUpEvent) {
-        self.pressed = false;
         self.page.control().note(PersonInput::Press);
         let (x, y) = self.on_page(event.position);
         if let Some(button) = button_of(event.button) {
+            self.pressed.release(button);
             self.page.view().pointer(
                 Pointer::Up { x, y, button },
                 Self::modifiers(&event.modifiers),
@@ -494,6 +520,9 @@ impl WebSurface {
                 height: sides[3],
             }
         };
+        // Sync focus before placing so a field that gained focus while covered is told first and
+        // showing the page again cannot steal the keyboard back.
+        self.sync_focus(window);
         // A page is over the window and outside GPUI's clipping, so it is cut here to what the
         // window shows of the pane, and it waits while a drag or a tooltip is over the panes.
         self.page.place(Placement {
@@ -505,7 +534,6 @@ impl WebSurface {
                 && !cx.has_active_drag()
                 && !crate::views::overlay::covers(bounds, cx),
         });
-        self.sync_focus(window);
     }
 
     /// Tells the page when the pane has or has lost the keyboard.
@@ -606,6 +634,8 @@ impl Render for WebSurface {
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up_out))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::mouse_up_out))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::mouse_up_out))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll_wheel(cx.listener(Self::scroll))
             .child(painted(entity, Self::paint).absolute().inset_0())
@@ -730,5 +760,21 @@ mod tests {
         assert!(js.contains(
             "if(el.type==='password'||typeof el.selectionStart!=='number'||typeof el.selectionEnd!=='number'||el.selectionStart===el.selectionEnd)return '';"
         ));
+    }
+
+    #[test]
+    fn pressed_buttons_tracks_each_button_independently_for_outside_release() {
+        use super::{Button, PressedButtons};
+        let mut pressed = PressedButtons::default();
+        pressed.press(Button::Middle);
+        pressed.press(Button::Secondary);
+        assert!(!pressed.contains(Button::Primary));
+        assert!(pressed.contains(Button::Middle));
+        assert!(pressed.contains(Button::Secondary));
+        pressed.release(Button::Middle);
+        assert!(!pressed.contains(Button::Middle));
+        assert!(pressed.contains(Button::Secondary));
+        pressed.release(Button::Secondary);
+        assert!(!pressed.contains(Button::Secondary));
     }
 }
