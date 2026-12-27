@@ -1,6 +1,5 @@
 use crate::{
     admission::Admission,
-    agents::catalog::prepare_catalog,
     commit_marks::Mark,
     core::Core,
     core_lock::{self, Shared},
@@ -29,47 +28,21 @@ use soyeht_protocol::{
     profile::{ENGINE_SOCKET, Profile},
 };
 use std::{
-    collections::VecDeque,
     fs::{self, File},
     net::SocketAddr,
     path::{Path, PathBuf},
     sync::Arc,
-    time::Instant,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
+mod catalog;
 pub(crate) mod event_replay;
+use catalog::catalog_worker;
+pub(crate) use catalog::{CATALOG_QUEUE_CAPACITY, CatalogJob};
 
 /// Requests of one connection whose reply may overtake the ones behind it, in progress at once.
 /// A connection with this many waits for one to finish before it reads the next request.
 const CONCURRENT_OFFLOADS: usize = 8;
-
-pub(crate) struct CatalogJob {
-    method: String,
-    params: Value,
-    request_id: Value,
-    outbox: Outbox,
-    operation: OperationTimer,
-}
-
-fn coalesce_catalog_jobs(
-    active: CatalogJob,
-    pending: &mut VecDeque<CatalogJob>,
-) -> Vec<CatalogJob> {
-    let mut recipients = vec![active];
-    let mut remaining = VecDeque::new();
-    while let Some(waiting) = pending.pop_front() {
-        if waiting.method == recipients[0].method && waiting.params == recipients[0].params {
-            recipients.push(waiting);
-        } else {
-            remaining.push_back(waiting);
-        }
-    }
-    *pending = remaining;
-    recipients
-}
-
-const CATALOG_QUEUE_CAPACITY: usize = 128;
 
 pub struct Config {
     pub directory: PathBuf,
@@ -477,99 +450,6 @@ async fn send_outcome(
     Ok(())
 }
 
-/// Catalog requests share one worker across all connections. Identical requests
-/// waiting behind the active scan receive its result instead of starting more scans.
-async fn catalog_worker(core: Shared, mut rx: mpsc::Receiver<CatalogJob>) {
-    let mut pending = VecDeque::new();
-    loop {
-        let job = match pending.pop_front() {
-            Some(job) => job,
-            None => match rx.recv().await {
-                Some(job) => job,
-                None => break,
-            },
-        };
-        let result = catalog_result(Arc::clone(&core), &job.method, &job.params).await;
-        while let Ok(waiting) = rx.try_recv() {
-            pending.push_back(waiting);
-        }
-        let recipients = coalesce_catalog_jobs(job, &mut pending);
-        let (status, kind) = match &result {
-            Ok(_) => ("reply", None),
-            Err(error) => ("error", Some(errors::kind(error))),
-        };
-        let (value, wire_error) = match result {
-            Ok(value) => (Some(value), None),
-            Err(error) => (None, Some(errors::wire(error))),
-        };
-        for recipient in recipients {
-            recipient.operation.finish_status(status, kind.as_ref());
-            if recipient.outbox.is_closed() {
-                continue;
-            }
-            let frame = match (&value, &wire_error) {
-                (Some(value), _) => {
-                    model::response(&recipient.method, recipient.request_id, value.clone())
-                }
-                (_, Some(error)) => model::failure(recipient.request_id, error.clone()),
-                _ => continue,
-            };
-            if let Ok(frame) = frame {
-                // A refused send already closed that outbox with its own reason.
-                recipient.outbox.send(frame);
-            }
-        }
-    }
-}
-
-async fn catalog_result(
-    core: Shared,
-    method: &str,
-    params: &Value,
-) -> crate::errors::Result<Value> {
-    // A custom-harness mutation may land while the filesystem scan runs. Retry
-    // against the newer catalogue rather than publishing that stale snapshot.
-    for _ in 0..3 {
-        let (directory, session_harnesses, epoch) =
-            core_lock::with(&core, "catalog_snapshot", |state| {
-                let ids = state.agents.harness_ids();
-                Ok((state.directory.clone(), ids, state.agents.catalog_epoch()))
-            })
-            .await?;
-        let worker_method = method.to_owned();
-        let worker_params = params.clone();
-        let prepared = tokio::task::spawn_blocking(move || {
-            prepare_catalog(directory, &worker_method, &worker_params, session_harnesses)
-        })
-        .await
-        .map_err(Error::Join)?;
-        let (method, params) = (method.to_owned(), params.clone());
-        let finalized = core_lock::with(&core, "catalog_finalize", move |state| {
-            if state.agents.catalog_epoch() != epoch {
-                return Ok(None);
-            }
-            let finalize_started = Instant::now();
-            let result = state.agent_catalog_prepared(prepared?, &params);
-            log::event(
-                "engine.catalog_finalized",
-                &[
-                    ("method", &method),
-                    (
-                        "durationMs",
-                        &finalize_started.elapsed().as_millis().to_string(),
-                    ),
-                ],
-            );
-            result.map(Some)
-        })
-        .await?;
-        if let Some(result) = finalized {
-            return Ok(result);
-        }
-    }
-    Err(errors::resync_required("Catalogue changed during refresh"))
-}
-
 /// Runs an offloaded request's work on a blocking thread with no lock, then
 /// applies its result under the Core lock (ADR 0079). Late or failed work is
 /// answered with the request's timeout error; its result is discarded. The apply
@@ -643,8 +523,12 @@ mod mark_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use catalog::coalesce_catalog_jobs;
     use soyeht_protocol::method;
-    use std::time::Duration;
+    use std::{
+        collections::VecDeque,
+        time::{Duration, Instant},
+    };
 
     /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that
     /// request: whether the frame sent is the one that closes the connection.

@@ -181,7 +181,8 @@ fn warnings(landing: &Landing, trust_kept: bool) -> Vec<MoveWarning> {
 pub(super) fn store(core: &mut Core, row: MoveRow, landing: Landing, trust: bool) -> Result<()> {
     let manifest = errors::required(row.manifest.clone(), "The move has no manifest")?;
     let create = create_params(&row, &manifest, &landing.cwd)?;
-    let (saved, agent, screen) = core.unstarted_agent_pane(&create, landing.harness.clone())?;
+    let (saved, agent, screen) =
+        core.unstarted_agent_pane(&create, landing.harness.clone(), &landing.cwd)?;
     let session = core.directory.join("sessions").join(&saved.pane.pane_id);
     let stored = arrive(core, row, landing, trust, (saved, agent, screen));
     if stored.is_err() {
