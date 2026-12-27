@@ -2,7 +2,7 @@ use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use soyeht_platform::fs::{set_private_dir, set_private_file, sync_directory};
+use soyeht_platform::fs::{rename_no_replace, set_private_dir, set_private_file, sync_directory};
 use soyeht_protocol::ErrorKind;
 use std::{
     cell::Cell,
@@ -366,18 +366,29 @@ impl Change<'_> {
     }
 }
 
-fn backup_before_migration(connection: &Connection, directory: &Path) -> Result<()> {
+pub(crate) fn backup_before_migration(connection: &Connection, directory: &Path) -> Result<()> {
     let backups = crate::backups::folder(directory);
     fs::create_dir_all(&backups)?;
     set_private_dir(&backups)?;
-    let backup = backups.join(crate::backups::file_name(SCHEMA_VERSION, Uuid::new_v4()));
-    connection.backup("main", &backup, None)?;
-    set_private_file(&backup)?;
-    // Flushing needs a handle that can write; Windows refuses a read-only one.
-    fs::OpenOptions::new()
-        .write(true)
-        .open(backup)?
-        .sync_all()?;
+    crate::backups::remove_parts(&backups)?;
+    let id = Uuid::new_v4();
+    let part = backups.join(crate::backups::part_name(SCHEMA_VERSION, id));
+    let final_path = backups.join(crate::backups::file_name(SCHEMA_VERSION, id));
+    let copied = (|| -> Result<()> {
+        connection.backup("main", &part, None)?;
+        set_private_file(&part)?;
+        // Flushing needs a handle that can write; Windows refuses a read-only one.
+        fs::OpenOptions::new().write(true).open(&part)?.sync_all()?;
+        rename_no_replace(&part, &final_path)?;
+        Ok(())
+    })();
+    if copied.is_err() {
+        // ignored: the first error (such as a full disk) is returned, not that of the cleanup.
+        let _ = fs::remove_file(&part);
+        // ignored: SQLite may leave a rollback journal beside a failed copy.
+        let _ = fs::remove_file(crate::backups::part_journal_path(&part));
+    }
+    copied?;
     sync_directory(&backups)?;
     Ok(())
 }
