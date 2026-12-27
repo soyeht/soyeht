@@ -201,6 +201,44 @@
     #expect(try await scrollOffset(fixture) < 1)
   }
 
+  @Test @MainActor func aScriptThatANavigationEndedIsAStaleReadAndAnotherErrorStaysItself()
+    async throws
+  {
+    let fixture = await WebPageFixture.loaded()
+    let run = fixture.reader.runScript
+    defer { fixture.reader.runScript = run }
+    let ended = NSError(
+      domain: WKError.errorDomain, code: WKError.javaScriptResultTypeIsUnsupported.rawValue)
+    func failure(atFirst: Bool, leaving: Bool) async -> (any Error)? {
+      var failed = false
+      fixture.reader.runScript = { script, arguments in
+        guard !failed, atFirst || arguments["bands"] as? Bool == true else {
+          return try await run(script, arguments)
+        }
+        failed = true
+        if leaving { fixture.reader.navigationStarted() }
+        throw ended
+      }
+      do {
+        _ = try await fixture.read(screens: 3, collectsContent: false)
+        return nil
+      } catch { return error }
+    }
+
+    for atFirst in [true, false] {
+      let left = await failure(atFirst: atFirst, leaving: true)
+      guard case .webHost(.stale_reference, _)? = left as? ClientFailure else {
+        Issue.record("expected stale_reference, got \(String(describing: left))")
+        continue
+      }
+    }
+    // The page is still there: its own error, and the place it was scrolled to.
+    try await scroll(fixture, to: 900)
+    let stayed = await failure(atFirst: false, leaving: false)
+    #expect((stayed as NSError?)?.domain == WKError.errorDomain)
+    #expect(abs(try await scrollOffset(fixture) - 900) < 1)
+  }
+
   /// What a snapshot of a view of `size` points gives on a screen of `scale` pixels per point.
   private func snapshot(of size: CGSize, scale: Int) throws -> NSImage {
     let context = try #require(

@@ -30,8 +30,16 @@
     private static let jointOverlap = 8.0
     private let webView: WKWebView
     private var navigationGeneration: UInt64 = 0
+    /// Runs a script in the page. A test puts another one here.
+    var runScript: @MainActor (String, [String: Any]) async throws -> Any?
 
-    public init(webView: WKWebView) { self.webView = webView }
+    public init(webView: WKWebView) {
+      self.webView = webView
+      runScript = { script, arguments in
+        try await webView.callAsyncJavaScript(
+          script, arguments: arguments, in: nil, contentWorld: WebPageWorld.isolated)
+      }
+    }
 
     public func navigationStarted() { navigationGeneration &+= 1 }
 
@@ -51,8 +59,9 @@
       between: @escaping () throws -> Void
     ) async throws -> WebReadCapture {
       let startGeneration = navigationGeneration
-      let origin = try await pageState(collect: false)
-      try requireSamePage(generation: startGeneration)
+      let origin = try await onSamePage(generation: startGeneration) {
+        try await pageState(collect: false)
+      }
       let walk = Walk(
         limit: min(max(1, requested), ProtocolLimits.webReadScreens), collects: collectsContent,
         deadline: deadline, size: webView.bounds.size, zoom: webView.pageZoom,
@@ -63,7 +72,8 @@
       } catch let stop as Walk.PersonTookOver {
         throw stop.reason
       } catch {
-        if samePage(generation: startGeneration) { await restore(origin) }
+        try requireSamePage(generation: startGeneration)
+        await restore(origin)
         throw error
       }
       if !walk.personIsAway(), samePage(generation: startGeneration) {
@@ -191,10 +201,7 @@
     }
 
     private func scroll(by: Double?, to: Double?) async throws {
-      _ = try await webView.callAsyncJavaScript(
-        WebReadScripts.scroll,
-        arguments: ["by": by ?? NSNull(), "to": to ?? NSNull()], in: nil,
-        contentWorld: WebPageWorld.isolated)
+      _ = try await runScript(WebReadScripts.scroll, ["by": by ?? NSNull(), "to": to ?? NSNull()])
     }
 
     private func requireSameSize(_ size: CGSize, _ zoom: Double) throws {
@@ -210,6 +217,20 @@
     private func requireSamePage(generation: UInt64) throws {
       guard samePage(generation: generation) else {
         throw ClientFailure.webHost(.stale_reference, "The page navigated during the read.")
+      }
+    }
+
+    /// `step` on the page of `generation`: a page that left meanwhile is why it failed.
+    private func onSamePage<T>(
+      generation: UInt64, _ step: () async throws -> T
+    ) async throws -> T {
+      do {
+        let value = try await step()
+        try requireSamePage(generation: generation)
+        return value
+      } catch {
+        try requireSamePage(generation: generation)
+        throw error
       }
     }
 
@@ -229,9 +250,7 @@
     }
 
     private func pageState(collect: Bool, bands: Bool = false) async throws -> PageState {
-      let raw = try await webView.callAsyncJavaScript(
-        WebReadScripts.state, arguments: ["collect": collect, "bands": bands], in: nil,
-        contentWorld: WebPageWorld.isolated)
+      let raw = try await runScript(WebReadScripts.state, ["collect": collect, "bands": bands])
       let failure = ClientFailure.webHost(.internal_error, "The page returned an invalid state.")
       guard let json = raw as? String, let data = json.data(using: .utf8) else { throw failure }
       do { return try JSONDecoder().decode(PageState.self, from: data) } catch { throw failure }

@@ -705,8 +705,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
     }
 
     private func focusComposer() {
-      guard !promptFocused else { return }
-      client.drafts.caret(for: paneId).keep(in: prompt)
+      let caret = client.drafts.caret(for: paneId)
+      guard !promptFocused, !caret.hasKeyboard else { return }
+      caret.keep(in: prompt)
       let asked = returning.ask()
       promptFocused = true
       Task { @MainActor in
@@ -721,7 +722,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
     /// only then is the note answered and the cursor placed.
     private func promptFocusChanged(_ focused: Bool) {
       let caret = client.drafts.caret(for: paneId)
-      let returned = focused && returning.took(wholeDraftSelected: caret.selectsAll)
+      let returned =
+        focused
+        && returning.took(
+          wholeDraftSelected: caret.selectsAll, hasPlacedCursor: caret.hasPlacedCursor)
       let late = client.drafts.focusChanged(
         focused, returned: returned, for: paneId, selected: client.selectedPaneId == paneId)
       if let late {
