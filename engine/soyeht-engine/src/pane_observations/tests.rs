@@ -508,3 +508,76 @@ fn a_link_in_the_place_of_the_store_directory_is_refused_and_its_target_untouche
     );
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
+
+fn hook_label(sequence: u64, state: PaneState) -> GroundTruthLabel {
+    label(
+        sequence,
+        state,
+        StateSource::Hook,
+        soyeht_pane_state::GroundTruthProvenance::session_hook(1, "a".repeat(64)),
+    )
+}
+
+fn replayed_rows(fixture: &Fixture) -> Vec<RecordedRow> {
+    fixture
+        .replay()
+        .into_iter()
+        .flat_map(|segment| segment.rows)
+        .collect()
+}
+
+#[test]
+fn observation_pressure_after_a_queued_label_keeps_the_label_and_order() {
+    let fixture = Fixture::new();
+    let (recorder, writer_gate) = ObservationRecorder::open_paused(fixture.store(), 2).unwrap();
+    let first = recorder.record_label(hook_label(0, PaneState::Working));
+    let second = recorder.try_record(frame(1));
+    let third = recorder.try_record(frame(2));
+    let fourth = recorder.try_record(frame(3));
+    let failure = recorder.failure();
+    writer_gate.wait();
+    first.unwrap();
+    assert_eq!(second.unwrap(), QueueOutcome::Queued);
+    assert_eq!(third.unwrap(), QueueOutcome::GapExtended);
+    assert_eq!(fourth.unwrap(), QueueOutcome::GapExtended);
+    assert_eq!(failure.unwrap(), None);
+    recorder.finish().unwrap();
+
+    let rows = replayed_rows(&fixture);
+    let [RecordedRow::Label(first), RecordedRow::Gap(gap)] = rows.as_slice() else {
+        panic!("expected label followed by gap, got {rows:?}");
+    };
+    assert_eq!((first.sequence, &first.state), (0, &PaneState::Working));
+    assert_eq!((gap.first_sequence, gap.last_sequence), (1, 3));
+    assert_eq!(gap.dropped_observations, Some(3));
+}
+
+#[test]
+fn observation_pressure_with_label_at_back_of_queue_keeps_order() {
+    let fixture = Fixture::new();
+    let (recorder, writer_gate) = ObservationRecorder::open_paused(fixture.store(), 2).unwrap();
+    let first = recorder.try_record(frame(0));
+    let second = recorder.record_label(hook_label(1, PaneState::Idle));
+    let third = recorder.try_record(frame(2));
+    let fourth = recorder.try_record(frame(3));
+    writer_gate.wait();
+    assert_eq!(first.unwrap(), QueueOutcome::Queued);
+    second.unwrap();
+    assert_eq!(third.unwrap(), QueueOutcome::GapExtended);
+    assert_eq!(fourth.unwrap(), QueueOutcome::GapExtended);
+    recorder.finish().unwrap();
+
+    let rows = replayed_rows(&fixture);
+    let [
+        RecordedRow::Observation(obs),
+        RecordedRow::Label(lbl),
+        RecordedRow::Gap(gap),
+    ] = rows.as_slice()
+    else {
+        panic!("expected observation, label, gap; got {rows:?}");
+    };
+    assert_eq!(obs.sequence, 0);
+    assert_eq!((lbl.sequence, &lbl.state), (1, &PaneState::Idle));
+    assert_eq!((gap.first_sequence, gap.last_sequence), (2, 3));
+    assert_eq!(gap.dropped_observations, Some(2));
+}
