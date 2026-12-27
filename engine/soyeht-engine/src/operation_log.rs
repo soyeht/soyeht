@@ -114,9 +114,8 @@ fn operation_status(
 ) -> (&'static str, Option<soyeht_protocol::ErrorKind>) {
     match outcome {
         Ok(Outcome::Reply(_)) => ("reply", None),
-        Ok(Outcome::Offload(_) | Outcome::Catalog { .. }) | Err(Error::Join(_)) => {
-            ("worker_failed", None)
-        }
+        Ok(Outcome::Offload(_) | Outcome::Catalog { .. } | Outcome::EventReplay { .. })
+        | Err(Error::Join(_)) => ("worker_failed", None),
         Ok(Outcome::Attachment { .. }) => ("attachment", None),
         Ok(Outcome::Queued) => ("queued", None),
         Ok(Outcome::Snapshot { .. }) => ("snapshot", None),

@@ -104,6 +104,7 @@ impl EditorFixture {
         let request = json!({"jsonrpc":"2.0","id":self.next_id,"method":method,"params":params});
         match self.core.dispatch_inline(&self.connection, request)? {
             Outcome::Reply(value) => Ok(value),
+            Outcome::Queued if method == soyeht_protocol::method::EVENTS_SUBSCRIBE => Ok(json!({})),
             _ => panic!("expected a reply to {method}"),
         }
     }

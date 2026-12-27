@@ -3,6 +3,7 @@ use soyeht_protocol::limits;
 use soyeht_store::segments::{Damage, Log, Reader, Record, SharedRecord, Size, Unsynced};
 use std::{collections::VecDeque, path::Path, sync::Arc};
 
+mod damage;
 mod recorder;
 mod shown;
 #[cfg(test)]

@@ -259,6 +259,21 @@ impl Log {
             .unwrap_or(self.next)
     }
 
+    /// Where the record that holds `from` ends.
+    pub fn record_end(&self, from: u64) -> Option<u64> {
+        let entry = self.index.iter().find(|entry| entry.end > from)?;
+        Some(entry.end)
+    }
+
+    /// The first offset in a segment file strictly after the one holding `from`.
+    pub fn next_segment_offset(&self, from: u64) -> Option<u64> {
+        let file = self.index.iter().find(|entry| entry.end > from)?.file;
+        self.index
+            .iter()
+            .find(|entry| entry.file > file)
+            .map(|entry| entry.from)
+    }
+
     /// The flush owed for the records `commit` took in, once.
     pub fn take_unsynced(&mut self) -> Option<Unsynced> {
         if self.unsynced.is_empty() && !self.directory_unsynced {

@@ -1,3 +1,5 @@
+mod unanswered;
+
 use crate::commit_marks::{Mark, Marks, Wait};
 use soyeht_protocol::{frame::Frame, limits};
 use std::collections::VecDeque;
@@ -10,6 +12,7 @@ use tokio::{
     sync::{Notify, mpsc, oneshot},
     time::Instant,
 };
+use unanswered::Unanswered;
 
 /// How long the last frame of a connection may take to be written, counted for a close that waits
 /// for an answer from the moment it was asked for ([`Outbox::close_after_answer`]).
@@ -187,12 +190,19 @@ pub struct Packet {
     current: Option<Arc<AtomicBool>>,
     /// The connection closes with this reason once the frame is written.
     close_after_write: Option<CloseReason>,
+    /// The stream this frame is the answer of: its frames are written after it.
+    answers: Option<Arc<AtomicBool>>,
 }
 impl Packet {
     pub fn is_current(&self) -> bool {
         self.current
             .as_ref()
             .is_none_or(|flag| flag.load(Ordering::Acquire))
+    }
+    fn is_of(&self, stream: &Arc<AtomicBool>) -> bool {
+        self.current
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, stream))
     }
     pub fn written(&mut self) {
         if let Some(sent) = self.sent.take() {
@@ -210,6 +220,7 @@ pub struct Outbox {
     budget: Arc<Budget>,
     page_lock: Arc<tokio::sync::Mutex<()>>,
     marks: Marks,
+    unanswered: Unanswered,
     control: mpsc::UnboundedSender<Packet>,
     terminal: mpsc::UnboundedSender<Packet>,
 }
@@ -217,9 +228,11 @@ pub struct Receiver {
     reported_close: bool,
     budget: Arc<Budget>,
     marks: Marks,
+    unanswered: Unanswered,
     /// The first control frame, while it waits for its commits. Those behind it stay in their queue.
     held: Option<Packet>,
-    /// Answers that wait in the queue of the terminals, whose bytes pass them.
+    /// What waits of the queue of the terminals, whose other frames pass it: answers that wait for
+    /// their commits, and the frames of a stream whose answer was not written yet.
     held_answers: VecDeque<Packet>,
     control: mpsc::UnboundedReceiver<Packet>,
     terminal: mpsc::UnboundedReceiver<Packet>,
@@ -241,6 +254,7 @@ pub fn channel_of(marks: Marks) -> (Outbox, Receiver) {
         room: AtomicUsize::new(NOT_WAITING),
         room_waker: OnceLock::new(),
     });
+    let unanswered = Unanswered::default();
     let (control, control_rx) = mpsc::unbounded_channel();
     let (terminal, terminal_rx) = mpsc::unbounded_channel();
     (
@@ -248,6 +262,7 @@ pub fn channel_of(marks: Marks) -> (Outbox, Receiver) {
             budget: Arc::clone(&budget),
             page_lock: Arc::new(tokio::sync::Mutex::new(())),
             marks: marks.clone(),
+            unanswered: unanswered.clone(),
             control,
             terminal,
         },
@@ -255,6 +270,7 @@ pub fn channel_of(marks: Marks) -> (Outbox, Receiver) {
             reported_close: false,
             budget,
             marks,
+            unanswered,
             held: None,
             held_answers: VecDeque::new(),
             control: control_rx,
@@ -319,6 +335,15 @@ impl Outbox {
         last.is_some_and(|last| last.written.load(Ordering::Acquire))
     }
 
+    /// Whether the queue would hold `level` bytes or fewer with `more` bytes in it.
+    pub fn has_room_for(&self, more: usize, level: usize) -> bool {
+        self.budget
+            .used
+            .load(Ordering::Acquire)
+            .saturating_add(more)
+            <= level
+    }
+
     /// Whether the queue holds `level` bytes or fewer. When it holds more, `waker` is raised
     /// once, as soon as the writer has brought it down to `level`: a replay that stops short
     /// of a full queue is started again then, and nothing polls for it (ADR 0168).
@@ -344,7 +369,7 @@ impl Outbox {
         } else {
             Wait::NONE
         };
-        self.enqueue(frame, control, wait, None, None)
+        self.enqueue(frame, control, wait, None, None, None)
     }
 
     /// What a frame told from a hold that ended with `mark` waits for.
@@ -357,24 +382,32 @@ impl Outbox {
     /// (`close_after_answer`).
     pub fn send_answer(&self, frame: Frame, method: &str, mark: Mark) -> bool {
         let closes = self.take_close_for(method);
-        self.enqueue(frame, true, self.wait_for(mark), None, closes)
+        self.enqueue(frame, true, self.wait_for(mark), None, closes, None)
     }
 
     /// [`Outbox::send_answer`] for the answer that follows the bytes of an attachment in the
     /// terminal queue. All the parts have one `wait`, so they keep their order.
     pub fn send_ordered_answer(&self, frame: Frame, method: &str, wait: Wait) -> bool {
         let closes = self.take_close_for(method);
-        self.enqueue(frame, false, wait, None, closes)
+        self.enqueue(frame, false, wait, None, closes, None)
     }
 
     /// The bytes of an attachment, and an answer that follows them, in the terminal queue.
     pub fn send_ordered(&self, frame: Frame, wait: Wait) -> bool {
-        self.enqueue(frame, false, wait, None, None)
+        self.enqueue(frame, false, wait, None, None, None)
+    }
+
+    /// The answer that names `stream`, sent before its first frame. It keeps its place among the
+    /// answers, and only the frames of `stream` wait until it is written.
+    pub fn send_stream_answer(&self, frame: Frame, stream: &Arc<AtomicBool>) -> bool {
+        self.unanswered.add(stream);
+        let wait = self.wait_for(self.marks.now());
+        self.enqueue(frame, true, wait, None, None, Some(Arc::clone(stream)))
     }
 
     /// The bytes of a terminal and the notices between them, which wait for no commit.
     pub fn send_stream(&self, frame: Frame, current: Arc<AtomicBool>) -> bool {
-        self.enqueue(frame, false, Wait::NONE, Some(current), None)
+        self.enqueue(frame, false, Wait::NONE, Some(current), None, None)
     }
 
     fn enqueue(
@@ -384,55 +417,50 @@ impl Outbox {
         wait: Wait,
         current: Option<Arc<AtomicBool>>,
         close_after_write: Option<CloseReason>,
+        answers: Option<Arc<AtomicBool>>,
     ) -> bool {
-        if close_after_write.is_some() {
-            return self.queue(frame, control, wait, None, current, close_after_write);
-        }
-        if self.is_closed() {
-            return false;
-        }
-        let size = match &frame {
-            Frame::Json(bytes) => bytes.len() + 5,
-            Frame::Terminal { bytes, .. } | Frame::Attachment { bytes, .. } => bytes.len() + 21,
-        };
-        if self
-            .budget
-            .used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
-                used.checked_add(size)
-                    .filter(|sum| *sum <= limits::CONNECTION_QUEUE_BYTES)
+        let permit = if close_after_write.is_some() {
+            None
+        } else {
+            if self.is_closed() {
+                return false;
+            }
+            let size = match &frame {
+                Frame::Json(bytes) => bytes.len() + 5,
+                Frame::Terminal { bytes, .. } | Frame::Attachment { bytes, .. } => bytes.len() + 21,
+            };
+            if self
+                .budget
+                .used
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |used| {
+                    used.checked_add(size)
+                        .filter(|sum| *sum <= limits::CONNECTION_QUEUE_BYTES)
+                })
+                .is_err()
+            {
+                self.close(CloseReason::SlowConsumer);
+                return false;
+            }
+            Some(Permit {
+                budget: Arc::clone(&self.budget),
+                size,
             })
-            .is_err()
-        {
-            self.close(CloseReason::SlowConsumer);
-            return false;
-        }
-        let permit = Permit {
-            budget: Arc::clone(&self.budget),
-            size,
         };
-        self.queue(frame, control, wait, Some(permit), current, None)
+        let packet = Packet {
+            frame,
+            _permit: permit,
+            sent: None,
+            wait,
+            current,
+            close_after_write,
+            answers,
+        };
+        self.queue(control, packet)
     }
 
     /// Hands a frame to the writer. The last answer has no permit: a queue that is full of frames
     /// that will be dropped does not keep it out.
-    fn queue(
-        &self,
-        frame: Frame,
-        control: bool,
-        wait: Wait,
-        permit: Option<Permit>,
-        current: Option<Arc<AtomicBool>>,
-        close_after_write: Option<CloseReason>,
-    ) -> bool {
-        let packet = Packet {
-            wait,
-            current,
-            frame,
-            _permit: permit,
-            sent: None,
-            close_after_write,
-        };
+    fn queue(&self, control: bool, packet: Packet) -> bool {
         let sender = if control {
             &self.control
         } else {
@@ -462,6 +490,7 @@ impl Outbox {
                 _permit: None,
                 sent: Some(sent),
                 close_after_write: None,
+                answers: None,
             })
             .map_err(|_| crate::errors::Error::ConnectionClosed)?;
         written
@@ -522,19 +551,28 @@ impl Receiver {
             wait: Wait::NONE,
             current: None,
             close_after_write: Some(CloseReason::SlowConsumer),
+            answers: None,
         }))
+    }
+
+    /// Whether `packet` belongs behind a frame of its stream that waits.
+    fn follows_a_held_one(&self, packet: &Packet) -> bool {
+        let mut held = self.held_answers.iter();
+        held.any(|held| held.current.as_ref().is_some_and(|of| packet.is_of(of)))
     }
 
     pub async fn next(&mut self) -> crate::errors::Result<Option<Packet>> {
         loop {
             let wait_of = |held: Option<&Packet>| held.map_or(Wait::NONE, |held| held.wait);
             let control_wait = wait_of(self.held.as_ref());
-            let answer_wait = wait_of(self.held_answers.front());
+            let answer = self.held_answers.front();
+            let answer_wait = wait_of(answer);
+            let answer_may_go = answer.is_some_and(|packet| !self.unanswered.holds(packet));
             let packet = tokio::select! {
                 biased;
                 _ = self.budget.ended() => return self.closing_packet(),
                 () = self.marks.durable(control_wait), if self.held.is_some() => self.held.take(),
-                () = self.marks.durable(answer_wait), if !self.held_answers.is_empty() => {
+                () = self.marks.durable(answer_wait), if answer_may_go => {
                     self.held_answers.pop_front()
                 }
                 Some(packet) = self.control.recv(), if self.held.is_none() => {
@@ -546,15 +584,21 @@ impl Receiver {
                     }
                 }
                 Some(packet) = self.terminal.recv() => {
-                    if packet.wait.is_over() {
-                        Some(packet)
-                    } else {
+                    if !packet.wait.is_over()
+                        || self.unanswered.holds(&packet)
+                        || self.follows_a_held_one(&packet)
+                    {
                         self.held_answers.push_back(packet);
                         None
+                    } else {
+                        Some(packet)
                     }
                 }
                 else => return Ok(None),
             };
+            if let Some(answered) = packet.as_ref().and_then(|packet| packet.answers.as_ref()) {
+                self.unanswered.remove(answered);
+            }
             // What was queued before a close that waits for its answer is dropped here, unsent.
             if let Some(packet) = packet
                 && (packet.close_after_write.is_some() || self.budget.last_answer.get().is_none())
@@ -565,6 +609,8 @@ impl Receiver {
     }
 }
 
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

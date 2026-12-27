@@ -131,6 +131,11 @@ pub(crate) mod testing {
                 .send_modify(|counts| counts.durable = counts.committed);
         }
 
+        pub(crate) fn flush_to(&self, mark: Mark) {
+            self.0
+                .send_modify(|counts| counts.durable = counts.durable.max(mark.0));
+        }
+
         /// Whether something is held back for a flush now.
         pub(crate) fn hold_something_back(&self) -> bool {
             self.0.receiver_count() > 0

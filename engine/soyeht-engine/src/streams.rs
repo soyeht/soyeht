@@ -100,7 +100,14 @@ impl Core {
         // Mapping precedes every binary frame. All tail boundaries were captured
         // while holding the same engine lock used by output ingestion.
         client.streams.remove(pane_id);
-        client.outbox.send(model::response(method::PANE_STREAM_SUBSCRIBE,id,json!({"streamId":stream_id,"paneId":pane_id,"generation":generation,"firstRetainedOffset":running.screen.first_offset().to_string(),"nextOffset":high.to_string(),"binaryPaneRef":binary_ref}))?);
+        client.outbox.send_stream_answer(
+            model::response(
+                method::PANE_STREAM_SUBSCRIBE,
+                id,
+                json!({"streamId":stream_id,"paneId":pane_id,"generation":generation,"firstRetainedOffset":running.screen.first_offset().to_string(),"nextOffset":high.to_string(),"binaryPaneRef":binary_ref}),
+            )?,
+            &current,
+        );
         let start = StreamReplayStartEvent {
             stream_id: stream_id.clone(),
             generation,
@@ -175,12 +182,27 @@ impl Core {
                 }
                 let started_at = subscription.next;
                 if subscription.next < through {
-                    let records = pane.screen.read(
+                    match pane.screen.read(
                         subscription.next,
                         through,
                         limits::TERMINAL_PAYLOAD_BYTES,
-                    )?;
-                    deliver(&client.outbox, subscription, records)?;
+                    ) {
+                        Ok(records) => deliver(&client.outbox, subscription, records)?,
+                        Err(error) => {
+                            let (offset, records) = pane.screen.read_after_damage(
+                                subscription.next,
+                                through,
+                                limits::TERMINAL_PAYLOAD_BYTES,
+                            );
+                            // The stream goes on after what is damaged, with a gap, so that this
+                            // is logged once for each gap of a stream.
+                            if offset > subscription.next {
+                                log::failure("engine.stream_read_failed", &error);
+                                skip_to(&client.outbox, subscription, offset)?;
+                            }
+                            deliver(&client.outbox, subscription, records)?;
+                        }
+                    }
                 }
                 // Left short of what it was owed, after sending something or being refused: another
                 // pump is due. One that sent nothing and was not refused has nothing more to send.
@@ -418,3 +440,6 @@ fn skip_to(outbox: &Outbox, subscription: &mut Subscription, to: u64) -> Result<
     subscription.next = to;
     Ok(())
 }
+
+#[cfg(test)]
+mod defect_tests;

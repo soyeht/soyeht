@@ -66,6 +66,16 @@ pub(super) fn await_switch_result(core: &mut Core) {
     .unwrap();
 }
 
+/// Arms a pending switch on `"agent"` with a spawned candidate process `candidate_id`.
+pub(crate) fn arm_switch_with_candidate(core: &mut Core, candidate_id: &str) {
+    arm_switch(core, Instant::now() + SWITCH_TIMEOUT);
+    let saved = core.panes["agent"].stored.clone();
+    let state = core.agents.agent("agent").state.clone();
+    let mut candidate = candidate_with(saved, state, CandidatePhase::Initializing);
+    candidate.instance.instance_id = candidate_id.into();
+    core.agents.switch_mut("agent").unwrap().candidate = Some(candidate);
+}
+
 /// A candidate process of `saved`, running the session `state` in `phase`.
 pub(super) fn candidate_with(saved: StoredPane, state: State, phase: CandidatePhase) -> Candidate {
     Candidate {

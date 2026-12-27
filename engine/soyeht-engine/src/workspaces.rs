@@ -59,7 +59,26 @@ impl Core {
         pane_id: &str,
     ) -> Result<Option<Workspace>> {
         let mut workspace = workspace_for_action(&self.store, workspace_id, None)?;
-        let Some(layout) = crate::workspace_layout::removing_pane(&workspace.layout, pane_id)
+        let is_editor = self
+            .panes
+            .get(pane_id)
+            .is_some_and(|p| p.stored.pane.mode == soyeht_protocol::PaneMode::Editor);
+        let other_editors: Vec<&str> = if is_editor {
+            self.panes
+                .values()
+                .filter(|p| {
+                    !p.stored.closed
+                        && p.stored.pane.workspace_id == workspace_id
+                        && p.stored.pane.mode == soyeht_protocol::PaneMode::Editor
+                        && p.stored.pane.pane_id != pane_id
+                })
+                .map(|p| p.stored.pane.pane_id.as_str())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let Some(layout) =
+            crate::workspace_layout::closing_pane(&workspace.layout, pane_id, &other_editors)
         else {
             return Ok(None);
         };
@@ -164,35 +183,83 @@ impl Core {
                 })?
                 .result);
         }
+        self.workspace_close(connection, method, params, id)
+    }
+
+    fn workspace_close(
+        &mut self,
+        connection: &str,
+        method: &str,
+        params: &Value,
+        id: &str,
+    ) -> Result<Value> {
         // A pane a move holds is not closed by the way of its workspace either.
         for running in self.panes.values() {
             if running.stored.pane.workspace_id == id && !running.stored.closed {
                 crate::moves::refuse_close(&running.stored.pane)?;
             }
         }
-        // Forgotten before the close commits and is published, whatever becomes of it.
-        self.workspace_roots.remove(id);
         let closed: Vec<_> = self
             .panes
             .values()
             .filter(|p| p.stored.pane.workspace_id == id && !p.stored.closed)
             .map(|p| p.stored.clone())
             .collect();
-        let mut events = closed
+        let mut closing_agents = Vec::new();
+        for pane in &closed {
+            if self.agents.has(&pane.pane.pane_id) {
+                let mut prepared = crate::agents::closing::prepare(
+                    self,
+                    &pane.pane.pane_id,
+                    "returned: the pane closed",
+                    true,
+                )?;
+                prepared.saved.closed = true;
+                prepared.saved.pane.sized_by = None;
+                closing_agents.push(prepared);
+            }
+        }
+        let closed_events = closed
             .iter()
             .map(|p| model::pane_closed(&p.pane.pane_id, id))
             .collect::<Result<Vec<_>>>()?;
         let result = self
             .mutate(connection, method, params, |tx| {
+                let mut events = Vec::new();
+                let had_attention = !closing_agents.is_empty()
+                    && soyeht_store::agents::attention_in_change(tx, id)?
+                        .iter()
+                        .any(|item| {
+                            closing_agents
+                                .iter()
+                                .any(|agent| agent.saved.pane.pane_id == item.pane_id)
+                        });
+                for agent in &closing_agents {
+                    crate::agents::closing::persist_with_workspace(tx, agent, &mut events)?;
+                }
+                if had_attention {
+                    let items = soyeht_store::agents::attention_in_change(tx, id)?;
+                    events.push(model::attention_changed(id, &items));
+                }
                 tx.close_workspace(id)?;
+                events.extend(closed_events);
                 events.push((event::WORKSPACE_CLOSED.into(), json!({"workspaceId":id})));
                 Ok((json!({"workspaceId":id}), events))
             })?
             .result;
+        self.workspace_roots.remove(id);
         // Their processes end together: ending them one after another is slow for a workspace of
         // dozens of terminals.
         let mut processes = Vec::with_capacity(closed.len());
         let mut failure = None;
+        for agent in closing_agents {
+            let (agent_processes, error) =
+                crate::agents::closing::finish_with_workspace(self, agent);
+            processes.extend(agent_processes);
+            if let Some(error) = error {
+                failure.get_or_insert(error);
+            }
+        }
         for pane in closed {
             let id = &pane.pane.pane_id;
             let released = errors::invariant(
@@ -248,6 +315,9 @@ impl Core {
             .result)
     }
 }
+
+#[cfg(test)]
+mod agent_close_tests;
 
 #[cfg(test)]
 mod tests {

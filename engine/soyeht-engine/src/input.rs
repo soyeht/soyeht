@@ -74,21 +74,21 @@ impl Core {
     /// connection answers its next request only after this one, so inputs keep their order.
     pub fn pane_input(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
         let id = errors::param_str(params, "paneId")?;
-        let target = self.input_target(connection, id)?;
         let scope = self.clients[connection].scope.clone();
         let key = errors::param_str(params, "idempotencyKey")?.to_owned();
         let fingerprint = STANDARD.encode(crate::auth::token_hash(
             &json!([PANE_INPUT, params]).to_string(),
         ));
         let bytes = errors::param_str(params, "bytes")?.to_owned();
-        // A retry that reaches the engine before the receipt is durable gets the queued outcome:
-        // the supervisor confirmation may already be on its way, so writing again could repeat it.
+        // A retry that reaches the engine before the receipt is durable gets the queued outcome
+        // without checking pane state or counting as typing.
         if let Some(waiting) = self.queued_input_outcome(&scope, &key) {
             if waiting.fingerprint != fingerprint {
                 return Err(reused());
             }
             return Ok(Outcome::Reply(waiting.result.clone()));
         }
+        let target = self.input_target(connection, id)?;
         let operation = Uuid::new_v4().to_string();
         let input = self.begin_input(
             connection,
@@ -627,6 +627,9 @@ fn confirm(link: &Supervisor, operation_key: String) {
         link.call(Request::ConfirmInput { operation_key }).map(drop),
     );
 }
+
+#[cfg(test)]
+mod retry_tests;
 
 #[cfg(test)]
 mod tests {

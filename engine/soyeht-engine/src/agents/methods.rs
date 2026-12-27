@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use soyeht_acp::client;
 use soyeht_protocol::{
     AgentListItem, AgentListResult, AgentMessageKind, AgentMessageSource, Pane, PaneMode,
-    PaneState, PromptItem, PromptOrigin, TurnStopReason, event, method,
+    PaneState, PromptItem, PromptOrigin, event, method,
 };
 use std::collections::BTreeMap;
 
@@ -558,60 +558,25 @@ impl Core {
         reason: &str,
         user: Option<(&str, &str, &Value)>,
     ) -> Result<Value> {
-        if self.agent_state(pane)?.harness_switch.is_some() {
-            return Err(errors::pane_busy("Harness switch is still pending"));
-        }
-        let task_owner_loss = self.task_owner_loss(pane, reason)?;
-        let mut state = self.agent_state(pane)?;
-        let mut saved = self.pane(pane)?.stored.clone();
-        let instance = saved.instance_id.clone();
-        let child_instances: Vec<_> = state
-            .terminals
-            .values()
-            .filter_map(|t| t.instance_id.clone())
-            .collect();
-        let mut changes = Changes {
-            clear_attention: true,
-            retire_instance: instance.clone().zip(saved.supervisor_id.clone()),
-            clear_replay: true,
-            task_owner_loss,
-            // Whoever closes the pane, it says nothing about how its harness starts.
-            setup_unaffected: true,
-            ..Changes::default()
-        };
-        super::questions::decide_open_as_system(
-            &self.store,
-            pane,
-            &mut state,
-            &mut changes,
-            &self.timestamp(),
-        )?;
-        changes.outgoing.clear();
-        super::transcript::close(&self.store, pane, &mut state, &mut changes)?;
-        if let Some(user) = state.operation_user.take() {
-            changes.completed_user = Some(super::pending::Completion {
-                user,
-                result: Err(errors::wire(errors::harness_unavailable(
-                    "Agent pane was closed before confirmation",
-                ))),
-            });
-        }
-        state.operation = None;
-        reset::end_active_turn(pane, &mut state, &mut changes, TurnStopReason::Cancelled)?;
-        state.release_held_updates();
-        state.phase = super::state::Phase::Faulted;
-        saved.pane.state = PaneState::Dead;
-        saved.pane.phrase = "Agent pane closed".into();
-        changes.workspace_layout = self.prepare_pane_close(&mut saved, &mut changes.events)?;
+        let mut prepared = super::closing::prepare(self, pane, reason, false)?;
+        let instance = prepared.saved.instance_id.clone();
+        prepared.changes.workspace_layout =
+            self.prepare_pane_close(&mut prepared.saved, &mut prepared.changes.events)?;
         let result = self
-            .commit_agent(saved, state, changes, user, json!({"paneId":pane}))?
+            .commit_agent(
+                prepared.saved,
+                prepared.state,
+                prepared.changes,
+                user,
+                json!({"paneId":pane}),
+            )?
             .result;
         if let Some(instance_id) = instance {
             // Closure intent is durable; reconciliation completes it if this
             // supervisor request fails or the engine exits before sending it.
             self.send_later(soyeht_ptyd::wire::Request::Close { instance_id });
         }
-        for instance_id in child_instances {
+        for instance_id in prepared.child_instances {
             self.send_later(soyeht_ptyd::wire::Request::Close { instance_id });
         }
         Ok(result)
