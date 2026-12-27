@@ -13,7 +13,7 @@
 //! a connection that dropped, leaves the engine polling as it always did.
 
 use soyeht_platform::{
-    local::Stream,
+    local::{End as _, Stream},
     log::{self, Failure as _, Line},
 };
 use soyeht_ptyd::{
@@ -23,7 +23,6 @@ use soyeht_ptyd::{
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
-    net::Shutdown,
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
     thread,
@@ -148,8 +147,7 @@ impl Watch {
             inner.repeats.clear();
             inner.paced.clear();
             if let Some(stream) = inner.closer.take() {
-                // ignored: the thread may have ended already; either way it is stale now.
-                let _ = stream.shutdown(Shutdown::Both);
+                stream.end();
             }
         });
     }

@@ -6,6 +6,7 @@
 //! writer queued. The protocol library cannot split a socket into a reading and a writing half.
 
 use crate::{Error, Result, transport::Link};
+use soyeht_platform::local::End as _;
 use soyeht_protocol::{frame::Frame, limits};
 use std::{
     io::{self, Cursor, Read, Write},
@@ -92,12 +93,7 @@ pub(crate) fn connect(address: SocketAddr) -> Result<Link> {
         }),
         close: Arc::new(move || {
             closed.store(true, Ordering::Relaxed);
-            // A socket that is already closed has nothing left to shut down.
-            if let Err(error) = shutdown.shutdown(std::net::Shutdown::Both)
-                && error.kind() != io::ErrorKind::NotConnected
-            {
-                soyeht_platform::log::failure("device.engine_close_failed", &error);
-            }
+            shutdown.end();
         }),
     })
 }
