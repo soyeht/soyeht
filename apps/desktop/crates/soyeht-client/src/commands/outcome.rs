@@ -71,6 +71,7 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
                 pane_id: Some(dispatched.pane_id),
             })
         }
+        Command::CommentTask { ticket, .. } => Some(Event::TaskCommented { ticket: *ticket }),
         Command::SetLoop {
             pane_id, ticket, ..
         } => Some(Event::LoopSet {

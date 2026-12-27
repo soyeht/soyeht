@@ -285,6 +285,7 @@ impl Workbench {
         // A frame costs the same however little changed in it, and on a machine without a GPU that
         // is long: output of terminals the window does not show asks for none.
         let mut repaint = false;
+        let previous_workspace = self.state.selected_workspace_id();
         let web_panes_may_change = Self::may_change_web_panes(&events);
         let library_grew = events.iter().any(|event| {
             matches!(
@@ -339,6 +340,10 @@ impl Workbench {
             }
             self.run_effects(effects);
         }
+        if self.state.selected_workspace_id() != previous_workspace {
+            self.tasks_ui.workspace_changed();
+        }
+        self.sync_comment_drafts(cx);
         self.state.draw_one_overdue_history();
         if web_panes_may_change {
             self.sync_web();

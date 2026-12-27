@@ -271,6 +271,13 @@ pub enum Command {
         preset: TaskExecutor,
         ticket: u64,
     },
+    /// Write a person's comment on a task; the answer carries `ticket` (`Event::TaskCommented`).
+    CommentTask {
+        workspace_id: String,
+        task_id: String,
+        text: String,
+        ticket: u64,
+    },
     /// Start, change or stop the pane's loop.
     SetLoop {
         pane_id: String,
@@ -404,6 +411,7 @@ impl Command {
             | Self::CreateWorkspace { ticket, .. }
             | Self::CreateTask { ticket, .. }
             | Self::DispatchTask { ticket, .. }
+            | Self::CommentTask { ticket, .. }
             | Self::CreateSkill { ticket, .. }
             | Self::SetLoop { ticket, .. } => Some(*ticket),
             _ => None,

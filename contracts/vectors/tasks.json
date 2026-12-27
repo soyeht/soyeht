@@ -764,5 +764,64 @@
   "words": {
     "emptyTitle": "No tasks",
     "emptyDetail": "Create a task for this workspace, then dispatch it or let an idle pane claim it."
-  }
+  },
+  "moves": [
+    {
+      "state": "todo",
+      "moves": [
+        {
+          "to": "cancelled",
+          "title": "Cancel task"
+        }
+      ]
+    },
+    {
+      "state": "in_progress",
+      "moves": [
+        {
+          "to": "in_review",
+          "title": "Send for review"
+        },
+        {
+          "to": "todo",
+          "title": "Return to To do"
+        },
+        {
+          "to": "cancelled",
+          "title": "Cancel task"
+        }
+      ]
+    },
+    {
+      "state": "in_review",
+      "moves": [
+        {
+          "to": "completed",
+          "title": "Mark as completed"
+        },
+        {
+          "to": "cancelled",
+          "title": "Cancel task"
+        }
+      ]
+    },
+    {
+      "state": "completed",
+      "moves": [
+        {
+          "to": "cancelled",
+          "title": "Cancel task"
+        }
+      ]
+    },
+    {
+      "state": "cancelled",
+      "moves": [
+        {
+          "to": "todo",
+          "title": "Return to To do"
+        }
+      ]
+    }
+  ]
 }

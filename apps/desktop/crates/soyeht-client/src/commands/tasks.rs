@@ -2,7 +2,8 @@
 
 use super::{Command, key};
 use soyeht_protocol::{
-    Request, TaskCreateParams, TaskDispatchParams, TaskMoveParams, TaskShowParams,
+    Request, TaskCommentParams, TaskCreateParams, TaskDispatchParams, TaskMoveParams,
+    TaskShowParams,
 };
 
 /// The request a command of a task needs, or `None` when it is not one of these. All the tasks of
@@ -54,6 +55,50 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             preset: preset.clone(),
             idempotency_key: key(),
         }),
+        Command::CommentTask {
+            workspace_id,
+            task_id,
+            text,
+            ..
+        } => Request::TaskComment(TaskCommentParams {
+            workspace_id: workspace_id.clone(),
+            task_id: task_id.clone(),
+            text: text.clone(),
+            pane_id: None,
+            session_generation: None,
+            attempt: None,
+            idempotency_key: key(),
+        }),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Command, outcome, request};
+    use crate::Event;
+    use serde_json::{Value, json};
+    use soyeht_protocol::method;
+
+    #[test]
+    fn comment_task_uses_human_params_and_carries_its_ticket() {
+        let comment = Command::CommentTask {
+            workspace_id: "w".into(),
+            task_id: "WS-1".into(),
+            text: "Looks good".into(),
+            ticket: 11,
+        };
+        assert_eq!(comment.ticket(), Some(11));
+        assert!(!comment.is_background());
+        let sent: Value = serde_json::to_value(request(&comment).unwrap()).unwrap();
+        assert_eq!(sent["method"], method::TASK_COMMENT);
+        assert_eq!(sent["params"]["text"], "Looks good");
+        for absent in ["paneId", "sessionGeneration", "attempt"] {
+            assert!(sent["params"].get(absent).is_none(), "{absent}");
+        }
+        assert!(matches!(
+            outcome(&comment, json!({})).unwrap(),
+            Some(Event::TaskCommented { ticket: 11 })
+        ));
+    }
 }
