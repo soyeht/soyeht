@@ -487,3 +487,44 @@ fn an_older_supervisor_that_cannot_say_what_runs_leaves_the_state_unknown_and_th
     assert!(next.soonest().is_none());
     scene.rig.finish();
 }
+
+#[test]
+fn a_backward_clock_jump_does_not_freeze_paced_status_updates() {
+    let mut scene = Scene::reporting(40, "idle");
+    scene.rig.advance(PACE_MS);
+    scene.report("state=working:app=codex");
+    scene.report("state=blocked:app=codex:kind=permission");
+    assert_eq!(scene.state(), PaneState::Working);
+
+    scene.rig.advance(-60_000);
+    assert_eq!(scene.wakes_in(), Some(Duration::ZERO));
+    advance(&mut scene.rig.core).unwrap();
+    assert_eq!(scene.state(), PaneState::WaitingForYou);
+    scene.rig.finish();
+}
+
+#[test]
+fn a_previous_runs_blocked_report_does_not_leak_into_the_next_run() {
+    let mut scene = Scene::reporting(40, "idle");
+    scene.report("state=blocked:id=startup/hooks:app=codex");
+    // Pid 40 exits and pid 41 starts before any foreground scan runs.
+    scene.runs(codex(41));
+    scene.report("state=idle:app=codex");
+    scene.read();
+    assert_eq!(scene.state(), PaneState::Idle);
+    scene.rig.finish();
+}
+
+#[test]
+fn another_run_keeps_a_part_it_told_between_two_roots() {
+    let mut scene = Scene::reporting(40, "idle");
+    scene.read();
+    scene.runs(codex(41));
+    scene.report("state=idle:app=codex");
+    scene.report("state=blocked:id=startup/hooks:app=codex");
+    scene.report("state=idle:app=codex");
+    scene.report("state=idle:app=opencode");
+    scene.read();
+    assert_eq!(scene.state(), PaneState::WaitingForYou);
+    scene.rig.finish();
+}

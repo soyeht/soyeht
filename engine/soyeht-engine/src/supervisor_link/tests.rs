@@ -125,14 +125,14 @@ fn a_link_lost_soon_after_it_was_made_keeps_the_delay_and_a_stable_one_resets_it
     core.supervisor_retry.connected_ms = Some(999_000);
     assert_eq!(core.ensure_supervisor(), Link::Down);
     assert_eq!(core.supervisor_retry.streak.attempts(), 1);
-    assert!(core.supervisor_retry.due_ms > 1_000_000);
+    assert!(core.supervisor_retry.retry_at.is_some());
 
     // Up for longer than the stable time: the next loss starts over.
-    core.supervisor_retry.due_ms = 0;
+    core.supervisor_retry.retry_at = None;
     core.supervisor_retry.connected_ms = Some(1_000_000 - STABLE_MS);
     assert_eq!(core.ensure_supervisor(), Link::Down);
     assert_eq!(core.supervisor_retry.streak.attempts(), 1);
-    assert!(core.supervisor_retry.due_ms > 1_000_000);
+    assert!(core.supervisor_retry.retry_at.is_some());
     assert!(core.supervisor_retry.connected_ms.is_none());
 }
 
@@ -519,4 +519,63 @@ fn a_broken_link_shuts_down_its_socket_while_other_jobs_hold_a_clone() {
     let mut byte = [0_u8; 1];
     assert_eq!(peer.read(&mut byte).unwrap(), 0);
     drop(other_job);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_backward_clock_jump_does_not_freeze_supervisor_reconnect() {
+    let directory = short_directory();
+    let (mut core, clock) = core_with_clock(&directory);
+    assert_eq!(core.ensure_supervisor(), Link::Down);
+
+    clock.0.fetch_sub(60_000, Ordering::SeqCst);
+    let mut next = Next::default();
+    core.link_due(&mut next, core.now_ms());
+    assert_eq!(next.soonest(), Some(std::time::Duration::ZERO));
+    serve_registry(&directory);
+    assert_eq!(core.ensure_supervisor(), Link::Up);
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_lost_managed_terminal_harness_clears_process_and_harness_and_is_not_reconciled_again() {
+    let directory = short_directory();
+    let mut core = Core::open(&directory).unwrap();
+    let id = crate::test_panes::insert_terminal_pane(&mut core, &directory, "managed", false);
+    let stored = &mut core.panes.get_mut(&id).unwrap().stored;
+    stored.pane.state = PaneState::Working;
+    stored.pane.source = soyeht_protocol::StateSource::Osc;
+    stored.pane.confidence = 0.9;
+    stored.pane.terminal_harness = Some(soyeht_protocol::TerminalHarness {
+        id: "registry.claude-acp".into(),
+        name: "Claude".into(),
+        version: None,
+    });
+    let session = crate::terminal_harness::TerminalHarnessSession::for_test(
+        &stored.instance_key,
+        stored.pane.generation,
+        "session-1",
+    );
+    core.terminal_harnesses.insert(id.clone(), session);
+    serve_registry(&directory);
+    core.background = crate::offload::Background::inline();
+    assert_eq!(core.ensure_supervisor(), Link::Up);
+
+    let stored = &core.panes[&id].stored;
+    assert_eq!(stored.pane.state, PaneState::Dead);
+    assert_eq!(stored.instance_id, None);
+    assert_eq!(stored.supervisor_id, None);
+    assert_eq!(stored.pane.terminal_harness, None);
+    assert_eq!(stored.pane.source, soyeht_protocol::StateSource::None);
+    assert_eq!(stored.pane.confidence, 0.0);
+
+    let before = events_named(&mut core, soyeht_protocol::event::PANE_STATE_CHANGED);
+    core.supervisor_retry.connected_ms = None;
+    core.lose_supervisor_link();
+    assert_eq!(core.ensure_supervisor(), Link::Up);
+    assert_eq!(
+        events_named(&mut core, soyeht_protocol::event::PANE_STATE_CHANGED),
+        before
+    );
+    crate::test_paths::remove_after(core, directory);
 }

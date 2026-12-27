@@ -166,6 +166,17 @@ fn engine_signing_key(store: &Store) -> Result<ed25519_dalek::SigningKey> {
     crate::auth::engine_key(&seed)
 }
 
+/// A terminal whose process the supervisor does not have. It keeps its output for review but names
+/// no process, which would fail every output poll after it.
+fn lost(mut stored: StoredPane, phrase: &str) -> StoredPane {
+    stored.pane.pid = None;
+    stored.instance_id = None;
+    stored.supervisor_id = None;
+    stored.pane.state = PaneState::Dead;
+    stored.pane.phrase = phrase.into();
+    stored
+}
+
 impl Core {
     /// Which commits are durable, for what waits for one (ADR 0227).
     pub(crate) fn marks(&self) -> &crate::commit_marks::Marks {
@@ -582,12 +593,14 @@ impl Core {
             }
             return self.recover_missing_agent(id);
         }
-        if self.terminal_harnesses.contains_key(id) && saved.instance_id.is_some() {
-            let mut stopped = saved;
-            stopped.pane.pid = None;
-            stopped.pane.state = PaneState::Dead;
-            stopped.pane.phrase = "Terminal harness exited".into();
-            return self.save_runtime(id, stopped);
+        if self.terminal_harnesses.contains_key(id) {
+            if saved.pane.state == PaneState::Dead && saved.instance_id.is_none() {
+                return Ok(());
+            }
+            if saved.instance_id.is_some() {
+                self.terminal_status_mut().forget(id);
+                return self.save_runtime(id, lost(saved, "Terminal harness exited"));
+            }
         }
         let auth_launch = StorePort::has_pane_launch(&self.store, id).map_err(errors::storage)?;
         if auth_launch && saved.pane.state == PaneState::Dead {
@@ -595,15 +608,8 @@ impl Core {
             return Ok(());
         }
         if auth_launch && saved.instance_id.is_some() {
-            // The pane keeps its output for review but no longer names a process the
-            // supervisor does not have, which would fail every output poll after it.
-            let mut stopped = saved;
-            stopped.pane.pid = None;
-            stopped.instance_id = None;
-            stopped.supervisor_id = None;
-            stopped.pane.state = PaneState::Dead;
-            stopped.pane.phrase = crate::agents::authentication::SIGN_IN_PROCESS_LOST.into();
-            return self.save_runtime(id, stopped);
+            let phrase = crate::agents::authentication::SIGN_IN_PROCESS_LOST;
+            return self.save_runtime(id, lost(saved, phrase));
         }
         if saved.instance_id.is_some() {
             // A new supervisor cannot adopt an old process identifier.

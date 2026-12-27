@@ -511,21 +511,22 @@ fn a_pane_is_marked_exited_only_when_the_last_byte_was_read() {
     crate::test_paths::remove_after(core, root);
 }
 
+/// The end of a process that printed nothing since `at`.
+fn silent_exit(at: u64) -> Output {
+    Output {
+        from_seq: at,
+        next_seq: at,
+        end_seq: at,
+        bytes: String::new(),
+        gap: None,
+        exited: true,
+    }
+}
+
 #[test]
 fn an_exit_is_not_missed_with_no_bytes_or_a_gap() {
     let (mut core, _, root, id) = core_with_output(false);
-    link_scripted_exit(
-        &mut core,
-        vec![Output {
-            from_seq: 0,
-            next_seq: 0,
-            end_seq: 0,
-            bytes: String::new(),
-            gap: None,
-            exited: true,
-        }],
-        7,
-    );
+    link_scripted_exit(&mut core, vec![silent_exit(0)], 7);
     drain_and_apply(&mut core, &id);
     assert_eq!(core.panes[&id].stored.pane.state, PaneState::Dead);
     assert_eq!(core.panes[&id].stored.pane.exit_code, Some(7));
@@ -576,21 +577,32 @@ fn an_exit_is_not_missed_after_an_engine_restart() {
     drop(core);
 
     let mut core = Core::open(&root).unwrap();
-    link_scripted_exit(
-        &mut core,
-        vec![Output {
-            from_seq: 5,
-            next_seq: 5,
-            end_seq: 5,
-            bytes: String::new(),
-            gap: None,
-            exited: true,
-        }],
-        13,
-    );
+    link_scripted_exit(&mut core, vec![silent_exit(5)], 13);
     core.adopt(&id, &exited_instance(13)).unwrap();
     drain_and_apply(&mut core, &id);
     assert_eq!(core.panes[&id].stored.pane.state, PaneState::Dead);
     assert_eq!(core.panes[&id].stored.pane.exit_code, Some(13));
+    crate::test_paths::remove_after(core, root);
+}
+
+#[test]
+fn an_exited_terminal_with_no_trailing_bytes_loses_its_harness_and_status_at_once() {
+    let (mut core, _, root, id) = core_with_output(false);
+    let pane = &mut core.panes.get_mut(&id).unwrap().stored.pane;
+    pane.terminal_harness = Some(soyeht_protocol::TerminalHarness {
+        id: "registry.opencode".into(),
+        name: "OpenCode".into(),
+        version: None,
+    });
+    pane.state = PaneState::Working;
+    pane.source = soyeht_protocol::StateSource::Osc;
+    pane.confidence = 0.9;
+    link_scripted_exit(&mut core, vec![silent_exit(0)], 0);
+    drain_and_apply(&mut core, &id);
+    let pane = &core.panes[&id].stored.pane;
+    assert_eq!(pane.state, PaneState::Dead);
+    assert_eq!(pane.terminal_harness, None);
+    assert_eq!(pane.source, soyeht_protocol::StateSource::None);
+    assert_eq!(pane.confidence, 0.0);
     crate::test_paths::remove_after(core, root);
 }

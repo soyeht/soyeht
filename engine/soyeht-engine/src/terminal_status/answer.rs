@@ -18,7 +18,7 @@ use crate::{
     ports::Clock,
     supervisor_handle::{Supervisor, Turn},
     terminal_foreground::{Scan, Scanned},
-    tick_due::Next,
+    tick_due::{Next, within_ms},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
@@ -56,7 +56,7 @@ impl Question {
 
     /// A clock that was set back makes it late, never early.
     fn is_in_time(self, now: i64) -> bool {
-        (0..IN_TIME_MS).contains(&(now - self.read_ms))
+        within_ms(now, self.read_ms, IN_TIME_MS)
     }
 }
 
@@ -81,10 +81,19 @@ impl Questions {
         }
     }
 
+    /// Whether the waiting question may be looked at now.
+    fn is_due(&self, now: i64) -> bool {
+        self.waiting.is_some()
+            && !self
+                .asked_ms
+                .is_some_and(|asked| within_ms(now, asked, PACE_MS))
+    }
+
     /// When the waiting question may be looked at.
-    fn due_ms(&self) -> Option<i64> {
-        self.waiting?;
-        Some(self.asked_ms.map_or(i64::MIN, |asked| asked + PACE_MS))
+    fn due(&self, next: &mut Next, now: i64) {
+        if self.waiting.is_some() {
+            next.after_ms(now, self.asked_ms, PACE_MS);
+        }
     }
 
     #[cfg(test)]
@@ -204,7 +213,7 @@ fn start(core: &mut Core, id: &str) -> Result<()> {
     let Some(tracker) = service.trackers.get_mut(id) else {
         return Ok(());
     };
-    if !accepted || tracker.questions.due_ms().is_none_or(|due| now < due) {
+    if !accepted || !tracker.questions.is_due(now) {
         return Ok(());
     }
     let Some(question) = tracker.questions.waiting.take() else {
@@ -291,7 +300,7 @@ pub(super) fn advance(core: &mut Core) {
     let now = core.now_ms();
     let trackers = core.terminal_status().trackers.iter();
     let due: Vec<String> = trackers
-        .filter(|(_, tracker)| tracker.questions.due_ms().is_some_and(|due| due <= now))
+        .filter(|(_, tracker)| tracker.questions.is_due(now))
         .map(|(id, _)| id.clone())
         .collect();
     for id in due {
@@ -302,10 +311,8 @@ pub(super) fn advance(core: &mut Core) {
 pub(super) fn due(core: &Core, next: &mut Next, now: i64) {
     for (id, tracker) in &core.terminal_status().trackers {
         // The end of a try runs the tick, and one that failed is not tried at once again.
-        if let Some(due) = tracker.questions.due_ms()
-            && core.background.accepts(&job(id))
-        {
-            next.at_ms(now, due);
+        if core.background.accepts(&job(id)) {
+            tracker.questions.due(next, now);
         }
     }
 }

@@ -195,3 +195,36 @@ fn an_engine_with_no_folder_for_history_keeps_the_output_in_memory() {
     assert_eq!(output(&core, "one-pane"), b"shown");
     remove_after(core, root);
 }
+
+#[test]
+fn a_restored_terminal_hides_stale_osc_state_while_the_supervisor_is_away() {
+    let (mut core, root) = core_with_workspace("workspace");
+    let id = insert_terminal_pane(&mut core, &root, "one", false);
+    let stored = &mut core.panes.get_mut(&id).unwrap().stored;
+    stored.pane.state = soyeht_protocol::PaneState::Working;
+    stored.pane.source = soyeht_protocol::StateSource::Osc;
+    stored.pane.confidence = 0.9;
+    stored.pane.phrase = "Working".into();
+    stored.pane.terminal_harness = Some(soyeht_protocol::TerminalHarness {
+        id: "registry.codex-acp".into(),
+        name: "Codex".into(),
+        version: None,
+    });
+    let saved = stored.clone();
+    StorePort::mutate(&mut core.store, "test", &id, "seed", |change| {
+        persist_new_pane(change, &saved, None)?;
+        crate::core::write_pane(change, &saved)?;
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+    drop(core);
+
+    let core = Core::open(&root).unwrap();
+    let pane = &core.panes[&id].stored.pane;
+    assert_eq!(pane.state, soyeht_protocol::PaneState::Unknown);
+    assert_eq!(pane.source, soyeht_protocol::StateSource::None);
+    assert_eq!(pane.confidence, 0.0);
+    assert_eq!(pane.phrase, crate::terminal_status::SHELL_ACTIVE);
+    assert!(pane.terminal_harness.is_some());
+    remove_after(core, root);
+}
