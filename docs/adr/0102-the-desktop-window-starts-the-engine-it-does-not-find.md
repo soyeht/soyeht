@@ -53,8 +53,10 @@ the supervisor again when it alone is lost, are in ADR 0108.
 
 ## Limits
 
-- The engine listens on a fixed loopback port (the profile's `tcp_port`, ADR 0112), so a second engine for another
-  data directory stops at once; the window then says that the engine stopped right after it started.
+- The engine tries to listen on the profile's fixed loopback port (`tcp_port`, ADR 0112). When
+  another engine already holds that port, this engine logs the refusal once and goes on without
+  the loopback listener, serving its local endpoint as usual; tailnet listeners report the port
+  in use on their own (ADR 0078).
 - On Windows a launcher that runs the window in a job that kills its processes and does not allow
   breakaway (an automation agent's command, for example) ends the engine with the window. Starting
   the window from the shell, the Start menu or Explorer does not.
