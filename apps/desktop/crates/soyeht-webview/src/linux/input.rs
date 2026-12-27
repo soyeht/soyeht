@@ -9,7 +9,7 @@ use super::{
 };
 use crate::{Button, KeyInput, Modifiers, Pointer, ScrollInput};
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
     ffi::{c_int, c_uint},
     ptr,
@@ -130,50 +130,45 @@ struct KeymapKey {
 
 impl Gtk {
     pub(super) fn new(api: &'static Api) -> Self {
-        // SAFETY: GTK is initialized; the display, seat and devices belong to it and live as long
-        // as the process.
-        let (pointer, keyboard, keymap) = unsafe {
-            let display = (api.gdk_display_get_default)();
-            let seat = if display.is_null() {
-                ptr::null_mut()
-            } else {
-                (api.gdk_display_get_default_seat)(display)
-            };
-            let (pointer, keyboard) = if seat.is_null() {
-                (ptr::null_mut(), ptr::null_mut())
-            } else {
-                (
-                    (api.gdk_seat_get_pointer)(seat),
-                    (api.gdk_seat_get_keyboard)(seat),
-                )
-            };
-            let keymap = if display.is_null() {
-                ptr::null_mut()
-            } else {
-                (api.gdk_keymap_get_for_display)(display)
-            };
-            (pointer, keyboard, keymap)
-        };
         Self {
             api,
             contexts: RefCell::new(HashMap::new()),
             views: RefCell::new(HashMap::new()),
-            pointer: Cell::new(pointer),
-            keyboard: Cell::new(keyboard),
-            keymap: Cell::new(keymap),
+        }
+    }
+
+    /// Queries the default seat on the GTK thread so hot-plugged or unplugged devices never leave
+    /// a stale or permanently null pointer.
+    fn seat_device(&self, getter: unsafe extern "C" fn(Ptr) -> Ptr) -> Ptr {
+        // SAFETY: GTK is initialized on this thread; display, seat and device belong to it.
+        unsafe {
+            let display = (self.api.gdk_display_get_default)();
+            if display.is_null() {
+                return ptr::null_mut();
+            }
+            let seat = (self.api.gdk_display_get_default_seat)(display);
+            if seat.is_null() {
+                return ptr::null_mut();
+            }
+            getter(seat)
         }
     }
 
     /// The key a symbol is on, so the page's `code` names the key as well as its `key`.
     fn keycode_for(&self, keysym: u32) -> u16 {
-        let keymap = self.keymap.get();
-        if keymap.is_null() {
-            return 0;
-        }
         let mut keys: Ptr = ptr::null_mut();
         let mut count: c_int = 0;
-        // SAFETY: the keymap is GTK's; the array it returns is read, then freed with `g_free`.
+        // SAFETY: the display and keymap belong to GTK on this thread; the array is freed with
+        // `g_free`.
         unsafe {
+            let display = (self.api.gdk_display_get_default)();
+            if display.is_null() {
+                return 0;
+            }
+            let keymap = (self.api.gdk_keymap_get_for_display)(display);
+            if keymap.is_null() {
+                return 0;
+            }
             let found = (self.api.gdk_keymap_get_entries_for_keyval)(
                 keymap,
                 keysym,
@@ -255,7 +250,7 @@ fn now(gtk: &Gtk) -> u32 {
 pub(super) fn pointer(gtk: &Gtk, view: &ViewCtx, pointer: Pointer, modifiers: Modifiers) {
     let time = now(gtk);
     let held = modifier_bits(modifiers);
-    let device = gtk.pointer.get();
+    let device = gtk.seat_device(gtk.api.gdk_seat_get_pointer);
     match pointer {
         Pointer::Move { x, y } => {
             let state = held | view.buttons.get();
@@ -291,7 +286,8 @@ pub(super) fn pointer(gtk: &Gtk, view: &ViewCtx, pointer: Pointer, modifiers: Mo
 pub(super) fn scroll(gtk: &Gtk, view: &ViewCtx, scroll: ScrollInput, modifiers: Modifiers) {
     let time = now(gtk);
     let state = modifier_bits(modifiers) | view.buttons.get();
-    emit::<ScrollEvent>(gtk, view.webview(), SCROLL, gtk.pointer.get(), |event| {
+    let device = gtk.seat_device(gtk.api.gdk_seat_get_pointer);
+    emit::<ScrollEvent>(gtk, view.webview(), SCROLL, device, |event| {
         (event.time, event.x, event.y, event.state) = (time, scroll.x, scroll.y, state);
         (event.x_root, event.y_root) = (scroll.x, scroll.y);
         (event.direction, event.delta_x, event.delta_y) = (SCROLL_SMOOTH, scroll.dx, scroll.dy);
@@ -303,7 +299,8 @@ pub(super) fn key(gtk: &Gtk, view: &ViewCtx, key: KeyInput) {
     let kind = if key.pressed { KEY_PRESS } else { KEY_RELEASE };
     let keycode = gtk.keycode_for(key.keysym.0);
     let state = modifier_bits(key.modifiers);
-    emit::<KeyEvent>(gtk, view.webview(), kind, gtk.keyboard.get(), |event| {
+    let device = gtk.seat_device(gtk.api.gdk_seat_get_keyboard);
+    emit::<KeyEvent>(gtk, view.webview(), kind, device, |event| {
         (event.time, event.state, event.keyval) = (time, state, key.keysym.0);
         event.hardware_keycode = keycode;
     });
@@ -315,15 +312,10 @@ pub(super) fn focus(gtk: &Gtk, view: &ViewCtx, focused: bool) {
         // SAFETY: the web view is alive.
         unsafe { (gtk.api.gtk_widget_grab_focus)(view.webview()) };
     }
-    emit::<FocusEvent>(
-        gtk,
-        view.window(),
-        FOCUS_CHANGE,
-        gtk.keyboard.get(),
-        |event| {
-            event.focus_in = i16::from(focused);
-        },
-    );
+    let device = gtk.seat_device(gtk.api.gdk_seat_get_keyboard);
+    emit::<FocusEvent>(gtk, view.window(), FOCUS_CHANGE, device, |event| {
+        event.focus_in = i16::from(focused);
+    });
 }
 
 #[cfg(test)]
