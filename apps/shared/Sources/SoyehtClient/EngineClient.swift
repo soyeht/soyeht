@@ -179,7 +179,8 @@ public final class EngineClient {
   /// Not observed: positions move with every chunk. A view reads `terminalGapTexts`.
   @ObservationIgnored var terminalStreams = TerminalStreamReplica() { didSet { syncGapTexts() } }
   var terminalGapTexts: [String: String] = [:]
-  @ObservationIgnored var terminalSubscriptionsInFlight: Set<String> = []
+  /// In-flight terminal subscribes; `true` when another subscribe was asked while in flight.
+  @ObservationIgnored var terminalSubscriptionsInFlight: [String: Bool] = [:]
   /// One terminal replay at a time on the connection (`TerminalReplayGate`).
   @ObservationIgnored var replayGate = TerminalReplayGate()
   /// Terminals whose output reached no surface, so the surface that claims the pane next starts
@@ -409,8 +410,10 @@ public final class EngineClient {
       .eventsSubscribe, .object(["since": .string(String(cursor))]), lane: .priority)
     try await loadUsage()
     await power.load(through: self)
+    try Task.checkCancellation()
     try await avatars.load(from: self)
     await avatarFace.load(from: self)
+    try Task.checkCancellation()
     avatarPanes.settle(in: self)
     avatarPackages.settle(in: self, listed: true)
     if route == .local { try await loadLocalServers() }
@@ -667,7 +670,7 @@ public final class EngineClient {
           case .terminal:
             // A screen that shows one terminal at a time was emptied above.
             let shown = Self.followsEveryTerminal || self.terminalPresenters.isPresented(paneId)
-            if !shown || !self.terminalStreams.contains(paneId) { try await self.subscribe(paneId) }
+            if !shown || self.needsTerminalStream(paneId) { try await self.subscribe(paneId) }
           case .agent:
             await self.hydratePresentedAgentPanes([
               PresentedPane(paneId: paneId, isVisible: true)

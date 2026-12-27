@@ -182,6 +182,7 @@ extension EngineClient: TerminalStreamControl {
       writingPaneReadByConnection = nil
       if skipped, writingDocuments.values.contains(where: { $0.document.file.paneId == promised }) {
         await loadShownWritingPane(promised)
+        try Task.checkCancellation()
       }
     }
     guard let pane = selectedPane else { return }
@@ -192,6 +193,7 @@ extension EngineClient: TerminalStreamControl {
     case .writing: await loadShownWritingPane(pane.paneId)
     case .terminal, .web: break
     }
+    try Task.checkCancellation()
   }
 
   /// The terminals the Mac has a surface for: those of the selected workspace, the selected pane
@@ -221,7 +223,7 @@ extension EngineClient: TerminalStreamControl {
   func unsubscribeAfterSelecting(from old: String) async throws {
     guard isTerminal(old), !terminalPresenters.isPresented(old) else { return }
     // Forgotten before the engine answers: a return to the pane meanwhile asks for a new stream.
-    terminalSubscriptionsInFlight.remove(old)
+    terminalSubscriptionsInFlight.removeValue(forKey: old)
     forgetTerminalStream(old)
     try await unsubscribeStream(old)
   }
@@ -233,38 +235,52 @@ extension EngineClient: TerminalStreamControl {
     return paneIds.filter(agents.contains).map { PresentedPane(paneId: $0, isVisible: true) }
   }
 
+  /// Whether `paneId` needs a fresh stream: it has none, or output arrived while no surface took
+  /// it.
+  func needsTerminalStream(_ paneId: String) -> Bool {
+    !terminalStreams.contains(paneId) || terminalsWithDroppedOutput.contains(paneId)
+  }
+
   func subscribe(_ pane: String) async throws {
-    guard !terminalSubscriptionsInFlight.contains(pane) else { return }
-    terminalSubscriptionsInFlight.insert(pane)
-    defer { terminalSubscriptionsInFlight.remove(pane) }
-    // The tail is queued by the engine for this connection, up to `ProtocolLimits.tailBytes`;
-    // the next subscribe waits until this one's replay has been read.
-    guard let turn = await replayGate.enter() else { throw ClientFailure.disconnected }
-    defer { replayGate.leave(turn) }
-    // The pane may have closed or changed while this subscribe waited for its turn.
-    guard isTerminal(pane) else { return }
-    terminalsWithDroppedOutput.remove(pane)
-    replayGate.expectReplay(of: pane)
-    // One subscribe at a time (`replayGate`), and the stream is what the screen shows: it does
-    // not wait in the line of loads.
-    _ = try await request(
-      .paneStreamSubscribe, .object(["paneId": .string(pane), "from": .string("tail")]),
-      lane: .priority)
-    if terminalStreams.contains(pane) { await replayGate.awaitReplayEnd(of: pane, turn: turn) }
+    if terminalSubscriptionsInFlight[pane] != nil {
+      terminalSubscriptionsInFlight[pane] = true
+      return
+    }
+    let revision = connectionRevision
+    terminalSubscriptionsInFlight[pane] = false
+    defer {
+      if connectionRevision == revision { terminalSubscriptionsInFlight.removeValue(forKey: pane) }
+    }
+    while true {
+      // The tail is queued by the engine for this connection, up to `ProtocolLimits.tailBytes`;
+      // the next subscribe waits until this one's replay has been read.
+      guard let turn = await replayGate.enter() else { throw ClientFailure.disconnected }
+      defer { replayGate.leave(turn) }
+      // The pane may have closed or changed while this subscribe waited for its turn.
+      guard isTerminal(pane) else { return }
+      terminalsWithDroppedOutput.remove(pane)
+      replayGate.expectReplay(of: pane)
+      // One subscribe at a time (`replayGate`), and the stream is what the screen shows: it does
+      // not wait in the line of loads.
+      _ = try await request(
+        .paneStreamSubscribe, .object(["paneId": .string(pane), "from": .string("tail")]),
+        lane: .priority)
+      if terminalStreams.contains(pane) { await replayGate.awaitReplayEnd(of: pane, turn: turn) }
+      try Task.checkCancellation()
+      guard connectionRevision == revision,
+        terminalSubscriptionsInFlight[pane] == true,
+        terminalsWithDroppedOutput.contains(pane),
+        connected, isTerminal(pane)
+      else { return }
+      terminalSubscriptionsInFlight[pane] = false
+    }
   }
   public func refreshTerminal() {
     guard let pane = selectedPaneId, selectedPane?.mode == .terminal, connected else { return }
     perform { try await self.subscribe(pane) }
   }
   public func refreshTerminal(_ paneId: String) {
-    guard connected, panes.contains(where: { $0.paneId == paneId && $0.mode == .terminal })
-    else { return }
-    // macOS subscribes the terminals it has a surface for after the snapshot. A surface mounted
-    // after that consumes the existing stream instead of replacing it and replaying the tail a
-    // second time, unless the stream's output went nowhere because no surface existed yet.
-    guard !terminalStreams.contains(paneId) || terminalsWithDroppedOutput.contains(paneId) else {
-      return
-    }
+    guard connected, isTerminal(paneId), needsTerminalStream(paneId) else { return }
     perform { try await self.subscribe(paneId) }
   }
   public func gapText(for paneId: String) -> String? { terminalGapTexts[paneId] }
@@ -321,7 +337,7 @@ extension EngineClient: TerminalStreamControl {
 
   func discardTerminalPane(_ paneId: String) {
     terminalStreams.remove(paneId)
-    terminalSubscriptionsInFlight.remove(paneId)
+    terminalSubscriptionsInFlight.removeValue(forKey: paneId)
     terminalsWithDroppedOutput.remove(paneId)
     replayGate.replayEnded(paneId)
     terminalSinks.remove(paneId)

@@ -142,7 +142,7 @@
             ]),
           images: [])
       }
-      AgentPromptDrafts.shared.set(state.draft, for: PaneInteriorFixture.paneId)
+      client.drafts.set(state.draft, for: PaneInteriorFixture.paneId)
       let style = AgentConversationStyle.pane(
         SoyehtThemeColorSet(palette: palette(marking: marked)))
       return AgentPaneColumn(
@@ -197,7 +197,6 @@
     static func buttons(_ state: State, body height: Double, session: AvatarPaneSession)
       -> [CGRect]
     {
-      defer { AgentPromptDrafts.shared.set("", for: PaneInteriorFixture.paneId) }
       return PaneContentMeasure.blocks(
         of: column(state, session: session),
         size: CGSize(width: bodyWidth, height: height), color: inkColor,

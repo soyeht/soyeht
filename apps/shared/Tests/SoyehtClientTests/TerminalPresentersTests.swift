@@ -474,3 +474,106 @@ func aConnectionToAnEngineWithNoPaneSettlesAndAsksForNothing(everyTerminal: Bool
     requests.log.filter { $0.hasPrefix("pane.stream") && $0.hasSuffix(" a") }
       == ["pane.stream.unsubscribe a", "pane.stream.subscribe a"])
 }
+
+/// Subscribes `paneId` by installing its stream and delivering `output`, optionally ending the
+/// replay at once.
+@MainActor private func stubTerminalSubscribe(
+  _ client: EngineClient, output: String, endsReplay: Bool = true
+) -> Requests {
+  let requests = Requests()
+  client.requestStub = { [unowned client] method, params in
+    let paneId = params["paneId"].string ?? ""
+    requests.log.append("\(method.rawValue) \(paneId)")
+    if method == .paneStreamSubscribe {
+      try installStream(client, paneId)
+      client.deliverTerminalOutput(to: paneId, bytes: Data(output.utf8), reset: false)
+      if endsReplay { client.replayGate.replayEnded(paneId) }
+    }
+    return .object([:])
+  }
+  return requests
+}
+
+@MainActor private func captureScreen(of client: EngineClient) -> @MainActor () -> String {
+  var screen = Data()
+  client.terminalOutput = { bytes, reset in
+    if reset { screen.removeAll() }
+    screen.append(bytes)
+  }
+  return { String(decoding: screen, as: UTF8.self) }
+}
+
+@MainActor @Test func aTerminalWhoseOutputWasDroppedIsAskedForAgainWhenSelected() async throws {
+  let (client, _) = try client(selected: nil)
+  let requests = stubTerminalSubscribe(client, output: "SWIFT_READY> ")
+  let screen = captureScreen(of: client)
+
+  // Output arrives while nothing is selected: nobody takes it.
+  try await client.subscribe("a")
+  #expect(screen().isEmpty)
+
+  client.select("a")
+  try await waitUntil { screen().contains("SWIFT_READY>") }
+  #expect(requests.log.filter { $0 == "pane.stream.subscribe a" }.count == 2)
+}
+
+@MainActor @Test func aQuestionDuringAFlightReplaysOnlyWhenOutputWasDropped() async throws {
+  let (client, _) = try client(selected: nil)
+  let requests = stubTerminalSubscribe(client, output: "PROMPT> ", endsReplay: false)
+  let screen = captureScreen(of: client)
+
+  // First flight drops output and waits for `stream.replay_done`; selection arrives mid-flight.
+  let dropped = Task { try await client.subscribe("a") }
+  try await waitUntil { requests.log == ["pane.stream.subscribe a"] && !client.replayGate.isIdle }
+  client.select("a")
+  try await waitUntil { client.terminalSubscriptionsInFlight["a"] == true }
+  client.replayGate.replayEnded("a")
+  try await waitUntil { screen().contains("PROMPT>") }
+  client.replayGate.replayEnded("a")
+  try await dropped.value
+  #expect(requests.log.filter { $0 == "pane.stream.subscribe a" }.count == 2)
+
+  // Nothing dropped during a flight: a second question while in flight causes no second replay.
+  requests.log.removeAll()
+  let kept = Task { try await client.subscribe("a") }
+  try await waitUntil { requests.log == ["pane.stream.subscribe a"] && !client.replayGate.isIdle }
+  client.refreshTerminal()
+  try await waitUntil { client.terminalSubscriptionsInFlight["a"] == true }
+  client.replayGate.replayEnded("a")
+  try await kept.value
+  #expect(requests.log == ["pane.stream.subscribe a"])
+}
+
+@MainActor @Test func aBackgroundTerminalWhoseOutputWasDroppedIsNotAskedForAgain() async throws {
+  let (client, _) = try client(selected: nil)
+  let requests = stubTerminalSubscribe(client, output: "bg")
+
+  // Nobody looks at `a`, `b`, or `c`: output is dropped, and none is asked for again.
+  for id in ["a", "b", "c"] { try await client.subscribe(id) }
+  await settle()
+
+  #expect(
+    requests.log
+      == ["pane.stream.subscribe a", "pane.stream.subscribe b", "pane.stream.subscribe c"])
+  #expect(client.terminalsWithDroppedOutput == ["a", "b", "c"])
+}
+
+@MainActor @Test func aCancelledSessionDoesNothingOnTheNewConnection() async throws {
+  let (client, _) = try client(selected: "a")
+  for id in ["a", "b"] { client.claimTerminalOutput(paneId: id, owner: client) { _, _ in } }
+  let requests = stubTerminalSubscribe(client, output: "hi", endsReplay: false)
+
+  let old = Task { try await client.settleConnection(followsEveryTerminal: true) }
+  try await waitUntil { requests.log == ["pane.stream.subscribe a"] && !client.replayGate.isIdle }
+
+  // `stop()` cancels the old session and disconnects; a new connection is up right away.
+  old.cancel()
+  client.disconnect()
+  client.connected = true
+  client.connectionRevision &+= 1
+  client.terminalSubscriptionsInFlight["a"] = false
+
+  await #expect(throws: CancellationError.self) { try await old.value }
+  #expect(requests.log == ["pane.stream.subscribe a"])
+  #expect(client.terminalSubscriptionsInFlight["a"] == false)
+}

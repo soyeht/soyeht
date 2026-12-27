@@ -40,6 +40,7 @@ import SoyehtProtocol
 
   static func client(messages: [TranscriptMessage]? = nil) -> EngineClient {
     let client = EngineClient(socket: "/tmp/sn-pane-interior/engine.sock")
+    client.drafts = AgentPromptDrafts()
     client.upsertPane(
       Pane(
         paneId: paneId, workspaceId: "workspace", name: "Codex", cwd: "/project",
