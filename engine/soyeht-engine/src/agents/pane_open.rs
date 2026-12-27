@@ -4,8 +4,8 @@
 //! draws, which carries the chief as its actor. A web pane is `web.open`'s.
 
 use super::{
-    preparation::prepare_harness,
-    registry::{self, PreparedHarness},
+    preparation::{prepare_harness, prepare_off_lock},
+    registry,
     state::State,
 };
 use crate::{
@@ -13,7 +13,11 @@ use crate::{
     dispatch::Outcome,
     errors::{self, Result},
     model,
-    panes::{Extras, Prepared},
+    panes::{
+        Extras, Prepared,
+        create_offload::{FOLDER_LIMIT, requested_directory},
+        process_directory,
+    },
 };
 use serde_json::Value;
 use soyeht_platform::log;
@@ -21,10 +25,11 @@ use soyeht_protocol::{
     Actor, AgentPaneOpenParams, AgentPaneOpenResult, ChiefPaneMode, PaneCreateParams, PaneMode,
     Role, TaskExecutor, method,
 };
+use std::path::Path;
 
-/// Opens the pane `raw` asks for in the workspace of the chief bound to `connection`. The program
-/// of an agent's harness is read off the lock (`prepare_harness`) once everything else allows the
-/// pane, and the whole request is judged again with it.
+/// Opens the pane `raw` asks for in the workspace of the chief bound to `connection`. The folder
+/// of its process and the program of an agent's harness are looked at off the lock once everything
+/// else allows the pane, and the whole request is judged again with them.
 pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Outcome> {
     open_with(core, connection, raw, None)
 }
@@ -33,7 +38,7 @@ fn open_with(
     core: &mut Core,
     connection: &str,
     raw: &Value,
-    prepared: Option<PreparedHarness>,
+    prepared: Option<Prepared>,
 ) -> Result<Outcome> {
     let mut params: AgentPaneOpenParams = model::typed_params(raw)?;
     let (actor, chief, workspace) = chief_workspace(core, connection)?;
@@ -74,29 +79,19 @@ fn open_with(
         params.harness = Some(harness);
     }
     let (create, ceiling) = pane_to_open(core, &actor, &workspace, &params)?;
-    let prepared = match (mode == ChiefPaneMode::Agent, prepared) {
-        (false, _) => Prepared::Shell(None),
-        (true, Some(prepared)) => {
-            core.check_agent_pane(connection, &create, &prepared)?;
-            Prepared::Agent(prepared, None)
-        }
-        (true, None) => {
-            let harness = errors::required(create.harness, "An agent pane needs a harness")?;
-            return Ok(prepare_harness(
-                core,
-                connection,
-                method::AGENT_PANE_OPEN,
-                raw,
-                move |directory| registry::prepare(directory, &harness),
-                |core, connection, raw, prepared| open_with(core, connection, raw, Some(prepared)),
-            ));
-        }
-    };
-    super::chief_panes::admit(core, &chief, &workspace)?;
     if mode == ChiefPaneMode::Editor {
+        super::chief_panes::admit(core, &chief, &workspace)?;
         let reply = core.editor_pane_create(connection, (method::AGENT_PANE_OPEN, raw), &workspace);
         return reply.map(|reply| log_opened(&mode, Outcome::Reply(reply)));
     }
+    let Some(prepared) = prepared else {
+        super::chief_panes::require_room(core, &chief, &workspace)?;
+        return prepare(core, connection, raw, &create);
+    };
+    if let Prepared::Agent(harness, _) = &prepared {
+        core.check_agent_pane(connection, &create, harness)?;
+    }
+    super::chief_panes::admit(core, &chief, &workspace)?;
     let extras = ceiling.map(|ceiling| Extras {
         setup: Box::new(move |state: &mut State| state.mode_ceiling = Some(ceiling)),
         reply: Box::new(|pane_id| {
@@ -110,6 +105,33 @@ fn open_with(
     let request = (method::AGENT_PANE_OPEN, raw);
     core.create_process_pane(connection, request, &create, prepared, extras)
         .map(|outcome| log_opened(&mode, outcome))
+}
+
+/// Looks at the folder of the pane, and reads the program of an agent's harness, off the lock.
+fn prepare(
+    core: &Core,
+    connection: &str,
+    raw: &Value,
+    create: &PaneCreateParams,
+) -> Result<Outcome> {
+    let folder = requested_directory(core, create)?;
+    let then = |core: &mut Core, connection: &str, raw: &Value, prepared| {
+        open_with(core, connection, raw, Some(prepared))
+    };
+    Ok(if let Some(harness) = create.harness.clone() {
+        let read = move |directory: &Path| {
+            let cwd = process_directory(&folder)?;
+            Ok(Prepared::Agent(
+                registry::prepare(directory, &harness)?,
+                cwd,
+            ))
+        };
+        prepare_harness(core, connection, method::AGENT_PANE_OPEN, raw, read, then)
+    } else {
+        let request = (method::AGENT_PANE_OPEN, raw);
+        let look = move |_: &Path| process_directory(&folder).map(Prepared::Shell);
+        prepare_off_lock(core, connection, request, FOLDER_LIMIT, look, then)
+    })
 }
 
 /// Logs that the pane exists, once it does: a request that failed opened nothing.

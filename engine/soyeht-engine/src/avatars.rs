@@ -22,7 +22,9 @@ use crate::{
     dispatch::Outcome,
     errors::{self, Result},
     immutable_file::hex_digest,
-    model, png,
+    model,
+    panes::process_directory,
+    png,
 };
 use serde_json::{Value, json};
 use soyeht_platform::fs::{WriteMode, ensure_private_dir, write_atomic};
@@ -305,16 +307,16 @@ fn avatar_delete(core: &mut Core, connection: &str, params: &Value) -> Result<Va
 /// it (`pane`): a workspace with none open, or none alive, gets one started as its chief agent; one
 /// with its pane open has the pane changed to match. The caller names the revision it read (`0` for
 /// none); another is `stale_version`, so a client with an old copy never overwrites a newer one.
-/// The program of the harness is read off the lock (`prepare_harness`), and the request is then
-/// judged again with it.
+/// The program of the harness and the workspace's folder are read off the lock (`prepare_harness`),
+/// and the request is then judged again with them.
 fn avatar_assign(
     core: &mut Core,
     connection: &str,
     params: &Value,
-    prepared: Option<PreparedHarness>,
+    prepared: Option<(PreparedHarness, Result<String>)>,
 ) -> Result<Outcome> {
     let request: AvatarAssignParams = model::typed_params(params)?;
-    model::workspace(&core.store, &request.workspace_id)?;
+    let workspace = model::workspace(&core.store, &request.workspace_id)?;
     let avatar = stored_avatar(core, &request.avatar_id)?;
     let before = library::binding(&core.store, &request.workspace_id).map_err(errors::storage)?;
     let current = before
@@ -332,14 +334,17 @@ fn avatar_assign(
     }
     // Whether the workspace has a pane to change or starts one, a harness that is not there is
     // refused, and the binding stays as it was.
-    let Some(harness) = prepared else {
+    let Some((harness, cwd)) = prepared else {
         let harness = request.harness.clone();
         return Ok(prepare_harness(
             core,
             connection,
             method::AVATAR_ASSIGN,
             params,
-            move |directory| registry::prepare(directory, &harness),
+            move |directory| {
+                let harness = registry::prepare(directory, &harness)?;
+                Ok((harness, process_directory(&workspace.path)))
+            },
             |core, connection, params, prepared| {
                 avatar_assign(core, connection, params, Some(prepared))
             },
@@ -363,6 +368,7 @@ fn avatar_assign(
         binding,
         before,
         harness,
+        cwd,
     };
     match open {
         Some(pane_id) => pane::update(core, connection, params, &pane_id, assignment),
