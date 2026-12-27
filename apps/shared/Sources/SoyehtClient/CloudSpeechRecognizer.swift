@@ -22,6 +22,8 @@ extension MicrophoneCapture: AudioCapturing {}
   /// than ten minutes of 16 kHz mono audio.
   static let maximumSeconds = ClientPolicy.voiceCloudMaxRecordingSeconds
 
+  var streamsPartials: Bool { false }
+
   private let requests: CloudSpeechRequests
   private let capture: any AudioCapturing
   private let microphone: @MainActor () async -> DictationAuthorization
@@ -55,12 +57,19 @@ extension MicrophoneCapture: AudioCapturing {}
   ) throws {
     cancel()
     if let reason = unavailableReason() { throw CloudSpeechError.invalidConfiguration(reason) }
-    let recording = Recording(limit: WaveAudio.recordingSampleRate * Self.maximumSeconds)
+    let recording = Recording(
+      limit: WaveAudio.recordingSampleRate * Self.maximumSeconds,
+      onLimit: Self.limitReached(of: self))
     let resampler = try AudioResampler(sampleRate: Double(WaveAudio.recordingSampleRate))
     capture.start(Self.sink(resampler, recording))
     capture.onEnded = { [weak self] error in
-      self?.cancel()
-      onEvent(.failed(error.localizedDescription))
+      guard let self, let recording = self.recording, let onEvent = self.onEvent else { return }
+      if !recording.samples.isEmpty {
+        self.finishFromCapture()
+      } else {
+        self.cancel()
+        onEvent(.failed(error.localizedDescription))
+      }
     }
     self.recording = recording
     self.options = options
@@ -113,6 +122,26 @@ extension MicrophoneCapture: AudioCapturing {}
     }
   }
 
+  private func finishAtLimit() {
+    guard let recording, recording.wasCut else { return }
+    finishFromCapture()
+  }
+
+  private func finishFromCapture() {
+    guard let onEvent else { return }
+    onEvent(.finishing)
+    finish()
+  }
+
+  /// Built outside the main actor so hitting the limit on the audio thread only hops once.
+  nonisolated private static func limitReached(
+    of recognizer: CloudSpeechRecognizer
+  ) -> @Sendable () -> Void {
+    { [weak recognizer] in
+      Task { @MainActor [weak recognizer] in recognizer?.finishAtLimit() }
+    }
+  }
+
   /// Runs on the audio thread, so it is built outside the main actor.
   nonisolated private static func sink(
     _ resampler: AudioResampler, _ recording: Recording
@@ -130,11 +159,15 @@ extension MicrophoneCapture: AudioCapturing {}
   final class Recording: @unchecked Sendable {
     private let lock = NSLock()
     private let limit: Int
+    private let onLimit: (@Sendable () -> Void)?
     private var heard: [Float] = []
     private var error: (any Error)?
     private var cut = false
 
-    init(limit: Int) { self.limit = limit }
+    init(limit: Int, onLimit: (@Sendable () -> Void)? = nil) {
+      self.limit = limit
+      self.onLimit = onLimit
+    }
 
     var samples: [Float] { lock.withLock { heard } }
     var failure: (any Error)? { lock.withLock { error } }
@@ -142,11 +175,14 @@ extension MicrophoneCapture: AudioCapturing {}
     var wasCut: Bool { lock.withLock { cut } }
 
     func append(_ samples: [Float]) {
-      lock.withLock {
+      let reached = lock.withLock { () -> Bool in
         let room = max(0, limit - heard.count)
-        if samples.count > room { cut = true }
+        let first = !cut && samples.count > room
+        if first { cut = true }
         heard.append(contentsOf: samples.prefix(room))
+        return first
       }
+      if reached { onLimit?() }
     }
 
     func fail(_ failure: any Error) {

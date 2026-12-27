@@ -129,8 +129,11 @@ import os
 @MainActor @Test func systemDefaultOnlyBecomesATagTheEngineShips() {
   let engine = fakeEngine("e", languages: ["pt-BR", "en-US"])
   #expect(engine.languageTag(for: "system", systemIdentifier: "pt_BR") == "pt-BR")
+  #expect(engine.languageTag(for: "system", systemIdentifier: "en_US@rg=brzzzz") == "en-US")
+  #expect(engine.languageTag(for: "system", systemIdentifier: "en-US-u-rg-brzzzz") == "en-US")
   // English in Brazil is not a language the engine ships: do not guess "en".
   #expect(engine.languageTag(for: "system", systemIdentifier: "en_BR") == nil)
+  #expect(engine.languageTag(for: "system", systemIdentifier: "en_BR@rg=brzzzz") == nil)
   #expect(engine.languageTag(for: "auto") == nil)
   #expect(engine.languageTag(for: "en-US") == "en-US")
 }
@@ -168,10 +171,14 @@ private final class FakeModel: @unchecked Sendable {
   private var gate: CheckedContinuation<Void, Never>?
   private var releaseEarly = false
   private var onDisk: Bool
+  private var partialOnDisk = false
   private var downloadCount = 0
   private var loadCount = 0
   private var removeCount = 0
   var failNext = false
+  var failError: (any Error)?
+  var failRemove = false
+  var reportPreparing = true
 
   init(installed: Bool = false) { onDisk = installed }
 
@@ -186,28 +193,40 @@ private final class FakeModel: @unchecked Sendable {
     DictationModelInfo(
       sizeDescription: "10 MB", licenseName: "Test",
       install: { report in
-        let wasInstalled = self.lock.withLock { () -> Bool in
-          if self.onDisk { self.loadCount += 1 } else { self.downloadCount += 1 }
-          return self.onDisk
+        let (wasInstalled, preparing) = self.lock.withLock { () -> (Bool, Bool) in
+          if self.onDisk {
+            self.loadCount += 1
+          } else {
+            self.downloadCount += 1
+            self.partialOnDisk = true
+          }
+          return (self.onDisk, self.reportPreparing)
         }
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
           DispatchQueue.global().async {
             if !wasInstalled { report(.downloading(0.4)) }
-            report(.preparing)
+            if preparing { report(.preparing) }
             done.resume()
           }
         }
         await self.hold()
-        if self.lock.withLock({ self.failNext }) { throw FakeModelFailure.network }
+        if let error = self.lock.withLock({
+          self.failNext ? (self.failError ?? FakeModelFailure.network) : nil
+        }) {
+          throw error
+        }
         self.lock.withLock { self.onDisk = true }
       },
       isInstalled: { self.installed },
       remove: {
-        self.lock.withLock {
+        try self.lock.withLock {
+          if self.failRemove { throw FakeModelFailure.network }
           self.onDisk = false
+          self.partialOnDisk = false
           self.removeCount += 1
         }
-      })
+      },
+      hasFiles: { self.lock.withLock { self.onDisk || self.partialOnDisk } })
   }
 
   private func hold() async {
@@ -333,13 +352,19 @@ private enum FakeModelFailure: LocalizedError {
   #expect(makeStore([fakeEngine("apple")]).cycle() == .nothingToSwitch)
 }
 
-@MainActor @Test func removingTheModelFreesItAndFallsBackToApple() async {
+/// A store whose engine "big" is installed, loaded and selected.
+@MainActor private func storeUsingAnInstalledModel() async -> (DictationEngineStore, FakeModel) {
   let model = FakeModel(installed: true)
   let store = makeStore([fakeEngine("apple"), fakeEngine("big", model: model.info)])
   store.install(store.registry)
   model.release()
   await settle { store.choices[1].model?.isReady == true }
   store.select("big")
+  return (store, model)
+}
+
+@MainActor @Test func removingTheModelFreesItAndFallsBackToApple() async {
+  let (store, model) = await storeUsingAnInstalledModel()
   #expect(store.selected.id == "big")
 
   store.remove(engineID: "big")
@@ -401,6 +426,135 @@ private enum FakeModelFailure: LocalizedError {
   model.release()
   await settle { store.choices[1].model?.isReady == true }
   #expect(model.downloads == 1)
+}
+
+@MainActor @Test func aRemovalThatFailedLoadsTheModelThatIsLeft() async {
+  let (store, model) = await storeUsingAnInstalledModel()
+
+  model.failRemove = true
+  store.remove(engineID: "big")
+  let state = store.choices[1].model
+  #expect(state?.removalFailure == "No network.")
+  #expect(state?.isInstalled == true)
+  // The removal dropped the loaded model, so another engine listens until it is loaded again.
+  #expect(state?.phase == .preparing)
+  #expect(store.active.id == "apple")
+  model.release()
+  await settle { state?.isReady == true }
+  #expect(store.active.id == "big" && model.loads == 2 && model.downloads == 0)
+  #expect(state?.removalFailure == "No network.")
+}
+
+@MainActor @Test func failedDownloadResumesOnNetworkErrorAndWipesOnFileError() async {
+  let model = FakeModel()
+  let store = makeStore([fakeEngine("apple"), fakeEngine("big", model: model.info)])
+  let state = store.choices[1].model
+  model.reportPreparing = false
+  model.failNext = true
+  model.failError = URLError(.networkConnectionLost)
+  model.release()
+  store.install(engineID: "big")
+  await settle { if case .failed = state?.phase { true } else { false } }
+
+  // Network error: retry resumes without wiping partial files.
+  #expect(state?.hasPartialFiles == true)
+  model.failError = CocoaError(.fileWriteOutOfSpace)
+  model.release()
+  store.install(engineID: "big")
+  await settle { model.downloads == 2 && (state?.phase.isBusy == false) }
+  #expect(model.removals == 0)
+
+  // File error: retry wipes damaged partial files before downloading again.
+  model.failNext = false
+  model.release()
+  store.install(engineID: "big")
+  await settle { state?.isReady == true }
+  #expect(model.removals == 1)
+  #expect(state?.hasPartialFiles == false)
+
+  // A cancelled download hides partial removal until the run ends, then allows removing it.
+  store.remove(engineID: "big")
+  store.install(engineID: "big")
+  await settle { model.downloads == 4 }
+  store.cancel(engineID: "big")
+  #expect(state?.hasPartialFiles == false)
+  store.remove(engineID: "big")
+  #expect(model.removals == 2)
+  model.failError = CancellationError()
+  model.failNext = true
+  model.release()
+  await settle { state?.hasPartialFiles == true }
+  #expect(state?.hasPartialFiles == true)
+  store.remove(engineID: "big")
+  #expect(state?.hasPartialFiles == false)
+}
+
+@MainActor @Test func removingLoadingEngineFromCatalogueDoesNotReloadIt() async {
+  let installed = FakeModel(installed: true)
+  let a = fakeEngine("installed", model: installed.info)
+  let store = makeStore([fakeEngine("apple"), a])
+  store.install(store.registry)
+  await settle { installed.loads == 1 }
+  store.install(DictationEngineRegistry(fallback: fakeEngine("apple"), others: []))
+  for _ in 0..<20 { await Task.yield() }
+  #expect(installed.loads == 1)
+  installed.release()
+}
+
+private struct ScriptedModelError: DictationModelError {
+  let filesAtFault: Bool
+}
+
+@MainActor @Test func preparingRaceAndModelErrorDecideWhetherRetryWipes() async {
+  // Throwing right after reporting .preparing wipes before the main actor sees the stage.
+  let removed = OSAllocatedUnfairLock(initialState: 0)
+  let fail = OSAllocatedUnfairLock<(any Error)?>(initialState: FakeModelFailure.network)
+  let store = DictationModelStore(
+    DictationModelInfo(
+      sizeDescription: "1 MB", licenseName: "Test",
+      install: { report in
+        report(.preparing)
+        if let error = fail.withLock({ $0 }) { throw error }
+      },
+      isInstalled: { false }, remove: { removed.withLock { $0 += 1 } }))
+  store.install()
+  await settle { if case .failed = store.phase { true } else { false } }
+  fail.withLock { $0 = nil }
+  store.install()
+  await settle { store.isReady }
+  #expect(removed.withLock { $0 } == 1)
+
+  // DictationModelError overrides stage: checksum mismatch wipes, HTTP error resumes.
+  #expect(
+    DictationModelStore.filesAtFault(ScriptedModelError(filesAtFault: true), preparing: false))
+  #expect(
+    !DictationModelStore.filesAtFault(ScriptedModelError(filesAtFault: false), preparing: false))
+}
+
+@MainActor @Test func reinstallingCatalogueKeepsStoresForUnchangedEngines() async {
+  let downloading = FakeModel()
+  let ready = FakeModel(installed: true)
+  let a = fakeEngine("downloading", model: downloading.info)
+  let b = fakeEngine("ready", model: ready.info)
+  let store = makeStore([fakeEngine("apple"), a, b])
+  store.install(store.registry)
+  ready.release()
+  await settle { store.choices[2].model?.isReady == true }
+  store.install(engineID: "downloading")
+  await settle { store.choices[1].model?.phase == .preparing }
+  let beforeA = store.model(for: a)
+  let beforeB = store.model(for: b)
+
+  store.install(
+    DictationEngineRegistry(fallback: fakeEngine("apple"), others: [a, b, fakeEngine("cloud")]))
+  #expect(store.model(for: a) === beforeA)
+  #expect(store.model(for: b) === beforeB)
+  #expect(store.model(for: a)?.phase == .preparing)
+  #expect(store.model(for: b)?.isReady == true)
+  #expect(ready.loads == 1)
+  store.cancel(engineID: "downloading")
+  #expect(store.model(for: a)?.phase == .notInstalled)
+  downloading.release()
 }
 
 // MARK: Controller

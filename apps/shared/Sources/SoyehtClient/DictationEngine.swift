@@ -1,4 +1,5 @@
 import Foundation
+import SoyehtVoice
 
 #if canImport(UIKit)
   import UIKit
@@ -126,7 +127,7 @@ public struct DictationEngine: Identifiable, Sendable {
     switch selection {
     case DictationLanguage.automatic.id: return nil
     case DictationLanguage.system.id:
-      let tag = systemIdentifier.replacingOccurrences(of: "_", with: "-")
+      let tag = SpeechVoiceDefault.tag(systemIdentifier)
       return languages.contains { $0.id == tag } ? tag : nil
     default: return selection
     }

@@ -25,6 +25,7 @@ public enum SileroEngine {
       install: { report in try await SileroModelHolder.shared.install(report: report) },
       isInstalled: { SileroModelHolder.shared.isInstalled },
       remove: { try SileroModelHolder.shared.remove() },
+      hasFiles: { SileroModelHolder.shared.hasFiles },
       olderCopy: SileroModelHolder.shared.olderCopy),
     availability: { LocalModelAvailability.appleSiliconWithEnoughMemory() },
     make: { SileroModelHolder.shared.current.map(SileroVoiceActivity.init) })

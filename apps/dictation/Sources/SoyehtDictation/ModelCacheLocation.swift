@@ -63,6 +63,15 @@ struct ModelCacheLocation: Sendable {
       atPath: directory.appendingPathComponent(Self.installedMarker).path)
   }
 
+  /// Whether any entry exists in this model's folder (not an empty folder). Creates nothing.
+  var hasFiles: Bool {
+    [flat, hub].contains { folder in
+      FileManager.default.enumerator(
+        at: folder, includingPropertiesForKeys: nil, options: .skipsSubdirectoryDescendants
+      )?.nextObject() != nil
+    }
+  }
+
   /// Records that the model in `directory` was downloaded and loaded completely.
   func markInstalled() throws {
     try Data().write(to: directory.appendingPathComponent(Self.installedMarker))

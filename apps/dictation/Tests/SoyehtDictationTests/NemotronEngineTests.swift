@@ -46,3 +46,17 @@ import Testing
     try recognizer.start(SpeechSessionOptions()) { _ in }
   }
 }
+
+@MainActor @Test func finalizeReturningNothingKeepsTheLastPartialTranscript() async {
+  let (samples, continuation) = AsyncThrowingStream.makeStream(of: [Float].self)
+  continuation.yield([0.1])
+  continuation.yield([0.2])
+  continuation.finish()
+  var events: [SpeechEvent] = []
+  await NemotronRecognizer.transcribe(
+    samples,
+    push: { chunk in chunk == [0.1] ? "hello" : "hello world" },
+    finalize: { nil },
+    onEvent: { events.append($0) })
+  #expect(events == [.partial("hello"), .partial("hello world"), .final("hello world")])
+}

@@ -38,7 +38,8 @@ import SoyehtClient
     capture.onEnded = { error in emit(.failed(error.localizedDescription)) }
     audio = continuation
     transcribing = Task { [inference = NemotronInference(session)] in
-      await Self.transcribe(samples, with: inference, onEvent: emit)
+      await Self.transcribe(
+        samples, push: inference.push, finalize: inference.finalize, onEvent: emit)
     }
   }
 
@@ -73,19 +74,23 @@ import SoyehtClient
   }
 
   /// Feeds the audio through the session, reporting each transcript, and closes it when the
-  /// audio ends. Nothing is reported once the dictation is cancelled.
-  private static func transcribe(
-    _ samples: AsyncThrowingStream<[Float], Error>, with inference: NemotronInference,
+  /// audio ends. When finalize produces no trailing result, the last partial transcript is kept.
+  static func transcribe(
+    _ samples: AsyncThrowingStream<[Float], Error>,
+    push: @Sendable ([Float]) async throws -> String?,
+    finalize: @Sendable () async throws -> String?,
     onEvent: @MainActor (SpeechEvent) -> Void
   ) async {
     do {
+      var lastText = ""
       for try await chunk in samples {
-        if let text = try await inference.push(chunk), !Task.isCancelled {
+        if let text = try await push(chunk), !Task.isCancelled {
+          lastText = text
           onEvent(.partial(text))
         }
       }
-      let closed = try await inference.finalize()
-      if !Task.isCancelled { onEvent(.final(closed ?? "")) }
+      let closed = try await finalize()
+      if !Task.isCancelled { onEvent(.final(closed ?? lastText)) }
     } catch {
       if !Task.isCancelled { onEvent(.failed(error.localizedDescription)) }
     }

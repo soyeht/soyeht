@@ -69,10 +69,17 @@ extension PinnedModel {
 }
 
 enum PinnedDownload {
-  enum Failure: LocalizedError {
+  enum Failure: LocalizedError, DictationModelError {
     case missing(String)
     case status(String, Int)
     case mismatch(String)
+
+    var filesAtFault: Bool {
+      switch self {
+      case .missing, .mismatch: true
+      case .status: false
+      }
+    }
 
     var errorDescription: String? {
       switch self {

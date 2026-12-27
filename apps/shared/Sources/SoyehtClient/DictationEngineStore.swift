@@ -77,11 +77,16 @@ public enum DictationCycleResult: Equatable, Sendable {
       })
   }
 
-  /// Replaces the catalogue, as the app does once at launch, and loads the models that are
-  /// already installed. It never downloads one.
+  /// Replaces the catalogue and loads the models that are already installed, keeping the store of
+  /// every engine that stays so running downloads and loaded models are not disturbed.
   public func install(_ registry: DictationEngineRegistry) {
     self.registry = registry
-    models = Self.modelStores(for: registry)
+    var next: [String: DictationModelStore] = [:]
+    for engine in registry.engines {
+      guard let info = engine.model else { continue }
+      next[engine.id] = models[engine.id] ?? DictationModelStore(info)
+    }
+    models = next
     for model in models.values { model.loadIfInstalled() }
   }
 

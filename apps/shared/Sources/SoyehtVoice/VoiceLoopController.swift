@@ -355,6 +355,8 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     for frame in result.frames {
       clock = frame.at
       inputLevel = frame.level
+      // A non-streaming recognizer answers once on its own deadline; do not trip finalizeTimeoutMs.
+      if machine.phase == .finalizing, recognizer?.streamsPartials == false { continue }
       // A dictation that shares the microphone is not the person talking to the avatar.
       send(.frame(probability: audio.foreignCaptureActive ? 0 : frame.probability))
     }
@@ -440,6 +442,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     guard id == recognition else { return }
     switch event {
     case .partial(let text): hear(text, final: false)
+    case .finishing: break
     case .final(let text): hear(text, final: true)
     case .failed(let reason):
       failure = reason

@@ -98,13 +98,14 @@ public struct DictationSession {
   }
 
   /// The mic button: start listening, or stop and insert what was heard. While the microphone
-  /// opens nothing has been heard, so a press gives the dictation up.
+  /// opens nothing has been heard, and while a non-streaming engine waits for its answer the
+  /// person may not want to wait, so a press gives the dictation up.
   public func toggle() {
     switch state {
     case .idle, .failed: start()
     case .recording: finish()
     case .authorizing: if isOpeningMicrophone { cancel() }
-    case .finishing: break
+    case .finishing: if recognizer?.streamsPartials == false { cancel() }
     }
   }
 
@@ -165,7 +166,7 @@ public struct DictationSession {
     // The mic shows that it listens once it does. One that did not open has said why (`receive`).
     guard await recognizer.opened(), current == session, state == .authorizing else { return }
     state = .recording("")
-    arm(Self.noSpeechTimeout) { $0.finish() }
+    if recognizer.streamsPartials { arm(Self.noSpeechTimeout) { $0.finish() } }
   }
 
   private func receive(_ event: SpeechEvent) {
@@ -176,6 +177,12 @@ public struct DictationSession {
         state = .recording(text)
         arm(Self.silenceTimeout) { $0.finish() }
       case .finishing: state = .finishing(text)
+      default: break
+      }
+    case .finishing:
+      switch state {
+      case .recording(let heard): state = .finishing(heard)
+      case .authorizing: state = .finishing("")
       default: break
       }
     case .final(let text): deliver(text)
@@ -198,9 +205,12 @@ public struct DictationSession {
   private func finish() {
     guard case .recording(let heard) = state else { return }
     state = .finishing(heard)
+    let streamsPartials = recognizer?.streamsPartials ?? true
     recognizer?.finish()
-    arm(Self.finishTimeout) { controller in
-      if case .finishing(let heard) = controller.state { controller.deliver(heard) }
+    if streamsPartials, case .finishing = state {
+      arm(Self.finishTimeout) { controller in
+        if case .finishing(let heard) = controller.state { controller.deliver(heard) }
+      }
     }
   }
 

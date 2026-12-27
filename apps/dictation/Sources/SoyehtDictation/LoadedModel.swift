@@ -66,6 +66,7 @@ class LocalModelHolder<Model>: @unchecked Sendable {
   var current: Model? { loaded.current }
 
   var isInstalled: Bool { location.isInstalled }
+  var hasFiles: Bool { location.hasFiles }
 
   /// The loaded model, waiting for an installed one to finish loading first. Cancelling the caller
   /// cancels only its wait, never the shared load; it never downloads from the network.

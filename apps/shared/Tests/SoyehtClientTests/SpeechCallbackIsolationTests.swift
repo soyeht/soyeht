@@ -43,11 +43,13 @@ import Testing
   }
 }
 
-@Test func aRecognizerCallbackBecomesOneEvent() {
-  #expect(SpeechEvent(text: "go", isFinal: true, failure: nil) == .final("go"))
-  #expect(SpeechEvent(text: "go", isFinal: false, failure: "x") == .partial("go"))
-  #expect(SpeechEvent(text: nil, isFinal: false, failure: "x") == .failed("x"))
-  #expect(SpeechEvent(text: nil, isFinal: true, failure: nil) == nil)
+@Test func aRecognizerCallbackBecomesEvents() {
+  #expect(SpeechEvent.from(text: "go", isFinal: true, failure: nil) == [.final("go")])
+  #expect(SpeechEvent.from(text: "go", isFinal: true, failure: "x") == [.final("go")])
+  #expect(
+    SpeechEvent.from(text: "go", isFinal: false, failure: "x") == [.partial("go"), .failed("x")])
+  #expect(SpeechEvent.from(text: nil, isFinal: false, failure: "x") == [.failed("x")])
+  #expect(SpeechEvent.from(text: nil, isFinal: true, failure: nil) == [])
 }
 
 private enum SpeechTestError: LocalizedError {

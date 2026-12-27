@@ -4,6 +4,7 @@ import Testing
 @testable import SoyehtClient
 
 @MainActor private final class FakeRecognizer: SpeechRecognizing {
+  var streamsPartials = true
   var access = DictationAuthorization.authorized
   var authorizations = 0
   var finished = 0
@@ -240,6 +241,65 @@ import Testing
   #expect(controller.state == .failed("There is no microphone to listen with."))
   #expect(recognizer.cancelled == 1)
   #expect(transcripts() == ["run the tests"])
+}
+
+@MainActor @Test func nonStreamingRecognizerSkipsTimersAndCanBeCancelledWhileFinishing() async {
+  let (controller, recognizer, timers, transcripts) = makeController()
+  recognizer.streamsPartials = false
+  controller.toggle()
+  await settle(controller)
+  #expect(controller.state == .recording(""))
+  #expect(timers.pending == nil)
+
+  controller.toggle()
+  #expect(controller.state == .finishing(""))
+  #expect(recognizer.finished == 1)
+  #expect(timers.pending == nil)
+  recognizer.emit?(.final("cloud words"))
+  #expect(controller.state == .idle)
+  #expect(transcripts() == ["cloud words"])
+
+  // Pressing the mic again while waiting cancels the dictation.
+  controller.toggle()
+  await settle(controller)
+  controller.toggle()
+  #expect(controller.state == .finishing(""))
+  let cancelled = recognizer.cancelled
+  controller.toggle()
+  #expect(controller.state == .idle && recognizer.cancelled == cancelled + 1)
+  // A recognizer-initiated finishing event (e.g. mic ended) also cancels in one press.
+  controller.toggle()
+  await settle(controller)
+  recognizer.emit?(.finishing)
+  #expect(controller.state == .finishing("") && !controller.isRecording)
+  let before = recognizer.cancelled
+  controller.toggle()
+  #expect(controller.state == .idle && recognizer.cancelled == before + 1)
+}
+
+@Test func appleSystemLocaleOffersCurrentFirstThenStripsExtensionsAndFallsBack() {
+  let accepted = Set(["zh_Hans_CN", "zh_Hant_TW", "pt", "en-US", "pt-BR"].map(Locale.init))
+  let has: (Locale) -> Bool = { accepted.contains($0) }
+  for id in ["zh_Hans_CN", "zh_Hant_TW", "pt"] {
+    let locale = Locale(identifier: id)
+    let resolved = AppleSpeechRecognizer.systemLocale(
+      current: locale, preferredLanguages: [], hasRecognizer: has)
+    #expect(resolved == locale)
+  }
+
+  let extended = AppleSpeechRecognizer.systemLocale(
+    current: Locale(identifier: "en_US@rg=brzzzz"), preferredLanguages: [], hasRecognizer: has)
+  #expect(extended == Locale(identifier: "en-US"))
+
+  let fallback = AppleSpeechRecognizer.systemLocale(
+    current: Locale(identifier: "en_BR"), preferredLanguages: ["en-BR", "pt-BR"],
+    hasRecognizer: has)
+  #expect(fallback == Locale(identifier: "pt-BR"))
+
+  // Never guess a language the person did not list.
+  let none = AppleSpeechRecognizer.systemLocale(
+    current: Locale(identifier: "en_BR"), preferredLanguages: ["en-BR"], hasRecognizer: has)
+  #expect(none == nil)
 }
 
 @MainActor @Test func appleSpeechAuthorizeDoesNotCheckSystemLocaleAndStartChecksLanguage() async {

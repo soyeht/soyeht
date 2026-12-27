@@ -376,7 +376,7 @@ struct AgentDictationButton: View {
     )
     .disabled(dictation.state == .authorizing && !dictation.isOpeningMicrophone)
     .accessibilityLabel(
-      dictation.isRecording || dictation.isOpeningMicrophone ? "Stop dictation" : "Dictate"
+      dictation.isBusy ? "Stop dictation" : "Dictate"
     )
     .accessibilityValue(dictation.isRecording ? "Recording" : "")
     .accessibilityHint(dictation.note ?? "")

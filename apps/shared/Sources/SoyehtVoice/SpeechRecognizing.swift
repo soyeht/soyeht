@@ -4,21 +4,22 @@ import Foundation
 public enum SpeechEvent: Equatable, Sendable {
   /// The best transcript so far; it replaces the previous one.
   case partial(String)
+  /// The microphone stopped listening and the recognizer is producing its final transcript.
+  case finishing
   /// The recognizer finished; this is the transcript to insert.
   case final(String)
   case failed(String)
 }
 
 extension SpeechEvent {
-  /// What a recognizer callback carries, as one event: a transcript wins over an error.
-  package init?(text: String?, isFinal: Bool, failure: String?) {
-    if let text {
-      self = isFinal ? .final(text) : .partial(text)
-    } else if let failure {
-      self = .failed(failure)
-    } else {
-      return nil
-    }
+  /// What a recognizer callback carries: a final transcript wins over an error; a non-final
+  /// transcript with an error keeps the text and then ends with the failure.
+  package static func from(text: String?, isFinal: Bool, failure: String?) -> [SpeechEvent] {
+    if let text, isFinal { return [.final(text)] }
+    var events: [SpeechEvent] = []
+    if let text { events.append(.partial(text)) }
+    if let failure { events.append(.failed(failure)) }
+    return events
   }
 }
 
@@ -69,6 +70,9 @@ public struct SpeechSessionOptions: Equatable, Sendable {
 /// tests use a fake that emits events on demand. This is the only interface an engine has to
 /// implement.
 @MainActor public protocol SpeechRecognizing: AnyObject {
+  /// Whether the recognizer reports partial transcripts while listening; false when it answers
+  /// only once after `finish()`.
+  var streamsPartials: Bool { get }
   /// Asks for microphone and speech recognition access. Called only when the person taps
   /// the mic, so the system prompts appear only then.
   func authorize() async -> DictationAuthorization
@@ -85,6 +89,8 @@ public struct SpeechSessionOptions: Equatable, Sendable {
 }
 
 extension SpeechRecognizing {
+  /// A recognizer that streams partial transcripts while listening.
+  public var streamsPartials: Bool { true }
   /// A recognizer whose `start` waits for nothing.
   public func opened() async -> Bool { true }
 }

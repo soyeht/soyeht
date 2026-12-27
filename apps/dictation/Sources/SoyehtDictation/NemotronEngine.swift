@@ -25,6 +25,7 @@ public enum NemotronEngine {
       install: { report in try await NemotronModelHolder.shared.install(report: report) },
       isInstalled: { NemotronModelHolder.shared.isInstalled },
       remove: { try NemotronModelHolder.shared.remove() },
+      hasFiles: { NemotronModelHolder.shared.hasFiles },
       olderCopy: NemotronModelHolder.shared.olderCopy),
     availability: Self.availability,
     make: { NemotronRecognizer() })
