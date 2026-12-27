@@ -92,6 +92,7 @@ impl<C: Commands> Manager<'_, C> {
             let unit = self.name(component);
             self.systemd_do("systemctl disable", &["disable", "--now", unit])?;
         }
+        remove_definition(&self.wants_link(component))?;
         remove_definition(&file)?;
         self.systemd_do("systemctl daemon-reload", &["daemon-reload"])
     }

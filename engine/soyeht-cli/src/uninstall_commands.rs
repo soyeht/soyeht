@@ -24,7 +24,7 @@ use soyeht_protocol::{
 };
 use soyeht_service::{
     Commands, Component, Layout, MacAppData, Manager, ProjectFolders, Projects, Real, Removal,
-    System, plan_removal, project_folders, remove_mac_app_data,
+    System, is_own_data, plan_removal, project_folders, remove_mac_app_data,
 };
 use std::{
     ffi::OsStr,
@@ -287,13 +287,16 @@ fn complete(
             power_helper::forget(layout, commands, executable),
         );
     }
-    let removed = match &app {
+    let (removed, app_kept) = match &app {
         Some(app) => app
-            .remove(commands)
+            .remove(layout, place.0, commands)
             .map_err(|error| Failure::App(error, detached::stayed_of(&result)))?,
-        None => false,
+        None => (false, None),
     };
     result["appRemoved"] = json!(removed);
+    if let Some(kept) = app_kept {
+        result["appKept"] = json!(kept);
+    }
     Ok(result)
 }
 
@@ -320,6 +323,8 @@ fn uninstall(
 ) -> std::result::Result<Value, Failure> {
     let (base, wait) = place;
     let removal = plan(layout, options, base).map_err(Failure::Unchanged)?;
+    // Decided before anything is deleted: a link that is gone cannot be followed.
+    let own_data = is_own_data(layout, base);
     let manager = Manager::new(layout, commands);
     confirm(layout, options, ask).map_err(Failure::Unchanged)?;
     refuse_other_windows(layout, options)?;
@@ -352,11 +357,25 @@ fn uninstall(
             .as_ref()
             .map(|found| found.iter().map(|machine| machine.id.clone()).collect());
         listed = found
+            .as_ref()
             .into_iter()
             .flatten()
-            .map(|machine| machine.name)
+            .map(|machine| machine.name.clone())
             .collect();
-        let mac = remove_mac_app_data(layout, base, commands, ids.as_deref());
+        let mac = remove_mac_app_data(layout, base, own_data, commands, ids.as_deref());
+        if !mac.failed_machines.is_empty()
+            && let Some(saved) = found
+        {
+            let remaining: Vec<_> = saved
+                .into_iter()
+                .filter(|machine| mac.failed_machines.contains(&machine.id))
+                .collect();
+            if !remaining.is_empty()
+                && let Err(error) = machines::keep_failed(&layout.data, &remaining)
+            {
+                soyeht_platform::log::failure("uninstall.machines_not_kept", &error);
+            }
+        }
         app.left.extend(mac.left);
         app.skipped = mac.skipped;
     }

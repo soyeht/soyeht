@@ -28,7 +28,10 @@ pub(super) fn edit(job: &Job<'_>) -> Result<Vec<u8>> {
     let encoded = answer
         .pointer("/data/0/b64_json")
         .and_then(Value::as_str)
-        .ok_or(Error::BadResponse("no picture"))?;
+        .ok_or_else(|| match answer.pointer("/data/0/url") {
+            Some(_) => Error::BadResponse("a link instead of the picture itself"),
+            None => Error::BadResponse("no picture"),
+        })?;
     STANDARD
         .decode(encoded)
         .map_err(|_| Error::BadResponse("the picture is not base64"))

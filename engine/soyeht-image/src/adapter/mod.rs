@@ -7,12 +7,23 @@ mod openai;
 
 use crate::{
     catalogue::{Adapter, Choice},
+    check::MAX_SIDE,
+    decode::{DecodeError, decode_png},
     error::{Error, Result},
 };
 use soyeht_platform::secret::Secret;
-use std::{path::Path, time::Duration};
+use std::{
+    io::Cursor,
+    path::Path,
+    time::{Duration, Instant},
+};
 
-const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+/// How many times a 429 rate-limit answer is tried again after the first attempt.
+const MAX_RATE_LIMIT_RETRIES: u32 = 2;
+/// Longest wait honoured from a 429 answer.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Wait used when a 429 answer gives no delay of its own.
+const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(1);
 
 /// One edit: the picture, what to change, the size of the result and a seed for the providers
 /// that take one.
@@ -59,19 +70,40 @@ pub fn edit(
             "a key is sent only over https or to this computer",
         ));
     }
-    let job = Job {
-        choice,
-        key,
-        edit,
-        timeout,
+    let deadline = Instant::now() + timeout;
+    let mut retries = 0;
+    let picture = loop {
+        let job = Job {
+            choice,
+            key,
+            edit,
+            timeout: deadline.saturating_duration_since(Instant::now()),
+        };
+        let result = match choice.descriptor.adapter {
+            Adapter::OpenaiImages => openai::edit(&job),
+            Adapter::Comfyui => comfy::edit(&job),
+        };
+        let asked = match result {
+            Err(Error::RateLimited(asked)) if retries < MAX_RATE_LIMIT_RETRIES => asked,
+            other => break other?,
+        };
+        let wait = asked.unwrap_or(DEFAULT_RETRY_AFTER).min(MAX_RETRY_AFTER);
+        if deadline.saturating_duration_since(Instant::now()) <= wait {
+            return Err(Error::RateLimited(asked));
+        }
+        std::thread::sleep(wait);
+        retries += 1;
     };
-    let picture = match choice.descriptor.adapter {
-        Adapter::OpenaiImages => openai::edit(&job)?,
-        Adapter::Comfyui => comfy::edit(&job)?,
-    };
-    if picture.starts_with(&PNG_SIGNATURE) {
-        Ok(picture)
-    } else {
-        Err(Error::BadResponse("the picture is not a PNG"))
+    let decoded = decode_png(Cursor::new(&picture), MAX_SIDE).map_err(|error| match error {
+        DecodeError::Unreadable => Error::BadResponse("the picture is damaged or not a PNG"),
+        DecodeError::Size => {
+            Error::BadResponse("the picture is empty or larger than 2048 pixels on a side")
+        }
+    })?;
+    if (decoded.width, decoded.height) != (edit.width, edit.height) {
+        return Err(Error::BadResponse(
+            "the picture is not the size of the source",
+        ));
     }
+    Ok(picture)
 }

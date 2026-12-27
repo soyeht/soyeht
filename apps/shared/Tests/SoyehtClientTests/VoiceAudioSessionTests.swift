@@ -111,11 +111,18 @@ private let sentence = SynthesizedSpeech(samples: [0, 0, 0, 0], sampleRate: 8_00
   /// Everything the session asked of the system is over.
   func idle() async throws { try await waitUntil { line.isIdle } }
 
-  func dictation(_ supply: Supply<FakeAudioEngine>) -> (MicrophoneCapture, Ended, Tally) {
+  func dictation(_ supply: Supply<FakeAudioEngine>) -> (MicrophoneCapture, CaptureEnded, Tally) {
     let capture = MicrophoneCapture(line: line) { supply.next() }
-    let (ended, heard) = (Ended(capture), Tally())
+    let (ended, heard) = (CaptureEnded(capture), Tally())
     capture.start { _ in heard.add() }
     return (capture, ended, heard)
+  }
+
+  /// A use of the line, with no session over it.
+  func use(_ player: FakeSpeechPlayer) -> SystemAudioUse<FakeSpeechPlayer> {
+    SystemAudioUse(
+      on: line, orThrow: VoiceAudioError.noOutput, make: { player },
+      start: { player, _ in _ = player.play { _ in } }, stop: { $0.stop() })
   }
 }
 
@@ -126,7 +133,8 @@ private let sentence = SynthesizedSpeech(samples: [0, 0, 0, 0], sampleRate: 8_00
   #expect(done.count == 20)
 }
 
-@MainActor @Test func theSpeakerAlonePlaysAndItsPositionAdvancesWithNoAudioEngine() async throws {
+@MainActor @Test(.systemAudio)
+func theSpeakerAlonePlaysAndItsPositionAdvancesWithNoAudioEngine() async throws {
   let player = FakeSpeechPlayer()
   let bench = Bench(player)
   let session = bench.session
@@ -149,7 +157,7 @@ private let sentence = SynthesizedSpeech(samples: [0, 0, 0, 0], sampleRate: 8_00
   #expect(player.plays == 1 && bench.engines.taken == 0)
 }
 
-@MainActor @Test func aSpeechHeardToItsEndLetsTheNextOnePlay() async throws {
+@MainActor @Test(.systemAudio) func aSpeechHeardToItsEndLetsTheNextOnePlay() async throws {
   let (first, second) = (FakeSpeechPlayer(), FakeSpeechPlayer())
   let bench = Bench(first, then: second)
   try bench.session.startPlayback()
@@ -162,7 +170,8 @@ private let sentence = SynthesizedSpeech(samples: [0, 0, 0, 0], sampleRate: 8_00
   #expect(first.plays == 1 && second.plays == 1)
 }
 
-@MainActor @Test func anInterruptionOfTheAudioEndsTheSpeechAndTellsTheLoop() async throws {
+@MainActor @Test(.systemAudio)
+func anInterruptionOfTheAudioEndsTheSpeechAndTellsTheLoop() async throws {
   // The audio session's notifications are iOS's: this one stands in for them.
   let interruption = Notification.Name("test.audio.interruption")
   let player = FakeSpeechPlayer()
@@ -181,7 +190,8 @@ private let sentence = SynthesizedSpeech(samples: [0, 0, 0, 0], sampleRate: 8_00
   #expect(session.playbackPosition == 0)
 }
 
-@MainActor @Test func aPlayerThatCannotStartIsAnErrorAndNotASentencePlayedInNoTime() async throws {
+@MainActor @Test(.systemAudio)
+func aPlayerThatCannotStartIsAnErrorAndNotASentencePlayedInNoTime() async throws {
   let session = Bench(FakeSpeechPlayer(startable: false)).session
   try session.startPlayback()
   let speaking = Speaking(on: session)
@@ -201,7 +211,7 @@ enum HeldCall: CaseIterable { case prepare, play }
   }
 }
 
-@MainActor @Test(arguments: HeldCall.allCases)
+@MainActor @Test(.systemAudio, arguments: HeldCall.allCases)
 func aHeldStartLeavesTheMainActorFreeIsGivenUpAndPlaysNothingWhenItComesBack(_ call: HeldCall)
   async throws
 {
@@ -235,7 +245,8 @@ func aHeldStartLeavesTheMainActorFreeIsGivenUpAndPlaysNothingWhenItComesBack(_ c
   try await later.outcome()
 }
 
-@MainActor @Test func sentencesDuringAHeldStartFailAtOnceAndNothingPilesUp() async throws {
+@MainActor @Test(.systemAudio)
+func sentencesDuringAHeldStartFailAtOnceAndNothingPilesUp() async throws {
   let gate = AudioGate()
   let bench = Bench(FakeSpeechPlayer(starting: gate), then: FakeSpeechPlayer())
   try bench.session.startPlayback()
@@ -257,7 +268,8 @@ func aHeldStartLeavesTheMainActorFreeIsGivenUpAndPlaysNothingWhenItComesBack(_ c
   try await bench.idle()
 }
 
-@MainActor @Test func stoppingDuringAHeldStartReturnsAtOnceAndLeavesOneInTheLine() async throws {
+@MainActor @Test(.systemAudio)
+func stoppingDuringAHeldStartReturnsAtOnceAndLeavesOneInTheLine() async throws {
   let gate = AudioGate()
   let held = FakeSpeechPlayer(starting: gate)
   let bench = Bench(held, then: FakeSpeechPlayer())
@@ -289,7 +301,8 @@ func aHeldStartLeavesTheMainActorFreeIsGivenUpAndPlaysNothingWhenItComesBack(_ c
   try await last.outcome()
 }
 
-@MainActor @Test func aSpeechWhoseTaskIsCancelledDuringAHeldStartIsNeverStarted() async throws {
+@MainActor @Test(.systemAudio)
+func aSpeechWhoseTaskIsCancelledDuringAHeldStartIsNeverStarted() async throws {
   let gate = AudioGate()
   let held = FakeSpeechPlayer(starting: gate)
   let bench = Bench(held)
@@ -303,16 +316,7 @@ func aHeldStartLeavesTheMainActorFreeIsGivenUpAndPlaysNothingWhenItComesBack(_ c
   #expect(speaking.started == 0 && held.stops == 1)
 }
 
-extension Bench {
-  /// A use of the line, with no session over it.
-  fileprivate func use(_ player: FakeSpeechPlayer) -> SystemAudioUse<FakeSpeechPlayer> {
-    SystemAudioUse(
-      on: line, orThrow: VoiceAudioError.noOutput, make: { player },
-      start: { player, _ in _ = player.play { _ in } }, stop: { $0.stop() })
-  }
-}
-
-@MainActor @Test(arguments: [false, true])
+@MainActor @Test(.systemAudio, arguments: [false, true])
 func whatWasStartedIsStoppedOnceWhenItsUseIsDropped(closedFirst: Bool) async throws {
   let bench = Bench()
   let player = FakeSpeechPlayer()
@@ -331,7 +335,7 @@ func whatWasStartedIsStoppedOnceWhenItsUseIsDropped(closedFirst: Bool) async thr
   #expect(player.stops == 1 && !player.isPlaying)
 }
 
-@MainActor @Test func aStartThatIsRefusedAsksTheSystemForNothing() async throws {
+@MainActor @Test(.systemAudio) func aStartThatIsRefusedAsksTheSystemForNothing() async throws {
   let gate = AudioGate()
   let bench = Bench()
   let first = bench.use(FakeSpeechPlayer(starting: gate))
@@ -358,7 +362,8 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
   return loop
 }
 
-@MainActor @Test func aReplyDuringAHeldStartIsNeverShownSpokenAndTheNextOneIsHeard() async throws {
+@MainActor @Test(.systemAudio)
+func aReplyDuringAHeldStartIsNeverShownSpokenAndTheNextOneIsHeard() async throws {
   let gate = AudioGate()
   let (held, next) = (FakeSpeechPlayer(starting: gate), FakeSpeechPlayer())
   let bench = Bench(held, then: next)
@@ -388,7 +393,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
   loop.stop()
 }
 
-@MainActor @Test func theLoopStopsAtOnceDuringAHeldStart() async throws {
+@MainActor @Test(.systemAudio) func theLoopStopsAtOnceDuringAHeldStart() async throws {
   let gate = AudioGate()
   let held = FakeSpeechPlayer(starting: gate)
   let bench = Bench(held)
@@ -408,7 +413,8 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
   #expect(loop.failure == nil)
 }
 
-@MainActor @Test func aSentenceWhoseEndIsNeverToldDoesNotKeepTheNextOneWaiting() async throws {
+@MainActor @Test(.systemAudio)
+func aSentenceWhoseEndIsNeverToldDoesNotKeepTheNextOneWaiting() async throws {
   let (silent, next) = (FakeSpeechPlayer(), FakeSpeechPlayer())
   let bench = Bench(silent, then: next)
   let loop = try readingLoop(bench)
@@ -483,7 +489,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
   }
 }
 
-@MainActor @Test func theLoopSaysOnceThatThereIsNoSpeaker() async throws {
+@MainActor @Test(.systemAudio) func theLoopSaysOnceThatThereIsNoSpeaker() async throws {
   let bench = Bench(FakeSpeechPlayer(startable: false))
   let loop = try readingLoop(bench)
   let log = FailureLog(loop)
@@ -524,7 +530,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
 
 /// One conversation runs in a process (`VoiceAudioSession.active`), and it takes the microphone of
 /// every dictation, so the tests that start one or the other run one by one.
-@MainActor @Suite(.serialized) struct TheMicrophone {
+@MainActor @Suite(.serialized, .systemAudio) struct TheMicrophone {
   @Test func aHeldEngineStartLeavesTheMainActorFreeAndIsGivenUp() async throws {
     let gate = AudioGate()
     let (held, next) = (FakeAudioEngine(starting: gate), FakeAudioEngine())
@@ -676,7 +682,7 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
   @Test func aDictationMovedToAConversationTheSystemHoldsEndsWithTheReason() async throws {
     let both = Both()
     let (gate, bench, capture, own) = (both.gate, both.bench, both.capture, both.own)
-    let ended = Ended(capture)
+    let ended = CaptureEnded(capture)
     capture.start { _ in }
     #expect(await capture.opened())
     let opening = Opening(bench.session)
@@ -782,17 +788,5 @@ private let threeSentences = "Good morning, how are you? The tests are done. All
     try await ended.forWantOfAMicrophone()
     #expect(supply.taken == 6)
     try await bench.idle()
-  }
-}
-
-/// Why a capture ended, each time it did.
-@MainActor private final class Ended {
-  private(set) var reasons: [String] = []
-  init(_ capture: MicrophoneCapture) {
-    capture.onEnded = { self.reasons.append($0.localizedDescription) }
-  }
-  func forWantOfAMicrophone() async throws {
-    try await waitUntil { !self.reasons.isEmpty }
-    #expect(reasons == ["There is no microphone to listen with."])
   }
 }

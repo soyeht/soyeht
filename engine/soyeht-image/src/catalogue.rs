@@ -253,9 +253,17 @@ fn host_key(address: &Url) -> String {
     )
 }
 
-/// [`host_key`] of an address given as text, whatever entry it is for.
+/// [`host_key`] of an address given as text, whatever entry it is for: a whole address, or the
+/// `host:port` that `providers` and `key set` show.
 pub fn host_of(address: &str) -> Result<String> {
-    Url::parse(address)
-        .map(|address| host_key(&address))
-        .map_err(|_| Error::InvalidEndpoint("not an address"))
+    let whole = if address.contains("://") {
+        address.to_owned()
+    } else {
+        format!("https://{address}")
+    };
+    Url::parse(&whole)
+        .ok() // ignored: the refusal below says it.
+        .filter(|url| url.has_host() && url.username().is_empty())
+        .map(|url| host_key(&url))
+        .ok_or(Error::InvalidEndpoint("not an address"))
 }

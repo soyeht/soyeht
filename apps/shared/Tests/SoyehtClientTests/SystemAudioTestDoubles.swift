@@ -173,3 +173,55 @@ final class Supply<Item: Sendable>: Sendable {
 
   func next() -> Item { items[min(handedOut.add(), items.count - 1)] }
 }
+
+/// `SystemAudio.shared` is one serial queue for the process, which `AudioGate` holds
+/// synchronously while another test waits for it, so tests that use it run one at a time.
+struct SystemAudioTurn: TestTrait, SuiteTrait, TestScoping {
+  var isRecursive: Bool { true }
+
+  func provideScope(
+    for test: Test, testCase: Test.Case?,
+    performing function: @Sendable () async throws -> Void
+  ) async throws {
+    guard !test.isSuite, testCase != nil || !test.isParameterized else {
+      return try await function()
+    }
+    try await SystemAudioLock.shared.run(function)
+  }
+}
+
+extension Trait where Self == SystemAudioTurn {
+  static var systemAudio: Self { Self() }
+}
+
+private actor SystemAudioLock {
+  static let shared = SystemAudioLock()
+  private var held = false
+  private var waiters: [CheckedContinuation<Void, Never>] = []
+
+  func run(_ body: @Sendable () async throws -> Void) async throws {
+    if held { await withCheckedContinuation { waiters.append($0) } }
+    held = true
+    defer {
+      if let next = waiters.first {
+        waiters.removeFirst()
+        next.resume()
+      } else {
+        held = false
+      }
+    }
+    try await body()
+  }
+}
+
+/// Why a capture ended, each time it did.
+@MainActor final class CaptureEnded {
+  private(set) var reasons: [String] = []
+  init(_ capture: MicrophoneCapture) {
+    capture.onEnded = { self.reasons.append($0.localizedDescription) }
+  }
+  func forWantOfAMicrophone() async throws {
+    try await waitUntil { !self.reasons.isEmpty }
+    #expect(reasons == ["There is no microphone to listen with."])
+  }
+}
