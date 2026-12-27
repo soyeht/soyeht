@@ -66,6 +66,11 @@ impl Listener {
                             self.errors.accepted();
                             self.admit(stream);
                         }
+                        Err(error) if crate::net::exhausts_resources(&error) => {
+                            crate::local::handshake::EXHAUSTED.failure(&error);
+                            tokio::time::sleep(crate::local::handshake::OUT_OF_DESCRIPTORS_PAUSE)
+                                .await;
+                        }
                         Err(error) if crate::net::accept_error_concerns_one_connection(&error) => {
                             tokio::time::sleep(self.errors.failed()?).await;
                         }

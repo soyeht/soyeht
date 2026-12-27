@@ -34,6 +34,8 @@ pub use picture::Picture;
 /// The key the engine adds to the arguments of a command: who is asking, and what the session may
 /// do (`engine/soyeht-engine/src/web/permissions.rs`).
 const ACCESS_KEY: &str = "_soyehtAccess";
+/// The refusal when the pane is no longer on the site the engine allowed the command for.
+const SITE_CHANGED: &str = "The page changed to another site; read it again.";
 
 /// How often a wait looks at the page again.
 const WAIT_POLL: Duration = Duration::from_millis(250);
@@ -113,6 +115,8 @@ pub trait Page: Send + Sync {
     /// Who has the pane.
     fn handoff(&self) -> &Handoff;
     fn has_cookies(&self, url: &str) -> Result<bool, HostError>;
+    /// The address the page is loading while navigating to another address.
+    fn loading_url(&self) -> Option<String>;
 }
 
 /// The pages of the window, found by the pane that shows them.
@@ -154,7 +158,7 @@ pub struct Host {
 }
 
 /// The engine's note in the arguments of a command: who asks, and whether it is a person's act.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Access {
     session: Session,
     /// The engine's own reload of a project page (contract 11, section 5b), and no other command:
@@ -163,6 +167,8 @@ struct Access {
     /// does that much and no more: it never marks the pane as the person's, and it goes even
     /// while the person has the pane.
     background: bool,
+    /// The site the engine decided on for an agent command, if present.
+    site: Option<String>,
 }
 
 impl Access {
@@ -223,13 +229,16 @@ impl Host {
 
     fn run(&self, params: &WebCommandParams) -> Result<Outcome, HostError> {
         let page = self.page_of(&params.pane_id)?;
-        let access @ Access { session, .. } =
-            access(&params.command, &params.args, page.incognito())?;
+        let access = access(&params.command, &params.args, page.incognito())?;
         // An agent drives only a pane the person has not taken.
         if access.is_agents() {
             page.handoff().agent_may_drive()?;
         }
-        if session == Session::Probe {
+        // The site first: the cookies of another one are not what the person is asked about.
+        let deadline = Instant::now() + Duration::from_millis(u64::from(params.timeout_ms));
+        let site = access.site.as_deref();
+        wait_for_site(page.as_ref(), site, deadline)?;
+        if access.session == Session::Probe {
             let host_url = probe_url(&params.args, &page);
             // When cookie presence cannot be read, treat the site as signed in so the person is
             // asked before the agent proceeds.
@@ -245,54 +254,137 @@ impl Host {
                     attachment: None,
                 });
             }
-            let mut outcome = self.perform(&page, params)?;
+            let mut outcome = self.perform(&page, params, site, deadline)?;
             if let Ok(result) = &mut outcome.result {
                 result.cookies_present = Some(false);
             }
             return Ok(outcome);
         }
-        self.perform(&page, params)
+        self.perform(&page, params, site, deadline)
     }
 
     fn perform(
         &self,
         page: &Arc<dyn Page>,
         params: &WebCommandParams,
+        site: Option<&str>,
+        deadline: Instant,
     ) -> Result<Outcome, HostError> {
+        check_site(page.as_ref(), site)?;
         let pane = params.pane_id.as_str();
-        match params.command {
+        let outcome = match params.command {
             WebCommandKind::Navigate => {
                 page.navigate(&target(&params.args)?)?;
-                Ok(Outcome::ok(pane, json!({"accepted": true})))
+                return Ok(Outcome::ok(pane, json!({"accepted": true})));
             }
-            WebCommandKind::Snapshot => snapshot::take(page.as_ref(), pane, &params.args),
+            WebCommandKind::Snapshot => snapshot::take(page.as_ref(), pane, &params.args)?,
             WebCommandKind::Read => {
-                read::read(page.as_ref(), pane, &params.args, params.timeout_ms)
+                let remaining = remaining_ms(deadline);
+                read::read(page.as_ref(), pane, &params.args, remaining)?
             }
             WebCommandKind::Screenshot if flag(&params.args, "fullPage") => {
-                read::full_page(page.as_ref(), pane)
+                read::full_page(page.as_ref(), pane)?
             }
             WebCommandKind::Screenshot => {
                 let (reference, bytes) = picture::screenshot(&page.picture()?)?;
                 let mut outcome = Outcome::ok(pane, json!({"image": reference}));
                 outcome.attachment = Some((reference, bytes));
-                Ok(outcome)
+                outcome
             }
             WebCommandKind::Scroll => {
                 script::run(page.as_ref(), &script::scroll(&params.args))?;
-                Ok(Outcome::ok(pane, json!({"completed": true})))
+                return Ok(Outcome::ok(pane, json!({"completed": true})));
             }
             WebCommandKind::Wait => {
                 let wait = script::Wait::from_args(&params.args);
-                let limit = Duration::from_millis(u64::from(params.timeout_ms));
-                let matched = wait_for(page.as_ref(), &wait, limit)?;
-                Ok(Outcome::ok(pane, json!({"matched": matched})))
+                let matched = wait_for(page.as_ref(), &wait, deadline, site)?;
+                Outcome::ok(pane, json!({"matched": matched}))
             }
-            _ => Err(HostError::Internal(
-                "The web command is not implemented in this client yet.",
-            )),
+            _ => {
+                return Err(HostError::Internal(
+                    "The web command is not implemented in this client yet.",
+                ));
+            }
+        };
+        check_site(page.as_ref(), site)?;
+        Ok(outcome)
+    }
+}
+
+/// Whether the page is ready for a command aimed at `site`, still navigating to it, or elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SiteCheck {
+    /// The page is on `site` and not leaving it (or the command carries no `site`).
+    Ready,
+    /// Another page is still shown, while a navigation to `site` is in flight.
+    Arriving,
+    /// The page is on another site (or leaving `site`) with no load to `site`.
+    Mismatch,
+}
+
+/// Evaluates the page's current and loading addresses against the command's expected `site`.
+fn site_check(page: Option<&str>, loading: Option<&str>, site: Option<&str>) -> SiteCheck {
+    let Some(expected) = site else {
+        return SiteCheck::Ready;
+    };
+    let expected = expected.to_ascii_lowercase();
+    // What follows the path may hold characters that `host_of` refuses.
+    let matches = |address: &str| {
+        let place = address.split(['?', '#']).next().unwrap_or_default();
+        soyeht_protocol::web::host_of(place).is_some_and(|host| host == expected)
+    };
+    if page.is_some_and(matches) {
+        if loading.is_none_or(matches) {
+            SiteCheck::Ready
+        } else {
+            SiteCheck::Mismatch
+        }
+    } else if loading.is_some_and(matches) {
+        SiteCheck::Arriving
+    } else {
+        SiteCheck::Mismatch
+    }
+}
+
+fn page_site_check(page: &dyn Page, site: Option<&str>) -> SiteCheck {
+    let info = page.info();
+    let current = (!info.url.is_empty()).then_some(info.url.as_str());
+    let loading = page.loading_url();
+    site_check(current, loading.as_deref(), site)
+}
+
+fn check_site(page: &dyn Page, site: Option<&str>) -> Result<(), HostError> {
+    if page_site_check(page, site) != SiteCheck::Ready {
+        return Err(HostError::Stale(SITE_CHANGED));
+    }
+    Ok(())
+}
+
+/// Waits for `site` to commit while the page is navigating to it, up to `deadline`. Any other
+/// mismatch is refused at once.
+fn wait_for_site(page: &dyn Page, site: Option<&str>, deadline: Instant) -> Result<(), HostError> {
+    loop {
+        match page_site_check(page, site) {
+            SiteCheck::Ready => return Ok(()),
+            SiteCheck::Mismatch => return Err(HostError::Stale(SITE_CHANGED)),
+            SiteCheck::Arriving => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(HostError::Stale(SITE_CHANGED));
+                }
+                std::thread::sleep(PAGE_POLL.min(remaining));
+            }
         }
     }
+}
+
+fn remaining_ms(deadline: Instant) -> u32 {
+    u32::try_from(
+        deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis(),
+    )
+    .unwrap_or(u32::MAX)
 }
 
 fn access(command: &WebCommandKind, args: &Value, incognito: bool) -> Result<Access, HostError> {
@@ -319,17 +411,24 @@ fn access(command: &WebCommandKind, args: &Value, incognito: bool) -> Result<Acc
     if background && session != Session::Human {
         return Err(HostError::Internal("The web command access is invalid."));
     }
+    let site = note
+        .and_then(|access| access.get("site"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     Ok(Access {
         session,
         background,
+        site,
     })
 }
 
-/// The address whose cookies a probe asks about: the one a navigation goes to, else the page's.
+/// The address whose cookies a probe asks about: the one a navigation goes to, else any in-flight
+/// load, else the page's current address.
 fn probe_url(args: &Value, page: &Arc<dyn Page>) -> Option<String> {
     args.get("url")
         .and_then(Value::as_str)
         .map(str::to_owned)
+        .or_else(|| page.loading_url())
         .or_else(|| Some(page.info().url).filter(|url| !url.is_empty()))
 }
 
@@ -352,25 +451,31 @@ fn flag(args: &Value, name: &str) -> bool {
     args.get(name).and_then(Value::as_bool) == Some(true)
 }
 
-/// Looks at the page until its conditions hold or `limit` passes.
-fn wait_for(page: &dyn Page, wait: &script::Wait, limit: Duration) -> Result<bool, HostError> {
-    let started = std::time::Instant::now();
-    let mut quiet_since = started;
+/// Looks at the page until its conditions hold or `deadline` passes.
+fn wait_for(
+    page: &dyn Page,
+    wait: &script::Wait,
+    deadline: Instant,
+    site: Option<&str>,
+) -> Result<bool, HostError> {
+    let mut quiet_since = Instant::now();
     let mut last = page.info();
     loop {
+        check_site(page, site)?;
         let info = page.info();
         if info != last {
-            quiet_since = std::time::Instant::now();
+            quiet_since = Instant::now();
             last = info;
         }
         let idle = !last.loading && quiet_since.elapsed() >= IDLE_FOR;
         if wait.holds(page, idle)? {
             return Ok(true);
         }
-        if started.elapsed() >= limit {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             return Ok(false);
         }
-        std::thread::sleep(WAIT_POLL);
+        std::thread::sleep(WAIT_POLL.min(remaining));
     }
 }
 

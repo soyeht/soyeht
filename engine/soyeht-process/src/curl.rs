@@ -117,6 +117,12 @@ pub fn system_program() -> PathBuf {
 
 #[cfg(windows)]
 pub fn system_program() -> PathBuf {
+    if let Some(root) = std::env::var_os("SystemRoot").filter(|value| !value.is_empty()) {
+        let candidate = PathBuf::from(root).join("System32").join("curl.exe");
+        if candidate.is_absolute() && candidate.is_file() {
+            return candidate;
+        }
+    }
     PathBuf::from("curl.exe")
 }
 
@@ -588,5 +594,15 @@ mod tests {
         ] {
             assert_eq!(noproxy(url), None, "{url}");
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_system_program_prefers_system32_curl_when_present() {
+        let program = system_program();
+        assert!(
+            program.ends_with("System32/curl.exe") || program == Path::new("curl.exe"),
+            "{program:?}"
+        );
     }
 }

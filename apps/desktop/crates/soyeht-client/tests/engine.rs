@@ -69,6 +69,9 @@ impl soyeht_client::web_host::Page for OnePage {
     fn has_cookies(&self, _: &str) -> Result<bool, soyeht_client::web_host::HostError> {
         Ok(false)
     }
+    fn loading_url(&self) -> Option<String> {
+        None
+    }
 }
 
 struct OnePane;

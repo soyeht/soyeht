@@ -13,6 +13,7 @@ extension MacWebSession: WKNavigationDelegate, WKUIDelegate {
   }
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
+    committedURL = webView.url?.absoluteString
     reader.navigationStarted()
   }
 

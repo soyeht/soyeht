@@ -58,13 +58,32 @@ pub(super) fn descriptor_path(file: &File) -> Option<PathBuf> {
         } as usize;
         match length {
             0 => return None,
-            length if length > buffer.len() => buffer.resize(length, 0),
+            length if length >= buffer.len() => buffer.resize(length + 1, 0),
             length => {
-                let path = std::ffi::OsString::from_wide(&buffer[..length]);
-                // The system returns the extended form `\\?\C:\...`.
-                let path = path.to_string_lossy();
-                return Some(PathBuf::from(path.strip_prefix(r"\\?\").unwrap_or(&path)));
+                // Keep the extended form (`\\?\C:\...` or `\\?\UNC\server\share\...`): Win32 file
+                // calls accept it directly, including for network shares and paths past 260 units.
+                return Some(PathBuf::from(std::ffi::OsString::from_wide(
+                    &buffer[..length],
+                )));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::scratch_dir;
+
+    #[test]
+    fn descriptor_path_keeps_the_extended_form_for_opening() {
+        let directory = scratch_dir("win-desc-path");
+        let path = directory.join("engine.log");
+        let file = File::create(&path).unwrap();
+        let resolved = descriptor_path(&file).unwrap();
+        assert!(resolved.to_string_lossy().starts_with(r"\\?\"));
+        assert!(resolved.is_file());
+        drop(file);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

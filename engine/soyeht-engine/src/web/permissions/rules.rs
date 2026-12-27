@@ -13,21 +13,26 @@ use soyeht_protocol::{
 use soyeht_store::web::{WebPermissionRequest, WebSessionGrantScope};
 use soyeht_web::NormalizedUrl;
 
-pub(super) fn pane_host(pane: &Pane) -> Option<String> {
-    let url = pane.url.as_deref()?;
+pub(super) fn url_host(url: Option<&str>) -> Option<String> {
+    let url = url?;
     // ignored: an unparseable stored URL has no host for site matching.
     NormalizedUrl::parse(url)
         .ok()
         .map(|parsed| parsed.host().to_owned())
 }
 
+pub(super) fn pane_host(pane: &Pane) -> Option<String> {
+    url_host(pane.url.as_deref())
+}
+
 /// Whether the pane is still where the question found it: an answer counts for the site it named.
 pub(super) fn waiter_matches_site(
     pane: &Pane,
+    current_url: Option<&str>,
     request: &WebPermissionRequest,
     waiter: &WebWaiter,
 ) -> bool {
-    let current = pane_host(pane);
+    let current = url_host(current_url);
     let explicit_target = waiter.method == method::WEB_OPEN
         || (waiter.command == WebCommandKind::Navigate && waiter.params.args.get("url").is_some());
     if explicit_target {

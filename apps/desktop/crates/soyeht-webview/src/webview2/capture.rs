@@ -32,11 +32,11 @@ pub(super) fn capture(view: &Rc<ViewCtx>, reply: Sender<Result<(Vec<u8>, u32)>>)
     let read = stream.clone();
     let answered = reply.clone();
     // A page that is not on screen is shown off screen for the length of its picture.
-    let revealed = view.reveal();
+    view.begin_capture();
     let weak = Rc::downgrade(view);
     let handler = CapturePreviewCompletedHandler::create(Box::new(move |result| {
-        if revealed && let Some(view) = Weak::upgrade(&weak) {
-            view.conceal();
+        if let Some(view) = Weak::upgrade(&weak) {
+            view.end_capture();
         }
         let png = result
             .map_err(|_| Error::Page("the page could not be captured"))
@@ -54,9 +54,7 @@ pub(super) fn capture(view: &Rc<ViewCtx>, reply: Sender<Result<(Vec<u8>, u32)>>)
         )
     };
     if started.is_err() {
-        if revealed {
-            view.conceal();
-        }
+        view.end_capture();
         reply_with(&reply, Err(Error::Page("the page could not be captured")));
     }
 }

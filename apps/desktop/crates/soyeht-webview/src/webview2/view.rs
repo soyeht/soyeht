@@ -10,12 +10,12 @@ use super::{
 use crate::{
     Error, Navigation, PageState, Placement, Result, ScrollInput, ViewOptions, ViewUpdate,
     WindowHandle,
-    placement::focus_return_target,
+    placement::{PlaceAction, Reveal, focus_return_target, layout},
     shared::{DeadView, Shared, recovery_target},
     world::ContextCache,
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     path::Path,
     rc::Rc,
     sync::{Arc, mpsc},
@@ -77,10 +77,14 @@ pub(crate) struct ViewCtx {
     /// Where the page was last placed, for when the window it sits over moves.
     pub(super) placement: Cell<Option<Placement>>,
     pub(super) loading: Cell<bool>,
+    /// The main-frame address reported by `NavigationStarting` (including redirects) until done.
+    pub(super) loading_url: RefCell<Option<String>>,
+    /// The number the system gave the last navigation that started.
+    pub(super) navigation: Cell<u64>,
     /// The cached isolated script world context id for the current document.
     pub(super) world: ContextCache,
-    /// Whether the page is on screen for the person, as the last placement said.
-    shown: Cell<bool>,
+    /// Visibility for the person and active captures needing an off-screen reveal.
+    reveal: Cell<Reveal>,
     /// The size the page lays out for, in device pixels.
     size: Cell<(i32, i32)>,
     /// Whether the pane last asked this view to hold keyboard focus.
@@ -140,22 +144,42 @@ impl ViewCtx {
 
     pub(super) fn place(&self, ui: &Ui, placement: &Placement) {
         let first = self.placement.replace(Some(*placement)).is_none();
-        let found = host::place(self.host, placement);
-        self.shown.set(found.shown);
-        self.fit(
-            found.page.x,
-            found.page.y,
-            found.page.width,
-            found.page.height,
-        );
-        // SAFETY: the controller is alive.
-        unsafe {
-            if self.controller.SetIsVisible(found.shown).is_err() {
-                // A controller that is closing is not shown.
+        let found = layout(placement, host::client_origin(placement.window));
+        let mut reveal = self.reveal.get();
+        let was_shown = reveal.is_shown();
+        let action = reveal.on_place(found.shown);
+        self.reveal.set(reveal);
+        match action {
+            PlaceAction::Place => {
+                host::apply(self.host, placement.window, &found);
+                self.fit(
+                    found.page.x,
+                    found.page.y,
+                    found.page.width,
+                    found.page.height,
+                );
+                // SAFETY: the controller is alive.
+                unsafe {
+                    if self.controller.SetIsVisible(found.shown).is_err() {
+                        // A controller that is closing is not shown.
+                    }
+                    if self.controller.NotifyParentWindowPositionChanged().is_err() {
+                        // The same.
+                    }
+                }
+                if !was_shown && found.shown && self.focused.get() {
+                    self.focus(true);
+                }
             }
-            if self.controller.NotifyParentWindowPositionChanged().is_err() {
-                // The same.
+            PlaceAction::RevealOffScreen => {
+                host::reveal_off_screen(self.host, found.page.width, found.page.height);
+                self.fit(0, 0, found.page.width, found.page.height);
+                // SAFETY: the controller is alive.
+                if unsafe { self.controller.SetIsVisible(true) }.is_err() {
+                    // A controller that is closing draws nothing.
+                }
             }
+            PlaceAction::KeepOffScreen => {}
         }
         if first || placement.visible {
             host::follow_owner(ui, placement.window);
@@ -164,10 +188,13 @@ impl ViewCtx {
     }
 
     /// Makes a page that is not on screen draw, off every screen, because the engine draws a
-    /// picture only of a page that shows. Undone by [`ViewCtx::conceal`].
-    pub(super) fn reveal(&self) -> bool {
-        if self.shown.get() {
-            return false;
+    /// picture only of a page that shows. Paired with [`ViewCtx::end_capture`].
+    pub(super) fn begin_capture(&self) {
+        let mut reveal = self.reveal.get();
+        let need_reveal = reveal.begin_capture();
+        self.reveal.set(reveal);
+        if !need_reveal {
+            return;
         }
         let (width, height) = self.size.get();
         host::reveal_off_screen(self.host, width, height);
@@ -176,11 +203,17 @@ impl ViewCtx {
         if unsafe { self.controller.SetIsVisible(true) }.is_err() {
             // A controller that is closing draws nothing.
         }
-        true
     }
 
-    /// Puts a page that [`ViewCtx::reveal`] showed back as the last placement said.
-    pub(super) fn conceal(&self) {
+    /// Finishes a capture and puts a hidden page back as the last placement said once no capture
+    /// still needs it.
+    pub(super) fn end_capture(&self) {
+        let mut reveal = self.reveal.get();
+        let need_conceal = reveal.end_capture();
+        self.reveal.set(reveal);
+        if !need_conceal {
+            return;
+        }
         let Some(placement) = self.placement.get() else {
             host::hide(self.host);
             // SAFETY: the controller is alive.
@@ -204,11 +237,19 @@ impl ViewCtx {
 
     /// The window the page sits over moved: the page goes with it.
     pub(super) fn follow(&self) {
-        // A minimized window reports a place no screen has: the page waits for it to come back.
+        // A hidden or off-screen-captured page does not follow the window, and a minimized window
+        // reports a place no screen has.
+        if !self.reveal.get().is_shown() {
+            return;
+        }
         if let Some(placement) = self.placement.get()
             && !host::is_minimized(placement.window)
         {
             host::place(self.host, &placement);
+            // SAFETY: the controller is alive.
+            if unsafe { self.controller.NotifyParentWindowPositionChanged() }.is_err() {
+                // A controller that is closing is not notified.
+            }
         }
     }
 
@@ -225,6 +266,9 @@ impl ViewCtx {
                     let _ = SetForegroundWindow(HWND(target.0 as *mut std::ffi::c_void));
                 }
             }
+            return;
+        }
+        if !self.reveal.get().is_shown() {
             return;
         }
         self.focus_asked.set(Some(Instant::now()));
@@ -279,6 +323,7 @@ impl ViewCtx {
                 // SAFETY: the web view is alive; the string is freed by `read_text`.
                 unsafe { webview.Source(text) }
             }),
+            loading_url: self.loading_url.borrow().clone(),
             title: self.read_text(|webview, text| {
                 // SAFETY: as above.
                 unsafe { webview.DocumentTitle(text) }
@@ -468,8 +513,10 @@ impl ViewCtx {
             webview,
             placement: Cell::new(None),
             loading: Cell::new(false),
+            loading_url: RefCell::new(None),
+            navigation: Cell::new(0),
             world: ContextCache::default(),
-            shown: Cell::new(false),
+            reveal: Cell::new(Reveal::default()),
             size: Cell::new((1, 1)),
             focused: Cell::new(false),
             focus_asked: Cell::new(None),
@@ -573,8 +620,7 @@ fn controller(
         .map_err(|code| why(code, "the web view could not be made"))
 }
 
-/// One shared environment for `folder`: waits on an in-flight creation for the same folder so
-/// concurrent builds never create duplicate environments.
+/// One shared environment for `folder`.
 fn profile_environment(
     ui: &Ui,
     folder: &std::path::PathBuf,
@@ -582,15 +628,9 @@ fn profile_environment(
     if let Some(found) = ui.environment(folder) {
         return Ok(found);
     }
-    if let Some(waiting) = ui.begin_environment(folder) {
-        return thread::wait_for(&waiting, CREATE_TIMEOUT)?;
-    }
-    let outcome = environment(folder).map(|made| {
-        let env_id = ui.keep_environment(folder.clone(), made.clone());
-        (env_id, made)
-    });
-    ui.finish_environment(folder, &outcome);
-    outcome
+    let made = environment(folder)?;
+    let env_id = ui.keep_environment(folder.clone(), made.clone());
+    Ok((env_id, made))
 }
 
 /// Tears down a view whose browser process exited and remembers its options and placement so the
@@ -656,6 +696,8 @@ pub(super) fn navigate(ui: &Ui, id: u64, target: &Target) {
                 })
             {
                 view.navigate(&nav);
+            } else {
+                view.shared.clear_crashed();
             }
         }
         // ignored: the page still says that it stopped, and its Reload tries again.

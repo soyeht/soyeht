@@ -99,6 +99,57 @@ pub(crate) fn layout(placement: &Placement, client_origin: (i32, i32)) -> Layout
     }
 }
 
+/// What [`ViewCtx::place`] should do with the host window when a placement arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PlaceAction {
+    /// Apply the placement normally (show on screen or hide).
+    Place,
+    /// The page just became hidden while a capture is in flight: move it off screen and keep it
+    /// visible until the capture ends.
+    RevealOffScreen,
+    /// The page is already off screen for an in-flight capture: leave the host untouched.
+    KeepOffScreen,
+}
+
+/// Tracks whether a page is shown on screen and how many captures need it visible, so a hidden
+/// page stays off screen and visible across window moves, placements, and overlapping captures.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct Reveal {
+    shown: bool,
+    captures: u32,
+}
+
+impl Reveal {
+    pub(crate) fn is_shown(self) -> bool {
+        self.shown
+    }
+
+    /// A capture began; returns `true` when the page must now be revealed off screen.
+    pub(crate) fn begin_capture(&mut self) -> bool {
+        self.captures = self.captures.saturating_add(1);
+        !self.shown && self.captures == 1
+    }
+
+    /// A capture ended; returns `true` when the page should now be concealed back to its placement.
+    pub(crate) fn end_capture(&mut self) -> bool {
+        self.captures = self.captures.saturating_sub(1);
+        !self.shown && self.captures == 0
+    }
+
+    /// A new placement arrived with `shown`; returns how the host window should be updated.
+    pub(crate) fn on_place(&mut self, shown: bool) -> PlaceAction {
+        let was_shown = self.shown;
+        self.shown = shown;
+        if shown || self.captures == 0 {
+            PlaceAction::Place
+        } else if was_shown {
+            PlaceAction::RevealOffScreen
+        } else {
+            PlaceAction::KeepOffScreen
+        }
+    }
+}
+
 /// Which window should receive the foreground when a page loses GPUI focus: its owner window
 /// when the page's own host still holds the foreground, and nothing otherwise (another program,
 /// another page, or the owner itself already has it).
@@ -253,5 +304,26 @@ mod tests {
         assert_eq!(focus_return_target(host, host, None), None);
         assert_eq!(focus_return_target(host, host, Some(WindowHandle(0))), None);
         assert_eq!(focus_return_target(host, host, Some(host)), None);
+    }
+
+    #[test]
+    fn hidden_web_capture_stays_revealed_until_last_capture_ends() {
+        let mut reveal = Reveal::default();
+        assert!(!reveal.is_shown());
+        assert!(reveal.begin_capture());
+        assert!(!reveal.begin_capture());
+        assert_eq!(reveal.on_place(false), PlaceAction::KeepOffScreen);
+        assert!(!reveal.end_capture());
+        assert!(reveal.end_capture());
+
+        assert_eq!(reveal.on_place(true), PlaceAction::Place);
+        assert!(reveal.is_shown());
+        assert!(!reveal.begin_capture());
+        assert_eq!(reveal.on_place(false), PlaceAction::RevealOffScreen);
+        assert!(reveal.end_capture());
+
+        assert!(reveal.begin_capture());
+        assert_eq!(reveal.on_place(true), PlaceAction::Place);
+        assert!(!reveal.end_capture());
     }
 }
