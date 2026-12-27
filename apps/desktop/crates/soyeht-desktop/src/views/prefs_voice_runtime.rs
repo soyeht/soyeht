@@ -144,6 +144,10 @@ fn installing(fraction: f32, runtime: &RuntimeRow, palette: &'static Palette) ->
 
 /// Installed: what it is for, and Remove, which asks again after saying what will stop.
 fn installed(runtime: &RuntimeRow, palette: &'static Palette, cx: &mut Context<Workbench>) -> Div {
+    // Removing the runtime while a model downloads races it, so hide Remove until it ends.
+    if runtime.busy {
+        return caption("Installed. Works offline.", palette.secondary);
+    }
     let Some(stops) = &runtime.removal_asked else {
         let remove = runtime_button(Press::Remove, palette, cx);
         return line_with("Installed. Works offline.", palette.secondary, [remove]);

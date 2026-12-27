@@ -55,6 +55,29 @@ const _: () = {
     moves::<cpal::Stream>();
 };
 
+/// Dispatches a cpal stream builder across every sample format cpal exposes, returning
+/// `AudioError::Open` only for formats cpal may add later.
+macro_rules! with_sample_format {
+    ($format:expr, $build:ident, $($arg:expr),+ $(,)?) => {
+        match $format {
+            cpal::SampleFormat::I8 => $build::<i8>($($arg),+),
+            cpal::SampleFormat::I16 => $build::<i16>($($arg),+),
+            cpal::SampleFormat::I24 => $build::<cpal::I24>($($arg),+),
+            cpal::SampleFormat::I32 => $build::<i32>($($arg),+),
+            cpal::SampleFormat::I64 => $build::<i64>($($arg),+),
+            cpal::SampleFormat::U8 => $build::<u8>($($arg),+),
+            cpal::SampleFormat::U16 => $build::<u16>($($arg),+),
+            cpal::SampleFormat::U24 => $build::<cpal::U24>($($arg),+),
+            cpal::SampleFormat::U32 => $build::<u32>($($arg),+),
+            cpal::SampleFormat::U64 => $build::<u64>($($arg),+),
+            cpal::SampleFormat::F32 => $build::<f32>($($arg),+),
+            cpal::SampleFormat::F64 => $build::<f64>($($arg),+),
+            _ => Err(soyeht_voice::AudioError::Open),
+        }
+    };
+}
+pub(crate) use with_sample_format;
+
 /// Opens the stream that `make` builds on the audio line and starts it there, while it is still
 /// `wanted`. `missing` is the device's absence: what a failure means for it, and what the caller
 /// is told when the system does not answer.

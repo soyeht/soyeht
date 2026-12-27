@@ -196,8 +196,11 @@ impl VoiceModels {
     }
 
     /// A press of Remove: the first says what will stop working, the second takes the runtime off the
-    /// disk, after letting go of the models that run on it.
+    /// disk, after letting go of the models that run on it. Refused while a model install runs.
     pub(crate) fn remove_runtime(self: &Arc<Self>) {
+        if self.model_install_runs() {
+            return;
+        }
         {
             let mut asked = lock(&self.runtime_card.asked);
             if !*asked {
@@ -342,6 +345,10 @@ mod tests {
         );
         models.install_runtime();
         assert!(!models.runtime_card.installing() && models.runtime_row().busy);
+        // Nor is the runtime taken from under it, not even by the second press of Remove.
+        *lock(&models.runtime_card.asked) = true;
+        models.remove_runtime();
+        assert!(models.runtime_row().removal_asked.is_some());
         // While the runtime is not installed yet, a second model also waits instead of racing it.
         assert!(models.rows()[1].busy);
         models.install(&ENTRIES[1]);

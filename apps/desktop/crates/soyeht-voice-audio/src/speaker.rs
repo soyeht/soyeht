@@ -1,11 +1,11 @@
 //! The loudspeaker: the default output device of the system, playing one sentence at a time.
 
-use crate::device::{ends_output_stream, open_error, open_stream};
+use crate::device::{ends_output_stream, open_error, open_stream, with_sample_format};
 use crate::line::OpenStream;
 use crate::playback::Player;
 use crate::resample::Resampler;
 use cpal::traits::{DeviceTrait, HostTrait};
-use cpal::{FromSample, SampleFormat, SizedSample};
+use cpal::{FromSample, SizedSample};
 use soyeht_voice::{AudioError, PlaybackDone, Speaker, SynthesizedSpeech};
 use std::sync::Arc;
 
@@ -90,14 +90,7 @@ fn build_output(player: Arc<Player>) -> Result<cpal::Stream, AudioError> {
     let format = config.sample_format();
     let config = config.config();
     player.set_rate(config.sample_rate);
-    match format {
-        SampleFormat::F32 => build::<f32>(&device, config, player),
-        SampleFormat::I16 => build::<i16>(&device, config, player),
-        SampleFormat::I32 => build::<i32>(&device, config, player),
-        SampleFormat::U16 => build::<u16>(&device, config, player),
-        SampleFormat::F64 => build::<f64>(&device, config, player),
-        _ => Err(AudioError::Open),
-    }
+    with_sample_format!(format, build, &device, config, player)
 }
 
 fn build<T>(
