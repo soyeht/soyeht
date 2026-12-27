@@ -96,6 +96,8 @@ SUBSYSTEMS = {
 }
 # Files beside the programs, which the installer puts in the install folder.
 LICENSE_FILES = LICENSE_DOCUMENTS
+TOAST_ICON = ROOT / "apps/desktop/packaging/linux/icons/hicolor/128x128/apps/soyeht.png"
+TOAST_ICON_NAME = "soyeht.png"
 
 # architecture -> (rust target, PE machine, Inno architecture, folder of the Windows SDK tools).
 # An x64 installer also opens on Windows on Arm, which runs x64 programs; an arm64 one does not
@@ -292,6 +294,7 @@ def stage(plan, out):
         (staging / name).write_bytes(license_document(name))
     for name in PRIVACY_DOCUMENTS:
         (staging / name).write_bytes(privacy_document(name))
+    shutil.copy2(TOAST_ICON, staging / TOAST_ICON_NAME)
     return staging
 
 

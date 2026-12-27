@@ -74,8 +74,10 @@ system call panics (the panic becomes a failure report).
   run. GPUI has no taskbar badge, flash or urgency request, so the badges stay inside the window.
 - A notification that has left the screen (a Windows toast that moved to the Action Center, or
   a click after the system forgot it) no longer reaches the window.
-- On Windows the toast is shown under the PowerShell application identity, the only one that is
-  registered without an installer. A packaged build will register its own and set `app_id`.
+- On Windows the installer (ADR 0123) registers `HKCU\Software\Classes\AppUserModelId\<id>` with
+  the profile's name and PNG icon (removed on uninstall), and a production build passes its
+  `windows_app_id` to `Notification::app_id`. A development build has no installer and stays on
+  PowerShell's identity.
 - The Windows toast has not been run on a Windows machine for this decision; it type-checks
   against `x86_64-pc-windows-msvc`.
 

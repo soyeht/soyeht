@@ -61,6 +61,11 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\soyeht-desktop.exe"
 
+[Registry]
+; The name and the picture Windows shows on the app's notifications, which carry this id (ADR 0103).
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppId}"; ValueType: string; ValueName: "DisplayName"; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppId}"; ValueType: string; ValueName: "IconUri"; ValueData: "{app}\soyeht.png"
+
 [Tasks]
 ; Registering the login tasks needs the person's consent (contract 13, section 3), so the box
 ; starts unchecked. A silent install opts in with /TASKS=loginstart.

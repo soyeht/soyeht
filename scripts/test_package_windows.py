@@ -212,6 +212,11 @@ class InstallerScriptTests(unittest.TestCase):
         self.assertNotIn("HKLM", self.script)
         self.assertIn(r"DefaultDirName={localappdata}\Programs\{#InstallFolder}", self.script)
 
+    def test_the_installer_registers_and_removes_the_toast_app_id(self):
+        self.assertIn(r'Root: HKCU; Subkey: "Software\Classes\AppUserModelId\{#AppId}"', self.script)
+        self.assertIn('ValueName: "DisplayName"; ValueData: "{#AppName}"; Flags: uninsdeletekey', self.script)
+        self.assertIn(f'ValueName: "IconUri"; ValueData: "{{app}}\\{package.TOAST_ICON_NAME}"', self.script)
+
     def test_login_tasks_are_registered_only_on_the_person_choice(self):
         # Contract 13, section 3: never silently. The box starts unchecked.
         self.assertRegex(self.script, r'Name: "loginstart";.*Flags: unchecked')
@@ -377,10 +382,11 @@ class BuildTests(unittest.TestCase):
             plan = make_plan(programs)
             staging = package.stage(plan, Path(folder) / "out")
             names = sorted(path.name for path in staging.iterdir())
-            shipped = [*package.LICENSE_FILES, *package.PRIVACY_DOCUMENTS]
+            shipped = [*package.LICENSE_FILES, *package.PRIVACY_DOCUMENTS, package.TOAST_ICON_NAME]
             self.assertEqual(names, sorted([f"{name}.exe" for name in programs] + shipped))
             self.assertIn("THIRD-PARTY-NOTICES.txt", names)
             self.assertEqual((staging / "THIRD-PARTY-NOTICES.txt").read_bytes(), (package.ROOT / "THIRD-PARTY-NOTICES.txt").read_bytes())
+            self.assertEqual((staging / package.TOAST_ICON_NAME).read_bytes(), package.TOAST_ICON.read_bytes())
 
     def test_inno_is_found_by_argument_environment_or_the_usual_folders(self):
         with tempfile.TemporaryDirectory() as folder:
