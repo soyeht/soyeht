@@ -33,7 +33,51 @@ pub(super) fn watch(
     forget: impl FnMut() + Send + 'static,
     action: impl FnOnce() + Send + 'static,
 ) -> io::Result<()> {
-    watch_with(changed, path, poll, misses, forget, action)
+    watch_with(changed_gone, path, poll, misses, forget, action)
+}
+
+/// Starts a thread that runs `action` once `path` holds the same other file `misses` looks in a
+/// row, `poll` apart, after the kernel reported a change to it. Without inotify it looks every
+/// `poll` instead.
+pub(super) fn watch_replaced(
+    path: PathBuf,
+    poll: Duration,
+    misses: u32,
+    action: impl FnOnce() + Send + 'static,
+) -> io::Result<()> {
+    let initial = watching::identity(&path)?;
+    thread::Builder::new()
+        .name("program-replaced".to_owned())
+        .spawn(move || {
+            let unchanged = |path: &Path| watching::current_identity(path) == Some(initial);
+            loop {
+                if let Err(error) = changed(&path, unchanged) {
+                    log::failure("program.notify_failed", &error);
+                    watching::wait_until_replaced(
+                        initial,
+                        || watching::current_identity(&path),
+                        || thread::sleep(poll),
+                        misses,
+                    );
+                    break;
+                }
+                if watching::confirmed_replaced(
+                    initial,
+                    || watching::current_identity(&path),
+                    || thread::sleep(poll),
+                    misses,
+                ) {
+                    break;
+                }
+            }
+            action();
+        })
+        .map(drop)
+}
+
+/// [`changed`] for a file that is watched for disappearing.
+fn changed_gone(path: &Path) -> io::Result<()> {
+    changed(path, watching::present)
 }
 
 /// [`watch`], waiting for changes with `changed`.
@@ -73,9 +117,9 @@ fn watch_with(
         .map(drop)
 }
 
-/// Returns when something happened to the file at `path` or to its folder, or at once when there
-/// is no file there to watch.
-fn changed(path: &Path) -> io::Result<()> {
+/// Returns when something happened to the file at `path` or to its folder, or at once when
+/// `unchanged` is already false or there is no file there to watch.
+fn changed(path: &Path, unchanged: impl Fn(&Path) -> bool) -> io::Result<()> {
     // SAFETY: the call takes flags only and returns a descriptor or -1.
     let descriptor = unsafe { libc::inotify_init1(libc::IN_CLOEXEC) };
     if descriptor < 0 {
@@ -84,7 +128,12 @@ fn changed(path: &Path) -> io::Result<()> {
     // SAFETY: the descriptor was just opened here and nothing else owns it.
     let events = unsafe { OwnedFd::from_raw_fd(descriptor) };
     // `IN_ATTRIB` is how an unlink of a file that still runs shows: its link count changed.
-    let of_the_file = libc::IN_ATTRIB | libc::IN_MOVE_SELF | libc::IN_DELETE_SELF;
+    // `IN_MODIFY` and `IN_CLOSE_WRITE` also wake a replacement watch on an in-place write.
+    let of_the_file = libc::IN_ATTRIB
+        | libc::IN_MODIFY
+        | libc::IN_CLOSE_WRITE
+        | libc::IN_MOVE_SELF
+        | libc::IN_DELETE_SELF;
     let of_the_folder = libc::IN_MOVE_SELF | libc::IN_DELETE_SELF;
     let folder = path.parent().map(|folder| (folder, of_the_folder));
     for (watched, mask) in std::iter::once((path, of_the_file)).chain(folder) {
@@ -102,7 +151,7 @@ fn changed(path: &Path) -> io::Result<()> {
         }
     }
     // A change between the start of the program and the watch would not be reported.
-    if !watching::present(path) {
+    if !unchanged(path) {
         return Ok(());
     }
     let mut buffer = [0u8; EVENTS_BYTES];
@@ -131,7 +180,7 @@ mod tests {
     const SOON: Duration = Duration::from_secs(10);
 
     fn watched(label: &str) -> (PathBuf, PathBuf, mpsc::Receiver<()>) {
-        watched_with(changed, |_| {}, label)
+        watched_with(changed_gone, |_| {}, label)
     }
 
     /// A program in a folder of its own, watched with `changed`, with `forget` given its path.
@@ -188,7 +237,7 @@ mod tests {
                 fs::write(program, "again").unwrap();
             }
         };
-        let (root, program, gone) = watched_with(changed, install_again, "notified-back");
+        let (root, program, gone) = watched_with(changed_gone, install_again, "notified-back");
         fs::remove_file(&program).unwrap();
         assert!(gone.recv_timeout(QUIET).is_err(), "it is back");
         assert!(program.is_file());
@@ -202,5 +251,32 @@ mod tests {
         fs::rename(folder, root.join("trash")).unwrap();
         gone.recv_timeout(SOON).unwrap();
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_replaced_program_is_seen_over_inotify_after_rename_or_gap() {
+        for via_gap in [false, true] {
+            let root = scratch_dir(if via_gap {
+                "notified-gap"
+            } else {
+                "notified-swap"
+            });
+            let program = root.join("soyeht-engine");
+            fs::write(&program, "v1").unwrap();
+            let (tx, rx) = mpsc::channel();
+            watch_replaced(program.clone(), POLL, 3, move || tx.send(()).unwrap()).unwrap();
+            assert!(rx.recv_timeout(QUIET).is_err());
+            if via_gap {
+                fs::remove_file(&program).unwrap();
+                thread::sleep(POLL);
+                fs::write(&program, "v2").unwrap();
+            } else {
+                let staged = root.join("soyeht-engine.new");
+                fs::write(&staged, "v2").unwrap();
+                fs::rename(&staged, &program).unwrap();
+            }
+            rx.recv_timeout(SOON).unwrap();
+            fs::remove_dir_all(&root).unwrap();
+        }
     }
 }

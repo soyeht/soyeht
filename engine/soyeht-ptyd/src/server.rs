@@ -160,7 +160,8 @@ pub fn run(
     let _endpoint = EndpointFile(endpoint);
     // The app or package that holds this program was deleted: end, with the terminals, as the
     // registration of the program no longer restarts it (ADR 0130; not on Windows,
-    // `program::on_gone`).
+    // `program::on_gone`). A replaced file is not watched: the supervisor keeps running its old
+    // program until the person restarts it, so terminals are not lost (ADR 0122, ADR 0130).
     end_when_program_is_gone(soyeht_platform::program::on_gone, gone_endpoint, || {
         let status = soyeht_process::leave(Stop::ProgramGone);
         before_exit();

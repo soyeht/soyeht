@@ -158,8 +158,10 @@ today).** The engine and the supervisor outlive the apps (contract 07, ADR 0108)
 holds every pty, so terminals, harness processes and language servers die with it.
 
 1. An update replaces the apps and the engine, and **never stops the supervisor** unless the
-   supervisor's own program changed. The engine restarts and reconnects to the supervisor, which
-   restores every pane; that is the designed path and it keeps the terminals.
+   supervisor's own program changed (the supervisor keeps running its old program). On macOS and
+   Linux the engine notices its replaced file and restarts in place (ADR 0130), and reconnects to
+   the supervisor, which restores every pane; that is the designed path and it keeps the
+   terminals.
 2. When the supervisor's program changed (its build id differs from the running one), the update
    does not replace it silently. The client says that updating ends the running terminals, lists
    how many panes are open, and waits for the person to confirm. The update installs the new
