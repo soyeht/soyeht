@@ -84,10 +84,10 @@ mod tests {
         while progress.recv_timeout(Duration::from_millis(200)).is_ok() {}
         assert!(!writing.is_finished());
         stream.end();
-        assert_eq!(
-            progress.recv_timeout(Duration::from_secs(20)),
-            Err(mpsc::RecvTimeoutError::Disconnected)
-        );
+        // A write that ended just before may still be told.
+        let ended = std::iter::repeat_with(|| progress.recv_timeout(Duration::from_secs(20)))
+            .find_map(Result::err);
+        assert_eq!(ended, Some(mpsc::RecvTimeoutError::Disconnected));
         writing.join().unwrap();
     }
 }
