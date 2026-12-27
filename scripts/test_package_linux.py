@@ -448,14 +448,33 @@ class LauncherTests(unittest.TestCase):
 
     def test_a_new_build_replaces_the_copy_and_leaves_no_leftovers(self):
         self.run_launcher()
+        folder_inode = self.programs.stat().st_ino
+        old_bytes = (self.programs / "soyeht-engine").read_bytes()
+        tools = self.root / "mv-tools"
+        tools.mkdir()
+        real_mv = shutil.which("mv")
+        mv_log = self.root / "mv-order"
+        wrapper = tools / "mv"
+        wrapper.write_text(
+            f'#!/bin/sh\nfor arg in "$@"; do last=$arg; done\n'
+            f'basename "$last" >> "{mv_log}"\nexec "{real_mv}" "$@"\n'
+        )
+        wrapper.chmod(0o755)
         self.image("two")
         (self.appdir / "usr/lib/soyeht/soyeht-engine").write_text('#!/bin/sh\necho "engine two"\n')
-        self.run_launcher()
+        with open(self.programs / "soyeht-engine", "rb") as held:
+            result = self.run_launcher(path=f"{tools}:{os.environ['PATH']}")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(held.read(), old_bytes)
+        self.assertEqual(self.programs.stat().st_ino, folder_inode)
         self.assertEqual((self.programs / "BUILD_ID").read_text(), "two\n")
         self.assertIn("engine two", (self.programs / "soyeht-engine").read_text())
+        moved = mv_log.read_text().splitlines()
+        self.assertEqual(moved[-1], "BUILD_ID")
+        self.assertIn("soyeht-engine", moved[:-1])
         leftovers = [p.name for p in self.programs.parent.iterdir() if p.name != "programs"]
-        self.assertNotIn("programs.old", " ".join(leftovers))
         self.assertFalse([name for name in leftovers if name.startswith("programs.")])
+        self.assertFalse(list(self.programs.glob(".*.new.*")))
         self.assertFalse(list(self.programs.glob("programs*")), "no folder nested by a swap")
 
     @unittest.skipUnless(shutil.which("flock"), "the launcher cleans leftovers only under flock")
@@ -464,8 +483,10 @@ class LauncherTests(unittest.TestCase):
         self.image("two")
         (self.programs.parent / "programs.new.99").mkdir()
         (self.programs.parent / "programs.old.99").mkdir()
+        (self.programs / ".soyeht-engine.new.99").write_text("partial")
         self.run_launcher()
         self.assertEqual(sorted(p.name for p in self.programs.parent.iterdir() if p.name != ".lock"), ["programs"])
+        self.assertFalse(list(self.programs.glob(".*.new.*")))
 
     def test_uninstall_delegates_app_removal_without_recopying(self):
         # Without copied programs, uninstall runs from the mounted image and copies nothing.

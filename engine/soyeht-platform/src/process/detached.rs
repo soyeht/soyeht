@@ -40,6 +40,11 @@ use std::{
 /// The folder of a data directory that holds the logs of the programs started for it.
 const LOGS_DIRECTORY: &str = "logs";
 
+/// What the AppImage runtime sets for the window only: a program started from it keeps none, or
+/// the terminals of the engine would get them (zsh gives an exported `ARGV0` to every command).
+#[cfg(target_os = "linux")]
+const APPIMAGE_ENV: [&str; 4] = ["APPDIR", "APPIMAGE", "ARGV0", "OWD"];
+
 /// The folder of `data_directory` that holds the logs of the programs started for it: what a
 /// launch agent writes `engine.log` into, and what [`spawn_service`] writes to.
 pub fn logs_directory(data_directory: &Path) -> PathBuf {
@@ -145,6 +150,10 @@ fn command_with_log(
         .stdin(Stdio::null())
         .stdout(output)
         .stderr(errors);
+    #[cfg(target_os = "linux")]
+    for name in APPIMAGE_ENV {
+        command.env_remove(name);
+    }
     Ok(command)
 }
 
@@ -315,18 +324,14 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn a_service_gets_the_data_directory_and_its_output_goes_to_the_logs_folder() {
-        let _serial = crate::testing::serialize_processes();
+    fn run_service_script(directory: &Path, script: &str, extra: &[&OsStr]) -> String {
         use std::os::unix::fs::PermissionsExt as _;
-        let directory = scratch("service");
         let program = directory.join("program");
-        fs::write(&program, "#!/bin/sh\necho \"$@\"\n").unwrap();
+        fs::write(&program, script).unwrap();
         fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
         let data = directory.join("data");
         fs::create_dir(&data).unwrap();
-        let extra = [OsStr::new("--flag"), OsStr::new("value")];
-        let service = spawn_service(&program, &data, "service.log", &extra).unwrap();
+        let service = spawn_service(&program, &data, "service.log", extra).unwrap();
         for _ in 0..200 {
             if service.has_ended() {
                 break;
@@ -334,11 +339,58 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         assert!(service.has_ended());
-        let text = fs::read_to_string(logs_directory(&data).join("service.log")).unwrap();
+        fs::read_to_string(logs_directory(&data).join("service.log")).unwrap()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_service_gets_the_data_directory_and_its_output_goes_to_the_logs_folder() {
+        let _serial = crate::testing::serialize_processes();
+        let directory = scratch("service");
+        let extra = [OsStr::new("--flag"), OsStr::new("value")];
+        let text = run_service_script(&directory, "#!/bin/sh\necho \"$@\"\n", &extra);
         assert_eq!(
             text.trim(),
-            format!("--data-dir {} --flag value", data.display())
+            format!(
+                "--data-dir {} --flag value",
+                directory.join("data").display()
+            )
         );
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    const APPIMAGE_PROBE_DIR: &str = "SOYEHT_APPIMAGE_PROBE_DIR";
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn appimage_env_probe() {
+        let Some(directory) = std::env::var_os(APPIMAGE_PROBE_DIR).map(PathBuf::from) else {
+            return;
+        };
+        let _ = run_service_script(&directory, "#!/bin/sh\nenv\n", &[]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_service_does_not_inherit_appimage_variables() {
+        let _serial = crate::testing::serialize_processes();
+        let directory = scratch("appimage-env");
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["--exact", "process::detached::tests::appimage_env_probe"])
+            .env(APPIMAGE_PROBE_DIR, &directory)
+            .env("SOYEHT_KEEP", "kept");
+        for name in APPIMAGE_ENV {
+            command.env(name, "from-appimage");
+        }
+        assert!(command.status().unwrap().success());
+        let text = fs::read_to_string(logs_directory(&directory.join("data")).join("service.log"))
+            .unwrap();
+        for name in APPIMAGE_ENV {
+            assert!(!text.contains(&format!("{name}=")), "{name}");
+        }
+        assert!(text.contains("SOYEHT_KEEP=kept"), "SOYEHT_KEEP");
         fs::remove_dir_all(&directory).unwrap();
     }
 

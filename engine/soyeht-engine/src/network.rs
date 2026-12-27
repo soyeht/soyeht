@@ -84,6 +84,29 @@ pub(crate) fn listen(address: SocketAddr) -> io::Result<TcpListener> {
     TcpListener::from_std(listener)
 }
 
+/// Binds the fixed TCP listeners. With `optional` (the profile's defaults, not `--listen`), an
+/// address already in use is logged once and skipped so a second account's engine still runs.
+pub(crate) fn bind_fixed(addrs: &[SocketAddr], optional: bool) -> io::Result<Vec<TcpListener>> {
+    let mut log: Log = Box::new(|line| line.emit());
+    bind_with(addrs, optional, &mut log)
+}
+
+fn bind_with(addrs: &[SocketAddr], optional: bool, log: &mut Log) -> io::Result<Vec<TcpListener>> {
+    let mut listeners = Vec::with_capacity(addrs.len());
+    for &address in addrs {
+        match listen(address) {
+            Ok(listener) => listeners.push(listener),
+            Err(error) if optional && error.kind() == io::ErrorKind::AddrInUse => {
+                log(Line::new("engine.loopback_listen_failed")
+                    .field("family", family(address.ip()))
+                    .field("error", error.failure_kind()));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(listeners)
+}
+
 /// Every address of every interface of this machine, read now (ADR 0164): the addresses a program
 /// of this computer can bind as the source of a connection.
 pub fn local_addresses() -> io::Result<Vec<IpAddr>> {
@@ -717,5 +740,27 @@ mod tests {
             select_tailnet_addresses(&listed(&[("en0", ts_v6), ("utun7", ts_v4)])),
             vec![ts_v4]
         );
+    }
+
+    #[tokio::test]
+    async fn profile_fixed_listener_skips_addr_in_use_once_and_explicit_listen_still_fails() {
+        let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let taken = occupied.local_addr().unwrap();
+        let (mut log, events) = recorder();
+        assert!(bind_with(&[taken], true, &mut log).unwrap().is_empty());
+        {
+            let logged = events.lock().unwrap();
+            assert_eq!(logged.len(), 1);
+            assert_eq!(logged[0]["event"], "engine.loopback_listen_failed");
+            assert_eq!(logged[0]["error"], "AddrInUse");
+            assert!(!logged[0].to_string().contains(&taken.port().to_string()));
+        }
+        // Any other bind error still ends the engine.
+        let absent: SocketAddr = "[fd7a:115c:a1e0::1]:0".parse().unwrap();
+        assert!(bind_with(&[absent], true, &mut log).is_err());
+        // An explicit `--listen` address on a taken port still fails and logs nothing.
+        let refused = bind_with(&[taken], false, &mut log).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::AddrInUse);
+        assert_eq!(events.lock().unwrap().len(), 1);
     }
 }
