@@ -11,6 +11,7 @@ struct TaskField: View {
       DialogFieldLabel(title: title)
       TextField("", text: $text).font(MacTheme.ui(MacTheme.TypeScale.label, weight: .semibold))
         .textFieldStyle(.plain).floatingField().keepsHostPathsOut(of: $text, for: client)
+        .accessibilityLabel(title)
     }
   }
 }
@@ -19,7 +20,6 @@ struct TaskEditor: View {
   let client: EngineClient
   let title: String
   @Binding var text: String
-  var showsAccessories = false
   var accessoryAction: (() -> Void)? = nil
 
   var body: some View {
@@ -30,31 +30,22 @@ struct TaskEditor: View {
           .scrollContentBackground(.hidden)
           .padding(
             EdgeInsets(
-              top: 8, leading: 10, bottom: showsAccessories ? 28 : 8, trailing: 10)
+              top: 8, leading: 10, bottom: accessoryAction != nil ? 28 : 8, trailing: 10)
           )
           .keepsHostPathsOut(of: $text, for: client)
-        if showsAccessories { editorAccessories }
+          .accessibilityLabel(title)
+        if let accessoryAction {
+          Button(action: accessoryAction) {
+            Image(systemName: "paperclip").font(
+              .system(size: MacTheme.TypeScale.label, weight: .medium))
+          }
+          .buttonStyle(.plain).help("Edit verification notes")
+          .accessibilityLabel("Edit verification notes")
+          .foregroundStyle(MacTheme.muted)
+          .padding(.leading, MacTheme.Space.x14).padding(.bottom, MacTheme.Space.x10)
+        }
       }.floatingField(textArea: true).frame(height: DesignTokens.Layout.taskEditorHeight)
     }
-  }
-
-  private var editorAccessories: some View {
-    HStack(spacing: MacTheme.Space.x8) {
-      if let accessoryAction {
-        Button(action: accessoryAction) {
-          Image(systemName: "paperclip").font(
-            .system(size: MacTheme.TypeScale.label, weight: .medium))
-        }.buttonStyle(.plain).help("Edit verification notes")
-          .accessibilityLabel("Edit verification notes")
-      } else {
-        Image(systemName: "paperclip").font(
-          .system(size: MacTheme.TypeScale.label, weight: .medium))
-      }
-      Image(systemName: "at").font(.system(size: MacTheme.TypeScale.label, weight: .medium))
-    }
-    .foregroundStyle(MacTheme.muted)
-    .padding(.leading, MacTheme.Space.x14).padding(.bottom, MacTheme.Space.x10)
-    .accessibilityHidden(accessoryAction == nil)
   }
 }
 

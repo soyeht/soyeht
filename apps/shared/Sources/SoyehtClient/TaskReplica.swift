@@ -1,6 +1,25 @@
 import Foundation
 import SoyehtProtocol
 
+/// Identifies a task within its workspace, because task numbers (`WS-1`) repeat across workspaces.
+public struct TaskKey: Hashable, Sendable {
+  public let workspaceId: String
+  public let taskId: String
+
+  public init(workspaceId: String, taskId: String) {
+    self.workspaceId = workspaceId
+    self.taskId = taskId
+  }
+
+  public init(_ task: TaskRecord) {
+    self.workspaceId = task.workspaceId
+    self.taskId = task.taskId
+  }
+
+  /// Both parts in one text, for what takes only a text: a dragged card, the key of a read.
+  public var text: String { "\(workspaceId)/\(taskId)" }
+}
+
 extension EngineClient {
   /// A dispatch waits for the worktree to be made, so it is given longer than a plain request.
   static let dispatchRequestTimeout: Double = 95
@@ -9,8 +28,7 @@ extension EngineClient {
     _ sections: [String: [JsonValue]], panes: [Pane]
   ) throws {
     tasks = try (sections["tasks"] ?? []).map { try $0.decoded(TaskRecord.self) }
-    let taskIds = Set(tasks.map(\.taskId))
-    taskDetails = taskDetails.filter { taskIds.contains($0.key) }
+    syncTaskDetails()
 
     let paneWorkspaces = Dictionary(uniqueKeysWithValues: panes.map { ($0.paneId, $0.workspaceId) })
     var attention: [String: [AttentionItem]] = [:]
@@ -35,16 +53,18 @@ extension EngineClient {
       upsertTask(try params.decoded(TaskCreatedEvent.self).task)
     case .taskPhraseChanged:
       let event = try params.decoded(TaskPhraseChangedEvent.self)
-      updateTask(event.taskId) { $0.phrase = event.phrase }
+      updateTask(TaskKey(workspaceId: event.workspaceId, taskId: event.taskId)) {
+        $0.phrase = event.phrase
+      }
     case .taskCommented:
       let event = try params.decoded(TaskCommentedEvent.self)
-      updateDetail(event.taskId) { detail in
+      updateDetail(TaskKey(workspaceId: event.workspaceId, taskId: event.taskId)) { detail in
         detail.comments.removeAll { $0.commentId == event.comment.commentId }
         detail.comments.append(event.comment)
       }
     case .taskSubitemChanged:
       let event = try params.decoded(TaskSubitemChangedEvent.self)
-      updateDetail(event.taskId) { detail in
+      updateDetail(TaskKey(workspaceId: event.workspaceId, taskId: event.taskId)) { detail in
         detail.subitems.removeAll { $0.subitemId == event.subitem.subitemId }
         detail.subitems.append(event.subitem)
       }
@@ -134,8 +154,30 @@ extension EngineClient {
     return result
   }
 
+  public func isTaskInFlight(_ task: TaskRecord) -> Bool {
+    tasksInFlight.contains(TaskKey(task))
+  }
+
+  /// One request of a kind about a task at a time: a second one asked for before the answer is not
+  /// sent. A refusal is told in the detail of the task while that is open, else by the window.
+  func change(
+    _ key: TaskKey, _ inFlight: ReferenceWritableKeyPath<EngineClient, Set<TaskKey>>,
+    _ action: @escaping @MainActor () async throws -> Void
+  ) {
+    guard self[keyPath: inFlight].insert(key).inserted else { return }
+    if openTask == key { openTaskRefusal = nil }
+    Task {
+      defer { self[keyPath: inFlight].remove(key) }
+      do {
+        try await action()
+      } catch {
+        if openTask == key { openTaskRefusal = error.localizedDescription } else { tell(error) }
+      }
+    }
+  }
+
   public func moveTask(_ task: TaskRecord, to state: TaskState, reason: String) {
-    perform {
+    change(TaskKey(task), \.tasksInFlight) {
       let result = try await self.mutation(
         .taskMove,
         TaskMoveParams(
@@ -149,7 +191,7 @@ extension EngineClient {
 
   public func dispatchTask(_ task: TaskRecord) {
     let asked = shownWorkspaceId
-    perform {
+    change(TaskKey(task), \.tasksInFlight) {
       let preset = task.executor ?? TaskExecutor(workspaceDefault: true)
       let result = try await self.mutation(
         .taskDispatch,
@@ -160,6 +202,25 @@ extension EngineClient {
       ).decoded(TaskDispatchResult.self)
       self.upsertTask(result.task)
       self.selectAnswered(result.paneId, in: task.workspaceId, askedFrom: asked)
+    }
+  }
+
+  /// Sends the comment written on a task and empties its draft once the engine has it. The comment
+  /// itself comes back by event, into a detail that was read.
+  public func sendTaskComment(_ key: TaskKey) {
+    let draft = taskCommentDrafts[key] ?? ""
+    let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+    change(key, \.taskCommentsInFlight) {
+      _ = try await self.mutation(
+        .taskComment,
+        TaskCommentParams(
+          workspaceId: key.workspaceId, taskId: key.taskId, text: text,
+          idempotencyKey: UUID().uuidString))
+      if self.taskCommentDrafts[key] == draft { self.taskCommentDrafts[key] = nil }
+      if self.taskDetails[key] == nil {
+        self.refreshTask(workspaceId: key.workspaceId, taskId: key.taskId)
+      }
     }
   }
 
@@ -194,7 +255,8 @@ extension EngineClient {
 
   private func scheduleTaskRefresh(workspaceId: String, taskId: String) {
     guard connected else { return }
-    performUnrequested(kind: "task_refresh", key: taskId) {
+    let key = TaskKey(workspaceId: workspaceId, taskId: taskId)
+    performUnrequested(kind: "task_refresh", key: key.text) {
       try await self.loadTask(workspaceId: workspaceId, taskId: taskId)
     }
   }
@@ -204,10 +266,10 @@ extension EngineClient {
       .taskShow, .encoded(TaskShowParams(workspaceId: workspaceId, taskId: taskId))
     ).decoded(TaskShowResult.self)
     upsertTask(result.task)
-    taskDetails[taskId] = result
+    taskDetails[TaskKey(result.task)] = result
   }
 
-  private func loadTasks(_ workspaceId: String) async throws {
+  func loadTasks(_ workspaceId: String) async throws {
     var cursor: String?
     var loaded: [TaskRecord] = []
     repeat {
@@ -222,30 +284,45 @@ extension EngineClient {
     } while cursor != nil
     tasks.removeAll { $0.workspaceId == workspaceId }
     tasks.append(contentsOf: loaded)
+    syncTaskDetails(in: workspaceId)
+  }
+
+  private func syncTaskDetails(in workspaceId: String? = nil) {
+    let scoped = workspaceId.map { id in tasks.filter { $0.workspaceId == id } } ?? tasks
+    let byKey = Dictionary(
+      scoped.map { (TaskKey($0), $0) }, uniquingKeysWith: { _, latest in latest })
+    for key in taskDetails.keys where workspaceId == nil || key.workspaceId == workspaceId {
+      if let updated = byKey[key] {
+        taskDetails[key]?.task = updated
+      } else {
+        taskDetails.removeValue(forKey: key)
+      }
+    }
   }
 
   func upsertTask(_ task: TaskRecord) {
-    tasks.removeAll { $0.taskId == task.taskId }
+    let key = TaskKey(task)
+    tasks.removeAll { TaskKey($0) == key }
     tasks.append(task)
-    if var detail = taskDetails[task.taskId] {
+    if var detail = taskDetails[key] {
       detail.task = task
-      taskDetails[task.taskId] = detail
+      taskDetails[key] = detail
     }
   }
 
-  private func updateTask(_ taskId: String, change: (inout TaskRecord) -> Void) {
-    guard let index = tasks.firstIndex(where: { $0.taskId == taskId }) else { return }
+  private func updateTask(_ key: TaskKey, change: (inout TaskRecord) -> Void) {
+    guard let index = tasks.firstIndex(where: { TaskKey($0) == key }) else { return }
     change(&tasks[index])
-    if var detail = taskDetails[taskId] {
+    if var detail = taskDetails[key] {
       detail.task = tasks[index]
-      taskDetails[taskId] = detail
+      taskDetails[key] = detail
     }
   }
 
-  private func updateDetail(_ taskId: String, change: (inout TaskShowResult) -> Void) {
-    guard var detail = taskDetails[taskId] else { return }
+  private func updateDetail(_ key: TaskKey, change: (inout TaskShowResult) -> Void) {
+    guard var detail = taskDetails[key] else { return }
     change(&detail)
-    taskDetails[taskId] = detail
+    taskDetails[key] = detail
   }
 }
 

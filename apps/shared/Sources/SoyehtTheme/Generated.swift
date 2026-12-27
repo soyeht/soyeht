@@ -321,7 +321,6 @@ public enum DesignTokens {
     public static let taskListOwnerWidth: CGFloat = 120
     public static let taskListWorktreeWidth: CGFloat = 90
     public static let taskListCommentsWidth: CGFloat = 40
-    public static let taskListUpdatedWidth: CGFloat = 90
     public static let taskListTitleMinimumWidth: CGFloat = 220
     public static let taskEditorHeight: CGFloat = 96
     public static let taskFieldHeight: CGFloat = 40
@@ -340,7 +339,6 @@ public enum DesignTokens {
     public static let chevron: CGFloat = 11
     public static let taskToolbarIcon: CGFloat = 13
     public static let taskToolbarChevron: CGFloat = 10
-    public static let taskSheetMore: CGFloat = 16
     public static let chipChevron: CGFloat = 8
   }
 

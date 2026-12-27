@@ -5,11 +5,11 @@ import Testing
 @testable import SoyehtClient
 
 private func task(
-  id: String = "WS-1", phrase: String = "available to claim",
+  workspace: String = "workspace", id: String = "WS-1", phrase: String = "available to claim",
   state: TaskState = .todo
 ) -> TaskRecord {
   TaskRecord(
-    workspaceId: "workspace", taskId: id, title: "Keep the board current",
+    workspaceId: workspace, taskId: id, title: "Keep the board current",
     description: "Apply task events", mustNotChange: "The engine owns state", state: state,
     priority: .high, dependencies: [], currentAttempt: 0, prContract: false,
     createdAt: "2026-09-12T00:00:00Z", createdBy: "you", version: 1, phrase: phrase)
@@ -67,7 +67,8 @@ private func pane() -> Pane {
   #expect(client.tasks.count == 1)
   #expect(client.tasks.first?.phrase == "waiting for your permission")
 
-  client.taskDetails["WS-1"] = TaskShowResult(
+  let key = TaskKey(created)
+  client.taskDetails[key] = TaskShowResult(
     task: created, subitems: [], comments: [], attempts: [], history: [])
   let comment = Comment(
     commentId: "comment-1", taskId: "WS-1", author: "system", text: "Review returned",
@@ -78,7 +79,73 @@ private func pane() -> Pane {
       TaskCommentedEvent(
         eventId: "3", at: comment.at, workspaceId: "workspace", taskId: "WS-1",
         comment: comment)))
-  #expect(client.taskDetails["WS-1"]?.comments.map(\.commentId) == ["comment-1"])
+  #expect(client.taskDetails[key]?.comments.map(\.commentId) == ["comment-1"])
+}
+
+@MainActor @Test func twoWorkspacesWithSameTaskNumberStayIsolated() throws {
+  let client = EngineClient(socket: "/tmp/sn-task-workspaces/engine.sock")
+  let taskA = task(workspace: "ws-a", id: "WS-1", phrase: "in A")
+  let taskB = task(workspace: "ws-b", id: "WS-1", phrase: "in B")
+  let keyA = TaskKey(taskA)
+  let keyB = TaskKey(taskB)
+  try client.applyTaskEvent(
+    .taskCreated,
+    .encoded(TaskCreatedEvent(eventId: "1", at: "2026-09-12T00:00:00Z", task: taskA)))
+  try client.applyTaskEvent(
+    .taskCreated,
+    .encoded(TaskCreatedEvent(eventId: "2", at: "2026-09-12T00:00:01Z", task: taskB)))
+  #expect(client.tasks(in: "ws-a").map(\.phrase) == ["in A"])
+  #expect(client.tasks(in: "ws-b").map(\.phrase) == ["in B"])
+
+  client.taskDetails[keyA] = TaskShowResult(
+    task: taskA, subitems: [], comments: [], attempts: [], history: [])
+  client.taskDetails[keyB] = TaskShowResult(
+    task: taskB, subitems: [], comments: [], attempts: [], history: [])
+  try client.applyTaskEvent(
+    .taskPhraseChanged,
+    .encoded(
+      TaskPhraseChangedEvent(
+        eventId: "3", at: "2026-09-12T00:00:02Z", workspaceId: "ws-b", taskId: "WS-1",
+        phrase: "edited in B")))
+  let commentB = Comment(
+    commentId: "c-b", taskId: "WS-1", author: "you", text: "Note in B",
+    at: "2026-09-12T00:00:03Z")
+  try client.applyTaskEvent(
+    .taskCommented,
+    .encoded(
+      TaskCommentedEvent(
+        eventId: "4", at: commentB.at, workspaceId: "ws-b", taskId: "WS-1", comment: commentB)))
+  let subitemB = Subitem(subitemId: "WS-1-T01", taskId: "WS-1", text: "Step B", state: .open)
+  try client.applyTaskEvent(
+    .taskSubitemChanged,
+    .encoded(
+      TaskSubitemChangedEvent(
+        eventId: "5", at: "2026-09-12T00:00:04Z", workspaceId: "ws-b", taskId: "WS-1",
+        subitem: subitemB)))
+
+  #expect(client.tasks(in: "ws-a").first?.phrase == "in A")
+  #expect(client.tasks(in: "ws-b").first?.phrase == "edited in B")
+  #expect(client.taskDetails[keyA]?.comments.isEmpty == true)
+  #expect(client.taskDetails[keyA]?.subitems.isEmpty == true)
+  #expect(client.taskDetails[keyB]?.comments.map(\.commentId) == ["c-b"])
+  #expect(client.taskDetails[keyB]?.subitems.map(\.subitemId) == ["WS-1-T01"])
+  #expect(keyA.text != keyB.text)
+}
+
+@MainActor @Test func taskSnapshotRefreshesCachedDetailAndDropsGoneTasks() throws {
+  let client = EngineClient(socket: "/tmp/sn-task-prune/engine.sock")
+  let kept = task(workspace: "ws-a", id: "WS-1", state: .todo)
+  let gone = task(workspace: "ws-a", id: "WS-2", state: .todo)
+  client.taskDetails[TaskKey(kept)] = TaskShowResult(
+    task: kept, subitems: [], comments: [], attempts: [], history: [])
+  client.taskDetails[TaskKey(gone)] = TaskShowResult(
+    task: gone, subitems: [], comments: [], attempts: [], history: [])
+
+  let updated = task(workspace: "ws-a", id: "WS-1", phrase: "reviewed", state: .in_review)
+  try client.applyTaskSnapshot(["tasks": [.encoded(updated)]], panes: [])
+  #expect(client.taskDetails[TaskKey(kept)]?.task.state == .in_review)
+  #expect(client.taskDetails[TaskKey(kept)]?.task.phrase == "reviewed")
+  #expect(client.taskDetails[TaskKey(gone)] == nil)
 }
 
 @MainActor @Test func attentionAndLoopEventsReplaceTheirPublishedState() throws {
@@ -110,4 +177,27 @@ private func pane() -> Pane {
         eventId: "6", at: "2026-09-12T00:00:05Z", paneId: "pane-1",
         reason: "three empty results")))
   #expect(client.paneLoops["pane-1"]?.enabled == false)
+}
+
+@MainActor @Test func aTaskTakesOneChangeAtATimeAndARefusalIsToldWhereThePersonIs() async throws {
+  let client = EngineClient(socket: "/tmp/sn-task-refused/engine.sock")
+  let record = task()
+  let key = TaskKey(record)
+  client.openTask = key
+  client.change(key, \.tasksInFlight) { throw ClientFailure.disconnected }
+  #expect(client.isTaskInFlight(record))
+  // The first one is on its way: this one is not sent.
+  client.change(key, \.tasksInFlight) { Issue.record("a second change was sent") }
+  while client.isTaskInFlight(record) { await Task.yield() }
+  #expect(client.openTaskRefusal != nil && client.problem == nil)
+
+  // The detail was closed before the answer: the window says it, and not the next detail.
+  client.change(key, \.taskCommentsInFlight) { throw ClientFailure.disconnected }
+  client.openTask = nil
+  while !client.taskCommentsInFlight.isEmpty { await Task.yield() }
+  #expect(client.openTaskRefusal == nil && client.problem != nil)
+
+  client.taskCommentDrafts[key] = " \n"
+  client.sendTaskComment(key)
+  #expect(client.taskCommentsInFlight.isEmpty)
 }

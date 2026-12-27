@@ -222,7 +222,9 @@ struct WorkspaceWindow: View {
     switch navigation.destination {
     case .tasks:
       if let workspaceId = selectedTaskWorkspaceId {
-        TaskWorkspaceView(client: client, workspaceId: workspaceId, onOpenPane: openPane)
+        TaskWorkspaceView(
+          client: client, workspaceId: workspaceId, onOpenPane: openPane,
+          onClose: { selectDestination(.agents) })
       } else {
         EmptyWorkspaceView(icon: "checklist", title: "No workspace selected")
       }
