@@ -423,9 +423,9 @@ fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
 }
 
 /// The release of the npm package `package` that `program` is a file of: what the nearest manifest
-/// above it that names the package says. `None` for a program outside such a folder (a shim or a
-/// script that starts it) or a manifest that does not say. It reads a few small files and runs
-/// nothing.
+/// above it that names the package says, or `<program's folder>/node_modules/<package>` when npm
+/// installed a shim (`<dir>\name.cmd`) whose parents hold no manifest. `None` when neither names
+/// the package or its manifest does not say. It reads a few small files and runs nothing.
 fn installed_release(program: &Path, package: &str) -> Option<Version> {
     let named = |folder: &Path| match npm_manifest::read(folder) {
         Ok(manifest) => (manifest.name.as_deref() == Some(package)).then_some(manifest),
@@ -436,7 +436,12 @@ fn installed_release(program: &Path, package: &str) -> Option<Version> {
             None
         }
     };
-    let manifest = program.ancestors().skip(1).find_map(named)?;
+    let sibling = || named(&program.parent()?.join("node_modules").join(package));
+    let manifest = program
+        .ancestors()
+        .skip(1)
+        .find_map(named)
+        .or_else(sibling)?;
     npm_manifest::was_read();
     manifest.version.as_deref().and_then(Version::parse)
 }

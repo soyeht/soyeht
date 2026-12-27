@@ -594,6 +594,33 @@ fn claude_script_passes_hook_files_without_quotes_and_separates_panes() {
     );
 }
 
+#[test]
+fn an_npm_shim_finds_its_release_in_its_sibling_node_modules_without_shadowing_parents() {
+    let directory = folder();
+    let npm = directory.join("npm");
+    let write_pkg = |base: &Path, pkg: &str, ver: &str| {
+        let dir = base.join("node_modules").join(pkg);
+        std::fs::create_dir_all(&dir).unwrap();
+        let body = json!({"name": pkg, "version": ver}).to_string();
+        std::fs::write(dir.join("package.json"), body).unwrap();
+    };
+    write_pkg(&npm, GEMINI_PACKAGE, "0.60.0");
+    write_pkg(&npm, CLAUDE_PACKAGE, "2.1.78");
+    let gemini_cmd = npm.join("gemini.cmd");
+    assert!(starts_bound(GEMINI, || Some(gemini_cmd.clone())));
+    let start = started_as(GEMINI, &directory, &gemini_cmd);
+    assert_eq!(start.args, ["--session-id", start.session_id.as_str()]);
+    let claude_start = started_as(CLAUDE_HARNESS_ID, &directory, &npm.join("claude.cmd"));
+    let bytes = std::fs::read(&claude_start.args[3]).unwrap();
+    let settings: Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(settings["hooks"]["StopFailure"].is_array());
+    // A parent manifest (Unix canonical layout) wins over a sibling node_modules.
+    let canonical = gemini_program(&directory, "0.46.0");
+    write_pkg(canonical.parent().unwrap(), GEMINI_PACKAGE, "0.99.0");
+    let found = installed_release(&canonical, GEMINI_PACKAGE);
+    assert_eq!(found, Some(Version::new(0, 46, 0)));
+}
+
 #[cfg(windows)]
 #[test]
 fn a_harness_whose_hook_is_a_command_line_starts_without_one_on_windows() {
