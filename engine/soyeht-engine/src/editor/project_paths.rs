@@ -221,7 +221,7 @@ impl ProjectRoot {
         if metadata.is_dir() {
             fs::remove_dir_all(path)
         } else {
-            fs::remove_file(path)
+            soyeht_platform::fs::remove_link(&path, &metadata)
         }
     }
 

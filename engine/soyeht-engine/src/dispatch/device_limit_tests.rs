@@ -90,7 +90,7 @@ fn workspace_create_and_pane_create_offload_directory_checks() {
     let (mut core, directory) = test_panes::core_with_workspace("workspace");
     let _folder = test_paths::Folder::new(directory);
     let local = test_panes::connect_as(&mut core, Role::HumanLocal, None);
-    let missing = format!("/nonexistent-soyeht-dir-{}", Uuid::new_v4());
+    let missing = test_paths::rooted_text(&format!("/nonexistent-soyeht-dir-{}", Uuid::new_v4()));
 
     let ws_req = json!({
         "jsonrpc": "2.0",

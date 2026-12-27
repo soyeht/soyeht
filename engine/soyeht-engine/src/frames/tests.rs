@@ -80,7 +80,8 @@ async fn a_connection_whose_request_is_being_answered_is_not_ended() {
     assert_eq!(task.await.unwrap(), CloseReason::KeepaliveTimeout);
 }
 
-/// One frame stands in its write with nobody to take it.
+/// A frame stands in its write with nobody to take it. Windows takes the first one whole, whatever
+/// its size, and holds the second.
 #[tokio::test(start_paused = true)]
 async fn a_frame_nobody_takes_ends_the_connection() {
     let (_reader, writer, _silent_peer) = ws_pair().await;
@@ -88,7 +89,9 @@ async fn a_frame_nobody_takes_ends_the_connection() {
     let liveness = Liveness::new(FAST);
     liveness.reads(false);
     let started = Instant::now();
-    outbox.send(Frame::Json(vec![b' '; limits::JSON_BYTES]));
+    for _ in 0..2 {
+        outbox.send(Frame::Json(vec![b' '; limits::JSON_BYTES]));
+    }
 
     let reason = write_frames(receiver, writer, Some(liveness)).await;
     assert_eq!(reason, CloseReason::KeepaliveTimeout);
