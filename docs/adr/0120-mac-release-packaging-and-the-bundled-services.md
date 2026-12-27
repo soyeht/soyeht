@@ -278,9 +278,10 @@ Three things keep that true:
    was loaded with). If it crashes before the app is opened again, launchd cannot restart it; the
    next launch of the app repairs that, and so does the next login.
 
-An app that is **updated in place** keeps its path, so nothing is stale, but the running engine
-and supervisor are the old programs until they stop. Restarting them after an update is the update
-check's job (ADR 0122), because stopping the supervisor ends the person's terminals.
+An app that is **updated in place** keeps its path, so nothing is stale. The engine notices its
+replaced file and starts the new program in place (ADR 0130); the supervisor keeps running its
+old program until the person restarts it (ADR 0122), because stopping the supervisor ends the
+person's terminals.
 
 ### Code changes
 

@@ -10,6 +10,12 @@ async fn main() -> ExitCode {
         return done;
     }
     match launch::run(|_| Arc::new(NoHooks)).await {
+        Ok(soyeht_platform::program::Stop::ProgramReplaced) => {
+            // The engine stopped in order; start the new binary in place, keeping the same pid.
+            let error = soyeht_platform::program::replace_self();
+            soyeht_platform::log::failure("engine.restart_failed", &error);
+            ExitCode::from(soyeht_platform::program::Stop::ProgramReplaced.exit_status())
+        }
         Ok(why) => ExitCode::from(soyeht_process::leave(why)),
         Err(error) => {
             // Copy diagnostics keeps only structured lines, so the reason it will not start is one:

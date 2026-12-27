@@ -141,3 +141,28 @@ Install the production app, say yes to the background start, then drag the app t
 about a minute `pgrep -f "Soyeht Next.app/Contents/MacOS/soyeht-"` finds nothing and
 `launchctl print gui/$(id -u)/com.soyeht.next.engine` shows the agent loaded and not running.
 Drag the app back: the engine starts without any command.
+
+## Changed since: a replaced engine starts again in place
+
+Installing a newer version over a running one (dragging the Mac app over the old copy, upgrading
+a `.deb`, swapping an AppImage) replaces the binary on disk without restarting a long-running
+engine, leaving the new window talking to the old engine indefinitely.
+
+- **Engine only.** On macOS and Linux, `soyeht_platform::program::on_replaced` watches the same
+  path as `on_gone` and is wired into `soyeht_platform::shutdown::requested`. A file is identified
+  by device, inode, length and modification time, taken when the watch starts. It counts as
+  replaced only when the path holds the same other file at 3 checks in a row, 10 seconds apart
+  (waiting on `inotify` on Linux and polling on macOS), so a file still being written or briefly
+  missing resets the count and a file returning to its original identity is ignored.
+- **Exec in place.** When replaced, the engine logs `program.replaced`, stops in order (flushing
+  receipts, closing clients, removing its socket and releasing its lock — proceeding even if
+  stopping hits an error, which is logged), and calls `soyeht_platform::program::replace_self`
+  (`exec` on Unix) on the path it was started from (stripping Linux's `" (deleted)"` suffix),
+  keeping the same arguments, environment and process id so launchd, systemd and detached
+  launchers keep tracking the same process. If `exec` fails, the engine logs
+  `engine.restart_failed` and exits with status 1 (neither 0 nor 69) so the service manager
+  restarts it.
+- **Supervisor unchanged.** The supervisor keeps running its old program when its file is
+  replaced, because stopping it would end every running terminal and agent (ADR 0122, contract 07).
+- **Windows.** `on_replaced` does nothing on Windows because the installer ends the engine itself
+  (ADR 0123).

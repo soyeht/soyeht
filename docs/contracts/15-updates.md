@@ -169,8 +169,10 @@ rail carries the accent dot. No token, color or font is added.
 ## 9. Replacing a running installation (not in this version)
 
 The rule that phase 2 and a manual update both follow (ADR 0122): never stop the supervisor unless
-its program changed; when it changed, say that terminals end and wait for the person's answer;
-restart the engine, which reconnects to the supervisor and restores the panes (contract 07).
+its program changed (the supervisor keeps running its old program); when it changed, say that
+terminals end and wait for the person's answer; on macOS and Linux the engine notices its replaced
+file and restarts in place (ADR 0130), reconnecting to the supervisor and restoring the panes
+(contract 07).
 
 ## 10. Tests
 
