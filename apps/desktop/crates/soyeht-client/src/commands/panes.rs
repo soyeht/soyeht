@@ -5,8 +5,8 @@ use soyeht_protocol::{
     AvatarListParams, ConfigValue, PaneCancelParams, PaneCloseParams, PaneCommandsListParams,
     PaneConfigSetParams, PaneCreateParams, PaneFocusParams, PaneHarnessSwitchParams, PaneMode,
     PanePermissionAnswerParams, PanePromptParams, PaneRenameParams, PaneResizeParams,
-    PaneStreamSubscribeParams, PaneTranscriptParams, PromptOrigin, ReplayFrom, Request,
-    TailSelector, UsageListParams, client_policy,
+    PaneSizeReleaseParams, PaneStreamSubscribeParams, PaneTranscriptParams, PromptOrigin,
+    ReplayFrom, Request, TailSelector, UsageListParams, client_policy,
 };
 
 /// The request a command of a pane needs, or `None` when it is not one of these.
@@ -20,6 +20,10 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             pane_id: pane_id.clone(),
             cols: u32::from(*cols),
             rows: u32::from(*rows),
+            idempotency_key: key(),
+        }),
+        Command::ReleaseSize { pane_id } => Request::PaneSizeRelease(PaneSizeReleaseParams {
+            pane_id: pane_id.clone(),
             idempotency_key: key(),
         }),
         Command::Subscribe { pane_id } => Request::PaneStreamSubscribe(PaneStreamSubscribeParams {
