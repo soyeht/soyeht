@@ -537,14 +537,27 @@ fn resolve(command: &Command) -> PathBuf {
         .unwrap_or_else(|| given.to_owned())
 }
 
+const EXECUTABLE_EXTENSIONS: [&str; 4] = ["exe", "com", "cmd", "bat"];
+
 fn with_extension(path: &Path) -> Option<PathBuf> {
-    if path.extension().is_some() {
+    let has_executable_extension = path.extension().is_some_and(|extension| {
+        EXECUTABLE_EXTENSIONS
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    });
+    if has_executable_extension {
         return path.is_file().then(|| path.to_owned());
     }
-    ["exe", "com", "cmd", "bat"].iter().find_map(|extension| {
-        let candidate = path.with_extension(extension);
-        candidate.is_file().then_some(candidate)
-    })
+    EXECUTABLE_EXTENSIONS
+        .iter()
+        .find_map(|extension| {
+            let mut name = path.as_os_str().to_owned();
+            name.push(".");
+            name.push(extension);
+            let candidate = PathBuf::from(name);
+            candidate.is_file().then_some(candidate)
+        })
+        .or_else(|| (path.extension().is_some() && path.is_file()).then(|| path.to_owned()))
 }
 
 /// The environment block for a child: the command's explicit variables, over this process's
@@ -756,36 +769,4 @@ impl Drop for AttributeList {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn line(program: &str, arguments: &[&str]) -> Result<String, UnsafeBatchArgument> {
-        let line = command_line(Path::new(program), arguments.iter().map(OsStr::new))?;
-        Ok(String::from_utf16_lossy(&line[..line.len() - 1]))
-    }
-
-    #[test]
-    fn batch_arguments_with_command_characters_are_quoted_whole() {
-        assert_eq!(
-            line(r"C:\t\a.cmd", &["a&b", "x|y", "c d", "<>^()", ""]).unwrap(),
-            r#""C:\t\a.cmd" "a&b" "x|y" "c d" "<>^()" """#
-        );
-        assert!(line(r"C:\t\A.BAT", &["a&b"]).unwrap().ends_with(r#""a&b""#));
-    }
-
-    #[test]
-    fn a_batch_argument_that_could_end_the_quoting_or_expand_is_refused() {
-        for unsafe_argument in ["a\"b", "50%", "%PATH%", "a\nb", "a\rb", "a\0b"] {
-            assert_eq!(
-                line(r"C:\t\a.cmd", &[unsafe_argument]),
-                Err(UnsafeBatchArgument),
-                "{unsafe_argument:?}"
-            );
-        }
-        // The same text is a normal argument for a program that reads its own command line.
-        assert_eq!(
-            line(r"C:\t\a.exe", &["50%", "a b", "q\"t"]).unwrap(),
-            r#""C:\t\a.exe" 50% "a b" "q\"t""#
-        );
-    }
-}
+mod tests;

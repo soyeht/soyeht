@@ -73,18 +73,23 @@ impl RotatingFile {
         Ok(())
     }
 
+    /// Moves each rotated file up by one as far as the first free number, so that a rotation that
+    /// fails part way, however often it is tried again, pushes no older file out.
     fn rotate(&mut self) -> io::Result<()> {
         if self.keep == 0 {
             self.file.set_len(0)?;
         } else {
-            // ignored: best effort: a missing oldest file is the normal case, and a real failure
-            // surfaces in the final rename that this rotation must complete.
-            let _ = fs::remove_file(self.numbered(self.keep));
-            for index in (1..self.keep).rev() {
-                // ignored: best effort: a gap in the numbered files is normal.
-                let _ = fs::rename(self.numbered(index), self.numbered(index + 1));
+            // A rotation that could not open the new file has moved this one already.
+            if self.path.exists() {
+                let is_free = |index: &usize| fs::symlink_metadata(self.numbered(*index)).is_err();
+                let last = (1..self.keep).find(is_free).unwrap_or(self.keep);
+                for index in (1..last).rev() {
+                    fs::rename(self.numbered(index), self.numbered(index + 1))?;
+                }
+                fs::rename(&self.path, self.numbered(1))?;
             }
-            fs::rename(&self.path, self.numbered(1))?;
+            // The open file is now a rotated one, and takes no line more.
+            self.written = u64::MAX;
             self.file = append(&self.path)?;
         }
         self.written = 0;
@@ -233,6 +238,34 @@ mod tests {
         drop(RotatingFile::open(&path, 10_000, 1).unwrap());
         let mode = fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o077, 0, "{mode:o}");
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_rotation_that_fails_again_and_again_keeps_every_older_file() {
+        let directory = scratch("failed-rotation");
+        let path = directory.join("a.log");
+        let numbered = |index: usize| directory.join(format!("a.log.{index}"));
+        fs::write(numbered(1), "newer\n").unwrap();
+        fs::write(numbered(2), "older\n").unwrap();
+        // No file can take the place of a folder that holds something.
+        fs::create_dir_all(numbered(3).join("in the way")).unwrap();
+        let mut log = RotatingFile::open(&path, 10, 3).unwrap();
+        log.write_lines(b"live\n").unwrap();
+        for _ in 0..5 {
+            assert!(log.write_lines(b"does not fit\n").is_err());
+        }
+        let texts = |of: &[usize]| -> Vec<String> {
+            let read = |index: &usize| fs::read_to_string(numbered(*index)).unwrap();
+            of.iter().map(read).collect()
+        };
+        assert_eq!(fs::read_to_string(&path).unwrap(), "live\n");
+        assert_eq!(texts(&[1, 2]), ["newer\n", "older\n"]);
+
+        fs::remove_dir_all(numbered(3)).unwrap();
+        log.write_lines(b"fits again\n").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "fits again\n");
+        assert_eq!(texts(&[1, 2, 3]), ["live\n", "newer\n", "older\n"]);
         fs::remove_dir_all(directory).unwrap();
     }
 }
