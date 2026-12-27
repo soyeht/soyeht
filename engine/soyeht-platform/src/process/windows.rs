@@ -533,6 +533,7 @@ fn resolve(command: &Command) -> PathBuf {
         .or_else(|| std::env::var_os("PATH"));
     path.iter()
         .flat_map(std::env::split_paths)
+        .filter(|directory| !directory.as_os_str().is_empty())
         .find_map(|directory| with_extension(&directory.join(program)))
         .unwrap_or_else(|| given.to_owned())
 }

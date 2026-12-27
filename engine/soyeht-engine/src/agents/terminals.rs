@@ -23,8 +23,18 @@ pub struct Terminal {
     pub next: u64,
     pub limit: usize,
     pub truncated: bool,
-    pub exit_code: Option<i32>,
+    /// -1 is a process that ended with no status: a signal ended it, or the supervisor lost it.
+    pub exit_code: Option<i64>,
     pub message_seq: Option<u64>,
+}
+
+/// The supervisor carries the status in 32 signed bits; Windows has the high bit set in the code of
+/// a crash (0xC0000005) and shows the number unsigned. -1 is the supervisor's word for no status.
+fn shown_exit_code(code: i64) -> i64 {
+    match i32::try_from(code) {
+        Ok(code) if code != -1 => i64::from(code.cast_unsigned()),
+        _ => code,
+    }
 }
 
 fn releasing_terminals(store: &impl StorePort, pane: &str) -> Result<Vec<String>> {
@@ -217,11 +227,8 @@ impl Core {
             terminal.next = output.next_seq;
             terminal.bytes = STANDARD.encode(&bytes);
             if output.exited && output.next_seq == output.end_seq {
-                // The read looked the status up; -1 is a process the supervisor lost.
-                terminal.exit_code = Some(
-                    read.exit_code
-                        .map_or(-1, |code| i32::try_from(code).unwrap_or(-1)),
-                );
+                // The read looked the status up.
+                terminal.exit_code = Some(read.exit_code.map_or(-1, shown_exit_code));
             } else {
                 // The next read starts while the rest of the poll runs.
                 self.start_read(&owner, &instance_id, terminal.next, true)?;
@@ -258,7 +265,7 @@ impl Core {
                 bytes: terminal.bytes.clone(),
                 offset: terminal.from.to_string(),
                 truncated: terminal.truncated,
-                exit_code: terminal.exit_code.map(i64::from),
+                exit_code: terminal.exit_code,
             });
             item.complete = terminal.exit_code.is_some();
             terminal.message_seq = Some(transcript::sequence(&item.seq)?);
@@ -434,5 +441,68 @@ impl Core {
             self.commit_agent(saved, state, changes, None, json!({}))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_panes::{Answering, core_with_agent, pty_spawn};
+    use soyeht_ptyd::wire::{Instance, Output, Response};
+
+    fn empty_terminal(key: &str) -> Terminal {
+        serde_json::from_value(json!({
+            "spawn": pty_spawn(key), "instance_id": "term-proc", "supervisor_id": "answering",
+            "bytes": "", "from": 0, "next": 0, "limit": 1024, "truncated": false,
+            "exit_code": null, "message_seq": null
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_crash_on_windows_keeps_its_code_and_a_signal_has_none() {
+        for (wire_code, expected) in [
+            (Some(0xC000_0005_u32.cast_signed()), Some(3_221_225_477_i64)),
+            (Some(-1), None),
+            (None, None),
+        ] {
+            let (mut core, root) = core_with_agent(&[]);
+            let terminals = &mut core.agents.get_mut("agent").unwrap().state.terminals;
+            terminals.insert("t1".into(), empty_terminal("t1-key"));
+            core.link_supervisor(Box::new(Answering(move |request| {
+                let reply = match request {
+                    Request::Drain { from_seq, .. } => Response::Output(Output {
+                        from_seq,
+                        next_seq: from_seq,
+                        end_seq: from_seq,
+                        bytes: String::new(),
+                        gap: None,
+                        exited: true,
+                    }),
+                    Request::List => Response::Instances(vec![Instance {
+                        instance_id: "term-proc".into(),
+                        supervisor_id: "answering".into(),
+                        spawn: pty_spawn("t1-key"),
+                        pid: 9,
+                        closed: false,
+                        exit_code: wire_code,
+                    }]),
+                    _ => Response::Ok,
+                };
+                Ok(reply)
+            })));
+            core.poll_agent_terminals("agent").unwrap();
+            core.poll_agent_terminals("agent").unwrap();
+            let terminal = &core.agents.agent("agent").state.terminals["t1"];
+            assert!(terminal.exit_code.is_some(), "{wire_code:?}");
+            assert_eq!(
+                terminal.output().unwrap()["exitStatus"]["exitCode"],
+                json!(expected)
+            );
+            let seq = terminal.message_seq.unwrap();
+            let message = core.store.agent_message("agent", seq).unwrap().unwrap();
+            assert!(message.complete);
+            crate::test_paths::remove_after(core, root);
+        }
     }
 }
