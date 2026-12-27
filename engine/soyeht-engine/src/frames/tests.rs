@@ -4,26 +4,35 @@ use super::*;
 use crate::{core::Core, test_paths};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::Mutex;
-use tokio::net::TcpListener;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio::net::TcpSocket;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, client_async, tungstenite::Message};
 
 const FAST: Keepalive = Keepalive {
     idle: Duration::from_secs(30),
     pong: Duration::from_secs(20),
 };
 
+/// Small, so that one frame is more than the system holds between the two sides.
+const SOCKET_BUFFER: u32 = 65_536;
+
 async fn ws_pair() -> (
     transport::Reader,
     transport::Writer,
     WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
 ) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_send_buffer_size(SOCKET_BUFFER).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(1).unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
         let (stream, _) = listener.accept().await.unwrap();
         transport::websocket(stream).await.unwrap()
     });
-    let (client, _) = connect_async(format!("ws://{addr}")).await.unwrap();
+    let socket = TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(SOCKET_BUFFER).unwrap();
+    let stream = MaybeTlsStream::Plain(socket.connect(addr).await.unwrap());
+    let (client, _) = client_async(format!("ws://{addr}"), stream).await.unwrap();
     let (reader, writer) = server.await.unwrap();
     (reader, writer, client)
 }
@@ -71,24 +80,19 @@ async fn a_connection_whose_request_is_being_answered_is_not_ended() {
     assert_eq!(task.await.unwrap(), CloseReason::KeepaliveTimeout);
 }
 
-/// The buffers fill up, and one frame stands in its write with nobody to take it. What is sent
-/// meanwhile is too little to close the connection as a slow consumer.
+/// One frame stands in its write with nobody to take it.
 #[tokio::test(start_paused = true)]
 async fn a_frame_nobody_takes_ends_the_connection() {
     let (_reader, writer, _silent_peer) = ws_pair().await;
     let (outbox, receiver) = outbox::channel();
     let liveness = Liveness::new(FAST);
     liveness.reads(false);
-    let task = tokio::spawn(write_frames(receiver, writer, Some(liveness)));
-    for _ in 0..100 {
-        if task.is_finished() {
-            break;
-        }
-        outbox.send(Frame::Json(vec![b' '; limits::JSON_BYTES / 2]));
-        tokio::time::sleep((FAST.idle + FAST.pong) / 8).await;
-    }
-    assert!(task.is_finished(), "the write stood still for ever");
-    assert_eq!(task.await.unwrap(), CloseReason::KeepaliveTimeout);
+    let started = Instant::now();
+    outbox.send(Frame::Json(vec![b' '; limits::JSON_BYTES]));
+
+    let reason = write_frames(receiver, writer, Some(liveness)).await;
+    assert_eq!(reason, CloseReason::KeepaliveTimeout);
+    assert!(started.elapsed() >= FAST.idle + FAST.pong);
 }
 
 #[tokio::test(start_paused = true)]
@@ -98,13 +102,19 @@ async fn a_peer_that_only_answers_the_ping_stays_connected() {
     let liveness = Liveness::new(FAST);
     liveness.reads(true);
     let task = tokio::spawn(write_frames(receiver, writer, Some(Arc::clone(&liveness))));
+    // The answer comes one second after each question. The clock of the test does not wait for the
+    // network, so the questions are read once it stands.
     for _ in 0..5 {
-        assert!(matches!(peer.next().await, Some(Ok(Message::Ping(_)))));
+        tokio::time::sleep(FAST.idle + Duration::from_secs(1)).await;
         liveness.note_inbound();
+        tokio::time::sleep(FAST.pong - Duration::from_secs(1)).await;
     }
     assert!(!task.is_finished());
     outbox.close(CloseReason::PeerClosed);
     assert_eq!(task.await.unwrap(), CloseReason::PeerClosed);
+    for _ in 0..5 {
+        assert!(matches!(peer.next().await, Some(Ok(Message::Ping(_)))));
+    }
 }
 
 /// The other half of the question: the reader counts the answer, which is no frame of ours.
