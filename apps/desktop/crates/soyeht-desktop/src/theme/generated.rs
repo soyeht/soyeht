@@ -488,7 +488,6 @@ pub mod layout {
     pub const TASK_LIST_OWNER_WIDTH: f32 = 120.0;
     pub const TASK_LIST_WORKTREE_WIDTH: f32 = 90.0;
     pub const TASK_LIST_COMMENTS_WIDTH: f32 = 40.0;
-    pub const TASK_LIST_UPDATED_WIDTH: f32 = 90.0;
     pub const TASK_LIST_TITLE_MINIMUM_WIDTH: f32 = 220.0;
     pub const TASK_EDITOR_HEIGHT: f32 = 96.0;
     pub const TASK_FIELD_HEIGHT: f32 = 40.0;
@@ -506,7 +505,6 @@ pub mod glyph {
     pub const CHEVRON: f32 = 11.0;
     pub const TASK_TOOLBAR_ICON: f32 = 13.0;
     pub const TASK_TOOLBAR_CHEVRON: f32 = 10.0;
-    pub const TASK_SHEET_MORE: f32 = 16.0;
     pub const CHIP_CHEVRON: f32 = 8.0;
 }
 pub mod usage_ring {

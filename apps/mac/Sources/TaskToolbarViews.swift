@@ -29,7 +29,7 @@ struct TaskViewToggle: View {
       .foregroundStyle(mode == value ? MacTheme.ink : MacTheme.muted)
       .padding(.horizontal, MacTheme.Space.x12).padding(.vertical, MacTheme.Space.x6)
       .background(mode == value ? MacTheme.face : Color.clear, in: Capsule())
-    }.buttonStyle(.plain)
+    }.buttonStyle(.plain).accessibilityLabel(value.rawValue)
   }
 }
 

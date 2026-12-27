@@ -8,6 +8,11 @@ enum TaskViewMode: String, CaseIterable {
 }
 
 private struct SelectedTask: Identifiable {
+  let key: TaskKey
+  var id: TaskKey { key }
+}
+
+private struct NewTaskTarget: Identifiable {
   let id: String
 }
 
@@ -15,9 +20,10 @@ struct TaskWorkspaceView: View {
   @Bindable var client: EngineClient
   let workspaceId: String
   let onOpenPane: (String) -> Void
+  let onClose: () -> Void
   @State private var mode = TaskViewMode.board
   @State private var options = TaskViewOptions()
-  @State private var showNewTask = false
+  @State private var newTaskTarget: NewTaskTarget?
   @State private var showAttention = false
   @State private var selectedTask: SelectedTask?
 
@@ -35,8 +41,8 @@ struct TaskWorkspaceView: View {
           emptyState
         } else if mode == .board {
           TaskBoard(
-            client: client, tasks: options.shown(tasks), states: options.boardStates(tasks),
-            open: openTask)
+            client: client, workspaceId: workspaceId, tasks: options.shown(tasks),
+            states: options.boardStates(tasks), open: openTask)
         } else {
           TaskList(
             client: client, groups: options.groups(tasks) { client.ownerName(of: $0) },
@@ -51,16 +57,25 @@ struct TaskWorkspaceView: View {
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .paneShell()
     .padding(EdgeInsets(top: 8, leading: 6, bottom: 6, trailing: 6))
-    .appSheet(isPresented: $showNewTask) {
-      NewTaskSheet(client: client, workspaceId: workspaceId, isPresented: $showNewTask)
+    .appSheet(item: $newTaskTarget) { target in
+      NewTaskSheet(client: client, workspaceId: target.id) {
+        newTaskTarget = nil
+      }
     }
     .appSheet(item: $selectedTask) { selection in
-      TaskDetailSheet(client: client, workspaceId: workspaceId, taskId: selection.id) {
+      TaskDetailSheet(
+        client: client, workspaceId: selection.key.workspaceId, taskId: selection.key.taskId
+      ) {
         selectedTask = nil
       }
     }
     .onAppear { client.refreshTasks(workspaceId) }
-    .onChange(of: workspaceId) { options.clearFilters() }
+    .onChange(of: workspaceId) { _, next in
+      options.clearFilters()
+      selectedTask = nil
+      showAttention = false
+      client.refreshTasks(next)
+    }
   }
 
   private var paneHeader: some View {
@@ -86,14 +101,17 @@ struct TaskWorkspaceView: View {
       } label: {
         Image(systemName: "rectangle.split.2x1")
       }
-      .help("Board")
+      .help("Board").accessibilityLabel("Board")
       Button {
         mode = .list
       } label: {
         Image(systemName: "rectangle.split.1x2")
       }
-      .help("List")
-      Image(systemName: "xmark")
+      .help("List").accessibilityLabel("List")
+      Button(action: onClose) {
+        Image(systemName: "xmark")
+      }
+      .help("Close tasks").accessibilityLabel("Close tasks")
     }
     .font(.system(size: MacTheme.TypeScale.label, weight: .medium)).foregroundStyle(
       MacTheme.secondary
@@ -176,7 +194,7 @@ struct TaskWorkspaceView: View {
   /// The one primary of the surface (`TaskNewTaskPlace` says where it goes).
   private var newTaskButton: some View {
     Button {
-      showNewTask = true
+      newTaskTarget = NewTaskTarget(id: workspaceId)
     } label: {
       Label("New task", systemImage: "plus")
     }
@@ -210,16 +228,18 @@ struct TaskWorkspaceView: View {
       } else {
         ForEach(ready, id: \.taskId) { task in
           Button(TaskPresentation.dispatchLabel(task)) { client.dispatchTask(task) }
+            .disabled(client.isTaskInFlight(task))
         }
       }
     } label: {
       TaskToolbarLabel("Dispatch", icon: "paperplane", showsTitle: showsTitle)
     }.menuIndicator(.hidden).buttonStyle(.plain).fixedSize().disabled(!client.connected)
+      .accessibilityLabel("Dispatch")
   }
 
   private func openTask(_ task: TaskRecord) {
     client.refreshTask(workspaceId: task.workspaceId, taskId: task.taskId)
-    selectedTask = SelectedTask(id: task.taskId)
+    selectedTask = SelectedTask(key: TaskKey(task))
   }
 
   private func openAttentionPane(_ paneId: String) {

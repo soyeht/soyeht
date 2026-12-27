@@ -36,7 +36,6 @@ struct TaskListHeader: View {
       heading("OWNER", width: DesignTokens.Layout.taskListOwnerWidth)
       heading("WORKTREE", width: DesignTokens.Layout.taskListWorktreeWidth)
       heading("", width: DesignTokens.Layout.taskListCommentsWidth)
-      heading("UPDATED", width: DesignTokens.Layout.taskListUpdatedWidth)
     }.padding(EdgeInsets(top: 2, leading: 12, bottom: 6, trailing: 12))
   }
 
@@ -61,8 +60,6 @@ struct TaskListGroup: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: MacTheme.Space.x8) {
-        Image(systemName: "chevron.down").font(
-          .system(size: MacTheme.TypeScale.caption, weight: .semibold))
         Text(title.uppercased())
           .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold)).tracking(0.8)
         Text("\(tasks.count)").font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .bold))
@@ -83,51 +80,59 @@ struct TaskListGroup: View {
 struct TaskListRow: View {
   let task: TaskRecord
   let ownerName: String?
-  let commentCount: Int
+  let commentCount: Int?
   let open: (TaskRecord) -> Void
   @State private var hovered = false
 
   var body: some View {
-    HStack(spacing: MacTheme.Space.x12) {
-      Text(task.taskId).font(MacTheme.mono(MacTheme.TypeScale.small, weight: .bold))
-        .foregroundStyle(MacTheme.muted).frame(
-          width: DesignTokens.Layout.taskListKeyWidth, alignment: .leading)
-      VStack(alignment: .leading, spacing: MacTheme.Space.x3) {
-        Text(task.title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
-          .foregroundStyle(MacTheme.ink).lineLimit(1)
-        HStack(spacing: MacTheme.Space.x5) {
-          Circle().fill(task.state.color).frame(width: 5, height: 5)
-          Text(task.phrase)
-            .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-            .foregroundStyle(MacTheme.secondary).lineLimit(1)
-        }
-      }.frame(
-        minWidth: DesignTokens.Layout.taskListTitleMinimumWidth, maxWidth: .infinity,
-        alignment: .leading)
-      TaskStateChip(state: task.state).frame(
-        width: DesignTokens.Layout.taskListStateWidth, alignment: .leading)
-      TaskPriorityChip(priority: task.priority).frame(
-        width: DesignTokens.Layout.taskListPriorityWidth, alignment: .leading)
-      TaskOwnerChip(name: ownerName).frame(
-        width: DesignTokens.Layout.taskListOwnerWidth, alignment: .leading)
-      Text(task.worktree?.branch ?? "—")
-        .font(MacTheme.mono(MacTheme.TypeScale.small, weight: .medium))
-        .foregroundStyle(MacTheme.muted).lineLimit(1).frame(
-          width: DesignTokens.Layout.taskListWorktreeWidth, alignment: .leading)
-      Label("\(commentCount)", systemImage: "message")
-        .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .semibold))
-        .foregroundStyle(MacTheme.muted).frame(
-          width: DesignTokens.Layout.taskListCommentsWidth, alignment: .leading)
-      Text("—").font(MacTheme.mono(MacTheme.TypeScale.small, weight: .medium))
-        .foregroundStyle(MacTheme.muted).frame(
-          width: DesignTokens.Layout.taskListUpdatedWidth, alignment: .leading)
+    Button {
+      open(task)
+    } label: {
+      HStack(spacing: MacTheme.Space.x12) {
+        Text(task.taskId).font(MacTheme.mono(MacTheme.TypeScale.small, weight: .bold))
+          .foregroundStyle(MacTheme.muted).frame(
+            width: DesignTokens.Layout.taskListKeyWidth, alignment: .leading)
+        VStack(alignment: .leading, spacing: MacTheme.Space.x3) {
+          Text(task.title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
+            .foregroundStyle(MacTheme.ink).lineLimit(1)
+          HStack(spacing: MacTheme.Space.x5) {
+            Circle().fill(MacTheme.color(for: TaskPresentation.indicator(task))).frame(
+              width: DesignTokens.Layout.taskDot, height: DesignTokens.Layout.taskDot)
+            Text(TaskPresentation.statusLine(task))
+              .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+              .foregroundStyle(MacTheme.secondary).lineLimit(1)
+          }
+        }.frame(
+          minWidth: DesignTokens.Layout.taskListTitleMinimumWidth, maxWidth: .infinity,
+          alignment: .leading)
+        TaskStateChip(state: task.state).frame(
+          width: DesignTokens.Layout.taskListStateWidth, alignment: .leading)
+        TaskPriorityChip(priority: task.priority).frame(
+          width: DesignTokens.Layout.taskListPriorityWidth, alignment: .leading)
+        TaskOwnerChip(name: ownerName).frame(
+          width: DesignTokens.Layout.taskListOwnerWidth, alignment: .leading)
+        Text(task.worktree?.branch ?? "—")
+          .font(MacTheme.mono(MacTheme.TypeScale.small, weight: .medium))
+          .foregroundStyle(MacTheme.muted).lineLimit(1).frame(
+            width: DesignTokens.Layout.taskListWorktreeWidth, alignment: .leading)
+        // The stack keeps the column when there is no count to show.
+        HStack(spacing: 0) { TaskCommentCount(count: commentCount) }
+          .foregroundStyle(MacTheme.muted).frame(
+            width: DesignTokens.Layout.taskListCommentsWidth, alignment: .leading)
+      }
+      .padding(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
+      .background(
+        hovered ? MacTheme.well : Color.clear,
+        in: RoundedRectangle(cornerRadius: MacTheme.Radius.compact)
+      )
+      .contentShape(Rectangle())
     }
-    .padding(EdgeInsets(top: 5, leading: 12, bottom: 5, trailing: 12))
-    .background(
-      hovered ? MacTheme.well : Color.clear,
-      in: RoundedRectangle(cornerRadius: MacTheme.Radius.compact)
-    )
-    .contentShape(Rectangle()).onTapGesture { open(task) }
+    .buttonStyle(.plain)
+    // Space presses a button; the Return key opens a card of the board too.
+    .onKeyPress(.return) {
+      open(task)
+      return .handled
+    }
     .onHover { hovered = $0 }
   }
 }

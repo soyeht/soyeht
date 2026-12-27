@@ -5,7 +5,7 @@ import SwiftUI
 struct NewTaskSheet: View {
   @Bindable var client: EngineClient
   let workspaceId: String
-  @Binding var isPresented: Bool
+  let close: () -> Void
   @State private var title = ""
   @State private var description = ""
   @State private var mustNotChange = ""
@@ -21,6 +21,7 @@ struct NewTaskSheet: View {
   @State private var showHowToVerify = false
   @State private var submitting = false
   @State private var failure: String?
+  @State private var shown = Shown()
 
   private var valid: Bool {
     missingRequiredFields.isEmpty && (workspaceDefault || !harness.isEmpty)
@@ -60,7 +61,8 @@ struct NewTaskSheet: View {
       }
     }
     .background(MacTheme.face).foregroundStyle(MacTheme.ink)
-    .closesOnEscape { isPresented = false }
+    .closesOnEscape(close)
+    .onDisappear { shown.isOpen = false }
     .onAppear { client.refreshHarnesses() }
     .onChange(of: harness) { _, value in
       model = ""
@@ -78,20 +80,18 @@ struct NewTaskSheet: View {
           .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
       }
       Spacer()
-      TaskSheetCloseButton { isPresented = false }
+      TaskSheetCloseButton(action: close)
     }
   }
 
   @ViewBuilder private var fields: some View {
     TaskField(client: client, title: "Title · required", text: $title)
     TaskEditor(
-      client: client, title: "Description · required", text: $description, showsAccessories: true,
+      client: client, title: "Description · required", text: $description,
       accessoryAction: { showHowToVerify = true }
     )
     .popover(isPresented: $showHowToVerify, arrowEdge: .bottom) { verificationEditor }
-    TaskEditor(
-      client: client, title: "Must not change · required", text: $mustNotChange,
-      showsAccessories: true)
+    TaskEditor(client: client, title: "Must not change · required", text: $mustNotChange)
     runnerOptions
     // A Mac set to show its scroll bars always would cut a gutter into the form.
     taskOptions.forceEnclosingOverlayScrollers()
@@ -243,6 +243,7 @@ struct NewTaskSheet: View {
       TextEditor(text: $howToVerify).font(MacTheme.ui(MacTheme.TypeScale.caption))
         .scrollContentBackground(.hidden).floatingField(textArea: true).frame(height: 112)
         .keepsHostPathsOut(of: $howToVerify, for: client)
+        .accessibilityLabel("How to verify · optional")
     }.padding(MacTheme.Space.x18).frame(width: 360).background(MacTheme.face)
   }
 
@@ -269,6 +270,11 @@ struct NewTaskSheet: View {
     }.padding(.top, MacTheme.Space.x6)
   }
 
+  /// Whether the form is still on the screen, for an answer that arrives after it was closed.
+  private final class Shown {
+    var isOpen = true
+  }
+
   private func toggleDependency(_ taskId: String) {
     if dependencies.contains(taskId) {
       dependencies.remove(taskId)
@@ -284,7 +290,8 @@ struct NewTaskSheet: View {
     let executor = TaskExecutor(
       workspaceDefault: workspaceDefault,
       harness: workspaceDefault ? nil : harness,
-      model: model.nilIfEmpty, effort: effort.nilIfEmpty,
+      model: workspaceDefault ? nil : model.nilIfEmpty,
+      effort: workspaceDefault ? nil : effort.nilIfEmpty,
       permissionMode: workspaceDefault ? nil : permissionMode)
     Task { @MainActor in
       do {
@@ -293,11 +300,16 @@ struct NewTaskSheet: View {
           howToVerify: howToVerify.nilIfEmpty, mustNotChange: mustNotChange,
           executor: executor, priority: priority, createWorktree: createWorktree,
           dependencies: dependencies.sorted(), dispatch: dispatch)
-        isPresented = false
+        // The answer to a closed form must not close the one opened after it.
+        if shown.isOpen { close() }
       } catch {
         submitting = false
         // The window's own alert would wait behind this sheet.
-        failure = error.localizedDescription
+        if shown.isOpen {
+          failure = error.localizedDescription
+        } else {
+          client.problem = error.localizedDescription
+        }
       }
     }
   }

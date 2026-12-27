@@ -4,6 +4,7 @@ import SwiftUI
 
 struct TaskBoard: View {
   @Bindable var client: EngineClient
+  let workspaceId: String
   let tasks: [TaskRecord]
   /// The columns to draw.
   let states: [TaskState]
@@ -14,7 +15,8 @@ struct TaskBoard: View {
       HStack(alignment: .top, spacing: MacTheme.Space.x16) {
         ForEach(states, id: \.rawValue) { state in
           TaskColumn(
-            client: client, state: state, tasks: tasks.filter { $0.state == state }, open: open)
+            client: client, workspaceId: workspaceId, state: state,
+            tasks: tasks.filter { $0.state == state }, open: open)
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }.scrollIndicators(.never)
@@ -23,6 +25,7 @@ struct TaskBoard: View {
 
 struct TaskColumn: View {
   @Bindable var client: EngineClient
+  let workspaceId: String
   let state: TaskState
   let tasks: [TaskRecord]
   let open: (TaskRecord) -> Void
@@ -36,25 +39,34 @@ struct TaskColumn: View {
           .padding(.horizontal, MacTheme.Space.x7).padding(.vertical, MacTheme.Space.x1)
           .background(MacTheme.well, in: Capsule())
         Spacer()
-        Image(systemName: "plus").font(.system(size: MacTheme.TypeScale.control, weight: .semibold))
-          .foregroundStyle(MacTheme.muted)
       }.foregroundStyle(MacTheme.secondary).padding(.horizontal, MacTheme.Space.x4)
       ForEach(tasks, id: \.taskId) { task in
         TaskCard(
           task: task, ownerName: client.ownerName(of: task),
           commentCount: client.commentCount(of: task)
         )
-        .onTapGesture { open(task) }.draggable(task.taskId)
+        // Not a button: a button keeps the press a drag starts with.
+        .onTapGesture { open(task) }
+        .focusable(interactions: .activate)
+        .onKeyPress(keys: [.return, .space]) { _ in
+          open(task)
+          return .handled
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { open(task) }
+        .draggable(TaskKey(task).text)
       }
       Spacer(minLength: 40)
     }
     .taskColumnFrame()
-    .dropDestination(for: String.self) { ids, _ in move(ids.first) }
+    .dropDestination(for: String.self) { dropped, _ in move(dropped.first) }
   }
 
-  private func move(_ taskId: String?) -> Bool {
-    guard let taskId, let task = client.tasks.first(where: { $0.taskId == taskId }),
-      task.state != state
+  private func move(_ dropped: String?) -> Bool {
+    guard
+      let task = client.tasks(in: workspaceId).first(where: { TaskKey($0).text == dropped }),
+      task.state != state, !client.isTaskInFlight(task)
     else { return false }
     client.moveTask(task, to: state, reason: ClientPolicy.taskMoveReason)
     return true
@@ -64,7 +76,7 @@ struct TaskColumn: View {
 struct TaskCard: View {
   let task: TaskRecord
   let ownerName: String?
-  let commentCount: Int
+  let commentCount: Int?
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x7) {
@@ -103,8 +115,7 @@ struct TaskCard: View {
             .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium)).lineLimit(1)
         }
         Spacer()
-        Label("\(commentCount)", systemImage: "message")
-          .font(MacTheme.ui(MacTheme.TypeScale.micro, weight: .semibold))
+        TaskCommentCount(count: commentCount)
       }.foregroundStyle(MacTheme.muted)
     }
     .padding(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))

@@ -398,7 +398,6 @@
     "taskListOwnerWidth": 120,
     "taskListWorktreeWidth": 90,
     "taskListCommentsWidth": 40,
-    "taskListUpdatedWidth": 90,
     "taskListTitleMinimumWidth": 220,
     "taskEditorHeight": 96,
     "taskFieldHeight": 40,
@@ -416,7 +415,6 @@
     "chevron": 11,
     "taskToolbarIcon": 13,
     "taskToolbarChevron": 10,
-    "taskSheetMore": 16,
     "chipChevron": 8
   },
   "usageRing": {
