@@ -29,28 +29,26 @@ impl Delimiter {
 /// The text with its open spans closed.
 pub(super) fn close(text: &str) -> String {
     let mut open: Vec<(Delimiter, usize)> = Vec::new();
-    let mut fence: Option<char> = None;
+    let mut fence: Option<(char, usize)> = None;
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
         let trimmed = line.trim_start();
-        let marker = ['`', '~']
-            .into_iter()
-            .find(|&c| trimmed.starts_with(&c.to_string().repeat(3)));
-        match (fence, marker) {
-            (Some(opened), Some(marker)) if opened == marker => {
-                if trimmed.trim_start_matches(marker).trim().is_empty() {
-                    fence = None;
-                }
+        let run = fence_run(trimmed);
+        match (fence, run) {
+            (Some((opened, length)), Some((marker, count, rest)))
+                if opened == marker && count >= length && rest.trim().is_empty() =>
+            {
+                fence = None;
             }
             (Some(_), _) => {}
-            (None, Some(marker)) => {
+            (None, Some((marker, count, rest))) if marker != '`' || !rest.contains('`') => {
                 open.clear();
-                fence = Some(marker);
+                fence = Some((marker, count));
             }
-            (None, None) if trimmed.is_empty() => open.clear(),
-            (None, None) => scan(line, start, &mut open),
+            (None, _) if trimmed.is_empty() => open.clear(),
+            (None, _) => scan(line, start, &mut open),
         }
     }
     if fence.is_some() {
@@ -64,9 +62,32 @@ pub(super) fn close(text: &str) -> String {
         open.pop();
     }
     for (delimiter, _) in open.iter().rev() {
-        closed.push_str(&delimiter.text());
+        match delimiter {
+            Delimiter::Code(length) => {
+                let trailing = closed.bytes().rev().take_while(|&b| b == b'`').count();
+                let needed = if trailing < *length {
+                    length - trailing
+                } else {
+                    *length
+                };
+                for _ in 0..needed {
+                    closed.push('`');
+                }
+            }
+            _ => closed.push_str(&delimiter.text()),
+        }
     }
     closed
+}
+
+fn fence_run(trimmed: &str) -> Option<(char, usize, &str)> {
+    let marker = trimmed.chars().next()?;
+    if marker != '`' && marker != '~' {
+        return None;
+    }
+    let rest = trimmed.trim_start_matches(marker);
+    let length = trimmed.len() - rest.len();
+    (length >= 3).then_some((marker, length, rest))
 }
 
 /// Tracks the delimiters of one line; `base` is the line's offset in the whole text.
@@ -103,6 +124,14 @@ fn scan(line: &str, base: usize, open: &mut Vec<(Delimiter, usize)>) {
                     Delimiter::Strike
                 };
                 toggle(open, delimiter, base + position, before, after);
+                run
+            }
+            '*' if run == 3 => {
+                if before.is_some_and(|c| !c.is_whitespace())
+                    && let Some(pos) = open.iter().rposition(|&(d, _)| d == Delimiter::Bold)
+                {
+                    open.remove(pos);
+                }
                 run
             }
             _ => run,

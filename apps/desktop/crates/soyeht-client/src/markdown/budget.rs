@@ -192,7 +192,7 @@ fn skip_runs(runs: &[Run], drop: usize) -> Vec<Run> {
     let mut kept = Vec::new();
     for run in runs {
         let start = run.text.ceil_char_boundary(left.min(run.text.len()));
-        left -= start;
+        left = left.saturating_sub(start);
         if start < run.text.len() {
             kept.push(Run {
                 text: run.text[start..].to_owned(),
@@ -296,11 +296,16 @@ fn cut_runs(runs: &[Run], room: usize) -> Vec<Run> {
             break;
         }
         let end = char_boundary(&run.text, left);
+        if end > 0 {
+            kept.push(Run {
+                text: run.text[..end].to_owned(),
+                style: run.style.clone(),
+            });
+        }
+        if end < run.text.len() {
+            break;
+        }
         left -= end;
-        kept.push(Run {
-            text: run.text[..end].to_owned(),
-            style: run.style.clone(),
-        });
     }
     kept
 }

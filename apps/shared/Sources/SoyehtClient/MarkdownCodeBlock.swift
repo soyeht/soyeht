@@ -28,15 +28,16 @@ struct MarkdownCodeBlockView: View {
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
       // The code is drawn a group of lines at a time, so a block that is still arriving lays out
-      // its last group again and not all the code it has.
+      // its last group again and not all the code it has. Code blocks never link addresses or
+      // file references (ADR 0087).
       let groups = Array(MarkdownReply.lineGroups(ofCode: text).enumerated())
       VStack(alignment: .leading, spacing: 0) {
         ForEach(groups, id: \.offset) { _, group in
-          MarkdownLineView(runs: [MarkdownRun(group)], bold: false, fills: false, look: look)
-            .equatable()
+          Text(verbatim: group)
         }
       }
       .font(style.monoFont)
+      .foregroundStyle(look.ink)
       .padding(.vertical, PaneInteriorMetrics.rowSpacing)
       .padding(.leading, PaneInteriorMetrics.rowSpacing)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)

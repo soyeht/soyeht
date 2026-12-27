@@ -223,10 +223,12 @@ impl Builder {
             TagEnd::Paragraph => self.end_paragraph(),
             TagEnd::Heading(level) => {
                 let runs = std::mem::take(&mut self.runs);
-                self.push_block(Block::Heading {
-                    level: heading_level(level),
-                    runs,
-                });
+                if !runs.is_empty() {
+                    self.push_block(Block::Heading {
+                        level: heading_level(level),
+                        runs,
+                    });
+                }
             }
             TagEnd::CodeBlock => self.end_code(),
             TagEnd::HtmlBlock => {
@@ -324,7 +326,8 @@ impl Builder {
         }
     }
 
-    /// Takes the link off the runs of a link that names itself, then merges what became equal.
+    /// Takes the link off the runs of a link that names itself or another host, then merges what
+    /// became equal.
     fn end_link(&mut self) {
         let start = self.link_starts.pop().unwrap_or(0).min(self.runs.len());
         let Some(Some(address)) = self.links.pop() else {
@@ -334,7 +337,8 @@ impl Builder {
             .iter()
             .map(|run| run.text.as_str())
             .collect();
-        if text == address {
+        let different_host = web_host(&text).is_some_and(|shown| web_host(&address) != Some(shown));
+        if text == address || different_host {
             for run in &mut self.runs[start..] {
                 run.style.link = None;
             }
@@ -427,6 +431,26 @@ fn allowed(address: &str) -> Option<String> {
         .iter()
         .any(|scheme| lower.starts_with(scheme))
         .then(|| address.to_owned())
+}
+
+/// The lowercase host of an `http://` or `https://` address, when `text` is one on its own. A
+/// browser reads `\` as `/`, so it ends the host too.
+fn web_host(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if trimmed.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let rest = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))?;
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let host = match host_port.strip_prefix('[') {
+        Some(inside) => inside.split(']').next().unwrap_or_default(),
+        None => host_port.split(':').next().unwrap_or_default(),
+    };
+    (!host.is_empty()).then(|| host.to_owned())
 }
 
 /// What names the `index`th paragraph or heading of the reply `owner` (see `agent::owner_of`):

@@ -70,4 +70,37 @@
     let live = MarkdownAttributedString.make(runs, style: style)
     #expect(live.runs.allSatisfy { $0.link == URL(string: "https://example.com") })
   }
+
+  /// A code block draws no web or file links even inside a workspace reply.
+  @MainActor @Test func aCodeBlockDrawsNoLinksEvenWithAWorkspace() throws {
+    PaneInteriorRendering.registerFonts()
+    let theme = TerminalColorTheme.neoMilk
+    let style = AgentConversationStyle.pane(SoyehtThemeColorSet(palette: theme.palette))
+    let blocks = MarkdownReply.parse("```sh\ncurl https://example.com\ncat src/main.rs:12\n```")
+    let view = MarkdownBlocksView(blocks: blocks, workspaceId: "w", style: style)
+      .frame(width: 360, height: 100, alignment: .topLeading)
+      .background(style.face)
+    let bitmap = try #require(
+      PaneInteriorRendering.bitmap(view, size: CGSize(width: 360, height: 100)))
+    let pixels = PaneInteriorRendering.histogram(bitmap)
+    #expect(PaneInteriorRendering.share(of: theme.palette.accent, in: pixels) == 0)
+  }
+
+  /// Streaming chunks do not push finished replies out of the cache, and parseCount still tracks
+  /// cache misses.
+  @Test func streamingRepliesDoNotEvictFinishedRepliesFromTheCache() {
+    let finished = "settled-reply-\(UUID().uuidString)"
+    _ = MarkdownReplyCache.blocks(for: finished, streaming: false)
+    let afterFinished = MarkdownReplyCache.parseCount
+    var lastChunk = ""
+    for step in 1...600 {
+      lastChunk = "stream-chunk-\(step)-\(UUID().uuidString)"
+      _ = MarkdownReplyCache.blocks(for: lastChunk, streaming: true)
+    }
+    let afterStream = MarkdownReplyCache.parseCount
+    #expect(afterStream == afterFinished + 600)
+    _ = MarkdownReplyCache.blocks(for: finished, streaming: false)
+    _ = MarkdownReplyCache.blocks(for: lastChunk, streaming: true)
+    #expect(MarkdownReplyCache.parseCount == afterStream)
+  }
 #endif

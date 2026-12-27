@@ -14,15 +14,24 @@ enum MarkdownReplyCache {
     return cache
   }()
 
+  /// A small separate cache for replies still arriving, so streaming chunks neither evict
+  /// finished replies nor retain hundreds of partial snapshots.
+  private nonisolated(unsafe) static let streamingCache: NSCache<NSString, Parsed> = {
+    let cache = NSCache<NSString, Parsed>()
+    cache.countLimit = 16
+    return cache
+  }()
+
   /// How many replies were parsed rather than found, for the tests that bound the work.
   private(set) nonisolated(unsafe) static var parseCount = 0
 
   static func blocks(for text: String, streaming: Bool) -> [MarkdownBlock] {
-    let key = (streaming ? "s" : "f") + text as NSString
-    if let known = cache.object(forKey: key) { return known.blocks }
+    let store = streaming ? streamingCache : cache
+    let key = text as NSString
+    if let known = store.object(forKey: key) { return known.blocks }
     parseCount += 1
     let parsed = MarkdownReply.parse(text, streaming: streaming)
-    cache.setObject(Parsed(parsed), forKey: key)
+    store.setObject(Parsed(parsed), forKey: key)
     return parsed
   }
 }
