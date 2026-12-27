@@ -33,11 +33,23 @@ off to on; a person's earlier choice is kept, and the first run asks macOS for p
 desktop can be switched off with `SOYEHT_NOTIFICATIONS=off` until it has a settings store.
 
 **The window raises it.** `Workbench` asks `attention::requests` after each batch of engine
-events. A new request becomes a notification when GPUI says no window of the application has
-keyboard focus (`App::active_window`). The environment variable `SOYEHT_NOTIFICATIONS=off`
+events. A new request becomes a notification when neither this process's window
+(`App::active_window`, which sees only its own process) nor another process's window of the same
+profile is active. The environment variable `SOYEHT_NOTIFICATIONS=off`
 turns it off for a run. The desktop has no switch in Preferences: it has no place for settings of
 its own yet, and both systems let a person silence an application in their own settings. The
 switch follows when such a place exists.
+
+**Multiple windows.** Launching the app again opens a second process on the same engine, so
+lock files in the profile's preferences folder coordinate posting without touching the engine.
+The first process with a notification to post takes the poster lock and keeps it until it ends;
+others keep advancing their cursor and withdrawing settled notifications, but post nothing until
+the holder ends. Each process also holds an active-window lock while its window is active and
+drops it when deactivated, and the poster asks for it before posting, so a window behind never
+notifies while another is in front. There are two of these files, because the window that comes to
+the front can be told so before the one behind it is. When the folder is unusable
+or the file system has no locks, the failure is logged once by kind and the process posts as
+before.
 
 **A seam with one shape.** `os_notify` in `soyeht-desktop` has `show` and `Shown::wait`, the
 same on every system. Linux and Windows use the `notify-rust` crate (MIT or Apache-2.0, actively
