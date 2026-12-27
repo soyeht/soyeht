@@ -56,9 +56,12 @@ it cannot be checked on the Mac and Windows from this change.
 
 **The start asks the service first.** `autostart::ensure` runs, in order: the engine answers
 (done); an uninstall record is new (stop, ADR 0131); the window's `desktop-start.lock` (a window
-that does not get it waits); the engine answers (done); if `service status` says registered,
-`service start` and wait for the endpoint;
-otherwise, or if `service start` failed, the detached start of ADR 0102.
+that does not get it waits); the engine answers (done); remove any stale `data-is-newer` note;
+if `service status` says registered, `service start` and wait for the endpoint;
+otherwise, or if `service start` failed, the detached start of ADR 0102. While waiting for the
+engine in either path, a `data-is-newer` note written by an engine that refused a newer database
+ends the wait at the next poll with an upgrade message instead of timing out or reporting an early
+exit; an engine that answers takes precedence.
 
 The contract says the app must not fall back when the service start fails. This keeps that for a
 start that was **accepted** and did not bring the engine up in time (an error, no second engine),

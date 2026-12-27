@@ -46,6 +46,10 @@ struct Fake {
     started: RefCell<Vec<String>>,
     /// The supervisor each started program was told to restart.
     restart: RefCell<Vec<Option<PathBuf>>>,
+    /// A `data-is-newer` note present before the start (cleared before asking or spawning).
+    note_present: Cell<bool>,
+    /// A `data-is-newer` note written once this many pauses have passed.
+    note_after: Option<u32>,
 }
 
 impl Fake {
@@ -74,6 +78,8 @@ impl Fake {
             locked: Cell::new(false),
             started: RefCell::new(Vec::new()),
             restart: RefCell::new(Vec::new()),
+            note_present: Cell::new(false),
+            note_after: None,
         }
     }
 
@@ -179,6 +185,17 @@ impl Host for Fake {
         self.pauses.set(self.pauses.get() + 1);
         self.stop_after
             .is_none_or(|after| self.pauses.get() < after)
+    }
+
+    fn clear_newer_data_note(&self) {
+        self.note_present.set(false);
+    }
+
+    fn data_is_newer(&self) -> bool {
+        self.note_present.get()
+            || self
+                .note_after
+                .is_some_and(|after| self.pauses.get() >= after)
     }
 }
 
@@ -732,8 +749,42 @@ fn the_log_keeps_the_kind_and_the_message_names_no_path() {
         StartError::MissingProgram("soyeht-engine"),
         StartError::Exited("soyeht-ptyd"),
         StartError::Directory(io::ErrorKind::NotFound),
+        StartError::DataIsNewer,
         error,
     ] {
         assert!(!error.to_string().contains('/'), "{error}");
     }
+    assert_eq!(StartError::DataIsNewer.failure_kind(), "data_is_newer");
+    assert_eq!(
+        StartError::DataIsNewer.to_string(),
+        "This Soyeht is older than the data on this computer. \
+         Install the latest version to open it. Your data was not changed."
+    );
+}
+
+#[test]
+fn newer_data_note_ends_service_and_detached_waits_and_stale_or_live_engine_wins() {
+    let mut service = registered();
+    service.note_after = Some(2);
+    assert_eq!(ensure(&plan(), &service), Err(StartError::DataIsNewer));
+    assert_eq!(service.pauses.get(), 2);
+    assert!(service.started().is_empty());
+    let mut detached = Fake::new();
+    detached.supervisor_up.set(true);
+    detached.exits = true;
+    detached.note_after = Some(0);
+    assert_eq!(ensure(&plan(), &detached), Err(StartError::DataIsNewer));
+    assert_eq!(detached.pauses.get(), 0);
+    let mut stale = Fake::new();
+    stale.note_present.set(true);
+    stale.engine_after = Some(2);
+    assert_eq!(ensure(&plan(), &stale), Ok(()));
+    let mut stale_service = registered();
+    stale_service.note_present.set(true);
+    stale_service.engine_after_service = true;
+    ensured_without_starting(&stale_service);
+    let mut engine_wins = registered();
+    engine_wins.engine_after = Some(2);
+    engine_wins.note_after = Some(2);
+    ensured_without_starting(&engine_wins);
 }
