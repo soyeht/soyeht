@@ -54,18 +54,20 @@ final class PhoneAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
   /// The system keeps a background launch alive until this returns, so an answer is
   /// awaited here rather than in a detached task.
   private func respond(info: [String: String], action: String, title: String) async {
-    model.resume()
+    model.loadCredential(quiet: true)
     let route = PushNotificationRoute(
       userInfo: ["soyeht": info], actionIdentifier: action, engineId: model.client?.engineId)
     switch route {
     case .answer(let paneId, let requestId, let optionId):
+      model.resume()
       await model.answerFromNotification(
         paneId: paneId, requestId: requestId, optionId: optionId,
         retry: PhoneNotice(title: title, info: info))
     case .open(_, let paneId):
+      model.resume()
       model.requestedPaneId = paneId
     case .ignore:
-      break
+      model.stopIfBackgroundIdle()
     }
   }
 }

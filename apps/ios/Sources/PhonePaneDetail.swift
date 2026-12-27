@@ -190,9 +190,10 @@ struct PhoneTerminalPane: View {
         .padding(.horizontal, PaneInteriorMetrics.phoneInset)
     }
     PhoneTerminal(
-      client: client, claimsKeyboardFocus: claimsKeyboard, fontStore: fontStore,
-      sizeMode: sizeChoice, claimedPane: claimsSize ? pane.paneId : nil
+      client: client, paneId: pane.paneId, claimsKeyboardFocus: claimsKeyboard,
+      fontStore: fontStore, sizeMode: sizeChoice, claimedPane: claimsSize ? pane.paneId : nil
     )
+    .id(pane.paneId)
     .modifier(PhonePaneSizeHolding(client: client, paneId: pane.paneId, choice: sizeChoice))
     if let gap = client.gapText(for: pane.paneId) {
       Label(gap, systemImage: "exclamationmark.triangle").font(.caption)
@@ -389,6 +390,7 @@ struct PhoneWebPane: View {
           .frame(maxWidth: 260)
       }
       .buttonStyle(.borderedProminent)
+      .disabled(pane.url?.isEmpty != false)
       Text(WebPaneCaption.explanation(for: pane))
         .font(.footnote)
         .foregroundStyle(PhonePalette.secondary)
@@ -400,7 +402,7 @@ struct PhoneWebPane: View {
   }
 
   private func openOnMac() {
-    guard let url = pane.url else { return }
+    guard let url = pane.url, !url.isEmpty else { return }
     Task {
       do {
         _ = try await client.navigateWeb(paneId: pane.paneId, url: url)
