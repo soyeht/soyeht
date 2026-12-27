@@ -1,0 +1,153 @@
+use super::tests::{open_and_fill_task, sample_task};
+use super::*;
+use crate::workbench::machines::testing;
+use gpui::TestAppContext;
+use serde_json::json;
+use soyeht_client::Snapshot;
+use soyeht_protocol::{Task, Workspace};
+
+fn setup(this: &mut Workbench, cx: &mut Context<Workbench>) {
+    let ws = |id: &str| -> Workspace {
+        let p = format!("/{id}");
+        testing::typed(
+            json!({"workspaceId": id, "name": id, "path": p, "order": 0, "layout": null}),
+        )
+    };
+    let task = Task {
+        workspace_id: "a".into(),
+        state: TaskState::Todo,
+        ..sample_task()
+    };
+    testing::tell(
+        this,
+        vec![Event::Connected(Snapshot {
+            workspaces: vec![ws("a"), ws("b")],
+            tasks: vec![serde_json::to_value(task).unwrap()],
+            ..Snapshot::default()
+        })],
+        cx,
+    );
+}
+
+/// The ticket of the comment sent last.
+fn last_comment(this: &Workbench) -> u64 {
+    let sent = this.sent.last();
+    let Some(Command::CommentTask { ticket, .. }) = sent else {
+        panic!("a comment was expected, not {sent:?}");
+    };
+    *ticket
+}
+
+#[gpui::test]
+fn task_form_workspace_verify_comment_and_in_flight_guards(cx: &mut TestAppContext) {
+    testing::window(cx, false).update(cx, |this, cx| {
+        setup(this, cx);
+        this.open_task("a", "WS-1", cx);
+        (this.tasks_ui.attention, this.tasks_ui.dispatch_menu) = (true, true);
+        open_and_fill_task(this, cx);
+        let how = this.tasks_ui.form.as_ref().unwrap().how_to_verify.clone();
+        how.update(cx, |f, cx| f.replace("Run tests", cx));
+        this.select_workspace("b", cx);
+        assert!(this.tasks_ui.selected.is_none() && !this.tasks_ui.attention);
+        assert!(!this.tasks_ui.dispatch_menu);
+        testing::tell(this, vec![Event::Disconnected("offline".into())], cx);
+        let before = this.sent.len();
+        this.submit_new_task(false, cx);
+        assert_eq!(this.sent.len(), before);
+        setup(this, cx);
+        this.select_workspace("b", cx);
+        this.submit_new_task(false, cx);
+        let Some(Command::CreateTask { task, ticket }) = this.sent.last().cloned() else {
+            panic!("expected CreateTask");
+        };
+        assert_eq!(task.workspace_id, "a");
+        assert_eq!(task.how_to_verify.as_deref(), Some("Run tests"));
+        let err = Event::Problem {
+            cause: "refused".into(),
+            message: "Bad task".into(),
+        };
+        testing::tell(this, vec![Event::OpenFailed { ticket }, err], cx);
+        assert_eq!(
+            this.tasks_ui.form.as_ref().unwrap().error.as_deref(),
+            Some("Bad task")
+        );
+
+        this.select_workspace("a", cx);
+        this.open_task("a", "WS-1", cx);
+        let n = this.sent.len();
+        this.submit_task_comment(cx);
+        assert_eq!(this.sent.len(), n);
+        let field = this.tasks_ui.open_comment().unwrap().field.clone();
+        field.update(cx, |f, cx| f.replace("Note", cx));
+        this.submit_task_comment(cx);
+        let ticket = last_comment(this);
+        let n = this.sent.len();
+        this.submit_task_comment(cx);
+        assert_eq!(this.sent.len(), n);
+        testing::tell(this, vec![Event::OpenFailed { ticket }], cx);
+        // What was typed stays, whatever is shown in between.
+        this.select_workspace("b", cx);
+        this.select_workspace("a", cx);
+        this.open_task("a", "WS-1", cx);
+        assert_eq!(field.read(cx).draft().text(), "Note");
+        this.submit_task_comment(cx);
+        let t2 = last_comment(this);
+        testing::tell(this, vec![Event::TaskCommented { ticket: t2 }], cx);
+        assert!(field.read(cx).draft().text().is_empty());
+        field.update(cx, |f, cx| f.replace("One", cx));
+        this.submit_task_comment(cx);
+        let ticket = last_comment(this);
+        field.update(cx, |f, cx| f.replace("One more", cx));
+        testing::tell(this, vec![Event::TaskCommented { ticket }], cx);
+        assert!(!field.read(cx).draft().text().is_empty(), "typed since");
+
+        this.dispatch_task("a", "WS-1", cx);
+        let d1 = this.sent.len();
+        this.dispatch_task("a", "WS-1", cx);
+        assert_eq!(this.sent.len(), d1);
+        testing::tell(this, vec![Event::Disconnected("lost".into())], cx);
+        setup(this, cx);
+        let d2 = this.sent.len();
+        this.dispatch_task("a", "WS-1", cx);
+        assert_eq!(this.sent.len(), d2 + 1);
+        this.move_task("a", "WS-1", TaskState::Cancelled, cx);
+        let m1 = this.sent.len();
+        this.move_task("a", "WS-1", TaskState::Cancelled, cx);
+        assert_eq!(this.sent.len(), m1);
+        let fail = Event::TaskMoveFailed {
+            workspace_id: "a".into(),
+            task_id: "WS-1".into(),
+        };
+        testing::tell(this, vec![fail], cx);
+        this.move_task("a", "WS-1", TaskState::Cancelled, cx);
+        assert_eq!(this.sent.len(), m1 + 1);
+    });
+}
+
+/// Goes to the next Tab stop and presses Return there.
+fn tab_and_return(window: &mut gpui::VisualTestContext) {
+    window.simulate_keystrokes("tab enter");
+    window.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    window.run_until_parked();
+}
+
+#[gpui::test]
+fn the_keyboard_opens_a_task_and_the_menu_of_its_state(cx: &mut TestAppContext) {
+    let workbench = testing::window(cx, false);
+    workbench.update(cx, |this, cx| {
+        setup(this, cx);
+        this.open_tasks(cx);
+    });
+    let window = testing::draw(cx, &workbench);
+    tab_and_return(window);
+    assert!(workbench.read_with(window, |this, _| this.tasks_ui.selected.is_some()));
+    tab_and_return(window);
+    assert!(workbench.read_with(window, |this, _| this.tasks_ui.state_menu));
+    window.simulate_keystrokes("escape");
+    window.run_until_parked();
+    assert!(workbench.read_with(window, |this, _| {
+        !this.tasks_ui.state_menu && this.tasks_ui.selected.is_some()
+    }));
+}

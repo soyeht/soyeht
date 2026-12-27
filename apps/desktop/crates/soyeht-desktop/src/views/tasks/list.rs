@@ -2,20 +2,20 @@
 
 use super::chips::{
     comment_count, count_pill, muted_mono, owner_chip, priority_chip, state_chip, status_row,
-    task_title,
+    tab_stop, task_title,
 };
 use crate::{
     theme::{Palette, desktop, layout, space, type_scale},
     views::{
         prelude::*,
-        ui::{disclosure_chevron, mono_note, rule},
+        ui::{mono_note, rule},
     },
 };
 use soyeht_client::tasks;
 use soyeht_protocol::Task;
 
 /// A column of the table: its heading and how wide it is (the task's own column fills).
-const COLUMNS: [(&str, Option<f32>); 8] = [
+const COLUMNS: [(&str, Option<f32>); 7] = [
     ("KEY", Some(layout::TASK_LIST_KEY_WIDTH)),
     ("TASK", None),
     ("STATE", Some(layout::TASK_LIST_STATE_WIDTH)),
@@ -23,7 +23,6 @@ const COLUMNS: [(&str, Option<f32>); 8] = [
     ("OWNER", Some(layout::TASK_LIST_OWNER_WIDTH)),
     ("WORKTREE", Some(layout::TASK_LIST_WORKTREE_WIDTH)),
     ("", Some(layout::TASK_LIST_COMMENTS_WIDTH)),
-    ("UPDATED", Some(layout::TASK_LIST_UPDATED_WIDTH)),
 ];
 
 /// A cell of the table in its column.
@@ -67,7 +66,6 @@ impl Workbench {
                             .pb(px(space::X3))
                             .chrome_bold(type_scale::SMALL)
                             .text_color(rgb(palette.muted))
-                            .child(disclosure_chevron(true, palette.muted))
                             .child(SharedString::from(
                                 tasks::state_title(&state).to_uppercase(),
                             ))
@@ -104,52 +102,52 @@ impl Workbench {
     ) -> AnyElement {
         let (workspace, opened) = (task.workspace_id.clone(), task.task_id.clone());
         let (owner, comments) = self.task_facts(task);
-        column()
+        let line = row()
+            .id(id("task-row", &task.task_id))
+            .gap(px(space::X12))
+            .px(px(space::X12))
+            .py(px(space::X5))
+            .rounded(px(space::X10))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(palette.well)))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.open_task(&workspace, &opened, cx)
+            }))
+            .child(cell(COLUMNS[0].1).child(muted_mono(task.task_id.clone(), palette)))
             .child(
-                row()
-                    .id(id("task-row", &task.task_id))
-                    .gap(px(space::X12))
-                    .px(px(space::X12))
-                    .py(px(space::X5))
-                    .rounded(px(space::X10))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(palette.well)))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.open_task(&workspace, &opened, cx)
-                    }))
-                    .child(cell(COLUMNS[0].1).child(muted_mono(task.task_id.clone(), palette)))
-                    .child(
-                        cell(COLUMNS[1].1).child(
-                            column()
-                                .gap(px(space::X3))
-                                .child(task_title(task, palette).truncate())
-                                .child(status_row(
-                                    tasks::state_role(&task.state),
-                                    task.phrase.clone(),
-                                    space::X5,
-                                    None,
-                                    palette,
-                                )),
-                        ),
-                    )
-                    .child(cell(COLUMNS[2].1).child(state_chip(&task.state, palette)))
-                    .child(cell(COLUMNS[3].1).child(priority_chip(&task.priority, palette)))
-                    .child(cell(COLUMNS[4].1).child(match owner {
-                        Some(name) => owner_chip(&name, palette),
-                        None => dash(palette),
-                    }))
-                    .child(
-                        cell(COLUMNS[5].1).child(
-                            mono_note(palette).child(SharedString::from(
-                                task.worktree
-                                    .as_ref()
-                                    .map_or("\u{2014}".to_owned(), |tree| tree.branch.clone()),
-                            )),
-                        ),
-                    )
-                    .child(cell(COLUMNS[6].1).child(comment_count(comments, palette)))
-                    .child(cell(COLUMNS[7].1).child(dash(palette))),
+                cell(COLUMNS[1].1).child(
+                    column()
+                        .gap(px(space::X3))
+                        .child(task_title(task, palette).truncate())
+                        .child(status_row(
+                            tasks::indicator(task),
+                            tasks::status_line(task),
+                            space::X5,
+                            None,
+                            palette,
+                        )),
+                ),
             )
+            .child(cell(COLUMNS[2].1).child(state_chip(&task.state, palette)))
+            .child(cell(COLUMNS[3].1).child(priority_chip(&task.priority, palette)))
+            .child(cell(COLUMNS[4].1).child(match owner {
+                Some(name) => owner_chip(&name, palette),
+                None => dash(palette),
+            }))
+            .child(
+                cell(COLUMNS[5].1).child(
+                    mono_note(palette).child(SharedString::from(
+                        task.worktree
+                            .as_ref()
+                            .map_or("\u{2014}".to_owned(), |tree| tree.branch.clone()),
+                    )),
+                ),
+            )
+            .child(
+                cell(COLUMNS[6].1).children(comments.map(|count| comment_count(count, palette))),
+            );
+        column()
+            .child(tab_stop(line, self.tasks_ui.form.is_none(), palette))
             .child(
                 div()
                     .mx(px(space::X12))

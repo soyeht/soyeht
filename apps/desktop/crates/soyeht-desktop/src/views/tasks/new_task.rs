@@ -3,7 +3,7 @@
 
 use crate::composer_field::ComposerField;
 use crate::{
-    shortcuts,
+    popup_fit, shortcuts,
     tasks_ui::NewChoice,
     theme::{Palette, desktop, layout, pane_interior, space, type_scale},
     views::{
@@ -16,7 +16,7 @@ use crate::{
     },
 };
 use gpui::{App, Entity};
-use soyeht_client::{harness_picker, tasks};
+use soyeht_client::{Connection, harness_picker, tasks};
 use soyeht_protocol::TaskPriority;
 
 /// The wording of the form.
@@ -54,17 +54,20 @@ impl Workbench {
             ),
         );
         let submitting = form.submitting.is_some();
+        let connected = self.state.connection == Connection::Connected;
+        let error = form.error.clone();
         let (priority, worktree, choice) =
             (form.priority.clone(), form.create_worktree, form.choice);
         let dependencies: Vec<String> = form.dependencies.iter().cloned().collect();
         let runner =
             tasks::runner_title(form.workspace_default, harness_name.as_deref(), None, None);
         let default_runner = form.workspace_default;
-        let fields = (
+        let fields = [
             form.title.clone(),
             form.description.clone(),
+            form.how_to_verify.clone(),
             form.must_not_change.clone(),
-        );
+        ];
         let choices = self.new_task_choices(choice, palette, cx);
         let options = [
             (NewChoice::Priority, Icon::Hash, priority_label(&priority)),
@@ -82,11 +85,16 @@ impl Workbench {
         Some(
             sheet::card(palette, "new-task-sheet")
                 .absolute()
-                .top(px(space::X8 + space::X18))
+                .top(px(space::X8))
                 .left_0()
                 .right_0()
                 .mx_auto()
                 .w(px(layout::NEW_TASK_SHEET_WIDTH))
+                .max_h(px(popup_fit::height_from(
+                    space::X8,
+                    self.window.height - layout::TOP_BAR_HEIGHT,
+                )))
+                .overflow_y_scroll()
                 .child(sheet_header(palette, cx))
                 .child(fields_section(palette, &fields, cx))
                 .child(
@@ -125,7 +133,19 @@ impl Workbench {
                         })),
                 )
                 .children(choices)
-                .child(footer(palette, hint, valid && !submitting, valid, cx))
+                .children(error.map(|message| {
+                    div()
+                        .text_size(px(type_scale::CONTROL))
+                        .text_color(rgb(palette.danger()))
+                        .child(SharedString::from(message))
+                }))
+                .child(footer(
+                    palette,
+                    hint,
+                    valid && connected && !submitting,
+                    valid,
+                    cx,
+                ))
                 .into_any_element(),
         )
     }
@@ -262,7 +282,12 @@ impl Workbench {
             })
             .collect(),
             NewChoice::Dependencies => {
-                let workspace = self.tasks_workspace().unwrap_or_default();
+                let workspace = self
+                    .tasks_ui
+                    .form
+                    .as_ref()
+                    .and_then(|form| form.workspace_id.clone())
+                    .unwrap_or_default();
                 let held: Vec<(String, String)> = self
                     .state
                     .tasks_in(&workspace)
@@ -350,34 +375,28 @@ fn sheet_header(palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyEl
     )
 }
 
-/// The title, the description and what must not change, each in a well.
-fn fields_section(
-    palette: &Palette,
-    fields: &(
-        Entity<ComposerField>,
-        Entity<ComposerField>,
-        Entity<ComposerField>,
-    ),
-    cx: &App,
-) -> Div {
+/// The title, the description, how to verify and what must not change, each in a well.
+fn fields_section(palette: &Palette, fields: &[Entity<ComposerField>; 4], cx: &App) -> Div {
+    let line = |heading: &'static str, field: &Entity<ComposerField>| {
+        column()
+            .gap(px(space::X6))
+            .child(label(palette, heading))
+            .child(single_line(palette, field, cx))
+    };
     column()
-        .gap(px(space::X14))
-        .child(
-            column()
-                .gap(px(space::X8))
-                .child(label(palette, "TITLE \u{b7} REQUIRED"))
-                .child(single_line(palette, &fields.0, cx)),
-        )
+        .gap(px(space::X10))
+        .child(line("TITLE \u{b7} REQUIRED", &fields[0]))
         .child(editor(
             palette,
             "DESCRIPTION \u{b7} REQUIRED",
-            (&fields.1, layout::TASK_EDITOR_HEIGHT),
+            (&fields[1], layout::TASK_EDITOR_HEIGHT),
             cx,
         ))
+        .child(line("HOW TO VERIFY \u{b7} OPTIONAL", &fields[2]))
         .child(editor(
             palette,
             "MUST NOT CHANGE \u{b7} REQUIRED",
-            (&fields.2, layout::TASK_EDITOR_HEIGHT),
+            (&fields[3], layout::TASK_EDITOR_HEIGHT),
             cx,
         ))
 }

@@ -428,7 +428,8 @@ impl State {
             // For the avatar's conversation or an open form, which the window tells.
             Event::PromptTaken { .. }
             | Event::RemovalFailed { .. }
-            | Event::SkillCreated { .. } => Vec::new(),
+            | Event::SkillCreated { .. }
+            | Event::TaskCommented { .. } => Vec::new(),
             Event::OpenFailed { ticket } => {
                 self.fail_request(ticket);
                 Vec::new()

@@ -62,6 +62,32 @@ pub fn state_role(state: &TaskState) -> Role {
     }
 }
 
+/// A state move a person may ask for from a task's current state, with its menu label.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskMove {
+    pub to: TaskState,
+    pub title: &'static str,
+}
+
+/// The moves a person may make from `state`, in the order the detail menu offers them.
+pub fn moves(state: &TaskState) -> Vec<TaskMove> {
+    let item = |to, title| TaskMove { to, title };
+    match state {
+        TaskState::Todo => vec![item(TaskState::Cancelled, "Cancel task")],
+        TaskState::InProgress => vec![
+            item(TaskState::InReview, "Send for review"),
+            item(TaskState::Todo, "Return to To do"),
+            item(TaskState::Cancelled, "Cancel task"),
+        ],
+        TaskState::InReview => vec![
+            item(TaskState::Completed, "Mark as completed"),
+            item(TaskState::Cancelled, "Cancel task"),
+        ],
+        TaskState::Completed => vec![item(TaskState::Cancelled, "Cancel task")],
+        TaskState::Cancelled => vec![item(TaskState::Todo, "Return to To do")],
+    }
+}
+
 /// The board's columns: cancelled tasks get a column only when there are some.
 pub fn board_states(tasks: &[&Task]) -> Vec<TaskState> {
     with_cancelled(

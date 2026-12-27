@@ -9,12 +9,12 @@ use crate::{
 };
 use gpui::{Context, Entity, Window, actions};
 use soyeht_client::{
-    Command, Event,
+    Command, Connection, Event,
     commands::NewTask,
-    tasks::{self, PRIORITIES},
+    tasks::{self, PRIORITIES, TaskUpdate},
 };
 use soyeht_protocol::{TaskExecutor, TaskPriority, TaskState, client_policy};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 actions!(soyeht, [CreateTask, CreateAndDispatchTask]);
 
@@ -34,10 +34,17 @@ pub(crate) enum NewChoice {
     Dependencies,
 }
 
+/// Said in the form when the connection ended before the engine answered: the task may be there.
+const ANSWER_LOST: &str =
+    "The connection was lost before the answer. See whether the task is in the list.";
+
 /// A task being written: what the person has typed and chosen, until it is created.
 pub(crate) struct NewTaskForm {
+    /// The workspace the form was opened for: the task and its dependencies stay there.
+    pub workspace_id: Option<String>,
     pub title: Entity<ComposerField>,
     pub description: Entity<ComposerField>,
+    pub how_to_verify: Entity<ComposerField>,
     pub must_not_change: Entity<ComposerField>,
     pub priority: TaskPriority,
     pub create_worktree: bool,
@@ -47,6 +54,18 @@ pub(crate) struct NewTaskForm {
     pub dependencies: BTreeSet<String>,
     pub choice: Option<NewChoice>,
     pub submitting: Option<u64>,
+    pub error: Option<String>,
+    awaiting_error: bool,
+}
+
+/// The comment line of a task.
+pub(crate) struct CommentDraft {
+    pub field: Entity<ComposerField>,
+    pub sending: Option<u64>,
+    /// The text being sent.
+    sent: String,
+    /// The engine accepted `sent`, and the field has not been told yet.
+    accepted: bool,
 }
 
 #[derive(Default)]
@@ -54,29 +73,120 @@ pub(crate) struct TasksUi {
     pub view: TaskView,
     /// The task whose detail is open: its workspace and its id.
     pub selected: Option<(String, String)>,
+    /// The state-move menu in the open detail is open.
+    pub state_menu: bool,
+    /// The comment being written on each task, by workspace and id. It stays while the detail is
+    /// closed, so what was typed is there when the task is opened again.
+    comments: HashMap<(String, String), CommentDraft>,
     pub form: Option<NewTaskForm>,
     /// The list of what needs the person is open.
     pub attention: bool,
     /// The Dispatch list is open.
     pub dispatch_menu: bool,
+    /// Tasks with a move request currently in flight.
+    moving: BTreeSet<(String, String)>,
+    /// Dispatch requests currently in flight, keyed by ticket.
+    dispatching: HashMap<u64, (String, String)>,
+}
+
+/// What is typed in `field` without the space around it, or none when that is nothing.
+fn typed(field: &Entity<ComposerField>, cx: &Context<Workbench>) -> Option<String> {
+    let text = field.read(cx).draft().text().trim().to_owned();
+    (!text.is_empty()).then_some(text)
 }
 
 impl TasksUi {
-    /// Updates the new-task form for `event`; returns `true` when it closed the form.
+    pub(crate) fn is_moving(&self, workspace_id: &str, task_id: &str) -> bool {
+        self.moving
+            .contains(&(workspace_id.to_owned(), task_id.to_owned()))
+    }
+
+    pub(crate) fn is_dispatching(&self, workspace_id: &str, task_id: &str) -> bool {
+        self.dispatching
+            .values()
+            .any(|(workspace, id)| workspace == workspace_id && id == task_id)
+    }
+
+    /// Closes workspace-scoped detail and popovers when another workspace is selected,
+    /// leaving any open new-task form intact.
+    pub(crate) fn workspace_changed(&mut self) {
+        self.selected = None;
+        self.state_menu = false;
+        self.attention = false;
+        self.dispatch_menu = false;
+    }
+
+    /// The comment line of the open detail.
+    pub(crate) fn open_comment(&self) -> Option<&CommentDraft> {
+        self.comments.get(self.selected.as_ref()?)
+    }
+
+    /// Updates task UI state for `event`; returns `true` when it closed the new-task form.
     pub(crate) fn answered(&mut self, event: &Event) -> bool {
         match event {
-            Event::TaskPane { ticket, .. }
+            Event::TaskPane { ticket, .. } => {
+                self.dispatching.remove(ticket);
                 if self
                     .form
                     .as_ref()
-                    .is_some_and(|form| form.submitting == Some(*ticket)) =>
-            {
-                self.form = None;
-                true
+                    .is_some_and(|form| form.submitting == Some(*ticket))
+                {
+                    self.form = None;
+                    return true;
+                }
+                false
             }
             Event::OpenFailed { ticket } => {
+                self.dispatching.remove(ticket);
+                if let Some(form) = self.form.as_mut()
+                    && form.submitting.take_if(|sent| sent == ticket).is_some()
+                {
+                    form.awaiting_error = true;
+                }
+                for comment in self.comments.values_mut() {
+                    comment.sending.take_if(|sent| sent == ticket);
+                }
+                false
+            }
+            Event::Problem { message, .. } => {
+                if let Some(form) = self.form.as_mut()
+                    && form.awaiting_error
+                {
+                    form.awaiting_error = false;
+                    form.error = Some(message.clone());
+                }
+                false
+            }
+            Event::TaskCommented { ticket } => {
+                for comment in self.comments.values_mut() {
+                    comment.accepted |= comment.sending.take_if(|sent| sent == ticket).is_some();
+                }
+                false
+            }
+            Event::Task(TaskUpdate::Moved(task)) => {
+                self.moving
+                    .remove(&(task.workspace_id.clone(), task.task_id.clone()));
+                false
+            }
+            Event::TaskMoveFailed {
+                workspace_id,
+                task_id,
+            } => {
+                self.moving.remove(&(workspace_id.clone(), task_id.clone()));
+                false
+            }
+            Event::Disconnected(_) | Event::Connected(_) => {
+                self.moving.clear();
+                self.dispatching.clear();
                 if let Some(form) = self.form.as_mut() {
-                    form.submitting.take_if(|sent| sent == ticket);
+                    let was_submitting = form.submitting.take().is_some();
+                    form.awaiting_error = false;
+                    if was_submitting {
+                        form.error = Some(ANSWER_LOST.to_owned());
+                    }
+                }
+                for comment in self.comments.values_mut() {
+                    comment.sending = None;
                 }
                 false
             }
@@ -114,13 +224,91 @@ impl Workbench {
                 workspace_id: workspace_id.to_owned(),
                 task_id: task_id.to_owned(),
             });
-            self.tasks_ui.selected = Some((workspace_id.to_owned(), task_id.to_owned()));
+            let key = (workspace_id.to_owned(), task_id.to_owned());
+            if self.tasks_ui.selected.as_ref() != Some(&key) {
+                if !self.tasks_ui.comments.contains_key(&key) {
+                    let draft = self.new_comment_draft(cx);
+                    self.tasks_ui.comments.insert(key.clone(), draft);
+                }
+                self.tasks_ui.selected = Some(key);
+                self.tasks_ui.state_menu = false;
+            }
             cx.notify();
         }
     }
 
+    fn new_comment_draft(&self, cx: &mut Context<Self>) -> CommentDraft {
+        let palette = self.theme.palette();
+        let field = new_form_field(palette, cx);
+        field.update(cx, |field, _| field.style(palette, "Comment\u{2026}"));
+        cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| match event {
+            ComposerEvent::Submit => this.submit_task_comment(cx),
+            ComposerEvent::Dismiss => {
+                if this.tasks_ui.state_menu {
+                    this.tasks_ui.state_menu = false;
+                    cx.notify();
+                } else {
+                    this.close_task(cx);
+                }
+            }
+            ComposerEvent::Attach => {}
+        })
+        .detach();
+        CommentDraft {
+            field,
+            sending: None,
+            sent: String::new(),
+            accepted: false,
+        }
+    }
+
+    /// Empties the comment line of a task whose comment the engine accepted, unless the person has
+    /// typed in it since.
+    pub(crate) fn sync_comment_drafts(&mut self, cx: &mut Context<Self>) {
+        for comment in self.tasks_ui.comments.values_mut() {
+            if std::mem::take(&mut comment.accepted) {
+                comment.field.update(cx, |field, cx| {
+                    if field.draft().text().trim() == comment.sent {
+                        field.clear(cx);
+                    }
+                });
+            }
+        }
+    }
+
+    pub(crate) fn submit_task_comment(&mut self, cx: &mut Context<Self>) {
+        let (Some(key), Some(comment)) =
+            (self.tasks_ui.selected.clone(), self.tasks_ui.open_comment())
+        else {
+            return;
+        };
+        let Some(text) = typed(&comment.field, cx) else {
+            return;
+        };
+        if comment.sending.is_some() || self.state.connection != Connection::Connected {
+            return;
+        }
+        let ticket = self.next_ticket();
+        if self.send(Command::CommentTask {
+            workspace_id: key.0.clone(),
+            task_id: key.1.clone(),
+            text: text.clone(),
+            ticket,
+        }) && let Some(comment) = self.tasks_ui.comments.get_mut(&key)
+        {
+            (comment.sending, comment.sent) = (Some(ticket), text);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_task_state_menu(&mut self, cx: &mut Context<Self>) {
+        self.tasks_ui.state_menu = !self.tasks_ui.state_menu;
+        cx.notify();
+    }
+
     pub(crate) fn close_task(&mut self, cx: &mut Context<Self>) {
         self.tasks_ui.selected = None;
+        self.tasks_ui.state_menu = false;
         cx.notify();
     }
 
@@ -136,7 +324,7 @@ impl Workbench {
         cx.notify();
     }
 
-    /// A card was dropped on a column: the task moves there.
+    /// A card was dropped on a column or chosen from the detail state menu: the task moves there.
     pub(crate) fn move_task(
         &mut self,
         workspace_id: &str,
@@ -148,15 +336,19 @@ impl Workbench {
             .state
             .task(workspace_id, task_id)
             .is_some_and(|task| task.state != state);
-        if !moves {
+        if !moves || self.tasks_ui.is_moving(workspace_id, task_id) {
             return;
         }
-        self.send(Command::MoveTask {
+        if self.send(Command::MoveTask {
             workspace_id: workspace_id.to_owned(),
             task_id: task_id.to_owned(),
             state,
             reason: client_policy::TASK_MOVE_REASON.to_owned(),
-        });
+        }) {
+            self.tasks_ui
+                .moving
+                .insert((workspace_id.to_owned(), task_id.to_owned()));
+        }
         cx.notify();
     }
 
@@ -167,6 +359,9 @@ impl Workbench {
         task_id: &str,
         cx: &mut Context<Self>,
     ) {
+        if self.tasks_ui.is_dispatching(workspace_id, task_id) {
+            return;
+        }
         let Some(task) = self.state.task(workspace_id, task_id) else {
             return;
         };
@@ -183,12 +378,16 @@ impl Workbench {
         let ticket = self.next_ticket();
         self.state.expect_open(ticket, &workspace_id);
         let taken = self.send(Command::DispatchTask {
-            workspace_id,
+            workspace_id: workspace_id.clone(),
             task_id: task_id.to_owned(),
             preset,
             ticket,
         });
-        if !taken {
+        if taken {
+            self.tasks_ui
+                .dispatching
+                .insert(ticket, (workspace_id, task_id.to_owned()));
+        } else {
             self.state
                 .apply(soyeht_client::Event::OpenFailed { ticket });
         }
@@ -197,6 +396,7 @@ impl Workbench {
     }
 
     pub(crate) fn open_new_task(&mut self, cx: &mut Context<Self>) {
+        let workspace_id = self.tasks_workspace();
         let palette = self.theme.palette();
         let field = |cx: &mut Context<Self>| {
             let field = new_form_field(palette, cx);
@@ -213,8 +413,10 @@ impl Workbench {
             field
         };
         let form = NewTaskForm {
+            workspace_id,
             title: field(cx),
             description: field(cx),
+            how_to_verify: field(cx),
             must_not_change: field(cx),
             priority: TaskPriority::Medium,
             create_worktree: true,
@@ -223,6 +425,8 @@ impl Workbench {
             dependencies: BTreeSet::new(),
             choice: None,
             submitting: None,
+            error: None,
+            awaiting_error: false,
         };
         self.focus_field_when_drawn(&form.title, cx);
         self.tasks_ui.form = Some(form);
@@ -257,6 +461,31 @@ impl Workbench {
             read(&form.description, cx),
             read(&form.must_not_change, cx),
         ])
+    }
+
+    /// Tab goes through the cards or rows of the surface and what is open over it.
+    pub(crate) fn tasks_tab_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = &event.keystroke.modifiers;
+        if self.destination != Destination::Tasks
+            || self.sheet_is_modal()
+            || event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+        {
+            return;
+        }
+        if modifiers.shift {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        cx.stop_propagation();
     }
 
     /// The keys of the form's two buttons (`shortcuts::CREATE_TASK`): with no form open the key
@@ -297,15 +526,19 @@ impl Workbench {
 
     /// Creates the task, and dispatches it when asked, once the required fields are filled.
     pub(crate) fn submit_new_task(&mut self, dispatch: bool, cx: &mut Context<Self>) {
-        let Some([title, description, must_not_change]) = self.new_task_text(cx) else {
+        if self.state.connection != Connection::Connected {
             return;
-        };
-        let Some(workspace_id) = self.tasks_workspace() else {
+        }
+        let Some([title, description, must_not_change]) = self.new_task_text(cx) else {
             return;
         };
         let Some(form) = self.tasks_ui.form.as_ref() else {
             return;
         };
+        let Some(workspace_id) = form.workspace_id.clone() else {
+            return;
+        };
+        let how_to_verify = typed(&form.how_to_verify, cx);
         let missing = tasks::missing_required_fields(&title, &description, &must_not_change);
         if form.submitting.is_some()
             || !missing.is_empty()
@@ -324,7 +557,7 @@ impl Workbench {
             workspace_id: workspace_id.clone(),
             title,
             description,
-            how_to_verify: None,
+            how_to_verify,
             must_not_change,
             executor: Some(executor),
             priority: form.priority.clone(),
@@ -337,6 +570,10 @@ impl Workbench {
         if dispatch {
             self.state.expect_open(ticket, &workspace_id);
         }
+        if let Some(form) = self.tasks_ui.form.as_mut() {
+            form.error = None;
+            form.awaiting_error = false;
+        }
         if self.send(Command::CreateTask {
             task: Box::new(task),
             ticket,
@@ -347,6 +584,10 @@ impl Workbench {
         } else {
             self.state
                 .apply(soyeht_client::Event::OpenFailed { ticket });
+            let reason = self.state.problem().map(str::to_owned);
+            if let Some(form) = self.tasks_ui.form.as_mut() {
+                form.error = reason;
+            }
         }
         cx.notify();
     }
@@ -357,6 +598,9 @@ impl Workbench {
 }
 
 #[cfg(test)]
+mod screen_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::workbench::machines::{self, testing};
@@ -365,7 +609,7 @@ pub(crate) mod tests {
     use soyeht_client::machines::MachineId;
     use soyeht_protocol::Task;
 
-    fn sample_task() -> Task {
+    pub(super) fn sample_task() -> Task {
         testing::typed(json!({
             "taskId": "WS-1",
             "workspaceId": "w",
@@ -382,7 +626,7 @@ pub(crate) mod tests {
         }))
     }
 
-    fn open_and_fill_task(this: &mut Workbench, cx: &mut Context<Workbench>) {
+    pub(super) fn open_and_fill_task(this: &mut Workbench, cx: &mut Context<Workbench>) {
         this.open_new_task(cx);
         let form = this.tasks_ui.form.as_ref().unwrap();
         let typed = [

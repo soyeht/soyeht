@@ -10,8 +10,12 @@ use soyeht_client::{
 
 impl Workbench {
     pub(crate) fn select_workspace(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
+        let previous = self.state.selected_workspace_id();
         self.hide_start();
         self.state.select_workspace(workspace_id);
+        if self.state.selected_workspace_id() != previous {
+            self.tasks_ui.workspace_changed();
+        }
         self.announce_focus();
         self.close_menu(cx);
         self.focus_pane_or_window(cx);
