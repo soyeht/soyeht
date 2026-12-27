@@ -30,7 +30,7 @@ pub(crate) fn can_start(entry: &registry::RegistryEntry) -> bool {
     launch::starts_bound(&entry.launch.id, || registry::terminal_program(entry))
 }
 
-/// Removes the logs in `directory` of harness processes no pane holds any more: a pane that closed
+/// Removes the logs and settings in `directory` of harness processes no pane holds any more: a pane that closed
 /// while the engine was down, or whose removal failed. Run once, when the engine opens, before
 /// anything else shares it: it holds no lock, and it walks one folder. A log is the same file
 /// whatever way it was named (a data directory reached through a link), so the logs held and the
@@ -87,13 +87,13 @@ pub(crate) fn started<'a>(core: &'a Core, pane: &Pane) -> Option<&'a str> {
     (require_current(&core.panes, &started).is_ok() && running.id == harness).then_some(harness)
 }
 
-/// What the engine keeps for the harness of a pane that closed: the log the harness wrote for
-/// its process, removed off the Core lock.
+/// What the engine keeps for the harness of a pane that closed: the file of its process, removed
+/// off the Core lock.
 pub(crate) fn release(core: &mut Core, pane_id: &str) {
     let Some(log) = core
         .terminal_harnesses
         .get(pane_id)
-        .and_then(TerminalHarnessSession::conversation_log)
+        .and_then(TerminalHarnessSession::own_file)
         .map(Path::to_path_buf)
     else {
         return;
@@ -144,6 +144,12 @@ impl TerminalHarnessSession {
         Some(self.log.as_str())
             .filter(|log| !log.is_empty())
             .map(Path::new)
+    }
+
+    /// The file kept for this process alone: its log, or the settings a script is given.
+    pub(crate) fn own_file(&self) -> Option<&Path> {
+        self.conversation_log()
+            .or_else(|| launch::settings_file(&self.spawn.argv))
     }
 
     /// Finds the harness's program and writes the files it starts with: it reads and writes the

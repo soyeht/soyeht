@@ -100,7 +100,14 @@ fn a_claude_that_cannot_have_the_server_starts_without_it_and_is_not_told_of_it(
     missing.server = None;
     for tools in [&tools(managed), &missing] {
         let program = directory.join("bin/claude");
-        let start = claude(&directory, &program, &Binding::generate().unwrap(), tools).unwrap();
+        let start = claude(
+            &directory,
+            &program,
+            "instance-1",
+            &Binding::generate().unwrap(),
+            tools,
+        )
+        .unwrap();
         assert_eq!(start.args[0], "--settings");
         assert_eq!(start.args[2], "--session-id");
         assert_eq!(start.args.len(), 4);
@@ -133,7 +140,7 @@ fn the_server_entry_keeps_a_spaced_folder_name_whole_on_every_system() {
         ),
     ] {
         let args = ["--data-dir".to_owned(), data.to_owned()];
-        let servers: Value = serde_json::from_str(&claude_servers(command, &args)).unwrap();
+        let servers = claude_servers(command, &args);
         assert_eq!(
             servers,
             json!({"mcpServers":{"soyeht-workspace":
@@ -534,6 +541,57 @@ fn every_folder_of_the_hook_files_is_private() {
             .mode();
         assert_eq!(mode & 0o077, 0, "{relative}");
     }
+}
+
+#[test]
+fn claude_script_passes_hook_files_without_quotes_and_separates_panes() {
+    let directory = folder();
+    let tools = tools(directory.join("no-managed-servers"));
+    let first_binding = Binding::generate().unwrap();
+    let second_binding = Binding::generate().unwrap();
+    let first = claude(
+        &directory,
+        Path::new(r"C:\npm\claude.cmd"),
+        "pane-a",
+        &first_binding,
+        &tools,
+    )
+    .unwrap();
+    let second = claude(
+        &directory,
+        Path::new(r"C:\npm\CLAUDE.BAT"),
+        "pane-b",
+        &second_binding,
+        &tools,
+    )
+    .unwrap();
+    for launch in [&first, &second] {
+        assert!(launch.args.iter().all(|arg| !arg.contains('"')));
+    }
+    assert_eq!(first.args[1], second.args[1]);
+    assert_ne!(first.args[3], second.args[3]);
+    let mcp: Value = serde_json::from_slice(&std::fs::read(&first.args[1]).unwrap()).unwrap();
+    assert!(mcp["mcpServers"][SERVER_NAME]["command"].is_string());
+    let first_settings: Value =
+        serde_json::from_slice(&std::fs::read(&first.args[3]).unwrap()).unwrap();
+    let second_settings: Value =
+        serde_json::from_slice(&std::fs::read(&second.args[3]).unwrap()).unwrap();
+    assert_eq!(
+        first_settings["hooks"]["Stop"][0]["hooks"][0]["args"][3],
+        first_binding.expose()
+    );
+    assert_eq!(
+        second_settings["hooks"]["Stop"][0]["hooks"][0]["args"][3],
+        second_binding.expose()
+    );
+    let own = Path::new(&first.args[3]);
+    assert_eq!(settings_file(&first.args), Some(own));
+    assert_eq!(own, directory.join(LOG_FILES).join("pane-a.json"));
+    // The settings of a person's own are never taken for them.
+    assert_eq!(
+        settings_file(&["--settings".into(), "/home/me/settings.json".into()]),
+        None
+    );
 }
 
 #[cfg(windows)]

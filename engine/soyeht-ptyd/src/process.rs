@@ -144,18 +144,79 @@ pub(crate) fn inherited_environment() -> impl Iterator<Item = (&'static str, OsS
     inherited().filter_map(|name| Some((name, std::env::var_os(name)?)))
 }
 
+#[cfg(windows)]
+type EnvEntry = (OsString, OsString);
+
+/// Merges the account's Windows environment block with the supervisor's inherited names:
+/// `SOYEHT_*` names (any case) are dropped, names compare without case, and inherited names go on
+/// top except `PATH` when the block provides one.
+#[cfg(windows)]
+fn merge_terminal_env(block: Vec<EnvEntry>, base: &[(&str, OsString)]) -> Vec<EnvEntry> {
+    let mut entries = std::collections::BTreeMap::new();
+    for (name, value) in block {
+        let key = name.to_string_lossy().to_uppercase();
+        if key.starts_with("SOYEHT_") {
+            continue;
+        }
+        // One spelling, so that a map of the names holds one.
+        let name = if key == "PATH" { "PATH".into() } else { name };
+        entries.insert(key, (name, value));
+    }
+    let block_has_path = entries
+        .get("PATH")
+        .is_some_and(|(_, value)| !value.is_empty());
+    for (name, value) in base {
+        let key = name.to_uppercase();
+        if key == "PATH" && block_has_path {
+            continue;
+        }
+        entries.insert(key, (OsString::from(name), value.clone()));
+    }
+    entries.into_values().collect()
+}
+
+/// The base environment of a terminal before `TERM`, session variables and `config.env`.
+pub(crate) fn terminal_base_environment() -> Vec<(OsString, OsString)> {
+    #[cfg(windows)]
+    {
+        let inherited: Vec<_> = inherited_environment().collect();
+        match soyeht_platform::user::environment() {
+            Ok(block) => merge_terminal_env(block, &inherited),
+            Err(error) => {
+                soyeht_platform::log::failure("ptyd.user_environment_failed", &error);
+                inherited
+                    .into_iter()
+                    .map(|(name, value)| (OsString::from(name), value))
+                    .collect()
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        inherited_environment()
+            .map(|(name, value)| (OsString::from(name), value))
+            .collect()
+    }
+}
+
 pub fn command(config: &Spawn) -> Result<Command> {
+    for (name, value) in &config.env {
+        if !engine_may_set(name, value, &config.kind) {
+            return Err(Error::EnvironmentVariableNotAllowed);
+        }
+    }
     let mut command = Command::new(&config.argv[0]);
     command
         .args(&config.argv[1..])
         .current_dir(&config.cwd)
         .env_clear();
-    command.envs(inherited_environment());
+    if config.kind == ProcessKind::Pty {
+        command.envs(terminal_base_environment());
+    } else {
+        command.envs(inherited_environment());
+    }
     command.env("TERM", "xterm-256color");
     for (name, value) in &config.env {
-        if !engine_may_set(name, value, &config.kind) {
-            return Err(Error::EnvironmentVariableNotAllowed);
-        }
         command.env(name, value);
     }
     Ok(command)
@@ -248,5 +309,52 @@ mod tests {
             ));
         }
         assert!(command(&spawn_of(ProcessKind::Pty, "LANG")).is_ok());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_terminal_merges_account_block_without_soyeht_and_keeps_block_path() {
+        let block = vec![
+            (
+                OsString::from("HTTP_PROXY"),
+                OsString::from("http://p:8080"),
+            ),
+            (
+                OsString::from("Path"),
+                OsString::from(r"C:\fresh;C:\Windows"),
+            ),
+            (OsString::from("Temp"), OsString::from(r"C:\block-tmp")),
+            (OsString::from("SOYEHT_PROFILE"), OsString::from("prod")),
+            (OsString::from("soyeht_pane_binding"), OsString::from("tok")),
+        ];
+        let base = [
+            ("PATH", OsString::from(r"C:\stale")),
+            ("TEMP", OsString::from(r"C:\sup-tmp")),
+        ];
+        let merged = merge_terminal_env(block, &base);
+        let find = |target: &str| {
+            merged
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(target))
+                .map(|(_, v)| v.as_os_str())
+        };
+        assert_eq!(
+            find("HTTP_PROXY"),
+            Some(std::ffi::OsStr::new("http://p:8080"))
+        );
+        assert_eq!(
+            find("PATH"),
+            Some(std::ffi::OsStr::new(r"C:\fresh;C:\Windows"))
+        );
+        assert_eq!(find("TEMP"), Some(std::ffi::OsStr::new(r"C:\sup-tmp")));
+        assert_eq!(find("SOYEHT_PROFILE"), None);
+        assert_eq!(find("SOYEHT_PANE_BINDING"), None);
+        // Without PATH in the block, the supervisor's PATH stands.
+        let fallback = merge_terminal_env(Vec::new(), &base);
+        assert!(
+            fallback
+                .iter()
+                .any(|(k, v)| k == "PATH" && v == std::ffi::OsStr::new(r"C:\stale"))
+        );
     }
 }

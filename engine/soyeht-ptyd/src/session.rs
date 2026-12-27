@@ -12,7 +12,7 @@
 //! is asked. A Mac's launchd gives its agents the session's values when it starts them.
 
 use crate::{
-    process::inherited_environment,
+    process::terminal_base_environment,
     wire::{ProcessKind, Request},
 };
 use std::{
@@ -94,18 +94,22 @@ impl Session {
 }
 
 /// What a terminal started now would be given by a supervisor with this process's environment: the
-/// inherited names and the login session's. The engine starts a program with it that reads what a
-/// pane's harness keeps in a server (contract 28): the program reaches what the pane reaches, and a
-/// server it starts has the session too. It can wait for the user's service manager, as
-/// `Session::before` does, so the caller holds no lock; the answer is shared by the whole process.
-pub fn terminal_environment() -> Vec<(&'static str, OsString)> {
+/// terminal's base environment (on Windows, the account's environment block with inherited names)
+/// and the login session's. The engine starts a program with it that reads what a pane's harness
+/// keeps in a server (contract 28): the program reaches what the pane reaches, and a server it
+/// starts has the session too. It can wait for the user's service manager, as `Session::before`
+/// does, so the caller holds no lock; the answer is shared by the whole process.
+pub fn terminal_environment() -> Vec<(OsString, OsString)> {
     static SESSION: LazyLock<Mutex<Session>> = LazyLock::new(Mutex::default);
     let mut session = SESSION.lock().unwrap_or_else(PoisonError::into_inner);
     session.read();
     let of_the_session = session
         .variables()
-        .map(|(name, value)| (name, value.clone()));
-    inherited_environment().chain(of_the_session).collect()
+        .map(|(name, value)| (OsString::from(name), value.clone()));
+    terminal_base_environment()
+        .into_iter()
+        .chain(of_the_session)
+        .collect()
 }
 
 /// The listed variables that are set, each with the manager's value, else the supervisor's `own`.
