@@ -31,10 +31,10 @@ trap 'rm -rf "$scratch"' EXIT
 source_folder="soyeht-check/src-$(git -C "$repo_root" rev-parse --short=12 HEAD)"
 
 # The engine and the desktop client read only these paths at build and test time (the
-# desktop embeds the fonts and provider icons of the apps).
+# desktop embeds the fonts and provider icons of the apps and reads PRIVACY.md in a test).
 git -C "$repo_root" archive --format=tar.gz --output="$scratch/soyeht-check.tgz" HEAD \
     engine apps/desktop apps/mac/Resources apps/shared/Sources/SoyehtClient/Resources \
-    contracts docs/contracts rust-toolchain.toml scripts
+    contracts docs/contracts rust-toolchain.toml PRIVACY.md scripts
 "$vmpal" --cli cp "$scratch/soyeht-check.tgz" "$vm:soyeht-check.tgz"
 
 case "$target" in
