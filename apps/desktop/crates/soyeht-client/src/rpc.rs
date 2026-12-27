@@ -89,7 +89,8 @@ impl Pending {
 
 pub struct Rpc {
     writer: Mutex<Box<dyn Write + Send>>,
-    pending: Mutex<HashMap<u64, Pending>>,
+    /// None once the connection has ended (`fail_all`), so late callers fail at once.
+    pending: Mutex<Option<HashMap<u64, Pending>>>,
     next_id: AtomicU64,
     close: Closer,
     /// The connection ended or stopped answering: nothing sent on it now arrives, though the
@@ -104,7 +105,7 @@ impl Rpc {
     pub fn new(writer: Box<dyn Write + Send>, close: Closer, first_id: u64) -> Self {
         Self {
             writer: Mutex::new(writer),
-            pending: Mutex::new(HashMap::new()),
+            pending: Mutex::new(Some(HashMap::new())),
             next_id: AtomicU64::new(first_id),
             close,
             lost: AtomicBool::new(false),
@@ -185,15 +186,25 @@ impl Rpc {
         };
         let (method, message, id) = self.envelope(request)?;
         let (reply, answer) = mpsc::channel();
-        self.lock_pending().insert(id, Pending { kind, reply });
+        {
+            let mut pending = self.lock_pending();
+            let Some(map) = pending.as_mut() else {
+                return Err(Error::Disconnected);
+            };
+            map.insert(id, Pending { kind, reply });
+        }
         if let Err(error) = self.write(&frames, &message) {
-            self.lock_pending().remove(&id);
+            if let Some(map) = self.lock_pending().as_mut() {
+                map.remove(&id);
+            }
             return Err(error);
         }
         match answer.recv_timeout(deadline) {
             Ok(result) => result,
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                self.lock_pending().remove(&id);
+                if let Some(map) = self.lock_pending().as_mut() {
+                    map.remove(&id);
+                }
                 // A connection that stops answering is replaced, as the Mac client does.
                 self.close();
                 Err(Error::Timeout(method))
@@ -252,14 +263,14 @@ impl Rpc {
     }
 
     pub fn take(&self, id: u64) -> Option<Pending> {
-        self.lock_pending().remove(&id)
+        self.lock_pending().as_mut()?.remove(&id)
     }
 
     /// The connection is gone: every waiting caller learns it.
     pub fn fail_all(&self) {
         self.lost.store(true, Ordering::SeqCst);
-        let waiting: Vec<Pending> = self.lock_pending().drain().map(|(_, p)| p).collect();
-        for pending in waiting {
+        let waiting = self.lock_pending().take();
+        for pending in waiting.into_iter().flatten().map(|(_, p)| p) {
             pending.complete(Err(Error::Disconnected));
         }
     }
@@ -273,7 +284,7 @@ impl Rpc {
         self.lost.load(Ordering::SeqCst)
     }
 
-    fn lock_pending(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Pending>> {
+    fn lock_pending(&self) -> std::sync::MutexGuard<'_, Option<HashMap<u64, Pending>>> {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -384,5 +395,16 @@ mod tests {
     fn every_other_request_keeps_the_contracts_request_time() {
         let focus = request("pane.focus", json!({"paneId": "p", "idempotencyKey": "k"}));
         assert_eq!(answer_deadline(&focus), REQUEST_TIMEOUT);
+    }
+
+    #[test]
+    fn a_call_made_after_fail_all_fails_at_once_as_disconnected() {
+        let rpc = Rpc::new(Box::new(std::io::sink()), std::sync::Arc::new(|| {}), 1);
+        rpc.fail_all();
+        let failed = rpc.call_within(
+            &crate::commands::input_request("p", b"x"),
+            Duration::from_millis(50),
+        );
+        assert!(matches!(failed, Err(Error::Disconnected)), "{failed:?}");
     }
 }
