@@ -16,14 +16,14 @@ pub(super) struct Pending<T> {
 
 impl<T> Pending<T> {
     /// Hands the pending call to a C callback as its user data.
-    pub fn into_raw(self) -> Ptr {
-        Box::into_raw(Box::new(self)).cast()
+    pub fn raw(api: &'static Api, reply: Sender<Result<T>>) -> Ptr {
+        Box::into_raw(Box::new(Self { api, reply })).cast()
     }
 
     /// Takes the pending call back in the callback, which runs once.
     ///
     /// # Safety
-    /// `raw` is a value made by [`Pending::into_raw`] that has not been taken yet.
+    /// `raw` is a value made by [`Pending::raw`] that has not been taken yet.
     pub unsafe fn from_raw(raw: Ptr) -> Box<Self> {
         // SAFETY: the caller upholds the contract above.
         unsafe { Box::from_raw(raw.cast()) }

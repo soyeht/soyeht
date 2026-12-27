@@ -64,6 +64,9 @@ pub struct Connected {
     pub next_binary_ref: u32,
     pub pair_request: Option<String>,
     pub web_host: bool,
+    /// Where this web host was told to take a pane and has not reported yet, by pane id: the
+    /// commands that follow are for that site.
+    pub web_destinations: BTreeMap<String, WebDestination>,
     pub attachments: AttachmentAssembler,
     /// The process (instance key and generation) of the terminal pane whose binding this
     /// connection presented. The connection speaks for that process only: once the pane runs
@@ -71,6 +74,12 @@ pub struct Connected {
     pub terminal_instance: Option<TerminalInstance>,
     /// The process that opened the connection, where the system names it.
     pub process: PeerProcess,
+}
+
+/// An address a pane was sent to, and the navigation it was on then.
+pub struct WebDestination {
+    pub url: String,
+    pub generation: u32,
 }
 
 /// The process of a terminal pane, as the store knows it.

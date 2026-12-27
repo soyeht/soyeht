@@ -114,6 +114,15 @@ impl Shared {
         }
     }
 
+    /// The view was sent to an address, which its own thread has not started on yet: whoever asks
+    /// meanwhile hears where the page goes.
+    pub fn sent_to(&self, navigation: Navigation<'_>) {
+        if let Navigation::Url(url) = navigation {
+            let mut current = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            current.loading_url = Some(url.to_owned());
+        }
+    }
+
     /// How many navigations the view has begun.
     pub fn navigations(&self) -> u64 {
         self.navigations.load(Ordering::Relaxed)
@@ -365,6 +374,7 @@ impl<Address> Target<Address> {
 fn crashed_state(previous: &PageState) -> PageState {
     PageState {
         url: previous.url.clone(),
+        loading_url: None,
         title: previous.title.clone(),
         loading: false,
         progress: 1.0,
@@ -576,6 +586,7 @@ mod tests {
     fn a_crashed_web_state_keeps_the_address_for_reload_and_recovery_uses_it() {
         let before = PageState {
             url: "https://example.com/page".into(),
+            loading_url: Some("https://next.example/".into()),
             title: "Example".into(),
             loading: true,
             progress: 0.5,
@@ -586,6 +597,7 @@ mod tests {
             crashed_state(&before),
             PageState {
                 url: "https://example.com/page".into(),
+                loading_url: None,
                 title: "Example".into(),
                 loading: false,
                 progress: 1.0,
@@ -614,14 +626,14 @@ mod tests {
             url: "https://example.com/".into(),
             title: "Example".into(),
             loading: true,
-            progress: 0.5,
             can_go_back: true,
-            can_go_forward: true,
+            ..PageState::default()
         });
         shared.mark_crashed();
         // A late pre-crash or dying-handler refresh must not overwrite the crashed state.
         shared.set_state(PageState {
             url: String::new(),
+            loading_url: Some("https://stale.example/".into()),
             title: String::new(),
             loading: true,
             progress: 0.5,
@@ -632,6 +644,7 @@ mod tests {
             shared.state(),
             PageState {
                 url: "https://example.com/".into(),
+                loading_url: None,
                 title: "Example".into(),
                 loading: false,
                 progress: 1.0,
@@ -643,11 +656,7 @@ mod tests {
         shared.navigation_began();
         shared.set_state(PageState {
             url: "https://other.example/".into(),
-            title: "Other".into(),
-            loading: false,
-            progress: 1.0,
-            can_go_back: false,
-            can_go_forward: false,
+            ..PageState::default()
         });
         assert_eq!(shared.state().url, "https://other.example/");
     }

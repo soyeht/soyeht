@@ -23,6 +23,8 @@ pub struct WebWaiter {
     pub(super) callers: Vec<(String, Value)>,
     pub(super) pane_id: String,
     pub(super) command: WebCommandKind,
+    /// The page the pane was on when the command was sent ([`Core::web_page_of`]).
+    pub(super) page: Option<(u32, bool)>,
     pub(super) deadline_ms: i64,
     pub(super) method: String,
     pub(super) mutation: Option<WebMutation>,
@@ -163,6 +165,7 @@ impl Core {
                 callers: vec![(caller.into(), caller_request)],
                 pane_id,
                 command,
+                page: None,
                 deadline_ms,
                 method: method.into(),
                 mutation,
@@ -238,6 +241,20 @@ impl Core {
             "Web command waiter disappeared",
         )?;
         self.finish_web_driving(&waiter)?;
+        match &result {
+            Ok(_) if waiter.command == WebCommandKind::Navigate => {
+                self.remember_web_destination(&waiter);
+            }
+            // The host finds the pane on another site, and the pane's own address says where it is
+            // (a download leaves the page where it was). A stale element says nothing of the site.
+            Err(error)
+                if error.data.kind == ErrorKind::StaleReference
+                    && waiter.params.args.get("ref").is_none() =>
+            {
+                self.forget_web_destination(&waiter.pane_id);
+            }
+            _ => {}
+        }
         let result = match result {
             Ok(result) if waiter.mutation.is_some() => {
                 let mutation = waiter
@@ -390,11 +407,16 @@ impl Core {
 
     pub(super) fn send_web_waiter(&mut self, id: &str) -> Result<()> {
         let host = self.web_host_connection()?;
+        let page = self
+            .web_waiters
+            .get(id)
+            .and_then(|waiter| self.web_page_of(&waiter.pane_id));
         let waiter = self
             .web_waiters
             .get_mut(id)
             .ok_or_else(|| errors::internal("Web command waiter disappeared"))?;
         waiter.host.clone_from(&host);
+        waiter.page = page;
         waiter.permission.apply_to(&mut waiter.params)?;
         let payload = serde_json::to_value(&waiter.params)
             .map_err(|_| errors::internal("Web command serialization failed"))?;
@@ -408,6 +430,48 @@ impl Core {
         }
         self.begin_web_driving(id)?;
         Ok(())
+    }
+
+    /// The address the pane is on its way to, else the one it is on.
+    pub(super) fn current_web_url(&self, pane_id: &str) -> Option<String> {
+        let going = self
+            .clients
+            .values()
+            .find_map(|client| client.web_destinations.get(pane_id));
+        match going {
+            Some(going) => Some(going.url.clone()),
+            None => self.panes.get(pane_id)?.stored.pane.url.clone(),
+        }
+    }
+
+    /// The navigation a pane is on, and whether it has an address yet.
+    fn web_page_of(&self, pane_id: &str) -> Option<(u32, bool)> {
+        let pane = &self.panes.get(pane_id)?.stored.pane;
+        Some((pane.generation, pane.url.is_some()))
+    }
+
+    /// Keeps where a navigation the host accepted takes its pane, unless the host has reported a
+    /// page since it was asked. Back, forward and reload name no address.
+    fn remember_web_destination(&mut self, waiter: &WebWaiter) {
+        self.forget_web_destination(&waiter.pane_id);
+        if waiter.page != self.web_page_of(&waiter.pane_id) {
+            return;
+        }
+        if let Some((generation, _)) = waiter.page
+            && let Some(url) = waiter.params.args["url"].as_str().map(str::to_owned)
+            && let Some(client) = self.clients.get_mut(&waiter.host)
+        {
+            client.web_destinations.insert(
+                waiter.pane_id.clone(),
+                model::WebDestination { url, generation },
+            );
+        }
+    }
+
+    pub(super) fn forget_web_destination(&mut self, pane_id: &str) {
+        for client in self.clients.values_mut() {
+            client.web_destinations.remove(pane_id);
+        }
     }
 
     fn begin_web_driving(&mut self, id: &str) -> Result<()> {

@@ -199,6 +199,7 @@ impl WebView {
     /// Loads an address, or goes back, forward or again.
     pub fn navigate(&self, navigation: Navigation<'_>) -> Result<()> {
         let target = calls::target(navigation)?;
+        self.shared.sent_to(navigation);
         self.with_view(move |_, view| view.navigate(&target));
         Ok(())
     }
