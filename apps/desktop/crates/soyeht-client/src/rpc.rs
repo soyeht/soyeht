@@ -15,15 +15,18 @@ use std::{
     collections::HashMap,
     io::Write,
     sync::{
-        Mutex, OnceLock, PoisonError,
+        Arc, Condvar, Mutex, OnceLock, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// How long a request may wait for its answer: the contract's, as on the Mac client.
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(client_policy::REQUEST_TIMEOUT_MS);
+
+/// Maximum bytes handed to one blocking `write`, so progress is visible piece by piece.
+const WRITE_PIECE_BYTES: usize = 16 * 1024;
 
 /// How long `request` may wait for its answer. Most answer within the contract's request time.
 /// A switch of harness and a change of a configuration option wait on an agent that may start
@@ -58,6 +61,8 @@ pub enum Kind {
     /// The result names, in `data`, an attachment whose frames came before it: the reader hands
     /// the caller its bytes with the result (`avatar.package.read`).
     Download,
+    /// Snapshot parts arrive as notifications before the final result and restart the wait.
+    Snapshot,
 }
 
 /// What a caller gets back: the result, and the bytes of the attachment of a download.
@@ -66,9 +71,14 @@ pub struct Answer {
     pub attachment: Option<Vec<u8>>,
 }
 
+enum Signal {
+    Progress,
+    Done(Result<Answer>),
+}
+
 pub struct Pending {
     pub kind: Kind,
-    reply: mpsc::Sender<Result<Answer>>,
+    reply: mpsc::Sender<Signal>,
 }
 
 impl Pending {
@@ -83,32 +93,171 @@ impl Pending {
 
     /// As [`Pending::complete`], for an answer that carries bytes.
     pub fn complete_with(self, answer: Result<Answer>) -> bool {
-        self.reply.send(answer).is_ok()
+        self.reply.send(Signal::Done(answer)).is_ok()
+    }
+}
+
+struct WatchState {
+    progress: Option<Instant>,
+    ended: bool,
+}
+
+/// When the write on its way last moved a byte, for the thread that ends a connection whose write
+/// stands still: a link that died in silence fills the system's buffer and never says so.
+struct WriteWatch {
+    state: Mutex<WatchState>,
+    changed: Condvar,
+}
+
+impl WriteWatch {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(WatchState {
+                progress: None,
+                ended: false,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn begin(&self) -> WriteGuard<'_> {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if !state.ended {
+            state.progress = Some(Instant::now());
+            self.changed.notify_one();
+        }
+        WriteGuard { watch: self }
+    }
+
+    fn progress(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.progress.is_some() {
+            state.progress = Some(Instant::now());
+        }
+    }
+
+    fn end(&self) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.ended = true;
+        state.progress = None;
+        self.changed.notify_one();
+    }
+}
+
+struct WriteGuard<'a> {
+    watch: &'a WriteWatch,
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self
+            .watch
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        state.progress = None;
+    }
+}
+
+/// Writes in bounded pieces so a blocking stream reports progress as bytes move.
+struct MonitoredWriter {
+    inner: Box<dyn Write + Send>,
+    watch: Arc<WriteWatch>,
+}
+
+impl Write for MonitoredWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let piece = &bytes[..bytes.len().min(WRITE_PIECE_BYTES)];
+        let written = self.inner.write(piece)?;
+        if written > 0 {
+            self.watch.progress();
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Closes the connection if an active write moves no byte for `timeout`; sleeps while idle.
+fn watch_writes(watch: Arc<WriteWatch>, lost: Arc<AtomicBool>, close: Closer, timeout: Duration) {
+    let mut state = watch.state.lock().unwrap_or_else(PoisonError::into_inner);
+    while !state.ended {
+        let Some(last) = state.progress else {
+            state = watch
+                .changed
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
+            continue;
+        };
+        let elapsed = last.elapsed();
+        if elapsed >= timeout {
+            state.ended = true;
+            state.progress = None;
+            drop(state);
+            lost.store(true, Ordering::SeqCst);
+            close();
+            return;
+        }
+        let (next, _) = watch
+            .changed
+            .wait_timeout(state, timeout - elapsed)
+            .unwrap_or_else(PoisonError::into_inner);
+        state = next;
     }
 }
 
 pub struct Rpc {
-    writer: Mutex<Box<dyn Write + Send>>,
+    writer: Mutex<MonitoredWriter>,
     /// None once the connection has ended (`fail_all`), so late callers fail at once.
     pending: Mutex<Option<HashMap<u64, Pending>>>,
     next_id: AtomicU64,
     close: Closer,
     /// The connection ended or stopped answering: nothing sent on it now arrives, though the
     /// application still holds it until the supervisor has taken it away.
-    lost: AtomicBool,
+    lost: Arc<AtomicBool>,
+    /// Ends the connection when a write stops moving.
+    watch: Arc<WriteWatch>,
     /// Who the engine took this connection for, known once the handshake is done.
     actor: OnceLock<Actor>,
+}
+
+impl Drop for Rpc {
+    fn drop(&mut self) {
+        self.watch.end();
+    }
 }
 
 impl Rpc {
     /// `first_id` continues numbering after the handshake requests.
     pub fn new(writer: Box<dyn Write + Send>, close: Closer, first_id: u64) -> Self {
+        Self::with_write_timeout(writer, close, first_id, REQUEST_TIMEOUT)
+    }
+
+    fn with_write_timeout(
+        writer: Box<dyn Write + Send>,
+        close: Closer,
+        first_id: u64,
+        write_timeout: Duration,
+    ) -> Self {
+        let lost = Arc::new(AtomicBool::new(false));
+        let watch = Arc::new(WriteWatch::new());
+        {
+            // It ends with the connection: `end` wakes it.
+            let (watch, lost, close) = (Arc::clone(&watch), Arc::clone(&lost), Arc::clone(&close));
+            std::thread::spawn(move || watch_writes(watch, lost, close, write_timeout));
+        }
         Self {
-            writer: Mutex::new(writer),
+            writer: Mutex::new(MonitoredWriter {
+                inner: writer,
+                watch: Arc::clone(&watch),
+            }),
             pending: Mutex::new(Some(HashMap::new())),
             next_id: AtomicU64::new(first_id),
             close,
-            lost: AtomicBool::new(false),
+            lost,
+            watch,
             actor: OnceLock::new(),
         }
     }
@@ -182,6 +331,7 @@ impl Rpc {
         }
         let kind = match request {
             Request::PaneStreamSubscribe(_) => Kind::StreamSubscribe,
+            Request::StateSnapshot(_) => Kind::Snapshot,
             _ => plain,
         };
         let (method, message, id) = self.envelope(request)?;
@@ -199,17 +349,20 @@ impl Rpc {
             }
             return Err(error);
         }
-        match answer.recv_timeout(deadline) {
-            Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                if let Some(map) = self.lock_pending().as_mut() {
-                    map.remove(&id);
+        loop {
+            match answer.recv_timeout(deadline) {
+                Ok(Signal::Progress) => continue,
+                Ok(Signal::Done(result)) => return result,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(map) = self.lock_pending().as_mut() {
+                        map.remove(&id);
+                    }
+                    // A connection that stops answering is replaced, as the Mac client does.
+                    self.close();
+                    return Err(Error::Timeout(method));
                 }
-                // A connection that stops answering is replaced, as the Mac client does.
-                self.close();
-                Err(Error::Timeout(method))
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Error::Disconnected),
             }
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error::Disconnected),
         }
     }
 
@@ -232,6 +385,10 @@ impl Rpc {
     /// Writes the frames and then the message, with nothing between them.
     fn write(&self, frames: &[Frame], message: &Value) -> Result<()> {
         let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
+        if self.is_lost() {
+            return Err(Error::Disconnected);
+        }
+        let _guard = self.watch.begin();
         frames
             .iter()
             .try_for_each(|frame| frame.write_to(&mut *writer))
@@ -266,9 +423,23 @@ impl Rpc {
         self.lock_pending().as_mut()?.remove(&id)
     }
 
+    /// Restarts the wait of an in-flight snapshot when another part arrives.
+    pub fn snapshot_part_arrived(&self) {
+        if let Some(map) = self.lock_pending().as_ref() {
+            for pending in map
+                .values()
+                .filter(|pending| pending.kind == Kind::Snapshot)
+            {
+                // ignored: the caller may have left already.
+                let _ = pending.reply.send(Signal::Progress);
+            }
+        }
+    }
+
     /// The connection is gone: every waiting caller learns it.
     pub fn fail_all(&self) {
         self.lost.store(true, Ordering::SeqCst);
+        self.watch.end();
         let waiting = self.lock_pending().take();
         for pending in waiting.into_iter().flatten().map(|(_, p)| p) {
             pending.complete(Err(Error::Disconnected));
@@ -277,6 +448,7 @@ impl Rpc {
 
     pub fn close(&self) {
         self.lost.store(true, Ordering::SeqCst);
+        self.watch.end();
         (self.close)();
     }
 
@@ -406,5 +578,68 @@ mod tests {
             Duration::from_millis(50),
         );
         assert!(matches!(failed, Err(Error::Disconnected)), "{failed:?}");
+    }
+
+    fn upload(bytes: usize) -> Upload {
+        Upload {
+            reference: soyeht_protocol::AttachmentRef {
+                attachment_id: uuid::Uuid::new_v4().to_string(),
+                mime_type: "application/octet-stream".into(),
+                name: "blob.bin".into(),
+                bytes: bytes.to_string(),
+            },
+            bytes: vec![b'x'; bytes],
+        }
+    }
+
+    #[test]
+    fn a_stalled_write_ends_the_connection_as_disconnected() {
+        let (client, _silent_peer) = soyeht_platform::local::pair().unwrap();
+        let link = crate::transport::link(client).unwrap();
+        let rpc = Rpc::with_write_timeout(link.writer, link.close, 1, Duration::from_millis(80));
+        let outcome = rpc.call_with_uploads(
+            &crate::commands::input_request("p", b"x"),
+            &[upload(4 * 1024 * 1024)],
+        );
+        assert!(matches!(outcome, Err(Error::Disconnected)), "{outcome:?}");
+        assert!(rpc.is_lost());
+    }
+
+    /// A slow writer that pauses per piece, taking longer in total than the stall timeout.
+    struct SlowWriter {
+        pause: Duration,
+        pieces: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Write for SlowWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            std::thread::sleep(self.pause);
+            self.pieces.fetch_add(1, Ordering::Relaxed);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_slow_write_that_keeps_moving_is_not_ended() {
+        let pieces = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writer = SlowWriter {
+            pause: Duration::from_millis(80),
+            pieces: Arc::clone(&pieces),
+        };
+        let rpc = Rpc::with_write_timeout(
+            Box::new(writer),
+            Arc::new(|| {}),
+            1,
+            Duration::from_millis(600),
+        );
+        let blob = upload(8 * WRITE_PIECE_BYTES);
+        let frames = attachment_frames(&blob.reference, &blob.bytes).unwrap();
+        rpc.write(&frames, &json!({})).unwrap();
+        assert!(!rpc.is_lost());
+        assert!(pieces.load(Ordering::Relaxed) >= 8);
     }
 }

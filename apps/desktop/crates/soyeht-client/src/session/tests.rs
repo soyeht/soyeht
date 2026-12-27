@@ -182,3 +182,65 @@ fn a_replayed_move_update_reaches_neither_the_inbox_nor_the_window_twice() {
     assert!(window.try_recv().is_ok());
     assert!(window.try_recv().is_err(), "the window hears it once");
 }
+
+fn snapshot_part(index: usize, of: usize) -> Value {
+    let method = serde_json::to_value(EventName::StateSnapshotPart).unwrap();
+    serde_json::json!({
+        "jsonrpc": "2.0",
+        "method": method,
+        "params": {
+            "snapshotId": "s1",
+            "index": index,
+            "of": of,
+            "section": "workspaces",
+            "data": [],
+        }
+    })
+}
+
+/// The outcome of `request`, whose answer may take 400 ms, and whether the connection is lost. The
+/// engine's end sends `parts` parts of a snapshot, one each 120 ms, and then the answer if it `answers`.
+fn call_answered_in_parts(request: &Request, parts: usize, answers: bool) -> (Result<Value>, bool) {
+    let (client, mut peer) = soyeht_platform::local::pair().unwrap();
+    let link = crate::transport::link(client).unwrap();
+    let rpc = Arc::new(Rpc::new(link.writer, link.close, 1));
+    let (events, _inbox) = async_channel::unbounded();
+    let router = router_of(Arc::clone(&rpc), events, Arc::default());
+    let reader = std::thread::spawn(move || router.run(link.reader));
+    let engine = std::thread::spawn(move || {
+        let asked: Value = soyeht_protocol::frame::read_json(&mut peer)
+            .unwrap()
+            .unwrap();
+        let result = serde_json::json!({"snapshotId": "s1", "cursor": "1", "parts": parts});
+        let answer = serde_json::json!({"jsonrpc": "2.0", "id": asked["id"], "result": result});
+        for message in (0..parts)
+            .map(|index| snapshot_part(index, parts))
+            .chain(answers.then_some(answer))
+        {
+            std::thread::sleep(Duration::from_millis(120));
+            if write_json(&mut peer, &message).is_err() {
+                return;
+            }
+        }
+        // It stays there, silent, until the client leaves.
+        assert!(!matches!(peer.read(&mut [0]), Ok(1)));
+    });
+    let result = rpc.call_within(request, Duration::from_millis(400));
+    let lost = rpc.is_lost();
+    rpc.close();
+    engine.join().unwrap();
+    reader.join().unwrap();
+    (result, lost)
+}
+
+#[test]
+fn a_snapshot_is_waited_for_while_its_parts_arrive_and_other_requests_keep_their_deadline() {
+    let snapshot = Request::StateSnapshot(StateSnapshotParams {});
+    let (whole, _) = call_answered_in_parts(&snapshot, 5, true);
+    assert!(whole.is_ok(), "{whole:?}");
+    let other = Request::AvatarList(AvatarListParams {});
+    for (request, parts) in [(&snapshot, 1), (&other, 5)] {
+        let (late, lost) = call_answered_in_parts(request, parts, false);
+        assert!(matches!(late, Err(Error::Timeout(_))) && lost, "{late:?}");
+    }
+}
