@@ -60,14 +60,29 @@ fn resolve_launch_path() -> LaunchPath {
     }
 }
 
-/// A Windows process starts with the `PATH` the person's account has, so there is nothing to
-/// ask a shell for.
+/// Windows builds the account's environment anew from the registry, so a program installed after
+/// the engine started is found on rescan without restarting the engine.
 #[cfg(windows)]
 fn resolve_launch_path() -> LaunchPath {
+    let from_block = match soyeht_platform::user::environment() {
+        Ok(entries) => path_from_entries(&entries),
+        // ignored: falls back to the engine's own PATH when the account block cannot be read
+        Err(_) => None,
+    };
     LaunchPath {
-        value: std::env::var("PATH").unwrap_or_default(),
+        value: from_block.unwrap_or_else(|| std::env::var("PATH").unwrap_or_default()),
         issue: None,
     }
+}
+
+#[cfg(windows)]
+fn path_from_entries(entries: &[(OsString, OsString)]) -> Option<String> {
+    entries
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
+        .and_then(|(_, value)| value.to_str())
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
 }
 
 /// Starts the engine with the `PATH` remembered in `directory` and asks the shell again in the
@@ -242,6 +257,26 @@ mod tests {
                 .iter()
                 .all(|path| path == &recipe || inherited.contains(path)),
             "no fallback directory is invented beyond the launch path and the recipe"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_launch_path_reads_path_ignoring_case_and_skips_empty() {
+        let entries = vec![
+            (OsString::from("TEMP"), OsString::from(r"C:\Temp")),
+            (
+                OsString::from("Path"),
+                OsString::from(r"C:\Tools;C:\Windows"),
+            ),
+        ];
+        assert_eq!(
+            path_from_entries(&entries).as_deref(),
+            Some(r"C:\Tools;C:\Windows")
+        );
+        assert_eq!(
+            path_from_entries(&[(OsString::from("PATH"), OsString::new())]),
+            None
         );
     }
 }

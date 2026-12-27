@@ -37,7 +37,15 @@ drives an agent and a language server, which are started on pipes, are given non
 | Linux, session | `XDG_RUNTIME_DIR`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `XDG_DATA_DIRS`, `XDG_CONFIG_DIRS`, `XDG_CURRENT_DESKTOP`, `XDG_SESSION_DESKTOP`, `DESKTOP_SESSION`, `XDG_MENU_PREFIX`, `KDE_FULL_SESSION`, `KDE_SESSION_VERSION`, `GTK_IM_MODULE`, `QT_IM_MODULE`, `XMODIFIERS` | the user manager, else the supervisor's own |
 | Linux, screen | `WAYLAND_DISPLAY`, `DISPLAY`, `XAUTHORITY`, `XDG_SESSION_TYPE` | the user manager alone once it names a screen (`WAYLAND_DISPLAY` or `DISPLAY`), else as above |
 | macOS | `SSH_AUTH_SOCK` | the supervisor's own, which launchd set |
-| Windows | none | |
+| Windows | every variable of the account, `SOYEHT_` ones left out | the registry, read when the terminal starts |
+
+**On Windows a terminal starts from the variables of the person's account**, the system's and
+theirs, as Windows builds them anew (`CreateEnvironmentBlock`), and the inherited names go on top.
+No shell of Windows reads them, as a login shell of the other systems reads its profile: they
+come from the program that starts it. A list would leave out what the person set themselves
+(`HTTP_PROXY`, `JAVA_HOME`). `PATH` is the account's too, in a terminal and where the engine looks
+for a harness, so a program installed while Soyeht runs is found. When Windows does not answer, a
+terminal has the inherited names alone, and the failure is logged by its kind.
 
 **On Linux every process also inherits `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and
 `XDG_CACHE_HOME`.** They are not of the session: they say where the person's files are, as `HOME`
@@ -112,8 +120,8 @@ Left out on purpose: `GPG_AGENT_INFO` (unused since GnuPG 2.1, which finds its s
   already passed; `SSH_AUTH_SOCK` was not, so `ssh-add -l` in a pane found no agent: the same hole,
   closed here. launchd gives no `LANG`, which terminal applications set from the account's region;
   a pane has none. That is not a session variable and is not changed here.
-- **Windows.** The list has the system and the account folders. It lacks `COMPUTERNAME`,
+- **Windows.** The list had the system and the account folders. It lacked `COMPUTERNAME`,
   `USERDOMAIN`, `CommonProgramFiles` and, more important, the variables the person set for the
   account (`JAVA_HOME`, `GOPATH`), which no shell start-up file brings back. The right source is
-  the account's own environment block, not a longer list. Read in the code, not run, and not
-  changed here.
+  the account's own environment block, not a longer list. Changed since: a terminal starts from
+  that block (see the decision).

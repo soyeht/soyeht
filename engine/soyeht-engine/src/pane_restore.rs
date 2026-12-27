@@ -156,13 +156,13 @@ impl Core {
         for pane in harnesses {
             crate::rendered_view::found_running(self, &pane);
         }
-        // The logs of harness processes whose panes are gone are not kept.
+        // The files of harness processes whose panes are gone are not kept.
         crate::terminal_harness::sweep_logs(
             directory,
             self.terminal_harnesses
                 .iter()
                 .filter(|(id, _)| self.panes.get(*id).is_some_and(|pane| !pane.stored.closed))
-                .filter_map(|(_, session)| session.conversation_log()),
+                .filter_map(|(_, session)| session.own_file()),
         );
         Ok(())
     }

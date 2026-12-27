@@ -140,10 +140,8 @@ impl Record {
 /// script finds its interpreter on. It can wait for that shell and for the user's service manager,
 /// so it never runs under the Core lock.
 pub(super) fn environment() -> BTreeMap<OsString, OsString> {
-    let mut environment: BTreeMap<OsString, OsString> = terminal_environment()
-        .into_iter()
-        .map(|(name, value)| (name.into(), value))
-        .collect();
+    let mut environment: BTreeMap<OsString, OsString> =
+        terminal_environment().into_iter().collect();
     environment.insert("PATH".into(), launch_search_path());
     environment
 }
