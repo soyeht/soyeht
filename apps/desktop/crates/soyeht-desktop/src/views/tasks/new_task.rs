@@ -95,7 +95,7 @@ impl Workbench {
                 tasks::dependency_title(&dependencies),
             ),
         ];
-        Some(
+        Some(over_the_surface(
             sheet::card(palette, "new-task-sheet")
                 .w(px(layout::NEW_TASK_SHEET_WIDTH))
                 .max_h_full()
@@ -151,8 +151,7 @@ impl Workbench {
                     valid,
                     cx,
                 )),
-        )
-        .map(over_the_surface)
+        ))
     }
 
     /// The switch that runs the task with the workspace's default agent.
