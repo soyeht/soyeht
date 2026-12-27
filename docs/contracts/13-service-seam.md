@@ -105,8 +105,7 @@ switch registers with `service install` and unregisters with `service uninstall`
 the engine and the supervisor like any uninstall (section 7), which ends the terminals running
 then, and the window says so beside the switch. The window then starts an engine of its own, since
 nothing is registered, and does not take the uninstall record the switch left for an uninstall by
-someone else. A registration with only some of its services (a deleted file) shows the switch off with a line that says so, and turning it on repairs it. The words of the question are `x-clientPolicy.texts`, which the Mac reads too. The window does not repair a registration whose programs moved: a start the service
-manager refuses falls back to the window's own (section 4). All of them run the same command, which is idempotent: a registration
+someone else. A registration with only some of its services (a deleted file) shows the switch off with a line that says so, and turning it on repairs it. The words of the question are `x-clientPolicy.texts`, which the Mac reads too. The window repairs a full registration whose programs moved (or belong to another copy) when it opens: it asks `service status --programs` and, when all services are registered and at least one is not current, runs `service install` once in the background, leaving running programs alone (a failure is logged by its kind and leaves the setting on). All of them run the same command, which is idempotent: a registration
 that is already in place is rewritten; a program that runs is left running with the definition it
 started with, and the new text applies when it is next loaded (`service stop` then `service start`,
 or the next login). A launch agent that is loaded but idle is loaded again at once.
@@ -114,7 +113,8 @@ or the next login). A launch agent that is loaded but idle is loaded again at on
 **An app that moves.** A definition names the programs by path, so a caller that can be moved
 asks `service status --programs DIR` (each service then carries `"current"`: its definition on disk
 is, byte for byte, what `install --programs DIR` would write) and runs `service install` only for
-a service that is registered and not current. The Mac app does so at every launch. This repairs
+a service that is registered and not current. The Mac app and the Linux and Windows window do so
+at every launch (the window leaves a partial registration to the person, as above). This repairs
 the registration of an app dragged from Downloads to Applications, and leaves a right registration
 alone: a person who ran `service stop` does not find the services started again by the next
 launch, and the system announces no new background item. `install` itself writes a definition file
@@ -171,15 +171,17 @@ The endpoint is the truth: the socket of the data directory (Windows: the endpoi
 0108). The app never asks a service manager whether an engine runs. When a connection fails
 because nothing listens, and no uninstall left its record since the window opened (section 7):
 
-1. Under that lock, if all of the profile's services are **registered** (`service status`), the app asks for it to be
-   started (`service start`) and waits for the endpoint as ADR 0102 does. It starts no program of
+1. Under that lock, if all of the profile's services are **registered** (`service status --programs`),
+   the app repairs and starts them with `service install` when any service is not current for this
+   copy's programs, or asks for them to be started (`service start`) when current, and waits for the
+   endpoint as ADR 0102 does. It starts no program of
    its own. A window that cannot ask (no `soyeht` beside it) counts the service as not registered.
    If only **some** of the services are registered, the app starts nothing of its own, since its programs would run beside a unit that starts at the next login and fails on their lock; it says so and how to repair it (turn on Start Soyeht at login, or `service install`).
 2. If it is **not registered**, the app falls back to ADR 0102: it starts the supervisor and the
    engine detached from the folder of its own executable.
-3. If the request in step 1 is **refused** (`service start` fails: the programs are gone, the
+3. If the request in step 1 is **refused** (`service start` or `service install` fails: the programs are gone, the
    service manager does not answer), the app falls back to step 2, logging
-   `desktop.service_start_failed`. If the request is **accepted** and the engine does not answer
+   `desktop.service_start_failed` (or `desktop.service_repair_failed`). If the request is **accepted** and the engine does not answer
    in time, the app shows that and does not fall back: an engine of its own beside a service that
    is starting would make the service fail on the engine's lock and be restarted every second.
    A refused request that leaves the unit enabled and loaded for the service manager to start

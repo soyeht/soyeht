@@ -42,6 +42,66 @@ fn run_failure() -> Failure {
 
 const HALF: &str = r#"{"services":[{"component":"ptyd","name":"a","registered":false,"running":false},
     {"component":"engine","name":"b","registered":true,"running":false}]}"#;
+const STALE: &str = r#"{"services":[{"component":"ptyd","name":"a","registered":true,"running":true,"current":true},
+    {"component":"engine","name":"b","registered":true,"running":true,"current":false}]}"#;
+const CURRENT: &str = r#"{"services":[{"component":"ptyd","name":"a","registered":true,"running":true,"current":true},
+    {"component":"engine","name":"b","registered":true,"running":true,"current":true}]}"#;
+const HALF_STALE: &str = r#"{"services":[{"component":"ptyd","name":"a","registered":false,"running":false,"current":false},
+    {"component":"engine","name":"b","registered":true,"running":false,"current":false}]}"#;
+const OFF_STALE: &str = r#"{"services":[{"component":"ptyd","name":"a","registered":false,"running":false,"current":false},
+    {"component":"engine","name":"b","registered":false,"running":false,"current":false}]}"#;
+
+#[test]
+fn a_registered_service_that_is_not_current_is_stale_and_omitted_current_counts_as_current() {
+    assert_eq!(registration(STALE), Ok(Registration::Stale));
+    assert_eq!(registration(CURRENT), Ok(Registration::Full));
+    assert_eq!(registration(ON), Ok(Registration::Full));
+    assert_eq!(registration(HALF_STALE), Ok(Registration::Partial));
+    assert_eq!(registration(OFF_STALE), Ok(Registration::None));
+}
+
+#[test]
+fn opening_repairs_a_stale_registration_once_and_leaves_current_partial_or_none_alone() {
+    let repaired = Script::new(vec![Ok(STALE.into()), Ok(ON.into())]);
+    assert_eq!(
+        check_or_repair(&|call| repaired.ask(call), Some("/app")),
+        Ok(Registration::Full)
+    );
+    assert_eq!(
+        repaired.calls(),
+        ["service status --programs /app", "service install"]
+    );
+    for (report, expected) in [
+        (CURRENT, Registration::Full),
+        (ON, Registration::Full),
+        (HALF_STALE, Registration::Partial),
+        (OFF_STALE, Registration::None),
+    ] {
+        let script = Script::new(vec![Ok(report.into())]);
+        assert_eq!(
+            check_or_repair(&|call| script.ask(call), Some("/app")),
+            Ok(expected)
+        );
+        assert_eq!(script.calls(), ["service status --programs /app"]);
+    }
+}
+
+#[test]
+fn a_failed_repair_on_open_leaves_the_setting_on_and_is_not_tried_again() {
+    let script = Script::new(vec![Ok(STALE.into()), Err(run_failure())]);
+    let answer = check_or_repair(&|call| script.ask(call), Some("/app"));
+    assert_eq!(answer, Ok(Registration::Stale));
+    assert_eq!(
+        script.calls(),
+        ["service status --programs /app", "service install"]
+    );
+    let mut setting = LoginStart::new(false);
+    assert!(setting.begin_check());
+    setting.checked(answer);
+    assert!(setting.is_on());
+    assert_eq!(setting.message(), None);
+    assert!(!setting.begin_check(), "not tried again in the same window");
+}
 
 #[test]
 fn the_registration_is_all_none_or_part_of_the_services() {
@@ -73,12 +133,14 @@ fn what_the_command_line_prints_is_what_the_window_reads() {
 
 #[test]
 fn the_status_asks_the_services_of_the_profile_and_changes_nothing() {
-    let script = Script::new(vec![Ok(ON.into())]);
+    let script = Script::new(vec![Ok(ON.into()), Ok(CURRENT.into())]);
+    let ask = |call: &[&str]| script.ask(call);
+    assert_eq!(is_registered(&ask, None), Ok(Registration::Full));
+    assert_eq!(is_registered(&ask, Some("/app")), Ok(Registration::Full));
     assert_eq!(
-        is_registered(&|call| script.ask(call)),
-        Ok(Registration::Full)
+        script.calls(),
+        ["service status", "service status --programs /app"]
     );
-    assert_eq!(script.calls(), ["service status"]);
 }
 
 #[test]

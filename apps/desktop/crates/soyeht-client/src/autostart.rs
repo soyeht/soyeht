@@ -217,6 +217,8 @@ pub(crate) trait Host {
     /// Asks the service manager to start what is registered. False when it did not accept the
     /// request.
     fn start_service(&self) -> bool;
+    /// Rewrites and starts stale registered services for this copy's programs. False on failure.
+    fn repair_service(&self) -> bool;
     fn program_exists(&self, path: &Path) -> bool;
     /// Takes the lock that serialises starts: `None` when another start holds it. The lock
     /// ends when the returned value is dropped.
@@ -285,9 +287,10 @@ pub(crate) fn ensure(plan: &Plan, host: &impl Host) -> Result<(), StartError> {
     // only part of the services registered the window starts nothing: its own programs would
     // run beside a unit that starts at the next login and fails on their lock.
     match host.service_registration() {
+        Registration::Stale if host.repair_service() => return wait_for_engine(host),
         Registration::Full if host.start_service() => return wait_for_engine(host),
         Registration::Partial => return Err(StartError::PartialService),
-        Registration::Full | Registration::None => {}
+        Registration::Full | Registration::Stale | Registration::None => {}
     }
     let (programs, engine) = programs_of(plan, host)?;
     start_programs(host, &programs, &engine)
@@ -517,6 +520,16 @@ impl Host for Local<'_> {
         }
     }
 
+    fn repair_service(&self) -> bool {
+        match login_start::register() {
+            Ok(()) => true,
+            Err(failure) => {
+                log::failure("desktop.service_repair_failed", &failure);
+                false
+            }
+        }
+    }
+
     fn program_exists(&self, path: &Path) -> bool {
         path.is_file()
     }
@@ -578,5 +591,7 @@ impl Started for Service {
     }
 }
 
+#[cfg(test)]
+mod stale_tests;
 #[cfg(test)]
 mod tests;

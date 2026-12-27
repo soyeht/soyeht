@@ -57,12 +57,16 @@ pub(crate) fn real(arguments: &[&str]) -> Result<String, Failure> {
     ask_within(arguments, LIMITS)
 }
 
-/// How much of the login start is in place: every service of the profile registered, none, or
-/// some (a deleted file, an install that stopped half way).
+/// How much of the login start is in place: every service of the profile registered (current or
+/// pointing at another copy's programs), none, or some (a deleted file, an install that stopped
+/// half way).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Registration {
     None,
     Partial,
+    /// Every service is registered, and at least one definition names other programs than this
+    /// copy's (another copy registered it, or the programs moved).
+    Stale,
     Full,
 }
 
@@ -70,17 +74,51 @@ pub enum Registration {
 /// is not a report.
 fn registration(printed: &str) -> Result<Registration, Failure> {
     let report: ServiceReport = serde_json::from_str(printed).map_err(|_| Failure::Unreadable)?;
+    // A report without `current` (an older `soyeht`, or `install`/`uninstall`) counts as current.
+    let stale = report
+        .services
+        .iter()
+        .any(|service| service.current == Some(false));
     Ok(match report.registered() {
         (_, 0) => return Err(Failure::Unreadable),
         (0, _) => Registration::None,
+        (registered, total) if registered == total && stale => Registration::Stale,
         (registered, total) if registered == total => Registration::Full,
         _ => Registration::Partial,
     })
 }
 
-/// How much of the login start the profile's services have.
-pub(crate) fn is_registered(ask: Ask<'_>) -> Result<Registration, Failure> {
-    registration(&ask(&["service", "status"])?)
+/// The folder of this executable, when it can be passed to `service status --programs`.
+fn programs_folder() -> Option<String> {
+    std::env::current_exe()
+        // ignored: `ask_within` reports `Failure::Unavailable` if the executable path is unknown.
+        .ok()?
+        .parent()?
+        .to_str()
+        .map(str::to_owned)
+}
+
+/// How much of the login start the profile's services have, and whether definitions match `dir`.
+pub(crate) fn is_registered(ask: Ask<'_>, dir: Option<&str>) -> Result<Registration, Failure> {
+    let printed = match dir {
+        Some(programs) => ask(&["service", "status", "--programs", programs])?,
+        None => ask(&["service", "status"])?,
+    };
+    registration(&printed)
+}
+
+/// Checks registration; if every service is registered for other programs, repairs it once.
+/// A failed repair is logged by its kind and leaves the registration as `Stale` (shown as on).
+pub(crate) fn check_or_repair(ask: Ask<'_>, dir: Option<&str>) -> Result<Registration, Failure> {
+    let state = is_registered(ask, dir)?;
+    if state == Registration::Stale {
+        if let Err(failure) = turn_on(ask) {
+            soyeht_platform::log::failure("desktop.login_start_repair_failed", &failure);
+            return Ok(Registration::Stale);
+        }
+        return Ok(Registration::Full);
+    }
+    Ok(state)
 }
 
 /// Asks the service manager to start what is registered, the supervisor first. An error means the
@@ -110,7 +148,14 @@ pub(crate) fn turn_off(ask: Ask<'_>) -> Result<(), Failure> {
 /// How much of the login start is in place, asked of the `soyeht` program beside this window.
 /// Blocks until it answers: run it off the window's thread.
 pub fn status() -> Result<Registration, Failure> {
-    is_registered(&real)
+    let dir = programs_folder();
+    is_registered(&real, dir.as_deref())
+}
+
+/// [`check_or_repair`] with the real program, for when a window opens. Blocks.
+pub fn check_on_open() -> Result<Registration, Failure> {
+    let dir = programs_folder();
+    check_or_repair(&real, dir.as_deref())
 }
 
 /// [`turn_on`] with the real program. Blocks.
@@ -172,7 +217,7 @@ impl LoginStart {
     /// asks nothing; any other failure leaves the setting off, with the reason said.
     pub fn checked(&mut self, answer: Result<Registration, Failure>) {
         self.phase = match answer {
-            Ok(Registration::Full) => Phase::On,
+            Ok(Registration::Full | Registration::Stale) => Phase::On,
             Ok(Registration::None) => Phase::Off,
             Ok(Registration::Partial) => Phase::Partial,
             Err(Failure::Unavailable) => Phase::Unavailable,
