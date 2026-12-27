@@ -19,6 +19,13 @@ pub(super) fn show(toast: &Toast) -> Result<Shown, Error> {
     notification
         .hint(notify_rust::Hint::DesktopEntry(APP_NAME.to_lowercase()))
         .action("default", "Open");
+    // Only the production profile has an installer that registers its AppUserModelId key.
+    #[cfg(windows)]
+    if let Ok(profile) = soyeht_client::profile::selected()
+        && profile.name == "prod"
+    {
+        notification.app_id(profile.windows_app_id);
+    }
     notification
         .show()
         .map(Shown)

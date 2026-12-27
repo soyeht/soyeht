@@ -18,11 +18,6 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-/// Windows ships `curl.exe` in its system folder, which is on the search path.
-#[cfg(windows)]
-const CURL: &str = "curl.exe";
-#[cfg(not(windows))]
-const CURL: &str = "curl";
 /// curl's exit code for a body larger than `--max-filesize`.
 const CURL_FILE_TOO_BIG: i32 = 63;
 /// The runner waits this long past curl's own limit before it kills the process.
@@ -124,7 +119,10 @@ fn now_seconds() -> u64 {
 pub fn check(floor: u64) -> Result<Checked, Failure> {
     let build = running().ok_or(Failure::UnknownBuild)?;
     check_with(&build, PUBLIC_KEYS, floor, now_seconds(), || {
-        fetch_with(OsStr::new(CURL), MANIFEST_URL)
+        fetch_with(
+            soyeht_process::curl::system_program().as_os_str(),
+            MANIFEST_URL,
+        )
     })
 }
 
