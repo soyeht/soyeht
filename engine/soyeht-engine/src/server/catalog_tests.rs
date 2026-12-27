@@ -44,7 +44,18 @@ async fn a_blocked_catalog_worker_does_not_hold_the_next_rpc_on_the_same_socket(
     let task = tokio::spawn({
         let core = Arc::clone(&core);
         let connection = connection.clone();
-        async move { read_requests(core, &catalog_tx, &connection, &outbox, &mut reader).await }
+        let reading = crate::frames::Reading::new(None);
+        async move {
+            read_requests(
+                core,
+                &catalog_tx,
+                &connection,
+                &outbox,
+                &mut reader,
+                reading,
+            )
+            .await
+        }
     });
     for (id, method) in [(1, "harness.list"), (2, "engine.status")] {
         let mut bytes = Vec::new();

@@ -15,7 +15,7 @@ pub(super) fn request(id: u64, method: &str, params: Value) -> Value {
 }
 
 pub(super) fn reply(core: &mut Core, connection: &str, request: Value) -> Value {
-    let Outcome::Reply(value) = core.dispatch(connection, request).unwrap() else {
+    let Outcome::Reply(value) = core.dispatch_inline(connection, request).unwrap() else {
         panic!("expected reply")
     };
     value

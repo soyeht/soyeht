@@ -271,21 +271,20 @@ fn every_method_is_refused_before_the_hello_and_nothing_is_changed() {
     let rig = Rig::new();
     let methods = methods_with_valid_parameters();
     assert!(methods.len() > 100);
-    let mut raw = Raw::connect(&rig);
-    let mut id = 100;
     for (method, params) in methods {
         // The handshake and the pairing exchange are how a connection becomes known.
         if method == "hello" || method.starts_with("pair.") {
             continue;
         }
-        id += 1;
-        let answer = raw.request(id, &method, params);
+        let mut raw = Raw::connect(&rig);
+        let answer = raw.request(1, &method, params);
         assert_eq!(
             kind(&answer),
             "unauthorized",
             "{method} before hello: {answer}"
         );
         assert_eq!(answer["error"]["message"], "Handshake required", "{method}");
+        raw.assert_closed(&method);
     }
     // Nothing the refused requests named was created.
     let mut client = rig.client();

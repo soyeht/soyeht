@@ -126,7 +126,7 @@ pub(super) fn start(
         connection,
         (method::AVATAR_ASSIGN, params),
         &create,
-        Prepared::Agent(assignment.harness),
+        Prepared::Agent(assignment.harness, None),
         Some(extras),
     )
 }

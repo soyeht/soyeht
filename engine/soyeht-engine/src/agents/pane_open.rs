@@ -75,10 +75,10 @@ fn open_with(
     }
     let (create, ceiling) = pane_to_open(core, &actor, &workspace, &params)?;
     let prepared = match (mode == ChiefPaneMode::Agent, prepared) {
-        (false, _) => Prepared::Shell,
+        (false, _) => Prepared::Shell(None),
         (true, Some(prepared)) => {
             core.check_agent_pane(connection, &create, &prepared)?;
-            Prepared::Agent(prepared)
+            Prepared::Agent(prepared, None)
         }
         (true, None) => {
             let harness = errors::required(create.harness, "An agent pane needs a harness")?;

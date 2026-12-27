@@ -29,11 +29,24 @@ pub(crate) fn prepare_harness<T: Send + 'static>(
     prepare: impl FnOnce(&Path) -> Result<T> + Send + 'static,
     then: impl FnOnce(&mut Core, &str, &Value, T) -> Result<Outcome> + Send + 'static,
 ) -> Outcome {
+    let limit = ("Harness start timed out", PREPARE_TIMEOUT);
+    prepare_off_lock(core, connection, (method, params), limit, prepare, then)
+}
+
+/// [`prepare_harness`] for any `request` whose preparation is late after `limit`, which says so.
+pub(crate) fn prepare_off_lock<T: Send + 'static>(
+    core: &Core,
+    connection: &str,
+    (method, params): (&'static str, &Value),
+    (late, limit): (&'static str, Duration),
+    prepare: impl FnOnce(&Path) -> Result<T> + Send + 'static,
+    then: impl FnOnce(&mut Core, &str, &Value, T) -> Result<Outcome> + Send + 'static,
+) -> Outcome {
     let (directory, hooks) = (core.directory.clone(), Arc::clone(&core.hooks));
     let (connection, params) = (connection.to_owned(), params.clone());
     Outcome::Offload(Offload::new(
-        "Harness start timed out",
-        PREPARE_TIMEOUT,
+        late,
+        limit,
         move || {
             hooks.before_disk_work(method);
             prepare(&directory)

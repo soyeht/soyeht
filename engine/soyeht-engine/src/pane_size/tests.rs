@@ -281,6 +281,19 @@ fn the_pane_goes_back_when_the_last_connection_of_the_device_closes() {
 }
 
 #[test]
+fn a_closed_outbox_does_not_keep_a_pane_sized_by_a_departing_device() {
+    let mut rig = Rig::new();
+    let phone = rig.connect(Role::HumanDevice, Some(PHONE));
+    let dead = rig.connect(Role::HumanDevice, Some(PHONE));
+    rig.claim(&phone, 48, 22).unwrap();
+    rig.core.clients[&dead]
+        .outbox
+        .close(crate::outbox::CloseReason::PeerClosed);
+    rig.core.disconnect(&phone).unwrap();
+    rig.assert_back();
+}
+
+#[test]
 fn a_restart_leaves_no_pane_sized_by_a_device_that_is_not_there() {
     let mut rig = Rig::new();
     let phone = rig.connect(Role::HumanDevice, Some(PHONE));

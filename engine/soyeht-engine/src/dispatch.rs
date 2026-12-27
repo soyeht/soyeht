@@ -23,6 +23,8 @@ use uuid::Uuid;
 
 mod refused_handshake;
 pub(crate) use refused_handshake::log_refused_handshake;
+#[cfg(test)]
+mod device_limit_tests;
 
 pub enum Outcome {
     Reply(Value),
@@ -162,7 +164,10 @@ impl Core {
         if self
             .clients
             .values()
-            .filter(|c| c.actor.as_ref().and_then(|a| a.device_id.as_ref()) == Some(&id))
+            .filter(|c| {
+                !c.outbox.is_closed()
+                    && c.actor.as_ref().and_then(|a| a.device_id.as_ref()) == Some(&id)
+            })
             .count()
             >= limits::DEVICE_CONNECTIONS
         {
@@ -409,6 +414,7 @@ impl Core {
             method::STATE_SNAPSHOT => return self.snapshot_parts(connection),
             method::EVENTS_SUBSCRIBE => self.subscribe_events(connection, params)?,
             method::WORKSPACE_LIST => json!({"items":self.snapshot_section("workspaces")?}),
+            method::WORKSPACE_CREATE => return self.workspace_create(connection, params),
             method if crate::workspaces::handles(method) => {
                 self.workspace_request(connection, method, params)?
             }
