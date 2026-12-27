@@ -1,3 +1,4 @@
+use crate::server::event_replay::subscribe;
 use crate::{
     agents::{self, prompt},
     auth,
@@ -43,6 +44,10 @@ pub enum Outcome {
     Snapshot {
         parts: Vec<Frame>,
         result: Value,
+    },
+    EventReplay {
+        first: Vec<soyeht_store::database::Event>,
+        subscription_id: String,
     },
 }
 
@@ -292,27 +297,6 @@ impl Core {
         Ok(())
     }
 
-    fn subscribe_events(&mut self, connection: &str, params: &Value) -> Result<Value> {
-        let since = params["since"]
-            .as_str()
-            .and_then(|value| value.parse::<u64>().ok())
-            .ok_or_else(|| errors::invalid("Invalid event cursor"))?;
-        // Registration, the replay boundary, and publication all share the
-        // Core mutex. No live event can enter between these steps.
-        let (through, events) = self.store.replay(since).map_err(errors::storage)?;
-        let client = errors::invariant(
-            self.clients.get_mut(connection),
-            "Subscription connection disappeared",
-        )?;
-        client.events = true;
-        for event in events {
-            client
-                .outbox
-                .send(model::notification(&event.method, event.params)?);
-        }
-        Ok(json!({"subscriptionId":Uuid::new_v4().to_string(),"through":through.to_string()}))
-    }
-
     fn authenticated_scope(&self, connection: &str, method: &str) -> Result<String> {
         let client = self.open_client(connection)?;
         let actor = client
@@ -412,7 +396,7 @@ impl Core {
     ) -> Result<Outcome> {
         let result = match method {
             method::STATE_SNAPSHOT => return self.snapshot_parts(connection),
-            method::EVENTS_SUBSCRIBE => self.subscribe_events(connection, params)?,
+            method::EVENTS_SUBSCRIBE => return subscribe(self, connection, request_id, params),
             method::WORKSPACE_LIST => json!({"items":self.snapshot_section("workspaces")?}),
             method::WORKSPACE_CREATE => return self.workspace_create(connection, params),
             method if crate::workspaces::handles(method) => {

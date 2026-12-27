@@ -9,6 +9,7 @@ pub mod batch;
 mod carried;
 pub mod catalog;
 pub(crate) mod chief_panes;
+pub(crate) mod closing;
 pub mod commands;
 pub mod configuration;
 pub mod continuation;
@@ -213,6 +214,7 @@ struct AgentPersistence<'a> {
     old_queue: &'a VecDeque<PromptItem>,
     changes: &'a Changes,
     outgoing: &'a [Outgoing],
+    emit_attention: bool,
 }
 
 fn persist_agent_metadata(
@@ -399,7 +401,7 @@ impl AgentPersistence<'_> {
         for attention in &self.changes.attention {
             agents::save_attention(tx, &self.saved.pane.workspace_id, attention)?;
         }
-        if attention_changed {
+        if attention_changed && self.emit_attention {
             let items = agents::attention_in_change(tx, &self.saved.pane.workspace_id)?;
             events.push(crate::model::attention_changed(
                 &self.saved.pane.workspace_id,
@@ -479,8 +481,12 @@ impl Core {
             "Agent pane disappeared before commit publication",
         )?;
         pane.stored = saved;
-        if pane.stored.closed {
-            pane.screen.release();
+        let closed = pane.stored.closed;
+        let unwritten = closed.then(|| pane.screen.release()).flatten();
+        if closed {
+            if let Some(unwritten) = unwritten {
+                crate::terminal_writes::finish_closed(self, id, unwritten);
+            }
             self.remove_damaged_history(id);
             self.supervisor_retry.dispatch_retries.forget_lost_tasks(id);
         }
@@ -495,6 +501,11 @@ impl Core {
             // A hold that is over takes with it what ending it failed: the next starts afresh.
             if state.draft_until_ms == 0 {
                 running.idle.draft_end.succeeded();
+            }
+            if closed {
+                running.files_under_way = None;
+                running.folder = None;
+                running.prompt_files = None;
             }
             running.state = state;
             running.idle.touch();
@@ -581,6 +592,7 @@ impl Core {
             old_queue: &old_queue,
             changes: &changes,
             outgoing: &outgoing,
+            emit_attention: true,
         };
         let change = |tx: &Change<'_>| persistence.apply(tx, events, result);
         let mutation = if let Some(caller) = caller {

@@ -682,6 +682,14 @@ impl Store {
     }
 
     pub fn replay(&mut self, since: u64) -> Result<(u64, Vec<Event>)> {
+        self.replay_limit(since, None)
+    }
+
+    pub fn replay_page(&mut self, since: u64, limit: usize) -> Result<(u64, Vec<Event>)> {
+        self.replay_limit(since, Some(limit))
+    }
+
+    fn replay_limit(&mut self, since: u64, limit: Option<usize>) -> Result<(u64, Vec<Event>)> {
         let tx = self.connection.transaction()?;
         let through = cursor(&tx)?;
         if since > through {
@@ -697,9 +705,11 @@ impl Store {
         {
             return Err(Error::CursorTooOld);
         }
-        let mut statement =
-            tx.prepare("SELECT id,method,params FROM events WHERE id>?1 AND id<=?2 ORDER BY id")?;
-        let rows = statement.query_map(params![since as i64, through as i64], |row| {
+        let bound = limit.map_or(i64::MAX, |n| n as i64);
+        let mut statement = tx.prepare(
+            "SELECT id,method,params FROM events WHERE id>?1 AND id<=?2 ORDER BY id LIMIT ?3",
+        )?;
+        let rows = statement.query_map(params![since as i64, through as i64, bound], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
                 row.get::<_, String>(1)?,

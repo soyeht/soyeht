@@ -90,6 +90,7 @@ impl Rig {
             .dispatch_inline(connection, request)
             .map(|outcome| match outcome {
                 Outcome::Reply(value) => value,
+                Outcome::Queued if method == soyeht_protocol::method::EVENTS_SUBSCRIBE => json!({}),
                 Outcome::Snapshot { parts, result } => {
                     if local {
                         for part in parts {

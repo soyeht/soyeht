@@ -38,6 +38,8 @@ use std::{
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
+pub(crate) mod event_replay;
+
 /// Requests of one connection whose reply may overtake the ones behind it, in progress at once.
 /// A connection with this many waits for one to finish before it reads the next request.
 const CONCURRENT_OFFLOADS: usize = 8;
@@ -360,6 +362,8 @@ async fn read_requests(
             }
             other => other,
         };
+        let (outcome, mark) =
+            event_replay::resolve(&core, id, outbox, &request_id, outcome, mark).await;
         operation.finish(&outcome);
         if let Err(reason) =
             send_outcome(outbox, method, request_id, failed_handshake, outcome, mark).await
@@ -449,7 +453,10 @@ async fn send_outcome(
             };
             queued(outbox, outbox.send_answer(frame, method, mark))?;
         }
-        Ok(Outcome::Offload(_)) | Ok(Outcome::Catalog { .. }) | Err(Error::Join(_)) => {
+        Ok(Outcome::Offload(_))
+        | Ok(Outcome::Catalog { .. })
+        | Ok(Outcome::EventReplay { .. })
+        | Err(Error::Join(_)) => {
             return Err(CloseReason::WorkerFailed);
         }
         Err(error) if failed_handshake => {
@@ -627,6 +634,8 @@ fn send_attachment_response(
 
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod event_replay_tests;
 #[cfg(test)]
 mod handshake_tests;
 #[cfg(test)]

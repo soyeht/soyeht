@@ -122,6 +122,16 @@ impl HarnessSwitchRuntime {
             .as_ref()
             .map(|candidate| candidate.instance.pid)
     }
+
+    /// The process of the candidate for the ledger that ends it, once it has been started.
+    pub(super) fn candidate_process(&self) -> Option<RetiredAgentProcess> {
+        let instance = &self.candidate.as_ref()?.instance;
+        Some(RetiredAgentProcess {
+            instance_key: instance.spawn.instance_key.clone(),
+            instance_id: instance.instance_id.clone(),
+            supervisor_id: instance.supervisor_id.clone(),
+        })
+    }
 }
 
 /// A candidate whose process has not been started yet.
@@ -404,10 +414,12 @@ impl Core {
             outgoing: None,
         };
         // The candidate is recorded first: a failure from here on retires its process.
-        let runtime = errors::invariant(
-            self.agents.switch_mut(pane),
-            "Harness switch runtime disappeared",
-        )?;
+        let Some(runtime) = self.agents.switch_mut(pane) else {
+            // The pane or workspace closed while the candidate was starting: end it now.
+            self.confirm_candidate_writes(keys);
+            self.close_process(&candidate.instance.instance_id);
+            return self.settle_supervisor(used, written);
+        };
         runtime.candidate = Some(candidate);
         runtime.stages.reached(Stage::CandidateStarted);
         self.confirm_candidate_writes(keys);

@@ -36,13 +36,47 @@ fn clear_companions(node: &mut WorkspacePaneLayoutNode) {
 }
 
 pub fn removing_pane(layout: &Value, pane_id: &str) -> Option<Value> {
+    closing_pane(layout, pane_id, &[])
+}
+
+/// Updates `layout` when `pane_id` closes. When `pane_id` stands for the editor area and another
+/// editor tab remains open, swaps in that tab so the area keeps its position and weight.
+pub fn closing_pane(layout: &Value, pane_id: &str, other_editors: &[&str]) -> Option<Value> {
     let mut envelope = migrate(layout)?;
-    let (tree, removed) = remove_from_node(envelope.tree.take(), pane_id);
+    let mut tree = envelope.tree.take()?;
+    if let Some(replacement) = other_editors
+        .first()
+        .filter(|_| !other_editors.iter().any(|id| node_contains_pane(&tree, id)))
+    {
+        if !replace_pane(&mut tree, pane_id, replacement) {
+            return None;
+        }
+        envelope.tree = Some(tree);
+        // ignored: WorkspacePaneLayoutEnvelope is always valid JSON.
+        return serde_json::to_value(envelope).ok();
+    }
+    let (tree, removed) = remove_from_node(Some(tree), pane_id);
     if !removed {
         return None;
     }
     envelope.tree = tree;
+    // ignored: WorkspacePaneLayoutEnvelope is always valid JSON.
     serde_json::to_value(envelope).ok()
+}
+
+fn replace_pane(node: &mut WorkspacePaneLayoutNode, pane_id: &str, replacement: &str) -> bool {
+    match node {
+        WorkspacePaneLayoutNode::V0(leaf) if leaf.pane_id == pane_id => {
+            leaf.pane_id = replacement.to_owned();
+            true
+        }
+        WorkspacePaneLayoutNode::V0(_) => false,
+        WorkspacePaneLayoutNode::V1(split) => {
+            split.children.iter_mut().fold(false, |changed, branch| {
+                changed | replace_pane(&mut branch.node, pane_id, replacement)
+            })
+        }
+    }
 }
 
 fn remove_from_node(
@@ -288,6 +322,9 @@ fn kind_for(pane: &Pane) -> WorkspacePaneLayoutKind {
         },
     }
 }
+
+#[cfg(test)]
+mod editor_close_tests;
 
 #[cfg(test)]
 mod tests {

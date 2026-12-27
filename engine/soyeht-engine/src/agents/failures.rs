@@ -155,15 +155,7 @@ impl Core {
         };
         let fenced = changes.moves.is_some();
         if state.phase != Phase::Faulted {
-            super::questions::decide_open_as_system(
-                &self.store,
-                pane,
-                &mut state,
-                &mut changes,
-                &self.timestamp(),
-            )?;
-            changes.outgoing.clear();
-            transcript::close(&self.store, pane, &mut state, &mut changes)?;
+            settle_what_is_open(self, pane, &mut state, &mut changes)?;
             if !fenced {
                 changes.messages.push(transcript::new_message(
                     &mut state,
@@ -256,12 +248,7 @@ impl Core {
                 operation.value.clone(),
                 reason,
             )?);
-            if let Some(user) = state.operation_user.take() {
-                changes.completed_user = Some(super::pending::Completion {
-                    user,
-                    result: Err(errors::wire(errors::harness_unavailable(reason))),
-                });
-            }
+            refuse_operation(&mut state, &mut changes, reason);
             self.commit_agent_state(pane, &state, changes)?;
         }
         self.warn_if_progress_is_unconfirmed(pane, state, now)?;
@@ -425,13 +412,31 @@ pub(super) fn fail_work_in_flight(
             reason,
         )?);
     }
+    refuse_operation(state, changes, reason);
+    Ok(())
+}
+
+/// The questions and the messages still open when nobody is left to answer or to go on writing.
+pub(super) fn settle_what_is_open(
+    core: &Core,
+    pane: &str,
+    state: &mut State,
+    changes: &mut Changes,
+) -> Result<()> {
+    let at = core.timestamp();
+    super::questions::decide_open_as_system(&core.store, pane, state, changes, &at)?;
+    changes.outgoing.clear();
+    transcript::close(&core.store, pane, state, changes)
+}
+
+/// Tells whoever changed a setting that the harness will not confirm it.
+pub(super) fn refuse_operation(state: &mut State, changes: &mut Changes, reason: &str) {
     if let Some(user) = state.operation_user.take() {
         changes.completed_user = Some(super::pending::Completion {
             user,
             result: Err(errors::wire(errors::harness_unavailable(reason))),
         });
     }
-    Ok(())
 }
 
 #[cfg(test)]

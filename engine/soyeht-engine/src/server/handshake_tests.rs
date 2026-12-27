@@ -7,14 +7,14 @@ use soyeht_protocol::ErrorKind;
 use soyeht_protocol::method;
 use std::{sync::Mutex, time::Duration};
 
-async fn open_local_connection() -> (
-    test_paths::Folder,
+/// An app connected to `core` over a local socket that has said nothing yet.
+pub(super) fn connect_local(
+    core: Shared,
+) -> (
     transport::Reader,
     transport::Writer,
     tokio::task::JoinHandle<()>,
 ) {
-    let folder = test_paths::scratch_folder("handshake-rules");
-    let core = Arc::new(Mutex::new(Core::open(&folder).unwrap()));
     let (engine, app) = soyeht_platform::local::asynchronous::pair().unwrap();
     let (from_app, to_app) = transport::local(engine);
     let (reader, writer) = transport::local(app);
@@ -24,6 +24,18 @@ async fn open_local_connection() -> (
         process: PeerProcess::Unnamed,
     };
     let task = tokio::spawn(connection(core, catalog, origin, from_app, to_app));
+    (reader, writer, task)
+}
+
+async fn open_local_connection() -> (
+    test_paths::Folder,
+    transport::Reader,
+    transport::Writer,
+    tokio::task::JoinHandle<()>,
+) {
+    let folder = test_paths::scratch_folder("handshake-rules");
+    let core = Arc::new(Mutex::new(Core::open(&folder).unwrap()));
+    let (reader, writer, task) = connect_local(core);
     (folder, reader, writer, task)
 }
 
