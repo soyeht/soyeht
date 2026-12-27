@@ -29,6 +29,13 @@ pub enum Reader {
     Local(OwnedReadHalf),
     Web(SplitStream<WebSocket>),
 }
+
+/// What one transport read received from the peer.
+pub(crate) enum Incoming {
+    Frame(Frame),
+    /// A WebSocket control frame (Ping or Pong) proving the peer is still reachable.
+    Alive,
+}
 pub enum Writer {
     Local(OwnedWriteHalf),
     Web(SplitSink<WebSocket, Message>),
@@ -69,7 +76,18 @@ pub async fn websocket(stream: TcpStream) -> Result<(Reader, Writer)> {
 }
 
 impl Reader {
+    /// Reads the next application frame, ignoring WebSocket control frames.
     pub async fn next(&mut self) -> Result<Option<Frame>> {
+        while let Some(incoming) = self.next_incoming().await? {
+            if let Incoming::Frame(frame) = incoming {
+                return Ok(Some(frame));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Reads the next application frame or WebSocket liveness control frame.
+    pub(crate) async fn next_incoming(&mut self) -> Result<Option<Incoming>> {
         match self {
             Self::Local(reader) => {
                 let kind = match reader.read_u8().await {
@@ -83,30 +101,32 @@ impl Reader {
                 wire[0] = kind;
                 wire[1..5].copy_from_slice(&length.to_be_bytes());
                 reader.read_exact(&mut wire[5..]).await?;
-                Ok(Frame::read_from(&wire[..])?)
+                Ok(Frame::read_from(&wire[..])?.map(Incoming::Frame))
             }
             Self::Web(reader) => {
-                while let Some(message) = reader.next().await {
-                    match message? {
-                        Message::Text(text) => {
-                            validate_length(limits::FRAME_KIND_JSON, text.len())?;
-                            return Ok(Some(Frame::Json(text.as_bytes().to_vec())));
+                let Some(message) = reader.next().await else {
+                    return Ok(None);
+                };
+                match message? {
+                    Message::Text(text) => {
+                        validate_length(limits::FRAME_KIND_JSON, text.len())?;
+                        Ok(Some(Incoming::Frame(Frame::Json(text.as_bytes().to_vec()))))
+                    }
+                    Message::Binary(bytes) => {
+                        let mut cursor = io::Cursor::new(bytes.as_ref());
+                        let frame = Frame::read_from(&mut cursor)?;
+                        if cursor.position() != bytes.len() as u64
+                            || matches!(frame, Some(Frame::Json(_)))
+                        {
+                            return Err(Error::InvalidBinaryWebSocketFrame);
                         }
-                        Message::Binary(bytes) => {
-                            let mut cursor = io::Cursor::new(bytes.as_ref());
-                            let frame = Frame::read_from(&mut cursor)?;
-                            if cursor.position() != bytes.len() as u64
-                                || matches!(frame, Some(Frame::Json(_)))
-                            {
-                                return Err(Error::InvalidBinaryWebSocketFrame);
-                            }
-                            return Ok(frame);
-                        }
-                        Message::Close(_) => return Ok(None),
-                        Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => (),
+                        Ok(frame.map(Incoming::Frame))
+                    }
+                    Message::Close(_) => Ok(None),
+                    Message::Ping(_) | Message::Pong(_) | Message::Frame(_) => {
+                        Ok(Some(Incoming::Alive))
                     }
                 }
-                Ok(None)
             }
         }
     }
@@ -146,6 +166,16 @@ impl Writer {
             }
             Self::Web(writer) => {
                 writer.flush().await?;
+                Ok(())
+            }
+        }
+    }
+    /// Sends a WebSocket Ping on a remote connection; local connections never ping.
+    pub(crate) async fn ping(&mut self) -> Result<()> {
+        match self {
+            Self::Local(_) => Ok(()),
+            Self::Web(writer) => {
+                writer.send(Message::Ping(Default::default())).await?;
                 Ok(())
             }
         }

@@ -13,7 +13,7 @@ use tokio::{
 
 /// How long the last frame of a connection may take to be written, counted for a close that waits
 /// for an answer from the moment it was asked for ([`Outbox::close_after_answer`]).
-const LAST_FRAME: Duration = Duration::from_secs(5);
+pub(crate) const LAST_FRAME: Duration = Duration::from_secs(5);
 /// How long the writer may then take to close its side.
 pub(crate) const CLOSE_WRITER: Duration = Duration::from_secs(1);
 /// How long the reader goes on after the last answer was written, throwing away what arrives.
@@ -119,6 +119,7 @@ pub enum CloseReason {
     StreamChanged = 13,
     WriterStopped = 14,
     RoleChanged = 15,
+    KeepaliveTimeout = 16,
 }
 
 impl CloseReason {
@@ -139,6 +140,7 @@ impl CloseReason {
             Self::StreamChanged => "stream_changed",
             Self::WriterStopped => "writer_stopped",
             Self::RoleChanged => "role_changed",
+            Self::KeepaliveTimeout => "keepalive_timeout",
         }
     }
 
@@ -159,6 +161,7 @@ impl CloseReason {
             13 => Self::StreamChanged,
             14 => Self::WriterStopped,
             15 => Self::RoleChanged,
+            16 => Self::KeepaliveTimeout,
             _ => return None,
         })
     }

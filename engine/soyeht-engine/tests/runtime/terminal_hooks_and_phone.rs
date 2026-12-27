@@ -394,12 +394,10 @@ pub(super) fn pairing_proof(derived: &[u8], begin: &Value) -> String {
     STANDARD.encode(mac.finalize().into_bytes())
 }
 
-fn assert_unpaired_phone_is_refused(phone: &mut Phone, pane: &str) {
-    assert_eq!(
-        phone.request("workspace.list", json!({}))["error"]["data"]["kind"],
-        "unauthorized"
-    );
+/// Each request has a connection of its own: a refusal before `hello` ends the connection.
+fn assert_unpaired_phone_is_refused(address: &str, pane: &str) {
     for (method, params) in [
+        ("workspace.list", json!({})),
         (
             "pane.input",
             json!({"paneId":pane,"bytes":STANDARD.encode(b"echo no\n"),"idempotencyKey":"unpaired-input"}),
@@ -414,7 +412,7 @@ fn assert_unpaired_phone_is_refused(phone: &mut Phone, pane: &str) {
         ),
     ] {
         assert_eq!(
-            phone.request(method, params)["error"]["data"]["kind"],
+            Phone::connect(address).request(method, params)["error"]["data"]["kind"],
             "unauthorized",
             "{method} before pairing"
         );
@@ -538,8 +536,8 @@ fn phone_pairing_requires_consent_signature_and_revocation_closes_access() {
         .next()
         .unwrap();
     let engine = pinned_engine_key(&window);
+    assert_unpaired_phone_is_refused(address, &pane);
     let mut phone = Phone::connect(address);
-    assert_unpaired_phone_is_refused(&mut phone, &pane);
     let key = ed25519_dalek::SigningKey::from_bytes(&[17; 32]);
     let begin=phone.request("pair.begin",json!({"code":window["code"],"deviceName":"Test phone","devicePublicKey":STANDARD.encode(key.verifying_key().to_bytes()),"idempotencyKey":"begin"}));
     assert!(begin.get("error").is_none(), "{begin}");

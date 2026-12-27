@@ -4,13 +4,16 @@
 use super::{races::tick_until, *};
 use crate::{errors::Error, hooks::Hooks};
 use serde_json::Value;
+use soyeht_protocol::method;
 
 /// Holds each delete just before its work on the disk.
 struct HeldDeletes(Arc<Gate>);
 
 impl Hooks for HeldDeletes {
-    fn before_disk_work(&self, _method: &str) {
-        self.0.pass();
+    fn before_disk_work(&self, work: &str) {
+        if work == method::PROJECT_ENTRY_DELETE {
+            self.0.pass();
+        }
     }
 }
 

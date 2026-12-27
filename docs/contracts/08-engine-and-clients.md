@@ -102,7 +102,10 @@ in `SECURITY.md` and is revisited after launch.
    `machine` names the computer the engine runs on, for a client that shows
    several engines (contract 22, section 6).
 No other request is accepted before `welcome` (`unauthorized` response and
-connection closed). Without valid `hello` within 5 s, the engine closes.
+connection closed). Without valid `hello` within 5 s of the connection's start, the engine closes.
+A device that sleeps or changes networks leaves a WebSocket nobody ends, so the engine asks: after
+30 s with nothing from the device it sends a WebSocket ping, and it closes when nothing, no pong and no
+frame, has come 60 s later. Every client's WebSocket library answers the ping by itself.
 `role` ∈ `human_local | human_device | agent | chief`. The pairing dialogue
 (§2.2) uses `pair.*` instead of `hello` and follows the code's deadline.
 The local endpoint and the TCP listeners have separate connection slots, and one remote

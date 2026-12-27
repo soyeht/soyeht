@@ -212,11 +212,12 @@ pub(crate) fn device_left(core: &mut Core, gone: Option<&Connected>) {
         return;
     };
     let still_here = core.clients.values().any(|client| {
-        client
-            .actor
-            .as_ref()
-            .and_then(|actor| actor.device_id.as_deref())
-            == Some(device.as_str())
+        !client.outbox.is_closed()
+            && client
+                .actor
+                .as_ref()
+                .and_then(|actor| actor.device_id.as_deref())
+                == Some(device.as_str())
     });
     if still_here {
         return;

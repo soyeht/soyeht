@@ -26,7 +26,6 @@ use soyeht_protocol::{
     AttachmentRef,
     attachment::attachment_frames,
     frame::Frame,
-    method,
     profile::{ENGINE_SOCKET, Profile},
 };
 use std::{
@@ -206,13 +205,19 @@ pub(crate) async fn connection(
         Ok(connected) => connected,
         Err(error) => return log::failure("engine.connection_refused", &error),
     };
-    let mut write_task = tokio::spawn(crate::frames::write_frames(receiver, writer));
+    let liveness = (!local).then(|| crate::frames::Liveness::new(crate::frames::REMOTE_KEEPALIVE));
+    let mut write_task = tokio::spawn(crate::frames::write_frames(
+        receiver,
+        writer,
+        liveness.clone(),
+    ));
     let mut reading = Box::pin(read_requests(
         Arc::clone(&core),
         &catalog_tx,
         &id,
         &outbox,
         &mut reader,
+        crate::frames::Reading::new(liveness.as_deref()),
     ));
     let reason = tokio::select! {
         reason=&mut reading=>reason,
@@ -251,11 +256,11 @@ async fn read_requests(
     id: &str,
     outbox: &Outbox,
     reader: &mut transport::Reader,
+    mut reading: crate::frames::Reading<'_>,
 ) -> CloseReason {
-    let mut authenticated = false;
     let concurrent = Arc::new(Semaphore::new(CONCURRENT_OFFLOADS));
     loop {
-        let frame = match crate::frames::next_frame(&core, id, reader, &mut authenticated).await {
+        let frame = match reading.next_frame(&core, id, reader).await {
             // Thrown away; `connection` says why it is read at all.
             Ok(_) if outbox.is_closed() => continue,
             Ok(Frame::Json(bytes)) => bytes,
@@ -291,7 +296,8 @@ async fn read_requests(
         let pane_id = operation_pane_id(method, &request).map(str::to_owned);
         let operation = OperationTimer::start(id, method, pane_id);
         let request_id = request["id"].clone();
-        let failed_handshake = request["method"] == method::HELLO;
+        let failed_handshake =
+            reading.ends_when_refused(request["method"].as_str().unwrap_or_default());
         let connection = id.to_owned();
         let (outcome, mark) = core_lock::with_mark(&core, "dispatch", move |state| {
             core_lock::name_hold(method);
@@ -451,7 +457,7 @@ async fn send_outcome(
                 return Err(CloseReason::WorkerFailed);
             };
             // ignored: best effort: the connection closes as rejected whether or not the error page lands.
-            let _ = outbox.write_page(frame, mark).await;
+            let _ = tokio::time::timeout(outbox::LAST_FRAME, outbox.write_page(frame, mark)).await;
             return Err(CloseReason::HandshakeRejected);
         }
         Err(error) => {
@@ -622,10 +628,13 @@ fn send_attachment_response(
 #[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
+mod handshake_tests;
+#[cfg(test)]
 mod mark_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use soyeht_protocol::method;
     use std::time::Duration;
 
     /// The close that waits for the answer to `device.revoke`, with `outcome` as the result of that

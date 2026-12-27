@@ -6,6 +6,7 @@
 use super::*;
 use crate::{agents::sender_line::PeerProcess, commit_marks::Marks, test_paths};
 use serde_json::json;
+use soyeht_protocol::method;
 use soyeht_protocol::{AvatarPackageReadResult, event};
 use std::{
     sync::{Mutex, OnceLock, atomic::AtomicBool},

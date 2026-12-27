@@ -1,7 +1,10 @@
 use crate::{
+    agents::preparation::prepare_off_lock,
     core::Core,
+    dispatch::Outcome,
     errors::{self, Result},
     model,
+    panes::create_offload::FOLDER_LIMIT,
     ports::StorePort,
 };
 use serde_json::{Value, json};
@@ -71,7 +74,6 @@ impl Core {
         params: &Value,
     ) -> Result<Value> {
         match method {
-            method::WORKSPACE_CREATE => self.workspace_create(connection, params),
             method::WORKSPACE_LAYOUT_SET => self.workspace_layout_set(connection, params),
             method::PROJECT_TRUST_SET => self.project_trust_set(connection, params),
             method::WORKSPACE_RENAME | method::WORKSPACE_CLOSE | method::WORKSPACE_FOCUS => {
@@ -81,13 +83,32 @@ impl Core {
         }
     }
 
-    pub fn workspace_create(&mut self, connection: &str, params: &Value) -> Result<Value> {
+    /// The folder is looked at off the Core lock: a disk that does not answer must not stall the
+    /// other clients (ADR 0079).
+    pub(crate) fn workspace_create(&self, connection: &str, params: &Value) -> Result<Outcome> {
+        let path = errors::param_str(params, "path")?.to_owned();
+        Ok(prepare_off_lock(
+            self,
+            connection,
+            (method::WORKSPACE_CREATE, params),
+            FOLDER_LIMIT,
+            move |_| {
+                if Path::new(&path).is_absolute() && Path::new(&path).is_dir() {
+                    return Ok(());
+                }
+                Err(errors::invalid(
+                    "Workspace path must be an existing absolute directory",
+                ))
+            },
+            |core, connection, params, ()| {
+                core.finish_workspace_create(connection, params)
+                    .map(Outcome::Reply)
+            },
+        ))
+    }
+
+    fn finish_workspace_create(&mut self, connection: &str, params: &Value) -> Result<Value> {
         let path = errors::param_str(params, "path")?;
-        if !Path::new(path).is_absolute() || !Path::new(path).is_dir() {
-            return Err(errors::invalid(
-                "Workspace path must be an existing absolute directory",
-            ));
-        }
         let workspace = Workspace {
             workspace_id: Uuid::new_v4().to_string(),
             name: errors::param_str(params, "name")?.into(),
