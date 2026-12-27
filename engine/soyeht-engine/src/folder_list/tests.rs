@@ -249,12 +249,13 @@ fn a_folder_still_being_read_is_not_read_again_however_it_is_written() {
     let home = home();
     let reads = Reads::default();
     let root = home.ancestors().last().unwrap();
-    let mut others = vec![root.to_owned()];
     #[cfg(unix)]
-    {
-        std::os::unix::fs::symlink(root, home.join("to-the-root")).unwrap();
-        others.push(home.join("to-the-root"));
-    }
+    std::os::unix::fs::symlink(root, home.join("to-the-root")).unwrap();
+    let others = [
+        root.to_owned(),
+        #[cfg(unix)]
+        home.join("to-the-root"),
+    ];
     // The roots are asked for while the read of the root still runs.
     let meanwhile = || {
         for folder in &others {

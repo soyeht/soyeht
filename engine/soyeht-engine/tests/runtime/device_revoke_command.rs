@@ -2,7 +2,7 @@
 //! it takes from a paired device, what it leaves running, and what it changes when it is refused.
 use super::attack_pairing::{connected_device, devices, kind, pair_device};
 use super::attack_pairing_code::{Local, paired_phone, persons_code_rig, phone_pane};
-use super::terminal_sender::{soyeht, stderr};
+use super::soyeht_command::{soyeht, stderr};
 use super::*;
 use soyeht_engine::test_hooks::FIXTURE_PHONE_NODE;
 use soyeht_store::pairing_nodes;

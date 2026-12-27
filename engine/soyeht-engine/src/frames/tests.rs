@@ -80,7 +80,9 @@ async fn a_connection_whose_request_is_being_answered_is_not_ended() {
     assert_eq!(task.await.unwrap(), CloseReason::KeepaliveTimeout);
 }
 
-/// One frame stands in its write with nobody to take it.
+/// One frame stands in its write with nobody to take it. Windows takes several whole before one
+/// stands, whatever the size of its buffers, and this clock does not wait for them.
+#[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_frame_nobody_takes_ends_the_connection() {
     let (_reader, writer, _silent_peer) = ws_pair().await;

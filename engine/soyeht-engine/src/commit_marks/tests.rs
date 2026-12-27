@@ -176,7 +176,7 @@ async fn a_frame_and_an_answer_have_the_mark_of_their_moment_and_wait_for_nothin
     let (refused, after) = refused.await;
     assert!(refused.is_err());
     assert_eq!(after.0 - mark.0, 1, "an error tells of its commits too");
-    std::fs::remove_dir_all(directory).unwrap();
+    crate::test_paths::remove_after(core, directory);
 }
 
 /// The files whose code may say that something waits for no commit, or begin a count of commits, how

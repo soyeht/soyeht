@@ -287,7 +287,11 @@ fn file_name(name: &str) -> PathBuf {
     let base = name.rsplit(['/', '\\']).next().unwrap_or_default();
     let cleaned: String = base
         .chars()
-        .map(|c| if c.is_control() || c == ':' { '_' } else { c })
+        .map(|c| {
+            let refused =
+                c == ':' || cfg!(windows) && matches!(c, '<' | '>' | '"' | '|' | '?' | '*');
+            if c.is_control() || refused { '_' } else { c }
+        })
         .collect();
     let mut cleaned = cleaned.trim().trim_start_matches('.').to_owned();
     while cleaned.len() > 200 {
@@ -332,6 +336,13 @@ pub(super) mod tests {
         assert_eq!(file_name(".hidden"), PathBuf::from("hidden"));
         assert_eq!(file_name("a\u{7}b:c.txt"), PathBuf::from("a_b_c.txt"));
         assert_eq!(file_name("..."), PathBuf::from("attachment"));
+        // A name from a phone or a Mac that Windows takes for no file.
+        let asked = if cfg!(windows) {
+            "why_.txt"
+        } else {
+            "why?.txt"
+        };
+        assert_eq!(file_name("why?.txt"), PathBuf::from(asked));
         assert!(file_name(&"é".repeat(150)).as_os_str().len() <= 200);
     }
 

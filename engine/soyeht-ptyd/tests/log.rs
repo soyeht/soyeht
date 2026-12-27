@@ -16,9 +16,9 @@ fn fails_with_a_full_log(folder: &PathBuf) -> PathBuf {
     let logs = folder.join("logs");
     fs::create_dir_all(&logs).unwrap();
     let path = logs.join("ptyd.log");
-    let mut opened = OpenOptions::new();
-    let log = opened.create(true).append(true).open(&path).unwrap();
-    log.set_len(MAX_BYTES).unwrap();
+    // Windows sets no length through a file that is open only to append.
+    fs::File::create(&path).unwrap().set_len(MAX_BYTES).unwrap();
+    let log = OpenOptions::new().append(true).open(&path).unwrap();
     let status = Daemon::command(folder).stderr(log).status().unwrap();
     assert!(!status.success());
     path

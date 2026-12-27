@@ -139,6 +139,25 @@ pub(super) fn roots() -> io::Result<Vec<std::path::PathBuf>> {
 /// Whether another name leads to the file `file` is open on, by the count of names the file system
 /// keeps for it.
 pub(super) fn has_other_links(file: &File) -> io::Result<bool> {
+    Ok(information(file)?.nNumberOfLinks > 1)
+}
+
+/// What tells the entry at `path` from every other: its volume and its number there. A link is
+/// asked about itself.
+pub(super) fn entry(path: &Path) -> io::Result<(u32, u32, u32)> {
+    let opened = OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let found = information(&opened)?;
+    Ok((
+        found.dwVolumeSerialNumber,
+        found.nFileIndexHigh,
+        found.nFileIndexLow,
+    ))
+}
+
+fn information(file: &File) -> io::Result<BY_HANDLE_FILE_INFORMATION> {
     // SAFETY: an all-zero value is a valid `BY_HANDLE_FILE_INFORMATION`, and the call only writes it.
     let mut information: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
     // SAFETY: the handle is open for as long as `file` is borrowed.
@@ -147,7 +166,7 @@ pub(super) fn has_other_links(file: &File) -> io::Result<bool> {
     if found == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(information.nNumberOfLinks > 1)
+    Ok(information)
 }
 
 /// A link to a folder is removed like a folder (`RemoveDirectory`), and one to a file like a file.

@@ -413,7 +413,7 @@ mod tests {
 
     #[test]
     fn the_definition_files_are_where_each_system_looks() {
-        let root = Path::new(ROOT);
+        let root = &soyeht_platform::testing::rooted(ROOT);
         let file = |system| test_layout(system, root).definition_file(Component::Engine);
         let profile = test_layout(System::Macos, root).profile;
         assert_eq!(

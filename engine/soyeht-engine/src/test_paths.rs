@@ -49,6 +49,9 @@ pub(crate) fn remove_after<T>(open: T, folder: impl AsRef<Path>) {
     loop {
         match fs::remove_dir_all(folder.as_ref()) {
             Ok(()) => return,
+            // Windows removes no open file, and a test can hold its core longer than its folder: what
+            // stays is left to the system's cleanup of its temporary folder.
+            Err(error) if cfg!(windows) && error.raw_os_error() == Some(32) => return,
             Err(error) if Instant::now() < deadline => {
                 assert!(
                     error.kind() == std::io::ErrorKind::DirectoryNotEmpty,

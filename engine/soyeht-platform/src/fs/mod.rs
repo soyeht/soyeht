@@ -96,6 +96,12 @@ pub fn remove_link(path: &Path, found: &std::fs::Metadata) -> io::Result<()> {
     system::remove_link(path, found)
 }
 
+/// Whether both paths name one entry, a link as itself: two spellings of a name on a volume that
+/// ignores case do.
+pub fn same_entry(left: &Path, right: &Path) -> bool {
+    matches!((system::entry(left), system::entry(right)), (Ok(left), Ok(right)) if left == right)
+}
+
 /// Reads the whole of a regular file, at most `limit` bytes, that lies under `root` at the plain
 /// relative path `relative` (names only: no `..`, no root, no drive). No component of the path is
 /// a link (a junction counts on Windows), the file is opened without following one and without

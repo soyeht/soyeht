@@ -4,7 +4,7 @@
 
 use super::super::harnesses::{pick, sample};
 use super::*;
-use crate::test_paths::{Folder, scratch_folder};
+use crate::test_paths::{Folder, rooted_text, scratch_folder};
 use std::path::PathBuf;
 
 /// The systems the maker's manifest lists a package for. Each is published under the name of the
@@ -203,8 +203,8 @@ fn a_manifest_that_says_no_version_gives_none() {
 #[test]
 fn a_manifest_is_read_once_for_a_process_and_again_for_another() {
     let of = |instance: &str, pid| {
-        let exe = "/w/node_modules/@opencode/cli/bin/opencode.exe";
-        Process::new(instance, packaged(pid, exe, &["opencode"]).unwrap())
+        let exe = rooted_text("/w/node_modules/@opencode/cli/bin/opencode.exe");
+        Process::new(instance, packaged(pid, &exe, &["opencode"]).unwrap())
     };
     let first = of("a", 1);
     let mut versions = Versions::default();

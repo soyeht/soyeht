@@ -490,6 +490,6 @@ mod tests {
         assert!(says_used(&drain(&mut late.told).await, &late.request));
         assert!(drain(&mut window_told).await.is_empty());
         assert_eq!(waiting(&core, &window), 0);
-        std::fs::remove_dir_all(directory).unwrap();
+        crate::test_paths::remove_after(core, directory);
     }
 }
