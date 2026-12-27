@@ -431,14 +431,20 @@ fn delete_data_forgets_the_paired_machines_and_names_the_ones_that_still_list_th
     assert!(!rig.layout.data.join(SAVED_MACHINES_FILE).exists());
 }
 
-#[test]
-fn delete_data_also_removes_what_the_mac_app_keeps_outside_the_data() {
-    let mut rig = Rig::new("appdata");
-    rig.layout.system = System::Macos;
+/// The settings file of the Mac app of `rig`'s profile, written.
+fn app_settings(rig: &Rig) -> PathBuf {
     let preferences = rig.layout.home.join("Library/Preferences");
     fs::create_dir_all(&preferences).unwrap();
     let settings = preferences.join(format!("{}.plist", rig.layout.profile.macos_app_id));
     fs::write(&settings, "settings").unwrap();
+    settings
+}
+
+#[test]
+fn delete_data_also_removes_what_the_mac_app_keeps_outside_the_data() {
+    let mut rig = Rig::new("appdata");
+    rig.layout.system = System::Macos;
+    let settings = app_settings(&rig);
     let account = Some(rig.layout.home.clone());
     let commands = Yes {
         account: account.clone(),
@@ -579,4 +585,54 @@ fn programs_that_do_not_stop_keep_the_data_and_the_message_says_what_happened() 
         !commands.asked.borrow().is_empty(),
         "the services were unregistered"
     );
+}
+
+#[test]
+fn a_failed_keychain_removal_keeps_failed_machines_for_retry_without_half_deleting_data() {
+    let mut rig = Rig::new("keychain-retry");
+    rig.layout.system = System::Macos;
+    let dev = data_directory(&soyeht_protocol::profile::DEV, Some(rig.root.join("base"))).unwrap();
+    fs::create_dir_all(dev.join("logs")).unwrap();
+    save_machines(&rig, "mac");
+
+    let locked = Yes {
+        account: Some(rig.layout.home.clone()),
+        locked: true,
+        ..Yes::default()
+    };
+    let first = rig.run(&locked, &DELETE_YES, no_question).unwrap();
+    assert!(first[LEFT_BEHIND].to_string().contains("Keychain"));
+    assert!(!rig.layout.data.join("soyeht.db").exists());
+    let kept = machines::paired(&rig.layout.data).unwrap();
+    assert_eq!(kept.len(), 2);
+    assert!(!rig.layout.data.join(SAVED_MACHINES_FILE).exists());
+
+    let unlocked = Yes {
+        account: Some(rig.layout.home.clone()),
+        ..Yes::default()
+    };
+    let second = rig.run(&unlocked, &DELETE_YES, no_question).unwrap();
+    assert!(second.get(LEFT_BEHIND).is_none());
+    let asked = unlocked.asked.borrow().join("\n");
+    assert!(asked.contains("paired-machine-A1") && asked.contains("paired-machine-C3"));
+    assert!(machines::paired(&rig.layout.data).unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn mac_app_data_is_removed_when_data_dir_was_reached_through_a_symlink() {
+    let mut rig = Rig::new("symlink-data");
+    rig.layout.system = System::Macos;
+    let alias = rig.root.join("alias-base");
+    std::os::unix::fs::symlink(rig.root.join("base"), &alias).unwrap();
+    rig.layout.data = data_directory(&soyeht_protocol::profile::PROD, Some(alias)).unwrap();
+    let settings = app_settings(&rig);
+    let commands = Yes {
+        account: Some(rig.layout.home.clone()),
+        ..Yes::default()
+    };
+    let result = rig.run(&commands, &DELETE_YES, no_question).unwrap();
+    assert_eq!(result["dataDeleted"], json!(true));
+    assert!(!settings.exists());
+    assert!(commands.asked.borrow().join("\n").contains("security"));
 }
