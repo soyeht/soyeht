@@ -31,6 +31,7 @@ impl LoopCore {
             return;
         };
         if self.prefetched.is_none()
+            && self.synthesis_failures == 0
             && let Some(next) = self.sentences.front().cloned()
         {
             let job = self.start_job(&next);
@@ -137,10 +138,24 @@ impl LoopCore {
         result: Result<Arc<SynthesizedSpeech>, SpeechError>,
     ) {
         let speech = match result {
-            Ok(speech) => speech,
+            Ok(speech) if speech.samples.is_empty() => {
+                // Nothing the voice can pronounce: pass over in silence without counting a failure.
+                self.advance();
+                return;
+            }
+            Ok(speech) => {
+                self.synthesis_failures = 0;
+                speech
+            }
             Err(error) => {
                 self.fail(error.0);
-                self.advance();
+                self.synthesis_failures += 1;
+                if self.synthesis_failures >= MAX_SYNTHESIS_FAILURES {
+                    self.drop_reply();
+                    self.pump();
+                } else {
+                    self.advance();
+                }
                 return;
             }
         };
@@ -319,13 +334,17 @@ impl LoopCore {
         self.speaker.stop();
     }
 
-    pub(super) fn cancel_reply(&mut self) {
+    fn drop_reply(&mut self) {
         self.cut_speaking();
         self.replies.cancel();
         self.sentences.clear();
         self.held = None;
         self.played.clear();
         self.awaiting_reply = false;
+    }
+
+    pub(super) fn cancel_reply(&mut self) {
+        self.drop_reply();
         (self.hooks.on_cancel_reply)();
     }
 
@@ -333,6 +352,7 @@ impl LoopCore {
         self.speech_epoch += 1;
         self.speaking = Speaking::Idle;
         self.prefetched = None;
+        self.synthesis_failures = 0;
         for job in self.jobs.values() {
             job.cancel.cancel();
         }

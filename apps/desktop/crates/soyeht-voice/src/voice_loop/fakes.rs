@@ -171,6 +171,8 @@ impl SpeechRecognizing for FakeRecognizing {
 pub(super) struct FakeVoice {
     pub(super) spoken: Mutex<Vec<String>>,
     pub(super) fail_on: Mutex<Option<String>>,
+    pub(super) fail_all: AtomicBool,
+    pub(super) silent_on: Mutex<Option<String>>,
     /// The sentence this voice panics on.
     pub(super) panic_on: Mutex<Option<String>>,
     /// Samples per synthesized sentence; 0 uses one second at 16 kHz.
@@ -187,8 +189,17 @@ impl SpeechSynthesizing for FakeVoice {
         if self.panic_on.lock().unwrap().as_deref() == Some(sentence) {
             panic!("a voice panicked");
         }
-        if self.fail_on.lock().unwrap().as_deref() == Some(sentence) {
+        if self.fail_all.load(Ordering::Relaxed)
+            || self.fail_on.lock().unwrap().as_deref() == Some(sentence)
+        {
             return Err(SpeechError("scripted".to_owned()));
+        }
+        if self.silent_on.lock().unwrap().as_deref() == Some(sentence) {
+            return Ok(SynthesizedSpeech {
+                samples: Vec::new(),
+                sample_rate: 16_000,
+                timings: Vec::new(),
+            });
         }
         let count = self.sample_count.load(Ordering::Relaxed);
         let samples = vec![0.1; if count == 0 { 16_000 } else { count }];

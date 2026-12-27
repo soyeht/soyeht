@@ -60,6 +60,8 @@
     {"name": "a bracket and a letter open a tag, up to the next bracket", "markdown": "if a <b and c> d", "spoken": "if a d"},
     {"name": "a bracket and a blank open no tag, nor does a tag that is never closed", "markdown": "a < b > c <d e", "spoken": "a < b > c <d e"},
     {"name": "a bracket and a digit open no tag", "markdown": "I <3 it and 5> 4", "spoken": "I <3 it and 5> 4"},
+    {"name": "inline code keeps angle brackets while a tag beside it is dropped", "markdown": "Use `Vec<String>` and <b>bold</b>", "spoken": "Use Vec<String> and bold"},
+    {"name": "inline code keeps a placeholder in angle brackets", "markdown": "Run `git checkout <branch>` now", "spoken": "Run git checkout <branch> now"},
     {"name": "a line break of a Windows text is a blank", "markdown": "line one\r\nline two", "spoken": "line one line two"},
     {"name": "a line break of an old Mac text is a blank", "markdown": "line one\rline two", "spoken": "line one line two"},
     {"name": "a Windows text has its paragraphs and its code block", "markdown": "Here:\r\n\r\n```\r\nlet x = 1\r\n```\r\n\r\nDone.", "spoken": "Here:\nDone."},

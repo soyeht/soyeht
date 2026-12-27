@@ -162,6 +162,9 @@ enum Speaking {
     },
 }
 
+/// Two synthesis failures in a row mean the voice is broken; drop the rest of the reply.
+const MAX_SYNTHESIS_FAILURES: u8 = 2;
+
 pub(crate) struct LoopCore {
     microphone: Box<dyn Microphone>,
     speaker: Box<dyn Speaker>,
@@ -227,6 +230,7 @@ pub(crate) struct LoopCore {
     speech_epoch: u64,
     /// The current failure line is from the loudspeaker; cleared once a later sentence plays.
     speaker_failed: bool,
+    synthesis_failures: u8,
     heard_on_interruption: Option<String>,
 }
 
@@ -285,6 +289,7 @@ impl LoopCore {
             speaking: Speaking::Idle,
             speech_epoch: 0,
             speaker_failed: false,
+            synthesis_failures: 0,
             heard_on_interruption: None,
         }
     }

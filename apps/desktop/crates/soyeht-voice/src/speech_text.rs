@@ -15,8 +15,8 @@ use soyeht_protocol::client_policy::{
 /// - code blocks and tables are not read, and neither is struck-out text or a rule;
 /// - a link is read as its words, never its address; a bare web address is dropped, and a stop
 ///   that ended its sentence stays;
-/// - HTML tags are dropped, and so are emoji and symbols a voice would read out as their names,
-///   and a line with no letter or digit left with them;
+/// - HTML tags outside inline code are dropped, and so are emoji and symbols a voice would read
+///   out as their names, and a line with no letter or digit left with them;
 /// - a task-list marker is dropped, and blanks are collapsed.
 ///
 /// For a reply that is still arriving (`streaming`), what an unfinished construct would still
@@ -52,11 +52,19 @@ fn lines_of_block(block: &Block) -> Vec<String> {
     }
 }
 
+/// The words of the runs. A tag is dropped from what is not code, and can span runs of it.
 fn spoken(runs: &[Run]) -> String {
-    runs.iter()
-        .filter(|run| !run.style.strike)
-        .map(|run| run.text.as_str())
-        .collect()
+    let mut result = String::new();
+    let mut plain = String::new();
+    for run in runs.iter().filter(|run| !run.style.strike) {
+        if run.style.code {
+            result.push_str(&without_tags(&std::mem::take(&mut plain)));
+            result.push_str(&run.text);
+        } else {
+            plain.push_str(&run.text);
+        }
+    }
+    result + &without_tags(&plain)
 }
 
 /// The last spoken line is complete when a block follows it, or the text ends in a blank line.
@@ -81,11 +89,10 @@ fn last_line_is_finished(blocks: &[Block], source: &str) -> bool {
 const TASK_MARKERS: [&str; 3] = ["[ ] ", "[x] ", "[X] "];
 
 fn clean(source: &str) -> Option<String> {
-    let without_pictographs: String = source
+    let mut text: String = source
         .chars()
         .filter(|&character| !is_pictograph(character))
         .collect();
-    let mut text = without_tags(&without_pictographs);
     if let Some(marker) = TASK_MARKERS
         .iter()
         .find(|marker| text.starts_with(**marker))

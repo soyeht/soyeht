@@ -228,15 +228,20 @@ impl SpeechSynthesizing for LocalVoice {
         sentence: &str,
         cancel: &CancelToken,
     ) -> Result<SynthesizedSpeech, SpeechError> {
-        let samples = self
+        let samples = match self
             .kokoro
             .synthesize(sentence, &self.voice, self.speed, &|| cancel.is_cancelled())
-            .map_err(|error: SpeechModelError| {
+        {
+            Ok(samples) => samples,
+            // Nothing the voice can pronounce is passed over in silence, not a failure.
+            Err(SpeechModelError::NothingToSay) => Vec::new(),
+            Err(error) => {
                 if error != SpeechModelError::Cancelled {
                     log::failure("voice.synthesis_failed", &error);
                 }
-                SpeechError(error.to_string())
-            })?;
+                return Err(SpeechError(error.to_string()));
+            }
+        };
         Ok(SynthesizedSpeech {
             samples,
             sample_rate: KOKORO_SAMPLE_RATE,

@@ -536,6 +536,8 @@ impl Conversation {
         if let Err(reason) = started {
             self.notice = Some(reason);
             self.notice_help = None;
+            // A voice that cannot start replaces any earlier engine refusal so the failure shows.
+            self.refusal = None;
             self.end_voice();
             steps.extend(self.settle());
         } else {
@@ -618,6 +620,10 @@ impl Conversation {
         if phase != VoiceTurnPhase::Off {
             self.ran_once = true;
         } else if self.ran_once || failure.is_some() {
+            if failure.is_some() {
+                // Ending on a failure must not stay hidden behind an earlier engine refusal.
+                self.refusal = None;
+            }
             self.notice = failure;
             self.notice_help = help;
             self.end_voice();

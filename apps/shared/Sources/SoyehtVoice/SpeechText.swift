@@ -9,9 +9,9 @@ public enum SpeechText {
   /// - code blocks and tables are not read, and neither is struck-out text or a rule;
   /// - a link is read as its words, never its address; a bare web address is dropped, and a stop
   ///   that ended its sentence stays;
-  /// - HTML tags are dropped, and so are emoji and symbols a voice would read out as their names
-  ///   (pictographs, arrows, hourglasses, the keycap mark), and a line with no letter or digit
-  ///   left with them;
+  /// - HTML tags outside inline code are dropped, and so are emoji and symbols a voice would read
+  ///   out as their names (pictographs, arrows, hourglasses, the keycap mark), and a line with no
+  ///   letter or digit left with them;
   /// - a task-list marker is dropped, and blanks are collapsed;
   /// - a line break of the reply, `\r\n` or a lone `\r`, is read as `\n` before anything else.
   ///
@@ -120,13 +120,25 @@ public enum SpeechText {
   }
 
   private static func spoken(_ runs: [MarkdownRun]) -> String {
-    runs.filter { !$0.strike }.map(\.text).joined()
+    var result = ""
+    var plain = ""
+    for run in runs where !run.strike {
+      if run.code {
+        result += withoutTags(plain) + run.text
+        plain = ""
+      } else {
+        plain += run.text
+      }
+    }
+    return result + withoutTags(plain)
+  }
+
+  private static func withoutTags(_ text: String) -> String {
+    text.replacingOccurrences(of: "<[A-Za-z/!][^>]*>", with: "", options: .regularExpression)
   }
 
   private static func clean(_ source: String) -> String? {
     var text = String(String.UnicodeScalarView(source.unicodeScalars.filter { !isPictograph($0) }))
-    text = text.replacingOccurrences(
-      of: "<[A-Za-z/!][^>]*>", with: "", options: .regularExpression)
     if let marker = ["[ ] ", "[x] ", "[X] "].first(where: text.hasPrefix) {
       text.removeFirst(marker.count)
     }

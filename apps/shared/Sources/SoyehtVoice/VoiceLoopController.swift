@@ -130,6 +130,9 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     failure != nil && failure == playbackFailure?.localizedDescription
       && playbackFailure as? VoiceAudioError == .noOutput
   }
+  /// Two synthesis failures in a row mean the voice is broken; drop the rest of the reply.
+  private static let maxSynthesisFailures = 2
+  @ObservationIgnored private var synthesisFailures = 0
   @ObservationIgnored private var heardOnInterruption: String?
 
   public init(
@@ -542,16 +545,36 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   /// Speaks the queue in order, the voice already working on the next sentence while one plays.
   private func speakQueue() async {
     while !Task.isCancelled, let (sentence, speech) = take() {
-      if prefetched == nil { prefetched = sentences.first.map { ($0, synthesis(of: $0)) } }
+      if prefetched == nil, synthesisFailures == 0 {
+        prefetched = sentences.first.map { ($0, synthesis(of: $0)) }
+      }
+      let heard: SynthesizedSpeech
       do {
-        let heard = try await speech.value
+        heard = try await speech.value
         try Task.checkCancellation()
-        // The avatar does not talk over the person: a sentence is held while they talk, and is
-        // spoken when the machine says the floor is free.
-        guard Self.mayPlay.contains(machine.phase) else {
-          held = (sentence, heard)
+      } catch is CancellationError {
+        return
+      } catch {
+        // A voice that was cut off and fails late says nothing of the reply that speaks now.
+        if Task.isCancelled { return }
+        let reason = error.localizedDescription
+        if failure != reason { failure = reason }
+        synthesisFailures += 1
+        if synthesisFailures >= Self.maxSynthesisFailures {
+          dropReplies()
+          pump()
           return
         }
+        continue
+      }
+      synthesisFailures = 0
+      // The avatar does not talk over the person: a sentence is held while they talk, and is
+      // spoken when the machine says the floor is free.
+      guard Self.mayPlay.contains(machine.phase) else {
+        held = (sentence, heard)
+        return
+      }
+      do {
         guard try await play(heard, saying: sentence) else {
           held = (sentence, heard)
           return
@@ -676,6 +699,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     speaking?.cancel()
     speaking = nil
     prefetched = nil
+    synthesisFailures = 0
     for task in synthesizing.values { task.cancel() }
     synthesizing = [:]
   }

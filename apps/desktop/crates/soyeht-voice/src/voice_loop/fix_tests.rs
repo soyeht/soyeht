@@ -132,3 +132,55 @@ fn a_slow_speaker_open_does_not_eat_the_sentence_playback_deadline() {
     assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
     assert_eq!(rig.failure().as_deref(), Some("The audio device stopped."));
 }
+
+#[test]
+fn two_synthesis_failures_drop_the_reply_and_the_next_reply_recovers() {
+    let mut rig = Rig::started();
+    rig.say("hello");
+    rig.voice.fail_all.store(true, Ordering::Relaxed);
+    rig.replied(
+        "First sentence fails here. Second sentence fails here. Third never tried.",
+        false,
+        "m1",
+    );
+    assert_eq!(
+        *rig.voice.spoken.lock().unwrap(),
+        ["First sentence fails here.", "Second sentence fails here."]
+    );
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    assert_eq!(rig.failure().as_deref(), Some("scripted"));
+    assert_eq!(rig.cancelled.load(Ordering::Relaxed), 0);
+    // Late growth of the same dropped message is ignored.
+    rig.replied(
+        "First sentence fails here. Second sentence fails here. Third never tried. Fourth late.",
+        true,
+        "m1",
+    );
+    assert_eq!(rig.voice.spoken.lock().unwrap().len(), 2);
+    // The next reply is tried again from zero.
+    rig.voice.fail_all.store(false, Ordering::Relaxed);
+    rig.replied("Next reply works fine.", true, "m2");
+    assert_eq!(rig.played(), 1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+}
+
+#[test]
+fn one_synthesis_failure_or_unpronounceable_sentence_keeps_speaking() {
+    let mut rig = Rig::started();
+    *rig.voice.silent_on.lock().unwrap() = Some("Silent one here.".to_owned());
+    rig.replied("Silent one here.", true, "m0");
+    assert_eq!(rig.played(), 0);
+    assert_eq!(rig.failure(), None);
+    *rig.voice.fail_on.lock().unwrap() = Some("Middle fails here.".to_owned());
+    rig.replied(
+        "First plays fine. Middle fails here. Silent one here. Last plays fine.",
+        true,
+        "m1",
+    );
+    assert_eq!(rig.played(), 1);
+    rig.finish_playback();
+    assert_eq!(rig.played(), 2);
+    assert_eq!(rig.failure().as_deref(), Some("scripted"));
+    rig.finish_playback();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+}
