@@ -209,3 +209,81 @@ import Testing
   #expect(controller.failure == "The provider did not answer in time.")
   controller.stop()
 }
+
+private actor ScriptedVoice: SpeechSynthesizing {
+  private(set) var spoken: [String] = []
+  private var failAll: Bool
+  private var failOn: Set<String>
+
+  init(failAll: Bool = false, failOn: Set<String> = []) {
+    self.failAll = failAll
+    self.failOn = failOn
+  }
+
+  func setFailAll(_ value: Bool) { failAll = value }
+
+  func synthesize(_ text: String, options: SpeechSynthesisOptions) async throws -> SynthesizedSpeech
+  {
+    spoken.append(text)
+    if failAll || failOn.contains(text) { throw VoiceModelError.prediction("scripted") }
+    return SynthesizedSpeech(samples: [Float](repeating: 0.2, count: 1600), sampleRate: 16_000)
+  }
+}
+
+@MainActor @Test func twoSynthesisFailuresDropReplyAndNextReplyRecovers() async throws {
+  let audio = FakeAudio()
+  let voice = ScriptedVoice(failAll: true)
+  let activity = ScriptedActivity()
+  var recognizer: LoopFakeRecognizer?
+  let controller = VoiceLoopController(
+    audio: audio,
+    recognizer: {
+      let next = LoopFakeRecognizer()
+      recognizer = next
+      return next
+    }, synthesizer: voice, activity: activity, options: .onFakeAudio)
+  var cancelled = 0
+  controller.onCancelReply = { cancelled += 1 }
+  try await controller.start()
+  await hear(3, level: 0.9, on: controller, activity: activity)
+  await hear(11, level: 0.1, on: controller, activity: activity)
+  try await waitUntil { controller.phase == .finalizing }
+  recognizer?.onEvent?(.final("hello"))
+  #expect(controller.phase == .waitingReply)
+
+  let text = "First sentence fails here. Second sentence fails here. Third never tried."
+  controller.replyUpdated(text, final: false, id: "m1")
+  try await waitUntil { controller.phase == .waiting }
+  #expect(await voice.spoken == ["First sentence fails here.", "Second sentence fails here."])
+  #expect(controller.failure != nil && cancelled == 0)
+  // Late growth of the same dropped message is ignored.
+  controller.replyUpdated(text + " Fourth late.", final: true, id: "m1")
+  try await Task.sleep(for: .milliseconds(30))
+  #expect(await voice.spoken.count == 2)
+  // The next reply is tried again from zero.
+  await voice.setFailAll(false)
+  controller.replyUpdated("Next reply works fine.", final: true, id: "m2")
+  try await waitUntil { audio.played.count == 1 }
+  audio.finishPlayback()
+  try await waitUntil { controller.phase == .waiting }
+  controller.stop()
+}
+
+@MainActor @Test func oneSynthesisFailureInTheMiddleStillSpeaksTheNext() async throws {
+  let audio = FakeAudio()
+  let voice = ScriptedVoice(failOn: ["Middle fails here."])
+  let controller = VoiceLoopController(
+    audio: audio, recognizer: { LoopFakeRecognizer() }, synthesizer: voice,
+    activity: ScriptedActivity(), options: .onFakeAudio)
+  try controller.startSpeaking()
+  controller.replyUpdated(
+    "First plays fine. Middle fails here. Last plays fine.", final: true, id: "m1")
+  try await waitUntil { audio.played.count == 1 }
+  audio.finishPlayback()
+  try await waitUntil { audio.played.count == 2 }
+  audio.finishPlayback()
+  try await waitUntil { controller.phase == .waiting }
+  #expect(controller.failure != nil)
+  #expect(await voice.spoken.count == 3)
+  controller.stop()
+}

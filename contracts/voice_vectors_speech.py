@@ -76,6 +76,10 @@ sp("a comment is a tag and is dropped", "Hello <!-- note --> world", "Hello worl
 sp("a bracket and a letter open a tag, up to the next bracket", "if a <b and c> d", "if a d")
 sp("a bracket and a blank open no tag, nor does a tag that is never closed", "a < b > c <d e", "a < b > c <d e")
 sp("a bracket and a digit open no tag", "I <3 it and 5> 4", "I <3 it and 5> 4")
+sp("inline code keeps angle brackets while a tag beside it is dropped",
+   "Use `Vec<String>` and <b>bold</b>", "Use Vec<String> and bold")
+sp("inline code keeps a placeholder in angle brackets",
+   "Run `git checkout <branch>` now", "Run git checkout <branch> now")
 sp("a line break of a Windows text is a blank", "line one\r\nline two", "line one line two")
 sp("a line break of an old Mac text is a blank", "line one\rline two", "line one line two")
 sp("a Windows text has its paragraphs and its code block", "Here:\r\n\r\n```\r\nlet x = 1\r\n```\r\n\r\nDone.", "Here:\nDone.")
