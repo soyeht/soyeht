@@ -197,16 +197,47 @@ fn navigation_starting(weak: Weak<ViewCtx>) -> Win32::ICoreWebView2NavigationSta
             if unsafe { args.SetCancel(true) }.is_err() {
                 // The navigation went on its way before it could be stopped.
             }
+            *view.loading_url.borrow_mut() = None;
+            view.refresh_state();
             return Ok(());
+        }
+        *view.loading_url.borrow_mut() = (!address.is_empty()).then_some(address);
+        let mut navigation = 0;
+        // SAFETY: as above.
+        if unsafe { args.NavigationId(&raw mut navigation) }.is_ok() {
+            view.navigation.set(navigation);
         }
         let mut redirected = windows::core::BOOL(0);
         // SAFETY: as above.
         if unsafe { args.IsRedirected(&raw mut redirected) }.is_ok() && redirected.as_bool() {
+            view.refresh_state();
             return Ok(());
         }
         view.loading.set(true);
         view.world.clear();
         view.shared.navigation_began();
+        view.refresh_state();
+        Ok(())
+    }))
+}
+
+fn navigation_completed(
+    weak: Weak<ViewCtx>,
+) -> Win32::ICoreWebView2NavigationCompletedEventHandler {
+    NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+        let (Some(view), Some(args)) = (weak.upgrade(), args) else {
+            return Ok(());
+        };
+        let mut navigation = 0;
+        // SAFETY: the arguments are alive for the call of the handler.
+        let known = unsafe { args.NavigationId(&raw mut navigation) }.is_ok();
+        // The end of a navigation that another one took the place of is not the end of loading.
+        if known && navigation != view.navigation.get() {
+            return Ok(());
+        }
+        view.loading.set(false);
+        *view.loading_url.borrow_mut() = None;
+        view.world.clear();
         view.refresh_state();
         Ok(())
     }))
@@ -225,16 +256,6 @@ macro_rules! on_view {
     };
 }
 
-on_view!(
-    navigation_completed,
-    NavigationCompletedEventHandler,
-    ICoreWebView2NavigationCompletedEventHandler,
-    |view| {
-        view.loading.set(false);
-        view.world.clear();
-        view.refresh_state();
-    }
-);
 on_view!(
     source_changed,
     SourceChangedEventHandler,
@@ -272,6 +293,7 @@ fn failed(weak: Weak<ViewCtx>) -> Win32::ICoreWebView2ProcessFailedEventHandler 
         }
         if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
             view.loading.set(false);
+            *view.loading_url.borrow_mut() = None;
             view.world.clear();
             view.shared.mark_crashed();
             let last_url = view.shared.state().url;
@@ -281,6 +303,7 @@ fn failed(weak: Weak<ViewCtx>) -> Win32::ICoreWebView2ProcessFailedEventHandler 
             }));
         } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
             view.loading.set(false);
+            *view.loading_url.borrow_mut() = None;
             view.world.clear();
             view.shared.mark_crashed();
         } else {

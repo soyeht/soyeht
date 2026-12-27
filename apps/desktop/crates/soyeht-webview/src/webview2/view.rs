@@ -15,7 +15,7 @@ use crate::{
     world::ContextCache,
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     path::Path,
     rc::Rc,
     sync::{Arc, mpsc},
@@ -77,6 +77,10 @@ pub(crate) struct ViewCtx {
     /// Where the page was last placed, for when the window it sits over moves.
     pub(super) placement: Cell<Option<Placement>>,
     pub(super) loading: Cell<bool>,
+    /// The main-frame address reported by `NavigationStarting` (including redirects) until done.
+    pub(super) loading_url: RefCell<Option<String>>,
+    /// The number the system gave the last navigation that started.
+    pub(super) navigation: Cell<u64>,
     /// The cached isolated script world context id for the current document.
     pub(super) world: ContextCache,
     /// Whether the page is on screen for the person, as the last placement said.
@@ -279,6 +283,7 @@ impl ViewCtx {
                 // SAFETY: the web view is alive; the string is freed by `read_text`.
                 unsafe { webview.Source(text) }
             }),
+            loading_url: self.loading_url.borrow().clone(),
             title: self.read_text(|webview, text| {
                 // SAFETY: as above.
                 unsafe { webview.DocumentTitle(text) }
@@ -468,6 +473,8 @@ impl ViewCtx {
             webview,
             placement: Cell::new(None),
             loading: Cell::new(false),
+            loading_url: RefCell::new(None),
+            navigation: Cell::new(0),
             world: ContextCache::default(),
             shown: Cell::new(false),
             size: Cell::new((1, 1)),

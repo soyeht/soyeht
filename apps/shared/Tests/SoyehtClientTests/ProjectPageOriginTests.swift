@@ -134,3 +134,36 @@ private func access(_ session: String, background: Bool? = nil) -> JsonValue {
   pane.projectPath = nil
   #expect(WebPaneCaption.text(for: pane) == WebPaneCaption.noAddress)
 }
+
+@Test func aCommandSaysTheSiteItIsFor() {
+  let withSite = command(
+    .click,
+    ["_soyehtAccess": .object(["session": .string("granted"), "site": .string("example.test")])])
+  #expect(WebCommandAccess.site(withSite) == "example.test")
+  let withoutSite = command(.click, ["_soyehtAccess": access("granted")])
+  #expect(WebCommandAccess.site(withoutSite) == nil)
+}
+
+@Test func theSiteOfAPageIsComparedAsTheEngineReadsIt() {
+  let cases: [(String?, String?, String?, WebCommandAccess.SiteCheck)] = [
+    ("https://other.test/", nil, nil, .ready),
+    ("https://NEW.TEST:8443/a", nil, "new.test", .ready),
+    ("http://[::1]:3000/", "http://[::1]:3000/b", "[::1]", .ready),
+    ("https://new.test/a?b=\\c", nil, "new.test", .ready),
+    ("https://old.test/", "https://NEW.TEST/a", "new.test", .arriving),
+    (nil, "https://new.test/", "new.test", .arriving),
+    ("about:blank", "https://new.test/", "new.test", .arriving),
+    ("https://new.test/", "https://other.test/", "new.test", .mismatch),
+    ("https://old.test/", "https://third.test/", "new.test", .mismatch),
+    ("https://old.test/", nil, "new.test", .mismatch),
+    (nil, nil, "new.test", .mismatch),
+  ]
+  for (page, loading, site, expected) in cases {
+    #expect(WebCommandAccess.siteCheck(page: page, loading: loading, site: site) == expected)
+  }
+
+  let now = ContinuousClock.now
+  #expect(WebCommandAccess.remainingMilliseconds(until: now + .milliseconds(350), now: now) == 350)
+  #expect(WebCommandAccess.remainingMilliseconds(until: now, now: now) == 0)
+  #expect(WebCommandAccess.remainingMilliseconds(until: now - .milliseconds(10), now: now) == 0)
+}
