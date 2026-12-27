@@ -3,7 +3,7 @@
 //! trust, and the arrival goes on as in any other project. Two real engines; the origin is a path,
 //! which only a test may clone (`test-clone-local-origins`).
 
-use super::move_arrival::{Pair, pair};
+use super::move_arrival::{Pair, checked_out, pair};
 use super::move_source::{prepare, status, updated};
 use super::*;
 
@@ -40,15 +40,15 @@ fn a_target_with_no_project_of_the_repository_clones_it_and_the_move_arrives_the
     assert_eq!(folders.len(), 1, "{folders:?}");
     assert!(folders[0].join(".git").exists());
     // The folder was reserved first and filled in place: nothing else is left beside it.
-    assert_eq!(folders[0].file_name().unwrap(), "origin", "{folders:?}");
+    // The origin of this rig is a path, which Windows writes with separators no address has.
+    if cfg!(not(windows)) {
+        assert_eq!(folders[0].file_name().unwrap(), "origin", "{folders:?}");
+    }
     // The arrival is on a move branch of the new project, with the work that travelled.
     let pane = arrived["paneId"].as_str().unwrap();
     let view = pair.to.pane(pane);
     let worktree = PathBuf::from(view["cwd"].as_str().unwrap());
-    assert_eq!(
-        fs::read_to_string(worktree.join("new.txt")).unwrap(),
-        "new\n"
-    );
+    assert_eq!(checked_out(&worktree.join("new.txt")), "new\n");
     let workspaces = pair.to.call("workspace.list", json!({}));
     let ours = workspaces["items"]
         .as_array()

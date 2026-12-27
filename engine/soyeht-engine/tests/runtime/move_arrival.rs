@@ -224,18 +224,9 @@ fn a_move_arrives_in_a_worktree_with_its_work_and_nothing_runs_until_the_start()
         "{worktree:?}"
     );
     assert_eq!(git(&worktree, &["branch", "--show-current"]), branch);
-    assert_eq!(
-        fs::read_to_string(worktree.join("a.txt")).unwrap(),
-        "one\ntwo\n"
-    );
-    assert_eq!(
-        fs::read_to_string(worktree.join("new.txt")).unwrap(),
-        "new\n"
-    );
-    assert_eq!(
-        fs::read_to_string(worktree.join("local.txt")).unwrap(),
-        "local\n"
-    );
+    assert_eq!(checked_out(&worktree.join("a.txt")), "one\ntwo\n");
+    assert_eq!(checked_out(&worktree.join("new.txt")), "new\n");
+    assert_eq!(checked_out(&worktree.join("local.txt")), "local\n");
     assert!(!worktree.join(".env").exists());
     assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), manifest["head"]);
     let status = git(&worktree, &["status", "--porcelain"]);
@@ -469,6 +460,12 @@ fn start_is_asked_again_after_it_started_and_answers_the_same_and_a_move_that_ha
 /// removes a worktree and not its branch).
 fn worktrees_of_moves(pair: &Pair) -> Vec<String> {
     names_in(&pair.clone.join(".test-worktrees"))
+}
+
+/// The text of a file that git wrote, with the line ends of the repository: Git for Windows checks
+/// files out with its own.
+pub(super) fn checked_out(file: &Path) -> String {
+    fs::read_to_string(file).unwrap().replace("\r\n", "\n")
 }
 
 fn the_move(pair: &mut Pair, id: &str) -> Value {
