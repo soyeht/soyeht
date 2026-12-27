@@ -97,7 +97,8 @@ impl Reports {
         let mut below = id;
         while !below.is_empty() {
             let above = below.rsplit_once('/').map_or("", |(above, _)| above);
-            let told = self.0.iter().find(|held| held.id == above);
+            // Search newest-first so an earlier `clear` with `app: None` does not hide a newer one.
+            let told = self.0.iter().rev().find(|held| held.id == above);
             if let Some(app) = told.and_then(|held| held.app.as_deref()) {
                 return Some(app);
             }
@@ -346,6 +347,16 @@ mod tests {
         news.tell(told("state=idle:id=b"));
         assert_eq!(news.0[3].app.as_deref(), Some("codex"));
         assert_eq!(Reports::default().app_above("a/b"), None);
+    }
+
+    #[test]
+    fn app_above_finds_the_newest_report_past_an_earlier_clear() {
+        let mut news = Reports::default();
+        news.tell(told("state=clear"));
+        news.tell(told("state=idle:app=codex"));
+        news.tell(told("state=blocked:id=startup/hooks:kind=permission"));
+        let blocked = news.iter().find(|r| r.id == "startup/hooks").unwrap();
+        assert_eq!(blocked.app.as_deref(), Some("codex"));
     }
 
     #[test]

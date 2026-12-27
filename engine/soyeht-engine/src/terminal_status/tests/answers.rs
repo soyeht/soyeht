@@ -360,3 +360,15 @@ fn the_answer_is_written_and_its_place_in_the_line_given_up_before_the_manifest_
     });
     asking.finish();
 }
+
+#[test]
+fn a_backward_clock_jump_does_not_freeze_status_question_answers() {
+    let mut asking = Asking::running(shell());
+    asking.scene.print(BY_BELL);
+    assert_eq!(asking.asked(), 1);
+    asking.scene.runs(claude(40));
+    asking.scene.rig.advance(-60_000);
+    asking.scene.print(BY_BELL);
+    assert_eq!(asking.written(), [(40, BY_BELL.to_vec())]);
+    asking.finish();
+}

@@ -28,6 +28,12 @@ pub(crate) const FLOOR: Duration = Duration::from_millis(10);
 /// The longest the tick sleeps: the safety net behind the deadlines.
 pub(crate) const CEILING: Duration = Duration::from_secs(1);
 
+/// Whether `now_ms` is still within `span_ms` after `since_ms`. A clock that stepped back is not
+/// within the interval, so a rollback never freezes a deadline.
+pub(crate) fn within_ms(now_ms: i64, since_ms: i64, span_ms: i64) -> bool {
+    (0..span_ms).contains(&now_ms.saturating_sub(since_ms))
+}
+
 /// The soonest of what the subsystems asked for.
 #[derive(Default)]
 pub(crate) struct Next {
@@ -49,6 +55,17 @@ impl Next {
     pub(crate) fn at_ms(&mut self, now_ms: i64, due_ms: i64) {
         let wait = u64::try_from(due_ms.saturating_sub(now_ms)).unwrap_or(0);
         self.within(Duration::from_millis(wait));
+    }
+
+    /// The tick must run once `span_ms` has passed since `since_ms`, or at once if the clock
+    /// stepped back or the interval already passed.
+    pub(crate) fn after_ms(&mut self, now_ms: i64, since_ms: Option<i64>, span_ms: i64) {
+        match since_ms {
+            Some(since) if within_ms(now_ms, since, span_ms) => {
+                self.at_ms(now_ms, since.saturating_add(span_ms));
+            }
+            _ => self.now(),
+        }
     }
 
     /// The tick must run at `deadline`.

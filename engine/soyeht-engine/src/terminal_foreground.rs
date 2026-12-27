@@ -27,16 +27,17 @@ use crate::{
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
+    model::StoredPane,
     offload::Offload,
     supervisor_handle::Supervisor,
     terminal_status,
-    tick_due::Next,
+    tick_due::{Next, within_ms},
 };
 use package::{Packaged, Process, Versions};
 pub(crate) use shared_server::{SharedBy, shared_server, without_shared_server};
 use soyeht_protocol::{Pane, PaneMode, PaneState, TerminalHarness};
 use soyeht_ptyd::wire::{MAX_FOREGROUND, Program, Request, Response};
-use std::{cell::OnceCell, collections::BTreeSet, time::Duration};
+use std::{cell::OnceCell, collections::BTreeSet, ops::Bound, time::Duration};
 
 /// The shortest time between two coalesced scans while an app watches.
 const INTERVAL_MS: i64 = 2_000;
@@ -52,12 +53,14 @@ const SCAN_FAILED: &str = "engine.foreground_scan_failed";
 /// What the tick remembers of the scans.
 #[derive(Default)]
 pub(crate) struct Service {
-    /// When the next coalesced scan may start, in the engine's clock.
-    next_ms: i64,
+    /// When the last coalesced scan started, in the engine's clock.
+    started_ms: Option<i64>,
     /// When the last scan that left no pane that printed unread was applied.
     scanned_ms: Option<i64>,
     /// The terminal panes that printed since they were last read.
     printed: BTreeSet<String>,
+    /// The pane the last scan with no room for all ended at: the next one starts after it.
+    last: String,
     /// The versions that manifests said, by process.
     versions: Versions,
 }
@@ -121,6 +124,10 @@ pub(crate) struct Scanned {
     number: u64,
     whole: bool,
     found: Vec<Found>,
+    /// Panes whose programs were truncated or omitted for room and still need a scan.
+    retry: Vec<String>,
+    /// The last pane the supervisor answered for, so rotation moves past a pane that filled room.
+    last_answered: Option<String>,
 }
 
 impl Scanned {
@@ -156,31 +163,46 @@ impl Scan {
                 .iter()
                 .any(|listed| listed == folder)
         };
-        let found = self
-            .targets
-            .iter()
-            .filter_map(|target| {
-                let answer = answers
-                    .iter()
-                    .find(|answer| answer.instance_id == target.instance_id)?;
-                let (harness, packaged) = harness_of(&answer.programs, &on_path).unzip();
-                // Programs were left out for want of room (a large build in another pane used the
-                // budget): none shown does not say none runs, so the pane keeps what it had.
-                if answer.truncated && harness.is_none() {
-                    return None;
+        let last_answered_idx = self.targets.iter().rposition(|target| {
+            answers
+                .iter()
+                .any(|answer| answer.instance_id == target.instance_id)
+        });
+        let any_truncated = answers.iter().any(|answer| answer.truncated);
+        let mut found = Vec::new();
+        let mut retry = Vec::new();
+        for (index, target) in self.targets.iter().enumerate() {
+            let Some(answer) = answers
+                .iter()
+                .find(|answer| answer.instance_id == target.instance_id)
+            else {
+                // Absent after a truncated pane: it may have been omitted for room, not gone.
+                if any_truncated && last_answered_idx.is_some_and(|last| index > last) {
+                    retry.push(target.pane_id.clone());
                 }
-                Some(Found {
-                    pane_id: target.pane_id.clone(),
-                    instance_id: target.instance_id.clone(),
-                    harness,
-                    packaged: packaged.flatten(),
-                })
-            })
-            .collect();
+                continue;
+            };
+            let (harness, packaged) = harness_of(&answer.programs, &on_path).unzip();
+            // Programs were left out for want of room: none shown does not say none runs, so the
+            // pane keeps what it had and keeps its mark for the next scan.
+            if answer.truncated && harness.is_none() {
+                retry.push(target.pane_id.clone());
+                continue;
+            }
+            found.push(Found {
+                pane_id: target.pane_id.clone(),
+                instance_id: target.instance_id.clone(),
+                harness,
+                packaged: packaged.flatten(),
+            });
+        }
+        let last_answered = last_answered_idx.map(|idx| self.targets[idx].pane_id.clone());
         Ok(Scanned {
             number: self.number,
             whole: self.whole,
             found,
+            retry,
+            last_answered,
         })
     }
 }
@@ -220,32 +242,53 @@ fn harness_of(
 }
 
 impl Core {
-    /// The terminal panes a scan asks the supervisor about (only those in `only`, when given), and
-    /// the panes that keep a harness after their process ended, which are cleared with no
-    /// question. A sign-in terminal runs a program Soyeht started for its agent, never a harness
-    /// the person chose, so it is not asked about.
-    pub(crate) fn foreground_targets(
-        &mut self,
-        only: Option<&BTreeSet<String>>,
-    ) -> Result<Vec<Target>> {
+    /// A terminal a person may start a harness in. A sign-in terminal runs a program Soyeht
+    /// started for its agent.
+    fn is_plain_terminal(&self, id: &str, stored: &StoredPane) -> bool {
+        !stored.closed
+            && stored.pane.mode == PaneMode::Terminal
+            && !self.agents.has(id)
+            && !self.agents.is_login_terminal(id)
+    }
+
+    /// Whether a scan can ask about the pane.
+    fn can_be_read(&self, id: &str) -> bool {
+        self.panes.get(id).is_some_and(|running| {
+            self.is_plain_terminal(id, &running.stored)
+                && running.stored.instance_id.is_some()
+                && running.stored.pane.state != PaneState::Dead
+        })
+    }
+
+    /// Selects up to [`MAX_FOREGROUND`] live terminal panes in rotated order starting after the
+    /// last scanned pane, clears dead/unstarted harnesses, and reports whether more remained.
+    fn select_targets(&mut self, only: Option<&BTreeSet<String>>) -> Result<(Vec<Target>, bool)> {
+        let last = self.foreground().last.clone();
+        let after = self
+            .panes
+            .range::<str, _>((Bound::Excluded(last.as_str()), Bound::Unbounded));
+        let before = self
+            .panes
+            .range::<str, _>((Bound::Unbounded, Bound::Included(last.as_str())));
         let mut targets = Vec::new();
         let mut gone = Vec::new();
-        for (id, running) in &self.panes {
+        let mut capped = false;
+        for (id, running) in after.chain(before) {
             let stored = &running.stored;
-            if stored.closed
-                || stored.pane.mode != PaneMode::Terminal
-                || self.agents.has(id)
-                || self.agents.is_login_terminal(id)
-            {
+            if !self.is_plain_terminal(id, stored) {
                 continue;
             }
             match &stored.instance_id {
                 Some(instance_id) if stored.pane.state != PaneState::Dead => {
-                    if only.is_none_or(|only| only.contains(id)) && targets.len() < MAX_FOREGROUND {
-                        targets.push(Target {
-                            pane_id: id.clone(),
-                            instance_id: instance_id.clone(),
-                        });
+                    if only.is_none_or(|only| only.contains(id)) {
+                        if targets.len() < MAX_FOREGROUND {
+                            targets.push(Target {
+                                pane_id: id.clone(),
+                                instance_id: instance_id.clone(),
+                            });
+                        } else {
+                            capped = true;
+                        }
                     }
                 }
                 _ if stored.pane.terminal_harness.is_some() => gone.push(id.clone()),
@@ -257,7 +300,21 @@ impl Core {
         for id in gone {
             self.set_terminal_harness(&id, None)?;
         }
-        Ok(targets)
+        if let Some(asked) = targets.last().filter(|_| capped) {
+            self.foreground_mut().last = asked.pane_id.clone();
+        }
+        Ok((targets, capped))
+    }
+
+    /// The terminal panes a scan asks the supervisor about (only those in `only`, when given), and
+    /// the panes that keep a harness after their process ended, which are cleared with no
+    /// question. A sign-in terminal runs a program Soyeht started for its agent, never a harness
+    /// the person chose, so it is not asked about.
+    pub(crate) fn foreground_targets(
+        &mut self,
+        only: Option<&BTreeSet<String>>,
+    ) -> Result<Vec<Target>> {
+        Ok(self.select_targets(only)?.0)
     }
 
     /// A scan of `targets`, or `None` when the supervisor that is running does not list the
@@ -270,9 +327,9 @@ impl Core {
         }
         // The marks of what is about to be read go now, not when the answer is applied: output
         // that arrives while the scan is in flight is a mark for the next one.
-        let printed = &mut self.foreground_mut().printed;
+        let foreground = self.foreground_mut();
         for target in &targets {
-            printed.remove(&target.pane_id);
+            foreground.printed.remove(&target.pane_id);
         }
         Ok(Some(Scan {
             number: self.terminal_status_mut().number_read(),
@@ -307,26 +364,30 @@ impl Core {
     /// The tick's scan: reads the panes that are to be read, at most once per [`INTERVAL_MS`].
     pub(crate) fn advance_foreground(&mut self) -> Result<()> {
         let now = self.now_ms();
-        if now < self.foreground().next_ms || self.background.is_active(SCAN_JOB) {
+        let paced = self
+            .foreground()
+            .started_ms
+            .is_some_and(|at| within_ms(now, at, INTERVAL_MS));
+        if paced || self.background.is_active(SCAN_JOB) {
             return Ok(());
         }
         let printed: BTreeSet<String> = self.panes_to_read().cloned().collect();
         if printed.is_empty() {
             return Ok(());
         }
-        self.foreground_mut().next_ms = now + INTERVAL_MS;
-        let whole = printed == self.foreground().printed;
-        let targets = self.foreground_targets(Some(&printed))?;
-        // A mark of a pane that cannot be read (closed, ended, a sign-in terminal) is dropped; the
-        // marks of the panes to read stay until their scan starts, so a scan that cannot start
-        // (no supervisor, an old one) or fails leaves them for the next.
-        let readable: BTreeSet<String> = targets
+        self.foreground_mut().started_ms = Some(now);
+        let (targets, capped) = self.select_targets(Some(&printed))?;
+        let whole = !capped && printed == self.foreground().printed;
+        // Drop marks of panes that cannot be read; panes left out only for MAX_FOREGROUND keep
+        // their mark for the next scan.
+        let drop: Vec<String> = printed
             .iter()
-            .map(|target| target.pane_id.clone())
+            .filter(|id| !self.can_be_read(id))
+            .cloned()
             .collect();
-        self.foreground_mut()
-            .printed
-            .retain(|id| readable.contains(id) || !printed.contains(id));
+        for id in drop {
+            self.foreground_mut().printed.remove(&id);
+        }
         if targets.is_empty() {
             return Ok(());
         }
@@ -352,7 +413,7 @@ impl Core {
         // Not while a scan is in flight: its deadline is past, and the tick would spin until the
         // supervisor answers. The tick runs when the answer is applied.
         if !self.background.is_active(SCAN_JOB) && self.panes_to_read().next().is_some() {
-            next.at_ms(now, self.foreground().next_ms);
+            next.after_ms(now, self.foreground().started_ms, INTERVAL_MS);
         }
     }
 
@@ -369,6 +430,8 @@ impl Core {
             number,
             whole,
             found,
+            retry,
+            last_answered,
         } = match self.settle_if_current(used, scanned) {
             Ok(Some(scanned)) => scanned,
             other => {
@@ -376,7 +439,13 @@ impl Core {
                 return other.map(|_| ());
             }
         };
-        if whole {
+        if !retry.is_empty() {
+            self.remark(&retry);
+            if let Some(last) = last_answered {
+                self.foreground_mut().last = last;
+            }
+        }
+        if whole && retry.is_empty() {
             self.foreground_mut().scanned_ms = Some(self.now_ms());
         }
         for Found {
@@ -423,11 +492,11 @@ impl Core {
     /// cannot be put (no supervisor, an old one): the caller answers with what it knows. A failure
     /// is logged, once per change of kind.
     fn scan_of_every_terminal(&mut self) -> Option<Scan> {
-        let made = self.foreground_targets(None).and_then(|targets| {
+        let made = self.select_targets(None).and_then(|(targets, capped)| {
             if targets.is_empty() {
                 Ok(None)
             } else {
-                self.start_scan(targets, true)
+                self.start_scan(targets, !capped)
             }
         });
         match made {
@@ -457,10 +526,11 @@ impl Core {
         &mut self,
         answer: impl FnOnce(&mut Core) -> Result<Outcome> + Send + 'static,
     ) -> Result<Outcome> {
+        let now = self.now_ms();
         let fresh = self
             .foreground()
             .scanned_ms
-            .is_some_and(|at| self.now_ms().saturating_sub(at) < FRESH_MS);
+            .is_some_and(|at| within_ms(now, at, FRESH_MS));
         let scan = if fresh {
             None
         } else {

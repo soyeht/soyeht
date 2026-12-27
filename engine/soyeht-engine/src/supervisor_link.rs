@@ -10,7 +10,7 @@ use crate::{
     errors::{self, Error, Result},
     streak::Streak,
     supervisor_handle::Supervisor,
-    tick_due::Next,
+    tick_due::{Next, within_ms},
 };
 use soyeht_platform::{
     log::{self, Failure as _, Line},
@@ -59,15 +59,16 @@ pub(crate) enum Link {
 
 pub(crate) struct Retry {
     streak: Streak,
-    due_ms: i64,
+    /// When the last failed connect ran and how long to wait before the next.
+    retry_at: Option<(i64, i64)>,
     /// When the current link was established, until it has been up for [`STABLE_MS`].
     connected_ms: Option<i64>,
     /// The supervisor's program, when this engine is to start the supervisor again after it is
     /// lost. Whoever started the engine says so: a launch agent that keeps the supervisor alive
     /// does not, and then the engine only reconnects.
     program: Option<PathBuf>,
-    /// The earliest time the program may be started or the supervisor probed again.
-    start_due_ms: i64,
+    /// When the supervisor was last started or probed and how long to leave it alone.
+    start_at: Option<(i64, i64)>,
     /// The consecutive starts that failed, so a program that is missing is logged once.
     start_streak: Streak,
     /// The consecutive failures of each action the engine takes on the supervisor without
@@ -88,10 +89,10 @@ impl Default for Retry {
     fn default() -> Self {
         Self {
             streak: Streak::retrying(RETRY_BASE_MS, RETRY_CAP_MS),
-            due_ms: 0,
+            retry_at: None,
             connected_ms: None,
             program: None,
-            start_due_ms: 0,
+            start_at: None,
             start_streak: Streak::once(),
             call_failures: BTreeMap::new(),
             version_unsupported: false,
@@ -145,7 +146,11 @@ impl Core {
         let Some(program) = self.supervisor_retry.program.clone() else {
             return;
         };
-        if now < self.supervisor_retry.start_due_ms {
+        if self
+            .supervisor_retry
+            .start_at
+            .is_some_and(|(at, grace)| within_ms(now, at, grace))
+        {
             return;
         }
         let directory = self.directory.clone();
@@ -175,7 +180,7 @@ impl Core {
                         START_GRACE_MS
                     }
                 };
-                core.supervisor_retry.start_due_ms = core.now_ms().saturating_add(due);
+                core.supervisor_retry.start_at = Some((core.now_ms(), due));
                 Ok(())
             },
         );
@@ -201,10 +206,14 @@ impl Core {
     pub(crate) fn link_due(&self, next: &mut Next, now: i64) {
         if self.ptyd.is_some() {
             if let Some(since) = self.supervisor_retry.connected_ms {
-                next.at_ms(now, since.saturating_add(STABLE_MS));
+                // Clamp a rolled-back clock so settling neither hurries nor freezes.
+                next.at_ms(now, since.min(now).saturating_add(STABLE_MS));
             }
         } else if !self.background.is_active(CONNECT_JOB) {
-            next.at_ms(now, self.supervisor_retry.due_ms);
+            match self.supervisor_retry.retry_at {
+                Some((since, delay)) => next.after_ms(now, Some(since), delay),
+                None => next.now(),
+            }
         }
     }
 
@@ -230,11 +239,15 @@ impl Core {
                 self.supervisor_retry.streak.succeed();
             } else {
                 self.supervisor_retry.streak.fail("link_lost");
-                self.supervisor_retry.due_ms =
-                    now.saturating_add(self.supervisor_retry.streak.next_delay_ms());
+                self.supervisor_retry.retry_at =
+                    Some((now, self.supervisor_retry.streak.next_delay_ms()));
             }
         }
-        if now < self.supervisor_retry.due_ms {
+        if self
+            .supervisor_retry
+            .retry_at
+            .is_some_and(|(at, delay)| within_ms(now, at, delay))
+        {
             return Link::Down;
         }
         self.start_connect();
@@ -289,6 +302,7 @@ impl Core {
                 self.supervisor_retry.spawn_retries.clear();
                 self.supervisor_retry.close_retries.clear();
                 self.supervisor_retry.connected_ms = Some(now);
+                self.supervisor_retry.retry_at = None;
             }
             Err(error) => self.connect_failed(&error),
         }
@@ -307,18 +321,19 @@ impl Core {
         if self.supervisor_retry.streak.fail(&kind) {
             log::event("engine.supervisor_unavailable", &[("kind", &kind)]);
         }
-        self.supervisor_retry.due_ms =
-            now.saturating_add(self.supervisor_retry.streak.next_delay_ms());
+        self.supervisor_retry.retry_at = Some((now, self.supervisor_retry.streak.next_delay_ms()));
         self.start_supervisor(now);
     }
 
     /// Ends the failure streak once the link has stayed up for [`STABLE_MS`].
     fn settle_link(&mut self, now: i64) {
-        if let Some(since) = self.supervisor_retry.connected_ms
-            && now - since >= STABLE_MS
-        {
-            self.supervisor_retry.connected_ms = None;
-            self.supervisor_retry.streak.succeed();
+        if let Some(since) = self.supervisor_retry.connected_ms {
+            if now < since {
+                self.supervisor_retry.connected_ms = Some(now);
+            } else if now - since >= STABLE_MS {
+                self.supervisor_retry.connected_ms = None;
+                self.supervisor_retry.streak.succeed();
+            }
         }
     }
 

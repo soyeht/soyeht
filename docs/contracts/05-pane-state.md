@@ -126,7 +126,9 @@ sure".
 (seen). So:
 
 - every live report of a process is dropped as soon as a read of the foreground shows anything other than
-  that process: the shell, another program, or another run of the same harness;
+  that process: the shell, another program, or another run of the same harness. What was reported since the last
+  read may be of either run, so it is given to the new one, except a part (an `id`) told before the first root since that read:
+  a run tells its root first, and would never clear a part of the run before;
 - a pane with a live report is read again whenever it prints, **whether or not an app watches** (below,
   "When it is read"). A shell that gets its terminal back prints (seen 12 to 37 ms after a kill);
 - a harness brought back with `fg` is `unknown` until it reports again;

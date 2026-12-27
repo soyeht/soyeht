@@ -32,7 +32,7 @@ use crate::{
     model::StoredPane,
     ports::Clock,
     terminal_foreground::Front,
-    tick_due::Next,
+    tick_due::{Next, within_ms},
 };
 use answer::Question;
 use reports::{Report, Reports, Shown, State};
@@ -74,6 +74,9 @@ struct Tracker {
     live: Reports,
     /// The reports that arrived since the last read started, whose program no read proves yet.
     waiting: Reports,
+    /// When the program in front first told its root since that read. A run tells its root first,
+    /// so when the read finds another run, a part told before this is not of it.
+    root_told: Option<u64>,
     questions: answer::Questions,
     /// When the clients were last told a change, and whether they are owed one.
     told_ms: Option<i64>,
@@ -91,6 +94,7 @@ impl Tracker {
             read: 0,
             live: Reports::default(),
             waiting: Reports::default(),
+            root_told: None,
             questions: answer::Questions::default(),
             told_ms: None,
             owed: false,
@@ -120,6 +124,9 @@ impl Tracker {
         }
         if self.is_from_front(&report) {
             self.live.hold(report.clone());
+            if report.id.is_empty() && report.state != State::Clear {
+                self.root_told.get_or_insert(report.at);
+            }
         }
         self.waiting.tell(report);
     }
@@ -127,16 +134,21 @@ impl Tracker {
     /// Takes in what the read numbered `read` found in front.
     fn read_front(&mut self, read: u64, front: Option<Front>) {
         if self.front != front {
+            let program = |front: &Option<Front>| front.as_ref().and_then(|front| front.reports_as);
+            let again = program(&self.front).is_some() && program(&self.front) == program(&front);
+            let root = self.root_told.filter(|_| again);
             self.front = front;
             self.live.clear();
             for report in self.waiting.clone().iter() {
-                if self.is_from_front(report) {
+                let is_of_before = !report.id.is_empty() && root.is_some_and(|at| report.at < at);
+                if self.is_from_front(report) && !is_of_before {
                     self.live.hold(report.clone());
                 }
             }
         }
         self.read = read;
         self.waiting.forget_before(read);
+        self.root_told = self.root_told.filter(|at| *at > read);
     }
 }
 
@@ -296,7 +308,29 @@ pub(crate) fn end_with_the_process(pane: &mut Pane) {
     {
         pane.source = StateSource::None;
         pane.confidence = 0.0;
+        pane.terminal_harness = None;
     }
+}
+
+/// Reports live in memory only: an open terminal restored with an OSC state shows nothing until
+/// the harness reports again (contract 05, section 3.1).
+pub(crate) fn clear_restored(stored: &mut StoredPane) -> bool {
+    if stored.closed
+        || stored.pane.mode != PaneMode::Terminal
+        || stored.pane.source != StateSource::Osc
+        || !matches!(
+            stored.pane.state,
+            PaneState::Unknown | PaneState::Working | PaneState::Idle | PaneState::WaitingForYou
+        )
+    {
+        return false;
+    }
+    let shown = Shown::nothing();
+    stored.pane.state = shown.state;
+    stored.pane.source = shown.source;
+    stored.pane.confidence = shown.confidence;
+    stored.pane.phrase = shown.phrase.into();
+    true
 }
 
 /// Takes in what the search of a read found, when the output of the read was.
@@ -308,14 +342,15 @@ pub(crate) fn take_reports(
 ) -> Result<()> {
     let service = core.terminal_status_mut();
     // What arrives now came after every read of the foreground that has started.
-    let at = service.next();
+    let at = service.count + 1;
+    service.count += found.news.iter().count() as u64;
     let tracker = service.tracker(id, instance_id);
     if tracker.made != found.made {
         return Ok(());
     }
     tracker.scanner = found.scanner;
     tracker.catch_up = found.catch_up;
-    for report in found.news.iter() {
+    for (report, at) in found.news.iter().zip(at..) {
         tracker.arrived(Report {
             at,
             ..report.clone()
@@ -379,7 +414,7 @@ fn show_status(core: &mut Core, id: &str) -> Result<()> {
         && pane.confidence == shown.confidence
         && pane.phrase == shown.phrase;
     // A clock that was set back does not hold a change for longer than the pace.
-    let paced = |told: i64| (0..PACE_MS).contains(&(now - told));
+    let paced = |told: i64| within_ms(now, told, PACE_MS);
     tracker.owed = !same && tracker.told_ms.is_some_and(paced);
     if same || tracker.owed {
         return Ok(());
@@ -414,7 +449,7 @@ pub(crate) fn due(core: &Core, next: &mut Next, now: i64) {
     answer::due(core, next, now);
     for tracker in core.terminal_status().trackers.values() {
         if let (true, Some(told)) = (tracker.owed, tracker.told_ms) {
-            next.at_ms(now, told + PACE_MS);
+            next.after_ms(now, Some(told), PACE_MS);
         }
     }
 }

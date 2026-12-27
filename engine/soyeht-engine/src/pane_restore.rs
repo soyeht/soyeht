@@ -104,7 +104,21 @@ impl Core {
     }
 
     pub(crate) fn restore_panes(&mut self, directory: &Path) -> Result<()> {
-        for stored in model::panes(&self.store)? {
+        for mut stored in model::panes(&self.store)? {
+            if crate::terminal_status::clear_restored(&mut stored) {
+                let told = crate::core::state_event(&stored)?;
+                StorePort::mutate(
+                    &mut self.store,
+                    "engine",
+                    &Uuid::new_v4().to_string(),
+                    "pane.osc.clear",
+                    |change| {
+                        crate::core::write_pane(change, &stored)?;
+                        Ok((json!({}), vec![told]))
+                    },
+                )
+                .map_err(errors::storage)?;
+            }
             let mut screen = restored_screen(directory, &stored);
             if stored.pane.mode == soyeht_protocol::PaneMode::Agent {
                 let state = self.restore_agent(&stored)?;
