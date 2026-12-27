@@ -137,6 +137,52 @@ public enum WebCommandAccess {
     return false
   }
 
+  /// The error message when a web pane left the site the engine allowed the command for.
+  public static let siteChangedMessage = "The page changed to another site; read it again."
+
+  /// The site the engine decided on for an agent command, if present.
+  public static func site(_ command: WebCommandParams) -> String? {
+    guard case .object(let values) = command.args,
+      case .object(let access)? = values["_soyehtAccess"],
+      case .string(let site)? = access["site"]
+    else { return nil }
+    return site
+  }
+
+  /// Whether the page is ready for a command aimed at `site`, still navigating to it, or elsewhere.
+  public enum SiteCheck: Equatable, Sendable {
+    case ready
+    case arriving
+    case mismatch
+  }
+
+  /// Evaluates the page's committed and loading addresses against the command's expected `site`.
+  public static func siteCheck(page: String?, loading: String?, site: String?) -> SiteCheck {
+    guard let site else { return .ready }
+    let expected = site.lowercasedASCII
+    // What follows the path may hold characters that `host(of:)` refuses.
+    let matches: (String) -> Bool = {
+      ProjectPageOrigin.host(of: String($0.prefix { $0 != "?" && $0 != "#" })) == expected
+    }
+    if let page, matches(page) {
+      return loading.map(matches) ?? true ? .ready : .mismatch
+    }
+    if let loading, matches(loading) { return .arriving }
+    return .mismatch
+  }
+
+  /// Milliseconds left before `deadline`, clamped to at least 0.
+  public static func remainingMilliseconds(
+    until deadline: ContinuousClock.Instant, now: ContinuousClock.Instant = .now
+  ) -> UInt32 {
+    guard now < deadline else { return 0 }
+    let duration = now.duration(to: deadline)
+    let ms =
+      duration.components.seconds * 1_000
+      + duration.components.attoseconds / 1_000_000_000_000_000
+    return UInt32(clamping: max(0, ms))
+  }
+
   private static func isBackground(_ access: [String: JsonValue]) -> Bool {
     if case .bool(true)? = access["background"] { return true }
     return false

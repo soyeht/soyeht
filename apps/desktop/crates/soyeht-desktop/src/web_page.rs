@@ -343,6 +343,10 @@ impl Page for WebPage {
             .cookies_present(url)
             .map_err(|_| HostError::Internal("The page's cookies could not be read."))
     }
+
+    fn loading_url(&self) -> Option<String> {
+        self.view.state().loading_url
+    }
 }
 
 /// The pages of every web pane, shared by the window and the host thread.

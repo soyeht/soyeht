@@ -27,6 +27,8 @@ pub struct ViewOptions {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct PageState {
     pub url: String,
+    /// The main-frame address currently being loaded, while a navigation is in flight.
+    pub loading_url: Option<String>,
     pub title: String,
     pub loading: bool,
     /// 0.0 to 1.0.

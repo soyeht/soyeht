@@ -90,6 +90,7 @@ impl Core {
                 next_binary_ref: 1,
                 pair_request: None,
                 web_host: false,
+                web_destinations: BTreeMap::new(),
                 attachments: AttachmentAssembler::new(
                     limits::PROMPT_ATTACHMENT_TOTAL_BYTES.max(limits::WEB_SCREENSHOT_BYTES),
                 )?,

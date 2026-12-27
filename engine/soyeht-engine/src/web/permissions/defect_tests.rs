@@ -8,7 +8,7 @@ use super::{
 use crate::ports::testing::FixedClock;
 use crate::web::test_support::{bind_agent, connect_local, next_json, reply, request};
 use serde_json::json;
-use soyeht_protocol::limits;
+use soyeht_protocol::{ErrorKind, limits};
 use std::sync::Arc;
 
 #[tokio::test]
@@ -248,4 +248,177 @@ async fn workspace_answer_resolves_other_open_site_questions_and_deny_preserves_
         Some(WebSessionState::Granted)
     );
     crate::test_paths::remove_after(core, root);
+}
+
+/// An agent that drives one pane, and the host that shows it.
+struct Drive {
+    core: Core,
+    host: String,
+    host_rx: crate::outbox::Receiver,
+    caller: String,
+    caller_rx: crate::outbox::Receiver,
+    pane: String,
+    asked: u64,
+}
+
+impl Drive {
+    /// What the host is sent when the agent asks for `method` on the pane.
+    async fn ask(&mut self, method: &str, mut params: Value) -> Value {
+        self.asked += 1;
+        params["paneId"] = json!(self.pane);
+        params["idempotencyKey"] = json!(format!("ask-{}", self.asked));
+        let asked = request(100 + self.asked, method, params);
+        queued(&mut self.core, &self.caller, asked);
+        next_json(&mut self.host_rx).await
+    }
+
+    async fn scroll(&mut self) -> Value {
+        self.ask(method::WEB_SCROLL, json!({"dx":0,"dy":1})).await
+    }
+
+    async fn accepts(&mut self, command: &Value) {
+        let done = json!({"completed":true});
+        host_answers(&mut self.core, &self.host, command, done);
+        let _ = next_json(&mut self.caller_rx).await;
+    }
+
+    async fn refuses(&mut self, command: &Value, kind: ErrorKind) {
+        let error = json!({"code":soyeht_protocol::error_code(&kind),"message":"refused",
+            "data":{"kind":kind}});
+        let answer = json!({"jsonrpc":"2.0","id":command["id"],"error":error});
+        self.core.web_host_response(&self.host, answer).unwrap();
+        let _ = next_json(&mut self.caller_rx).await;
+    }
+
+    async fn goes_to(&mut self, url: &str) {
+        let navigate = self.ask(method::WEB_NAVIGATE, json!({"url":url})).await;
+        assert_eq!(site_of(&navigate), Value::Null);
+        self.accepts(&navigate).await;
+    }
+
+    /// The host reports a page of the pane.
+    fn reports(&mut self, generation: u32, url: &str) {
+        let page = json!({"paneId":self.pane,"navigationGeneration":generation.to_string(),
+            "url":url,"title":url,"idempotencyKey":url});
+        let reported = request(99, method::WEB_HOST_NAVIGATED, page);
+        reply(&mut self.core, &self.host, reported);
+    }
+
+    /// The site of the next command that is not a navigation.
+    async fn site(&mut self) -> Value {
+        let scroll = self.scroll().await;
+        self.accepts(&scroll).await;
+        site_of(&scroll)
+    }
+}
+
+fn site_of(command: &Value) -> Value {
+    command["params"]["args"][INTERNAL_ACCESS_KEY]["site"].clone()
+}
+
+async fn drive() -> (Drive, std::path::PathBuf) {
+    let (core, host, host_rx, caller, caller_rx, pane, root) = setup().await;
+    let drive = Drive {
+        core,
+        host,
+        host_rx,
+        caller,
+        caller_rx,
+        pane,
+        asked: 0,
+    };
+    (drive, root)
+}
+
+#[tokio::test]
+async fn an_agents_command_names_the_site_it_was_decided_for() {
+    let (mut drive, root) = drive().await;
+    assert_eq!(drive.site().await, "example.test");
+    // Page code waits for the person's answer, and is for the site the question named.
+    let code = json!({"paneId":drive.pane,"js":"1+1","idempotencyKey":"code"});
+    let asked = request(71, method::WEB_EVALUATE, code);
+    queued(&mut drive.core, &drive.caller, asked);
+    let question = open_eval_request(&drive.core, &drive.pane).request_id;
+    let (host, pane) = (drive.host.clone(), drive.pane.clone());
+    answer_permission(&mut drive.core, &host, &pane, &question, "allow", "a8");
+    let evaluated = next_json(&mut drive.host_rx).await;
+    assert_eq!(site_of(&evaluated), "example.test");
+
+    // A person's command and the engine's own reload are for no site.
+    let (person, _person_rx) = connect_local(&mut drive.core, "person", json!([])).await;
+    let (_, mut clicked) = click(&pane, "a-person");
+    let plan = drive
+        .core
+        .web_permission_plan(&person, method::WEB_CLICK, &clicked);
+    plan.unwrap().apply_to(&mut clicked).unwrap();
+    assert!(clicked.args[INTERNAL_ACCESS_KEY].get("site").is_none());
+    let (_, mut reload) = click(&pane, "the-engine");
+    WebPermission::background().apply_to(&mut reload).unwrap();
+    assert!(reload.args[INTERNAL_ACCESS_KEY].get("site").is_none());
+    crate::test_paths::remove_after(drive.core, root);
+}
+
+#[tokio::test]
+async fn a_command_is_for_the_site_its_pane_was_sent_to_until_the_host_reports() {
+    let (mut drive, root) = drive().await;
+    drive.goes_to("https://other.test/page").await;
+    assert_eq!(drive.site().await, "other.test");
+    // The page before may still report: its navigation is the old one.
+    drive.reports(1, "https://example.test/path");
+    assert_eq!(drive.site().await, "other.test");
+    // The page arrives, at a third site.
+    drive.reports(2, "https://third.test/");
+    assert_eq!(drive.site().await, "third.test");
+
+    // A report that comes before the answer to the navigation is the newer word.
+    let url = json!({"url":"https://late.test/"});
+    let late = drive.ask(method::WEB_NAVIGATE, url).await;
+    drive.reports(3, "https://arrived.test/");
+    drive.accepts(&late).await;
+    assert_eq!(drive.site().await, "arrived.test");
+    crate::test_paths::remove_after(drive.core, root);
+}
+
+#[tokio::test]
+async fn a_pane_that_does_not_go_where_it_was_sent_is_where_the_host_last_said() {
+    let (mut drive, root) = drive().await;
+    let url = json!({"url":"https://signed.test/"});
+    let refused = drive.ask(method::WEB_NAVIGATE, url.clone()).await;
+    drive.refuses(&refused, ErrorKind::NavigationRefused).await;
+    assert_eq!(drive.site().await, "example.test");
+
+    // The person is asked first: the pane goes nowhere until the answer.
+    let asked = drive.ask(method::WEB_NAVIGATE, url).await;
+    let (host, pane) = (drive.host.clone(), drive.pane.clone());
+    signed_in(&mut drive.core, &host, &asked["id"], &pane);
+    let here = Some("https://example.test/path");
+    assert_eq!(drive.core.current_web_url(&pane).as_deref(), here);
+    let open = drive.core.store.open_web_permissions().unwrap();
+    let question = &open[0].request_id;
+    answer_permission(&mut drive.core, &host, &pane, question, "workspace", "yes");
+    let sent = next_json(&mut drive.host_rx).await;
+    drive.accepts(&sent).await;
+    assert_eq!(drive.site().await, "signed.test");
+
+    // Back names no address.
+    let action = json!({"action":"back"});
+    let back = drive.ask(method::WEB_NAVIGATE, action).await;
+    drive.accepts(&back).await;
+    assert_eq!(drive.site().await, "example.test");
+
+    // An element that is gone says nothing of the site; a page of another site does.
+    drive.goes_to("https://file.test/").await;
+    let element = json!({"ref":"node-1"});
+    let clicked = drive.ask(method::WEB_CLICK, element).await;
+    drive.refuses(&clicked, ErrorKind::StaleReference).await;
+    let seen = drive.scroll().await;
+    assert_eq!(site_of(&seen), "file.test");
+    drive.refuses(&seen, ErrorKind::StaleReference).await;
+    assert_eq!(drive.site().await, "example.test");
+
+    // A host that goes away takes what it was told with it.
+    drive.goes_to("https://gone.test/").await;
+    drive.core.disconnect(&host).unwrap();
+    assert_eq!(drive.core.current_web_url(&pane).as_deref(), here);
+    crate::test_paths::remove_after(drive.core, root);
 }

@@ -49,6 +49,7 @@ impl Core {
         if generation < saved.pane.generation {
             return Err(errors::invalid("Web navigation generation moved backwards"));
         }
+        let had_url = saved.pane.url.is_some();
         let old_host = saved
             .pane
             .url
@@ -86,6 +87,15 @@ impl Core {
         })?;
         if !mutation.repeated {
             self.live_web_pane_mut(&request.pane_id)?.stored = saved;
+            // The page before may still report, a new title for one: its navigation is the old one.
+            if self.clients.get(connection).is_some_and(|client| {
+                client
+                    .web_destinations
+                    .get(&request.pane_id)
+                    .is_some_and(|going| generation > going.generation || !had_url)
+            }) {
+                self.forget_web_destination(&request.pane_id);
+            }
         }
         Ok(mutation.result)
     }

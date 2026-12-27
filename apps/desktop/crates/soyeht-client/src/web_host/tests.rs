@@ -14,6 +14,8 @@ struct FakePage {
     bump_on_script: bool,
     bump_on_picture: bool,
     info: Mutex<PageInfo>,
+    loading_url: Mutex<Option<String>>,
+    change_url_on_script: Option<String>,
     answers: Vec<(&'static str, String)>,
     asked: Mutex<Vec<String>>,
     navigated: Mutex<Vec<Target>>,
@@ -33,6 +35,8 @@ impl FakePage {
                 title: "Example".into(),
                 loading: false,
             }),
+            loading_url: Mutex::new(None),
+            change_url_on_script: None,
             answers: Vec::new(),
             asked: Mutex::new(Vec::new()),
             navigated: Mutex::new(Vec::new()),
@@ -82,6 +86,9 @@ impl Page for FakePage {
         if self.bump_on_script {
             self.generation.fetch_add(1, Ordering::Relaxed);
         }
+        if let Some(url) = &self.change_url_on_script {
+            self.info.lock().unwrap().url = url.clone();
+        }
         self.answers
             .iter()
             .find(|(prefix, _)| source.contains(prefix))
@@ -105,6 +112,9 @@ impl Page for FakePage {
     }
     fn has_cookies(&self, _: &str) -> Result<bool, HostError> {
         self.cookies.clone()
+    }
+    fn loading_url(&self) -> Option<String> {
+        self.loading_url.lock().unwrap().clone()
     }
 }
 
@@ -529,4 +539,139 @@ fn a_pane_that_never_gets_a_page_is_refused_when_the_wait_ends() {
     let args = json!({"url": "https://example.com/first"});
     let outcome = host.execute(&command(WebCommandKind::Navigate, "human", args));
     assert_eq!(error_kind(&outcome), ErrorKind::InternalError);
+}
+
+/// An agent's command that the engine decided for `site`.
+fn for_site(kind: WebCommandKind, args: Value, site: &str) -> WebCommandParams {
+    let mut asked = command(kind, "granted", args);
+    asked.args[ACCESS_KEY]["site"] = json!(site);
+    asked
+}
+
+impl FakePage {
+    fn is_at(&self, url: &str, loading: Option<&str>) {
+        self.info.lock().unwrap().url = url.into();
+        *self.loading_url.lock().unwrap() = loading.map(str::to_owned);
+    }
+
+    fn arrives_after(self: &Arc<Self>, milliseconds: u64) -> std::thread::JoinHandle<()> {
+        let page = Arc::clone(self);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(milliseconds));
+            assert!(page.asked.lock().unwrap().is_empty());
+            page.is_at("https://new.test/", None);
+        })
+    }
+}
+
+fn is_refused_for_its_site(outcome: Outcome) {
+    assert_eq!(error_kind(&outcome), ErrorKind::StaleReference);
+    assert_eq!(outcome.result.unwrap_err().message, SITE_CHANGED);
+}
+
+#[test]
+fn a_command_for_another_site_is_refused_without_acting() {
+    let page = FakePage::changed(|_| {});
+    let asked = for_site(WebCommandKind::Snapshot, json!({}), "new.test");
+    let started = Instant::now();
+    page.is_at("https://old.test/", None);
+    is_refused_for_its_site(host(&page).execute(&asked));
+    page.is_at("https://new.test/", Some("https://old.test/"));
+    is_refused_for_its_site(host(&page).execute(&asked));
+    // Nothing is on its way to wait for.
+    assert!(started.elapsed() < Duration::from_millis(500));
+    // Not even the cookies of the other site are looked at.
+    let mut probe = asked;
+    probe.args[ACCESS_KEY]["session"] = json!("probe");
+    is_refused_for_its_site(host(&page).execute(&probe));
+    assert!(page.asked.lock().unwrap().is_empty());
+
+    // An older engine names no site.
+    let unnamed = command(WebCommandKind::Snapshot, "granted", json!({}));
+    assert!(host(&page).execute(&unnamed).result.is_ok());
+}
+
+#[test]
+fn a_wait_whose_page_moves_to_another_site_refuses_instead_of_returning() {
+    let page = FakePage::with(vec![("includes", "true".into())], false, false);
+    let mut page = Arc::into_inner(page).unwrap();
+    page.change_url_on_script = Some("https://other.test/".into());
+    let wait = for_site(WebCommandKind::Wait, json!({"text":"ready"}), "example.com");
+    is_refused_for_its_site(host(&Arc::new(page)).execute(&wait));
+}
+
+#[test]
+fn the_site_of_a_page_is_compared_as_the_engine_reads_it() {
+    use SiteCheck::{Arriving, Mismatch, Ready};
+    for (page, loading, site, expected) in [
+        ("https://other.test/", "", None, Ready),
+        ("https://NEW.TEST:8443/a", "", Some("new.test"), Ready),
+        (
+            "http://[::1]:3000/",
+            "http://[::1]:3000/next",
+            Some("[::1]"),
+            Ready,
+        ),
+        (
+            "https://old.test/",
+            "https://new.test/",
+            Some("new.test"),
+            Arriving,
+        ),
+        ("", "https://new.test/", Some("new.test"), Arriving),
+        (
+            "about:blank",
+            "https://new.test/",
+            Some("new.test"),
+            Arriving,
+        ),
+        (
+            "https://new.test/",
+            "https://other.test/",
+            Some("new.test"),
+            Mismatch,
+        ),
+        (
+            "https://old.test/",
+            "https://third.test/",
+            Some("new.test"),
+            Mismatch,
+        ),
+        ("https://old.test/", "", Some("new.test"), Mismatch),
+        ("", "", Some("new.test"), Mismatch),
+        (r"https://new.test/a?b=\c", "", Some("new.test"), Ready),
+    ] {
+        let given = |address: &'static str| (!address.is_empty()).then_some(address);
+        let found = site_check(given(page), given(loading), site);
+        assert_eq!(found, expected, "{page} {loading}");
+    }
+}
+
+#[test]
+fn a_command_waits_for_the_page_of_its_site_and_does_not_run_on_the_old_one() {
+    let page = FakePage::changed(|_| {});
+    page.is_at("https://old.test/", Some("https://new.test/"));
+    let mut asked = for_site(WebCommandKind::Snapshot, json!({}), "new.test");
+    asked.timeout_ms = 80;
+    is_refused_for_its_site(host(&page).execute(&asked));
+
+    asked.timeout_ms = 30_000;
+    let arrival = page.arrives_after(60);
+    let outcome = host(&page).execute(&asked);
+    arrival.join().unwrap();
+    assert_eq!(value(&outcome)["url"], "https://new.test/");
+}
+
+#[test]
+fn a_wait_has_one_time_limit_for_its_page_and_its_condition() {
+    let page = FakePage::with(vec![("includes", "false".into())], false, false);
+    page.is_at("https://old.test/", Some("https://new.test/"));
+    let mut wait = for_site(WebCommandKind::Wait, json!({"text":"never"}), "new.test");
+    wait.timeout_ms = 2_000;
+    let started = Instant::now();
+    let arrival = page.arrives_after(1_000);
+    let outcome = host(&page).execute(&wait);
+    arrival.join().unwrap();
+    assert_eq!(value(&outcome)["matched"], false);
+    assert!(started.elapsed() < Duration::from_millis(2_900));
 }
