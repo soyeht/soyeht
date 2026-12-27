@@ -279,9 +279,19 @@ systems with symbolic links.
   session to protect. An answer counts only for the site it named: if the pane
   moves to another site before the person answers, the waiting command fails
   without running and nothing is granted for the new site, while "always in
-  this workspace" is still recorded for the named site only. An agent's back
-  or forward goes to a page this pane already showed, and the address is known
-  only on arrival: the next command there asks for that site.
+  this workspace" is still recorded for the named site only. Every agent
+  command that is not a navigation names the site it was decided for
+  (`_soyehtAccess.site`), and the host refuses it with `STALE_REFERENCE` when
+  the page shown, or the one being loaded, is of another site: it looks before
+  it runs the command, during a read or a wait, and before it returns what it
+  read. The site is compared before the cookies are looked at. While the page
+  of that site is on its way the host waits for it, within the command's own
+  time limit. The site is the one the pane was sent to by the last `navigate`
+  with an address that the host accepted, which the engine remembers until the
+  host reports where the page arrived, or refuses a command that names no
+  element with `STALE_REFERENCE`. An agent's back or forward goes to a page
+  this pane already showed, and the address is known only on arrival: the next
+  command there asks for that site.
   Answering "always in this workspace" also answers any other open session
   questions for that site in the same workspace, and a later "deny" of another
   question never removes an existing grant from what the pane shows.

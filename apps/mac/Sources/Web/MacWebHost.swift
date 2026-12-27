@@ -141,6 +141,9 @@ struct WebPaneKey: Hashable {
   // Not observed: no view draws it, and `loadIfNeeded` writes it from `updateNSView`.
   @ObservationIgnored
   var requestedURL: URL?
+  /// The address of the page that is shown: `webView.url` is already the next one while it loads.
+  @ObservationIgnored
+  var committedURL: String?
   /// Whether the pane shows a project file as a page, and the address the engine holds for it
   /// (nil until the engine has served it): the only origin the pane may go to. A project page
   /// with no address yet loads nothing (contract 11, section 5b).
@@ -362,22 +365,26 @@ struct WebPaneKey: Hashable {
     defer {
       if agentCommand { control.finishAgentCommand() }
     }
+    // The site first: the cookies of another one are not what the person is asked about.
+    let expectedSite = WebCommandAccess.site(command)
+    let deadline = ContinuousClock.now + .milliseconds(Int64(command.timeoutMs))
+    try await waitForExpectedSite(expectedSite, deadline: deadline)
     if access == "probe" {
       if await cookiesPresent(for: targetHost(command.args)) {
         return WebHostOutput(result: WebCommandResult(paneId: paneId, cookiesPresent: true))
       }
-      var output = try await perform(command)
+      var output = try await perform(command, expectedSite: expectedSite, deadline: deadline)
       output.result.cookiesPresent = false
       return output
     }
-    return try await perform(command)
+    return try await perform(command, expectedSite: expectedSite, deadline: deadline)
   }
 
-  private func perform(_ command: WebCommandParams) async throws -> WebHostOutput {
-    if loadFailure != nil, !WebNavigationPolicy.allowsCommandDuringFailure(command.command) {
-      throw ClientFailure.webHost(
-        .internal_error, "The page did not open; navigate or reload before using it.")
-    }
+  private func perform(
+    _ command: WebCommandParams, expectedSite: String?, deadline: ContinuousClock.Instant
+  ) async throws -> WebHostOutput {
+    try requireExpectedSite(expectedSite)
+    if !WebNavigationPolicy.allowsCommandDuringFailure(command.command) { try requireOpened() }
     switch command.command {
     case .navigate:
       try navigate(command.args)
@@ -387,35 +394,44 @@ struct WebPaneKey: Hashable {
       return output(viewportValue(resized))
     case .snapshot:
       var value = try await structuredActions.snapshot(generation: navigationGeneration)
+      try requireExpectedSite(expectedSite)
       guard boolean(command.args, "screenshot") == true else { return output(value) }
       let attachment = try await WebScreenshotCapture.capture(webView: webView)
+      try requireExpectedSite(expectedSite)
       value = setting(value, "screenshot", to: try encoded(attachment.reference))
       return output(value, attachments: [attachment])
     case .screenshot:
       guard boolean(command.args, "fullPage") == true else {
         let attachment = try await WebScreenshotCapture.capture(webView: webView)
+        try requireExpectedSite(expectedSite)
         return output(
           .object(["image": try encoded(attachment.reference)]), attachments: [attachment])
       }
+      let remaining = WebCommandAccess.remainingMilliseconds(until: deadline)
       let full = try await WebScreenshotCapture.captureFullPage(
-        reader: reader, deadline: WebPageReader.deadline(forTimeoutMs: command.timeoutMs),
-        between: { try self.requirePersonAbsent() })
+        reader: reader, deadline: WebPageReader.deadline(forTimeoutMs: remaining),
+        between: { try self.requireAgentMayContinue(expectedSite) })
+      try requireExpectedSite(expectedSite)
       return output(
         .object([
           "image": try encoded(full.attachment.reference), "endOfPage": .bool(full.endOfPage),
         ]), attachments: [full.attachment])
     case .read:
-      return try await read(command)
+      return try await read(command, expectedSite: expectedSite, deadline: deadline)
     case .click, .type, .press, .hover, .select, .scroll:
       try await structuredActions.perform(
         command.command, args: command.args, generation: navigationGeneration)
       return output(.object(["completed": .bool(true)]))
     case .evaluate:
       let value = try await structuredActions.evaluate(command.args)
+      try requireExpectedSite(expectedSite)
       return output(.object(["value": .string(value)]))
     case .wait:
+      let remaining = WebCommandAccess.remainingMilliseconds(until: deadline)
       let matched = try await pageObservation.wait(
-        args: command.args, timeoutMs: command.timeoutMs)
+        args: command.args, timeoutMs: remaining,
+        between: { try self.requireExpectedSite(expectedSite) })
+      try requireExpectedSite(expectedSite)
       return output(.object(["matched": .bool(matched)]))
     case .console:
       return output(try pageObservation.consolePage(since: value(command.args, "since")))
@@ -423,6 +439,53 @@ struct WebPaneKey: Hashable {
       return output(try pageObservation.networkPage(since: value(command.args, "since")))
     default:
       throw ClientFailure.webHost(.internal_error, "The web command is not implemented.")
+    }
+  }
+
+  private func requireOpened() throws {
+    if loadFailure != nil {
+      throw ClientFailure.webHost(
+        .internal_error, "The page did not open; navigate or reload before using it.")
+    }
+  }
+
+  /// The address on its way, from the request on and through its redirects.
+  private var loadingURL: String? { webView.isLoading ? webView.url?.absoluteString : nil }
+
+  /// Waits for `expectedSite` to commit while the page is navigating to it, up to `deadline`.
+  /// Any other mismatch is refused at once.
+  private func waitForExpectedSite(
+    _ expectedSite: String?, deadline: ContinuousClock.Instant
+  ) async throws {
+    while true {
+      switch WebCommandAccess.siteCheck(
+        page: committedURL, loading: loadingURL, site: expectedSite)
+      {
+      case .ready: return
+      case .mismatch:
+        try requireOpened()
+        throw ClientFailure.webHost(.stale_reference, WebCommandAccess.siteChangedMessage)
+      case .arriving:
+        guard ContinuousClock.now < deadline else {
+          throw ClientFailure.webHost(.stale_reference, WebCommandAccess.siteChangedMessage)
+        }
+        try await Task.sleep(for: .milliseconds(25))
+      }
+    }
+  }
+
+  /// A person's input or a site change ends an agent command at its next step.
+  private func requireAgentMayContinue(_ expectedSite: String?) throws {
+    try requirePersonAbsent()
+    try requireExpectedSite(expectedSite)
+  }
+
+  private func requireExpectedSite(_ expectedSite: String?) throws {
+    guard
+      WebCommandAccess.siteCheck(page: committedURL, loading: loadingURL, site: expectedSite)
+        == .ready
+    else {
+      throw ClientFailure.webHost(.stale_reference, WebCommandAccess.siteChangedMessage)
     }
   }
 
@@ -434,16 +497,20 @@ struct WebPaneKey: Hashable {
     }
   }
 
-  private func read(_ command: WebCommandParams) async throws -> WebHostOutput {
+  private func read(
+    _ command: WebCommandParams, expectedSite: String?, deadline: ContinuousClock.Instant
+  ) async throws -> WebHostOutput {
     let screens =
       unsigned(command.args, "screens").map(Int.init) ?? ProtocolLimits.webReadScreensDefault
     let generation = navigationGeneration
     let title = webView.title ?? ""
     let url = webView.url?.absoluteString ?? ""
+    let remaining = WebCommandAccess.remainingMilliseconds(until: deadline)
     let capture = try await reader.read(
       screens: screens, collectsContent: true,
-      deadline: WebPageReader.deadline(forTimeoutMs: command.timeoutMs),
-      between: { try self.requirePersonAbsent() })
+      deadline: WebPageReader.deadline(forTimeoutMs: remaining),
+      between: { try self.requireAgentMayContinue(expectedSite) })
+    try requireExpectedSite(expectedSite)
     let attachment = try WebScreenshotCapture.attachment(for: capture.image)
     let value = try WebReadAssembly.value(
       text: capture.text, links: capture.links, screens: capture.screens,
@@ -493,8 +560,11 @@ struct WebPaneKey: Hashable {
       webView.observe(\.canGoForward, options: [.initial, .new]) { [weak self] view, _ in
         MainActor.assumeIsolated { self?.canGoForward = view.canGoForward }
       },
-      webView.observe(\.url, options: [.new]) { [weak self] _, _ in
-        MainActor.assumeIsolated { self?.reportNavigationIfChanged() }
+      webView.observe(\.url, options: [.new]) { [weak self] view, _ in
+        MainActor.assumeIsolated {
+          if !view.isLoading { self?.committedURL = view.url?.absoluteString }
+          self?.reportNavigationIfChanged()
+        }
       },
       webView.observe(\.title, options: [.new]) { [weak self] _, _ in
         MainActor.assumeIsolated { self?.reportNavigationIfChanged() }
