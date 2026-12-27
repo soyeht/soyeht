@@ -696,5 +696,53 @@
     "markdown": "one\n\ntwo\n\n* a\n* b",
     "streaming": false,
     "blocks": [{"type": "paragraph", "inlines": [{"text": "one"}]}, {"type": "paragraph", "inlines": [{"text": "two"}]}, {"type": "list", "ordered": false, "start": null, "items": [[{"type": "paragraph", "inlines": [{"text": "a"}]}], [{"type": "paragraph", "inlines": [{"text": "b"}]}]]}]
+  },
+  {
+    "name": "a link whose text is an address of another host loses the link",
+    "markdown": "[https://good.test/a](https://evil.test/b)",
+    "streaming": false,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "https://good.test/a"}]}]
+  },
+  {
+    "name": "a backslash ends the host of the address a link opens",
+    "markdown": "[https://good.test/a](https://evil.test\\\\@good.test/)",
+    "streaming": false,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "https://good.test/a"}]}]
+  },
+  {
+    "name": "a link whose text is an address of the same host stays a link",
+    "markdown": "[http://good.test/a](https://good.test/b/)",
+    "streaming": false,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "http://good.test/a", "link": "https://good.test/b/"}]}]
+  },
+  {
+    "name": "streaming: a four-backtick fence is not closed by three backticks",
+    "markdown": "````md\n```sh\nls\n```\n**note",
+    "streaming": true,
+    "blocks": [{"type": "code", "language": "md", "text": "```sh\nls\n```\n**note"}]
+  },
+  {
+    "name": "streaming: partial closing backtick of a double-backtick code span",
+    "markdown": "use ``a`b`",
+    "streaming": true,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "use "}, {"text": "a`b", "code": true}]}]
+  },
+  {
+    "name": "streaming: bold closed together with italic does not leak",
+    "markdown": "**a *b*** then c",
+    "streaming": true,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "a ", "bold": true}, {"text": "b", "bold": true, "italic": true}, {"text": " then c"}]}]
+  },
+  {
+    "name": "bare www and email addresses stay plain text",
+    "markdown": "Visit www.example.com or email me@example.com",
+    "streaming": false,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "Visit www.example.com or email me@example.com"}]}]
+  },
+  {
+    "name": "an empty heading has no block",
+    "markdown": "## ",
+    "streaming": false,
+    "blocks": []
   }
 ]

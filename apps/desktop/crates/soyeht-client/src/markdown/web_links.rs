@@ -210,6 +210,19 @@ mod tests {
     }
 
     #[test]
+    fn a_link_to_another_host_relinks_to_its_shown_address() {
+        let blocks = link_blocks(parse(
+            "[https://good.test/a](https://evil.test/b) [http://good.test/a](https://good.test/b/)",
+            false,
+        ));
+        let Block::Paragraph(runs) = &blocks[0] else {
+            panic!("a paragraph");
+        };
+        assert_eq!(runs[0].style.link.as_deref(), Some("https://good.test/a"));
+        assert_eq!(runs[2].style.link.as_deref(), Some("https://good.test/b/"));
+    }
+
+    #[test]
     fn lists_quotes_and_tables_are_linked_too() {
         for (source, address) in [
             ("- https://a.test/l", "https://a.test/l"),

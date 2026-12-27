@@ -227,13 +227,42 @@ public enum MarkdownReply {
   }
 
   /// The children of a link or an image, linked to `address` when a pane may open it and the text
-  /// is not the address itself.
+  /// is neither the address itself nor an address of another host.
   private static func linked(
     _ markup: Markup, address: String?, _ style: Style, into runs: inout [MarkdownRun]
   ) {
     var inner = style
-    if let address, allowed(address), plainText(of: markup) != address { inner.link = address }
+    if let address, allowed(address) {
+      let text = plainText(of: markup)
+      let otherHost = webHost(text).map { webHost(address) != $0 } ?? false
+      if text != address && !otherHost { inner.link = address }
+    }
     for child in markup.children { collect(child, inner, into: &runs) }
+  }
+
+  /// The lowercase host of an `http://` or `https://` address, when `text` is one on its own. A
+  /// browser reads `\` as `/`, so it ends the host too.
+  private static func webHost(_ text: String) -> String? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.contains(where: \.isWhitespace) else { return nil }
+    let lower = trimmed.lowercased()
+    let rest: Substring
+    if lower.hasPrefix("https://") {
+      rest = lower.dropFirst(8)
+    } else if lower.hasPrefix("http://") {
+      rest = lower.dropFirst(7)
+    } else {
+      return nil
+    }
+    let authority = rest.prefix { !"/\\?#".contains($0) }
+    let hostPort = authority.split(separator: "@", omittingEmptySubsequences: false).last ?? ""
+    let host: Substring
+    if hostPort.hasPrefix("[") {
+      host = hostPort.dropFirst().prefix { $0 != "]" }
+    } else {
+      host = hostPort.prefix { $0 != ":" }
+    }
+    return host.isEmpty ? nil : String(host)
   }
 
   private static func plainText(of markup: Markup) -> String {
