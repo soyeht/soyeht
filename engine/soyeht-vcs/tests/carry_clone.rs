@@ -42,10 +42,9 @@ fn the_project_is_cloned_with_its_files_its_origin_and_no_hook_from_any_template
     let pair = pair();
     let folder = clone_of(&pair, "project", "file").unwrap();
     assert_eq!(folder, pair.lab.path("project"));
-    assert_eq!(
-        fs::read_to_string(folder.join("a.txt")).unwrap(),
-        "one\ntwo\nthree\n"
-    );
+    // Git for Windows checks files out with its own line ends.
+    let text = fs::read_to_string(folder.join("a.txt")).unwrap();
+    assert_eq!(text.replace("\r\n", "\n"), "one\ntwo\nthree\n");
     assert_eq!(
         git(&folder, &["remote", "get-url", "origin"]),
         pair.origin.to_str().unwrap()

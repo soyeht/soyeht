@@ -669,7 +669,7 @@ fn an_engine_that_stopped_while_the_worktree_was_made_finds_it_by_its_branch_and
         json!({"moveId":"arrive-eleven","idempotencyKey":"materialize-eleven"}),
     );
     wait_until("the worktree to be made", || {
-        wt_calls(&pair).iter().any(|call| call == "switch") && !worktrees_of_moves(&pair).is_empty()
+        pair.clone.join(".git/test-wt-made").exists()
     });
     pair.target.kill_engine();
     fs::remove_file(pair.clone.join(".git/test-wt-delay-ms")).unwrap();
