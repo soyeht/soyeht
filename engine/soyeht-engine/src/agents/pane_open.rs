@@ -4,8 +4,8 @@
 //! draws, which carries the chief as its actor. A web pane is `web.open`'s.
 
 use super::{
+    harness_name,
     preparation::{prepare_harness, prepare_off_lock},
-    registry,
     state::State,
 };
 use crate::{
@@ -27,9 +27,15 @@ use soyeht_protocol::{
 };
 use std::path::Path;
 
+/// What [`prepare`] reads off the lock before [`open_with`] judges the request again under it.
+enum PreparedOpen {
+    Agent(harness_name::Lookup, Result<String>),
+    Shell(String),
+}
+
 /// Opens the pane `raw` asks for in the workspace of the chief bound to `connection`. The folder
-/// of its process and the program of an agent's harness are looked at off the lock once everything
-/// else allows the pane, and the whole request is judged again with them.
+/// of its process and the catalogue lookup and program of an agent's harness are read off the lock
+/// once everything else allows the pane, and the whole request is judged again with them.
 pub(crate) fn open(core: &mut Core, connection: &str, raw: &Value) -> Result<Outcome> {
     open_with(core, connection, raw, None)
 }
@@ -38,7 +44,7 @@ fn open_with(
     core: &mut Core,
     connection: &str,
     raw: &Value,
-    prepared: Option<Prepared>,
+    prepared: Option<PreparedOpen>,
 ) -> Result<Outcome> {
     let mut params: AgentPaneOpenParams = model::typed_params(raw)?;
     let (actor, chief, workspace) = chief_workspace(core, connection)?;
@@ -67,26 +73,32 @@ fn open_with(
             "A chief opens a harness as an agent pane, not in a terminal",
         ));
     }
-    if let Some(requested) = params
-        .harness
-        .as_deref()
-        .filter(|_| mode == ChiefPaneMode::Agent)
-    {
-        // Any harness of the catalogue, by its id or by the name people give it ("codex",
-        // "Claude Code"), once the person has set it up and signed in to it.
-        let harness = super::harness_name::resolve(core, requested)?;
-        core.require_harness_ready(&harness)?;
-        params.harness = Some(harness);
-    }
+    let prepared = match prepared {
+        Some(PreparedOpen::Agent(lookup, cwd)) => {
+            // Any harness of the catalogue, by its id or by the name people give it ("codex",
+            // "Claude Code"), once the person has set it up and signed in to it.
+            let (harness, prepared) = harness_name::finish(core, lookup)?;
+            params.harness = Some(harness);
+            Some(Prepared::Agent(prepared, cwd?))
+        }
+        Some(PreparedOpen::Shell(cwd)) => Some(Prepared::Shell(cwd)),
+        // The name is not an id yet: what the pane may do is judged once it is.
+        None if mode != ChiefPaneMode::Editor => {
+            super::chief_panes::require_room(core, &chief, &workspace)?;
+            return prepare(
+                core,
+                connection,
+                raw,
+                &create_params(&workspace, &params, None),
+            );
+        }
+        None => None,
+    };
     let (create, ceiling) = pane_to_open(core, &actor, &workspace, &params)?;
-    if mode == ChiefPaneMode::Editor {
+    let Some(prepared) = prepared else {
         super::chief_panes::admit(core, &chief, &workspace)?;
         let reply = core.editor_pane_create(connection, (method::AGENT_PANE_OPEN, raw), &workspace);
         return reply.map(|reply| log_opened(&mode, Outcome::Reply(reply)));
-    }
-    let Some(prepared) = prepared else {
-        super::chief_panes::require_room(core, &chief, &workspace)?;
-        return prepare(core, connection, raw, &create);
     };
     if let Prepared::Agent(harness, _) = &prepared {
         core.check_agent_pane(connection, &create, harness)?;
@@ -107,7 +119,7 @@ fn open_with(
         .map(|outcome| log_opened(&mode, outcome))
 }
 
-/// Looks at the folder of the pane, and reads the program of an agent's harness, off the lock.
+/// Looks at the folder of the pane, and resolves and reads an agent's harness, off the lock.
 fn prepare(
     core: &Core,
     connection: &str,
@@ -118,18 +130,15 @@ fn prepare(
     let then = |core: &mut Core, connection: &str, raw: &Value, prepared| {
         open_with(core, connection, raw, Some(prepared))
     };
-    Ok(if let Some(harness) = create.harness.clone() {
+    Ok(if let Some(requested) = create.harness.clone() {
         let read = move |directory: &Path| {
-            let cwd = process_directory(&folder)?;
-            Ok(Prepared::Agent(
-                registry::prepare(directory, &harness)?,
-                cwd,
-            ))
+            let lookup = harness_name::prepare(directory, &requested)?;
+            Ok(PreparedOpen::Agent(lookup, process_directory(&folder)))
         };
         prepare_harness(core, connection, method::AGENT_PANE_OPEN, raw, read, then)
     } else {
         let request = (method::AGENT_PANE_OPEN, raw);
-        let look = move |_: &Path| process_directory(&folder).map(Prepared::Shell);
+        let look = move |_: &Path| process_directory(&folder).map(PreparedOpen::Shell);
         prepare_off_lock(core, connection, request, FOLDER_LIMIT, look, then)
     })
 }
@@ -195,7 +204,15 @@ fn pane_to_open(
         core.require_person_for_full_access(&actor.role, [preset.permission_mode.as_deref()])?;
         permission_mode = preset.permission_mode;
     }
-    let create = PaneCreateParams {
+    Ok((create_params(workspace, params, permission_mode), ceiling))
+}
+
+fn create_params(
+    workspace: &str,
+    params: &AgentPaneOpenParams,
+    permission_mode: Option<String>,
+) -> PaneCreateParams {
+    PaneCreateParams {
         workspace_id: workspace.to_owned(),
         mode: match params.mode {
             ChiefPaneMode::Agent => PaneMode::Agent,
@@ -217,6 +234,122 @@ fn pane_to_open(
         path: params.path.clone(),
         writing_kind: None,
         writing_section: None,
-    };
-    Ok((create, ceiling))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{agents::state::Phase, offload::Offload, test_panes, test_paths};
+    use serde_json::json;
+    use soyeht_protocol::{ErrorKind, HarnessLaunch};
+    use std::path::PathBuf;
+
+    fn chief_core() -> (Core, PathBuf, test_paths::Folder, String) {
+        let (mut core, dir) = test_panes::core_with_workspace("workspace");
+        test_panes::insert_agent_pane(&mut core, &dir, "chief", "workspace");
+        let conn = test_panes::connect_as(&mut core, Role::Chief, None);
+        let client = core.clients.get_mut(&conn).unwrap();
+        client.scope = "agent:chief".into();
+        client.actor.as_mut().unwrap().pane_id = Some("chief".into());
+        let folder = test_paths::Folder::new(dir.clone());
+        (core, dir, folder, conn)
+    }
+
+    fn fake_executable(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, b"#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    fn add_custom(dir: &Path, id: &str, name: &str, command: &Path) {
+        let launch = HarnessLaunch {
+            id: id.into(),
+            name: name.into(),
+            command: command.to_string_lossy().into(),
+            args: Vec::new(),
+            version: "1".into(),
+            environment: None,
+        };
+        super::super::registry::create_custom(dir, launch).unwrap();
+    }
+
+    fn open_agent(core: &mut Core, chief: &str, harness: &str, key: &str) -> Offload {
+        let req = json!({
+            "jsonrpc": "2.0", "id": 1, "method": method::AGENT_PANE_OPEN,
+            "params": {"mode": "agent", "harness": harness, "idempotencyKey": key},
+        });
+        let Outcome::Offload(offload) = core.dispatch(chief, req).unwrap() else {
+            panic!("agent.pane.open must offload harness lookup for {harness}");
+        };
+        offload
+    }
+
+    fn track_phase(core: &mut Core, pane: &str, id: &str, phase: Phase) {
+        let mut state = test_panes::ready_agent_state();
+        state.launch.id = id.into();
+        state.phase = phase;
+        core.agents.track(pane.into(), state);
+    }
+
+    #[test]
+    fn chief_agent_pane_open_never_reads_catalogue_or_probes_under_the_lock() {
+        let (mut core, dir, _folder, chief) = chief_core();
+        let registry_file = dir.join("harnesses.json");
+        std::fs::write(&registry_file, b"not json").unwrap();
+        let offload = {
+            let _forbid = soyeht_process::forbid("pane_open");
+            open_agent(&mut core, &chief, "My Agent", "off-lock")
+        };
+        std::fs::remove_file(&registry_file).unwrap();
+        let bin = fake_executable(&dir, "fake-agent");
+        add_custom(&dir, "my-agent", "My Agent", &bin);
+        track_phase(&mut core, "ready-peer", "my-agent", Phase::Ready);
+        let (_, work, _) = offload.into_parts();
+        let apply = work();
+        // Break the catalogue and binary before apply: nothing under the lock reads them.
+        std::fs::write(&registry_file, b"not json").unwrap();
+        std::fs::remove_file(&bin).unwrap();
+        let _forbid = soyeht_process::forbid("pane_open");
+        let Outcome::Reply(reply) = apply(&mut core).unwrap() else {
+            panic!("expected reply after offload");
+        };
+        assert!(reply["paneId"].as_str().is_some());
+    }
+
+    #[test]
+    fn chief_agent_pane_open_keeps_errors_for_bad_harnesses_and_resolves_ready_twin() {
+        let (mut core, dir, _folder, chief) = chief_core();
+        let bin = fake_executable(&dir, "fake-twin");
+        add_custom(&dir, "missing-h", "missing-h", &dir.join("nope"));
+        add_custom(&dir, "signin-h", "signin-h", &bin);
+        add_custom(&dir, "twin-a", "Twin", &bin);
+        add_custom(&dir, "twin-b", "Twin", &bin);
+        track_phase(&mut core, "login-peer", "signin-h", Phase::NeedsLogin);
+        for (harness, key) in [
+            ("unknown-x", "k1"),
+            ("missing-h", "k2"),
+            ("signin-h", "k3"),
+            ("Twin", "k4"),
+        ] {
+            let Err(err) = open_agent(&mut core, &chief, harness, key).run_inline(&mut core) else {
+                panic!("expected HarnessUnavailable for {harness}");
+            };
+            assert_eq!(
+                errors::kind(&err),
+                ErrorKind::HarnessUnavailable,
+                "{harness}"
+            );
+        }
+        track_phase(&mut core, "twin-peer", "twin-b", Phase::Ready);
+        let reply = open_agent(&mut core, &chief, "Twin", "k5")
+            .run_inline(&mut core)
+            .unwrap();
+        assert!(matches!(reply, Outcome::Reply(_)));
+    }
 }
