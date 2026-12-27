@@ -477,6 +477,20 @@ mod tests {
         assert!(!is_empty_or_an_earlier_build(&folder).unwrap());
     }
 
+    /// The folder open in a way that lets its time be set, which Windows does not do by default.
+    fn opened_folder(folder: &Path) -> fs::File {
+        let mut options = fs::OpenOptions::new();
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            options.write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        #[cfg(not(windows))]
+        options.read(true);
+        options.open(folder).unwrap()
+    }
+
     #[test]
     fn the_folders_of_killed_builds_are_removed_when_they_are_old_and_the_builds_own_always() {
         let beside = soyeht_platform::testing::scratch_dir("avatar-build-stale");
@@ -491,10 +505,7 @@ mod tests {
         }
         let long_ago = std::time::SystemTime::now() - STALE_AFTER * 2;
         for folder in [&old, &other] {
-            fs::File::open(folder)
-                .unwrap()
-                .set_modified(long_ago)
-                .unwrap();
+            opened_folder(folder).set_modified(long_ago).unwrap();
         }
         remove_leftovers(&beside, "package", &[&own]).unwrap();
         assert!(!own.exists() && !old.exists());

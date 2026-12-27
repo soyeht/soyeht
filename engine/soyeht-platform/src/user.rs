@@ -57,6 +57,16 @@ pub fn preferred_shell() -> io::Result<PathBuf> {
     system::preferred_shell()
 }
 
+/// The environment block Windows builds anew from the registry for this process's account,
+/// skipping the hidden entries whose names begin with `=`.
+///
+/// # Errors
+/// The system's error when the process token or environment block cannot be opened.
+#[cfg(windows)]
+pub fn environment() -> io::Result<Vec<(std::ffi::OsString, std::ffi::OsString)>> {
+    system::environment()
+}
+
 #[cfg(unix)]
 mod system {
     use std::{
@@ -351,14 +361,26 @@ mod system {
 
 #[cfg(windows)]
 mod system {
-    use std::{io, path::PathBuf, ptr};
+    use std::{
+        ffi::{OsString, c_void},
+        io,
+        os::windows::{
+            ffi::OsStringExt as _,
+            io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle},
+        },
+        path::PathBuf,
+        ptr,
+    };
     use windows_sys::Win32::{
         Foundation::{CloseHandle, HANDLE, LocalFree},
         Security::{
-            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_QUERY, TOKEN_USER,
-            TokenUser,
+            Authorization::ConvertSidToStringSidW, GetTokenInformation, TOKEN_DUPLICATE,
+            TOKEN_QUERY, TOKEN_USER, TokenUser,
         },
-        System::Threading::{GetCurrentProcess, OpenProcessToken},
+        System::{
+            Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock},
+            Threading::{GetCurrentProcess, OpenProcessToken},
+        },
     };
 
     pub(super) fn preferred_shell() -> io::Result<PathBuf> {
@@ -425,6 +447,102 @@ mod system {
             sid
         };
         Ok(sid)
+    }
+
+    struct EnvironmentBlock(*mut c_void);
+
+    impl Drop for EnvironmentBlock {
+        fn drop(&mut self) {
+            // SAFETY: the block was allocated by CreateEnvironmentBlock and is freed once.
+            unsafe { DestroyEnvironmentBlock(self.0.cast()) };
+        }
+    }
+
+    pub(super) fn environment() -> io::Result<Vec<(OsString, OsString)>> {
+        let mut raw_token: HANDLE = ptr::null_mut();
+        // SAFETY: the pseudo-handle of the current process is always valid and `raw_token` is an
+        // out pointer that lives for the call.
+        if unsafe {
+            OpenProcessToken(
+                GetCurrentProcess(),
+                TOKEN_QUERY | TOKEN_DUPLICATE,
+                &mut raw_token,
+            )
+        } == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: OpenProcessToken succeeded and returned a new handle that nothing else owns.
+        let token = unsafe { OwnedHandle::from_raw_handle(raw_token) };
+        let mut raw_block: *mut c_void = ptr::null_mut();
+        // SAFETY: `token` stays open for the call and `raw_block` is an out pointer.
+        if unsafe { CreateEnvironmentBlock(&mut raw_block, token.as_raw_handle(), 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if raw_block.is_null() {
+            return Ok(Vec::new());
+        }
+        let block = EnvironmentBlock(raw_block);
+        let cursor = block.0.cast::<u16>();
+        // SAFETY: CreateEnvironmentBlock returns a double-NUL-terminated UTF-16 block that stays
+        // allocated until `block` is dropped at the end of this function.
+        let units = unsafe {
+            let mut end = 0;
+            while *cursor.add(end) != 0 {
+                while *cursor.add(end) != 0 {
+                    end += 1;
+                }
+                end += 1;
+            }
+            std::slice::from_raw_parts(cursor, end)
+        };
+        Ok(parse_environment_block(units))
+    }
+
+    fn parse_environment_block(units: &[u16]) -> Vec<(OsString, OsString)> {
+        units
+            .split(|&unit| unit == 0)
+            .filter(|entry| !entry.is_empty() && entry[0] != u16::from(b'='))
+            .filter_map(|entry| {
+                let eq = entry.iter().position(|&unit| unit == u16::from(b'='))?;
+                Some((
+                    OsString::from_wide(&entry[..eq]),
+                    OsString::from_wide(&entry[eq + 1..]),
+                ))
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn environment_block_skips_hidden_entries_and_splits_on_first_equals() {
+            let raw: Vec<u16> = "=C:=C:\\\0=::=::\\\0FOO=a=b\0EMPTY=\0Path=C:\\bin\0\0"
+                .encode_utf16()
+                .collect();
+            let parsed = parse_environment_block(&raw);
+            assert_eq!(
+                parsed,
+                vec![
+                    (OsString::from("FOO"), OsString::from("a=b")),
+                    (OsString::from("EMPTY"), OsString::from("")),
+                    (OsString::from("Path"), OsString::from("C:\\bin")),
+                ]
+            );
+        }
+
+        #[test]
+        fn environment_reads_the_account_block_without_hidden_names() {
+            let entries = environment().unwrap();
+            assert!(!entries.is_empty());
+            assert!(
+                entries
+                    .iter()
+                    .all(|(name, _)| !name.to_string_lossy().starts_with('='))
+            );
+        }
     }
 }
 

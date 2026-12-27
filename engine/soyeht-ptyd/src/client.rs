@@ -3,7 +3,7 @@ use crate::{
     wire::{FEATURE_WATCH, Readable, Request, Response, Role, VERSION, Watched},
     wire_kind,
 };
-use soyeht_platform::local::{Stream, connect_proved};
+use soyeht_platform::local::{End as _, Stream, connect_proved};
 use soyeht_protocol::frame::{read_json, write_json};
 use std::path::Path;
 use std::time::Duration;
@@ -62,8 +62,7 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        // ignored: the peer may have closed it already; either way the link ends here.
-        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        self.stream.end();
     }
 }
 

@@ -249,7 +249,7 @@ macro_rules! shared_proving_methods {
         }
 
         fn close(&self) {
-            drop(self.shutdown(std::net::Shutdown::Both));
+            super::End::end(self);
         }
     };
 }
@@ -477,7 +477,14 @@ pub(super) fn connect(path: &Path) -> io::Result<TcpStream> {
     }
     drop(file);
     let deadline = Instant::now() + HANDSHAKE_TIMEOUT;
-    let stream = TcpStream::connect_timeout(&SocketAddr::V4(address), HANDSHAKE_TIMEOUT)?;
+    // The listener can end after the question above. The system takes every connection to a port
+    // that is listened to on this computer at once, and Windows is silent for as long as this limit
+    // about one that is not: no connection in time is a listener that is gone.
+    let connected = TcpStream::connect_timeout(&SocketAddr::V4(address), HANDSHAKE_TIMEOUT);
+    let stream = connected.map_err(|error| match error.kind() {
+        io::ErrorKind::TimedOut => io::ErrorKind::ConnectionRefused.into(),
+        _ => error,
+    })?;
     stream.set_nodelay(true)?;
     prove(&stream, &token, deadline)?;
     Ok(stream)

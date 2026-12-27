@@ -58,6 +58,7 @@ impl Mac {
         let asked = self.asked.borrow();
         let programs = asked.iter().filter(|line| !line.contains("plutil"));
         programs
+            .map(|line| line.replace('\\', "/"))
             .map(|line| line.rsplit("/Contents/MacOS/").next().unwrap().to_owned())
             .collect()
     }

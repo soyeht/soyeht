@@ -455,7 +455,7 @@ fn a_build_that_fails_says_why_with_a_kind_and_a_later_build_replaces_the_packag
     assert_ne!(rig.build_of(&avatar)["packageHash"], first);
     let unknown = rig.call(
         "avatar.build",
-        json!({"avatarId": "nobody", "framesFolder": "/"}),
+        json!({"avatarId": "nobody", "framesFolder": crate::test_paths::rooted_text("/")}),
     );
     assert_eq!(kind(&unknown), ErrorKind::NotFound);
 }

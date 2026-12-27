@@ -158,6 +158,7 @@ fn main() -> ExitCode {
                 .ok()
                 .and_then(|text| text.trim().parse().ok())
             {
+                fs::write(marker(repository, "test-wt-made"), "").unwrap();
                 thread::sleep(Duration::from_millis(millis));
             }
             println!(

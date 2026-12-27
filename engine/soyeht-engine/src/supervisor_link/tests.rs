@@ -490,7 +490,7 @@ fn a_refused_version_is_logged_as_its_kind_and_told_to_the_person() {
         message.contains("another version"),
         "expected version mismatch sentence, got: {message}"
     );
-    std::fs::remove_dir_all(directory).unwrap();
+    crate::test_paths::remove_after(core, directory);
 }
 
 #[test]
