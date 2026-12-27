@@ -166,7 +166,7 @@ one line per paragraph, heading or list item, joined by newlines.
   word before it: the whole run at the end of the word, of `sentenceStops` and of `sentenceWideStops` ("?!",
   "…", "。"), after any closers (`sentenceClosers`: brackets and quotes) at the very end of the word, which go
   with the address ("(see https://example.com/x.) Then" reads "(see. Then"). HTML tags (`<` then a letter, `/` or `!`, up to the
-  next `>`: a comment is one, and so is "<b and c>") are dropped; a `<` with a blank after it, or a tag never
+  next `>`: a comment is one, and so is "<b and c>") are dropped in ordinary text and kept inside inline code; a `<` with a blank after it, or a tag never
   closed, is text.
 - Emoji and symbols a voice would read out as their names, the code points of `pictographs` (pictographs, arrows,
   hourglass, the keycap mark, the joiner and the variation selector), are dropped. A line with no letter
@@ -552,7 +552,9 @@ makes the audio of a sentence. The rules of section 2 and 3 are the same; what d
   microphone, so the Apple rules for a foreign capture have no counterpart here.
 - **The same waits.** A voice that finishes after the person began to talk is held with its audio and is not made
   again; the voice works on the sentence after the one playing; a sentence that cannot be made is reported and the
-  next one is spoken; a worker that fails does not hang the loop, and says so, each in its own words: a voice that panics ends the
+  next one is tried, and when two in a row cannot be made the rest of that reply is dropped (without cancelling
+  the agent's turn), the failure stays shown, the microphone keeps listening and the next reply is tried again
+  from zero; a worker that fails does not hang the loop, and says so, each in its own words: a voice that panics ends the
   sentence ("The voice stopped while making a sentence.") and the next one is spoken; a voice's thread that cannot
   start ends it ("The voice could not start."); an end-of-turn model that panics, or whose thread cannot start,
   is a check that failed to answer, so the turn ends at the pause ("The end-of-turn check stopped unexpectedly."
