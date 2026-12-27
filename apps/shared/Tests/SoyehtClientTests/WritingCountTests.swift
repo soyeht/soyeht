@@ -47,7 +47,14 @@
       let engine = surface.engine
       let at = WritingCounts.now
       asked += 1
-      if countTakes > .zero { try await Task.sleep(for: countTakes) }
+      if countTakes > .zero {
+        let revision = engine.revision
+        if client.hasUnacknowledgedEdits("file-1") {
+          try await until {
+            engine.revision != revision || !self.client.hasUnacknowledgedEdits("file-1")
+          }
+        }
+      }
       while isHeld { try await Task.sleep(for: .milliseconds(5)) }
       guard params["revision"].string == "\(engine.revision)" else {
         throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "changed")

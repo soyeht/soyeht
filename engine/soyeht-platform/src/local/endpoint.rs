@@ -20,7 +20,6 @@
 //! as a client can afford to wait, so an engine that is absent looks the same as one that is
 //! slow.
 
-#[cfg(unix)]
 use crate::fs::OpenOptionsPrivateExt as _;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -28,6 +27,7 @@ use sha2::Sha256;
 use std::os::unix::net::UnixStream;
 use std::{
     collections::VecDeque,
+    fs::{File, OpenOptions},
     io,
     io::{Read, Write},
     net::TcpStream,
@@ -38,7 +38,7 @@ use std::{
 use {
     super::BindError,
     std::{
-        fs::{self, File},
+        fs,
         net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     },
 };
@@ -67,9 +67,13 @@ const SECRET: &str = "secret";
 /// between the words.
 #[cfg(unix)]
 const SECRET_FILE_BYTES: u64 = (MAGIC.len() + 1 + SECRET.len() + 1 + TOKEN_BYTES * 2 + 1) as u64;
-/// What a reader tolerates past that size (a trailing blank or two), before it refuses the file.
-#[cfg(unix)]
+/// What a reader tolerates past the expected file size (a trailing blank or two), before it
+/// refuses the file.
 const SECRET_FILE_SLACK: u64 = 8;
+/// The largest valid endpoint file: the magic, a 5-digit port, the 64 digits, a newline and slack.
+#[cfg(any(windows, test))]
+const ENDPOINT_FILE_MAX_BYTES: u64 =
+    (MAGIC.len() + 1 + 5 + 1 + TOKEN_BYTES * 2 + 1) as u64 + SECRET_FILE_SLACK;
 
 pub(super) type Token = [u8; TOKEN_BYTES];
 pub(super) type Nonce = [u8; NONCE_BYTES];
@@ -350,28 +354,29 @@ pub(super) fn write_secret(path: &Path, token: &Token) -> io::Result<()> {
     crate::fs::write_atomic(path, text.as_bytes(), crate::fs::WriteMode::OwnerOnly)
 }
 
+/// Opens an owner-only endpoint or secret file without following a link, and reads at most `limit`
+/// bytes from it. A link, a file others can reach, or a file larger than `limit` is refused.
+fn open_private_text(path: &Path, limit: u64) -> io::Result<(File, String)> {
+    let file = OpenOptions::new().read(true).open_no_follow(path)?;
+    if !crate::fs::file_is_owner_only(&file)? {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "the endpoint file is not owner-only",
+        ));
+    }
+    let mut text = String::new();
+    (&file).take(limit + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > limit {
+        return Err(invalid());
+    }
+    Ok((file, text))
+}
+
 /// The secret in the file at `path`. A file that anyone else could read or write is refused: it
 /// proves nothing about who holds the secret.
 #[cfg(unix)]
 pub(super) fn read_secret(path: &Path) -> io::Result<Token> {
-    // Not through a link: a link planted where the file should be is not the supervisor's.
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .open_no_follow(path)?;
-    if !crate::fs::file_is_owner_only(&file)? {
-        return Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "the secret file is not owner-only",
-        ));
-    }
-    // The file has one known size; read no more than it and a little slack, so a file that was
-    // swapped for something large costs a refusal and not memory.
-    let mut text = String::new();
-    file.take(SECRET_FILE_BYTES + SECRET_FILE_SLACK + 1)
-        .read_to_string(&mut text)?;
-    if text.len() as u64 > SECRET_FILE_BYTES + SECRET_FILE_SLACK {
-        return Err(invalid());
-    }
+    let (_, text) = open_private_text(path, SECRET_FILE_BYTES + SECRET_FILE_SLACK)?;
     let (kind, token) = parse_line(&text)?;
     if kind == SECRET {
         Ok(token)
@@ -461,9 +466,7 @@ pub(super) fn read(path: &Path) -> io::Result<(SocketAddrV4, Token)> {
 /// in time is `TimedOut`.
 #[cfg(any(windows, test))]
 pub(super) fn connect(path: &Path) -> io::Result<TcpStream> {
-    let mut file = File::open(path)?;
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
+    let (file, text) = open_private_text(path, ENDPOINT_FILE_MAX_BYTES)?;
     let (address, token) = parse(&text)?;
     // A lock that cannot be asked about proves nothing, so the connection decides.
     if crate::fs::try_lock(&file).unwrap_or(false) {
@@ -619,5 +622,39 @@ mod tests {
         assert!(!admission.release(third));
         let (_, none) = admission.admit("fourth");
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn connect_refuses_links_non_owner_only_and_oversized_endpoint_files() {
+        let directory = crate::testing::scratch_dir("endpoint-guards");
+        let path = directory.join("ep.sock");
+        let _alive = publish(&path, 4242, &[5; TOKEN_BYTES]).unwrap();
+        let link = directory.join("ep.link");
+        if crate::fs::symlink(&path, &link).is_ok() {
+            assert!(connect(&link).is_err());
+        }
+        let oversized = directory.join("ep.big");
+        let mut content = fs::read_to_string(&path).unwrap();
+        content.push_str(&" ".repeat(SECRET_FILE_SLACK as usize + 4));
+        crate::fs::write_atomic(
+            &oversized,
+            content.as_bytes(),
+            crate::fs::WriteMode::OwnerOnly,
+        )
+        .unwrap();
+        assert_eq!(
+            connect(&oversized).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(
+                connect(&path).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+        fs::remove_dir_all(&directory).unwrap();
     }
 }

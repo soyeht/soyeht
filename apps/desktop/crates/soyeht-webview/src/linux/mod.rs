@@ -102,7 +102,14 @@ impl Backend {
         let options = options.clone();
         let for_view = Arc::clone(&shared);
         self.ask(START_TIMEOUT, move |gtk, reply| {
-            reply_with(&reply, view::create(gtk, id, &options, for_view));
+            match view::create(gtk, id, &options, for_view) {
+                Ok(()) => {
+                    if reply.send(Ok(())).is_err() {
+                        view::destroy(gtk, id);
+                    }
+                }
+                Err(error) => reply_with(&reply, Err(error)),
+            }
         })?;
         Ok(WebView {
             id,
@@ -192,6 +199,7 @@ impl WebView {
     /// Loads an address, or goes back, forward or again.
     pub fn navigate(&self, navigation: Navigation<'_>) -> Result<()> {
         let target = calls::target(navigation)?;
+        self.shared.sent_to(navigation);
         self.with_view(move |_, view| view.navigate(&target));
         Ok(())
     }

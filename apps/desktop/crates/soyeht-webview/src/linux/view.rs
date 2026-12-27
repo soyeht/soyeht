@@ -2,7 +2,7 @@
 
 use super::{
     Gtk,
-    calls::{Pending, Target, cookies_result, copy_string, target},
+    calls::{Pending, Target, cookies_result, copy_string, refuse_downloads, target},
     ffi::{self, Api, GBool, Ptr},
     private_directory,
 };
@@ -11,7 +11,7 @@ use crate::{
     shared::Shared,
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ffi::{CStr, CString, c_char, c_int, c_uint},
     os::unix::ffi::OsStrExt,
     path::Path,
@@ -54,6 +54,8 @@ pub(crate) struct ViewCtx {
     pub(super) buttons: Cell<u32>,
     next_menu_id: Cell<u64>,
     open_menu: Cell<Option<(u64, Ptr)>>,
+    /// Last `LOAD_COMMITTED` URI, kept while loading so scripts do not run on the old page.
+    committed_url: RefCell<String>,
 }
 
 impl ViewCtx {
@@ -99,7 +101,7 @@ impl ViewCtx {
         // SAFETY: the web view is alive; the address is a constant.
         unsafe {
             match policy::top_level(self.shared.limit().as_ref(), &uri, can_go_back) {
-                policy::TopLevel::Keep => {}
+                policy::TopLevel::Keep => *self.committed_url.borrow_mut() = uri,
                 policy::TopLevel::GoBack => (self.api.webkit_web_view_go_back)(self.webview),
                 policy::TopLevel::Blank => {
                     (self.api.webkit_web_view_load_uri)(self.webview, c"about:blank".as_ptr());
@@ -174,10 +176,23 @@ impl ViewCtx {
         // SAFETY: the web view is alive; the strings it returns are copied before the next call.
         let state = unsafe {
             let api = self.api;
+            let uri = copy_string((api.webkit_web_view_get_uri)(self.webview));
+            let loading = (api.webkit_web_view_is_loading)(self.webview) != ffi::FALSE;
+            // get_uri reports the target while loading before LOAD_COMMITTED (old page still shown).
+            let (url, loading_url) = if loading {
+                (
+                    self.committed_url.borrow().clone(),
+                    (!uri.is_empty()).then_some(uri),
+                )
+            } else {
+                *self.committed_url.borrow_mut() = uri.clone();
+                (uri, None)
+            };
             PageState {
-                url: copy_string((api.webkit_web_view_get_uri)(self.webview)),
+                url,
+                loading_url,
+                loading,
                 title: copy_string((api.webkit_web_view_get_title)(self.webview)),
-                loading: (api.webkit_web_view_is_loading)(self.webview) != ffi::FALSE,
                 progress: (api.webkit_web_view_get_estimated_load_progress)(self.webview),
                 can_go_back: (api.webkit_web_view_can_go_back)(self.webview) != ffi::FALSE,
                 can_go_forward: (api.webkit_web_view_can_go_forward)(self.webview) != ffi::FALSE,
@@ -187,11 +202,7 @@ impl ViewCtx {
     }
 
     pub(super) fn capture(&self, reply: std::sync::mpsc::Sender<Result<Frame>>) {
-        let pending = Pending {
-            api: self.api,
-            reply,
-        }
-        .into_raw();
+        let pending = Pending::raw(self.api, reply);
         // SAFETY: `snapshot_ready` takes the pending call back, once, when the engine answers.
         unsafe {
             (self.api.webkit_web_view_get_snapshot)(
@@ -210,11 +221,7 @@ impl ViewCtx {
         source: &CString,
         reply: std::sync::mpsc::Sender<Result<String>>,
     ) {
-        let pending = Pending {
-            api: self.api,
-            reply,
-        }
-        .into_raw();
+        let pending = Pending::raw(self.api, reply);
         // SAFETY: the script is copied by the call; `script_ready` takes the pending call back.
         unsafe {
             (self.api.webkit_web_view_evaluate_javascript)(
@@ -235,11 +242,7 @@ impl ViewCtx {
         url: &CString,
         reply: std::sync::mpsc::Sender<Result<bool>>,
     ) {
-        let pending = Pending {
-            api: self.api,
-            reply,
-        }
-        .into_raw();
+        let pending = Pending::raw(self.api, reply);
         // SAFETY: the address is copied by the call; `cookies_ready` takes the pending call back.
         unsafe {
             (self.api.webkit_cookie_manager_get_cookies)(
@@ -327,6 +330,7 @@ pub(super) fn create(gtk: &Gtk, id: u64, options: &ViewOptions, shared: Arc<Shar
         None => {
             // SAFETY: a context that keeps nothing on disk.
             let context = unsafe { (api.webkit_web_context_new_ephemeral)() };
+            refuse_downloads(api, context);
             (context, Some(context))
         }
     };
@@ -357,6 +361,7 @@ pub(super) fn create(gtk: &Gtk, id: u64, options: &ViewOptions, shared: Arc<Shar
         buttons: Cell::new(0),
         next_menu_id: Cell::new(1),
         open_menu: Cell::new(None),
+        committed_url: RefCell::new(String::new()),
     });
     connect_signals(&view);
     // SAFETY: the window and its page are alive.
@@ -432,6 +437,7 @@ fn persistent_context(gtk: &Gtk, profile: &Path) -> Result<Ptr> {
             return Err(Error::Unavailable("the web profile could not be opened"));
         }
         let context = (api.webkit_web_context_new_with_website_data_manager)(manager);
+        refuse_downloads(api, context);
         let cookies = (api.webkit_website_data_manager_get_cookie_manager)(manager);
         (api.webkit_cookie_manager_set_persistent_storage)(
             cookies,

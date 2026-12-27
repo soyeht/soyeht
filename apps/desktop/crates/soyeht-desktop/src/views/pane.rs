@@ -2,7 +2,7 @@
 //! surface; the header and everything under it are flat.
 
 use super::{
-    chip_menu::header_mode_chip,
+    chip_menu::{header_mode_chip, header_size_chip},
     menus,
     message_flow::{message_chip, message_rim},
     pane_questions::{close_question_strip, question_line},
@@ -272,6 +272,7 @@ impl Workbench {
             .children(running_harness(pane, palette))
             .child(doing)
             .children(super::move_cards::move_chip(pane, cx, self, palette))
+            .children(header_size_chip(palette, pane, self, cx))
             .children(mode_chip.map(|chip| header_mode_chip(self, pane, &chip, palette, cx)))
             .when(is_agent, |header| {
                 header.child(

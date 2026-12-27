@@ -46,6 +46,10 @@ pub enum Command {
         rows: u16,
         cols: u16,
     },
+    /// Take the size of a terminal pane back from the device holding it (`pane.size.release`).
+    ReleaseSize {
+        pane_id: String,
+    },
     Subscribe {
         pane_id: String,
     },

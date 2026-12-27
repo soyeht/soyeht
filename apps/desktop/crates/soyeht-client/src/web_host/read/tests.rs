@@ -158,6 +158,9 @@ impl Page for Model {
     fn has_cookies(&self, _: &str) -> Result<bool, HostError> {
         Ok(false)
     }
+    fn loading_url(&self) -> Option<String> {
+        None
+    }
 }
 
 fn soon() -> Instant {

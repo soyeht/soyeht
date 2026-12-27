@@ -146,3 +146,22 @@ fn a_local_entry_starts_from_its_own_address_and_takes_the_persons_over_it() {
         .unwrap();
     assert_eq!(moved.key_host(), "192.168.1.20:8188");
 }
+
+#[test]
+fn image_host_of_accepts_full_urls_and_bare_host_port_and_refuses_hostless_addresses() {
+    assert_eq!(
+        soyeht_image::host_of("https://images.example.com/v1").unwrap(),
+        "images.example.com:443"
+    );
+    assert_eq!(
+        soyeht_image::host_of("images.example.com:443").unwrap(),
+        "images.example.com:443"
+    );
+    assert_eq!(soyeht_image::host_of("[::1]:8188").unwrap(), "[::1]:8188");
+    for bad in ["mailto:user@example.com", "file:///tmp/x", ":443", ""] {
+        assert!(
+            matches!(soyeht_image::host_of(bad), Err(Error::InvalidEndpoint(_))),
+            "{bad}"
+        );
+    }
+}

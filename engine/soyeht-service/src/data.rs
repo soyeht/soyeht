@@ -37,7 +37,7 @@ use std::{
 const POLL: Duration = Duration::from_millis(100);
 
 /// The file the Mac's file manager leaves in a folder a person looked into.
-const FINDER_FILE: &str = ".DS_Store";
+pub(crate) const FINDER_FILE: &str = ".DS_Store";
 
 /// What a deletion does with the project folders Soyeht made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

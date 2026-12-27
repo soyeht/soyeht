@@ -1,7 +1,7 @@
 //! launchd: a user agent, loaded into the user's graphical domain (`gui/<uid>`), or into the
 //! background domain (`user/<uid>`) of a session that has no screen, such as one over SSH.
 
-use super::{Install, Manager, path_text, remove_definition, write_definition};
+use super::{Install, Manager, path_text, remove_definition, with_definition};
 use crate::{
     commands::Commands,
     error::{Error, Result},
@@ -69,26 +69,40 @@ impl<C: Commands> Manager<'_, C> {
         }
     }
 
-    pub(super) fn launchd_install(&self, component: Component, install: &Install) -> Result<()> {
-        write_definition(&self.file(component), install.text.as_bytes())?;
-        if !install.start {
-            // The agent's file in `LaunchAgents` is the registration: launchd loads it at the
-            // next login. Loading it now would start a second copy of a program that runs.
-            return Ok(());
-        }
-        let target = self.launchd_target(component)?;
-        // A loaded agent keeps the definition it was loaded with. One that runs stays as it is:
-        // booting it out would end the terminals of a supervisor. One that is loaded and not
-        // running has nothing to lose, so it is loaded again with the new text.
-        match self.launchd_job(&target)? {
-            Some(job) if job.contains(RUNNING) => {}
+    /// The two domains an agent can be loaded in: the graphical session and the background one.
+    fn launchd_targets(&self, component: Component) -> [String; 2] {
+        let label = self.name(component);
+        let uid = &self.layout.user_id;
+        [format!("gui/{uid}/{label}"), format!("user/{uid}/{label}")]
+    }
+
+    /// Loads the agent from disk when it is not running: a running job stays as it is (booting
+    /// it out would end a supervisor's terminals), while a loaded stopped job is booted out and
+    /// loaded again so it picks up the current file on disk (`launchctl print` does not show the
+    /// whole definition).
+    fn launchd_ensure_loaded(&self, component: Component, target: &str) -> Result<()> {
+        match self.launchd_job(target)? {
+            Some(job) if job.contains(RUNNING) => Ok(()),
             Some(_) => {
-                self.require("launchctl bootout", LAUNCHCTL, &["bootout", &target])?;
-                self.launchd_load(component, &target)?;
+                self.require("launchctl bootout", LAUNCHCTL, &["bootout", target])?;
+                self.launchd_load(component, target)
             }
-            None => self.launchd_load(component, &target)?,
+            None => self.launchd_load(component, target),
         }
-        self.require("launchctl print", LAUNCHCTL, &["print", &target])
+    }
+
+    pub(super) fn launchd_install(&self, component: Component, install: &Install) -> Result<()> {
+        let file = self.file(component);
+        with_definition(&file, install.text.as_bytes(), || {
+            if !install.start {
+                // The agent's file in `LaunchAgents` is the registration: launchd loads it at the
+                // next login. Loading it now would start a second copy of a program that runs.
+                return Ok(());
+            }
+            let target = self.launchd_target(component)?;
+            self.launchd_ensure_loaded(component, &target)?;
+            self.require("launchctl print", LAUNCHCTL, &["print", &target])
+        })
     }
 
     pub(super) fn launchd_start(&self, component: Component) -> Result<()> {
@@ -96,20 +110,13 @@ impl<C: Commands> Manager<'_, C> {
         // starting by its `PathState`, so loading it would run nothing.
         self.require_startable(component, agent_program)?;
         let target = self.launchd_target(component)?;
-        if self.launchd_job(&target)?.is_some() {
-            self.require("launchctl kickstart", LAUNCHCTL, &["kickstart", &target])
-        } else {
-            self.launchd_load(component, &target)
-        }
+        self.launchd_ensure_loaded(component, &target)
     }
 
     pub(super) fn launchd_stop(&self, component: Component) -> Result<()> {
         // An agent installed over SSH runs in `user/<uid>`, while one from a desktop login runs in
         // `gui/<uid>`. Stop and uninstall take it out of both.
-        let label = self.name(component);
-        let uid = &self.layout.user_id;
-        for domain in [format!("gui/{uid}"), format!("user/{uid}")] {
-            let target = format!("{domain}/{label}");
+        for target in self.launchd_targets(component) {
             if self.launchd_job(&target)?.is_some() {
                 self.require("launchctl bootout", LAUNCHCTL, &["bootout", &target])?;
             }
@@ -118,16 +125,25 @@ impl<C: Commands> Manager<'_, C> {
     }
 
     pub(super) fn launchd_uninstall(&self, component: Component) -> Result<()> {
-        self.launchd_stop(component)?;
-        remove_definition(&self.file(component))
+        let stopped = self.launchd_stop(component);
+        let removed = remove_definition(&self.file(component));
+        stopped.and(removed)
     }
 
     /// `(registered, running)`: registered when the agent's file is in `LaunchAgents`, which
-    /// launchd loads at every login; running when the loaded job says so.
+    /// launchd loads at every login; running when the loaded job says so, in either the graphical
+    /// or the background domain (as `stop` checks).
     pub(super) fn launchd_status(&self, component: Component) -> Result<(bool, bool)> {
-        let target = self.launchd_target(component)?;
-        let job = self.launchd_job(&target)?;
-        let running = job.is_some_and(|text| text.contains(RUNNING));
+        let mut running = false;
+        for target in self.launchd_targets(component) {
+            if self
+                .launchd_job(&target)?
+                .is_some_and(|text| text.contains(RUNNING))
+            {
+                running = true;
+                break;
+            }
+        }
         Ok((self.file(component).is_file(), running))
     }
 }

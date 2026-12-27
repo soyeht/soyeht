@@ -308,17 +308,42 @@ fn uninstall_puts_the_power_settings_back_after_the_engine_is_ended() {
     drop(held);
 }
 
+/// Where `systemctl enable` links the engine's unit, with its folder made.
+fn wants_link(layout: &Layout) -> std::path::PathBuf {
+    let wants = layout
+        .definition_file(Component::Engine)
+        .with_file_name("default.target.wants");
+    std::fs::create_dir_all(&wants).unwrap();
+    wants.join(layout.name(Component::Engine))
+}
+
+/// A manager that does not answer and starts the engine again once it was ended.
+fn restarting(layout: &Layout, held: &Held) -> Recorder {
+    Recorder::answering(|_| no()).ending_programs_with({
+        let (held, data) = (held.clone(), layout.data.clone());
+        move |_| {
+            let mut held = held.borrow_mut();
+            let engine_runs = held.iter().any(|(c, _)| *c == Component::Engine);
+            if engine_runs {
+                held.retain(|(c, _)| *c != Component::Engine);
+            } else {
+                // The supervisor is asked last, and by then the engine is back.
+                held.clear();
+                let lock = Component::Engine.lock();
+                let lock = soyeht_platform::fs::lock_singleton(&data, lock).unwrap();
+                held.push((Component::Engine, lock));
+            }
+        }
+    })
+}
+
 /// From a shell with no user bus `systemctl --user` fails, which stops no uninstall: the units'
 /// files and links are removed here.
 #[test]
 fn uninstall_removes_the_units_itself_when_the_service_manager_cannot_be_asked() {
     let (_scratch, layout, held) = installed_and_running("uninstall-unreachable");
     // The link `systemctl enable` makes, which a plain file stands in for.
-    let wants = layout
-        .definition_file(Component::Engine)
-        .with_file_name("default.target.wants");
-    std::fs::create_dir_all(&wants).unwrap();
-    let link = wants.join(layout.name(Component::Engine));
+    let link = wants_link(&layout);
     std::fs::write(&link, "").unwrap();
     let recorder = unreachable(&held);
     let manager = Manager::new(&layout, &recorder);
@@ -340,7 +365,9 @@ fn uninstall_removes_the_units_itself_when_the_service_manager_cannot_be_asked()
     }
 }
 
-/// A login with no user manager, and programs a window started: there is nothing to ask.
+/// A login with no user manager, and programs a window started: there is nothing to ask, and
+/// any program ended under an unseen manager is watched for a restart; when nothing runs, no
+/// wait is added.
 #[test]
 fn with_no_units_and_no_service_manager_the_programs_are_ended_and_that_is_all() {
     let scratch = Scratch::new("uninstall-no-manager");
@@ -352,29 +379,49 @@ fn with_no_units_and_no_service_manager_the_programs_are_ended_and_that_is_all()
     assert!(!manager.uninstall(&BOTH).unwrap());
     assert_eq!(recorder.lines(), ["systemctl --user show-environment"]);
     assert_eq!(recorder.terminated.borrow().len(), 1);
-    assert!(recorder.pauses.borrow().is_empty());
+    assert_eq!(*recorder.pauses.borrow(), [RESTART_WAIT]);
+
+    // Nothing running now: no wait is added.
+    let idle = Recorder::answering(|_| no());
+    assert!(!Manager::new(&layout, &idle).uninstall(&BOTH).unwrap());
+    assert!(idle.pauses.borrow().is_empty());
+}
+
+/// A second uninstall after the unit files were deleted still watches any running program it
+/// ended under an unseen systemd, and reports it when systemd brings it back.
+#[test]
+fn a_repeated_uninstall_under_unseen_systemd_still_reports_restarted_programs() {
+    let scratch = Scratch::new("uninstall-unseen-repeat");
+    let layout = test_layout(System::Linux, &scratch.0);
+    ensure_private_dir(&layout.data).unwrap();
+    let held = running_programs(&layout);
+    let recorder = restarting(&layout, &held);
+    left_running(&layout, &recorder);
+    assert_eq!(*recorder.pauses.borrow(), [RESTART_WAIT]);
+}
+
+/// A dangling link in `default.target.wants` goes even when its unit file is already missing.
+#[test]
+fn systemd_uninstall_removes_dangling_wants_link_when_unit_file_is_missing() {
+    let scratch = Scratch::new("uninstall-dangling-link");
+    let layout = test_layout(System::Linux, &scratch.0);
+    let link = wants_link(&layout);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(layout.definition_file(Component::Engine), &link).unwrap();
+    #[cfg(not(unix))]
+    std::fs::write(&link, "").unwrap();
+    assert!(!layout.definition_file(Component::Engine).exists());
+    Manager::new(&layout, &Recorder::default())
+        .uninstall(&[Component::Engine])
+        .unwrap();
+    assert!(std::fs::symlink_metadata(&link).is_err());
 }
 
 /// A manager that runs and could not be told starts an ended program again.
 #[test]
 fn a_program_an_unreached_manager_starts_again_is_reported() {
     let (_scratch, layout, held) = installed_and_running("uninstall-restarted");
-    let recorder = Recorder::answering(|_| no()).ending_programs_with({
-        let (held, data) = (held.clone(), layout.data.clone());
-        move |_| {
-            let mut held = held.borrow_mut();
-            let engine_runs = held.iter().any(|(c, _)| *c == Component::Engine);
-            if engine_runs {
-                held.retain(|(c, _)| *c != Component::Engine);
-            } else {
-                // The supervisor is asked last, and by then the engine is back.
-                held.clear();
-                let lock = Component::Engine.lock();
-                let lock = soyeht_platform::fs::lock_singleton(&data, lock).unwrap();
-                held.push((Component::Engine, lock));
-            }
-        }
-    });
+    let recorder = restarting(&layout, &held);
     left_running(&layout, &recorder);
     assert_eq!(*recorder.pauses.borrow(), [RESTART_WAIT]);
 }
@@ -452,4 +499,99 @@ fn macos_stop_and_uninstall_remove_jobs_from_both_gui_and_user_domains() {
             format!("launchctl bootout user/501/{ptyd}"),
         ]
     );
+}
+
+#[test]
+fn windows_service_stop_waits_for_the_engine_before_putting_power_back() {
+    let (_scratch, layout) = installed(
+        System::Windows,
+        "stop-power-wait",
+        &task_scheduler("running"),
+        &[Component::Engine],
+    );
+    let held = running_programs(&layout);
+    struct DelayedEnd {
+        held: Held,
+        pauses: Cell<usize>,
+        power: Cell<bool>,
+    }
+    impl Commands for DelayedEnd {
+        fn run(&self, program: &str, _: &[&str]) -> Result<CommandOutput> {
+            Ok(ok(if program == "powershell.exe" {
+                "running"
+            } else {
+                ""
+            }))
+        }
+        fn pause(&self, _: Duration) {
+            let count = self.pauses.get() + 1;
+            self.pauses.set(count);
+            if count == 2 {
+                self.held.borrow_mut().clear();
+            }
+        }
+        fn put_power_back(&self, _: &Path) {
+            self.power.set(true);
+        }
+    }
+    let commands = DelayedEnd {
+        held,
+        pauses: Cell::new(0),
+        power: Cell::new(false),
+    };
+    Manager::new(&layout, &commands)
+        .stop(&[Component::Engine])
+        .unwrap();
+    assert_eq!(commands.pauses.get(), 2);
+    assert!(commands.power.get());
+}
+
+#[test]
+fn service_uninstall_removes_definitions_when_stopping_fails_and_reports_first_error() {
+    for system in [System::Macos, System::Linux, System::Windows] {
+        let (_scratch, layout) = installed(
+            system,
+            &format!("uninstall-stop-fail-{}", system.name()),
+            &Recorder::answering(|call| {
+                if call[0] == "powershell.exe" {
+                    ok("stopped")
+                } else {
+                    ok("")
+                }
+            }),
+            &[Component::Engine],
+        );
+        let link = (system == System::Linux).then(|| {
+            let link = wants_link(&layout);
+            std::fs::write(&link, "").unwrap();
+            link
+        });
+        let recorder = Recorder::answering(|call| match call {
+            ["launchctl", "print", _] => ok("state = running\n"),
+            ["powershell.exe", ..] => ok("running"),
+            ["launchctl", "bootout", ..]
+            | ["systemctl", "--user", "disable", ..]
+            | ["schtasks", "/End", ..] => CommandOutput {
+                success: false,
+                stderr: "stop failed".to_owned(),
+                ..no()
+            },
+            _ => ok(""),
+        });
+        let error = Manager::new(&layout, &recorder)
+            .uninstall(&[Component::Engine])
+            .unwrap_err();
+        assert!(matches!(error, Error::Failed { .. }), "{system:?}: {error}");
+        assert!(
+            !layout.definition_file(Component::Engine).exists(),
+            "{system:?}"
+        );
+        if let Some(link) = link {
+            assert!(!link.exists());
+        }
+        assert_eq!(
+            soyeht_platform::fs::uninstall_record(&layout.data).unwrap(),
+            None
+        );
+    }
 }

@@ -16,7 +16,8 @@
 //! but the child stays in the parent's job (and session), so ending that job ends the child. A
 //! service host that Task Scheduler ends takes its program with it.
 //!
-//! Standard input is closed and standard output and error are appended to an owner-only file.
+//! Standard input is closed and standard output and error are appended to an owner-only file, or
+//! dropped where [`spawn_detached_in`] is given none.
 //!
 //! The child also keeps no descriptor of this process above 2 (Unix): a library of a windowing
 //! or graphics process may open one without close-on-exec, and it would otherwise live as long as
@@ -96,17 +97,18 @@ pub fn spawn_service(
 /// error appended to the file `log`. The folder of `log` must exist. The returned handle can be
 /// dropped: dropping it does not end the child.
 pub fn spawn_detached(program: &Path, arguments: &[&OsStr], log: &Path) -> io::Result<Child> {
-    system::detach_and_spawn(&mut command_with_log(program, arguments, log)?)
+    system::detach_and_spawn(&mut command_with_log(program, arguments, Some(log))?)
 }
 
 /// [`spawn_detached`] with the child started in `folder`. A program that deletes folders must not
 /// sit in one of them, as it would when it inherited its caller's: Windows refuses to delete the
-/// folder a process runs in.
+/// folder a process runs in. Nor must it hold a file it removes, so without a `log` what it
+/// writes is dropped.
 pub fn spawn_detached_in(
     folder: &Path,
     program: &Path,
     arguments: &[&OsStr],
-    log: &Path,
+    log: Option<&Path>,
 ) -> io::Result<Child> {
     let mut command = command_with_log(program, arguments, log)?;
     command.current_dir(folder);
@@ -118,21 +120,31 @@ pub fn spawn_detached_in(
 /// stays in this process's job (Windows) and session (Unix), so whatever ends this process's
 /// job ends the child too: a service host that Task Scheduler ends takes its program with it.
 pub fn spawn_attached(program: &Path, arguments: &[&OsStr], log: &Path) -> io::Result<Child> {
-    system::attach_and_spawn(&mut command_with_log(program, arguments, log)?)
+    system::attach_and_spawn(&mut command_with_log(program, arguments, Some(log))?)
 }
 
-fn command_with_log(program: &Path, arguments: &[&OsStr], log: &Path) -> io::Result<Command> {
-    let output = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .owner_only()
-        .open_no_follow(log)?;
+fn command_with_log(
+    program: &Path,
+    arguments: &[&OsStr],
+    log: Option<&Path>,
+) -> io::Result<Command> {
+    let (output, errors) = match log {
+        Some(log) => {
+            let output = OpenOptions::new()
+                .create(true)
+                .append(true)
+                .owner_only()
+                .open_no_follow(log)?;
+            (Stdio::from(output.try_clone()?), Stdio::from(output))
+        }
+        None => (Stdio::null(), Stdio::null()),
+    };
     let mut command = Command::new(program);
     command
         .args(arguments)
         .stdin(Stdio::null())
-        .stderr(Stdio::from(output.try_clone()?))
-        .stdout(Stdio::from(output));
+        .stdout(output)
+        .stderr(errors);
     Ok(command)
 }
 
@@ -279,9 +291,14 @@ mod tests {
         let log = directory.join("child.log");
         // Writes to a relative path, which lands in the folder it was started in.
         let (program, arguments) = shell("echo here > mark");
-        let mut child = spawn_detached_in(&directory, program, &arguments, &log).unwrap();
+        let mut child = spawn_detached_in(&directory, program, &arguments, Some(&log)).unwrap();
         assert!(child.wait().unwrap().success());
         assert!(directory.join("mark").is_file());
+        // Without a log nothing is left of what it writes.
+        fs::remove_file(&log).unwrap();
+        let mut child = spawn_detached_in(&directory, program, &arguments, None).unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
         fs::remove_dir_all(&directory).unwrap();
     }
 

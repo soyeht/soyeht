@@ -139,6 +139,7 @@ impl<'a, C: Commands> Manager<'a, C> {
         if let Err(error) = soyeht_platform::fs::clear_uninstalled(&self.layout.data) {
             soyeht_platform::log::failure("service.uninstall_marker_failed", &error);
         }
+        self.start_implied_supervisor(components)?;
         for (component, text) in texts {
             let install = Install {
                 text: &text,
@@ -150,7 +151,7 @@ impl<'a, C: Commands> Manager<'a, C> {
                 System::Windows => self.task_install(component, &install)?,
             }
         }
-        self.start_implied_supervisor(components)
+        Ok(())
     }
 
     /// Whether a program of `component` runs now, found by the singleton lock it holds in the
@@ -193,6 +194,7 @@ impl<'a, C: Commands> Manager<'a, C> {
             soyeht_platform::log::failure("service.uninstall_marker_failed", &error);
         }
         let mut deferred = None;
+        let mut ended_any = false;
         for component in ordered(components).into_iter().rev() {
             let unregistered = match self.layout.system {
                 System::Macos => self.launchd_uninstall(component),
@@ -201,14 +203,18 @@ impl<'a, C: Commands> Manager<'a, C> {
             };
             // A registration that cannot be removed still leaves the program to end, and the
             // other component to unregister.
-            let ended = self.end_running(component);
+            let ended = self.end_running(component).map(|ended| ended_any |= ended);
             for failure in [unregistered, ended] {
                 if let Err(error) = failure {
                     deferred.get_or_insert(error);
                 }
             }
         }
-        if unseen_units && let Err(error) = self.stayed_down(components) {
+        // One that was between two starts was not ended here, so all are looked at.
+        if unseen
+            && (unseen_units || ended_any)
+            && let Err(error) = self.stayed_down(components)
+        {
             deferred.get_or_insert(error);
         }
         // The task is gone, so nothing starts the engine again to put the system's settings
@@ -266,9 +272,9 @@ impl<'a, C: Commands> Manager<'a, C> {
     /// [`Error::StillRunning`] when the program still holds its lock after the wait, or holds it
     /// without a process to ask (a program of an older build, which wrote none); the system's
     /// error when the process cannot be asked (another account's, or one that is exiting).
-    fn end_running(&self, component: Component) -> Result<()> {
+    fn end_running(&self, component: Component) -> Result<bool> {
         if !self.program_runs(component)? {
-            return Ok(());
+            return Ok(false);
         }
         let Some(process) =
             soyeht_platform::fs::singleton_process(&self.layout.data, component.lock())?
@@ -277,25 +283,34 @@ impl<'a, C: Commands> Manager<'a, C> {
             return if self.program_runs(component)? {
                 Err(Error::StillRunning)
             } else {
-                Ok(())
+                Ok(false)
             };
         };
         match self.commands.terminate(process) {
             Ok(()) => {}
             // Ended between the lock and the request.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.into()),
         }
         soyeht_platform::log::event("service.program_ended", &[("component", component.name())]);
+        if !self.wait_for_end(component)? {
+            return Err(Error::StillRunning);
+        }
+        Ok(true)
+    }
+
+    /// Waits up to [`END_WAIT`] for `component` to let go of its singleton lock. Returns `true`
+    /// when the lock is free.
+    fn wait_for_end(&self, component: Component) -> Result<bool> {
         let mut waited = Duration::ZERO;
         while self.program_runs(component)? {
             if waited >= END_WAIT {
-                return Err(Error::StillRunning);
+                return Ok(false);
             }
             self.commands.pause(END_POLL);
             waited += END_POLL;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Starts each registered component, the supervisor first. A component that already runs is
@@ -310,11 +325,14 @@ impl<'a, C: Commands> Manager<'a, C> {
         self.start_implied_supervisor(components)?;
         for component in ordered(components) {
             let running = match self.status(component) {
-                // The question is not the start: the task is run without the answer, and one that
-                // runs is not started twice. On the other systems the tool that did not answer is
-                // the one that would start it.
+                // The question is not the start: the task is run without the answer (it exists,
+                // or `task_status` would have answered `registered: false`), and one that runs is
+                // not started twice. On the other systems the tool that did not answer is the one
+                // that would start it.
                 Err(Error::ManagerUnreachable(_)) if self.layout.system == System::Windows => false,
-                status => status?.running,
+                Ok(status) if !status.registered => return Err(Error::NotRegistered),
+                Ok(status) => status.running,
+                Err(error) => return Err(error),
             };
             if running || self.program_runs(component)? {
                 continue;
@@ -489,6 +507,32 @@ pub(crate) fn write_definition(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     write_atomic(path, bytes, WriteMode::OwnerOnly)?;
     Ok(())
+}
+
+/// Writes `bytes` to `path` and runs `register`. If `register` fails, restores the previous
+/// regular file's bytes (or removes `path` when none existed) and returns `register`'s error.
+pub(crate) fn with_definition(
+    path: &Path,
+    bytes: &[u8],
+    register: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let previous = match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_file() => Some(fs::read(path)?),
+        Ok(_) => None,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    write_definition(path, bytes)?;
+    let result = register();
+    if result.is_err() {
+        // ignored: rolling back the definition after registration failed; the registration error
+        // is what is reported.
+        let _ = match previous {
+            Some(old) => write_definition(path, &old),
+            None => remove_definition(path),
+        };
+    }
+    result
 }
 
 /// Removes a file the seam wrote; one that is already gone is what was wanted.

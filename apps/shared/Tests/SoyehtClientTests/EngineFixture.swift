@@ -131,9 +131,13 @@
   }
 
   /// Waits for `condition` for up to `seconds` grown with the host load; a deadline, never an
-  /// assertion.
-  @MainActor func until(seconds: Int = 60, _ condition: @MainActor () -> Bool) async throws {
+  /// assertion. What never came names the line that waited for it.
+  @MainActor func until(
+    seconds: Int = 60, sourceLocation: SourceLocation = #_sourceLocation,
+    _ condition: @MainActor () -> Bool
+  ) async throws {
     guard await settle(within: .seconds(seconds), until: condition) else {
+      Issue.record("it never came", sourceLocation: sourceLocation)
       throw ClientFailure.timeout
     }
   }

@@ -15,9 +15,9 @@ import Testing
   ) async throws -> (EngineClient, DialedServer) {
     let server = try DialedServer(engineId: "engine", refusal: refusal)
     let port = try await server.start()
-    return (
-      EngineClient(credential: try savedAccess(address: "ws://127.0.0.1:\(port)")), server
-    )
+    let client = EngineClient(credential: try savedAccess(address: "ws://127.0.0.1:\(port)"))
+    client.greetingTimeout = .seconds(86_400)
+    return (client, server)
   }
 
   /// The screens of `client` with the pane "b1" open: the selection is the one the split view keeps

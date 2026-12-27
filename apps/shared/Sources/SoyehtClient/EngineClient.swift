@@ -188,6 +188,8 @@ public final class EngineClient {
   @ObservationIgnored private var cursor: UInt64 = 0
   /// Unapplied output a connection may hold before it ends (a test lowers it).
   @ObservationIgnored var incomingQueueBytes = ClientPolicy.capsIncomingQueueBytes
+  /// How long a connection waits for the engine's greeting (a test raises it off the main actor).
+  @ObservationIgnored var greetingTimeout: Duration = SoyehtClient.greetingTimeout
   /// Terminal input leaves from its own task, never behind the main actor.
   @ObservationIgnored lazy var terminalInput = TerminalInputQueue.sending(
     through: channel, isConnected: { [weak self] in await self?.canReachEngine == true },
@@ -364,7 +366,7 @@ public final class EngineClient {
     // The wire ends with this session, attached or not: no `ssh` is left running (section 4.5).
     defer { channel.close(dialled: wire) }
     try Task.checkCancellation()
-    try await wire.open()
+    try await wire.open(greetingTimeout: greetingTimeout)
     let challenge = try await wire.next()
     guard challenge.kind == 1 else { throw ClientFailure.invalidFrame }
     let first = try JSONDecoder().decode(JsonValue.self, from: challenge.payload)

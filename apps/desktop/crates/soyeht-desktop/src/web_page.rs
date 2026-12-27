@@ -343,6 +343,59 @@ impl Page for WebPage {
             .cookies_present(url)
             .map_err(|_| HostError::Internal("The page's cookies could not be read."))
     }
+
+    fn loading_url(&self) -> Option<String> {
+        self.view.state().loading_url
+    }
+}
+
+/// The panes and pages under one lock so `sync` and `make` decide liveness and latest state
+/// atomically.
+struct RegistryState<P> {
+    live: HashMap<String, Pane>,
+    pages: HashMap<String, P>,
+    making: HashSet<String>,
+}
+
+impl<P: Clone> RegistryState<P> {
+    fn new() -> Self {
+        Self {
+            live: HashMap::new(),
+            pages: HashMap::new(),
+            making: HashSet::new(),
+        }
+    }
+
+    fn sync(&mut self, panes: &[&Pane], can_make: bool) -> (Vec<(P, Pane)>, Vec<Pane>) {
+        self.live = panes
+            .iter()
+            .map(|pane| (pane.pane_id.clone(), (*pane).clone()))
+            .collect();
+        self.pages.retain(|id, _| self.live.contains_key(id));
+        self.making.retain(|id| self.live.contains_key(id));
+        if !can_make {
+            return (Vec::new(), Vec::new());
+        }
+        let (mut align, mut spawn) = (Vec::new(), Vec::new());
+        for pane in panes {
+            if let Some(page) = self.pages.get(&pane.pane_id) {
+                align.push((page.clone(), (*pane).clone()));
+            } else if self.making.insert(pane.pane_id.clone()) {
+                spawn.push((*pane).clone());
+            }
+        }
+        (align, spawn)
+    }
+
+    fn finish_make(&mut self, id: &str, page: P) -> Option<Pane> {
+        self.making.remove(id);
+        let current = self.live.get(id).cloned()?;
+        if self.pages.contains_key(id) {
+            return None;
+        }
+        self.pages.insert(id.to_owned(), page);
+        Some(current)
+    }
 }
 
 /// The pages of every web pane, shared by the window and the host thread.
@@ -351,11 +404,7 @@ pub(crate) struct WebRegistry {
     profile: PathBuf,
     /// The color of a page's face until it has drawn, as 0xRRGGBB.
     background: u32,
-    /// The web panes the engine holds, as the last sync saw them.
-    live: Mutex<HashSet<String>>,
-    pages: Mutex<HashMap<String, Arc<WebPage>>>,
-    /// Panes whose page is being made.
-    making: Mutex<HashSet<String>>,
+    state: Mutex<RegistryState<Arc<WebPage>>>,
     signals: async_channel::Sender<Signal>,
     /// Why there is no web view, when there is none.
     unavailable: Mutex<Option<Error>>,
@@ -370,18 +419,17 @@ impl WebRegistry {
         Arc::new(Self {
             profile,
             background,
-            live: Mutex::new(HashSet::new()),
-            pages: Mutex::new(HashMap::new()),
-            making: Mutex::new(HashSet::new()),
+            state: Mutex::new(RegistryState::new()),
             signals,
             unavailable: Mutex::new(None),
         })
     }
 
     pub(crate) fn get(&self, pane_id: &str) -> Option<Arc<WebPage>> {
-        self.pages
+        self.state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .pages
             .get(pane_id)
             .cloned()
     }
@@ -390,9 +438,10 @@ impl WebRegistry {
     /// any open `<select>` list belonging to a pane that left the screen.
     pub(crate) fn hide_except(&self, shown: &HashSet<String>) {
         let pages: Vec<Arc<WebPage>> = self
-            .pages
+            .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .pages
             .iter()
             .filter(|(id, _)| !shown.contains(*id))
             .map(|(_, page)| Arc::clone(page))
@@ -419,35 +468,17 @@ impl WebRegistry {
     /// gone. A page is made off the interface thread: the first one loads the system library.
     pub(crate) fn sync<'a>(self: &Arc<Self>, panes: impl Iterator<Item = &'a Pane>) {
         let live: Vec<&Pane> = panes.collect();
-        let is_live = |id: &String| live.iter().any(|pane| &pane.pane_id == id);
-        *self.live.lock().unwrap_or_else(PoisonError::into_inner) =
-            live.iter().map(|pane| pane.pane_id.clone()).collect();
-        self.pages
+        let can_make = self.unavailable().is_none();
+        let (align, spawn) = self
+            .state
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|id, _| is_live(id));
-        // A pane that went and came back has its page made again, not left without one.
-        self.making
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .retain(is_live);
-        if self.unavailable().is_some() {
-            return;
+            .sync(&live, can_make);
+        for (page, pane) in align {
+            page.align(&pane);
         }
-        for pane in live {
-            if let Some(page) = self.get(&pane.pane_id) {
-                page.align(pane);
-                continue;
-            }
-            let first_time = self
-                .making
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(pane.pane_id.clone());
-            if !first_time || self.get(&pane.pane_id).is_some() {
-                continue;
-            }
-            let (registry, pane) = (Arc::clone(self), pane.clone());
+        for pane in spawn {
+            let registry = Arc::clone(self);
             std::thread::spawn(move || registry.make(&pane));
         }
     }
@@ -487,8 +518,6 @@ impl WebRegistry {
             )
         });
         match opened {
-            // The pane went while its page was being made: nobody is left to show it.
-            Ok(_) if !self.is_live(&id) => self.forget(&id),
             Ok(view) => {
                 let page = Arc::new(WebPage {
                     view,
@@ -501,17 +530,23 @@ impl WebRegistry {
                     placed: Mutex::new(None),
                     sent: Mutex::new(None),
                 });
-                // The limit is set before the page goes anywhere, so that its first address is
-                // already held to its own origin.
-                page.view.limit_to_page(limit_of(pane));
-                if let Some(url) = &pane.url {
-                    page.go(url);
+                let kept = {
+                    let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                    if let Some(current) = state.finish_make(&id, Arc::clone(&page)) {
+                        // The limit is set before the page goes anywhere, using the latest pane
+                        // state recorded while the view was opening.
+                        page.view.limit_to_page(limit_of(&current));
+                        if let Some(url) = &current.url {
+                            page.go(url);
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                };
+                if kept {
+                    self.tell(Signal::Created(id));
                 }
-                self.pages
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(id.clone(), page);
-                self.tell(Signal::Created(id));
             }
             Err(error) => {
                 soyeht_platform::log::event(
@@ -526,26 +561,15 @@ impl WebRegistry {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner) = Some(error);
                 } else {
-                    self.forget(&id);
+                    self.state
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .making
+                        .remove(&id);
                 }
                 self.tell(Signal::Created(id));
             }
         }
-    }
-
-    fn is_live(&self, pane_id: &str) -> bool {
-        self.live
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(pane_id)
-    }
-
-    /// Lets the next sync make the page of `pane_id` again.
-    fn forget(&self, pane_id: &str) {
-        self.making
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(pane_id);
     }
 
     /// What a page of `pane_id` reports, as a signal for the window.
@@ -739,5 +763,24 @@ mod tests {
         assert_eq!(rx.try_recv().unwrap(), Signal::Person("p1".into()));
         assert_eq!(rx.try_recv().unwrap(), Signal::State("p1".into()));
         assert_eq!(rx.try_recv().unwrap(), Signal::OptionMenu("p1".into()));
+    }
+
+    #[test]
+    fn closed_or_updated_pane_while_making_leaves_no_orphan_and_uses_latest_url() {
+        let mut state = RegistryState::<u32>::new();
+        let initial = pane(None, Some("site/index.html"));
+        let begin = |state: &mut RegistryState<u32>| state.sync(&[&initial], true).1.len();
+        assert_eq!(begin(&mut state), 1);
+        state.sync(&[], true);
+        assert!(state.finish_make("p1", 1).is_none() && state.pages.is_empty());
+
+        assert_eq!(begin(&mut state), 1);
+        let url = "http://127.0.0.1:5000/0123/index.html";
+        let updated = pane(Some(url), Some("site/index.html"));
+        let (align, spawn) = state.sync(&[&updated], true);
+        assert!(align.is_empty() && spawn.is_empty());
+        let latest = state.finish_make("p1", 2).unwrap();
+        assert_eq!(latest.url.as_deref(), Some(url));
+        assert_eq!(state.pages.get("p1"), Some(&2));
     }
 }

@@ -114,13 +114,17 @@
       (try? buffer.networkPage(since: nil).values) ?? []
     }
 
-    public func wait(args: JsonValue, timeoutMs: UInt32) async throws -> Bool {
+    /// `between` runs before each look at the page and ends the wait by throwing.
+    public func wait(
+      args: JsonValue, timeoutMs: UInt32, between: () throws -> Void = {}
+    ) async throws -> Bool {
       guard let webView else {
         throw ClientFailure.webHost(.internal_error, "The web pane is unavailable.")
       }
       let timeout = min(timeoutMs, UInt32(ProtocolLimits.webWaitTimeoutMs))
       let started = ContinuousClock.now
       repeat {
+        try between()
         if try await waitCondition(in: webView, args: args) { return true }
         if ContinuousClock.now - started >= .milliseconds(Int64(timeout)) { return false }
         try await Task.sleep(for: .milliseconds(50))

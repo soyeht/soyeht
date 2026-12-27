@@ -467,32 +467,31 @@ class LauncherTests(unittest.TestCase):
         self.run_launcher()
         self.assertEqual(sorted(p.name for p in self.programs.parent.iterdir() if p.name != ".lock"), ["programs"])
 
-    def test_uninstall_removes_the_copied_programs_only_when_it_succeeded(self):
+    def test_uninstall_delegates_app_removal_without_recopying(self):
+        # Without copied programs, uninstall runs from the mounted image and copies nothing.
+        self.image("one", soyeht_output=None)
+        (self.appdir / "usr/lib/soyeht/soyeht").write_text('#!/bin/sh\necho "soyeht $0 $*"\n')
+        (self.appdir / "usr/lib/soyeht/soyeht").chmod(0o755)
+        result = self.run_launcher("soyeht", "--profile", "dev", "uninstall", "--delete-data")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"{self.appdir}/usr/lib/soyeht/soyeht --profile dev uninstall --delete-data --remove-app", result.stdout)
+        self.assertFalse(self.programs.parent.exists())
+
+        # With copied programs present, uninstall runs from them and does not refresh on a new build.
         self.run_launcher()
+        self.image("two")
         result = self.run_launcher("soyeht", "uninstall")
         self.assertEqual(result.returncode, 0)
-        self.assertFalse(self.programs.parent.exists())
-        self.image("one", soyeht_status=3)
-        result = self.run_launcher("soyeht", "uninstall", "--delete-data")
-        self.assertEqual(result.returncode, 3)
-        self.assertTrue(self.programs.exists())
+        self.assertEqual((self.programs / "BUILD_ID").read_text(), "one\n")
 
-    def test_uninstall_list_flags_keep_the_copied_programs(self):
-        for flag, body in (("--list-projects", '{"projects": null}'), ("--list-windows", '{"windows": []}')):
-            self.image(flag, soyeht_output=body)
+    def test_uninstall_list_flags_do_not_pass_remove_app_or_copy(self):
+        (self.appdir / "usr/lib/soyeht/soyeht").write_text('#!/bin/sh\necho "soyeht $0 $*"\n')
+        (self.appdir / "usr/lib/soyeht/soyeht").chmod(0o755)
+        for flag in ("--list-projects", "--list-windows"):
             result = self.run_launcher("soyeht", "uninstall", flag)
             self.assertEqual(result.returncode, 0)
-            self.assertIn(body, result.stdout)
-            self.assertEqual(result.stderr, "")
-            self.assertTrue(self.programs.exists())
-
-    def test_uninstall_handed_over_keeps_the_copied_programs_and_says_how_to_remove_them(self):
-        self.image("one", soyeht_output='{"handedOver": true, "log": "/tmp/x.log"}')
-        result = self.run_launcher("soyeht", "uninstall")
-        self.assertEqual(result.returncode, 0)
-        self.assertIn('"handedOver": true', result.stdout)
-        self.assertIn("outside Soyeht", result.stderr)
-        self.assertTrue(self.programs.exists())
+            self.assertNotIn("--remove-app", result.stdout)
+            self.assertFalse(self.programs.parent.exists())
 
     def without_the_sound_library(self, release_text=None):
         """A `ldd` that reports the window's sound library as missing, ahead of the real one."""

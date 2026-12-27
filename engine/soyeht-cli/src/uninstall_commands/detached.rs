@@ -11,6 +11,7 @@ use super::{
 use crate::args::invalid;
 use serde_json::{Value, json};
 use soyeht_cli::Result;
+use soyeht_platform::fs::OpenOptionsPrivateExt as _;
 use soyeht_protocol::client_policy::{
     UNINSTALL_APP_LEFT, UNINSTALL_DONE_DELETED, UNINSTALL_DONE_KEPT, UNINSTALL_DONE_TITLE,
     UNINSTALL_FAILED, UNINSTALL_FAILED_TITLE, UNINSTALL_LEFT_BEHIND, UNINSTALL_LOG,
@@ -18,10 +19,11 @@ use soyeht_protocol::client_policy::{
     UNINSTALL_OTHER_WINDOW, UNINSTALL_PARTLY, UNINSTALL_PARTLY_DATA, UNINSTALL_SKIPPED,
     UNINSTALL_STILL_LISTED, UNINSTALL_STILL_OPEN,
 };
-use soyeht_service::{Commands, Layout};
+use soyeht_service::{Commands, Layout, System};
 use std::{
     ffi::{OsStr, OsString},
-    fs, io,
+    fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -143,7 +145,9 @@ pub(super) fn start(
     }
     let arguments = arguments(layout, &run, after, None);
     let arguments: Vec<&OsStr> = arguments.iter().map(OsString::as_os_str).collect();
-    if let Some(folder) = log.parent() {
+    if layout.system != System::Windows
+        && let Some(folder) = log.parent()
+    {
         soyeht_platform::fs::ensure_private_dir(folder).map_err(io::Error::from)?;
     }
     spawn(executable, &arguments, log)?;
@@ -174,6 +178,7 @@ pub(super) fn run(
         }
     };
     let failing = |text: &str| {
+        keep_log(telling.log, text);
         let text = format!("{text}\n\n{UNINSTALL_LOG} {}", telling.log.display());
         tell(Tone::Problem, UNINSTALL_FAILED_TITLE, &text, None);
     };
@@ -208,7 +213,15 @@ pub(super) fn run(
         }
     }
     let no_question = |_: &Layout| Err(invalid("A detached uninstall asks nothing"));
-    match complete(layout, commands, options, place, executable, no_question) {
+    let done = complete(layout, commands, options, place, executable, no_question);
+    // Where this run has no log open, what it prints at its end is lost: the reason goes there now.
+    if layout.system == System::Windows
+        && let Err(Failure::Unchanged(error) | Failure::Partly(error) | Failure::App(error, _)) =
+            &done
+    {
+        keep_log(telling.log, &error.to_string());
+    }
+    match done {
         Ok(value) => {
             say_end(&value, options, telling, layout.profile.name, tell, failing);
             Ok(value)
@@ -293,8 +306,34 @@ fn say_end(
         };
     if read {
         discard(telling.log);
+    } else {
+        keep_log(telling.log, &stayed.join("\n\n"));
     }
     forget_earlier(telling.log, profile);
+}
+
+/// Writes `details` into `log` when this run wrote nothing there: on Windows it runs without a log
+/// open ([`super::handover::in_a_session`]).
+fn keep_log(log: &Path, details: &str) {
+    if fs::metadata(log).is_ok_and(|found| found.len() > 0) {
+        return;
+    }
+    let written = log
+        .parent()
+        .map_or(Ok(()), |folder| {
+            soyeht_platform::fs::ensure_private_dir(folder).map_err(io::Error::from)
+        })
+        .and_then(|()| {
+            fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .owner_only()
+                .open_no_follow(log)
+        })
+        .and_then(|mut file| writeln!(file, "{details}"));
+    if let Err(error) = written {
+        soyeht_platform::log::failure("uninstall.log_not_written", &error);
+    }
 }
 
 /// What a run that removed everything says of the data.

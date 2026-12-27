@@ -41,7 +41,14 @@ fn assert_missing(result: Result<()>) {
 fn linux_start_refuses_a_unit_whose_program_is_gone_instead_of_reporting_success() {
     let (_scratch, layout, folder) =
         engine_program_removed(System::Linux, "linux-start-gone", &Recorder::default());
-    let inactive = Recorder::answering(|_| state("inactive"));
+    let engine = layout.profile.engine_systemd_unit;
+    let inactive = Recorder::answering(move |call| {
+        if call.contains(&"is-active") && call.contains(&engine) {
+            state("inactive")
+        } else {
+            ok("enabled")
+        }
+    });
     assert_missing(Manager::new(&layout, &inactive).start(&[Component::Engine]));
     assert!(!inactive.lines().join("\n").contains(" start "));
     fs::remove_dir_all(&folder).unwrap();

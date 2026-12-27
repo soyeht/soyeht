@@ -11,6 +11,7 @@
 
 use crate::{
     commands::Commands,
+    data::FINDER_FILE,
     error::{Error, Result},
     guard,
     layout::Layout,
@@ -47,6 +48,9 @@ pub struct MacAppData {
     pub left: Vec<String>,
     /// Why the settings the system holds and the saved keys were not touched, when they were not.
     pub skipped: Option<String>,
+    /// The paired machines whose Keychain credentials could not be removed while another profile
+    /// still has data, so a later run knows which items to try again.
+    pub failed_machines: Vec<String>,
 }
 
 impl MacAppData {
@@ -57,29 +61,37 @@ impl MacAppData {
     }
 }
 
+/// The file an uninstall leaves in the data directory for the next one: the paired machines whose
+/// Keychain item could not be removed.
+pub const UNINSTALL_RETRY_FILE: &str = "uninstall-machines.json";
+
+/// Whether `layout.data` is the profile's own data directory below `base`, decided before
+/// anything is deleted.
+pub fn is_own_data(layout: &Layout, base: &Path) -> bool {
+    let own = data_directory(layout.profile, Some(base.to_path_buf()));
+    own.is_ok_and(|own| same_place(&layout.data, &own))
+}
+
 /// Removes what the Mac app of `layout`'s profile keeps outside the data directory. It does
-/// nothing on another system, or when the data directory of `layout` is not the profile's own
-/// below `base` (a test or a script with a folder of its own must not reach the real app's
-/// settings). `defaults` and `security` run only when the home folder of `layout` is the
-/// account's own. The voice provider keys and the access to paired machines are each one Keychain
-/// service for both profiles, so a service is emptied only when no other profile has data left.
-/// While one has, the voice keys stay, and of the paired access only the items of `machines`, the
-/// ids of the machines this profile paired with, go.
+/// nothing on another system, or when `own_data` is false (the data directory of `layout` is not
+/// the profile's own below `base`, decided before deletion, so a test or a script with a folder
+/// of its own must not reach the real app's settings). `defaults` and `security` run only when
+/// the home folder of `layout` is the account's own. The voice provider keys and the access to
+/// paired machines are each one Keychain service for both profiles, so a service is emptied only
+/// when no other profile has data left. While one has, the voice keys stay, and of the paired
+/// access only the items of `machines`, the ids of the machines this profile paired with, go.
 ///
 /// Every item is tried whatever happens to the one before it; what stayed is in the answer.
 #[must_use]
 pub fn remove_mac_app_data(
     layout: &Layout,
     base: &Path,
+    own_data: bool,
     commands: &impl Commands,
     machines: Option<&[String]>,
 ) -> MacAppData {
     let mut outcome = MacAppData::default();
-    if layout.system != System::Macos {
-        return outcome;
-    }
-    let own = data_directory(layout.profile, Some(base.to_path_buf()));
-    if !own.is_ok_and(|own| same_place(&layout.data, &own)) {
+    if layout.system != System::Macos || !own_data {
         return outcome;
     }
     let id = layout.profile.macos_app_id;
@@ -107,6 +119,9 @@ pub fn remove_mac_app_data(
             for machine in machines {
                 let item = format!("{PAIRED_MACHINE_ACCOUNT_PREFIX}{machine}");
                 let gone = remove_items(home, commands, PAIRED_CREDENTIAL_SERVICE, Some(&item));
+                if gone.is_err() {
+                    outcome.failed_machines.push(machine.clone());
+                }
                 outcome.keep(&format!("{paired} ({item})"), gone);
             }
         } else {
@@ -167,13 +182,32 @@ fn places(library: &Path, id: &str) -> [PathBuf; 7] {
     ]
 }
 
-/// Whether two paths name one folder. A folder that is gone (the data just deleted) is compared as
-/// written.
-fn same_place(one: &Path, other: &Path) -> bool {
-    match (canonicalize(one), canonicalize(other)) {
-        (Ok(one), Ok(other)) => one == other,
-        _ => one == other,
+/// Resolves `path` through any symlinked ancestor, even when the folder itself is not on disk.
+fn resolved_place(path: &Path) -> PathBuf {
+    if let Ok(real) = canonicalize(path) {
+        return real;
     }
+    let mut missing = Vec::new();
+    let mut current = path;
+    while let Some(name) = current.file_name() {
+        missing.push(name);
+        let Some(parent) = current.parent() else {
+            break;
+        };
+        if let Ok(mut real) = canonicalize(parent) {
+            for part in missing.into_iter().rev() {
+                real.push(part);
+            }
+            return real;
+        }
+        current = parent;
+    }
+    path.to_owned()
+}
+
+/// Whether two paths name one folder, even when it is not on disk yet.
+fn same_place(one: &Path, other: &Path) -> bool {
+    resolved_place(one) == resolved_place(other)
 }
 
 /// Whether another profile still has something in its data directory. Dev's folder is inside
@@ -193,13 +227,16 @@ fn other_profile_has_data(layout: &Layout, base: &Path) -> Result<bool> {
             Ok(entries) => {
                 for entry in entries {
                     let entry = entry?;
-                    // Project folders an uninstall kept are not the app's data, and need no key.
+                    // What an uninstall kept is not the app's data, and needs no key.
                     let (name, path) = (entry.file_name(), entry.path());
                     // By the case of no ASCII letter, as the removal reads them.
                     let another_profile = folders
                         .iter()
                         .any(|folder| folder.as_os_str().eq_ignore_ascii_case(&path));
-                    if !name.eq_ignore_ascii_case(PROJECTS_DIRECTORY) && !another_profile {
+                    let kept = [PROJECTS_DIRECTORY, UNINSTALL_RETRY_FILE, FINDER_FILE]
+                        .iter()
+                        .any(|kept| name.eq_ignore_ascii_case(kept));
+                    if !kept && !another_profile {
                         return Ok(true);
                     }
                 }
@@ -271,6 +308,13 @@ mod tests {
         testing::Scratch,
     };
     use soyeht_protocol::profile::{DEV, PROD};
+
+    /// What `remove_mac_app_data` answers for the machines of [`ids`].
+    fn removed(layout: &Layout, scratch: &Scratch, commands: &impl Commands) -> MacAppData {
+        let base = base(scratch);
+        let own = is_own_data(layout, &base);
+        remove_mac_app_data(layout, &base, own, commands, Some(&ids()))
+    }
 
     /// The machine this profile paired with.
     fn ids() -> Vec<String> {
@@ -345,7 +389,7 @@ mod tests {
         let scratch = Scratch::short("appdata");
         let layout = rig(&scratch, &PROD);
         let commands = keychain(&layout, 2);
-        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
+        let outcome = removed(&layout, &scratch, &commands);
         assert_eq!(outcome, MacAppData::default());
         assert_eq!(left(&layout, PROD.macos_app_id), 0);
         assert_eq!(left(&layout, DEV.macos_app_id), 7);
@@ -366,7 +410,7 @@ mod tests {
             fs::create_dir_all(&kept).unwrap();
             fs::write(kept.join("soyeht.db"), "rows").unwrap();
             let commands = keychain(&layout, 1);
-            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
+            let outcome = removed(&layout, &scratch, &commands);
             assert_eq!(outcome, MacAppData::default());
             // One item is deleted, and the next call finds it gone. No service is emptied.
             let item = format!(
@@ -393,7 +437,7 @@ mod tests {
             let kept = data_directory(other, Some(base(&scratch))).unwrap();
             fs::create_dir_all(kept.join(PROJECTS_DIRECTORY).join("site")).unwrap();
             let commands = keychain(&layout, 0);
-            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
+            let outcome = removed(&layout, &scratch, &commands);
             assert_eq!(outcome, MacAppData::default());
             // The settings, then in each service the one lookup that finds nothing.
             assert_eq!(commands.lines().len(), 3, "{}", profile.name);
@@ -402,26 +446,28 @@ mod tests {
     }
 
     #[test]
+    fn finder_ds_store_alone_in_other_profile_does_not_keep_service_keychain_items() {
+        let scratch = Scratch::short("appdsstore");
+        let layout = rig(&scratch, &DEV);
+        let prod = data_directory(&PROD, Some(base(&scratch))).unwrap();
+        fs::create_dir_all(&prod).unwrap();
+        fs::write(prod.join(FINDER_FILE), "finder").unwrap();
+        let commands = keychain(&layout, 0);
+        assert_eq!(removed(&layout, &scratch, &commands), MacAppData::default());
+        assert_eq!(commands.lines().len(), 3);
+    }
+
+    #[test]
     fn a_data_directory_of_its_own_and_other_systems_reach_nothing() {
         let scratch = Scratch::short("appcustom");
         let mut layout = rig(&scratch, &PROD);
         layout.data = scratch.0.join("next-elsewhere");
         let commands = keychain(&layout, 1);
-        let mut outcomes = vec![remove_mac_app_data(
-            &layout,
-            &base(&scratch),
-            &commands,
-            Some(&ids()),
-        )];
+        let mut outcomes = vec![removed(&layout, &scratch, &commands)];
         for system in [System::Linux, System::Windows] {
             let mut layout = rig(&scratch, &PROD);
             layout.system = system;
-            outcomes.push(remove_mac_app_data(
-                &layout,
-                &base(&scratch),
-                &commands,
-                Some(&ids()),
-            ));
+            outcomes.push(removed(&layout, &scratch, &commands));
         }
         assert_eq!(outcomes, vec![MacAppData::default(); 3]);
         assert!(commands.lines().is_empty());
@@ -438,7 +484,7 @@ mod tests {
             Recorder::default().with_account(&elsewhere),
             Recorder::default(),
         ] {
-            let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
+            let outcome = removed(&layout, &scratch, &commands);
             assert!(commands.lines().is_empty(), "{:?}", commands.lines());
             assert!(outcome.left.is_empty(), "{:?}", outcome.left);
             let skipped = outcome.skipped.unwrap_or_default();
@@ -464,7 +510,7 @@ mod tests {
             }
         })
         .with_account(&layout.home);
-        let outcome = remove_mac_app_data(&layout, &base(&scratch), &commands, Some(&ids()));
+        let outcome = removed(&layout, &scratch, &commands);
         let left_behind = outcome.left.join("\n");
         assert!(left_behind.contains("voice provider keys"), "{left_behind}");
         assert!(left_behind.contains("paired machines"), "{left_behind}");
@@ -483,12 +529,7 @@ mod tests {
         let caches = layout.home.join("Library/Caches").join(PROD.macos_app_id);
         fs::remove_dir_all(&caches).unwrap();
         std::os::unix::fs::symlink(&outside, &caches).unwrap();
-        let outcome = remove_mac_app_data(
-            &layout,
-            &base(&scratch),
-            &keychain(&layout, 0),
-            Some(&ids()),
-        );
+        let outcome = removed(&layout, &scratch, &keychain(&layout, 0));
         assert_eq!(outcome, MacAppData::default());
         assert!(fs::symlink_metadata(&caches).is_err());
         assert!(outside.join("precious").is_file());

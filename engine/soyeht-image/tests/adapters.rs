@@ -165,7 +165,7 @@ fn a_refused_key_a_rate_limit_and_an_explained_refusal_are_told_apart() {
         assert!(!error.to_string().contains("sk-test-key"), "{error}");
         match check {
             "unauthorized" => assert!(matches!(error, Error::Unauthorized)),
-            "rate" => assert!(matches!(error, Error::RateLimited)),
+            "rate" => assert!(matches!(error, Error::RateLimited(_))),
             "reason" => assert!(
                 matches!(&error, Error::Provider { status: 400, reason: Some(reason) }
                 if reason == "Prompt was rejected, key [key]")
@@ -194,12 +194,66 @@ fn a_redirect_is_not_followed_and_the_key_goes_to_one_request_only() {
 }
 
 #[test]
-fn an_answer_that_is_not_a_png_is_refused() {
+fn image_answer_that_is_damaged_wrong_size_or_oversized_is_refused() {
     let job = Job::new();
-    let body = json!({"data": [{"b64_json": STANDARD.encode(b"just text")}]}).to_string();
+    let bad_cases = [
+        (b"just text".to_vec(), "not a PNG"),
+        (b"\x89PNG\r\n\x1a\ntruncated".to_vec(), "damaged"),
+        (
+            rgba_png(32, 32, |_, _| [1, 2, 3, 255]).unwrap(),
+            "size of the source",
+        ),
+        (
+            rgba_png(soyeht_image::MAX_SIDE + 1, 1, |_, _| [1, 2, 3, 255]).unwrap(),
+            "2048",
+        ),
+    ];
+    for (bytes, expected) in bad_cases {
+        let body = json!({"data": [{"b64_json": STANDARD.encode(&bytes)}]}).to_string();
+        let server = Server::start(move |_| (200, body.clone().into_bytes())).unwrap();
+        let err = attempt(&job, local_openai(), &server).unwrap_err();
+        assert!(
+            matches!(err, Error::BadResponse(msg) if msg.contains(expected)),
+            "{expected}: {err}"
+        );
+    }
+}
+
+#[test]
+fn image_openai_url_answer_is_explained_without_downloading_or_sending_response_format() {
+    let job = Job::new();
+    let body = json!({"data": [{"url": "https://example.test/image.png"}]}).to_string();
     let server = Server::start(move |_| (200, body.clone().into_bytes())).unwrap();
-    let result = attempt(&job, local_openai(), &server);
-    assert!(matches!(result, Err(Error::BadResponse(_))));
+    let err = attempt(&job, local_openai(), &server).unwrap_err();
+    assert!(
+        matches!(err, Error::BadResponse(msg) if msg.contains("link")),
+        "{err}"
+    );
+    assert_eq!(server.received().len(), 1);
+    assert!(!server.received()[0].text().contains("response_format"));
+}
+
+#[test]
+fn image_rate_limit_retries_at_most_twice_before_failing() {
+    let job = Job::new();
+    let calls = AtomicUsize::new(0);
+    let server = Server::start(move |_| {
+        if calls.fetch_add(1, Ordering::SeqCst) < 2 {
+            (429, br#"{"retry_after":0}"#.to_vec())
+        } else {
+            (200, encoded_answer())
+        }
+    })
+    .unwrap();
+    assert_eq!(attempt(&job, local_openai(), &server).unwrap(), picture());
+    assert_eq!(server.received().len(), 3);
+
+    let always = Server::start(|_| (429, br#"{"retry_after":0}"#.to_vec())).unwrap();
+    assert!(matches!(
+        attempt(&job, local_openai(), &always),
+        Err(Error::RateLimited(_))
+    ));
+    assert_eq!(always.received().len(), 3);
 }
 
 #[test]

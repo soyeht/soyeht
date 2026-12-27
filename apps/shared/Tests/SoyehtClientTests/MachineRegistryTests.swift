@@ -338,21 +338,19 @@
         try registry.add(name: "A", target: "ana@a:22"), try registry.add(name: "B", target: "b")
       )
       let c = try registry.add(name: "C", target: "c")
-      #expect(await settles(within: 3000) { c.machine.engineId == "e1" })
+      #expect(await settle { c.machine.engineId == "e1" })
+      #expect(c.status.state == .connecting)
+      #expect(c.status.confirmTitle == nil && !c.status.canTryAgain)
       let d = try registry.add(name: "D", target: "d")
-      #expect(
-        await settles(within: 3000) { a.client.routeProblem != nil && d.client.routeProblem != nil }
-      )
+      #expect(await settle { a.client.routeProblem != nil && d.client.routeProblem != nil })
       #expect(a.status.state == .needsPerson && a.status.canTryAgain)
       #expect(
         a.status.text == ClientPolicy.machineNeedsLogin && a.status.command == "ssh -p 22 ana@a")
       #expect(
         d.status
           == MachineStatus(state: .sameEngine, text: ClientPolicy.machineSameEngine, command: nil))
-      #expect(await settles(within: 3000) { b.status.state == .notReachable })
+      #expect(await settle { b.status.state == .notReachable })
       #expect(b.status.text == ClientPolicy.machineUnreachable)
-      #expect(c.status.state == .connecting)
-      #expect(c.status.confirmTitle == nil && !c.status.canTryAgain)
       registry.stop()
     }
 
