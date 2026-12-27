@@ -50,3 +50,15 @@ fn dotted_program_names_append_windows_extensions_and_known_extensions_stay_as_i
     assert_eq!(with_extension(&directory.join("npm")), Some(npm_cmd));
     std::fs::remove_dir_all(&directory).unwrap();
 }
+
+#[test]
+fn empty_path_entries_are_skipped_instead_of_searching_the_current_folder() {
+    let directory = crate::testing::scratch_dir("win-path-empty");
+    // The tests run in the folder of the crate, which has a file of that name.
+    let expected = directory.join("Cargo.toml");
+    std::fs::write(&expected, "").unwrap();
+    let mut command = Command::new("Cargo.toml");
+    command.env("PATH", format!(";{}", directory.display()));
+    assert_eq!(resolve(&command), expected);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
