@@ -102,14 +102,12 @@ fn start_the_service_manager_refuses_exits_with_six_and_says_its_kinds() {
         std::fs::set_permissions(programs.join(name), std::fs::Permissions::from_mode(0o755))
             .unwrap();
     }
-    // Both are registered and loaded and none runs; asked to start, the service manager refuses.
-    let tools = tools(
-        &root,
-        "*\" is-active \"*) echo inactive; exit 3;;\n*\" kickstart \"*|*\" start \"*) exit 1;;\n*) exit 0;;",
-    );
+    // Both are registered and loaded and none runs.
+    let idle = "*\" is-active \"*) echo inactive; exit 3;;";
+    let accepting = tools(&root, &format!("{idle}\n*) exit 0;;"));
     let install = start_in(
         &home,
-        &tools,
+        &accepting,
         &data,
         &[
             "service",
@@ -123,7 +121,12 @@ fn start_the_service_manager_refuses_exits_with_six_and_says_its_kinds() {
         "{}",
         String::from_utf8_lossy(&install.stderr)
     );
-    let output = start_in(&home, &tools, &data, &["connect", "--start"]);
+    // Asked to start, the service manager refuses: launchd loads the job again, systemd starts it.
+    let refusing = tools(
+        &root,
+        &format!("{idle}\n*\" bootstrap \"*|*\" start \"*) exit 1;;\n*) exit 0;;"),
+    );
+    let output = start_in(&home, &refusing, &data, &["connect", "--start"]);
     assert_eq!(output.status.code(), Some(6));
     assert!(output.stdout.is_empty());
     let said = String::from_utf8(output.stderr).unwrap();

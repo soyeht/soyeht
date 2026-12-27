@@ -126,15 +126,14 @@ fn copied_programs_stay_while_another_profile_uses_them() {
     let app = planned(&rig, &commands, &copied).unwrap().unwrap();
 
     // Another profile's registered unit points into the copied programs.
+    let engine = programs_dir.join("soyeht-engine");
+    fs::write(&engine, "program").unwrap();
     let unit_dir = rig.layout.home.join(".config/systemd/user");
     fs::create_dir_all(&unit_dir).unwrap();
     let unit = unit_dir.join(soyeht_protocol::profile::PROD.engine_systemd_unit);
     fs::write(
         &unit,
-        format!(
-            "[Unit]\nConditionPathExists={}/soyeht-engine\n",
-            programs_dir.display()
-        ),
+        format!("[Unit]\nConditionPathExists={}\n", engine.display()),
     )
     .unwrap();
     let (removed, kept) = app
