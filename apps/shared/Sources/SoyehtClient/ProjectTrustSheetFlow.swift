@@ -54,7 +54,6 @@ public struct ProjectTrustSheetFlow<Look: ProjectTrustLook>: View {
   let client: EngineClient
   let selectedWorkspaceId: String?
   let look: Look
-  @State private var answering = false
 
   public init(client: EngineClient, selectedWorkspaceId: String?, look: Look) {
     self.client = client
@@ -67,8 +66,19 @@ public struct ProjectTrustSheetFlow<Look: ProjectTrustLook>: View {
     switch client.projectTrustSheet(selected: selectedWorkspaceId) {
     case .question(let workspaceId):
       folder(of: workspaceId)
-      look.question(
-        ProjectTrustAsking(answering: answering, answer: { answer($0, of: workspaceId) }))
+      ArmedApproval(requestId: workspaceId, connected: client.connected) { armed in
+        look.question(
+          ProjectTrustAsking(
+            answering: armed.isAnswering,
+            answer: { choice in
+              armed.send {
+                Task {
+                  await client.setProjectTrust(workspaceId: workspaceId, to: choice)
+                  armed.release()
+                }
+              }
+            }))
+      }
     case .notRecorded(let notice):
       folder(of: notice.workspaceId)
       look.failure(
@@ -82,14 +92,6 @@ public struct ProjectTrustSheetFlow<Look: ProjectTrustLook>: View {
   @ViewBuilder private func folder(of workspaceId: String) -> some View {
     if let path = client.workspaceFolder(workspaceId) {
       look.folder(Text(path)).lineLimit(2).truncationMode(.middle)
-    }
-  }
-
-  private func answer(_ choice: ProjectTrustChoice, of workspaceId: String) {
-    answering = true
-    Task {
-      await client.setProjectTrust(workspaceId: workspaceId, to: choice)
-      answering = false
     }
   }
 }

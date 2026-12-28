@@ -339,13 +339,18 @@ extension AgentConversationView where HarnessControl == EmptyView {
               client: client, paneId: paneId, state: signIn, style: style, inset: inset)
           }
           if let permission = view.permission {
-            AgentPermissionCard(client: client, request: permission, style: style)
-              .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
+            AgentPermissionCard(
+              client: client, request: permission, style: style, isVisible: isVisible
+            )
+            .id(permission.requestId)
+            .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
           }
           if let elicitation = view.elicitation {
-            AgentElicitationCard(client: client, request: elicitation, style: style)
-              .id(elicitation.requestId)
-              .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
+            AgentElicitationCard(
+              client: client, request: elicitation, style: style, isVisible: isVisible
+            )
+            .id(elicitation.requestId)
+            .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
           }
         }
       }

@@ -9,7 +9,7 @@ use super::{
 use crate::{
     assets::Icon,
     theme::{Palette, desktop, pane_interior, space},
-    workbench::Workbench,
+    workbench::{Workbench, approval::Approval},
 };
 use gpui::{
     AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
@@ -35,25 +35,25 @@ fn tones(kind: &PermissionOptionKind, palette: &'static Palette) -> (u32, u32) {
     }
 }
 
-pub(super) fn card(
-    pane_id: &str,
-    request: &PermissionRequest,
-    palette: &'static Palette,
-    cx: &mut Context<Workbench>,
-) -> AnyElement {
-    let buttons: Vec<AnyElement> = request
+type Cx<'a, 'b> = &'a mut Context<'b, Workbench>;
+
+pub(super) fn card(wb: &mut Workbench, req: &PermissionRequest, cx: Cx<'_, '_>) -> AnyElement {
+    let palette = wb.theme.palette();
+    wb.pane_card_shown(Approval::Permission(req.request_id.clone()), cx);
+    let buttons: Vec<AnyElement> = req
         .options
         .iter()
         .map(|option| {
             let (pane_id, request_id, option_id) = (
-                pane_id.to_owned(),
-                request.request_id.clone(),
+                req.pane_id.clone(),
+                req.request_id.clone(),
                 option.option_id.clone(),
             );
             let (fill, ink) = tones(&option.kind, palette);
-            pill(id("permission", &option.option_id), fill, ink)
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
-                    this.answer_permission(&pane_id, &request_id, &option_id)
+            let key = id("permission", &format!("{request_id}-{}", option.option_id));
+            pill(key, fill, ink)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.answer_permission(&pane_id, &request_id, &option_id, cx)
                 }))
                 .child(SharedString::from(option.name.clone()))
                 .into_any_element()
@@ -68,17 +68,16 @@ pub(super) fn card(
             div()
                 .font_weight(FontWeight::EXTRA_BOLD)
                 .text_size(px(pane_interior::HEADING_POINT_SIZE))
-                .child(SharedString::from(request.title.clone())),
+                .child(SharedString::from(req.title.clone())),
         )
-        .children((!request.detail.is_empty()).then(|| {
+        .children((!req.detail.is_empty()).then(|| {
             div()
                 .text_size(px(pane_interior::BODY_POINT_SIZE))
                 .text_color(rgb(palette.secondary))
-                .child(SharedString::from(request.detail.clone()))
+                .child(SharedString::from(req.detail.clone()))
         }))
         .children(
-            request
-                .presentation
+            req.presentation
                 .as_ref()
                 .map(|presentation| body(presentation, palette)),
         )

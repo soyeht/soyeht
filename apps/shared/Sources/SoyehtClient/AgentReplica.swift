@@ -660,19 +660,42 @@ extension EngineClient {
   }
 
   public func answerPermission(_ request: PermissionRequest, optionId: String) {
+    answerPermission(request, optionId: optionId, onFailure: {})
+  }
+
+  func answerPermission(
+    _ request: PermissionRequest, optionId: String, onFailure: @escaping @MainActor () -> Void
+  ) {
     perform {
-      try await self.answerPermission(
-        paneId: request.paneId, requestId: request.requestId, optionId: optionId)
+      do {
+        try await self.answerPermission(
+          paneId: request.paneId, requestId: request.requestId, optionId: optionId)
+      } catch {
+        onFailure()
+        throw error
+      }
     }
   }
 
   public func answerElicitation(_ request: ElicitationRequest, fields: JsonValue?, cancel: Bool) {
+    answerElicitation(request, fields: fields, cancel: cancel, onFailure: {})
+  }
+
+  func answerElicitation(
+    _ request: ElicitationRequest, fields: JsonValue?, cancel: Bool,
+    onFailure: @escaping @MainActor () -> Void
+  ) {
     perform {
-      _ = try await self.mutation(
-        .paneElicitationAnswer,
-        PaneElicitationAnswerParams(
-          paneId: request.paneId, requestId: request.requestId, fields: fields,
-          cancel: cancel, idempotencyKey: UUID().uuidString))
+      do {
+        _ = try await self.mutation(
+          .paneElicitationAnswer,
+          PaneElicitationAnswerParams(
+            paneId: request.paneId, requestId: request.requestId, fields: fields,
+            cancel: cancel, idempotencyKey: UUID().uuidString))
+      } catch {
+        onFailure()
+        throw error
+      }
     }
   }
 
