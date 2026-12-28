@@ -12,7 +12,7 @@ use crate::{
 use serde_json::{Value, json};
 use soyeht_protocol::{
     EventName, MovePeer, MovePhase,
-    client_policy::{MOVE_PART_RETRIES, MOVE_PARTS_IN_FLIGHT},
+    client_policy::{MOVE_PART_RETRIES, MOVE_PARTS_IN_FLIGHT, RECONNECT_DELAY_MS},
 };
 use std::{
     sync::{
@@ -65,6 +65,8 @@ fn a_part_is_tried_again_as_often_as_the_policy_allows_and_no_more() {
         .filter(|entry| entry.call == "target move.part.put transcript 0")
         .count();
     assert_eq!(tries as u64, MOVE_PART_RETRIES + 1);
+    // Between them it left the connection the time to come back.
+    assert!(rig.world.clock.load(Ordering::SeqCst) >= 3 * RECONNECT_DELAY_MS);
 }
 
 #[test]

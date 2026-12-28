@@ -7,7 +7,7 @@
 
 use crate::{Error, Result, transport::Link};
 use soyeht_platform::local::End as _;
-use soyeht_protocol::{frame::Frame, limits};
+use soyeht_protocol::{client_policy, frame::Frame, limits};
 use std::{
     io::{self, Cursor, Read, Write},
     net::{SocketAddr, TcpStream},
@@ -23,7 +23,12 @@ use tungstenite::{Message, protocol::WebSocketConfig};
 /// How long the socket thread waits for the engine before it looks at what is queued to send. It is
 /// the delay a keystroke can wait; the thread sleeps in the kernel between reads.
 const POLL: Duration = Duration::from_millis(10);
+/// How long the thread waits for the frame that follows the one it sent, and how many it sends
+/// before it reads again.
+const NEXT_FRAME: Duration = Duration::from_millis(1);
+const FRAMES_IN_A_ROW: usize = 16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const WRITE_TIMEOUT: Duration = Duration::from_millis(client_policy::REQUEST_TIMEOUT_MS);
 
 /// Connects and opens the WebSocket.
 pub(crate) fn connect(address: SocketAddr) -> Result<Link> {
@@ -49,18 +54,32 @@ fn connect_with(address: SocketAddr, timeout: Duration) -> Result<Link> {
             .map_err(|_| Error::Disconnected)?;
     socket.get_mut().deadline = None;
     socket.get_ref().stream.set_read_timeout(Some(POLL))?;
-    socket.get_ref().stream.set_write_timeout(None)?;
+    socket
+        .get_ref()
+        .stream
+        .set_write_timeout(Some(WRITE_TIMEOUT))?;
     let (incoming, inbox) = mpsc::channel::<Vec<u8>>();
     let (outgoing, outbox) = mpsc::channel::<Message>();
+    let (ack, sent) = mpsc::channel::<()>();
     let closed = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&closed);
     std::thread::spawn(move || {
         while !flag.load(Ordering::Relaxed) {
-            if outbox
-                .try_iter()
-                .any(|message| socket.send(message).is_err())
-            {
-                break;
+            // An upload hands over its next frame once the last one is sent: wait for that one a
+            // moment, not for a whole read, and read between a few of them.
+            // ignored: nothing to send, or the writer is gone, which the read below notices.
+            let mut next = outbox.try_recv().ok();
+            let mut left = FRAMES_IN_A_ROW;
+            while let Some(message) = next {
+                if socket.send(message).is_err() || ack.send(()).is_err() {
+                    return;
+                }
+                left -= 1;
+                next = match left {
+                    0 => None,
+                    // ignored: no frame followed in time.
+                    _ => outbox.recv_timeout(NEXT_FRAME).ok(),
+                };
             }
             match socket.read() {
                 Ok(Message::Text(text)) => {
@@ -100,6 +119,7 @@ fn connect_with(address: SocketAddr, timeout: Duration) -> Result<Link> {
         }),
         writer: Box::new(Outbox {
             outgoing,
+            sent,
             pending: Vec::new(),
         }),
         close: Arc::new(move || {
@@ -176,9 +196,10 @@ impl Read for Inbox {
     }
 }
 
-/// Collects the bytes of whole frames and queues each as a message when flushed.
+/// Collects the bytes of whole frames and sends each as a message when flushed.
 struct Outbox {
     outgoing: mpsc::Sender<Message>,
+    sent: mpsc::Receiver<()>,
     pending: Vec<u8>,
 }
 
@@ -205,6 +226,7 @@ impl Write for Outbox {
                 None => break,
             };
             self.outgoing.send(message).map_err(|_| gone())?;
+            self.sent.recv().map_err(|_| gone())?;
         }
         Ok(())
     }
@@ -307,5 +329,37 @@ mod tests {
         done.store(true, Ordering::Relaxed);
         server.join().unwrap();
         assert!(matches!(result, Err(Error::Disconnected)));
+    }
+
+    #[test]
+    fn outbox_blocks_on_a_silent_peer_and_fails_when_closed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let _socket = tungstenite::accept(stream).unwrap();
+            // ignored: the test ends by sending or dropping the channel.
+            let _ = done_rx.recv();
+        });
+        let mut link = connect(address).unwrap();
+        let close = Arc::clone(&link.close);
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            close();
+        });
+        let frame = Frame::Json(vec![b'a'; 64 * 1024]);
+        let mut failed = false;
+        for _ in 0..256 {
+            if frame.write_to(&mut link.writer).is_err() || link.writer.flush().is_err() {
+                failed = true;
+                break;
+            }
+        }
+        closer.join().unwrap();
+        // ignored: the server thread may already have exited.
+        let _ = done_tx.send(());
+        server.join().unwrap();
+        assert!(failed);
     }
 }
