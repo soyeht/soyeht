@@ -3,10 +3,82 @@
 //! in one small file beside the engine's socket, in the profile directory.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::{
+    ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
 };
+
+/// Result of reading a JSON object file from disk.
+pub(crate) enum JsonObject {
+    Missing,
+    Found(Map<String, Value>),
+    Invalid(Option<serde_json::error::Category>),
+    Unreadable(io::Error),
+}
+
+/// Reads a JSON object from `path`; non-object JSON counts as `Invalid(None)`.
+pub(crate) fn read_json_object(path: &Path) -> JsonObject {
+    match fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(Value::Object(map)) => JsonObject::Found(map),
+            Ok(_) => JsonObject::Invalid(None),
+            Err(error) => JsonObject::Invalid(Some(error.classify())),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => JsonObject::Missing,
+        Err(error) => JsonObject::Unreadable(error),
+    }
+}
+
+/// What the file at `path` holds, for a writer that changes only its own entries. A file that
+/// cannot be read is renamed beside itself first; when that fails nothing may be written.
+pub(crate) fn object_to_change(path: &Path) -> io::Result<Map<String, Value>> {
+    match read_json_object(path) {
+        JsonObject::Found(map) => Ok(map),
+        JsonObject::Missing => Ok(Map::new()),
+        JsonObject::Invalid(_) | JsonObject::Unreadable(_) => {
+            set_aside_unreadable(path)?;
+            Ok(Map::new())
+        }
+    }
+}
+
+/// Renames an unreadable file beside itself with `.unreadable` before its extension.
+fn set_aside_unreadable(path: &Path) -> io::Result<()> {
+    match fs::metadata(path) {
+        Ok(meta) if !meta.is_file() => return Err(io::Error::other("not a regular file")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+        Ok(_) => {}
+    }
+    let aside = unreadable_path(path);
+    match fs::rename(path, &aside) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            if aside.exists() {
+                fs::remove_file(&aside)?;
+                fs::rename(path, &aside)
+            } else {
+                Err(error)
+            }
+        }
+    }
+}
+
+fn unreadable_path(path: &Path) -> PathBuf {
+    let mut name = path
+        .file_stem()
+        .map(OsStr::to_os_string)
+        .unwrap_or_default();
+    name.push(".unreadable");
+    if let Some(ext) = path.extension() {
+        name.push(".");
+        name.push(ext);
+    }
+    path.with_file_name(name)
+}
 
 /// The file, inside the profile directory.
 const FILE: &str = "client-preferences.json";
@@ -65,19 +137,46 @@ impl LocalPreferences {
         }
     }
 
+    /// What `directory` holds, and whether the file was missing or readable as a JSON object.
+    pub fn load_checked(directory: &Path) -> (Self, bool) {
+        match read_json_object(&directory.join(FILE)) {
+            JsonObject::Found(map) => (Self::from_map(&map), true),
+            JsonObject::Missing => (Self::default(), true),
+            JsonObject::Invalid(_) => {
+                soyeht_platform::log::event("desktop.local_preferences_invalid", &[]);
+                (Self::default(), false)
+            }
+            JsonObject::Unreadable(error) => {
+                soyeht_platform::log::failure("desktop.local_preferences_unreadable", &error);
+                (Self::default(), false)
+            }
+        }
+    }
+
     /// What `directory` holds. A missing file is a first run; a file that cannot be read or
     /// parsed counts as empty and is logged, so a damaged file never stops the window opening.
     pub fn load(directory: &Path) -> Self {
-        match fs::read_to_string(directory.join(FILE)) {
-            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|_| {
-                soyeht_platform::log::event("desktop.local_preferences_invalid", &[]);
-                Self::default()
-            }),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Self::default(),
-            Err(error) => {
-                soyeht_platform::log::failure("desktop.local_preferences_unreadable", &error);
-                Self::default()
-            }
+        Self::load_checked(directory).0
+    }
+
+    fn from_map(map: &Map<String, Value>) -> Self {
+        let read_aloud = map
+            .get("read_aloud")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self {
+            theme: map.get("theme").and_then(Value::as_str).map(str::to_owned),
+            check_for_updates: map.get("check_for_updates").and_then(Value::as_bool),
+            update_sequence: map.get("update_sequence").and_then(Value::as_u64),
+            login_start_declined: map.get("login_start_declined").and_then(Value::as_bool),
+            read_aloud,
         }
     }
 
@@ -97,16 +196,55 @@ impl LocalPreferences {
     /// Writes the choices to `directory`, replacing the file in one step so a crash leaves
     /// either the old file or the new one.
     pub fn save(&self, directory: &Path) -> io::Result<()> {
+        let path = directory.join(FILE);
+        let mut object = object_to_change(&path)?;
+        self.write_into(&mut object);
         fs::create_dir_all(directory)?;
         // An owner-only write needs an owner-only directory (Windows files take its access list).
         soyeht_platform::fs::set_private_dir(directory)?;
         soyeht_platform::fs::write_atomic(
-            &directory.join(FILE),
-            &serde_json::to_vec_pretty(self)?,
+            &path,
+            &serde_json::to_vec_pretty(&object)?,
             soyeht_platform::fs::WriteMode::OwnerOnly,
         )
     }
+
+    fn write_into(&self, object: &mut Map<String, Value>) {
+        set_or_remove(object, "theme", self.theme.clone().map(Value::String));
+        set_or_remove(
+            object,
+            "check_for_updates",
+            self.check_for_updates.map(Value::Bool),
+        );
+        set_or_remove(
+            object,
+            "update_sequence",
+            self.update_sequence.map(Value::from),
+        );
+        set_or_remove(
+            object,
+            "login_start_declined",
+            self.login_start_declined.map(Value::Bool),
+        );
+        let aloud = (!self.read_aloud.is_empty())
+            .then(|| Value::Array(self.read_aloud.iter().cloned().map(Value::String).collect()));
+        set_or_remove(object, "read_aloud", aloud);
+    }
 }
+
+fn set_or_remove(object: &mut Map<String, Value>, key: &str, value: Option<Value>) {
+    match value {
+        Some(value) => {
+            object.insert(key.to_owned(), value);
+        }
+        None => {
+            object.remove(key);
+        }
+    }
+}
+
+#[cfg(test)]
+mod restore_tests;
 
 #[cfg(test)]
 mod tests {

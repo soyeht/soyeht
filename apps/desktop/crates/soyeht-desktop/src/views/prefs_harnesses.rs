@@ -98,14 +98,7 @@ impl Workbench {
             catalogue.options.as_slice()
         });
         let modes = options.iter().find(|option| option.is_permission_mode());
-        let mode_label = modes
-            .and_then(|option| {
-                option
-                    .options
-                    .iter()
-                    .find(|choice| Some(choice.value.as_str()) == default_mode)
-            })
-            .map_or(NO_MODE, |choice| choice.name.as_str());
+        let mode_label = mode_label(modes, default_mode);
         let open = self.prefs.status_open.as_deref() == Some(harness.id.as_str());
         let version = match harness
             .version
@@ -119,7 +112,7 @@ impl Workbench {
         let chips = vec![
             chip(palette, Icon::Cpu, &model_label(options, catalogue)),
             chip(palette, Icon::Gauge, &effort_label(options)),
-            self.mode_chip(harness, modes, mode_label, palette, cx),
+            self.mode_chip(harness, modes, &mode_label, palette, cx),
         ];
         let name = identity(harness, &version, is_default, wrap, palette);
         let status = self.status_button(harness, palette, cx);
@@ -165,14 +158,14 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let open = self.prefs.mode_menu.as_deref() == Some(harness.id.as_str());
-        let (toggled, has_modes) = (harness.id.clone(), modes.is_some());
         let current = self
             .state
             .preferences()
             .default_modes
             .get(&harness.id)
             .cloned();
-        let popup = (open && modes.is_some()).then(|| {
+        let (toggled, can_pick) = (harness.id.clone(), modes.is_some() || current.is_some());
+        let popup = (open && can_pick).then(|| {
             let default = menus::on_pick(
                 menus::choice(palette, "default", NO_MODE, current.is_none()),
                 cx,
@@ -203,12 +196,12 @@ impl Workbench {
             .relative()
             .flex_none()
             .child(
-                chip_frame(palette, Icon::Shield, label, has_modes)
+                chip_frame(palette, Icon::Shield, label, can_pick)
                     .id(id("default-mode", &harness.id))
-                    .when_some(modes, |chip, _| chip.cursor_pointer())
+                    .when(can_pick, |chip| chip.cursor_pointer())
                     .own_press()
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if has_modes {
+                        if can_pick {
                             this.toggle_mode_menu(&toggled, cx);
                         }
                     })),
@@ -375,6 +368,22 @@ fn effort_label(options: &[ConfigOption]) -> String {
         .unwrap_or_else(|| "Default effort".to_owned())
 }
 
+/// The label on the permission-mode chip: the offered choice's name, or the saved value marked
+/// not offered so the person can still see and clear it. Before the modes are known, only the value.
+fn mode_label(modes: Option<&ConfigOption>, saved: Option<&str>) -> String {
+    let Some(value) = saved else {
+        return NO_MODE.to_owned();
+    };
+    let Some(modes) = modes else {
+        return value.to_owned();
+    };
+    let offered = modes.options.iter().find(|choice| choice.value == value);
+    offered.map_or_else(
+        || format!("{value} (not offered)"),
+        |choice| choice.name.clone(),
+    )
+}
+
 /// The name of the choice an option is set to; its raw value when it names none.
 fn current_choice(option: &ConfigOption) -> Option<String> {
     let ConfigValue::V0(value) = &option.current_value else {
@@ -413,6 +422,9 @@ fn chip_frame(palette: &Palette, glyph: Icon, label: &str, menu: bool) -> Div {
                 .child(chip_chevron(palette))
         })
 }
+
+#[cfg(test)]
+mod restore_tests;
 
 #[cfg(test)]
 mod tests {

@@ -146,3 +146,19 @@ fn the_packages_of_avatars_that_are_gone_are_removed_and_the_fixture_stays() {
     assert!(!root.join(format!("{INCOMING}x")).exists());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_missing_or_cut_file_is_fetched_again() {
+    let (root, engine) = (root("incomplete"), sample(9));
+    let (packages, avatar) = (Packages::new(root.clone()), avatar(&engine));
+    assert_eq!(packages.fetch(&avatar, &engine).unwrap(), Kept::Newly);
+    let (blink, base) = (root.join("a1/eyes/blink.png"), root.join("a1/base.png"));
+    fs::remove_file(&blink).unwrap();
+    assert_eq!(packages.fetch(&avatar, &engine).unwrap(), Kept::Newly);
+    assert_eq!(fs::read(&blink).unwrap(), vec![10; 30]);
+    fs::write(&base, [9u8; 3]).unwrap();
+    assert_eq!(packages.fetch(&avatar, &engine).unwrap(), Kept::Newly);
+    let got = fs::metadata(&base).unwrap().len() as usize;
+    assert_eq!(got, limits::ATTACHMENT_PAYLOAD_BYTES + 5);
+    fs::remove_dir_all(root).unwrap();
+}

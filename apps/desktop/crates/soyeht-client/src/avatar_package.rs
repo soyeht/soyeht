@@ -163,16 +163,19 @@ impl Packages {
         else {
             return Err(Error::Invalid("avatar_has_no_package"));
         };
-        let _turn = in_turn();
-        if self.kept_hash(&avatar.avatar_id).as_deref() == Some(hash) {
-            return Ok(Kept::Already);
-        }
+        let folder = self.folder(&avatar.avatar_id)?;
         let entries = listed
             .iter()
             .map(|file| Entry::from_wire(&file.path, &file.bytes, &file.sha256))
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|error| Error::Invalid(error.kind()))?;
         check_listing(hash, &entries).map_err(|error| Error::Invalid(error.kind()))?;
+        let _turn = in_turn();
+        if self.kept_hash(&avatar.avatar_id).as_deref() == Some(hash)
+            && files_present(&folder, &entries)
+        {
+            return Ok(Kept::Already);
+        }
         let mut files = Vec::with_capacity(entries.len());
         for entry in &entries {
             let data = read_file(reader, &avatar.avatar_id, hash, entry)?;
@@ -227,6 +230,15 @@ impl Packages {
             }
         }
     }
+}
+
+/// True when every listed file exists in `folder` as a regular file with its listed byte size.
+fn files_present(folder: &Path, entries: &[Entry]) -> bool {
+    entries.iter().all(|entry| {
+        let mut path = folder.to_path_buf();
+        path.extend(entry.path.split('/'));
+        fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == entry.bytes)
+    })
 }
 
 /// Every range of one file, read in order and joined. The longest range the engine sends is
