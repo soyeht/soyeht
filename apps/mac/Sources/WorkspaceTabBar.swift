@@ -61,6 +61,12 @@ struct WorkspaceTopBar: View {
 
   private static let contentSpace = "workspace-tab-strip-content"
 
+  private var connectionNotice: TopBarConnectionNotice? {
+    TopBarConnectionNotice(
+      connected: client.connected,
+      stopped: client.routeProblem != nil || client.credentialRejected)
+  }
+
   /// What gives way in a narrow window, and by how much (`TopBarLayoutPolicy`).
   private var layout: TopBarPlan {
     let chip = workspaceId.flatMap {
@@ -79,11 +85,11 @@ struct WorkspaceTopBar: View {
             + MacPaneLayoutMetrics.textWidth(
               $0.label, named: MacTheme.chromeFamily, size: MacTheme.TypeScale.caption)
         },
-        reconnectingWidth: client.connected
-          ? nil
-          : dotAndGap
+        reconnectingWidth: connectionNotice.map {
+          dotAndGap
             + MacPaneLayoutMetrics.textWidth(
-              "Reconnecting", named: MacTheme.monoFamily, size: MacTheme.TypeScale.micro),
+              $0.label, named: MacTheme.monoFamily, size: MacTheme.TypeScale.micro)
+        },
         workspaceCount: client.workspaces.count))
   }
 
@@ -133,8 +139,8 @@ struct WorkspaceTopBar: View {
             )
             .background(MacTheme.face, in: Capsule())
             .paletteFocusRing(Capsule())
-            .help("Show \(plan.hiddenCount) more workspaces")
-            .accessibilityLabel("\(plan.hiddenCount) more workspaces")
+            .help("Show \(plan.moreWorkspacesLabel)")
+            .accessibilityLabel(plan.moreWorkspacesLabel)
             .accessibilityIdentifier("workspace-tabs-overflow")
             .popover(isPresented: $overflowPresented, arrowEdge: .bottom) {
               WorkspaceOverflowList(
@@ -158,20 +164,20 @@ struct WorkspaceTopBar: View {
         WorkspaceTrustChip(
           client: client, workspaceId: workspaceId, showsLabel: layout.showsTrustLabel)
         NeedsYouButton(count: client.needsYouCount).disabled(!client.connected)
-        if !client.connected {
+        if let notice = connectionNotice {
           HStack(spacing: MacTheme.Space.x6) {
-            Circle().fill(MacTheme.warning)
+            Circle().fill(notice == .disconnected ? MacTheme.danger : MacTheme.warning)
               .frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
             if layout.showsReconnectingWord {
-              Text("Reconnecting")
+              Text(notice.label)
                 .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))
                 .foregroundStyle(MacTheme.secondary)
             }
           }
           .fixedSize()
-          .help("Reconnecting")
+          .help(notice.label)
           .accessibilityElement(children: .ignore)
-          .accessibilityLabel("Reconnecting")
+          .accessibilityLabel(notice.label)
         }
         KeepAwakeButton(client: client)
       }

@@ -161,6 +161,11 @@ public enum TaskPresentation {
     "SUBITEMS · \(subitems.filter { $0.state == .done }.count) OF \(subitems.count)"
   }
 
+  /// Shown once in the task detail while `TaskShowResult` has not arrived.
+  public static func detailPlaceholder(connected: Bool) -> String {
+    connected ? "Loading…" : ClientFailure.disconnected.localizedDescription
+  }
+
   public static func attemptLine(_ attempt: Attempt) -> String {
     "Attempt \(attempt.n) · \(attempt.harness) · \(attempt.model)"
   }

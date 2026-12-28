@@ -174,11 +174,15 @@ struct UsageRing: View {
 struct UsageDetailBalloon: View {
   let reading: UsageReading
 
-  private var model: UsageDetailModel { UsageDetailModel(reading, onThisMac: true) }
-
   var body: some View {
+    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+      detail(UsageDetailModel(reading, onThisMac: true, now: timeline.date))
+    }
+  }
+
+  private func detail(_ model: UsageDetailModel) -> some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x6) {
-      header
+      header(model)
       switch model.content {
       case .notice(let notice):
         stateMessage(notice)
@@ -205,7 +209,7 @@ struct UsageDetailBalloon: View {
     .accessibilityIdentifier("usage-detail-\(reading.provider.rawValue)")
   }
 
-  private var header: some View {
+  private func header(_ model: UsageDetailModel) -> some View {
     HStack(spacing: MacTheme.Space.x6) {
       Circle().fill(model.statusColor(in: SoyehtThemeColors.active)).frame(width: 8, height: 8)
       Text(model.providerName)

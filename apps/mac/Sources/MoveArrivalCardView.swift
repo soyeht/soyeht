@@ -6,9 +6,10 @@ import SwiftUI
 /// `MoveArrivalMarker`; this draws them in the card the record is.
 struct MoveArrivalCardView: View {
   let arrival: MoveArrivalMarker
+  let text: (Date) -> String
 
   var body: some View {
-    MoveMarkerCard(text: arrival.marker, identifier: "move-arrival") {
+    MoveMarkerCard(text: text, identifier: "move-arrival") {
       ForEach(Array(arrival.lines.enumerated()), id: \.offset) { _, line in
         Text(verbatim: line)
           .font(MacTheme.ui(MacTheme.TypeScale.caption))

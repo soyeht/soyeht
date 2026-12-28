@@ -5,16 +5,19 @@ import SwiftUI
 /// The flat card both the record and the arrival of a move are (contract 26, section 10.2): the
 /// words of the marker with an arrow, and what goes under them.
 struct MoveMarkerCard<Content: View>: View {
-  let text: String
+  let text: (Date) -> String
   let identifier: String
   @ViewBuilder let content: Content
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
-      Label(text, systemImage: "arrow.right.circle")
-        .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
-        .foregroundStyle(MacTheme.ink)
-        .accessibilityIdentifier("\(identifier)-text")
+      // The words say how long ago it was.
+      TimelineView(.periodic(from: .now, by: 60)) { timeline in
+        Label(text(timeline.date), systemImage: "arrow.right.circle")
+          .font(MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
+          .foregroundStyle(MacTheme.ink)
+          .accessibilityIdentifier("\(identifier)-text")
+      }
       content
     }
     .padding(MacTheme.Space.x12)
@@ -31,10 +34,11 @@ struct MoveMarkerCard<Content: View>: View {
 /// are `MoveRecordCard`; this draws them.
 struct MoveRecordCardView: View {
   let card: MoveRecordCard
+  let text: (Date) -> String
   let answer: () -> Void
 
   var body: some View {
-    MoveMarkerCard(text: card.record.text, identifier: "move-record") {
+    MoveMarkerCard(text: text, identifier: "move-record") {
       if let note = card.note {
         Text(verbatim: note)
           .font(MacTheme.ui(MacTheme.TypeScale.caption))

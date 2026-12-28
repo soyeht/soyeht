@@ -40,6 +40,7 @@ struct EditorNavigationPalette: View {
   @State private var matches: [FileSearchMatch] = []
   @State private var symbols: [FileSymbol] = []
   @State private var status: String?
+  @State private var completedSearchKey: String?
   @State private var replacing = false
   @State private var actionTask = LatestTask()
   @State private var replaceTask = LatestTask()
@@ -115,9 +116,9 @@ struct EditorNavigationPalette: View {
         ForEach(matches, id: \.paletteId) { match in
           matchRow(match)
         }
-        // A line number has no result list to be empty.
+        // A line number has no result list to be empty; async modes wait for a finished search.
         if activeMode != .line && filteredCommands.isEmpty && symbols.isEmpty && matches.isEmpty
-          && !query.isEmpty
+          && !query.isEmpty && (activeMode == .commands || completedSearchKey == searchKey)
         {
           Text("No matches")
             .font(MacTheme.ui(MacTheme.TypeScale.caption))
@@ -142,8 +143,10 @@ struct EditorNavigationPalette: View {
             .foregroundStyle(MacTheme.secondary).lineLimit(1)
         }
         Spacer()
-        Text(command.shortcut).font(MacTheme.mono(MacTheme.TypeScale.small))
-          .foregroundStyle(MacTheme.muted).fixedSize()
+        if let shortcut = command.shortcut {
+          Text(shortcut).font(MacTheme.mono(MacTheme.TypeScale.small))
+            .foregroundStyle(MacTheme.muted).fixedSize()
+        }
       }
       .padding(.horizontal, MacTheme.Space.x10).frame(height: 46)
       .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
@@ -226,9 +229,11 @@ struct EditorNavigationPalette: View {
   }
 
   private func updateResults() async {
+    let key = searchKey
     matches = []
     symbols = []
     status = nil
+    completedSearchKey = nil
     guard let workspaceId, !query.isEmpty else { return }
     do {
       try await Task.sleep(for: .milliseconds(120))
@@ -245,6 +250,7 @@ struct EditorNavigationPalette: View {
         symbols = try await matchingSymbols()
       case .commands, .line: return
       }
+      if !Task.isCancelled { completedSearchKey = key }
     } catch is CancellationError {
       return
     } catch {
@@ -301,6 +307,7 @@ struct EditorNavigationPalette: View {
     matches = []
     symbols = []
     status = nil
+    completedSearchKey = nil
     mode = nextMode
     queryFocused = true
   }
@@ -423,13 +430,13 @@ private enum EditorCommand: String, CaseIterable, Identifiable {
     case .toggleAppBar: "sidebar.left"
     }
   }
-  var shortcut: String {
+  var shortcut: String? {
     switch self {
     case .openFile: "⌘P"
     case .searchProject: "⌘⇧F"
     case .searchEverywhere: "⇧⇧"
     case .goToLine: "⌃G"
-    case .formatDocument: "⌥⇧F"
+    case .formatDocument: nil
     case .settings: "⌘,"
     case .toggleAppBar: "⌘⇧B"
     }

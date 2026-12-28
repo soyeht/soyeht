@@ -254,8 +254,6 @@ struct NewPaneSheet: View {
       .layoutPriority(1)
       Label(client.sharesHostFiles ? "Local" : "Remote", systemImage: "desktopcomputer")
         .fixedSize()
-      Label("main", systemImage: "arrow.triangle.branch")
-        .fixedSize()
       Spacer()
       if mode == .agent {
         Menu {

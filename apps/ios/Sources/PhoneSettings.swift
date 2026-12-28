@@ -198,9 +198,13 @@ private struct PhoneUsageRing: View {
 private struct PhoneUsageDetail: View {
   let reading: UsageReading
 
-  private var model: UsageDetailModel { UsageDetailModel(reading, onThisMac: false) }
-
   var body: some View {
+    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+      detail(UsageDetailModel(reading, onThisMac: false, now: timeline.date))
+    }
+  }
+
+  private func detail(_ model: UsageDetailModel) -> some View {
     VStack(alignment: .leading, spacing: 18) {
       HStack(spacing: 10) {
         ProviderGlyph(reading.provider).frame(width: 22, height: 22)

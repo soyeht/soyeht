@@ -169,6 +169,11 @@ public final class AgentAttentionNotificationSettings {
     enabled && !appIsActive
   }
 
+  /// What the Dock badge shows for `waitingCount` open requests, or `nil` when off or empty.
+  public func dockBadgeLabel(waitingCount: Int) -> String? {
+    enabled && waitingCount > 0 ? String(waitingCount) : nil
+  }
+
   /// Whether the person turned notifications on while the system refuses them.
   public func isBlockedBySystem(permission: Permission) -> Bool {
     enabled && permission == .denied
