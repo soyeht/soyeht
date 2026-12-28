@@ -119,7 +119,7 @@ to open the app reads the display name (`AppName`), so the iPhone names the Mac 
 no string names a build.
 
 On the new Mac app, choose “Pair iPhone or iPad”. On the
-device, choose “Scan Mac QR”. Compare fingerprints and allow access on the Mac.
+device, choose “Scan QR code”. Compare fingerprints and allow access on the Mac.
 Open a pane from the list.
 A paired iPhone or iPad is a full remote control of the Mac (owner decision,
 2026-09-26). Tap a terminal to type: the software keyboard has an Esc, Ctrl,

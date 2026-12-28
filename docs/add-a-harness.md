@@ -51,7 +51,7 @@ engine reads its own). The file is a JSON array of launch entries:
 `environment` is optional; every other field is required (`HarnessLaunch` in
 `contracts/protocol.json`). The engine validates the file and the same rules apply to the
 wire methods `harness.custom.create`, `harness.custom.update`, `harness.custom.remove` and
-`harness.custom.list`, which the Mac's Preferences (Harnesses, "Add custom") uses:
+`harness.custom.list`, which the Mac's Preferences (Agents, "Add custom") uses:
 
 - `id` is 1 to 128 characters and must not start with `registry.`; the built-in and custom
   names do not mix, and a custom entry cannot replace a built-in one.
