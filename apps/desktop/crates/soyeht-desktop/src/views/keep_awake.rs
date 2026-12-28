@@ -53,10 +53,14 @@ fn read(workbench: &Workbench) -> (View, bool) {
 /// off otherwise.
 pub(super) fn button(
     palette: &'static Palette,
-    workbench: &Workbench,
+    workbench: &mut Workbench,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
     let (view, reachable) = read(workbench);
+    if !reachable && workbench.menus.is_open(&Menu::KeepAwake) {
+        workbench.menus.close();
+        super::top_bar::notify_after_draw(cx);
+    }
     let open = reachable && workbench.menus.is_open(&Menu::KeepAwake);
     let (tone, face) = match view.look {
         Look::On => (palette.accent, true),

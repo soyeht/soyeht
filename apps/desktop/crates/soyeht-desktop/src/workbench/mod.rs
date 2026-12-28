@@ -187,8 +187,10 @@ pub struct Workbench {
 impl Workbench {
     pub fn new(set: Set, cx: &mut Context<Self>) -> Self {
         let clock = cx.spawn(async move |this, cx| {
+            let mut beats = 0_u32;
             loop {
                 cx.background_executor().timer(loops::CLOCK_BEAT).await;
+                beats = beats.wrapping_add(1);
                 let repaint = this.update(cx, |this, cx| {
                     machines::check_wake(this);
                     this.beat_drafts(cx);
@@ -199,6 +201,10 @@ impl Workbench {
                     }
                     // Only the clock of a pane on screen ticks: a repaint is the whole window.
                     if this.turn_clock_ticks() {
+                        cx.notify();
+                    }
+                    // The ages and the resets of the Usage panel are in minutes.
+                    if beats.is_multiple_of(60) && this.usage_clock_ticks() {
                         cx.notify();
                     }
                     // A message between agents leaves the headers at the beat after it ends.
@@ -290,6 +296,11 @@ impl Workbench {
     /// Whether an agent pane's running-turn clock is on screen and needs the 1 s repaint.
     pub(crate) fn turn_clock_ticks(&self) -> bool {
         self.destination.shows(&soyeht_protocol::PaneMode::Agent) && self.state.shown_turn_running()
+    }
+
+    /// Whether the Usage panel is on screen and needs a repaint each minute.
+    pub(crate) fn usage_clock_ticks(&self) -> bool {
+        self.prefs_open() && self.prefs.section() == crate::prefs::Section::Usage
     }
 
     pub fn screen(&self, pane_id: &str) -> Option<&TerminalScreen> {

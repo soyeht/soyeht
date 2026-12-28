@@ -463,11 +463,11 @@ impl Workbench {
 
     /// Whether `menu` draws its popup; closes it when its control is disabled so it does not stay
     /// open behind and return on its own once enabled again.
-    fn popup_open(&mut self, menu: &Menu, enabled: bool, cx: &mut Context<Self>) -> bool {
+    pub(super) fn popup_open(&mut self, menu: &Menu, on: bool, cx: &mut Context<Self>) -> bool {
         if !self.menus.is_open(menu) {
             return false;
         }
-        if !enabled {
+        if !on {
             self.close_menu(cx);
             return false;
         }

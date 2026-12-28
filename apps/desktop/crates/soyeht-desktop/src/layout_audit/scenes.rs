@@ -191,16 +191,24 @@ fn power_scenes() -> Vec<Scene> {
                 .apply(Event::KeepAwake(KeepAwakeEvent::Loaded { status, floor }));
         };
         let views = [
-            ("the keep-awake popover", "ws-ci", Some("keep-awake")),
+            ("the keep-awake popover", "ws-ci", None, true),
             (
                 "the keep-awake panel of setup",
                 "ws-ci",
                 Some("settings:setup"),
+                false,
             ),
-            ("the keep-awake button", "ws-mix", None),
+            ("the keep-awake button", "ws-mix", None, false),
         ];
-        for (view, workspace, open) in views {
-            let scene = Scene::new(format!("{view} {name}"), false, workspace).prepared(power);
+        for (view, workspace, open, open_popover) in views {
+            let scene = Scene::new(format!("{view} {name}"), false, workspace).prepared(
+                move |wb, path, cx| {
+                    power(wb, path, cx);
+                    if open_popover {
+                        wb.toggle_menu(Menu::KeepAwake, cx);
+                    }
+                },
+            );
             scenes.push(match open {
                 Some(open) => scene.opened(open),
                 None => scene,
