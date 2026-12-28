@@ -507,6 +507,9 @@ impl Core {
                 running.folder = None;
                 running.prompt_files = None;
             }
+            running
+                .idle
+                .retain_acknowledged_terminals(|terminal| state.terminals.contains_key(terminal));
             running.state = state;
             running.idle.touch();
         } else {

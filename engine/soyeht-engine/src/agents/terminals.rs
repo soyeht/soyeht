@@ -165,8 +165,28 @@ impl Terminal {
 }
 
 impl Core {
+    /// The process of the inline terminal `id` and the offset to read it from. `None` for one that
+    /// has not started, and for one that ended: its final position is acknowledged once. Nothing is
+    /// copied, because an ended terminal stays until the harness releases it.
+    fn terminal_to_read(&mut self, pane: &str, id: &str) -> Result<Option<(String, u64)>> {
+        let linked = self.ptyd.is_some();
+        let running = errors::invariant(self.agents.get_mut(pane), "Agent runtime disappeared")?;
+        let Some(terminal) = running.state.terminals.get(id) else {
+            return Ok(None);
+        };
+        let (Some(instance_id), seq) = (terminal.instance_id.clone(), terminal.next) else {
+            return Ok(None);
+        };
+        if terminal.exit_code.is_none() {
+            return Ok(Some((instance_id, seq)));
+        }
+        if linked && running.idle.acknowledge_ended_terminal(id) {
+            self.send_later(Request::Ack { instance_id, seq });
+        }
+        Ok(None)
+    }
+
     pub fn poll_agent_terminals(&mut self, pane: &str) -> Result<()> {
-        let releasing = releasing_terminals(&self.store, pane)?;
         let ids: Vec<_> = self
             .agents
             .require(pane)?
@@ -175,27 +195,26 @@ impl Core {
             .keys()
             .cloned()
             .collect();
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let releasing = releasing_terminals(&self.store, pane)?;
         for id in ids {
             if releasing.contains(&id) {
                 continue;
             }
-            let mut state = self.agent_state(pane)?;
-            let saved = self.pane(pane)?.stored.clone();
-            let mut terminal = state.terminals[&id].clone();
-            let Some(instance_id) = terminal.instance_id.clone() else {
+            let Some((instance_id, next)) = self.terminal_to_read(pane, &id)? else {
                 continue;
             };
-            if terminal.exit_code.is_some() {
-                self.send_later(Request::Ack {
-                    instance_id,
-                    seq: terminal.next,
-                });
-                continue;
-            }
             // The read waits for the supervisor off the lock (ADR 0119): with none ready the
             // terminal waits for the next tick.
             let owner = crate::read_ahead::agent_terminal(pane, &id);
-            let Some(read) = self.take_read(&owner, &instance_id, terminal.next, true)? else {
+            let Some(read) = self.take_read(&owner, &instance_id, next, true)? else {
+                continue;
+            };
+            let mut state = self.agent_state(pane)?;
+            let saved = self.pane(pane)?.stored.clone();
+            let Some(mut terminal) = state.terminals.get(&id).cloned() else {
                 continue;
             };
             let output = read.output;
@@ -504,5 +523,40 @@ mod tests {
             assert!(message.complete);
             crate::test_paths::remove_after(core, root);
         }
+    }
+
+    #[test]
+    fn an_ended_terminal_is_acknowledged_once_without_cloning_state() {
+        let (mut core, root) = core_with_agent(&[]);
+        let mut ended = empty_terminal("t1-key");
+        (ended.exit_code, ended.next) = (Some(0), 42);
+        let terminals = &mut core.agents.get_mut("agent").unwrap().state.terminals;
+        terminals.insert("t1".into(), ended.clone());
+        let acks = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = std::sync::Arc::clone(&acks);
+        core.link_supervisor(Box::new(Answering(move |request| {
+            if let Request::Ack { seq, .. } = request {
+                seen.lock().unwrap().push(seq);
+            }
+            Ok(Response::Ok)
+        })));
+        let clones = crate::agents::idle::tests::CLONES.with(std::cell::Cell::get);
+        for _ in 0..4 {
+            core.poll_agent_terminals("agent").unwrap();
+        }
+        assert_eq!(*acks.lock().unwrap(), [42]);
+        let after = crate::agents::idle::tests::CLONES.with(std::cell::Cell::get);
+        assert_eq!(after - clones, 0);
+        // Removing the terminal drops its remembered acknowledgement so the set cannot grow.
+        let mut state = core.agent_state("agent").unwrap();
+        state.terminals.remove("t1");
+        let saved = core.pane("agent").unwrap().stored.clone();
+        core.commit_agent(saved, state, Changes::default(), None, json!({}))
+            .unwrap();
+        let terminals = &mut core.agents.get_mut("agent").unwrap().state.terminals;
+        terminals.insert("t1".into(), ended);
+        core.poll_agent_terminals("agent").unwrap();
+        assert_eq!(*acks.lock().unwrap(), [42, 42]);
+        crate::test_paths::remove_after(core, root);
     }
 }

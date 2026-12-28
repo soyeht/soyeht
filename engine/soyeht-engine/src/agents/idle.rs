@@ -31,6 +31,8 @@ pub struct Idle {
     quiet_until_ms: Option<i64>,
     /// The last output position confirmed to the supervisor.
     acknowledged: Option<(String, u64)>,
+    /// Ended inline terminals whose final position has been acknowledged to the supervisor.
+    acknowledged_terminals: BTreeSet<String>,
     /// Supervisor processes already told to close; a close is sent once.
     closed: BTreeSet<String>,
     /// The pace of the closes of the processes this agent retired, while the supervisor refuses
@@ -96,6 +98,16 @@ impl Idle {
         }
         self.acknowledged = Some(position);
         true
+    }
+
+    /// True once per ended inline terminal; forgotten when the terminal leaves the state.
+    pub(crate) fn acknowledge_ended_terminal(&mut self, terminal_id: &str) -> bool {
+        self.acknowledged_terminals.insert(terminal_id.to_owned())
+    }
+
+    /// Drops acknowledged terminals that are no longer in the agent's state.
+    pub(crate) fn retain_acknowledged_terminals(&mut self, keep: impl Fn(&str) -> bool) {
+        self.acknowledged_terminals.retain(|id| keep(id));
     }
 
     pub(crate) fn revision(&self) -> u64 {

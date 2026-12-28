@@ -743,3 +743,14 @@ fn the_version_of_an_npm_install_is_read_once_and_stays_while_the_pane_prints() 
     assert_eq!(version(&rig).as_deref(), Some("2.2.6"));
     rig.finish();
 }
+
+#[test]
+fn closing_a_pane_removes_it_from_printed_even_when_nobody_watches() {
+    let mut rig = Rig::new();
+    let (pane, _) = rig.terminal("shell");
+    rig.core.foreground_mut().note_output(&pane);
+    assert!(rig.core.foreground().printed.contains(&pane));
+    rig.core.finish_close(&pane).unwrap();
+    assert!(!rig.core.foreground().printed.contains(&pane));
+    rig.finish();
+}

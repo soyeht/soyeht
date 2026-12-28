@@ -109,15 +109,23 @@ pub(super) fn apply_recent_migrations(tx: &Transaction<'_>, version: u32) -> Res
         tx.execute_batch(include_str!("../../migrations/043-terminal-messages.sql"))?;
     }
     if version < 44 {
-        // A database built by a test from a few tables has no history to index.
-        if has_table(tx, "editor_file_versions")? {
-            tx.execute_batch(include_str!(
-                "../../migrations/044-editor-history-sizes.sql"
-            ))?;
-        }
-        tx.execute_batch("PRAGMA user_version = 44;")?;
+        let sql = include_str!("../../migrations/044-editor-history-sizes.sql");
+        index_table(tx, "editor_file_versions", sql, 44)?;
+    }
+    if version < 45 {
+        let sql = include_str!("../../migrations/045-agent-requests-prune.sql");
+        index_table(tx, "agent_requests", sql, 45)?;
     }
     Ok(())
+}
+
+/// Applies the migration to `version` that indexes `table`. A database built by a test from a few
+/// tables may not have it.
+fn index_table(tx: &Transaction<'_>, table: &str, sql: &str, version: u32) -> Result<()> {
+    if has_table(tx, table)? {
+        tx.execute_batch(sql)?;
+    }
+    Ok(tx.execute_batch(&format!("PRAGMA user_version = {version};"))?)
 }
 
 fn has_table(tx: &Transaction<'_>, table: &str) -> Result<bool> {
