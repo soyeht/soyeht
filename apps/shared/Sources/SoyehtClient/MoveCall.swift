@@ -93,8 +93,11 @@ struct MoveCall: Sendable {
         if let remaining = left {
           if remaining == 0 { return .failure(.failed(failure)) }
           left = remaining - 1
+          await time.pause(moveRetryPause)
+        } else {
+          let time = time
+          await control.run { await time.pause(moveRetryPause) }
         }
-        await time.pause(moveRetryPause)
       }
     }
   }
@@ -155,9 +158,14 @@ struct MoveCall: Sendable {
     let machine = carrier.party(end).machine
     while true {
       if control.isCancelled { return .failure(.person) }
-      while let update = await machine.nextUpdate(moveId: moveId, within: updateWait) {
+      while !control.isCancelled,
+        let update = await control.run({
+          await machine.nextUpdate(moveId: moveId, within: updateWait)
+        })
+      {
         if let found = decide(MoveSeen(update)) { return .success(found) }
       }
+      if control.isCancelled { return .failure(.person) }
       switch await status(end, moveId, .patient) {
       case .failure(let halt): return .failure(halt)
       case .success(.some(let info)):

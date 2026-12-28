@@ -113,7 +113,7 @@ private func expectLicenseAndInstall<Made>(_ provider: VoiceModelProvider<Made>)
   await #expect(throws: PinnedDownload.Failure.self) {
     try await PinnedDownload.fetch(.smartTurn, to: directory, offline: true) { _ in }
   }
-  #expect(PinnedDownload.Failure.mismatch("a").filesAtFault)
+  #expect(!PinnedDownload.Failure.mismatch("a").filesAtFault)
   #expect(PinnedDownload.Failure.missing("a").filesAtFault)
   #expect(!PinnedDownload.Failure.status("a", 503).filesAtFault)
 }

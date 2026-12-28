@@ -13,11 +13,10 @@ use soyeht_platform::{
 use soyeht_process::curl::{self, Request};
 use std::{io::Read as _, path::Path, time::Duration};
 
-/// How long a download may take: two minutes and, for each 256 KiB of the file, a second (a
-/// connection of two megabits at the least); and how many redirects it may follow (the host of a
-/// file sends it from another address).
+/// How long a download may take: two minutes and, for each 16 KiB of the file, a second; and how
+/// many redirects it may follow (the host of a file sends it from another address).
 const DOWNLOAD_BASE_SECONDS: u64 = 120;
-const DOWNLOAD_BYTES_PER_SECOND: u64 = 256 << 10;
+const DOWNLOAD_BYTES_PER_SECOND: u64 = 16 << 10;
 pub const REDIRECTS: u32 = 5;
 
 /// Why a file did not install.
@@ -84,6 +83,7 @@ impl Fetch for Curl {
             .map_err(|_| InstallError::Fetch)?
             .https_only()
             .follow_redirects(REDIRECTS)
+            .ends_when_stalled()
             .send(
                 &curl::system_program(),
                 Duration::from_secs(download_seconds(limit)),
@@ -384,7 +384,7 @@ mod tests {
     #[test]
     fn a_download_has_the_time_its_size_needs() {
         assert_eq!(download_seconds(0), 120);
-        // A decoder of 157 MB gets about ten minutes more than a file of a few kilobytes.
-        assert!((700..800).contains(&download_seconds(157_000_000 + 1)));
+        // A decoder of 157 MB at 16 KiB/s gets about 9700 seconds, enough for a slow line.
+        assert!((9600..9800).contains(&download_seconds(157_000_000 + 1)));
     }
 }

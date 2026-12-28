@@ -3,13 +3,16 @@
 //! window's thread and keeps the person's choice among the device's own.
 
 use crate::workbench::Workbench;
-use gpui::{AppContext as _, Context};
+use gpui::{AppContext as _, Context, Task};
 use soyeht_client::{
     local_preferences::LocalPreferences,
     update::{self, Updates},
 };
-use soyeht_protocol::update_policy::CHECK_INTERVAL_SECONDS;
-use std::time::Duration;
+use soyeht_protocol::{
+    update::Checked,
+    update_policy::{CHECK_INTERVAL_SECONDS, CHECK_RETRY_SECONDS, Failure},
+};
+use std::{sync::Arc, time::Duration};
 
 impl Workbench {
     /// Reads the person's choice and starts the daily check. Called once, when the window opens.
@@ -20,16 +23,37 @@ impl Workbench {
         };
         // An unreadable preferences file may have had updates turned off: do not check on our own.
         self.updates = Updates::new(readable && saved.checks_for_updates(), saved.update_floor());
+        self.spawn_update_loop(cx, update::check);
+    }
+
+    fn spawn_update_loop(
+        &mut self,
+        cx: &mut Context<Self>,
+        check: impl Fn(u64) -> Result<Checked, Failure> + Send + Sync + 'static,
+    ) {
+        let check = Arc::new(check);
         self.update_loop = Some(cx.spawn(async move |this, cx| {
             loop {
-                if this
-                    .update(cx, |this, cx| this.run_update_check(cx))
-                    .is_err()
-                {
+                let Ok(task) = this.update(cx, |this, cx| {
+                    let check = Arc::clone(&check);
+                    this.start_update_check(cx, move |floor| check(floor))
+                }) else {
                     break;
+                };
+                if let Some(task) = task {
+                    task.await;
                 }
+                let Ok(seconds) = this.update(cx, |this, _| {
+                    if this.updates.last_failed() {
+                        CHECK_RETRY_SECONDS
+                    } else {
+                        CHECK_INTERVAL_SECONDS
+                    }
+                }) else {
+                    break;
+                };
                 cx.background_executor()
-                    .timer(Duration::from_secs(CHECK_INTERVAL_SECONDS))
+                    .timer(Duration::from_secs(seconds))
                     .await;
             }
         }));
@@ -37,22 +61,31 @@ impl Workbench {
 
     /// Asks now, unless the check is off or one is already running.
     pub(crate) fn run_update_check(&mut self, cx: &mut Context<Self>) {
+        if let Some(task) = self.start_update_check(cx, update::check) {
+            task.detach();
+        }
+    }
+
+    fn start_update_check(
+        &mut self,
+        cx: &mut Context<Self>,
+        check: impl FnOnce(u64) -> Result<Checked, Failure> + Send + 'static,
+    ) -> Option<Task<()>> {
         if !self.updates.begin() {
-            return;
+            return None;
         }
         cx.notify();
         let floor = self.updates.floor();
-        let work = cx.background_spawn(async move { update::check(floor) });
-        cx.spawn(async move |this, cx| {
+        let work = cx.background_spawn(async move { check(floor) });
+        Some(cx.spawn(async move |this, cx| {
             let result = work.await;
-            // Once the window is gone the update fails, and nobody waits for the answer.
-            this.update(cx, |this, cx| {
+            // ignored: once the window is gone the update fails, and nobody waits for the answer.
+            let _ = this.update(cx, |this, cx| {
                 this.updates.finish(result);
                 this.keep_update_floor();
                 cx.notify();
-            })
-        })
-        .detach();
+            });
+        }))
     }
 
     /// Writes the highest sequence number read to the device's own choices when it rose.

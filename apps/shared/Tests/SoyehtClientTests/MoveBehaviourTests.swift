@@ -34,6 +34,20 @@ private final class Told: Sendable {
   }
 }
 
+/// An engine a move never copies anything with.
+private protocol PartlessMachine: MoveMachine {}
+
+extension PartlessMachine {
+  var capabilities: [String]? { ["session-move"] }
+  func upload(_ method: RequestMethod, _ params: JsonValue, bytes: Data) async throws -> JsonValue {
+    throw MoveMachineFailure.invalid("unexpected")
+  }
+  func download(_ method: RequestMethod, _ params: JsonValue) async throws -> (JsonValue, Data) {
+    throw MoveMachineFailure.invalid("unexpected")
+  }
+  func preparedManifest(moveId: String) -> MoveManifest? { nil }
+}
+
 @Suite("The carrier's behaviour the vector cannot say")
 struct MoveBehaviourTests {
   @Test("no more parts are in flight than the policy allows, and that many are")
@@ -43,6 +57,36 @@ struct MoveBehaviourTests {
     let outcome = await act(moveCarrier(rig), rig, scenario, "run")
     #expect(outcome["kind"].string == "moved")
     #expect(rig.world.counters.withLock { $0.mostInFlight } == Int(ClientPolicy.movePartsInFlight))
+  }
+
+  @Test("a cancel ends the parts in flight at once")
+  func cancelEndsTheParts() async throws {
+    let (rig, scenario) = try makeRig()
+    rig.world.readTakes.withLock { $0 = .seconds(3600) }
+    let control = MoveControl()
+    let choice = moveChoice(scenario)
+    let run = Task { await moveCarrier(rig).run(control, choice) }
+    while rig.world.counters.withLock({ $0.inFlight }) < Int(ClientPolicy.movePartsInFlight) {
+      await Task.yield()
+    }
+    control.cancel()
+    guard case .stopped = await run.value else {
+      Issue.record("the run did not stop")
+      return
+    }
+    #expect(calls(rig, containing: "move.part.get") == Int(ClientPolicy.movePartsInFlight))
+  }
+
+  @Test("a part that fails for good ends the other part in flight at once")
+  func failureEndsTheOtherPart() async throws {
+    let (rig, scenario) = try makeRig(
+      """
+      {"faults": [{"on": "source move.part.get git 0", "do": "gone", "times": 1}]}
+      """)
+    rig.world.readTakes.withLock { $0 = .seconds(3600) }
+    let outcome = await act(moveCarrier(rig), rig, scenario, "run")
+    #expect(outcome["kind"].string != "moved")
+    #expect(calls(rig, containing: "move.part.get") <= Int(ClientPolicy.movePartsInFlight))
   }
 
   @Test("a part is tried again as often as the policy allows and no more")
@@ -170,9 +214,8 @@ struct MoveBehaviourTests {
 
   @Test("a target that regresses from starting to arrived retries once with a new key then pauses")
   func startRegressionRetriesOnceWithNewKey() async throws {
-    final class RegressingTarget: MoveMachine {
+    final class RegressingTarget: PartlessMachine {
       let keys = OSAllocatedUnfairLock(initialState: [String]())
-      var capabilities: [String]? { ["session-move"] }
       func call(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
         switch method {
         case .moveStart:
@@ -185,14 +228,7 @@ struct MoveBehaviourTests {
         default: throw MoveMachineFailure.invalid("unexpected \(method)")
         }
       }
-      func upload(_ method: RequestMethod, _ params: JsonValue, bytes: Data) async throws
-        -> JsonValue
-      { throw MoveMachineFailure.invalid("unexpected") }
-      func download(_ method: RequestMethod, _ params: JsonValue) async throws
-        -> (JsonValue, Data)
-      { throw MoveMachineFailure.invalid("unexpected") }
       func nextUpdate(moveId: String, within: Duration) async -> MoveUpdatedEvent? { nil }
-      func preparedManifest(moveId: String) -> MoveManifest? { nil }
     }
 
     let (rig, scenario) = try makeRig("{\"start\": {\"source\": \"committed\"}}")
@@ -310,5 +346,48 @@ struct MoveInboxTests {
     inbox.accept(.moveUpdated, update("b", "prepared"))
     #expect(await waiting.value == nil)
     #expect(await inbox.next(moveId: "b", within: .zero) != nil)
+  }
+
+  @Test("cancelling a waiting task wakes next immediately without losing later updates")
+  func cancelWakesNext() async throws {
+    let inbox = MoveInbox()
+    let waiting = Task { await inbox.next(moveId: "a", within: .seconds(30)) }
+    try await parked(on: inbox)
+    waiting.cancel()
+    #expect(await waiting.value == nil)
+    #expect(inbox.waitingCount == 0)
+    inbox.accept(.moveUpdated, update("a", "prepared"))
+    let later = await inbox.next(moveId: "a", within: .zero)
+    #expect(later?.state == .prepared)
+  }
+
+  @Test("cancelling MoveControl wakes waitFor parked on MoveInbox.next")
+  func controlCancelWakesWaitFor() async throws {
+    final class InboxMachine: PartlessMachine {
+      let inbox = MoveInbox()
+      func call(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
+        throw MoveMachineFailure.invalid("unexpected \(method)")
+      }
+      func nextUpdate(moveId: String, within: Duration) async -> MoveUpdatedEvent? {
+        await inbox.next(moveId: moveId, within: .seconds(30))
+      }
+    }
+
+    let machine = InboxMachine()
+    let party = MoveParty(machine: machine, peer: MovePeer(engineId: "e-1", name: "mac"))
+    let carrier = MoveCarrier(source: party, target: party, time: MoveSystemTime()) { _ in }
+    let control = MoveControl()
+    let call = MoveCall(carrier: carrier, control: control)
+    let waiting = Task {
+      await call.waitFor(.source, "move-1") { _ in nil as Int? }
+    }
+    try await parked(on: machine.inbox)
+    control.cancel()
+    let result = await waiting.value
+    guard case .failure(.person) = result else {
+      Issue.record("expected .failure(.person), got \(result)")
+      return
+    }
+    #expect(machine.inbox.waitingCount == 0)
   }
 }

@@ -121,8 +121,9 @@ default, and the first request is made at launch without asking: that is an owne
 
 ## 6. When a client asks
 
-At start, then every `check.intervalSeconds` (a day) while it runs, and when the person presses
-"Check now". One check runs at a time. The fetch has `check.timeoutSeconds` (20), opens its connection in
+At start, then every `check.intervalSeconds` (a day) while it runs, `check.retrySeconds` (an hour)
+after a check that failed, and when the person presses "Check now". A check that fails leaves the
+offer an earlier one found where it was. One check runs at a time. The fetch has `check.timeoutSeconds` (20), opens its connection in
 `check.connectSeconds` (10) and follows at most `check.maxRedirects` (5), over HTTPS only. The
 switch "Check for updates automatically" is on by default, per device (the desktop's local
 preferences file `client-preferences.json`, the Mac's user defaults), and when it is off nothing is

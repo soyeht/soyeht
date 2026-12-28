@@ -2,7 +2,7 @@
 // pinned to the edges, and the visible text and links. It runs in an isolated script world, so the
 // page cannot see this function or what it keeps, and it only reads: no event, no node, no global
 // of the page's own is touched.
-(function (collect, linkCap) {
+(function (collect, linkCap, textBytes, fieldBytes) {
   "use strict";
   const root = document.body || document.documentElement;
   const doc = document.scrollingElement || document.documentElement;
@@ -70,6 +70,12 @@
   }
   if (!collect) return JSON.stringify(state);
 
+  // What one screen gives is bounded here, before it is copied to the client: a page may hold a text
+  // of any size.
+  const encoder = new TextEncoder();
+  const buffer = new Uint8Array(textBytes);
+  let left = textBytes;
+  state.capped = false;
   const skipped = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE"]);
   const displays = new Map();
   const hidden = new Map();
@@ -101,23 +107,31 @@
     if (box.width <= 0 || box.height <= 0 || isHidden(parent)) continue;
     const block = blockOf(node);
     let group = groups.get(block);
-    if (!group) { group = { parts: [], top: box.top, hit: false }; groups.set(block, group); }
-    group.parts.push(node.nodeValue);
+    if (!group) { group = { parts: [], room: textBytes, top: box.top, hit: false }; groups.set(block, group); }
+    group.parts.push(node.nodeValue.slice(0, Math.max(0, group.room)));
+    group.room -= node.nodeValue.length;
     if (within(box)) group.hit = true;
   }
-  state.capped = visited >= 40000;
+  if (visited >= 40000) state.capped = true;
   for (const [block, group] of groups) {
     if (!group.hit) continue;
-    const text = group.parts.join("").replace(/\s+/g, " ").trim();
+    const all = group.parts.join("").replace(/\s+/g, " ").trim();
+    const fits = encoder.encodeInto(all, buffer.subarray(0, left));
+    const text = all.slice(0, fits.read);
+    if (group.room < 0 || fits.read < all.length) state.capped = true;
+    left = Math.max(0, left - fits.written - 1);
     if (text) state.blocks.push({ y: Math.round(group.top + area.scrollTop), text, pinned: pinned(block) });
   }
+  let anchors = 0;
   for (const anchor of document.querySelectorAll("a[href]")) {
+    if (++anchors > 20000) { state.capped = true; break; }
     if (typeof anchor.href !== "string" || !/^https?:/i.test(anchor.href)) continue;
     const box = anchor.getBoundingClientRect();
     if (box.width <= 0 || box.height <= 0 || !within(box) || isHidden(anchor)) continue;
     const label = anchor.getAttribute("aria-label") || anchor.innerText || anchor.title ||
       (anchor.querySelector("img[alt]") || {}).alt || "";
-    state.links.push({ text: String(label).replace(/\s+/g, " ").trim(), href: anchor.href });
+    if (anchor.href.length > fieldBytes) { state.capped = true; continue; }
+    state.links.push({ text: String(label).slice(0, fieldBytes).replace(/\s+/g, " ").trim(), href: anchor.href });
     if (state.links.length >= linkCap) break;
   }
   // Half of a character the text was cut in, or that the page itself holds, is not text: the

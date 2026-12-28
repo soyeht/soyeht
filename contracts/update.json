@@ -45,6 +45,7 @@
   },
   "check": {
     "intervalSeconds": 86400,
+    "retrySeconds": 3600,
     "timeoutSeconds": 20,
     "connectSeconds": 10,
     "maxRedirects": 5,

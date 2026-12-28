@@ -235,23 +235,32 @@ impl CloudProviders {
             vault: Arc::clone(&self.vault),
             transport: Arc::new(CurlTransport::new(self.uploads.clone())),
         };
-        let mut lines = Vec::new();
-        if configuration.transcribes() {
-            let silence = vec![0.0_f32; soyeht_voice::SAMPLE_RATE];
-            lines.push(line(
-                "Hearing",
-                requests.transcribe(&silence, None, &[]).map(drop),
-            ));
-        }
-        if configuration.speaks() {
-            let voice = configuration.voices.first().map(String::as_str);
-            lines.push(line(
-                "Voice",
-                requests.speak(HELLO, voice, NORMAL_PACE).map(drop),
-            ));
-        }
-        lines
+        test_requests(&requests)
     }
+}
+
+fn test_requests(requests: &CloudRequests) -> Vec<TestLine> {
+    let mut lines = Vec::new();
+    let mut network_failure = None;
+    if requests.configuration.transcribes() {
+        let silence = vec![0.0_f32; soyeht_voice::SAMPLE_RATE];
+        let result = requests.transcribe(&silence, None, &[]).map(drop);
+        if let Err(error @ (CloudSpeechError::Unreachable | CloudSpeechError::TimedOut)) = &result {
+            network_failure = Some(error.clone());
+        }
+        lines.push(line("Hearing", result));
+    }
+    if requests.configuration.speaks() {
+        let result = match network_failure {
+            Some(error) => Err(error),
+            None => {
+                let voice = requests.configuration.voices.first().map(String::as_str);
+                requests.speak(HELLO, voice, NORMAL_PACE).map(drop)
+            }
+        };
+        lines.push(line("Voice", result));
+    }
+    lines
 }
 
 fn line(what: &'static str, result: Result<(), CloudSpeechError>) -> TestLine {
@@ -377,6 +386,62 @@ mod tests {
         let (kind, sentence) = lines[0].problem.clone().unwrap();
         assert_eq!(kind, "unreachable");
         assert_eq!(sentence, "The provider could not be reached.");
+    }
+
+    #[test]
+    fn a_network_failure_on_hearing_skips_voice_while_other_failures_still_ask_it() {
+        use soyeht_voice_providers::{Post, Reply, Transport};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct FakeTransport {
+            calls: AtomicUsize,
+            answer: Result<u16, CloudSpeechError>,
+        }
+        impl Transport for FakeTransport {
+            fn post(&self, _: &Post) -> Result<Reply, CloudSpeechError> {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                self.answer.clone().map(|status| Reply {
+                    status,
+                    body: Vec::new(),
+                })
+            }
+        }
+
+        let scratch = Scratch::new("skip-voice");
+        let vault: Arc<dyn ProviderKeyVault> = Arc::new(soyeht_voice_providers::FileKeyVault::new(
+            scratch.0.join("keys"),
+        ));
+        let configuration = CloudSpeechConfiguration {
+            id: "cloud.both".to_owned(),
+            name: "Both".to_owned(),
+            base_url: "http://127.0.0.1:8080/v1".to_owned(),
+            requires_key: false,
+            transcription_model: Some("listen-1".to_owned()),
+            speech_model: Some("speak-1".to_owned()),
+            voices: vec!["river".to_owned()],
+            languages: vec!["en".to_owned()],
+            terms_url: None,
+        };
+        for (answer, asked) in [
+            (Err(CloudSpeechError::Unreachable), 1),
+            (Err(CloudSpeechError::TimedOut), 1),
+            (Ok(404), 2),
+        ] {
+            let transport = Arc::new(FakeTransport {
+                calls: AtomicUsize::new(0),
+                answer,
+            });
+            let lines = test_requests(&CloudRequests {
+                configuration: configuration.clone(),
+                vault: Arc::clone(&vault),
+                transport: transport.clone(),
+            });
+            assert_eq!(transport.calls.load(Ordering::Relaxed), asked);
+            assert_eq!(lines.len(), 2);
+            assert_eq!((lines[0].what, lines[1].what), ("Hearing", "Voice"));
+            assert!(lines[0].problem.is_some());
+            assert_eq!(lines[0].problem, lines[1].problem);
+        }
     }
 }
 

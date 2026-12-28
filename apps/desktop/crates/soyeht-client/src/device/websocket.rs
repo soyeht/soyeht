@@ -7,7 +7,7 @@
 
 use crate::{Error, Result, transport::Link};
 use soyeht_platform::local::End as _;
-use soyeht_protocol::{frame::Frame, limits};
+use soyeht_protocol::{client_policy, frame::Frame, limits};
 use std::{
     io::{self, Cursor, Read, Write},
     net::{SocketAddr, TcpStream},
@@ -16,18 +16,28 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tungstenite::{Message, protocol::WebSocketConfig};
 
 /// How long the socket thread waits for the engine before it looks at what is queued to send. It is
 /// the delay a keystroke can wait; the thread sleeps in the kernel between reads.
 const POLL: Duration = Duration::from_millis(10);
+/// How long the thread waits for the frame that follows the one it sent, and how many it sends
+/// before it reads again.
+const NEXT_FRAME: Duration = Duration::from_millis(1);
+const FRAMES_IN_A_ROW: usize = 16;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const WRITE_TIMEOUT: Duration = Duration::from_millis(client_policy::REQUEST_TIMEOUT_MS);
 
 /// Connects and opens the WebSocket.
 pub(crate) fn connect(address: SocketAddr) -> Result<Link> {
-    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)?;
+    connect_with(address, CONNECT_TIMEOUT)
+}
+
+fn connect_with(address: SocketAddr, timeout: Duration) -> Result<Link> {
+    let deadline = Instant::now() + timeout;
+    let stream = TcpStream::connect_timeout(&address, timeout)?;
     stream.set_nodelay(true)?;
     let shutdown = stream.try_clone()?;
     let largest = (limits::ATTACHMENT_HEADER_BYTES + limits::ATTACHMENT_PAYLOAD_BYTES + 5)
@@ -35,21 +45,41 @@ pub(crate) fn connect(address: SocketAddr) -> Result<Link> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(largest))
         .max_frame_size(Some(largest));
+    let bounded = Bounded {
+        stream,
+        deadline: Some(deadline),
+    };
     let (mut socket, _) =
-        tungstenite::client::client_with_config(format!("ws://{address}/"), stream, Some(config))
+        tungstenite::client::client_with_config(format!("ws://{address}/"), bounded, Some(config))
             .map_err(|_| Error::Disconnected)?;
-    socket.get_ref().set_read_timeout(Some(POLL))?;
+    socket.get_mut().deadline = None;
+    socket.get_ref().stream.set_read_timeout(Some(POLL))?;
+    socket
+        .get_ref()
+        .stream
+        .set_write_timeout(Some(WRITE_TIMEOUT))?;
     let (incoming, inbox) = mpsc::channel::<Vec<u8>>();
     let (outgoing, outbox) = mpsc::channel::<Message>();
+    let (ack, sent) = mpsc::channel::<()>();
     let closed = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&closed);
     std::thread::spawn(move || {
         while !flag.load(Ordering::Relaxed) {
-            if outbox
-                .try_iter()
-                .any(|message| socket.send(message).is_err())
-            {
-                break;
+            // An upload hands over its next frame once the last one is sent: wait for that one a
+            // moment, not for a whole read, and read between a few of them.
+            // ignored: nothing to send, or the writer is gone, which the read below notices.
+            let mut next = outbox.try_recv().ok();
+            let mut left = FRAMES_IN_A_ROW;
+            while let Some(message) = next {
+                if socket.send(message).is_err() || ack.send(()).is_err() {
+                    return;
+                }
+                left -= 1;
+                next = match left {
+                    0 => None,
+                    // ignored: no frame followed in time.
+                    _ => outbox.recv_timeout(NEXT_FRAME).ok(),
+                };
             }
             match socket.read() {
                 Ok(Message::Text(text)) => {
@@ -89,6 +119,7 @@ pub(crate) fn connect(address: SocketAddr) -> Result<Link> {
         }),
         writer: Box::new(Outbox {
             outgoing,
+            sent,
             pending: Vec::new(),
         }),
         close: Arc::new(move || {
@@ -96,6 +127,51 @@ pub(crate) fn connect(address: SocketAddr) -> Result<Link> {
             shutdown.end();
         }),
     })
+}
+
+/// Bounds every read and write of the opening to one shared deadline; once cleared, it passes
+/// straight through to the socket.
+struct Bounded {
+    stream: TcpStream,
+    deadline: Option<Instant>,
+}
+
+impl Bounded {
+    fn limit(&self) -> io::Result<Option<Duration>> {
+        let Some(deadline) = self.deadline else {
+            return Ok(None);
+        };
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .map(Some)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
+    }
+}
+
+impl Read for Bounded {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if let Some(left) = self.limit()? {
+            self.stream.set_read_timeout(Some(left))?;
+        }
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Bounded {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if let Some(left) = self.limit()? {
+            self.stream.set_write_timeout(Some(left))?;
+        }
+        self.stream.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(left) = self.limit()? {
+            self.stream.set_write_timeout(Some(left))?;
+        }
+        self.stream.flush()
+    }
 }
 
 /// The frames the engine sent, as the bytes of the local framing.
@@ -120,9 +196,10 @@ impl Read for Inbox {
     }
 }
 
-/// Collects the bytes of whole frames and queues each as a message when flushed.
+/// Collects the bytes of whole frames and sends each as a message when flushed.
 struct Outbox {
     outgoing: mpsc::Sender<Message>,
+    sent: mpsc::Receiver<()>,
     pending: Vec<u8>,
 }
 
@@ -149,6 +226,7 @@ impl Write for Outbox {
                 None => break,
             };
             self.outgoing.send(message).map_err(|_| gone())?;
+            self.sent.recv().map_err(|_| gone())?;
         }
         Ok(())
     }
@@ -229,5 +307,59 @@ mod tests {
         (link.close)();
         assert_eq!(Frame::read_from(&mut link.reader).unwrap(), None);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn the_opening_ends_at_the_deadline_even_when_bytes_trickle_in() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&done);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 101 ");
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(15));
+                if stream.write_all(b"a").is_err() {
+                    break;
+                }
+            }
+        });
+        let result = connect_with(address, Duration::from_millis(80));
+        done.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+        assert!(matches!(result, Err(Error::Disconnected)));
+    }
+
+    #[test]
+    fn outbox_blocks_on_a_silent_peer_and_fails_when_closed() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (done_tx, done_rx) = mpsc::channel::<()>();
+        let server = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let _socket = tungstenite::accept(stream).unwrap();
+            // ignored: the test ends by sending or dropping the channel.
+            let _ = done_rx.recv();
+        });
+        let mut link = connect(address).unwrap();
+        let close = Arc::clone(&link.close);
+        let closer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(80));
+            close();
+        });
+        let frame = Frame::Json(vec![b'a'; 64 * 1024]);
+        let mut failed = false;
+        for _ in 0..256 {
+            if frame.write_to(&mut link.writer).is_err() || link.writer.flush().is_err() {
+                failed = true;
+                break;
+            }
+        }
+        closer.join().unwrap();
+        // ignored: the server thread may already have exited.
+        let _ = done_tx.send(());
+        server.join().unwrap();
+        assert!(failed);
     }
 }

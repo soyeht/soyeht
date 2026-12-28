@@ -134,9 +134,11 @@ impl Walk<'_> {
     }
     fn screen(&self, collect: bool) -> Result<Screen, HostError> {
         let call = format!(
-            "{}({collect},{})",
+            "{}({collect},{},{},{})",
             SCRIPT.trim_end(),
-            limits::WEB_READ_LINKS * 4
+            limits::WEB_READ_LINKS * 4,
+            limits::WEB_READ_TEXT_BYTES,
+            limits::WEB_FIELD_BYTES,
         );
         let answer = self.page.run_script(&call)?;
         serde_json::from_str(&answer)
