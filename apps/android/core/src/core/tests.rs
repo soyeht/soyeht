@@ -309,20 +309,21 @@ fn send_prompt_answers_false_with_no_connection() {
 }
 
 #[test]
-fn a_question_can_be_answered_again_only_when_its_answer_failed() {
+fn a_question_can_be_answered_again_after_a_failure_or_a_new_snapshot() {
     let core = Core::new(Arc::new(Silent));
     let waiting = |core: &Core| !lock(&core.replica).answered.is_empty();
     // Nothing takes the answer: the question is as it was.
     core.answer_permission("a".to_owned(), "req".to_owned(), "allow".to_owned());
     assert!(!waiting(&core));
-    for failure in [
+    for reset in [
         problem(ErrorKind::NotFound),
         Event::Disconnected("lost".to_owned()),
+        Event::Connected(soyeht_client::Snapshot::default()),
     ] {
         lock(&core.replica).answered.insert("req".to_owned());
-        lock(&core.replica).take(Event::Connected(soyeht_client::Snapshot::default()));
+        lock(&core.replica).take(Event::Harnesses(Vec::new(), None));
         assert!(waiting(&core));
-        lock(&core.replica).take(failure);
+        lock(&core.replica).take(reset);
         assert!(!waiting(&core));
     }
 }

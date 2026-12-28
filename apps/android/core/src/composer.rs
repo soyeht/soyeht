@@ -85,6 +85,8 @@ pub struct HarnessChoices {
     /// There is an answer for a menu with nothing to offer (`none_text`): the harnesses were
     /// listed, or could not be read. Until then `loading_text` is said.
     pub loaded: bool,
+    /// Why the last check for agents failed, even when an earlier list is kept.
+    pub problem: Option<String>,
     /// What the menu says while the harnesses have not arrived, when there are none, and on its rescan
     /// entry; and the cancel of the confirmation (`x-clientPolicy`).
     pub loading_text: String,
@@ -158,6 +160,8 @@ pub(crate) fn harness_choices(state: &State, pane_id: &str) -> Option<HarnessCho
         HarnessList::Failed => client_policy::HARNESSES_LOAD_FAILED,
         HarnessList::Loading | HarnessList::Arrived => client_policy::HARNESSES_NONE,
     };
+    let problem = (list == HarnessList::Failed || state.harness_refresh_failed())
+        .then(|| client_policy::HARNESSES_LOAD_FAILED.to_owned());
     Some(HarnessChoices {
         title: client_policy::HARNESS_SWITCH_TITLE.to_owned(),
         handover: client_policy::HARNESS_SWITCH_HANDOVER.to_owned(),
@@ -172,6 +176,7 @@ pub(crate) fn harness_choices(state: &State, pane_id: &str) -> Option<HarnessCho
         more_title: harness_picker::MORE_TITLE.to_owned(),
         more: layout.more.into_iter().map(choice).collect(),
         loaded: list != HarnessList::Loading,
+        problem,
         loading_text: client_policy::HARNESSES_LOADING.to_owned(),
         none_text: none_text.to_owned(),
         rescan_text: client_policy::HARNESSES_RESCAN.to_owned(),
@@ -265,6 +270,18 @@ mod tests {
         let choices = harness_choices(&state, "a").unwrap();
         assert!(choices.loaded);
         assert_eq!(choices.none_text, client_policy::HARNESSES_LOAD_FAILED);
+    }
+
+    #[test]
+    fn a_rescan_that_fails_keeps_the_listed_harnesses_and_reports_the_failure() {
+        let mut state = state(json!({}));
+        state.apply(Event::HarnessesFailed);
+        let choices = harness_choices(&state, "a").unwrap();
+        assert!(!choices.sections.is_empty());
+        assert_eq!(
+            choices.problem.as_deref(),
+            Some(client_policy::HARNESSES_LOAD_FAILED)
+        );
     }
 
     #[test]
