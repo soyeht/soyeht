@@ -200,6 +200,20 @@ func draftWithLivePanesKeepsTheStoredTreeAndRejectsAnUnknownWorkspace() throws {
 }
 
 @Test @MainActor
+func draftWithLivePanesIncludesAPaneAddedSinceTheStoredTree() throws {
+  let stored = PaneLayoutState(tree: horizontalTree("a", "b"), mode: .custom)
+  let controller = PaneLayoutController(persist: PaneLayoutPersistProbe().persist)
+  controller.synchronize(workspaceId: "workspace", confirmed: stored)
+  let draft = try controller.beginDraft(
+    workspaceId: "workspace",
+    livePanes: [terminalPane("a"), terminalPane("b"), terminalPane("c")],
+    sizing: testSizing)
+
+  #expect(Set(draft.paneIdsInCanonicalOrder) == ["a", "b", "c"])
+  #expect(controller.presentation(for: "workspace")?.confirmed == stored)
+}
+
+@Test @MainActor
 func anAuthoritativeUpdateChangesConfirmationButNotQueuedPresentation() async throws {
   let probe = PaneLayoutPersistProbe()
   let controller = PaneLayoutController(persist: probe.persist)
