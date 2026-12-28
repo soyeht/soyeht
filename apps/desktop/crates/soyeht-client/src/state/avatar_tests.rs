@@ -449,3 +449,21 @@ fn an_agent_waits_while_its_own_permission_has_no_answer() {
     });
     assert!(waits(&state));
 }
+
+#[test]
+fn closing_or_losing_a_workspace_closes_its_avatar_settings_sheet() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    let choices = crate::avatar_settings::Choices::default();
+    state.open_avatar_settings("w1", &choices);
+    assert!(state.avatar_settings().is_some());
+    let closed = json!({"workspaceId": "w1"});
+    state.apply(crate::testing::event(EventName::WorkspaceClosed, closed));
+    assert!(state.avatar_settings().is_none());
+
+    state.open_avatar_settings("w2", &choices);
+    state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("w1")],
+        ..Snapshot::default()
+    }));
+    assert!(state.avatar_settings().is_none());
+}

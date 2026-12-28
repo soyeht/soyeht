@@ -126,8 +126,9 @@ private fun KeyCatcher(
     // The accent of a dead key, until the key it belongs to. This handler takes the keys before the
     // field does, so the field cannot join the two.
     var accent by remember { mutableIntStateOf(0) }
-    LaunchedEffect(keyboardRequests) {
-        focus.requestFocus()
+    val takeFocus = Board.shouldRequestTerminalFocus(model.keyboardWithheld, keyboardRequests)
+    LaunchedEffect(takeFocus, keyboardRequests) {
+        if (takeFocus) focus.requestFocus()
         if (keyboardRequests > 0) keyboard?.show()
     }
     BasicTextField(

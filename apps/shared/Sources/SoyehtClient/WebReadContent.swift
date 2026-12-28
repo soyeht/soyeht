@@ -62,9 +62,7 @@ public struct WebReadAccumulator: Sendable {
       truncated = true
       return nil
     }
-    var text = link.text
-    while text.utf8.count > ProtocolLimits.webTokenBytes { text.removeLast() }
-    return WebReadLink(text: text, href: link.href)
+    return WebReadLink(text: link.text.utf8Prefix(ProtocolLimits.webTokenBytes), href: link.href)
   }
 }
 
@@ -155,8 +153,8 @@ public enum WebReadAssembly {
     while true {
       let body = WebReadResult(
         paneId: "", navigationGeneration: String(generation),
-        title: String(title.prefix(ProtocolLimits.webTitleBytes)),
-        url: String(url.prefix(ProtocolLimits.webFieldBytes)), screens: UInt32(screens),
+        title: title.utf8Prefix(ProtocolLimits.webTitleBytes),
+        url: url.utf8Prefix(ProtocolLimits.webFieldBytes), screens: UInt32(screens),
         text: text, links: links, endOfPage: endOfPage, truncated: truncated, image: image)
       let encoded = try JSONEncoder().encode(body)
       if encoded.count + envelopeBytes <= ProtocolLimits.webReadBytes

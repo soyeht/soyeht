@@ -28,7 +28,7 @@ fun PaneBoard(model: AppModel, panes: List<PaneRow>, modifier: Modifier = Modifi
         val shown = if (plan.tabs) listOf(panes.firstOrNull { it.paneId == model.focusedPaneId } ?: Board.defaultFocus(panes) ?: panes.first()) else panes
         LaunchedEffect(shown.map { it.paneId }) { model.present(shown.map { it.paneId }.toSet()) }
         LaunchedEffect(panes.map { it.paneId }, model.focusedPaneId) {
-            Board.focusFor(panes, model.focusedPaneId)?.let { model.focus(it.paneId) }
+            Board.focusFor(panes, model.focusedPaneId)?.let { model.autoFocus(it.paneId) }
         }
         when {
             panes.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

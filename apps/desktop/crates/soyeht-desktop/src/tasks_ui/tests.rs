@@ -186,3 +186,32 @@ fn without_a_connection_a_comment_and_a_new_task_say_so_and_keep_the_text(cx: &m
         assert!(this.state.problem().is_some() && this.tasks_ui.form.is_some());
     });
 }
+
+#[gpui::test]
+fn a_workspace_or_task_that_goes_gives_the_keys_back(cx: &mut TestAppContext) {
+    testing::window(cx, false).update(cx, |this, cx| {
+        open_and_fill_task(this, cx);
+        let closed = crate::rename::tests::closed_elsewhere(EventName::WorkspaceClosed);
+        assert!(this.tasks_ui.answered(&closed[0]));
+
+        for id in ["WS-1", "WS-2"] {
+            let task = Event::Task(TaskUpdate::Changed(task_with_id(id)));
+            testing::tell(this, vec![task], cx);
+        }
+        this.open_task("w", "WS-1", cx);
+        let field = this.tasks_ui.open_comment().unwrap().field.clone();
+        field.update(cx, |f, cx| f.replace("keep me", cx));
+        this.open_task("w", "WS-2", cx);
+        // Reconnect with workspace "w" still open, but neither task present.
+        testing::tell(
+            this,
+            vec![Event::Connected(soyeht_client::Snapshot {
+                workspaces: this.state.workspaces().to_vec(),
+                ..soyeht_client::Snapshot::default()
+            })],
+            cx,
+        );
+        assert!(this.tasks_ui.selected.is_none());
+        assert!(!this.tasks_ui.comments.is_empty(), "what was typed stays");
+    });
+}

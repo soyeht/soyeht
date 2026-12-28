@@ -51,14 +51,14 @@ fun PaneCard(model: AppModel, row: PaneRow, outlined: Boolean, modifier: Modifie
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                     val tapped = waitForUpOrCancellation(PointerEventPass.Initial) != null
-                    if (tapped && model.focusedPaneId != row.paneId) model.focus(row.paneId)
+                    if (tapped) model.focus(row.paneId)
                 }
             }
             .clickable(
                 onClickLabel = row.name,
                 indication = null,
                 interactionSource = null,
-            ) { if (model.focusedPaneId != row.paneId) model.focus(row.paneId) }
+            ) { model.focus(row.paneId) }
             .padding(PaneLayout.paneCardInset.dp)
             .padding(horizontal = PaneInterior.phoneInset.dp),
     ) {
