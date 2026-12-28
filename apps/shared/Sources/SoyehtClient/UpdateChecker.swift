@@ -123,6 +123,7 @@ public final class UpdateChecker {
   @ObservationIgnored private let preferences: any ClientPreferenceStore
   @ObservationIgnored private let fetch: UpdateFetch
   @ObservationIgnored private let interval: Duration
+  @ObservationIgnored private let retry: Duration
   /// The clock a manifest's expiry is read against.
   @ObservationIgnored private let now: @Sendable () -> Date
   @ObservationIgnored private var loop: Task<Void, Never>?
@@ -135,12 +136,14 @@ public final class UpdateChecker {
     self.init(
       build: .current, keys: UpdatePolicy.publicKeys,
       preferences: UserDefaultsClientPreferenceStore(), fetch: fetchUpdateManifest,
-      interval: .seconds(UpdatePolicy.checkIntervalSeconds))
+      interval: .seconds(UpdatePolicy.checkIntervalSeconds),
+      retry: .seconds(UpdatePolicy.checkRetrySeconds))
   }
 
   public init(
     build: UpdateBuild?, keys: [UpdatePublicKey], preferences: any ClientPreferenceStore,
     fetch: @escaping UpdateFetch, interval: Duration,
+    retry: Duration = .seconds(UpdatePolicy.checkRetrySeconds),
     now: @escaping @Sendable () -> Date = Date.init
   ) {
     self.now = now
@@ -149,6 +152,7 @@ public final class UpdateChecker {
     self.preferences = preferences
     self.fetch = fetch
     self.interval = interval
+    self.retry = retry
     enabled = preferences.storedBool(forKey: Self.enabledKey) ?? true
   }
 
@@ -162,14 +166,20 @@ public final class UpdateChecker {
     return nil
   }
 
+  private var hasOffer: Bool {
+    if case .available = status { true } else { false }
+  }
+
   /// Starts the daily check; the first one runs at once. Calling it again does nothing.
   public func start() {
     guard loop == nil else { return }
     let interval = interval
+    let retry = retry
     loop = Task { [weak self] in
       while self != nil {
         await self?.checkNow()
-        do { try await Task.sleep(for: interval) } catch { break }
+        guard let delay = self.map({ $0.logged == nil ? interval : retry }) else { break }
+        do { try await Task.sleep(for: delay) } catch { break }
       }
     }
   }
@@ -178,10 +188,11 @@ public final class UpdateChecker {
     self.enabled = enabled
     preferences.set(enabled, forKey: Self.enabledKey)
     if enabled {
-      if inFlight { status = .checking }
+      if inFlight, !hasOffer { status = .checking }
       Task { await checkNow() }
     } else {
       status = .unknown
+      logged = nil
     }
   }
 
@@ -193,7 +204,7 @@ public final class UpdateChecker {
       return
     }
     inFlight = true
-    status = .checking
+    if !hasOffer { status = .checking }
     let floor = UInt64(max(preferences.integer(forKey: Self.sequenceKey) ?? 0, 0))
     let result = await Self.read(
       build: build, keys: keys, floor: floor, now: UpdateCheck.seconds(now()), fetch: fetch)
@@ -219,7 +230,7 @@ public final class UpdateChecker {
         }
       }
       logged = failure
-      status = .failed(failure)
+      if !hasOffer { status = .failed(failure) }
     }
   }
 

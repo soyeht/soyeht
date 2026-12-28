@@ -136,7 +136,8 @@ private func form(port: UInt16, path: String) -> CloudSpeechForm {
 {
   let (lines, seen) = try await checked(path: "/v1")
   #expect(lines.map(\.what) == ["Hearing", "Voice"] && lines.allSatisfy { $0.problem == nil })
-  #expect(seen.map(\.path) == ["/v1/audio/transcriptions", "/v1/audio/speech"])
+  #expect(Set(seen.map(\.path)) == ["/v1/audio/transcriptions", "/v1/audio/speech"])
+  #expect(seen.count == 2)
   #expect(seen.allSatisfy { $0.authorization == "Bearer sk-loopback-0123456789" })
 }
 
@@ -144,5 +145,68 @@ private func form(port: UInt16, path: String) -> CloudSpeechForm {
   let (lines, seen) = try await checked(path: "/moved/v1")
   #expect(lines.count == 2)
   #expect(lines.allSatisfy { $0.problem == CloudSpeechError.redirected.localizedDescription })
-  #expect(seen.map(\.path) == ["/moved/v1/audio/transcriptions", "/moved/v1/audio/speech"])
+  #expect(Set(seen.map(\.path)) == ["/moved/v1/audio/transcriptions", "/moved/v1/audio/speech"])
+  #expect(seen.count == 2)
+}
+
+private final class GatedTransport: SpeechHTTPTransport, @unchecked Sendable {
+  private let lock = NSLock()
+  private var seen = 0
+  private let gate: HeldGate
+
+  init(gate: HeldGate) { self.gate = gate }
+  var count: Int { lock.withLock { seen } }
+
+  func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+    lock.withLock { seen += 1 }
+    await gate.wait()
+    let url = request.url!
+    let body =
+      url.path.hasSuffix("/speech")
+      ? WaveAudio.encode([0.1], sampleRate: 16_000)
+      : Data(#"{"text":"ok"}"#.utf8)
+    let response = HTTPURLResponse(
+      url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    return (body, response)
+  }
+}
+
+@MainActor private func gatedStore(_ name: String) throws -> (
+  store: CloudSpeechStore, id: String, gate: HeldGate, transport: GatedTransport
+) {
+  let gate = HeldGate()
+  let transport = GatedTransport(gate: gate)
+  let store = CloudSpeechStore(
+    defaults: scratchDefaults(name), vault: MemoryProviderKeyVault(), transport: transport)
+  let id = try #require(store.add(form(port: 8880, path: "/v1")))
+  return (store, id, gate, transport)
+}
+
+@MainActor @Test func checkAsksHearingAndVoiceAtTheSameTimeInOrder() async throws {
+  let (store, id, gate, transport) = try gatedStore("concurrent")
+  let checking = Task { await store.check(id) }
+  let deadline = ContinuousClock.now + .seconds(30)
+  while transport.count < 2 && ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  let bothStarted = transport.count == 2
+  await gate.open()
+  await checking.value
+  #expect(bothStarted)
+  guard case .finished(let lines) = store.checks[id] else {
+    Issue.record("expected finished check")
+    return
+  }
+  #expect(lines.map(\.what) == ["Hearing", "Voice"] && lines.allSatisfy { $0.problem == nil })
+}
+
+@MainActor @Test func removingAProviderMidCheckDoesNotWriteChecksAgain() async throws {
+  let (store, id, gate, transport) = try gatedStore("remove-mid-check")
+  let checking = Task { await store.check(id) }
+  while transport.count < 1 { await Task.yield() }
+  store.remove(id)
+  #expect(store.checks[id] == nil)
+  await gate.open()
+  await checking.value
+  #expect(store.checks[id] == nil)
 }

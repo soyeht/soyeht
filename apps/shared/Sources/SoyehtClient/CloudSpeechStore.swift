@@ -270,26 +270,27 @@ final class LazySpeechTransport: SpeechHTTPTransport, @unchecked Sendable {
     checks[id] = .running
     let requests = CloudSpeechRequests(
       configuration: configuration, vault: vault, transport: transport)
-    var lines: [CloudSpeechCheckLine] = []
-    if configuration.transcribes {
-      let silence = [Float](repeating: 0, count: WaveAudio.recordingSampleRate)
-      lines.append(
-        await Self.line("Hearing") {
-          _ = try await requests.transcribe(silence, language: nil, vocabulary: [])
-        })
-    }
-    if configuration.speaks {
-      lines.append(
-        await Self.line("Voice") {
-          _ = try await requests.speak("Hello.", options: SpeechSynthesisOptions())
-        })
-    }
-    checks[id] = .finished(lines)
+    async let hearing: CloudSpeechCheckLine? =
+      configuration.transcribes
+      ? Self.line("Hearing") {
+        let silence = [Float](repeating: 0, count: WaveAudio.recordingSampleRate)
+        _ = try await requests.transcribe(silence, language: nil, vocabulary: [])
+      }
+      : nil
+    async let voice: CloudSpeechCheckLine? =
+      configuration.speaks
+      ? Self.line("Voice") {
+        _ = try await requests.speak("Hello.", options: SpeechSynthesisOptions())
+      }
+      : nil
+    let (heard, spoken) = await (hearing, voice)
+    guard configurations.contains(where: { $0.id == id }) else { return }
+    checks[id] = .finished([heard, spoken].compactMap { $0 })
   }
 
-  private static func line(_ what: String, _ attempt: () async throws -> Void) async
-    -> CloudSpeechCheckLine
-  {
+  private nonisolated static func line(
+    _ what: String, _ attempt: @Sendable () async throws -> Void
+  ) async -> CloudSpeechCheckLine {
     do {
       try await attempt()
       return CloudSpeechCheckLine(what: what, problem: nil)

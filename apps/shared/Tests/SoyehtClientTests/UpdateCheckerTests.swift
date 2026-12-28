@@ -127,41 +127,89 @@ private let offer = UpdateOffer(
 }
 
 @Test @MainActor func theHighestSequenceReadIsKeptAndAnOlderManifestIsRefused() async throws {
-  let vector = try ContractVector.load("update")
-  let item = try #require(vector["cases"].array?.first)
-  let text = item["manifest"].string ?? ""
-  let keys = [updateTestKey(vector, "first")]
-  let sequence = try #require(item["expected"]["sequence"].int)
+  let sample = try firstUpdateCase()
   let store = MemoryPreferenceStore()
-  let at = Date(timeIntervalSince1970: TimeInterval(try #require(item["now"].int)))
-  func updates(now: @escaping @Sendable () -> Date = { at }) -> UpdateChecker {
+  func updates(now: @escaping @Sendable () -> Date = { sample.at }) -> UpdateChecker {
     UpdateChecker(
-      build: updateTestBuild("0.1.0"), keys: keys, preferences: store,
-      fetch: { _ in .success(text) }, interval: .seconds(86400), now: now)
+      build: updateTestBuild("0.1.0"), keys: [sample.key], preferences: store,
+      fetch: { _ in .success(sample.text) }, interval: .seconds(86400), now: now)
   }
   let first = updates()
   await first.checkNow()
   #expect(first.offer?.version == "0.2.0")
-  #expect(store.integers[UpdateChecker.sequenceKey] == sequence)
-  store.integers[UpdateChecker.sequenceKey] = sequence + 1
+  #expect(store.integers[UpdateChecker.sequenceKey] == sample.sequence)
+  store.integers[UpdateChecker.sequenceKey] = sample.sequence + 1
   let later = updates()
   await later.checkNow()
   #expect(later.status == .failed(.staleManifest))
   #expect(later.offer == nil)
-  #expect(store.integers[UpdateChecker.sequenceKey] == sequence + 1)
+  #expect(store.integers[UpdateChecker.sequenceKey] == sample.sequence + 1)
 }
 
 @Test @MainActor func aManifestPastItsExpiryIsRefusedWhateverItOffers() async throws {
-  let vector = try ContractVector.load("update")
-  let item = try #require(vector["cases"].array?.first)
-  let text = item["manifest"].string ?? ""
+  let sample = try firstUpdateCase()
   let updates = UpdateChecker(
-    build: updateTestBuild("0.1.0"), keys: [updateTestKey(vector, "first")],
-    preferences: MemoryPreferenceStore(), fetch: { _ in .success(text) },
+    build: updateTestBuild("0.1.0"), keys: [sample.key],
+    preferences: MemoryPreferenceStore(), fetch: { _ in .success(sample.text) },
     interval: .seconds(86400))  // the real clock: the vector was signed in 1970
   await updates.checkNow()
   #expect(updates.status == .failed(.expired))
   #expect(updates.offer == nil)
+}
+
+private func firstUpdateCase() throws -> (
+  text: String, key: UpdatePublicKey, sequence: Int, at: Date
+) {
+  let vector = try ContractVector.load("update")
+  let item = try #require(vector["cases"].array?.first)
+  let text = item["manifest"].string ?? ""
+  let sequence = try #require(item["expected"]["sequence"].int)
+  let at = Date(timeIntervalSince1970: TimeInterval(try #require(item["now"].int)))
+  return (text, updateTestKey(vector, "first"), sequence, at)
+}
+
+@Test @MainActor func aFailedCheckLeavesAnAvailableOfferUntilReplacedOrTurnedOff() async throws {
+  let sample = try firstUpdateCase()
+  let asked = AskedCounter()
+  let gate = HeldGate()
+  let updates = UpdateChecker(
+    build: updateTestBuild("0.1.0"), keys: [sample.key], preferences: MemoryPreferenceStore(),
+    fetch: { _ in
+      await asked.add()
+      if await asked.count == 1 { return .success(sample.text) }
+      await gate.wait()
+      return .failure(.unreachable)
+    }, interval: .seconds(86400), now: { sample.at })
+  await updates.checkNow()
+  #expect(updates.offer?.version == "0.2.0")
+  let second = Task { await updates.checkNow() }
+  while await asked.count < 2 { await Task.yield() }
+  #expect(updates.offer?.version == "0.2.0")
+  await gate.open()
+  await second.value
+  #expect(updates.offer?.version == "0.2.0")
+  updates.setEnabled(false)
+  #expect(updates.status == .unknown && updates.offer == nil)
+}
+
+@Test @MainActor func aFailedCheckRetriesSoonerEvenWhileKeepingAnOffer() async throws {
+  let sample = try firstUpdateCase()
+  let asked = AskedCounter()
+  let updates = UpdateChecker(
+    build: updateTestBuild("0.1.0"), keys: [sample.key], preferences: MemoryPreferenceStore(),
+    fetch: { _ in
+      await asked.add()
+      return await asked.count == 2 ? .failure(.unreachable) : .success(sample.text)
+    }, interval: .seconds(3600), retry: .milliseconds(10), now: { sample.at })
+  await updates.checkNow()
+  #expect(updates.offer?.version == "0.2.0")
+  updates.start()
+  let deadline = ContinuousClock.now + .seconds(30)
+  while await asked.count < 3 && ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(await asked.count >= 3)
+  #expect(updates.offer?.version == "0.2.0")
 }
 
 private actor AskedCounter {

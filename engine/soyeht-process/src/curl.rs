@@ -23,6 +23,8 @@ const STATUS_PREFIX: &str = "SOYEHT_STATUS:";
 const RETRY_PREFIX: &str = "SOYEHT_RETRY:";
 const WRITE_OUT: &str = "\nSOYEHT_STATUS:%{http_code}\nSOYEHT_RETRY:%header{retry-after}\n";
 const CONNECT_SECONDS: &str = "10";
+const STALL_SPEED_BYTES: &str = "1024";
+const STALL_SECONDS: &str = "30";
 /// A request to this computer never goes through a proxy that the environment names (`http_proxy`):
 /// a recording or a key sent to a server on the loopback would otherwise leave the machine. `curl`
 /// reads `--noproxy` instead of the person's own `NO_PROXY`, so it is given only to a request whose
@@ -162,6 +164,7 @@ pub struct Request {
     config: Vec<u8>,
     https_only: bool,
     redirects: u32,
+    end_when_stalled: bool,
 }
 
 impl Request {
@@ -176,6 +179,7 @@ impl Request {
             config: Vec::new(),
             https_only: false,
             redirects: 0,
+            end_when_stalled: false,
         })
     }
 
@@ -188,6 +192,12 @@ impl Request {
     /// Follows at most `limit` redirects (none by default).
     pub fn follow_redirects(mut self, limit: u32) -> Self {
         self.redirects = limit;
+        self
+    }
+
+    /// Ends the transfer if it stays under 1 KiB/s for 30 seconds.
+    pub fn ends_when_stalled(mut self) -> Self {
+        self.end_when_stalled = true;
         self
     }
 
@@ -319,6 +329,14 @@ impl Request {
         if self.redirects > 0 {
             arguments.push("--location".to_owned());
         }
+        if self.end_when_stalled {
+            arguments.extend([
+                "--speed-limit".to_owned(),
+                STALL_SPEED_BYTES.to_owned(),
+                "--speed-time".to_owned(),
+                STALL_SECONDS.to_owned(),
+            ]);
+        }
         arguments.extend([
             "--max-time".to_owned(),
             timeout.as_secs().max(1).to_string(),
@@ -427,6 +445,20 @@ mod tests {
             .follow_redirects(3)
             .arguments(Duration::from_secs(5));
         assert!(some.contains(&"--location".to_owned()));
+    }
+
+    #[test]
+    fn a_transfer_ends_when_stalled_only_when_asked() {
+        let plain = request().arguments(Duration::from_secs(5));
+        assert!(!plain.contains(&"--speed-limit".to_owned()));
+        assert!(!plain.contains(&"--speed-time".to_owned()));
+        let stalled = request()
+            .ends_when_stalled()
+            .arguments(Duration::from_secs(5));
+        let limit = stalled.iter().position(|a| a == "--speed-limit").unwrap();
+        let time = stalled.iter().position(|a| a == "--speed-time").unwrap();
+        assert_eq!(stalled[limit + 1], "1024");
+        assert_eq!(stalled[time + 1], "30");
     }
 
     #[test]
