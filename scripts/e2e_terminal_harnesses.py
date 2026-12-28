@@ -255,7 +255,9 @@ def configure_claude(home, workspaces, url):
         "hasCompletedOnboarding": True, "theme": "dark",
         "projects": {str(folder): trusted for folder in workspaces}})
     # A pane's process starts with a cleared environment, so the harness reads these from its file.
-    write_json(home / ".claude/settings.json", {"env": {
+    # The person of this run lets it use Soyeht's tools without a question each time.
+    allowed = {"allow": ["mcp__soyeht-workspace"]}
+    write_json(home / ".claude/settings.json", {"permissions": allowed, "env": {
         "ANTHROPIC_BASE_URL": url, "ANTHROPIC_AUTH_TOKEN": NO_KEY, "DISABLE_AUTOUPDATER": "1",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}})
 
