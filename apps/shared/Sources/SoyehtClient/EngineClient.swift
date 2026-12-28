@@ -214,6 +214,8 @@ public final class EngineClient {
   @ObservationIgnored var responseAttachments = ResponseAttachmentAssembly()
   /// Panes the engine closed since the last snapshot; a late event about one never brings it back.
   @ObservationIgnored var closedPaneIds: Set<String> = []
+  /// Workspaces closed since the last snapshot; late task or attention answers cannot restore them.
+  @ObservationIgnored var closedWorkspaceIds: Set<String> = []
   @ObservationIgnored var workspaceReturns = WorkspaceReturns()
   @ObservationIgnored var agentTranscriptRevisions: [String: UInt64] = [:]
   @ObservationIgnored lazy var partials = AgentPartialFlusher(self)
@@ -600,6 +602,7 @@ public final class EngineClient {
   }
 
   func upsertWorkspace(_ workspace: Workspace) {
+    closedWorkspaceIds.remove(workspace.workspaceId)
     if let index = workspaces.firstIndex(where: { $0.workspaceId == workspace.workspaceId }) {
       workspaces[index] = workspace
     } else {
@@ -619,6 +622,7 @@ public final class EngineClient {
     }
     self.panes = panes
     closedPaneIds.removeAll()
+    closedWorkspaceIds.removeAll()
     let terminalPaneIds = Set(panes.lazy.filter { $0.mode == .terminal }.map(\.paneId))
     terminalStreams.retainOnly(terminalPaneIds)
     terminalSinks.retainOnly(terminalPaneIds)

@@ -122,7 +122,12 @@ private let noSpeaker = "There is no speaker to play the voice on."
   #expect(bench.session.state == .speaking)
   #expect(bench.replies.map(\.markdown) == ["Hello there, friend."])
 
+  // A pane that moves: its new view arrives before the old one leaves.
+  let moved = UUID()
+  bench.session.setStageShown(true, viewer: moved)
   bench.session.setStageShown(false)
+  #expect(bench.audio.started)
+  bench.session.setStageShown(false, viewer: moved)
   try await bench.eventually { !bench.audio.started }
   // Nothing wants the replies now but the relay, which is told of them either way.
   #expect(bench.host.following)

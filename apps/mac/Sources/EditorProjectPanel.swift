@@ -5,7 +5,8 @@ import SwiftUI
 
 /// The project panel: the workspace folder as a lazy tree, like Zed's. The
 /// tree model and every file operation live in `SoyehtClient` and the engine;
-/// this view draws rows, edits names inline and maps keys and clicks.
+/// this view draws rows, edits names inline and maps keys and clicks. Its owner gives it the
+/// identity of the workspace, so a name being typed or a question never acts on another one.
 struct EditorProjectPanel: View {
   @Bindable var client: EngineClient
   let workspaceId: String
@@ -364,6 +365,7 @@ struct EditorEmptySurface: View {
   var body: some View {
     HStack(spacing: 0) {
       EditorProjectPanel(client: client, workspaceId: workspaceId, activePath: nil)
+        .id(workspaceId)
       if let refusal = client.editorOpenRefusal(in: workspaceId) {
         EditorRefusalView(refusal: refusal)
       } else {
