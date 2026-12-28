@@ -1,4 +1,4 @@
-use super::{package_runner, registry, responses, state::Phase};
+use super::{registry, responses, state::Phase};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use soyeht_platform::log::{self, Failure as _, Line};
 use soyeht_protocol::{
-    HarnessEnvironmentIssue, HarnessInfo, HarnessSetupReason, HarnessSetupState, HarnessSource,
-    ModelInfo, ModelListSource, ModelRefusal, limits, method,
+    HarnessEnvironmentIssue, HarnessInfo, HarnessSetupReason, HarnessSetupState, ModelInfo,
+    ModelListSource, ModelRefusal, limits, method,
 };
 use soyeht_store::agents::AgentModelRefusal;
 use soyeht_store::agents::HarnessReadiness;
@@ -44,8 +44,10 @@ fn environment_issue(rescan: bool) -> Option<HarnessEnvironmentIssue> {
 enum Download {
     /// No package runner: a program on the `PATH`, or a custom entry.
     None,
-    /// A package runner, and the person has not acknowledged what the first start downloads:
-    /// the engine installs it from its lock (and says so), or the runner fetches it unchecked.
+    /// Installed once from a lockfile the engine carries: no acknowledgement is needed, so a
+    /// recorded failure is shown while a never-started one keeps the download notice.
+    Locked,
+    /// A package runner, and the person has not acknowledged what the first start downloads.
     Unacknowledged,
     /// The person acknowledged the exact package.
     Acknowledged,
@@ -70,10 +72,12 @@ fn setup_state(
         );
     }
     // What the notice is for: a package nobody started yet. A program of the same name on the
-    // `PATH` does not end it (the runner still fetches the package), and neither does the record
-    // of a start that never got going (`launch_failed`); only a record of a process that ran does.
+    // `PATH` does not end it (the runner still fetches the package), and for an unacknowledged
+    // package neither does `launch_failed`; for a locked adapter a recorded failure is shown.
     let ran = recorded.is_some_and(|value| value.reason != Some(HarnessSetupReason::LaunchFailed));
-    if download == Download::Unacknowledged && !ran {
+    if (download == Download::Unacknowledged && !ran)
+        || (download == Download::Locked && recorded.is_none())
+    {
         return (
             HarnessSetupState::NotChecked,
             Some(HarnessSetupReason::RegistryPackageUnverified),
@@ -345,17 +349,18 @@ fn setup_of(
     } else {
         installed.0
     };
-    let package_runner = entry.source == HarnessSource::BuiltIn
-        && package_runner::package_runner(&entry.launch.command).is_some();
-    let acknowledged = match super::adapter_consent::unchecked_package(&entry.launch) {
-        Some(package) => soyeht_store::adapter_acknowledgement::acknowledged(&core.store, &package)
-            .map_err(errors::storage)?,
-        None => false,
-    };
-    let download = match (package_runner, acknowledged) {
-        (false, _) => Download::None,
-        (true, true) => Download::Acknowledged,
-        (true, false) => Download::Unacknowledged,
+    let download = match super::adapter_install::runner_package(&entry.launch) {
+        None => Download::None,
+        Some((_, true)) => Download::Locked,
+        Some((package, false)) => {
+            if soyeht_store::adapter_acknowledgement::acknowledged(&core.store, &package)
+                .map_err(errors::storage)?
+            {
+                Download::Acknowledged
+            } else {
+                Download::Unacknowledged
+            }
+        }
     };
     let (state, reason) = setup_state(
         resolved,
@@ -703,6 +708,29 @@ mod status_tests {
             (
                 HarnessSetupState::NotChecked,
                 Some(HarnessSetupReason::NeverStarted)
+            )
+        );
+    }
+
+    #[test]
+    fn a_locked_adapter_keeps_the_notice_before_first_start_and_shows_launch_failure() {
+        let failed = HarnessReadiness {
+            state: HarnessSetupState::CheckSetup,
+            reason: Some(HarnessSetupReason::LaunchFailed),
+            last_ready_ms: None,
+        };
+        assert_eq!(
+            setup_state(true, false, Download::Locked, false, None, None),
+            (
+                HarnessSetupState::NotChecked,
+                Some(HarnessSetupReason::RegistryPackageUnverified)
+            )
+        );
+        assert_eq!(
+            setup_state(true, false, Download::Locked, false, Some(&failed), None),
+            (
+                HarnessSetupState::CheckSetup,
+                Some(HarnessSetupReason::LaunchFailed)
             )
         );
     }

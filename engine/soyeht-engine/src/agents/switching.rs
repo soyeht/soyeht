@@ -297,6 +297,7 @@ impl Core {
             )?
             .result;
         let now = Instant::now();
+        super::adapter_install::forget_failure(&self.directory, &launch);
         self.agents.set_switch(
             pane.into(),
             HarnessSwitchRuntime {

@@ -441,11 +441,19 @@ pub(crate) fn find_executable(
         .find(|found| is_executable(&found.canonical))
 }
 
+/// Returns the search-path entry (made absolute) rather than its canonical target, so multi-call
+/// shims (Volta, mise, snap) see the name they were invoked by and `package_runner` recognises it.
 pub(crate) fn resolve_executable(
     command: &str,
     directories: impl IntoIterator<Item = PathBuf>,
 ) -> Option<PathBuf> {
-    find_executable(command, directories).map(|found| found.canonical)
+    let entry = find_executable(command, directories)?.entry;
+    if entry.is_absolute() {
+        Some(entry)
+    } else {
+        // ignored: a relative search-path entry cannot be made absolute without a current directory
+        std::path::absolute(&entry).ok()
+    }
 }
 
 /// The file names a command can have in a directory: as typed on Unix, and with the extensions
