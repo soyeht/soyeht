@@ -18,7 +18,7 @@ use crate::{
     errors::{self, Result},
     ports::StorePort,
     streak::Streak,
-    tick_due::Next,
+    tick_due::{Next, Pause},
 };
 use std::collections::BTreeSet;
 
@@ -43,35 +43,40 @@ pub struct Idle {
 /// A step of one agent that failed: its failures, and when it is tried again.
 pub(super) struct Retry {
     streak: Streak,
-    due_ms: i64,
+    pause: Pause,
 }
 
 impl Default for Retry {
     fn default() -> Self {
         Self {
             streak: Streak::retrying(250, 4_000),
-            due_ms: 0,
+            pause: Pause::default(),
         }
     }
 }
 
 impl Retry {
-    /// The step is not tried before this.
-    pub(super) fn due_ms(&self) -> i64 {
-        self.due_ms
+    /// Whether the step may be tried at `now_ms`.
+    pub(super) fn is_due(&self, now_ms: i64) -> bool {
+        self.pause.is_over(now_ms)
+    }
+
+    /// Reports when the next try is due to `next`.
+    pub(super) fn due(&self, next: &mut Next, now_ms: i64) {
+        self.pause.due(next, now_ms);
     }
 
     /// Counts a failure and delays the next try. Returns whether to log it: the first, and each
     /// change of kind.
     pub(super) fn failed(&mut self, now_ms: i64, kind: &str) -> bool {
         let log = self.streak.fail(kind);
-        self.due_ms = now_ms.saturating_add(self.streak.next_delay_ms());
+        self.pause = Pause::new(now_ms, self.streak.next_delay_ms());
         log
     }
 
     pub(super) fn succeeded(&mut self) {
         self.streak.succeed();
-        self.due_ms = 0;
+        self.pause = Pause::default();
     }
 }
 
@@ -97,14 +102,14 @@ impl Idle {
         self.revision
     }
 
-    /// When the retired processes may be closed: not within the delay a refusal left.
-    pub(crate) fn retired_close_due_ms(&self) -> i64 {
-        self.retired_close.due_ms()
+    /// Reports to `next` when the retired processes may be closed again.
+    pub(crate) fn retired_close_next(&self, next: &mut Next, now_ms: i64) {
+        self.retired_close.due(next, now_ms);
     }
 
     /// Whether the retired processes may be closed now.
     pub(crate) fn retired_close_due(&self, now_ms: i64) -> bool {
-        now_ms >= self.retired_close.due_ms()
+        self.retired_close.is_due(now_ms)
     }
 
     /// Counts a refused close and delays the next. Returns whether to log it: the first, and each
@@ -716,5 +721,18 @@ pub(super) mod tests {
         assert!(!idle.already_closed("a"));
         idle.mark_closed("a".into());
         assert!(idle.already_closed("a"));
+    }
+
+    #[test]
+    fn a_clock_step_back_does_not_freeze_an_idle_retry() {
+        let start = 10_000_000;
+        let mut idle = Idle::default();
+        assert!(idle.retired_close_refused(start, "refused"));
+        assert!(!idle.retired_close_due(start));
+        let earlier = start - 3_600_000;
+        assert!(idle.retired_close_due(earlier));
+        let mut next = Next::default();
+        idle.retired_close_next(&mut next, earlier);
+        assert_eq!(next.soonest(), Some(std::time::Duration::ZERO));
     }
 }

@@ -166,7 +166,7 @@ impl Agents {
     pub(crate) fn retired_processes_due(&self, next: &mut Next, now: i64) {
         for agent in self.running.values() {
             if !agent.state.retired_processes.is_empty() {
-                next.at_ms(now, agent.idle.retired_close_due_ms());
+                agent.idle.retired_close_next(next, now);
             }
         }
     }

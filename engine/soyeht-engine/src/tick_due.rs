@@ -34,6 +34,29 @@ pub(crate) fn within_ms(now_ms: i64, since_ms: i64, span_ms: i64) -> bool {
     (0..span_ms).contains(&now_ms.saturating_sub(since_ms))
 }
 
+/// A wait that lasts `span_ms` from `since_ms`. A clock rollback ends it instead of freezing it.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Pause {
+    since_ms: i64,
+    span_ms: i64,
+}
+
+impl Pause {
+    pub(crate) fn new(since_ms: i64, span_ms: i64) -> Self {
+        Self { since_ms, span_ms }
+    }
+
+    /// Whether the wait is over at `now_ms`, including when the clock stepped back.
+    pub(crate) fn is_over(&self, now_ms: i64) -> bool {
+        !within_ms(now_ms, self.since_ms, self.span_ms)
+    }
+
+    /// Reports when this wait ends to `next`, or now if it is already over.
+    pub(crate) fn due(&self, next: &mut Next, now_ms: i64) {
+        next.after_ms(now_ms, Some(self.since_ms), self.span_ms);
+    }
+}
+
 /// The soonest of what the subsystems asked for.
 #[derive(Default)]
 pub(crate) struct Next {

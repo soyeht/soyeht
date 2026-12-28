@@ -15,7 +15,7 @@ use crate::{
     core::Core,
     errors::{self, Result},
     streak::Streak,
-    tick_due::Next,
+    tick_due::{Next, Pause},
 };
 use soyeht_platform::log::Line;
 use soyeht_protocol::{ErrorKind, PaneState};
@@ -39,14 +39,14 @@ const NOT_STARTED_OPEN_FILES: &str = "The pane's process could not be started: S
 /// The failed tries of one thing that is tried [`MAX_ATTEMPTS`] times, and when the next is due.
 pub(crate) struct Pending {
     streak: Streak,
-    due_ms: i64,
+    pause: Pause,
 }
 
 impl Pending {
     pub(crate) fn new(now: i64) -> Self {
         Self {
             streak: Streak::retrying(RETRY_BASE_MS, RETRY_CAP_MS),
-            due_ms: now,
+            pause: Pause::new(now, 0),
         }
     }
 
@@ -54,12 +54,12 @@ impl Pending {
     /// are used up.
     pub(crate) fn failed(&mut self, now: i64) -> bool {
         self.streak.fail("failed");
-        self.due_ms = now.saturating_add(self.streak.next_delay_ms());
+        self.pause = Pause::new(now, self.streak.next_delay_ms());
         self.streak.attempts() < MAX_ATTEMPTS
     }
 
     pub(crate) fn is_due(&self, now: i64) -> bool {
-        self.due_ms <= now
+        self.pause.is_over(now)
     }
 }
 
@@ -210,7 +210,7 @@ impl Core {
             .close_retries
             .0
             .iter()
-            .filter(|(_, pending)| pending.due_ms <= now)
+            .filter(|(_, pending)| pending.is_due(now))
             .map(|(instance_id, _)| instance_id.clone())
             .collect();
         for instance_id in due {
@@ -368,7 +368,7 @@ impl Core {
             .values()
             .chain(retries.close_retries.0.values())
         {
-            next.at_ms(now, pending.due_ms);
+            pending.pause.due(next, now);
         }
     }
 
@@ -381,7 +381,7 @@ impl Core {
             .spawn_retries
             .0
             .iter()
-            .filter(|(_, pending)| pending.due_ms <= now)
+            .filter(|(_, pending)| pending.is_due(now))
             .map(|(id, _)| id.clone())
             .collect();
         for id in due {
@@ -729,5 +729,18 @@ mod tests {
         assert_eq!(core.supervisor_retry.close_retries.attempts("process"), 1);
         assert!(core.ptyd.is_some());
         assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_clock_step_back_does_not_freeze_a_pending_retry() {
+        let start = 10_000_000;
+        let mut pending = Pending::new(start);
+        assert!(pending.failed(start));
+        assert!(!pending.is_due(start));
+        let earlier = start - 3_600_000;
+        assert!(pending.is_due(earlier));
+        let mut next = Next::default();
+        pending.pause.due(&mut next, earlier);
+        assert_eq!(next.soonest(), Some(std::time::Duration::ZERO));
     }
 }
