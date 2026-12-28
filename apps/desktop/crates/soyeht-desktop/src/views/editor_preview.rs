@@ -39,6 +39,7 @@ impl Workbench {
                     .text_size(px(pane_interior::BODY_POINT_SIZE))
                     .child(markdown::reply(
                         &blocks,
+                        None,
                         &format!("{pane_id}-preview"),
                         palette,
                         palette.ink,

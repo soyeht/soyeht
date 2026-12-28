@@ -65,6 +65,8 @@ pub struct ComposerField {
     prose: Option<Prose>,
     /// The line holds a secret (an API key): it is drawn as stars and never copied out.
     secret: bool,
+    /// Whether the owner handles `ComposerEvent::Attach` for pasted files and pictures.
+    takes_attachments: bool,
 }
 
 impl EventEmitter<ComposerEvent> for ComposerField {}
@@ -128,7 +130,13 @@ impl ComposerField {
             submit_blocked: false,
             prose: None,
             secret: false,
+            takes_attachments: false,
         }
+    }
+
+    /// Marks this field's owner as handling `ComposerEvent::Attach` for pasted files.
+    pub fn allow_attachments(&mut self) {
+        self.takes_attachments = true;
     }
 
     pub fn draft(&self) -> &TextInput {
@@ -281,23 +289,23 @@ impl ComposerField {
     }
 
     fn cut(&mut self, cx: &mut Context<Self>) {
-        if let Some(text) = self.draft.cut()
-            && !self.secret
+        if !self.secret
+            && let Some(text) = self.draft.cut()
         {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
-    /// Pastes the clipboard's text; files and pictures are for the owner, who may attach them.
+    /// Pastes the clipboard's text; files and pictures go to an owner that attaches them.
     fn paste(&mut self, cx: &mut Context<Self>) {
-        match cx.read_from_clipboard() {
-            Some(item) if crate::attach::carries_files(&item) => cx.emit(ComposerEvent::Attach),
-            Some(item) => {
-                if let Some(text) = item.text() {
-                    self.draft.insert(&text);
-                }
+        if let Some(item) = cx.read_from_clipboard() {
+            if self.takes_attachments && crate::attach::carries_files(&item) {
+                cx.emit(ComposerEvent::Attach);
+            } else if !self.refuse_pasted_files(&item, cx)
+                && let Some(text) = item.text()
+            {
+                self.draft.insert(&text);
             }
-            None => {}
         }
     }
 

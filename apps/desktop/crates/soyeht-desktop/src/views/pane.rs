@@ -310,7 +310,9 @@ impl Workbench {
         if let Some(field) = self.rename_field(&target) {
             field.update(cx, |field, _| field.style(palette, "Name"));
             return title
+                .debug_selector(|| "pane-rename".to_owned())
                 .min_w(px(desktop::RENAME_FIELD_MIN_WIDTH))
+                .own_press()
                 .child(field)
                 .into_any_element();
         }
@@ -733,5 +735,34 @@ mod tests {
         assert_eq!(Action::NewConversation.title(), "New conversation");
         assert_eq!(Action::Tasks.title(), "Open workspace tasks");
         assert_eq!(Action::SplitRows.title(), "Split pane into rows");
+    }
+
+    #[gpui::test]
+    fn dragging_in_a_pane_rename_field_does_not_drag_the_pane(cx: &mut gpui::TestAppContext) {
+        use crate::workbench::machines::testing;
+        use gpui::{Modifiers, MouseDownEvent, MouseMoveEvent, point};
+
+        let workbench = testing::agent_window(cx);
+        let window = testing::draw(cx, &workbench);
+        workbench.update_in(window, |this, window, cx| {
+            this.begin_rename(RenameTarget::Pane("t".into()), "rename-me", window, cx);
+        });
+        window.run_until_parked();
+        let bounds = window.debug_bounds("pane-rename").unwrap();
+        let start = point(bounds.left() + px(4.0), bounds.center().y);
+        let end = point(bounds.left() + px(40.0), bounds.center().y);
+        window.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: start,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        });
+        window.simulate_event(MouseMoveEvent {
+            position: end,
+            pressed_button: Some(MouseButton::Left),
+            modifiers: Modifiers::default(),
+        });
+        assert!(!window.read(|cx| cx.has_active_drag()));
     }
 }
