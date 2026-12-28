@@ -373,7 +373,7 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            SendButton { model.prompt(paneId) }
+            SendButton(enabled = field.text.isNotBlank()) { model.prompt(paneId) }
         }
     }
 }
@@ -389,14 +389,19 @@ private const val QUESTION_WITH_NOTICE_SHARE = 0.75f
 private const val DETAIL_MAX_SHARE = 0.35f
 
 @Composable
-private fun SendButton(onClick: () -> Unit) {
+private fun SendButton(enabled: Boolean, onClick: () -> Unit) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     val diameter = maxOf(PaneInterior.sendButtonSize, metrics.controlHeight * PaneInterior.sendButtonSize / Layout.topBarControlHeight)
+    val fill = if (enabled) roles.ink else roles.well
+    val ink = if (enabled) roles.face else roles.muted
     Box(
-        Modifier.size(diameter.dp).panel(roles.ink, CircleShape).clickable(onClickLabel = "Send", onClick = onClick),
+        Modifier
+            .size(diameter.dp)
+            .panel(fill, CircleShape)
+            .clickable(enabled = enabled, onClickLabel = "Send", onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        IconView(Icon.Up, roles.face, diameter * (com.soyeht.next.android.theme.Composer.iconSize / PaneInterior.sendButtonSize))
+        IconView(Icon.Up, ink, diameter * (com.soyeht.next.android.theme.Composer.iconSize / PaneInterior.sendButtonSize))
     }
 }

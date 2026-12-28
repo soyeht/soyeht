@@ -383,6 +383,7 @@ class HandwritingTest {
         yield()
         engine.gate = deleteGate
         handwriting.remove()
+        assertEquals(ModelState.Removing, handwriting.state)
         assertFalse(handwriting.ready)
         assertNull(handwriting.recognize(strokes, "", 100f, 100f))
         assertFalse(engine.readers.single().closed)

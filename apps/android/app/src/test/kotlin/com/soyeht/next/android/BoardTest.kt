@@ -1,11 +1,12 @@
 package com.soyeht.next.android
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.SavedStateHandle
 import com.soyeht.next.android.ui.Board
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import com.soyeht.next.android.ui.TranscriptFollow
+import com.soyeht.next.android.ui.workspaceSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -307,5 +308,41 @@ class BoardTest {
         assertEquals(agent, Board.defaultFocus(listOf(term, agent)))
         assertEquals(term, Board.defaultFocus(listOf(term)))
         assertNull(Board.defaultFocus(emptyList()))
+    }
+
+    @Test
+    fun empty_board_message_distinguishes_no_workspace_no_panes_and_empty_kind() {
+        for (link in listOf(null, Link.Connecting, Link.Disconnected("lost"), Link.AccessRefused("refused"))) {
+            assertNull(Board.emptyMessage(link, hasWorkspace = false, hasAnyPanes = false, destination = Destination.Agents))
+        }
+        assertEquals(
+            Board.NO_WORKSPACES,
+            Board.emptyMessage(Link.Connected, hasWorkspace = false, hasAnyPanes = false, destination = Destination.Terminal),
+        )
+        assertEquals(
+            Board.NO_OPEN_PANES,
+            Board.emptyMessage(Link.Connected, hasWorkspace = true, hasAnyPanes = false, destination = Destination.Terminal),
+        )
+        assertEquals(
+            "No open editor panes.",
+            Board.emptyMessage(Link.Connected, hasWorkspace = true, hasAnyPanes = true, destination = Destination.Editor),
+        )
+        assertEquals(
+            "No open web panes.",
+            Board.emptyMessage(Link.Connected, hasWorkspace = true, hasAnyPanes = true, destination = Destination.Web),
+        )
+        assertEquals(
+            "No open terminal panes.",
+            Board.emptyMessage(Link.Connected, hasWorkspace = true, hasAnyPanes = true, destination = Destination.Terminal),
+        )
+    }
+
+    @Test
+    fun workspace_summary_uses_singular_at_one() {
+        assertEquals("0 panes", workspaceSummary(panes = 0, waiting = 0))
+        assertEquals("1 pane", workspaceSummary(panes = 1, waiting = 0))
+        assertEquals("1 pane · 1 needs you", workspaceSummary(panes = 1, waiting = 1))
+        assertEquals("2 panes · 1 needs you", workspaceSummary(panes = 2, waiting = 1))
+        assertEquals("3 panes · 2 need you", workspaceSummary(panes = 3, waiting = 2))
     }
 }

@@ -1,6 +1,7 @@
 package com.soyeht.next.android.ui
 
 import com.soyeht.next.android.Destination
+import java.util.Locale
 import kotlin.math.ceil
 import kotlin.math.floor
 import uniffi.soyeht_android.Link
@@ -23,11 +24,28 @@ object Board {
     /** The room the tabs and the status line take over the panes, in dp. */
     const val CHROME_HEIGHT = 120f
 
+    /** Shown when the computer is connected but has no open workspace yet. */
+    const val NO_WORKSPACES = "No workspaces. Open a folder on the computer to start here."
+
+    /** Shown when the workspace on screen has no open panes yet. */
+    const val NO_OPEN_PANES = "No open panes. Open a pane on the computer to continue here."
+
     /**
      * An empty board invites the person to open a pane only while the computer is connected. Otherwise the panes are
      * not known, and the notice over the board says why and what to do.
      */
     fun invitesToOpenAPane(link: Link?): Boolean = link == Link.Connected
+
+    /**
+     * What an empty board says: nothing while disconnected, the no-workspace prompt when the computer has none,
+     * the no-panes prompt when the workspace has none, or that none of the chosen rail kind is open.
+     */
+    fun emptyMessage(link: Link?, hasWorkspace: Boolean, hasAnyPanes: Boolean, destination: Destination): String? = when {
+        !invitesToOpenAPane(link) -> null
+        !hasWorkspace -> NO_WORKSPACES
+        !hasAnyPanes || destination == Destination.Agents -> NO_OPEN_PANES
+        else -> "No open ${destination.label.lowercase(Locale.ROOT)} panes."
+    }
 
     /** Either [columns] by [rows] panes are shown, or, with [tabs], one pane at a time under a strip of tabs. */
     data class Plan(val columns: Int, val rows: Int, val tabs: Boolean)

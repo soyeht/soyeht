@@ -297,7 +297,7 @@ private fun KeyRow(model: AppModel, paneId: String, control: Boolean, typed: () 
         keys.forEach { (label, key) ->
             val press = {
                 typed()
-                model.press(paneId, key)
+                model.press(paneId, key, control = control)
                 if (control) setControl(false)
             }
             Pill(label, press, fit, padding = 0f, textSize = size)
