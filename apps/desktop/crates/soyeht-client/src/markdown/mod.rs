@@ -337,7 +337,7 @@ impl Builder {
             .iter()
             .map(|run| run.text.as_str())
             .collect();
-        let different_host = web_host(&text).is_some_and(|shown| web_host(&address) != Some(shown));
+        let different_host = names_other_host(&text, &address);
         if text == address || different_host {
             for run in &mut self.runs[start..] {
                 run.style.link = None;
@@ -431,6 +431,18 @@ fn allowed(address: &str) -> Option<String> {
         .iter()
         .any(|scheme| lower.starts_with(scheme))
         .then(|| address.to_owned())
+}
+
+/// Whether an address in the words of a link names another host than `address`. An address begins
+/// at its scheme and ends at the next blank.
+fn names_other_host(text: &str, address: &str) -> bool {
+    let host = web_host(address);
+    let text = text.to_ascii_lowercase();
+    ["http://", "https://"]
+        .iter()
+        .flat_map(|scheme| text.match_indices(scheme))
+        .filter_map(|(start, _)| web_host(text[start..].split(char::is_whitespace).next()?))
+        .any(|shown| host.as_ref() != Some(&shown))
 }
 
 /// The lowercase host of an `http://` or `https://` address, when `text` is one on its own. A

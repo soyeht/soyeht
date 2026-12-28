@@ -262,7 +262,7 @@ impl Core {
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let request_id = Uuid::new_v4().to_string();
         let presentation = if kind == PermissionRequestKind::WebEvaluate {
-            evaluate_presentation(params)
+            evaluate_presentation(params)?
         } else {
             None
         };

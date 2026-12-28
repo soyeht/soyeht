@@ -4,6 +4,7 @@ use crate::{
     errors::{self, Result},
     model::StoredPane,
     ports::StorePort,
+    text_reduction,
 };
 use serde_json::{Value, json};
 use soyeht_acp::client;
@@ -108,14 +109,13 @@ impl<'a> McpToolCall<'a> {
                     .map_err(|_| errors::internal("Tool argument serialization failed"))?,
                 scalar => scalar.to_string(),
             };
+            let name = text_reduction::visible(name);
+            let value = text_reduction::visible(&value);
             bytes += name.len() + value.len();
             if bytes > limits::PERMISSION_COMMAND_BYTES {
                 return Err(invalid("Tool request arguments exceed display limit"));
             }
-            arguments.push(PermissionToolArgument {
-                name: name.clone(),
-                value,
-            });
+            arguments.push(PermissionToolArgument { name, value });
         }
         Ok(arguments)
     }
@@ -147,13 +147,14 @@ fn permission_presentation(
                 let Some(text) = item["content"]["text"].as_str() else {
                     continue;
                 };
+                let text = text_reduction::visible(text);
                 content_bytes += text.len();
                 if content_bytes > limits::PERMISSION_COMMAND_BYTES {
                     return Err(invalid(
                         "Executable permission content exceeds display limit",
                     ));
                 }
-                execution_details.push(text.to_owned());
+                execution_details.push(text);
             }
         }
     }
@@ -164,14 +165,14 @@ fn permission_presentation(
             .as_str()
             .filter(|command| !command.trim().is_empty())
             .ok_or_else(|| invalid("Executable permission has no command to display"))?;
-        if value.len() > limits::PERMISSION_COMMAND_BYTES {
+        let command = text_reduction::visible(value);
+        if command.len() > limits::PERMISSION_COMMAND_BYTES {
             return Err(invalid(
                 "Executable permission command exceeds display limit",
             ));
         }
-        let command = value.to_owned();
-        execution_details
-            .retain(|detail| detail != &command && tool["title"].as_str() != Some(detail.as_str()));
+        let title = tool["title"].as_str().map(text_reduction::visible);
+        execution_details.retain(|detail| detail != &command && title.as_deref() != Some(detail));
         Some(command)
     } else {
         None
@@ -179,8 +180,8 @@ fn permission_presentation(
     let target_path = tool["locations"]
         .as_array()
         .and_then(|locations| locations.iter().find_map(|item| item["path"].as_str()))
-        .filter(|path| path.chars().count() <= limits::PERMISSION_PREVIEW_PATH_CHARS)
-        .map(str::to_owned);
+        .map(text_reduction::visible)
+        .filter(|path| path.chars().count() <= limits::PERMISSION_PREVIEW_PATH_CHARS);
     let mut file_changes = Vec::new();
     let mut preview_omitted = false;
     let mut preview_bytes = 0;
@@ -196,8 +197,12 @@ fn permission_presentation(
             preview_omitted = true;
             continue;
         };
-        let old_text = item["oldText"].as_str();
-        preview_bytes += path.len() + new_text.len() + old_text.map_or(0, str::len);
+        let (path, new_text) = (
+            text_reduction::visible(path),
+            text_reduction::visible(new_text),
+        );
+        let old_text = item["oldText"].as_str().map(text_reduction::visible);
+        preview_bytes += path.len() + new_text.len() + old_text.as_deref().map_or(0, str::len);
         if file_changes.len() >= limits::PERMISSION_PREVIEW_CHANGES
             || path.chars().count() > limits::PERMISSION_PREVIEW_PATH_CHARS
             || preview_bytes > limits::PERMISSION_PREVIEW_BYTES
@@ -208,9 +213,9 @@ fn permission_presentation(
             break;
         }
         file_changes.push(PermissionFileChange {
-            path: path.into(),
-            old_text: old_text.map(str::to_owned),
-            new_text: new_text.into(),
+            path,
+            old_text,
+            new_text,
         });
     }
     Ok(PermissionPresentation {
@@ -237,7 +242,10 @@ fn public_question(
     pane_names: &PaneNames<'_>,
 ) -> Result<(Value, &'static str)> {
     let event = if method == "session/request_permission" {
-        let options = native_options(params)?;
+        let mut options = native_options(params)?;
+        for option in &mut options {
+            option.name = text_reduction::visible(&option.name);
+        }
         if options.is_empty()
             || options.len() > 32
             || options.iter().any(|option| {
@@ -290,6 +298,7 @@ fn public_question(
             .unwrap_or("Permission required")
             .to_owned(),
         };
+        let title = text_reduction::visible(&title);
         let presentation = permission_presentation(&tool, mcp.as_ref(), pane_names)?;
         public["title"] = json!(if tool["kind"] == "execute"
             && mcp.is_none()
@@ -302,10 +311,11 @@ fn public_question(
         public["detail"] = json!(if metadata["version"] == 1 {
             metadata["description"]
                 .as_str()
+                .map(text_reduction::visible)
                 .filter(|text| text.chars().count() <= 512)
-                .unwrap_or("")
+                .unwrap_or_default()
         } else {
-            ""
+            String::new()
         });
         public["presentation"] = serde_json::to_value(presentation)
             .map_err(|_| errors::internal("Permission presentation serialization failed"))?;
@@ -318,12 +328,10 @@ fn public_question(
         {
             return Err(invalid("Unsupported elicitation form"));
         }
-        public["title"] = json!(bounded(
-            params["message"]
-                .as_str()
-                .ok_or_else(|| invalid("Form message missing"))?,
-            512
-        )?);
+        let message = params["message"]
+            .as_str()
+            .ok_or_else(|| invalid("Form message missing"))?;
+        public["title"] = json!(bounded(&text_reduction::visible(message), 512)?);
         public["schema"] = params["requestedSchema"].clone();
         event::PANE_ELICITATION_REQUESTED
     };

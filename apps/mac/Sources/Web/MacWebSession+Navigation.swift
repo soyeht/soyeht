@@ -136,6 +136,9 @@ extension MacWebSession: WKNavigationDelegate, WKUIDelegate {
   ) async -> [URL]? {
     guard onScreen, openPanel == nil else { return nil }
     let panel = NSOpenPanel()
+    panel.message = WebNavigationPolicy.openPanelMessage(
+      host: frame.securityOrigin.host,
+      allowsMultipleSelection: parameters.allowsMultipleSelection)
     panel.allowsMultipleSelection = parameters.allowsMultipleSelection
     panel.canChooseDirectories = parameters.allowsDirectories
     panel.canChooseFiles = !parameters.allowsDirectories

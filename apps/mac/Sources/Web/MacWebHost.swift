@@ -161,9 +161,7 @@ struct WebPaneKey: Hashable {
   @ObservationIgnored
   private var observations: [NSKeyValueObservation] = []
   @ObservationIgnored
-  private var lastReportedURL: String?
-  @ObservationIgnored
-  private var lastReportedTitle: String?
+  private var lastReported: WebNavigationReport?
   @ObservationIgnored
   private var navigationThrottle = WebNavigationThrottle()
   @ObservationIgnored
@@ -594,13 +592,13 @@ struct WebPaneKey: Hashable {
   }
 
   private func sendCurrentNavigation() {
-    guard let url = webView.url?.absoluteString else { return }
-    requestedURL = webView.url
-    lastReportedURL = url
-    let title = webView.title ?? ""
-    lastReportedTitle = title
+    guard let url = webView.url else { return }
+    requestedURL = url
+    guard let report = WebNavigationReport(url: url.absoluteString, title: webView.title ?? "")
+    else { return }
+    lastReported = report
     let generation = navigationGeneration
-    Task { await onNavigated(generation, url, title) }
+    Task { await onNavigated(generation, report.url, report.title) }
   }
 
   /// A page that changes its own address or title. While a page loads, `url` is only the address
@@ -625,10 +623,10 @@ struct WebPaneKey: Hashable {
 
   private func hasPendingNavigationChange() -> Bool {
     guard !webView.isLoading, let url = webView.url?.absoluteString,
-      WebNavigationPolicy.allowedWebURL(url) != nil
+      WebNavigationPolicy.allowedWebURL(url) != nil,
+      let report = WebNavigationReport(url: url, title: webView.title ?? "")
     else { return false }
-    let title = webView.title ?? ""
-    return url != lastReportedURL || title != lastReportedTitle
+    return report != lastReported
   }
 
   /// Whether a project page may load `target`; true for any other pane, whose scheme policy is
