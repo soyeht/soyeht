@@ -94,6 +94,7 @@ extension EngineClient {
 
   func applyAttentionEvent(_ params: JsonValue) throws {
     let event = try params.decoded(AttentionChangedEvent.self)
+    guard !closedWorkspaceIds.contains(event.workspaceId) else { return }
     attentionByWorkspace[event.workspaceId] = event.items
   }
 
@@ -254,7 +255,7 @@ extension EngineClient {
   }
 
   private func scheduleTaskRefresh(workspaceId: String, taskId: String) {
-    guard connected else { return }
+    guard connected, !closedWorkspaceIds.contains(workspaceId) else { return }
     let key = TaskKey(workspaceId: workspaceId, taskId: taskId)
     performUnrequested(kind: "task_refresh", key: key.text) {
       try await self.loadTask(workspaceId: workspaceId, taskId: taskId)
@@ -265,6 +266,7 @@ extension EngineClient {
     let result = try await request(
       .taskShow, .encoded(TaskShowParams(workspaceId: workspaceId, taskId: taskId))
     ).decoded(TaskShowResult.self)
+    guard !closedWorkspaceIds.contains(result.task.workspaceId) else { return }
     upsertTask(result.task)
     taskDetails[TaskKey(result.task)] = result
   }
@@ -282,6 +284,7 @@ extension EngineClient {
       loaded.append(contentsOf: result.items)
       cursor = result.nextCursor
     } while cursor != nil
+    guard !closedWorkspaceIds.contains(workspaceId) else { return }
     tasks.removeAll { $0.workspaceId == workspaceId }
     tasks.append(contentsOf: loaded)
     syncTaskDetails(in: workspaceId)
@@ -301,6 +304,7 @@ extension EngineClient {
   }
 
   func upsertTask(_ task: TaskRecord) {
+    guard !closedWorkspaceIds.contains(task.workspaceId) else { return }
     let key = TaskKey(task)
     tasks.removeAll { TaskKey($0) == key }
     tasks.append(task)

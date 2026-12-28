@@ -88,7 +88,8 @@ struct WorkspaceWindow: View {
     }
     .windowOverlay(.editorPalette, in: menu) {
       EditorNavigationPalette(
-        client: client, workspaceId: selectedTaskWorkspaceId, mode: paletteMode)
+        client: client, workspaceId: selectedTaskWorkspaceId, mode: paletteMode
+      ).id(selectedTaskWorkspaceId)
     }
     .overlaysTakeTheKeyboard(menu)
     .onChange(of: newPaneFormShown) { _, shown in
@@ -267,7 +268,8 @@ struct WorkspaceWindow: View {
           onOpen: { paneId in
             // The answer selected it, unless the person went elsewhere while it was on its way.
             if client.selectedPaneId == paneId { navigation.select(.agents) }
-          })
+          }
+        ).id(workspaceId)
       } else {
         EmptyWorkspaceView(icon: "text.book.closed", title: "No workspace selected")
       }
