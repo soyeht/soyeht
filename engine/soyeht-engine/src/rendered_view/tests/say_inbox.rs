@@ -382,9 +382,10 @@ fn a_restart_in_typing_gives_needs_you_and_a_queued_message_types_when_found_at_
     assert_eq!(scene.stored(typed_id).state, State::Unconfirmed);
     assert_eq!(scene.stored(queued_id).state, State::Queued);
 
-    // Once the screen is read and stands still at the prompt, only the queued message is typed.
+    // Once the screen is read and stands still at the prompt, and no key can have come just before
+    // the engine met the harness again, only the queued message is typed.
     show_screen(&mut scene.rig, AT_PROMPT);
-    for _ in 0..3 {
+    for _ in 0..8 {
         scene.rig.core.drain_panes().unwrap();
         advance(&mut scene.rig.core).unwrap();
         scene.drain();
