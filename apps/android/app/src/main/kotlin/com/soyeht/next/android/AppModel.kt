@@ -158,6 +158,7 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
     var appBarOpen: Boolean by persisted(KEY_APP_BAR_OPEN, { it as? Boolean ?: true })
     var showingSettings by mutableStateOf(false)
     var confirmingForget by mutableStateOf(false)
+    var keyboardWithheld by mutableStateOf(false)
     var cameraProblem: CameraProblem? by mutableStateOf(null)
     var harnessChoices: HarnessChoices? by mutableStateOf(null)
     var choosingHarness: String? = null
@@ -170,12 +171,32 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
         workspaceId = id
         phoneWorkspaceId = id
         focusedPaneId = null
+        keyboardWithheld = false
     }
 
     fun enterWorkspace(id: String?) {
         phoneWorkspaceId = id
         if (id != null) workspaceId = id
         focusedPaneId = null
+        keyboardWithheld = false
+    }
+
+    fun selectDestination(next: Destination) {
+        destination = next
+        keyboardWithheld = false
+    }
+
+    /** The person chose a pane: release any withheld keyboard and report whether focus moved. */
+    fun chooseFocus(paneId: String): Boolean {
+        keyboardWithheld = false
+        return autoFocus(paneId)
+    }
+
+    /** Focus picked automatically after a board or overview change: keeps [keyboardWithheld] untouched. */
+    fun autoFocus(paneId: String): Boolean {
+        if (focusedPaneId == paneId) return false
+        focusedPaneId = paneId
+        return true
     }
 
     fun closeSettings() {
@@ -193,6 +214,7 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
         appBarOpen = true
         closeSettings()
         confirmingForget = false
+        keyboardWithheld = false
         shown = emptySet()
         usageAsked = false
         data.clear()
@@ -225,7 +247,15 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
             if (phoneWorkspaceId != null && missingPhone) {
                 phoneWorkspaceId = null
             }
-            if (rows.none { it.paneId == focusedPaneId }) focusedPaneId = null
+            val shownWorkspace = current.workspaces.firstOrNull { it.workspaceId == workspaceId }
+                ?: current.workspaces.firstOrNull()
+            // Hold the keyboard when another window closed the focused pane or moved it out of the workspace on screen.
+            val focusLost = focusedPaneId != null &&
+                (shownWorkspace == null || shownWorkspace.panes.none { it.paneId == focusedPaneId })
+            if (focusLost) {
+                focusedPaneId = null
+                keyboardWithheld = true
+            }
         }
         if (choosingHarness != null && rows.none { it.paneId == choosingHarness }) {
             choosingHarness = null
@@ -296,6 +326,10 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     /** The pane that has the keyboard and the outline: the one the person touched last. */
     val focusedPaneId: String?
         get() = computer.focusedPaneId
+
+    /** The focused pane was replaced after another window closed or moved it: wait for the person before taking the keyboard. */
+    val keyboardWithheld: Boolean
+        get() = computer.keyboardWithheld
 
     /** A phone: the workspace the person went into from the list, or null at the list. */
     val phoneWorkspaceId: String?
@@ -432,9 +466,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
         computer.phoneWorkspaceId = id
     }
 
-    fun selectDestination(next: Destination) {
-        computer.destination = next
-    }
+    fun selectDestination(next: Destination) = computer.selectDestination(next)
 
     fun toggleAppBar() {
         computer.appBarOpen = !computer.appBarOpen
@@ -451,9 +483,12 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     /** The person touched a pane: it takes the keyboard here and on the computer. */
     fun focus(paneId: String) {
-        if (computer.focusedPaneId == paneId) return
-        computer.focusedPaneId = paneId
-        core.focus(paneId)
+        if (computer.chooseFocus(paneId)) core.focus(paneId)
+    }
+
+    /** Focus chosen automatically by the board: does not release a withheld keyboard. */
+    fun autoFocus(paneId: String) {
+        if (computer.autoFocus(paneId)) core.focus(paneId)
     }
 
     /**

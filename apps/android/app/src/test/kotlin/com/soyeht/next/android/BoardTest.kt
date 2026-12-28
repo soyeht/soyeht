@@ -124,6 +124,7 @@ class BoardTest {
         state.focusedPaneId = "p1"
         state.showingSettings = true
         state.confirmingForget = true
+        state.keyboardWithheld = true
         state.shown = setOf("p1")
         state.usageAsked = true
         state.data["p1"] = PaneData()
@@ -152,6 +153,7 @@ class BoardTest {
         assertNull(state.focusedPaneId)
         assertFalse(state.showingSettings)
         assertFalse(state.confirmingForget)
+        assertFalse(state.keyboardWithheld)
         assertTrue(state.shown.isEmpty())
         assertFalse(state.usageAsked)
         assertTrue(state.data.isEmpty())
@@ -209,6 +211,7 @@ class BoardTest {
         first.focusedPaneId = "p2"
         first.destination = Destination.Terminal
         first.appBarOpen = false
+        first.keyboardWithheld = true
 
         val restored = ComputerState(handle)
         assertEquals("w2", restored.workspaceId)
@@ -216,6 +219,7 @@ class BoardTest {
         assertEquals("p2", restored.focusedPaneId)
         assertEquals(Destination.Terminal, restored.destination)
         assertFalse(restored.appBarOpen)
+        assertFalse(restored.keyboardWithheld)
 
         assertFalse(restored.applyOverview(Overview(Link.Connecting, emptyList(), null)))
         assertEquals("w2", restored.workspaceId)
@@ -233,5 +237,75 @@ class BoardTest {
         assertNull(afterClear.focusedPaneId)
         assertEquals(Destination.Agents, afterClear.destination)
         assertTrue(afterClear.appBarOpen)
+    }
+
+    @Test
+    fun closing_or_moving_the_focused_pane_withholds_keyboard_until_the_person_chooses() {
+        val state = ComputerState()
+        val term1 = pane("t1", PaneKind.TERMINAL)
+        val term2 = pane("t2", PaneKind.TERMINAL)
+        val term3 = pane("t3", PaneKind.TERMINAL)
+        val agent = pane("a1", PaneKind.AGENT)
+        state.workspaceId = "w1"
+        state.phoneWorkspaceId = "w1"
+        state.focusedPaneId = "t1"
+
+        state.applyOverview(Overview(Link.Connected, listOf(WorkspaceRow("w1", "One", listOf(term1, term2))), null))
+        assertFalse(state.keyboardWithheld)
+        assertTrue(Board.shouldRequestTerminalFocus(state.keyboardWithheld, keyboardRequests = 0))
+
+        // Another window closes t1: focus is cleared and the replacement terminal must not take the keyboard.
+        state.applyOverview(Overview(Link.Connected, listOf(WorkspaceRow("w1", "One", listOf(term2))), null))
+        assertNull(state.focusedPaneId)
+        assertTrue(state.keyboardWithheld)
+        assertTrue(state.autoFocus("t2"))
+        assertEquals("t2", state.focusedPaneId)
+        assertTrue(state.keyboardWithheld)
+        assertFalse(Board.shouldRequestTerminalFocus(state.keyboardWithheld, keyboardRequests = 0))
+        assertTrue(Board.shouldRequestTerminalFocus(state.keyboardWithheld, keyboardRequests = 1))
+
+        // Tapping the already-focused terminal releases the withheld keyboard without re-focusing.
+        assertFalse(state.chooseFocus("t2"))
+        assertFalse(state.keyboardWithheld)
+        assertTrue(Board.shouldRequestTerminalFocus(state.keyboardWithheld, keyboardRequests = 0))
+
+        // Another window moves t2 out of the workspace on screen: keyboard is withheld again.
+        val moved = Overview(
+            Link.Connected,
+            listOf(
+                WorkspaceRow("w1", "One", listOf(term3)),
+                WorkspaceRow("w2", "Two", listOf(agent, term2)),
+            ),
+            null,
+        )
+        state.applyOverview(moved)
+        assertNull(state.focusedPaneId)
+        assertTrue(state.keyboardWithheld)
+        assertTrue(state.autoFocus("t3"))
+        assertTrue(state.keyboardWithheld)
+
+        // Choosing a destination on the rail, a workspace, or entering a workspace releases the hold.
+        state.selectDestination(Destination.Terminal)
+        assertFalse(state.keyboardWithheld)
+
+        state.keyboardWithheld = true
+        state.selectWorkspace("w2")
+        assertFalse(state.keyboardWithheld)
+        // Applying an overview with no focused pane yet does not withhold the keyboard.
+        state.applyOverview(moved)
+        assertFalse(state.keyboardWithheld)
+
+        state.keyboardWithheld = true
+        state.enterWorkspace("w1")
+        assertFalse(state.keyboardWithheld)
+    }
+
+    @Test
+    fun default_focus_prefers_an_agent_over_a_terminal() {
+        val term = pane("t1", PaneKind.TERMINAL)
+        val agent = pane("a1", PaneKind.AGENT)
+        assertEquals(agent, Board.defaultFocus(listOf(term, agent)))
+        assertEquals(term, Board.defaultFocus(listOf(term)))
+        assertNull(Board.defaultFocus(emptyList()))
     }
 }
