@@ -20,6 +20,12 @@ impl Workbench {
                 self.loop_apply_failed(*ticket);
                 self.skill_create_failed(*ticket);
             }
+            Event::Disconnected(_) | Event::Connected(_) => {
+                if let Some(form) = self.prefs.skill_form.as_mut() {
+                    form.submitting = None;
+                }
+                self.panes.clear_loop_submitting();
+            }
             _ => {}
         }
     }

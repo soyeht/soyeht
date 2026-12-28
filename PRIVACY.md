@@ -31,9 +31,11 @@ against the source in that repository.
 
 **On the computer that runs the engine** (the Mac, or the Windows or Linux computer), Soyeht keeps
 in its own data folder: your workspaces and panes, conversations and tasks, settings, the list of
-paired devices and their public keys, and log files. The
+paired devices and their public keys, and log files. Unsent message drafts and files you attach to a
+message are also kept on your computer. The
 folder and its files are readable only by your user. Nothing in it is uploaded. The logs record
-event names and failure kinds, never the text of a message, the output of a terminal or a file path
+event names, failure kinds and, when accepting a connection fails, the network address of a listener
+on this computer; they never record the text of a message, the output of a terminal or a file path
 (`docs/adr/0088-one-platform-log-and-failure-streaks.md`).
 
 **On your iPhone or iPad**, the pairing credential (a private key made on the device, the access
@@ -65,24 +67,27 @@ computer makes that face with models it downloads when you ask (see "The avatar 
 the microphone, the microphone switch is not kept at all, and neither is sent to the engine.
 
 **On Android** (the app is not published yet), the credential is sealed with a key in the Android
-Keystore, in the app's private storage, and the app opts out of backup. It asks for two
-permissions: network access, which it uses to reach your computer, and the camera, which reads the
-pairing QR code; the image is not stored or sent.
+Keystore, in the app's private storage, and the app opts out of backup. Its display and handwriting
+settings are kept in the app's own preferences. When you pair, the phone's manufacturer and model
+name are sent to your own computer, which shows them in its list of paired devices; they go nowhere
+else. It asks for two permissions: network access, which it uses to reach your computer, and the
+camera, which reads the pairing QR code; the image is not stored or sent.
 
 ## Permissions the apps ask for
 
-The camera, microphone and speech recognition permissions are asked for when you first use the
-feature that needs them. The wording on iPhone, iPad and Mac is the text in the app's `Info.plist`
+The camera, microphone, speech recognition and notification permissions are asked for when you first
+use the feature that needs them. The wording on iPhone, iPad and Mac is the text in the app's `Info.plist`
 (`apps/ios/Info.plist`, `apps/mac/Resources/Info.plist`); on Android it is the manifest
 (`apps/android/app/src/main/AndroidManifest.xml`).
 
 | App | Permission | What for |
 | --- | --- | --- |
-| iPhone and iPad | Camera: "Scan the QR shown by Soyeht on the Mac to pair this iPhone or iPad." | Reads the pairing QR code when you tap "Scan Mac QR". The camera stops once a code is read. The picture is not stored or sent. Without the camera, the pairing link can be pasted or opened in the app. |
+| iPhone and iPad | Camera: "Scan the QR shown by Soyeht on the computer to pair this iPhone or iPad." | Reads the pairing QR code when you tap "Scan QR code". The camera stops once a code is read. The picture is not stored or sent. Without the camera, the pairing link can be pasted or opened in the app. |
 | iPhone and iPad | Microphone: "Dictate messages to your agents, or talk with the avatar of a workspace: Soyeht listens while the composer's mic is on, and from the moment you start a voice conversation until you end it." | Dictation (see below), and the voice conversation with a workspace's avatar: the microphone is open from when you start it until you end it, not while a button is held. |
 | iPhone and iPad | Speech recognition: "Turn what you say into text in the agent composer and in a voice conversation with the avatar. Soyeht asks Apple's speech recognition to work on this device when your language supports it; otherwise Apple may process the audio, also while the avatar speaks and you talk over it." | Dictation (see below), and the voice conversation with the avatar, where a voice that cuts in over the avatar is recognised the same way. |
 | iPhone and iPad | Local network: "Connect to your own computer that runs Soyeht, to show and control its terminals and agents." | Reaches your computer. |
 | Mac | Microphone and speech recognition, with the same two texts | Dictation, on the first tap of the microphone, and the voice conversation with the avatar, on the first press of its microphone button. |
+| Mac | Notifications | Shows a local alert and badge on your Mac when an agent needs your attention. Stays on your Mac and does not use Apple's push service. |
 | Windows | Microphone: Settings > Privacy & security > Microphone, "Microphone access" and "Let desktop apps access your microphone" | The voice conversation with the avatar, on the first press of its microphone button. If Windows keeps the microphone from Soyeht, the line under the stage says where to turn it on and has a button that opens that page of Settings. |
 | Linux | Microphone: no prompt of its own; the sound server (PipeWire or PulseAudio) and your account's access to audio decide | The voice conversation with the avatar. If the microphone cannot be opened, the line under the stage says what to check. |
 | Android (not yet released) | `CAMERA` | Reads the pairing QR code when you tap "Scan QR code". ZXing reads the picture on the phone, with no network and no Google service; the picture is not stored or sent. The app does not require a camera, and the pairing link can be pasted instead. |
@@ -91,11 +96,12 @@ feature that needs them. The wording on iPhone, iPad and Mac is the text in the 
 The Mac, Windows and Linux apps do not use a camera. The Android manifest declares no permission
 other than these two.
 
-You can remove all of it. "Forget this Mac" in the phone app deletes the credential from the phone
-and asks the Mac to drop the phone's push token when the Mac is reachable; revoking the phone on
-the Mac ends its access and deletes its push token there. `soyeht uninstall --delete-data` removes the data
+You can remove all of it. "Forget this computer" in the phone app deletes the credential from the phone
+and asks the computer to drop the phone's push token when reachable; revoking the phone on
+the computer ends its access and deletes its push token there. `soyeht uninstall --delete-data` removes the data
 folder on the computer, and on a Mac also what the Mac app keeps outside it: its settings, the logins
-of its web panes, and the voice provider keys and the access to paired computers in the Keychain
+of its web panes, the access to paired computers in the Keychain, and the voice provider keys in the
+Keychain (unless another profile still has data on the Mac)
 (`docs/adr/0118-uninstall-keeps-data-and-a-redacted-diagnostics-report.md`). When you uninstall from
 the app and delete the data, the app first asks each computer you paired with to remove this one from
 its list of devices. A computer that does not answer, and every one when you uninstall from the
@@ -118,6 +124,13 @@ phone checks the engine's signature on every connection and the engine checks th
 (`docs/adr/0132-the-engine-proves-itself-to-a-paired-device.md`). There is no Soyeht relay between
 them.
 
+The Mac, Windows and Linux apps can also connect to another computer you add that runs Soyeht, over
+SSH or paired over your tailnet. The app keeps the list of computers you added in `machines.json` in
+its data folder (and, on a Mac, their pairing access in the login keychain). When you move an agent
+session to another computer, Soyeht sends the conversation and changed files over that connection;
+if you choose to clone the project or push the branch, it runs `git clone` or `git push` against
+that project's own git remote.
+
 ## What leaves your devices
 
 ### Update check (Mac, Windows and Linux)
@@ -125,9 +138,10 @@ them.
 Once at start and then once a day while the app runs, the app asks GitHub for a small signed file,
 `update-manifest.json`, at
 `github.com/soyeht/soyeht/releases/latest/download/update-manifest.json`. The request is a plain
-HTTPS `GET`. It carries the User-Agent `Soyeht-update-check` and the headers the system's HTTP
+HTTPS `GET` that follows up to five HTTPS redirects, so the file can come from GitHub's own download
+servers. It carries the User-Agent `Soyeht-update-check` and the headers the system's HTTP
 stack adds, and it carries no version number, system, installation identifier, cookie or account.
-GitHub, like any server, sees the IP address of the connection. The app compares the answer on your
+Those servers, like any server, see the IP address of the connection. The app compares the answer on your
 device against a signature key built into the app, and only tells you that a newer version exists;
 it installs nothing. You can turn the check off in Preferences, and then nothing is fetched
 (`docs/contracts/15-updates.md`, sections 5 and 6; `contracts/update.json`). The iPhone and iPad app
@@ -195,22 +209,27 @@ on the device and send nothing: Silero VAD (tells a voice from other sounds, abo
 (tells whether you have finished speaking, about 17 MB) and the Kokoro voice (about 333 MB). Without
 them the app uses a loudness measure and a short pause, which need no download. Like the dictation
 model, each is downloaded only after you press Install for it, from the Hugging Face model hub
-(`huggingface.co`). Silero VAD and Smart Turn are fetched at a fixed revision and each file is checked
-against its size and checksum before it is used; Kokoro is fetched by the speech library the app
-uses, from the same host. The download shows your IP address to that host and nothing else about you. Nothing is downloaded
-before you ask. Kokoro has its Install button on the avatar screen, under Voice. Silero VAD and Smart
-Turn have no install screen yet, so they are not downloaded. The avatar screen has no button to remove
-these models yet; the dictation model has "Remove download" in Preferences
+(`huggingface.co`), and the download can come from that host's own download servers. Silero VAD and
+Smart Turn are fetched at a fixed revision and each
+file is checked against its size and checksum before it is used; Kokoro is fetched by the speech
+library the app uses, from the same host. Those servers see your IP address and nothing else about
+you. Nothing is downloaded
+before you ask. Each has Install and Remove buttons on the avatar screen, under "On-device models";
+the dictation model also has "Remove download" in Preferences
 (`scripts/third_party/models.json` lists the models with their licences).
 
 **A speech provider you add (cloud, optional).** Apple's speech and the on-device models are the only
-ones the apps list. A person or a build can add a cloud provider for hearing or for voices: a web
-address, the model names and a key (`CloudSpeechConfiguration.swift`). None is built in, no key is
-kept for any, and this version of the app has no screen that adds one or enters its key, so nothing is sent to a cloud
-speech provider unless you add one. When one is added, it is chosen by name, and its description says
+ones built in. You can add a cloud provider for hearing or for voices under "Cloud providers" on the
+avatar screen (Mac, iPhone and iPad) or in Preferences, Voice (Windows and Linux): a web address, the
+model names and a key (`CloudSpeechConfiguration.swift`). None is built in,
+so nothing is sent to a cloud speech provider unless you add one and either press Test (which sends
+one second of silence and the word "Hello.") or choose it for an avatar. When one is added, it is
+chosen by name, and its description says
 what it receives: a provider that hears you receives each recording of your speech and your dictation
 vocabulary; a provider that speaks receives the text it reads. The key is saved in the Keychain of
-the device that calls the provider (`WhenUnlockedThisDeviceOnly`, so it does not leave in a backup).
+the device that calls the provider: on iPhone and iPad it stays on that device and does not leave in
+a backup (`WhenUnlockedThisDeviceOnly`); on a Mac it goes in the login keychain, protected by your
+login password, which can be included in a backup of that keychain.
 It is sent only to that provider's own address, and only over HTTPS or to a server on the same
 computer (a server that takes no key may use plain HTTP, and then no key is sent). It is never sent
 to your computer or to us, never written to a setting and never shown again once saved. The text of
@@ -284,10 +303,13 @@ downloads show your IP address to those hosts and nothing else about you. A comp
 Microsoft Visual C++ Redistributable cannot load the runtime: the app says so and links Microsoft's own
 download; Soyeht does not install it.
 
-**A cloud provider you add (optional).** A provider that hears you receives each recording of your speech,
-as a WAV file: it is written for a moment to a file that only your account can read, in the app's own
-folder, and removed as soon as it is sent. A provider that speaks receives the text of each sentence it
-reads. Nothing is sent to any provider until you add one and choose it for an avatar. Its key is kept in a
+**A cloud provider you add (optional).** A provider that hears you receives each recording of your
+speech (as a WAV file), the language you chose and your dictation vocabulary. The recording is
+written for a moment to a file that only your account can read, in the app's own folder, and removed
+as soon as it is sent; if the app crashes before removing it, a later start removes leftovers older
+than an hour. A provider that speaks receives the text of each sentence it reads. Nothing is sent to
+any provider until you add one and either press Test (which sends one second of silence and the word
+"Hello.") or choose it for an avatar. Its key is kept in a
 file that only your account can read, on the computer that talks to the provider; it is sent only to that
 provider's own address, and only over HTTPS or to a server on the same computer (a server that takes no
 key may use plain HTTP: then no key is sent, but the recording or the text is readable on the way). The
@@ -341,31 +363,39 @@ can run in a terminal, with the network access that program has.
 
 ### Usage meters
 
-The usage rings show how much of an agent subscription you have used. The engine reads the login
+The usage rings show how much of an agent subscription you have used. While the engine runs, it
+checks them by itself from time to time (and when you refresh them). It reads the login
 that the agent itself keeps on your computer (for example Claude Code's, Codex's or Cursor's) and
 asks that provider's own usage endpoint, read-only, from your computer: `api.anthropic.com` or
-`claude.ai`, `chatgpt.com` or `auth.openai.com`, `cursor.com`, and for OpenCode `opencode.ai` or the
-Z.ai quota API (`api.z.ai`, `open.bigmodel.cn`) when OpenCode is set to use them. A credential is sent only to the provider that issued it, is never
-stored by Soyeht, never appears in a log, and is never sent to us
+`claude.ai`, `chatgpt.com` (or `chat.openai.com`, or the address your own Codex configuration names
+when it names one) and `auth.openai.com`, `cursor.com`, and for OpenCode `opencode.ai` (or a
+subdomain of `opencode.ai` named in its login) or the Z.ai quota API (`api.z.ai`,
+`open.bigmodel.cn`) when OpenCode is set to use them. Each credential is sent only to that address,
+is never stored by Soyeht, never appears in a log, and is never sent to us
 (`docs/contracts/10-app-bar-and-usage.md`, section 3).
 
 On macOS, when the agent's own login is missing or the provider refuses it, the engine may instead
-read the session cookie your browsers hold for `claude.ai` or `cursor.com` and send it to that same
-site's usage endpoint, from your computer. It is read at the time of the request, used only for
-that request, and goes nowhere else (`engine/soyeht-engine/src/usage/host.rs`,
+read the session cookie your browsers hold for `claude.ai`, `cursor.com` or `cursor.sh` and send it
+to that provider's usage endpoint, from your computer. It is read at the time of the request, used
+only for that request, and goes nowhere else (`engine/soyeht-engine/src/usage/host.rs`,
 `engine/soyeht-usage/src/sources/claude/web.rs`, `engine/soyeht-usage/src/sources/cursor.rs`).
 
 ### Web panes
 
 A web pane shows a page you open, in the system's web view on your computer, with the network access
-any browser has. The agents you run can read that page through the engine on your computer; what they
-do with it is governed by the agent's provider as above.
+any browser has. Unless you open it in a private or incognito pane, it keeps cookies, logins, site
+storage and cache on your computer (in the app's data folder on Windows and Linux, and in the
+system's app storage on a Mac); uninstalling with `--delete-data` removes them. The agents you run
+can read that page through the engine on your computer; what they do with it is governed by the
+agent's provider as above.
 
 ### Crash reports and diagnostics
 
 When a Soyeht program crashes on your computer, it writes a small report to its data folder: the
 version, the system, the kind of failure, the source location and the call-stack offsets, and the
-last structured log lines. It never records the panic message. The next time the app opens it tells
+last structured log lines. It never records the panic message. On a Mac, the app also reads the
+crash diagnostics that macOS collects for it and saves the same stripped-down report in that folder;
+nothing is uploaded. The next time the app opens it tells
 you the report was saved and that nothing was sent. **Nothing is uploaded.** "Copy report" and "Copy
 diagnostics" put a redacted text on your clipboard for you to paste into an issue if you choose; the
 redaction removes home folders, paths, links, e-mail and network addresses, host and user names and

@@ -19,6 +19,14 @@ use gpui::{
 };
 use soyeht_client::Connection;
 
+/// Tooltip for the workspace tab overflow button.
+pub(super) fn overflow_tip(count: usize) -> String {
+    format!(
+        "Show {count} more {}",
+        super::plural(count, "workspace", "workspaces")
+    )
+}
+
 /// The tray that opens the needs-you picker, with the count of the agents that wait for the
 /// person on it (contract 24).
 pub(super) fn inbox_button(
@@ -105,4 +113,15 @@ pub(super) fn popup_button(
             }
         }))
         .child(icon(symbol, glyph::TOP_BAR_NEW_PANE, palette.ink))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::overflow_tip;
+
+    #[test]
+    fn overflow_tip_uses_singular_at_one() {
+        assert_eq!(overflow_tip(1), "Show 1 more workspace");
+        assert_eq!(overflow_tip(2), "Show 2 more workspaces");
+    }
 }

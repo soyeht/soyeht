@@ -21,9 +21,12 @@ On-device models send nothing
   checksum before it is kept.
 
 What a cloud provider receives
-  Only a provider you add yourself. A provider that hears you receives each recording of your
-  speech. It is written for a moment to a file that only your account can read and removed once
-  it is sent. A provider that speaks receives the text of each sentence it reads. Your key is kept
+  Only a provider you add yourself. Nothing is sent until you add one and either press Test (which
+  sends one second of silence and the word "Hello.") or choose it for an avatar. A provider that
+  hears you receives each recording of your speech, the language you chose and your dictation
+  vocabulary. The recording is written for a moment to a file that only your account can read and
+  removed once it is sent; if the app crashes first, a later start removes leftovers older than an
+  hour. A provider that speaks receives the text of each sentence it reads. Your key is kept
   in a file that only your account can read and is sent only to that provider's own address, only
   over HTTPS or to a server on the same computer. A server that takes no key may use plain HTTP:
   then no key is sent, but the recording or the text is readable on the way. A cloud request

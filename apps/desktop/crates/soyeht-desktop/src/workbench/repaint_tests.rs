@@ -65,3 +65,25 @@ fn what_a_hidden_agent_says_repaints_only_under_the_open_picker(cx: &mut gpui::T
     cx.run_until_parked();
     assert!(painted.get(), "the picker has a line of it");
 }
+
+#[gpui::test]
+fn usage_panel_repaints_once_a_minute_while_it_is_shown(cx: &mut gpui::TestAppContext) {
+    let workbench = testing::window(cx, false);
+    let hits = repaints(cx, &workbench);
+    workbench.update(cx, |this, cx| {
+        this.open_usage(soyeht_protocol::UsageProvider::Claude, cx)
+    });
+    cx.run_until_parked();
+    hits.set(false);
+    (0..59).for_each(|_| testing::pass(cx, loops::CLOCK_BEAT));
+    assert!(!hits.get());
+    testing::pass(cx, loops::CLOCK_BEAT);
+    assert!(hits.get());
+    workbench.update(cx, |this, cx| {
+        this.select_section(crate::prefs::Section::Harnesses, cx)
+    });
+    cx.run_until_parked();
+    hits.set(false);
+    (0..60).for_each(|_| testing::pass(cx, loops::CLOCK_BEAT));
+    assert!(!hits.get());
+}

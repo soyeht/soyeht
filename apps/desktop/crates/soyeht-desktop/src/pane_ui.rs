@@ -197,6 +197,13 @@ impl PaneUis {
         self.0.iter()
     }
 
+    /// Clears any in-flight loop submission across panes when the connection resets.
+    pub fn clear_loop_submitting(&mut self) {
+        for form in self.0.values_mut().filter_map(|ui| ui.loop_form.as_mut()) {
+            form.submitting = None;
+        }
+    }
+
     /// Drops the state of panes that are gone, with the parse of their Markdown preview, and of
     /// messages and requests that are.
     pub fn forget_closed(&mut self, state: &State, markdown: &mut Replies) {

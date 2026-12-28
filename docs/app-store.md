@@ -15,10 +15,10 @@ uploads anything.
 
 | Field | Value | Where it comes from |
 | --- | --- | --- |
-| Bundle ID | `com.soyeht.next.ios` | `APP_ID` in `scripts/package_ios.py` and the profile of `apps/ios/ExportOptions.plist`. It is not in `contracts/profiles.json`, and the Xcode project builds the Dev identifier `com.soyeht.next.dev.ios` unless the packager overrides it (ADR 0112). |
+| Bundle ID | `com.soyeht.next.ios` | `APP_ID` in `scripts/package_ios.py` and the profile of `apps/ios/ExportOptions.plist`. It is in `contracts/profiles.json` (`profiles.prod.appIds.ios`), and the Xcode project builds the Dev identifier `com.soyeht.next.dev.ios` unless the packager overrides it (ADR 0112). |
 | Name under the icon and name of the record | Soyeht Next | `docs/apps-iphone.md`, "Store build"; the production Mac app is also "Soyeht Next". |
 | Version | 0.1.0 | `contracts/release.json`; `MARKETING_VERSION` of the project. |
-| Build number | the one `package_ios.py` writes from `contracts/release.json` | The Xcode project carries a development number; the packager sets the real one. A second upload of one version needs a new build number (`release.py prepare revision`). |
+| Build number | the one `package_ios.py` writes from `contracts/release.json` | The Xcode project carries a development number; the packager sets the real one. A second upload of one version needs a new build number (`release.py bump revision`). |
 | Devices | iPhone and iPad, one binary, with the Apple Watch app inside it | `TARGETED_DEVICE_FAMILY = 1,2` for the phone app, so iPad screenshots are required; the watch target is `TARGETED_DEVICE_FAMILY = 4` and is embedded in the phone app (`Embed Watch Content`), so there is one App Store record and one `.ipa`. |
 | Watch app | Bundle ID `com.soyeht.next.ios.watchkitapp`, a dependent app | `WATCH_APP_ID` in `scripts/package_ios.py`; `apps/ios/WatchInfo.plist` has `WKApplication`, `WKCompanionAppBundleIdentifier` (the phone app) and `WKRunsIndependentlyOfCompanionApp` false: it works with the iPhone app and with nothing else (contract 21). Its App Store profile is `Soyeht Next iOS Watch App Store` (`apps/ios/ExportOptions.plist`, or `SOYEHT_IOS_WATCH_PROFILE`). |
 | Minimum watchOS | 11.0 | `WATCHOS_DEPLOYMENT_TARGET` of the watch target in `apps/ios/SoyehtPhone.xcodeproj/project.pbxproj`. The binary holds the two slices a watch runs (`arm64` and `arm64_32`), which `package_ios.py` checks. |
@@ -76,7 +76,7 @@ Soyeht runs your coding agents as a team, each in its own pane on your Mac. This
 
 WHAT YOU CAN DO
 
-- Pair once. Scan the QR code the Mac shows, compare the short code on both screens and allow access on the Mac. The pairing can be revoked from the Mac at any time, or removed from the phone with "Forget this Mac".
+- Pair once. Scan the QR code the Mac shows, compare the short code on both screens and allow access on the Mac. The pairing can be revoked from the Mac at any time, or removed from the phone with "Forget this computer".
 - Open any pane of your Mac: an agent conversation, a terminal, or a writing document.
 - Drive agents: send prompts, answer permission requests, switch the agent's permission mode, model and effort.
 - Type in real terminals. The software keyboard has Esc, Ctrl, Tab and arrow keys; a hardware keyboard works like the one on your Mac, with shortcuts in the iPad menu bar.
@@ -206,10 +206,10 @@ developer runs no server and receives nothing, so no category applies.
 | Camera image | Read on the device for a QR code, then dropped | Never stored or sent. | `QRScanner.swift:41`, `PhoneHome.swift:193` |
 | Voice for dictation and for the avatar's voice conversation | Apple's speech recognition, on the device when the language supports it | Apple's own framework; the developer never receives the audio. If the language cannot be recognised on the device, Apple's service may process it under Apple's terms, and that includes the short recognition that listens to the person talk over the avatar. | `AppleSpeechRecognizer.swift:37` (`requiresOnDeviceRecognition` is set whenever the recognizer supports it), `MicrophoneCapture.swift:17-55` |
 | The words of a voice conversation | The person's own Mac, as the next message to the avatar's agent, exactly as if typed | The Mac is the person's own; from there the agent's provider receives it, under the person's own account (PRIVACY.md, "The agents you run"). | `AvatarPaneSession.swift`, contract 20 |
-| The reply text read aloud | The device's speaker, through the system's voice or the optional on-device Kokoro voice | Nothing leaves the device. A cloud voice has no screen in this version, so no text is sent to one. | `AvatarVoiceKit.swift`, `KokoroVoices.swift`, `CloudSpeechConfiguration.swift` |
+| The reply text read aloud | The device's speaker, through the system's voice or the optional on-device Kokoro voice (or a cloud voice the person adds under "Cloud providers" on the avatar screen) | Nothing leaves the device for the built-in or on-device voices. A cloud voice the person adds receives the text of each sentence it reads. | `AvatarVoiceKit.swift`, `KokoroVoices.swift`, `CloudSpeechConfiguration.swift`, `AvatarSettingsModels.swift` |
 | Avatar picture, name, persona text and settings | The picture and name go to the person's own Mac, once, when the person chooses "Add to library"; a small copy of the picture stays in the device's own data folder; the persona and the settings go to the Mac when the person chooses "Save" | The Mac is the person's own computer; nothing is sent before the person chooses. | `AvatarReplicaCalls.swift`, `AvatarPictureCache.swift`, `AvatarSettingsScreen.swift`; contract 19 sections 1 to 3 |
 | The avatar's face (a package of pictures the Mac built from the person's picture) | From the person's own Mac to the device, over the same private connection, kept in the device's own data folder (`avatar-faces/`) and checked by size and SHA-256 before it is kept | Comes from the person's own computer; leaves the device only for the watch (below). | `AvatarPackageStore.swift`, contract 19 section 8 |
-| Models that run on the device (Nemotron about 642 MB, Kokoro about 333 MB, Silero VAD about 1 MB, Smart Turn about 17 MB) | Downloaded from the model host (Hugging Face) after the person presses Install, then run on the device | Nothing about the person is sent beyond what any download shows (the IP address, which is not one of Apple's data types unless it is used for a location or an identifier, and it is not). Silero VAD and Smart Turn have no install screen yet, so they are not downloaded in this version. | `NemotronModel.swift:41-52`, `VoiceModelStores.swift`, PRIVACY.md "Model downloads" and "The avatar and voice conversations" |
+| Models that run on the device (Nemotron about 642 MB, Kokoro about 333 MB, Silero VAD about 1 MB, Smart Turn about 17 MB) | Downloaded from the model host (Hugging Face) after the person presses Install, then run on the device | Nothing about the person is sent beyond what any download shows (the IP address, which is not one of Apple's data types unless it is used for a location or an identifier, and it is not). Each can be installed or removed under "On-device models" on the avatar screen. | `NemotronModel.swift:41-52`, `VoiceModelStores.swift`, `AvatarSettingsModels.swift`, PRIVACY.md "Model downloads" and "The avatar and voice conversations" |
 | Apple Watch relay: workspace names, the avatar's reply text, the speech of each sentence, a question with its answers, the avatar's picture files; and from the watch the text typed, dictated or scribbled, a stop and an answer | Between the person's own iPhone and the person's own Apple Watch, over WatchConnectivity (the system's link) | Both devices are the person's. The watch holds no credential for the Mac and cannot reach it; it keeps no history of replies or of what was typed. The text input on the watch is the system's (dictation and handwriting recognition there are Apple's, under Apple's terms); the app has no microphone code on the watch. | `apps/ios/Sources/PhoneWatchLink.swift`, `apps/ios/Sources/Watch/`, contract 21 sections 1 and 14; PRIVACY.md "Apple Watch" |
 | What the watch keeps | The app's own storage on the watch: the avatar pictures of the listed workspaces, a random identifier it made for itself (so the phone knows the same watch again), the workspace shown last, the list of workspace names the system keeps as the application context | Never leaves the watch except to the iPhone. | `apps/ios/Sources/Watch/SoyehtWatchApp.swift`, `apps/ios/Resources/Watch/PrivacyInfo.xcprivacy` |
 | Settings (theme, text size, clipboard switch, dictation vocabulary, read-aloud switch of a workspace) | `UserDefaults` on the device | Never leaves it. | `PrivacyInfo.xcprivacy` reason `CA92.1`; `DictationVocabulary.swift:39` |
@@ -229,10 +229,10 @@ written for it. The answers here must keep saying what they say:
   talking over the avatar) sends audio to Apple's recognition service even though the person did not tap
   anything for it; the speech-recognition usage string and the privacy answers say that audio may be
   processed by Apple while a conversation runs.
-- A cloud voice or recognizer is chosen by name and shows what it receives before its first use. The apps
-  list none today and have no screen that adds one or enters its key, so nothing is sent to a cloud speech
-  provider. **If a build ever adds that screen, this section, the privacy answers and PRIVACY.md change in the
-  same pull request**, because the text and the recordings would then go to a company the person chose.
+- A cloud voice or recognizer is chosen by name and shows what it receives before its first use. None is
+  built in; the avatar screen has a "Cloud providers" section where the person can add one and enter its
+  key (`AvatarSettingsModels.swift`), so nothing is sent to a cloud speech provider unless the person
+  adds one.
 - The models are downloaded from the model host after the person presses Install, like the dictation model:
   nothing about the person is sent.
 - The avatar is made on the person's computer: it downloads the face models and may send the picture to an
@@ -355,16 +355,18 @@ The avatar, the voice and the watch make it worse in three ways, and the notes m
   Codex, Cursor or OpenCode). Terminals need no account, so a reviewer can pair and type in a terminal; the
   agent conversation, the avatar and the voice conversation need an account that Soyeht cannot lend.
 - **The face is made on the Mac, not on the phone.** The engine builds the face from the person's picture
-  (the face models, an image provider, and a build the `soyeht avatar` commands or an agent run:
-  `docs/avatar-build.md`, `docs/avatar-image-catalogue.md`). The Apple clients show how it is going and
-  fetch the result when it is ready (contract 19 sections 8 to 10); they have no button that starts the
-  build. On a Mac where nobody made a face, the avatar pane says "This avatar has no face yet." and the
-  voice and the conversation work the same. The watch has nothing to draw until a face is on the phone.
+  (the face models, an image provider, and a build the `soyeht avatar` commands or the "Face" section of
+  the avatar screen run: `docs/avatar-build.md`, `docs/avatar-image-catalogue.md`). The Apple clients
+  include the "Face" section (`AvatarFaceSection.swift`), where the person can install the face models,
+  choose an image service and give its key, start the build ("Make the face" or "Try again"), see
+  progress and fetch the result when it is ready (contract 19 sections 8 to 11). On a Mac where nobody
+  made a face, the avatar pane says "This avatar has no face yet." and the voice and the conversation
+  work the same. The watch has nothing to draw until a face is on the phone.
 
 What to provide, in this order of effect:
 
 1. **A demo video (required).** Screen recordings of the real flow on an iPhone and an iPad: the
-   Mac's "Pair iPhone or iPad" sheet, "Scan Mac QR", the two codes compared, "Allow" on the Mac,
+   Mac's "Pair iPhone or iPad" sheet, "Scan QR code", the two codes compared, "Allow" on the Mac,
    then a terminal with typing (software keyboard row of Esc, Ctrl, Tab and arrows), an agent
    pane with a permission request answered from the phone, dictation, a new pane from the "+",
    the avatar settings sheet, a voice conversation with the avatar (the microphone permission
@@ -429,12 +431,12 @@ required: **off** (there is no account, so no demo account either).
 Soyeht Next is the iPhone and iPad companion of Soyeht, a Mac app that runs the person's coding agents in terminal panes. The app has no account, no sign-in and no content of its own. It shows and controls the workspaces, terminals and agent conversations of the person's own Mac, over the person's own private Tailscale network. An Apple Watch app inside it works only through the iPhone app. Without a paired Mac the app shows only its pairing screen, so please use the demo video.
 
 DEMO VIDEO (no sign-in needed): <DEMO_VIDEO_URL>
-It shows, in about <N> minutes: pairing ("Pair iPhone or iPad" on the Mac, "Scan Mac QR", the two codes compared, "Allow"), then a terminal, an agent conversation with a permission request, dictation, the avatar (voice conversation, replies read aloud), the iPad board and the Apple Watch app.
+It shows, in about <N> minutes: pairing ("Pair iPhone or iPad" on the Mac, "Scan QR code", the two codes compared, "Allow"), then a terminal, an agent conversation with a permission request, dictation, the avatar (voice conversation, replies read aloud), the iPad board and the Apple Watch app.
 
 TO TRY IT YOURSELF you need an Apple silicon Mac with macOS 15 or later and Tailscale on both devices (free account), signed in to the same tailnet:
 1. Download and open the Mac app from https://github.com/soyeht/soyeht/releases/latest (signed and notarized).
 2. On the Mac choose iPhone in the sidebar, then "Pair iPhone or iPad". A QR code appears (valid for 10 minutes).
-3. On the phone choose "Scan Mac QR" and allow the camera. If the camera is not available, open "Use a pairing link" and paste the link.
+3. On the phone choose "Scan QR code" and allow the camera. If the camera is not available, open "Use a pairing link" and paste the link.
 4. Compare the code on the phone with the code on the Mac. Choose "Allow" on the Mac only if they match.
 5. Open a pane from the list. Tap a terminal to type.
 Terminals need no other account. An agent conversation, and so the avatar, needs an agent (Claude Code, Codex, Cursor or OpenCode) signed in on the Mac under your own account; we cannot lend one.
@@ -455,7 +457,7 @@ ABOUT GUIDELINE 4.2.7
 The app is not a remote desktop that mirrors the Mac's screen. It draws native views of terminals and agent conversations from structured data, and connects only to a computer the person owns, after approving the pairing on it. It has no store and no account creation.
 
 OTHER
-No purchases, no ads, no tracking, no analytics, no data collected (see the privacy policy URL). The agents run on the person's Mac under the person's own accounts; the app sends nothing to any provider. A demo account is not needed because the app has no accounts.
+No purchases, no ads, no tracking, no analytics, no data collected (see the privacy policy URL). The agents run on the person's Mac under the person's own accounts; the app itself sends nothing to any provider, except to a cloud speech service when the person adds one with their own key in the avatar settings. A demo account is not needed because the app has no accounts.
 ```
 
 ### Rejection risks and mitigations
@@ -467,12 +469,12 @@ No purchases, no ads, no tracking, no analytics, no data collected (see the priv
 | R3 | **4.2.7 Remote Desktop Clients** | Apple's rule for apps that mirror a host asks that the client connect only to a computer the user owns, over a local and LAN-based network, with software fully rendered on the host and no store. This app connects over Tailscale, which is not a LAN, to a computer the user owns, and it draws native views from structured data instead of mirroring a screen. A reviewer may classify it as a remote desktop client anyway. | The notes answer the clause directly (done). Read the current 4.2.7 text in the live guidelines before submitting and adjust the wording. If Apple insists on "local network" only, there is no code fix that keeps the product: the answer is the argument that the tailnet is the person's own private network and that the app is not a mirror. |
 | R4 | **ATS exception `NSAllowsArbitraryLoads`** (`Info.plist`, the `NSAppTransportSecurity` key) | A blanket exemption asks for a justification, and a review may ask for it. | The notes carry the justification. The file's own comment records why it is still needed: ATS exempts loopback and the `fd7a:` tailnet addresses but not the `100.64.0.0/10` addresses Tailscale gives a device, which a simulator test showed (finding F3 is closed). |
 | R5 | **5.1.1 and 5.1.2 data and permissions** | The app asks for camera, microphone, speech recognition and local network. Speech may reach Apple's service while a conversation runs. | Each string says what for and says Apple may process the audio (section 7); the notes repeat the reason; the app asks only when the person uses the feature (`PhoneHome.swift:193`, `AppleSpeechRecognizer.swift:16`). |
-| R6 | **5.1.2(i) sharing personal data with third-party AI** | A reviewer may ask whether prompts, speech or a face picture go to an AI service. | They do not go through the app or to the developer. The agents run on the person's Mac under the person's own accounts; the app sends the prompts, the words of a conversation and the picture of an avatar to the person's own computer only. No cloud voice, recognizer or image provider can be added from the iPhone or iPad app in this version, and a provider the person adds on the computer receives what PRIVACY.md lists. The notes say so. Re-read the live text of 5.1.2(i) before submitting. |
+| R6 | **5.1.2(i) sharing personal data with third-party AI** | A reviewer may ask whether prompts, speech or a face picture go to an AI service. | They do not go through the app or to the developer. The agents run on the person's Mac under the person's own accounts; the app sends the prompts, the words of a conversation and the picture of an avatar to the person's own computer. No cloud voice, recognizer or image provider is built in. When the person adds a cloud voice or recognizer on the phone, the app sends it the text or the recordings, after the screen said so; PRIVACY.md lists what each provider receives. The notes say so. Re-read the live text of 5.1.2(i) before submitting. |
 | R7 | **5.2 third-party marks** | The composer shows provider logos (Lobe Icons, MIT) for the harnesses (finding F8). | The listing names no provider. The logos identify the person's own installed tools; keep a line in the notes if asked. |
 | R8 | **2.3.10 and 2.3 metadata about other platforms** | Mentioning another store or platform in metadata. | The listing says "Soyeht for Mac" and nothing else; the Windows and Linux apps are not mentioned. |
 | R9 | **2.5.2 code execution** | A terminal can look like running code on the device. | The terminal shows a process on the Mac; the app runs and downloads no code (only the optional model weights, which are data checked by size and SHA-256). |
 | R10 | **Metadata mismatch: Mac app not yet public** | The notes link the Mac app; a dead link looks like an incomplete submission. | Publish the GitHub release (the `release_flow.py` "make it public" step) before pressing "Submit for Review". |
-| R11 | **2.3 accurate metadata: the avatar's face** | The listing and the watch speak of an avatar; the face is not drawn until the Mac built it, and nothing in the apps starts that build. A reviewer who expects a speaking face sees "no face yet". | The description says the avatar is voice and a face "built on your Mac from a picture", not that it works out of the box (section 1). Show a built face in the video. Owner decision 3. |
+| R11 | **2.3 accurate metadata: the avatar's face** | The listing and the watch speak of an avatar; the face is not drawn until the Mac builds it (from the "Face" section of the avatar screen, which needs the face models and an image service). A reviewer who expects a speaking face sees "no face yet". | The description says the avatar is voice and a face "built on your Mac from a picture", not that it works out of the box (section 1). Show a built face in the video. Owner decision 3. |
 | R12 | **Content and IP guidelines: a face made from a picture of a real person** | The person can choose any picture, including one of someone else, and an image provider the person added may receive it. | The picture stays on the person's computers and, with a cloud provider added there, goes to that provider under its terms (PRIVACY.md). The sample avatar of a demo mode should be an illustrated character. Read the live guidelines on impersonation and on content generated with a person's likeness before submitting. |
 
 ## 5. Screenshot plan
@@ -536,7 +538,7 @@ First three screenshots decide the page; show the product working, not the pairi
 | 4 | The composer with dictation on | Apple Pencil writing in a terminal or the prompt | Dictation and Pencil |
 | 5 | Settings: the usage rings | The new-pane sheet (agent, model, effort, permission mode) | Control |
 | 6 | The avatar pane of a workspace, with its face, the line under the stage ("Listening") and the microphone and speaker buttons | The avatar settings sheet (picture, agent, hearing, voice, persona) | An avatar you talk to |
-| 7 | The pairing screen with "Scan Mac QR" and "Use a pairing link" | The same | Private by design: pairing with your own Mac |
+| 7 | The pairing screen with "Scan QR code" and "Use a pairing link" | The same | Private by design: pairing with your own Mac |
 
 Watch, in this order (up to ten, three is enough): 1 the avatar's face with a reply on the screen, 2 the
 agent's question with its answer buttons (a permission request), 3 the "Reply" input open, 4 the workspace
@@ -599,7 +601,7 @@ changed by the pull request that wrote this section.
 
 | Permission | Code that asks | Key | Present | Specific enough |
 | --- | --- | --- | --- | --- |
-| Camera | `AVCaptureDevice.requestAccess(for: .video)` at `PhoneHome.swift:193`; `DataScannerViewController` at `QRScanner.swift:41` | `NSCameraUsageDescription`, `apps/ios/Info.plist:30` | yes | **Yes.** "Scan the QR shown by Soyeht on the Mac to pair this iPhone or iPad." says the purpose and the object. |
+| Camera | `AVCaptureDevice.requestAccess(for: .video)` at `PhoneHome.swift:193`; `DataScannerViewController` at `QRScanner.swift:41` | `NSCameraUsageDescription`, `apps/ios/Info.plist:30` | yes | **Yes.** "Scan the QR shown by Soyeht on the computer to pair this iPhone or iPad." says the purpose and the object. |
 | Microphone | `AVAudioApplication.requestRecordPermission` at `MicrophoneCapture.swift:55`, on the first tap of a microphone | `NSMicrophoneUsageDescription`, `:32` | yes | **Yes.** "Dictate messages to your agents, or talk with the avatar of a workspace: Soyeht listens while the composer's mic is on, and from the moment you start a voice conversation until you end it." It names both uses and says how long the microphone is open. |
 | Speech recognition | `SFSpeechRecognizer.requestAuthorization` at `AppleSpeechRecognizer.swift:16` | `NSSpeechRecognitionUsageDescription`, `:34` | yes | **Yes.** "Turn what you say into text in the agent composer and in a voice conversation with the avatar. Soyeht asks Apple's speech recognition to work on this device when your language supports it; otherwise Apple may process the audio, also while the avatar speaks and you talk over it." It names the voice conversation and Apple's possible server processing. |
 | Local network | the tailnet connection through `URLSessionWebSocketTask` at `Wire.swift:78-80` (the system shows the prompt for local addresses; a tailnet address usually does not) | `NSLocalNetworkUsageDescription`, `:36` | yes | **Yes.** "Connect to your own computer that runs Soyeht, to show and control its terminals and agents." It says what is reached and that the app also controls it. |
@@ -627,9 +629,9 @@ against what the app does.
 | F6 | Low | `docs/apps-iphone.md` says the app "has no encryption of its own". Accurate for confidentiality, but the code uses CryptoKit signatures, hashes and an HMAC for authentication. | `docs/apps-iphone.md`, `DeviceIdentity.swift:151-229` | The wording of section 3 is the precise one; align the sentence when the doc is next touched. |
 | F7 | Low | PRIVACY.md does not say that the device's name is sent to the person's Mac at pairing. It stays on the person's own computer and is not "collected", but the policy lists everything that leaves the device. | `PhoneModel.swift:66`, PRIVACY.md | Add one sentence to "What stays on your devices". |
 | F8 | Low | The composer shows the logos of five providers (Lobe Icons, MIT licence; the marks belong to their owners). It is a possible 5.2 question. README.md and THIRD-PARTY-NOTICES.txt already credit the icons. | `apps/shared/Sources/SoyehtClient/AgentComposerControlViews.swift:118`, `THIRD-PARTY-NOTICES.txt` | Keep out of the listing (done); answer in the notes if asked. |
-| F9 | Info | A fresh checkout builds the Dev bundle identifier; the store identifier lives only in the packager and the export options, not in `contracts/profiles.json`. A hand-made build in Xcode would not be the store app. | `scripts/package_ios.py` (`APP_ID`), `apps/ios/SoyehtPhone.xcodeproj/project.pbxproj` | Always build the store file with `package_ios.py`. |
+| F9 | Info | A fresh checkout builds the Dev bundle identifier; the store identifier is in `contracts/profiles.json` (`profiles.prod.appIds.ios`) and the export options, and `package_ios.py` overrides the Xcode project with it. A hand-made build in Xcode would not be the store app. | `scripts/package_ios.py` (`APP_ID`), `contracts/profiles.json`, `apps/ios/SoyehtPhone.xcodeproj/project.pbxproj` | Always build the store file with `package_ios.py`. |
 | F10 | Info | The Keychain service name of the credential is the Dev one in every build, on purpose (so already paired devices do not have to pair again). | `CredentialVault.swift:8-12` | None; a store build still keeps its credential on that device only. |
-| F11 | Medium | The avatar's face is made on the Mac, and no Apple client starts the build: the avatar pane shows "This avatar has no face yet." until someone runs `soyeht avatar` commands or an agent does. The store text must not promise a face that works out of the box, and the watch has nothing to draw until the phone holds a package. | `apps/shared/Sources/SoyehtClient/AvatarBuildText.swift`, contract 19 sections 8 to 10 | Owner decision 3: either keep the description as written (the face is "built on your Mac from a picture") and show a built face in the video, or add a button to the Apple clients that calls `avatar.frames.generate` before the submission. |
+| F11 | Medium | The avatar's face is made on the Mac, and the Apple clients include the "Face" section (`AvatarFaceSection.swift`) to install the face models, choose an image service and start the build ("Make the face" / "Try again"); until a face is built, the avatar pane shows "This avatar has no face yet." and the watch has nothing to draw. | `apps/shared/Sources/SoyehtClient/AvatarFaceSection.swift`, `AvatarBuildText.swift`, contract 19 sections 8 to 11 | Owner decision 3: keep the description as written (the face is "built on your Mac from a picture") and show a built face in the video. |
 | F12 | Medium | Apple's speech service may process audio while a voice conversation runs, even for the short recognizer that listens to the person talking over the avatar. The strings and PRIVACY.md say so, and the label answer "audio data: not collected" rests on Apple's service being a system service, not a partner of the developer. | `AppleSpeechRecognizer.swift:37`, PRIVACY.md "The avatar and voice conversations" | Owner decision 1: keep the answer, or declare "Audio Data" (User Content, not linked, not tracking, App Functionality) to be conservative. |
 | F13 | Low | Two statements of PRIVACY.md had become out of date: that no picture crosses from the engine to a phone (the built face package does, since contract 19 section 8), and that the credential is readable only while the device is unlocked (ADR 0177 makes it readable after the first unlock). | PRIVACY.md "What stays on your devices" | Corrected in the pull request that brought this document up to date. |
 | F14 | Low | `docs/apps-iphone.md` and section 3 said the only downloads are the dictation models. The avatar's voice and turn-taking models are downloaded the same way. | `docs/apps-iphone.md` | Worded in this pull request as "the optional models". |
@@ -643,13 +645,16 @@ The rest of this document can be followed without them; these change what is sub
    read by Apple's system speech recognition, on the device when the language allows, and the developer
    and its partners never receive it), or declare "Audio Data" as user content that is not linked to the
    person, not used for tracking and used for app functionality, to be conservative. The first matches
-   PRIVACY.md word for word; the second costs nothing in review and ends the question. If a screen that
-   adds a cloud voice or recognizer is ever built into the iPhone and iPad app, the answer must change.
+   PRIVACY.md word for word; the second costs nothing in review and ends the question. The avatar
+   screen of the iPhone and iPad app also lets the person add a cloud voice or recognizer with their own
+   key, and the app then sends recordings or text to that service. Read Apple's definition of "collect"
+   again with that in mind before you answer.
 2. **A demo mode (section 4, item 4).** Without one, the review of the avatar, the voice and the watch
    depends on a video and on a reviewer willing to set up a Mac and a provider account. Build it before the
    first submission, or submit with the video and accept the risk of one rejected review.
-3. **The face (F11).** Whether the store text may speak of an avatar with a face before an Apple client can
-   start the build of one, or whether a button that calls `avatar.frames.generate` comes first.
+3. **The face (F11).** Whether the store text should keep saying the face is "built on your Mac from a
+   picture" and show a built face in the video, since building a face still needs face models and an
+   image service on the Mac.
 4. **Shipping the watch app in 0.1.0.** It is embedded in the iPhone app, so it is reviewed with it and
    cannot be left out of a build without removing the target. `docs/avatar.md` says how it looks and runs on
    a real watch is not yet checked. Ship it, or take the target out of the store build until a real watch

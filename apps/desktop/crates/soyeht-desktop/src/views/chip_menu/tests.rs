@@ -71,3 +71,30 @@ fn clicking_the_size_chip_sends_release_size(cx: &mut gpui::TestAppContext) {
     vcx.run_until_parked();
     assert!(vcx.debug_bounds("pane-sized-by").is_none());
 }
+
+#[gpui::test]
+fn a_menu_whose_button_is_disabled_closes(cx: &mut gpui::TestAppContext) {
+    let mode = Menu::PaneMode {
+        pane_id: "t".into(),
+        config_id: "mode".into(),
+    };
+    for menu in [mode, Menu::KeepAwake] {
+        let mut shot = testing::snapshot("agent");
+        shot.panes[0].agent = Some(testing::typed(serde_json::json!({
+            "harness": "h", "version": "1", "fingerprint": "f", "authMethods": [], "queue": [],
+            "draft": false, "role": "worker", "options": [{
+                "id": "mode", "name": "Mode", "type": "select", "category": "mode",
+                "currentValue": "ask", "options": [{"value": "ask", "name": "Ask"}]
+            }]
+        })));
+        let wb = testing::window(cx, false);
+        wb.update(cx, |this, cx| {
+            let lost = Event::Disconnected("lost".into());
+            testing::tell(this, vec![Event::Connected(shot), lost], cx);
+            this.toggle_menu(menu.clone(), cx);
+            assert!(this.menus.is_open(&menu));
+        });
+        let window = testing::draw(cx, &wb);
+        assert!(wb.read_with(window, |this, _| !this.menus.is_open(&menu)));
+    }
+}
