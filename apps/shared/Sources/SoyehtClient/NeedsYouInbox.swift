@@ -96,6 +96,7 @@ public enum NeedsYouPolicy {
     switch pane.mode {
     case .agent: return true
     case .terminal:
+      if TerminalMessagesPolicy.needsPerson(pane) { return true }
       switch pane.state {
       case .waiting_for_you, .working, .idle: return pane.terminalHarness != nil
       default: return false
@@ -223,7 +224,8 @@ extension NeedsYouPolicy {
         guard let state = states[pane.paneId] else { return nil }
         let held = view(pane.paneId)
         let source = NeedsYouLineSource(
-          requestTitle: held?.permission?.title ?? held?.elicitation?.title,
+          requestTitle: held?.permission?.title ?? held?.elicitation?.title
+            ?? TerminalMessagesPolicy.attentionLine(for: pane),
           phrase: pane.phrase, messages: held?.messages ?? [])
         return NeedsYouRow(
           paneId: pane.paneId, workspaceId: workspace.workspaceId,

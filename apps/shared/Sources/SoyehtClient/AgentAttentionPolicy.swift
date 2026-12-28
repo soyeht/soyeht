@@ -81,7 +81,9 @@ public enum AgentAttentionPolicy {
     for pane in panes where NeedsYouPolicy.lists(pane) {
       let asks = attention(pane.paneId)
       states[pane.paneId] = NeedsYouPolicy.state(
-        of: pane.state, hasRequest: asks.permission != nil || asks.elicitation != nil,
+        of: pane.state,
+        hasRequest: asks.permission != nil || asks.elicitation != nil
+          || TerminalMessagesPolicy.needsPerson(pane),
         unseen: unseen(pane.paneId))
       // What follows is the app bar's and the tabs' (contract 10): a terminal has no open request.
       guard pane.mode == .agent else { continue }

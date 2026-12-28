@@ -115,6 +115,7 @@ export interface Pane {
   "move"?: PaneMove;
   "arrival"?: PaneArrival;
   "sizedBy"?: PaneSizedBy;
+  "terminalMessages"?: Array<TerminalMessageItem>;
 }
 
 export interface Device {
@@ -1068,6 +1069,65 @@ export interface AgentMessageResult {
 export type AgentMessageDelivery = "typing_now" | "waiting" | "held" | (string & {});
 
 export type AgentMessageReason = "busy" | "draft" | "question" | "starting" | "behind" | "not_running" | "turn_end" | "by_hand" | "unverified" | "no_paste" | (string & {});
+
+export type TerminalMessageState = "queued" | "typing" | "typed" | "pasted" | "delivered" | "unconfirmed" | "needs_you" | "dismissed" | "expired" | "closed" | (string & {});
+
+export interface TerminalMessageItem {
+  "messageId": string;
+  "promptId": Id;
+  "source": AgentMessageSource;
+  "state": TerminalMessageState;
+  "reason"?: AgentMessageReason;
+  "preview": string;
+  "acceptedAt": string;
+  "attempts": number;
+}
+
+export interface PaneMessageEvent {
+  "paneId": Id;
+  "message": TerminalMessageItem;
+}
+
+export interface AgentMessageStatusParams {
+  "messageId": string;
+}
+
+export interface AgentMessageStatusResult {
+  "messageId": string;
+  "promptId": Id;
+  "recipient": AgentMessageSource;
+  "state": TerminalMessageState;
+  "delivery"?: AgentMessageDelivery;
+  "reason"?: AgentMessageReason;
+  "attempts": number;
+  "acceptedAt": string;
+  "changedAt": string;
+  "confirmable": boolean;
+}
+
+export interface PaneMessagePasteParams {
+  "paneId": Id;
+  "messageId": string;
+  "idempotencyKey": Id;
+}
+
+export interface PaneMessagePasteResult {
+  "messageId": string;
+  "state": TerminalMessageState;
+  "acceptedBytes": number;
+  "complete": boolean;
+}
+
+export interface PaneMessageDismissParams {
+  "paneId": Id;
+  "messageId"?: string;
+  "sourcePaneId"?: Id;
+  "idempotencyKey": Id;
+}
+
+export interface PaneMessageDismissResult {
+  "messageIds": Array<string>;
+}
 
 export type AgentProblemKind = "tool_failed" | "limit_reached" | "instruction_unclear" | "environment_broken" | "other";
 
@@ -3215,7 +3275,7 @@ export interface EditorReviewRequestedEvent {
 
 export type ClientCapability = "web_host";
 
-export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move" | "view-say" | "conflict-choice" | "folder-list";
+export type EngineCapability = "terminal" | "workspaces" | "snapshot-parts" | "event-replay" | "terminal-replay" | "device-pairing" | "workspace-tasks" | "subscription-usage" | "push" | "ink-recognition" | "pairing-code" | "avatars" | "session-move" | "view-say" | "conflict-choice" | "folder-list" | "terminal-messages";
 
 export type WebInteractionMode = "structured" | "human";
 
@@ -4518,6 +4578,9 @@ export interface Methods {
   "pane.view.bind": { params: PaneViewBindParams; result: PaneViewBindResult };
   "pane.view.ask": { params: PaneViewAskParams; result: PaneViewAskResult };
   "pane.view.answer": { params: PaneViewAnswerParams; result: PaneInputResult };
+  "agent.message.status": { params: AgentMessageStatusParams; result: AgentMessageStatusResult };
+  "pane.message.paste": { params: PaneMessagePasteParams; result: PaneMessagePasteResult };
+  "pane.message.dismiss": { params: PaneMessageDismissParams; result: PaneMessageDismissResult };
   "pane.view.say": { params: PaneViewSayParams; result: PaneViewSayResult };
   "agent.list": { params: AgentListParams; result: AgentListResult };
   "agent.message": { params: AgentMessageParams; result: AgentMessageResult };
@@ -4713,6 +4776,7 @@ export interface Events {
   "pane.needs_login": PaneNeedsLoginEvent;
   "pane.auth_finished": PaneAuthFinishedEvent;
   "pane.update": PaneUpdateEvent;
+  "pane.message": PaneMessageEvent;
   "pane.view.changed": PaneViewChangedEvent;
   "pane.commands_changed": PaneCommandsChangedEvent;
   "skills.changed": SkillsChangedEvent;
@@ -4807,6 +4871,7 @@ export const eventRegistry = {
   "pane.needs_login": { paramsType: "PaneNeedsLoginEvent", durable: true },
   "pane.auth_finished": { paramsType: "PaneAuthFinishedEvent", durable: true },
   "pane.update": { paramsType: "PaneUpdateEvent", durable: true },
+  "pane.message": { paramsType: "PaneMessageEvent", durable: false },
   "pane.view.changed": { paramsType: "PaneViewChangedEvent", durable: false },
   "pane.commands_changed": { paramsType: "PaneCommandsChangedEvent", durable: true },
   "skills.changed": { paramsType: "SkillsChangedEvent", durable: false },

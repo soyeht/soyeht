@@ -62,6 +62,20 @@ pub(crate) fn insert_terminal_pane(
     pane_id
 }
 
+/// A connection that speaks for the agent in the pane `id`.
+pub(crate) fn as_agent(core: &mut Core, id: &str, outbox: crate::outbox::Outbox) -> String {
+    let connection = core.connect(true, false, outbox).unwrap();
+    let client = core.clients.get_mut(&connection).unwrap();
+    client.scope = format!("agent:{id}");
+    client.actor = Some(Actor {
+        role: Role::Agent,
+        client: "test".into(),
+        device_id: None,
+        pane_id: Some(id.into()),
+    });
+    connection
+}
+
 /// A connection of the person at a device, and what it receives.
 pub(crate) fn human_client(core: &mut Core) -> (String, crate::outbox::Receiver) {
     let (outbox, received) = crate::outbox::channel();

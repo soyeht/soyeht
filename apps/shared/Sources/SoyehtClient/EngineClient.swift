@@ -79,6 +79,8 @@ public final class EngineClient {
   @ObservationIgnored public private(set) lazy var paneSizes = PaneSizeClaims(control: self)
   /// Terminal panes whose `pane.size.release` is on its way from a click on the computer.
   var releasingPaneSizes: Set<String> = []
+  /// In-flight Paste/Dismiss call and failure notice per terminal pane.
+  var terminalMessageCalls: [String: TerminalMessageCallState] = [:]
   /// The conversations with the avatars, one per avatar pane.
   public let avatarPanes = AvatarPanes()
   /// The packages of the avatars this device keeps and relays.
@@ -345,6 +347,7 @@ public final class EngineClient {
     // A machine out of reach keeps its last-known workspaces; the phone's Mac does not (section 2).
     if pairedDevice && !remote.isRemote {
       panes = []
+      terminalMessageCalls = [:]
       workspaces = []
       paneLayouts.removeAll()
       agentPanes.removeAll()
@@ -513,6 +516,7 @@ public final class EngineClient {
     case .stateSnapshotPart: try snapshot.append(params.decoded(StateSnapshotPartEvent.self))
     case .paneCreated, .paneUpdated, .paneRenamed, .paneClosed, .paneStateChanged:
       try applyPaneEvent(eventName, params)
+    case .paneMessage: try applyPaneMessage(params)
     case .workspaceCreated, .workspaceRenamed, .workspaceLayoutUpdated:
       let workspace = try params["workspace"].decoded(Workspace.self)
       upsertWorkspace(workspace)
@@ -588,6 +592,10 @@ public final class EngineClient {
   }
 
   func acceptPane(_ pane: Pane) {
+    var pane = pane
+    if pane.terminalMessages == nil, let existing = self.pane(pane.paneId)?.terminalMessages {
+      pane.terminalMessages = existing
+    }
     guard upsertPane(pane) else { return }
     #if os(macOS)
       if pane.mode == .terminal, connected, !terminalStreams.contains(pane.paneId) {
@@ -627,6 +635,10 @@ public final class EngineClient {
     terminalStreams.retainOnly(terminalPaneIds)
     terminalSinks.retainOnly(terminalPaneIds)
     terminalsWithDroppedOutput.formIntersection(terminalPaneIds)
+    terminalMessageCalls = terminalMessageCalls.filter { paneId, _ in
+      terminalPaneIds.contains(paneId)
+        && !(panes.first { $0.paneId == paneId }?.terminalMessages?.isEmpty ?? true)
+    }
     for paneId in resizeTasks.keys.filter({ !terminalPaneIds.contains($0) }) {
       resizeTasks.removeValue(forKey: paneId)?.cancel()
       resizeGenerations.removeValue(forKey: paneId)

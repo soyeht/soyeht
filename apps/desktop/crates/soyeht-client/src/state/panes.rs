@@ -3,9 +3,12 @@
 //! moved, and what a terminal pane's stream says.
 
 use super::{Effect, State, workspaces};
-use crate::{agent::AgentView, screen::TerminalScreen, streams::StreamOutput, web_host::Badge};
+use crate::{
+    agent::AgentView, event::Event, screen::TerminalScreen, streams::StreamOutput, web_host::Badge,
+};
 use soyeht_protocol::{
-    Pane, PaneMode, PaneStateChangedEvent, WebAgentDrivingEvent, WebNavigatedEvent, Workspace,
+    Pane, PaneMessageEvent, PaneMode, PaneStateChangedEvent, WebAgentDrivingEvent,
+    WebNavigatedEvent, Workspace,
 };
 
 impl State {
@@ -85,6 +88,47 @@ impl State {
         }
     }
 
+    pub(super) fn terminal_message(&mut self, event: PaneMessageEvent) {
+        if let Some(pane) = self.panes.iter_mut().find(|p| p.pane_id == event.pane_id) {
+            crate::terminal_messages::apply_event(pane, event.message);
+            if pane.terminal_messages.as_ref().is_none_or(Vec::is_empty) {
+                self.terminal_messages.clear_failure(&event.pane_id);
+            }
+        }
+    }
+
+    /// The Paste or Dismiss of a terminal message ended.
+    pub(super) fn terminal_message_call(&mut self, event: Event) -> Vec<Effect> {
+        if let Event::TerminalMessageCall {
+            pane_id,
+            ticket,
+            failure,
+        } = event
+        {
+            self.terminal_messages.settle(&pane_id, ticket, failure);
+        }
+        Vec::new()
+    }
+
+    /// What the terminal-messages strip shows for `pane_id`, or `None` when unsupported or empty.
+    pub fn terminal_message_strip(&self, pane_id: &str) -> Option<crate::terminal_messages::Strip> {
+        if !self.terminal_messages.offered {
+            return None;
+        }
+        let pane = self.pane(pane_id).filter(|pane| is_terminal(pane))?;
+        let messages = pane.terminal_messages.as_deref()?;
+        crate::terminal_messages::strip(
+            messages,
+            self.terminal_messages.is_busy(pane_id),
+            self.terminal_messages.failure(pane_id),
+        )
+    }
+
+    /// Marks a Paste or Dismiss call as running for `pane_id` and clears any previous failure.
+    pub fn begin_terminal_message_call(&mut self, pane_id: &str, ticket: u64) {
+        self.terminal_messages.begin_call(pane_id, ticket);
+    }
+
     pub(super) fn upsert_workspace(&mut self, workspace: Workspace) -> Vec<Effect> {
         self.check_layout(&workspace);
         self.confirm_layout(&workspace);
@@ -134,6 +178,10 @@ impl State {
             .find(|known| known.pane_id == pane.pane_id)
         {
             Some(known) => {
+                let mut pane = pane;
+                if pane.terminal_messages.is_none() {
+                    pane.terminal_messages = known.terminal_messages.take();
+                }
                 let grid_changed = is_terminal(&pane) && pane_grid(&pane) != pane_grid(known);
                 let held = pane.sized_by.is_some();
                 let released = known.sized_by.is_some() && !held;
@@ -184,6 +232,7 @@ impl State {
         self.agent_driving.remove(pane_id);
         self.commands.remove(pane_id);
         self.loops.remove(pane_id);
+        self.terminal_messages.forget_pane(pane_id);
         let mut effects = self.editors.pane_closed(pane_id);
         self.writings.forget_pane(pane_id);
         // The last tab closing leaves the empty editor place, which has no file to explain.

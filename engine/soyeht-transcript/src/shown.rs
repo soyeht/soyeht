@@ -162,9 +162,14 @@ impl ShownPrompt {
         self.block(rows, breaks(message))
     }
 
-    fn block<'rows>(&self, rows: &'rows [String], breaks: usize) -> Option<&'rows [String]> {
+    /// Whether the footer is that of a dialog or a menu.
+    pub fn asks(&self, rows: &[String]) -> bool {
         let footer = bottom(rows, FOOTER_ROWS).join(" ").to_lowercase();
-        if self.dialog.iter().any(|said| footer.contains(said)) {
+        self.dialog.iter().any(|said| footer.contains(said))
+    }
+
+    fn block<'rows>(&self, rows: &'rows [String], breaks: usize) -> Option<&'rows [String]> {
+        if self.asks(rows) {
             return None;
         }
         let at = rows.iter().rposition(|row| row.starts_with(self.mark))?;

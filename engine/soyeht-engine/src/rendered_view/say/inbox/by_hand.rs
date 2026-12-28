@@ -3,15 +3,15 @@
 
 use super::{
     super::{DeliveryMode, Stored, busy, start_stored},
-    Confirm, TERMINAL_QUIET_MS, begin_run, drive_background, message_text, next_for, record,
+    Confirm, TERMINAL_QUIET_MS, begin_run, drive_background, message_text, next_for, paste, record,
     run_of,
 };
 use crate::{
     core::Core,
     dispatch::Outcome,
-    errors,
+    errors::{self, Result},
     offload::Offload,
-    terminal_foreground::{Scan, Scanned},
+    terminal_foreground::{Front, Scan, Scanned},
     terminal_status::{self, LiveReport},
     text_reduction,
 };
@@ -24,25 +24,34 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(20);
 /// What the harness in front of `pane_id` reports changed: `working` confirms the message typed
 /// last (H4), and one that waits takes the next.
 pub(crate) fn reported(core: &mut Core, pane_id: &str) {
-    match terminal_status::live_report(core, pane_id) {
-        Some(report) if report.state == LiveReport::Working => working(core, pane_id, report.pid),
-        Some(report)
-            if report.state == LiveReport::Idle
-                && core.rendered_views().inbox.waiting.contains(pane_id) =>
-        {
-            super::try_type(core, pane_id);
+    let report = terminal_status::live_report(core, pane_id);
+    let inbox = &mut core.rendered_views_mut().inbox;
+    match report {
+        Some(report) if report.state == LiveReport::Working => {
+            let began = inbox.in_turn.insert(pane_id.to_owned());
+            working(core, pane_id, report.pid, began);
         }
-        _ => {}
+        // A question is a part of the turn.
+        Some(report) if report.state == LiveReport::Blocked => {}
+        report => {
+            inbox.in_turn.remove(pane_id);
+            let idle = report.is_some_and(|report| report.state == LiveReport::Idle);
+            if idle && inbox.waiting.contains(pane_id) {
+                super::try_type(core, pane_id);
+            }
+        }
     }
 }
 
-/// A hand-started harness reported `working` for `pid` (contract 29, H4).
-fn working(core: &mut Core, pane_id: &str, pid: u32) {
+/// A hand-started harness reported `working` for `pid` (contract 29, H4). One report tells of one
+/// message, and of one the person pasted only when a turn `began` with it.
+fn working(core: &mut Core, pane_id: &str, pid: u32, began: bool) {
     let inbox = &mut core.rendered_views_mut().inbox;
     if let Some(run) = inbox.typing.get_mut(pane_id)
         && run.by_hand_pid == Some(pid)
     {
         run.confirmed = true;
+        return;
     }
     let typed_match = inbox
         .typed
@@ -58,6 +67,10 @@ fn working(core: &mut Core, pane_id: &str, pid: u32) {
         .is_some_and(|late| late.pid == pid);
     if late_match && let Some(late) = inbox.late_confirm.remove(pane_id) {
         record(core, &late.id, State::NeedsYou, State::Unconfirmed);
+        return;
+    }
+    if began && !super::is_soyeht_started(core, pane_id) {
+        paste::taken(core, pane_id, State::Unconfirmed);
     }
 }
 
@@ -114,44 +127,56 @@ pub(super) fn try_type(core: &mut Core, pane_id: &str) {
     let Some(scan) = scan(core, pane_id) else {
         return;
     };
-    let used = scan.supervisor();
     let id = oldest.accepted.id.clone();
     let text = message_text(&oldest);
     begin_run(core, pane_id, &id, terminal);
     let pane = pane_id.to_owned();
     let msg_id = id.clone();
-    let outcome = Outcome::Offload(Offload::new(
+    let outcome = with_front(pane_id, scan, move |core, front| {
+        let reported = terminal_status::live_report(core, &pane)
+            .filter(|r| r.state == LiveReport::Idle && r.at > entered_report_at(core, &pane))
+            .filter(|r| front.is_some_and(|front| front.pid == r.pid))
+            .ok_or_else(busy)?;
+        if !quiet(core, &pane) || !harness_matches(core, &pane, &expected_harness) {
+            return Err(busy());
+        }
+        if let Some(run) = run_of(core, &pane, &msg_id) {
+            run.by_hand_pid = Some(reported.pid);
+        }
+        let seen_non_idle = terminal_status::non_idle_changes(core, &pane);
+        let stored = Stored {
+            id: msg_id,
+            pane_id: pane,
+            text,
+            expected_harness,
+            mode: DeliveryMode::ByHand {
+                pid: reported.pid,
+                seen_non_idle,
+            },
+        };
+        start_stored(core, stored)
+    });
+    drive_background(core, pane_id.to_owned(), id, Ok(outcome));
+}
+
+/// Runs `scan` of `pane_id` off the Core lock, takes in what it found, and goes on with `then`,
+/// which is given the harness that was in front.
+pub(super) fn with_front(
+    pane_id: &str,
+    scan: Scan,
+    then: impl FnOnce(&mut Core, Option<Front>) -> Result<Outcome> + Send + 'static,
+) -> Outcome {
+    let (used, pane) = (scan.supervisor(), [pane_id.to_owned()]);
+    Outcome::Offload(Offload::new(
         "Terminal scan timed out",
         SCAN_TIMEOUT,
         move || scan.run(),
         move |core, scanned| {
             let front = scanned.as_ref().map_or(None, Scanned::only_front);
-            core.finish_foreground(&used, scanned, std::slice::from_ref(&pane))?;
-            let reported = terminal_status::live_report(core, &pane)
-                .filter(|r| r.state == LiveReport::Idle && r.at > entered_report_at(core, &pane))
-                .filter(|r| front.is_some_and(|front| front.pid == r.pid))
-                .ok_or_else(busy)?;
-            if !quiet(core, &pane) || !harness_matches(core, &pane, &expected_harness) {
-                return Err(busy());
-            }
-            if let Some(run) = run_of(core, &pane, &msg_id) {
-                run.by_hand_pid = Some(reported.pid);
-            }
-            let seen_non_idle = terminal_status::non_idle_changes(core, &pane);
-            let stored = Stored {
-                id: msg_id,
-                pane_id: pane,
-                text,
-                expected_harness,
-                mode: DeliveryMode::ByHand {
-                    pid: reported.pid,
-                    seen_non_idle,
-                },
-            };
-            start_stored(core, stored)
+            core.finish_foreground(&used, scanned, &pane)?;
+            then(core, front)
         },
-    ));
-    drive_background(core, pane_id.to_owned(), id, Ok(outcome));
+    ))
 }
 
 pub(super) fn idle_report_after_enter(core: &Core, pane_id: &str) -> bool {

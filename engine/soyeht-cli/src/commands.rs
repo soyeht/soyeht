@@ -38,7 +38,7 @@ task release WORKSPACE TASK [OPTIONS] | task request-review WORKSPACE TASK [OPTI
 task complete WORKSPACE TASK SUMMARY [OPTIONS] | task move WORKSPACE TASK STATE REASON\n\
 task unblock WORKSPACE TASK [OPTIONS] | task worktree-clean WORKSPACE TASK\n\
 loop set PANE PROMPT INTERVAL_SECONDS MAX_ROUNDS STOP_WHEN ENABLED\n\
-message TARGET TEXT [--reply-to MESSAGE_ID]\n\
+message TARGET TEXT [--reply-to MESSAGE_ID] | message status ID\n\
 file open WORKSPACE PATH [OPTIONS] | file read FILE [OPTIONS] | file write FILE REVISION START_LINE START_COLUMN END_LINE END_COLUMN TEXT\n\
 file history FILE [OPTIONS] | file revert FILE VERSION REVISION | file search WORKSPACE QUERY [OPTIONS]\n\
 file symbols FILE REVISION | file diff FILE REVISION | usage list | usage refresh [PROVIDER]\n\
@@ -204,6 +204,12 @@ pub fn execute(client: &mut Client, args: &[String]) -> Result<Value> {
         ["usage", rest @ ..] => editor_commands::execute_usage(client, rest, &key),
         ["task", rest @ ..] => task_commands::execute_task(client, rest, &key),
         ["loop", rest @ ..] => task_commands::execute_loop(client, rest, &key),
+        ["message", "status", id] => rpc::<AgentMessageStatusResult>(
+            client,
+            method::AGENT_MESSAGE_STATUS,
+            json!({"messageId": id}),
+        )
+        .map_err(Error::for_pane_binding),
         ["message", target, text, rest @ ..] => message(client, target, text, rest, &key),
         _ => Err(invalid(USAGE)),
     }

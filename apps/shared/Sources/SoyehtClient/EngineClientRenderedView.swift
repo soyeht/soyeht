@@ -237,3 +237,129 @@ extension EngineClient {
     }
   }
 }
+
+/// The messages other agents sent to a terminal pane (contract 29, R25).
+extension EngineClient {
+  /// The strip for a terminal pane, or `nil` when empty or the engine lacks the capability.
+  public func terminalMessageStrip(for pane: Pane) -> TerminalMessageStrip? {
+    guard engineOffers(.terminal_messages) else { return nil }
+    let call = terminalMessageCalls[pane.paneId]
+    return TerminalMessagesPolicy.strip(
+      for: pane, busy: call?.busy == true, failure: call?.failure)
+  }
+
+  func applyPaneMessage(_ params: JsonValue) throws {
+    let event = try params.decoded(PaneMessageEvent.self)
+    var becameEmpty = false
+    paneStore.update(event.paneId) { pane in
+      let next = TerminalMessagesPolicy.applying(
+        event.message, to: pane.terminalMessages ?? [])
+      pane.terminalMessages = next.isEmpty ? nil : next
+      becameEmpty = next.isEmpty
+    }
+    if becameEmpty {
+      if terminalMessageCalls[event.paneId]?.busy == true {
+        terminalMessageCalls[event.paneId]?.failure = nil
+      } else {
+        terminalMessageCalls.removeValue(forKey: event.paneId)
+      }
+    }
+  }
+
+  /// Pastes one queued message into the terminal input line without Enter, then gives it focus.
+  @discardableResult
+  public func pasteTerminalMessage(paneId: String, messageId: String) -> Bool {
+    runTerminalMessageCall(paneId: paneId) { callId in
+      let result = try await self.mutation(
+        .paneMessagePaste,
+        PaneMessagePasteParams(
+          paneId: paneId, messageId: messageId, idempotencyKey: UUID().uuidString)
+      ).decoded(PaneMessagePasteResult.self)
+      guard self.terminalMessageCalls[paneId]?.id == callId else { return }
+      self.applyPasteResult(result, in: paneId)
+      self.focusTerminalKeyboard(paneId)
+    }
+  }
+
+  /// Dismisses one message on a terminal pane.
+  @discardableResult
+  public func dismissTerminalMessage(paneId: String, messageId: String) -> Bool {
+    runTerminalMessageDismiss(paneId: paneId, messageId: messageId, sourcePaneId: nil)
+  }
+
+  /// Dismisses all dismissable messages from one sender on a terminal pane.
+  @discardableResult
+  public func dismissAllTerminalMessages(paneId: String, sourcePaneId: String) -> Bool {
+    runTerminalMessageDismiss(paneId: paneId, messageId: nil, sourcePaneId: sourcePaneId)
+  }
+
+  private func runTerminalMessageDismiss(
+    paneId: String, messageId: String?, sourcePaneId: String?
+  ) -> Bool {
+    runTerminalMessageCall(paneId: paneId) { callId in
+      let result = try await self.mutation(
+        .paneMessageDismiss,
+        PaneMessageDismissParams(
+          paneId: paneId, messageId: messageId, sourcePaneId: sourcePaneId,
+          idempotencyKey: UUID().uuidString)
+      ).decoded(PaneMessageDismissResult.self)
+      guard self.terminalMessageCalls[paneId]?.id == callId else { return }
+      let dropped = Set(result.messageIds)
+      if !dropped.isEmpty {
+        self.paneStore.update(paneId) { pane in
+          let rest = (pane.terminalMessages ?? []).filter { !dropped.contains($0.messageId) }
+          pane.terminalMessages = rest.isEmpty ? nil : rest
+        }
+      }
+    }
+  }
+
+  private func runTerminalMessageCall(
+    paneId: String, work: @escaping @MainActor (UUID) async throws -> Void
+  ) -> Bool {
+    guard connected, terminalMessageCalls[paneId]?.busy != true else { return false }
+    let callId = UUID()
+    terminalMessageCalls[paneId] = TerminalMessageCallState(id: callId, busy: true, failure: nil)
+    Task {
+      defer { self.finishTerminalMessageCall(paneId, id: callId) }
+      do {
+        try await work(callId)
+      } catch is CancellationError {
+        // ignored: cancelled call leaves the strip as it is
+      } catch {
+        if self.terminalMessageCalls[paneId]?.id == callId {
+          self.terminalMessageCalls[paneId]?.failure = error.localizedDescription
+        }
+      }
+    }
+    return true
+  }
+
+  private func finishTerminalMessageCall(_ paneId: String, id: UUID) {
+    guard var state = terminalMessageCalls[paneId], state.id == id else { return }
+    state.busy = false
+    if state.failure == nil {
+      terminalMessageCalls.removeValue(forKey: paneId)
+    } else {
+      terminalMessageCalls[paneId] = state
+    }
+  }
+
+  private func applyPasteResult(_ result: PaneMessagePasteResult, in paneId: String) {
+    paneStore.update(paneId) { pane in
+      guard let current = pane.terminalMessages,
+        var item = current.first(where: { $0.messageId == result.messageId })
+      else { return }
+      item.state = result.state
+      let next = TerminalMessagesPolicy.applying(item, to: current)
+      pane.terminalMessages = next.isEmpty ? nil : next
+    }
+  }
+
+  private func focusTerminalKeyboard(_ paneId: String) {
+    select(paneId)
+    #if os(macOS)
+      paneKeyboards.select(paneId)
+    #endif
+  }
+}

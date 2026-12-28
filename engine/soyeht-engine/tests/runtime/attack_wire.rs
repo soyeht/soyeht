@@ -379,6 +379,7 @@ fn held_by_agent_binding(method: &str, chief: bool) -> bool {
             method,
             "agent.list"
                 | "agent.message"
+                | "agent.message.status"
                 | "agent.report_problem"
                 | "writing.structure"
                 | "writing.variant.add"

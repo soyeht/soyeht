@@ -146,5 +146,6 @@ pub fn pane(id: &str, workspace_id: &str, mode: PaneMode, cwd: &str) -> Pane {
         arrival: None,
         sized_by: None,
         terminal_harness: None,
+        terminal_messages: None,
     }
 }

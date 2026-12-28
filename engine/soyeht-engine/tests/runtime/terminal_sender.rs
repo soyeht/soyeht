@@ -384,6 +384,7 @@ fn a_terminal_binding_speaks_for_messaging_only_and_for_its_own_process() {
             *method,
             soyeht_protocol::method::AGENT_LIST
                 | soyeht_protocol::method::AGENT_MESSAGE
+                | soyeht_protocol::method::AGENT_MESSAGE_STATUS
                 | soyeht_protocol::method::PANE_VIEW_BIND
                 | soyeht_protocol::method::PANE_VIEW_ASK
         ) {
@@ -566,7 +567,10 @@ fn soyeht_mcp_in_a_terminal_pane_offers_two_tools_and_outside_one_it_offers_none
             ),
         ],
     );
-    assert_eq!(tool_names(&replies[1]), ["list_agents", "message_agent"]);
+    assert_eq!(
+        tool_names(&replies[1]),
+        ["list_agents", "message_agent", "message_status"]
+    );
     // The answer is typed into the sender's own pane, and the tool says to wait for it.
     let description = replies[1]["result"]["tools"][1]["description"]
         .as_str()

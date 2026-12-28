@@ -10,7 +10,7 @@ use crate::{
     moves,
     outbox::Outbox,
     pane_binding::{Bound, identify, require_current},
-    project_folder, rendered_view,
+    project_folder, rendered_view, terminal_inbox as inbox,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
@@ -311,6 +311,7 @@ impl Core {
                 method,
                 method::AGENT_LIST
                     | method::AGENT_MESSAGE
+                    | method::AGENT_MESSAGE_STATUS
                     | method::PANE_VIEW_BIND
                     | method::PANE_VIEW_ASK
             ) {
@@ -327,6 +328,7 @@ impl Core {
                 method,
                 method::AGENT_LIST
                     | method::AGENT_MESSAGE
+                    | method::AGENT_MESSAGE_STATUS
                     | method::AGENT_REPORT_PROBLEM
             )
             // The harness of a terminal pane tells which session it is (contract 28).
@@ -411,6 +413,7 @@ impl Core {
             method::PANE_EXPERIMENT_EXPORT => self.export_experiment(connection, params)?,
             method::PANE_EXPERIMENT_HOOK => return self.pane_experiment_hook(connection, params),
             method::PANE_INPUT => return self.pane_input(connection, params),
+            m if inbox::handles(m) => return inbox::request(self, (connection, m, params)),
             m if rendered_view::handles(m) => {
                 return rendered_view::request(self, connection, m, params);
             }
@@ -592,6 +595,11 @@ impl Core {
     fn snapshot_parts(&mut self, connection: &str) -> Result<Outcome> {
         let snapshot = self.store.snapshot().map_err(errors::storage)?;
         let mut sections = snapshot.sections;
+        if let Some((_, panes)) = sections.iter_mut().find(|(name, _)| name == "panes")
+            && let Some(panes) = panes.as_array_mut()
+        {
+            inbox::snapshot_panes(self, panes)?;
+        }
         let pairing = self.pending_pair_view(connection)?;
         if let Some((_, requests)) = sections.iter_mut().find(|(name, _)| name == "requests") {
             let requests = requests
@@ -687,6 +695,7 @@ impl Core {
             EngineCapability::Avatars,
             EngineCapability::SessionMove,
             EngineCapability::ViewSay,
+            EngineCapability::TerminalMessages,
             EngineCapability::ConflictChoice,
             EngineCapability::FolderList,
         ];

@@ -476,10 +476,10 @@ pub(crate) fn input_since_report(core: &Core, pane_id: &str) -> bool {
 }
 
 /// Notes that non-passive input reached `pane_id`.
-pub(crate) fn note_input(core: &mut Core, pane_id: &str) {
-    if let Some(tracker) = core.terminal_status_mut().trackers.get_mut(pane_id) {
-        tracker.input_since_idle = true;
-    }
+/// Says whether it is the first one since.
+pub(crate) fn note_input(core: &mut Core, pane_id: &str) -> bool {
+    let tracker = core.terminal_status_mut().trackers.get_mut(pane_id);
+    tracker.is_some_and(|tracker| !std::mem::replace(&mut tracker.input_since_idle, true))
 }
 
 /// Makes the pane show what is known of its harness now: the question a hook told, else what
@@ -520,7 +520,10 @@ fn show_status(core: &mut Core, id: &str) -> Result<()> {
     }
     tracker.told_ms = Some(now);
     show(pane, shown);
-    core.save_runtime(id, saved)
+    core.save_runtime(id, saved)?;
+    // Paced with what the pane shows, however often the program reports.
+    crate::terminal_inbox::reason_changed(core, id);
+    Ok(())
 }
 
 /// The tick's part: looks at the questions and tells the changes that waited for their turn.

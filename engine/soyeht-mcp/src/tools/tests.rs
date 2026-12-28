@@ -91,8 +91,11 @@ fn names(service: &Service<FakeEngine>) -> Vec<String> {
 #[test]
 fn a_terminal_pane_can_look_up_and_message_agents_and_nothing_else() {
     let mut service = Service::terminal(agent_engine());
-    assert_eq!(names(&service), ["list_agents", "message_agent"]);
-    // A held message does not arrive, so whoever sends one is told to say it itself.
+    assert_eq!(
+        names(&service),
+        ["list_agents", "message_agent", "message_status"]
+    );
+    // A held message waits for the person, so whoever sends one is told to say so.
     let listed = service.list();
     for tool in [&listed["tools"][0], &listed["tools"][1]] {
         let text = tool["description"].as_str().unwrap();
@@ -324,6 +327,7 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
                 "message_agent",
                 json!({"targetName":"Livia","text":"Hello"}),
             ),
+            ("message_status", json!({"messageId":"m:F8C1"})),
             ("task_next", json!({})),
             ("task_show", json!({})),
             ("task_update", json!({"version":1,"title":"Revised"})),

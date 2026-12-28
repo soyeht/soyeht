@@ -143,18 +143,19 @@ fn run(hook: &mut bool) -> Result<Output> {
         .first()
         .is_some_and(|arg| arg == "message" || arg == "__session-hook")
     {
-        // Sent from a terminal pane, which speaks for itself through the binding in its
-        // environment (ADR 0165); an empty variable is no binding.
-        let binding = match std::env::var(PANE_BINDING_ENV) {
-            Ok(binding) if !binding.is_empty() => binding,
+        let status_cmd = args.len() >= 2 && args[0] == "message" && args[1] == "status";
+        match std::env::var(PANE_BINDING_ENV) {
+            Ok(binding) if !binding.is_empty() => {
+                let connected = if args.first().is_some_and(|arg| arg == "__session-hook") {
+                    Client::connect_session_hook(&directory, &binding)
+                } else {
+                    Client::connect_bound(&directory, &binding)
+                };
+                connected.map_err(Error::for_pane_binding)
+            }
+            _ if status_cmd => Client::connect(&directory),
             _ => return Err(Error::MissingPaneBinding),
-        };
-        let connected = if args.first().is_some_and(|arg| arg == "__session-hook") {
-            Client::connect_session_hook(&directory, &binding)
-        } else {
-            Client::connect_bound(&directory, &binding)
-        };
-        connected.map_err(Error::for_pane_binding)
+        }
     } else {
         Client::connect(&directory)
     };

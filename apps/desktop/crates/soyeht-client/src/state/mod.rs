@@ -166,6 +166,8 @@ pub struct State {
     /// Panes closed since the last snapshot. The engine may still announce one more update
     /// about a pane as it closes; it must not bring the pane back.
     closed: HashSet<String>,
+    /// Terminal-message capability, in-flight Paste/Dismiss calls, and per-pane strip failures.
+    pub(crate) terminal_messages: crate::terminal_messages::Track,
 }
 
 impl Default for State {
@@ -225,6 +227,7 @@ impl Default for State {
             failed_start: None,
             returned_prompts: Vec::new(),
             closed: HashSet::new(),
+            terminal_messages: crate::terminal_messages::Track::default(),
         }
     }
 }
@@ -382,6 +385,7 @@ impl State {
         self.trust.connection_lost();
         self.pairing.connection_lost();
         self.keep_awake.disconnected();
+        self.terminal_messages.disconnected();
         effects
     }
 
@@ -448,6 +452,7 @@ impl State {
                 self.switch_refused(&pane_id, &cause, reason);
                 Vec::new()
             }
+            event @ Event::TerminalMessageCall { .. } => self.terminal_message_call(event),
             Event::TranscriptFailed { pane_id } => self.transcript_failed(&pane_id),
             Event::LayoutRejected { workspace_id } => {
                 self.restore_confirmed_layout(&workspace_id);
@@ -560,6 +565,8 @@ impl State {
             effects.push(Effect::SubscribeTerminal(pane.pane_id.clone()));
         }
         self.lists_folders = Some(offers(&snapshot.capabilities, EngineCapability::FolderList));
+        let offered = offers(&snapshot.capabilities, EngineCapability::TerminalMessages);
+        self.terminal_messages.adopt(offered);
         self.avatars.note_capabilities(&snapshot.capabilities);
         effects.extend(self.adopt_agents(&snapshot.requests));
         effects.extend(self.adopt_pairing(
@@ -709,6 +716,10 @@ impl State {
             }
             EventName::PaneStateChanged => {
                 self.change_pane_state(serde_json::from_value(params)?);
+                Vec::new()
+            }
+            EventName::PaneMessage => {
+                self.terminal_message(serde_json::from_value(params)?);
                 Vec::new()
             }
             EventName::MoveUpdated => {

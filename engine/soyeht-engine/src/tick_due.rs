@@ -115,6 +115,8 @@ pub(crate) struct State {
     pub(crate) terminal_status: crate::terminal_status::Service,
     /// The records of the harnesses in terminal panes that clients read (contract 28).
     pub(crate) rendered_views: crate::rendered_view::Service,
+    /// Notes and escalation timers for waiting terminal messages (contract 29, R24).
+    pub(crate) terminal_messages: crate::terminal_inbox::Notes,
 }
 
 /// How long the tick may sleep, from the end of a run: the earliest deadline of every subsystem
@@ -156,6 +158,7 @@ fn file_and_service_dues(core: &Core, next: &mut Next, now: i64) {
     }
     core.input_receipts_due(next, now);
     core.web_commands_due(next, now);
+    crate::terminal_inbox::dues(core, next, now);
 }
 
 /// What the tick does for the panes and the processes behind them.

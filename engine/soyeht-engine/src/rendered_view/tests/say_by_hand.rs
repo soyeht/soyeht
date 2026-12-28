@@ -10,7 +10,7 @@ use crate::{
     terminal_inbox,
     test_panes::{Answering, Featured, read_of},
 };
-use soyeht_protocol::{AgentMessageDelivery, AgentMessageReason};
+use soyeht_protocol::{AgentMessageDelivery, AgentMessageReason, ErrorKind};
 use soyeht_ptyd::{
     wire::{FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT, Foreground, Program, Request, Response},
     wire_kind,
@@ -462,6 +462,51 @@ fn the_shell_is_asked_its_version_while_a_message_waits() {
     let expected = with_header(id, "after a restart");
     assert_eq!(scene.terminal.typed(), entered(&expected));
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// The report of a question refuses Paste only with a dialog on the screen, and the first turn
+/// after the paste ends the message.
+#[test]
+fn paste_into_a_hand_started_harness_asks_the_screen_and_ends_at_the_next_turn() {
+    let mut scene = HandScene::ready(40);
+    scene.report("state=blocked:kind=permission:id=perm:app=claude-code");
+    let sent = scene.send("by the person", "k-1");
+    assert_eq!(sent["reason"], "question");
+    let id = sent["messageId"].as_str().unwrap().to_owned();
+    let pane = scene.rig.pane.clone();
+    let paste = |rig: &mut Rig, key: &str| {
+        let params = json!({"paneId": pane, "messageId": id, "idempotencyKey": key});
+        rig.call("pane.message.paste", params)
+    };
+    show_screen(
+        &mut scene.rig,
+        "Run it?\n\u{276f} 1. Yes\n  2. No\n\nEsc to cancel\n",
+    );
+    let refused = paste(&mut scene.rig, "p-1").unwrap_err();
+    assert_eq!(crate::errors::kind(&refused), ErrorKind::HarnessBusy);
+    assert_eq!(scene.terminal.typed(), "");
+
+    show_screen(&mut scene.rig, AT_PROMPT);
+    paste(&mut scene.rig, "p-2").unwrap();
+    let expected = with_header(&id, "by the person");
+    assert_eq!(scene.terminal.typed(), pasted(&expected));
+    assert_eq!(stored(&scene.rig, &id).state, State::Pasted);
+    scene.drain();
+    scene.report("state=clear:id=perm");
+    scene.report("state=working:app=claude-code");
+    assert_eq!(stored(&scene.rig, &id).state, State::Unconfirmed);
+
+    // One pasted in the middle of a turn is still in the input line when that turn goes on.
+    let sent = scene.send("into a turn", "k-2");
+    let id = sent["messageId"].as_str().unwrap().to_owned();
+    let params = json!({"paneId": scene.rig.pane, "messageId": id, "idempotencyKey": "p-3"});
+    scene.rig.call("pane.message.paste", params).unwrap();
+    scene.drain();
+    scene.report("state=working:app=claude-code");
+    assert_eq!(stored(&scene.rig, &id).state, State::Pasted);
+    scene.report("state=idle:app=claude-code");
+    scene.report("state=working:app=claude-code");
+    assert_eq!(stored(&scene.rig, &id).state, State::Unconfirmed);
 }
 
 /// What does not go to the terminal in one write could leave its end to the shell (H9).
