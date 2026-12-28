@@ -13,7 +13,7 @@ use soyeht_platform::{
     log::{self, Line},
 };
 use soyeht_protocol::{
-    PaneState, PaneStateChangedDraft, StateSource, event,
+    PaneState, PaneStateChangedDraft, event,
     profile::{DEV, PTYD_SOCKET, Profile},
 };
 use soyeht_ptyd::{
@@ -645,23 +645,13 @@ impl Core {
         self.terminal_status_mut()
             .adopted(id, &instance.instance_id);
         let mut saved = self.pane(id)?.stored.clone();
+        let asked = saved.instance_id.as_ref() == Some(&instance.instance_id)
+            && self.rendered_views().holds_question(id);
         saved.instance_id = Some(instance.instance_id.clone());
         saved.supervisor_id = Some(instance.supervisor_id.clone());
         saved.pane.pid = Some(instance.pid);
-        saved.pane.state = if instance.exit_code.is_some() {
-            PaneState::Dead
-        } else {
-            PaneState::Unknown
-        };
         saved.pane.exit_code = instance.exit_code.map(i64::from);
-        saved.pane.source = StateSource::None;
-        saved.pane.confidence = 0.0;
-        saved.pane.phrase = if instance.exit_code.is_some() {
-            "Shell exited"
-        } else {
-            crate::terminal_status::SHELL_ACTIVE
-        }
-        .into();
+        crate::terminal_status::show_adopted(&mut saved.pane, asked);
         self.terminal_sizes()
             .note_start(id, &saved, &instance.spawn);
         // The size is durable: nobody waits for the supervisor to take it.

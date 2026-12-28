@@ -312,6 +312,26 @@ pub(crate) fn end_with_the_process(pane: &mut Pane) {
     }
 }
 
+/// What a pane shows when the engine has its process (again). The question a hook told of the same
+/// process (`asked`) outlives a lost link; the reports do not.
+pub(crate) fn show_adopted(pane: &mut Pane, asked: bool) {
+    let shown = if pane.exit_code.is_some() {
+        Shown::exited()
+    } else if asked {
+        Shown::asked()
+    } else {
+        Shown::nothing()
+    };
+    show(pane, shown);
+}
+
+fn show(pane: &mut Pane, shown: Shown) {
+    pane.state = shown.state;
+    pane.source = shown.source;
+    pane.confidence = shown.confidence;
+    pane.phrase = shown.phrase.into();
+}
+
 /// Reports live in memory only: an open terminal restored with an OSC state shows nothing until
 /// the harness reports again (contract 05, section 3.1).
 pub(crate) fn clear_restored(stored: &mut StoredPane) -> bool {
@@ -325,11 +345,7 @@ pub(crate) fn clear_restored(stored: &mut StoredPane) -> bool {
     {
         return false;
     }
-    let shown = Shown::nothing();
-    stored.pane.state = shown.state;
-    stored.pane.source = shown.source;
-    stored.pane.confidence = shown.confidence;
-    stored.pane.phrase = shown.phrase.into();
+    show(&mut stored.pane, Shown::nothing());
     true
 }
 
@@ -420,10 +436,7 @@ fn show_status(core: &mut Core, id: &str) -> Result<()> {
         return Ok(());
     }
     tracker.told_ms = Some(now);
-    pane.state = shown.state;
-    pane.source = shown.source;
-    pane.confidence = shown.confidence;
-    pane.phrase = shown.phrase.into();
+    show(pane, shown);
     core.save_runtime(id, saved)
 }
 

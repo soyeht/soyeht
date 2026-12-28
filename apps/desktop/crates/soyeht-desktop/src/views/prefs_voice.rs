@@ -176,17 +176,29 @@ fn installing(
     )
 }
 
-/// A model that is installed: what that means, and the button that takes it away.
-fn installed(entry: &'static Entry, palette: &'static Palette, cx: &mut Context<Workbench>) -> Div {
-    let remove = action_button(
+/// The button that takes a model's downloaded files off the disk.
+fn remove_button(
+    entry: &'static Entry,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> Stateful<Div> {
+    action_button(
         id("voice-remove", entry.model.id),
         Role::Destructive,
         "Remove download",
         palette,
         cx,
         move |models| models.remove(entry),
-    );
-    line_with("Installed. Works offline.", palette.secondary, [remove])
+    )
+}
+
+/// A model that is installed: what that means, and the button that takes it away.
+fn installed(entry: &'static Entry, palette: &'static Palette, cx: &mut Context<Workbench>) -> Div {
+    line_with(
+        "Installed. Works offline.",
+        palette.secondary,
+        [remove_button(entry, palette, cx)],
+    )
 }
 
 /// An install that ended badly: why, and a Retry.
@@ -212,8 +224,9 @@ fn offer(
     cx: &mut Context<Workbench>,
 ) -> Div {
     let entry = model.entry;
+    let remove = model.partial.then(|| remove_button(entry, palette, cx));
     let end = if model.busy {
-        caption(WAITING, palette.secondary)
+        line_with(WAITING, palette.secondary, remove)
     } else {
         let install = action_button(
             id("voice-install", entry.model.id),
@@ -223,7 +236,7 @@ fn offer(
             cx,
             move |models| models.install(entry),
         );
-        row().child(install)
+        row().gap(px(space::X8)).child(install).children(remove)
     };
     stacked(
         caption(

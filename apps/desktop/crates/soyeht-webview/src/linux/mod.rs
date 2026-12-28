@@ -18,9 +18,9 @@ use crate::{
 };
 use ffi::{Api, Ptr};
 use std::{
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
-    ffi::c_int,
+    ffi::{CStr, c_int, c_uint},
     path::PathBuf,
     rc::Rc,
     sync::{Arc, OnceLock, atomic::AtomicU64, mpsc},
@@ -36,9 +36,18 @@ pub(crate) struct Gtk {
     /// One persistent context for each profile directory, shared by its views.
     contexts: RefCell<HashMap<PathBuf, Ptr>>,
     views: RefCell<HashMap<u64, Rc<ViewCtx>>>,
-    pointer: Cell<Ptr>,
-    keyboard: Cell<Ptr>,
-    keymap: Cell<Ptr>,
+}
+
+impl Gtk {
+    fn on_wayland(&self) -> bool {
+        // SAFETY: GTK is initialized on this thread; the name is a constant of the type system.
+        unsafe {
+            let display = (self.api.gdk_display_get_default)();
+            !display.is_null()
+                && CStr::from_ptr((self.api.g_type_name_from_instance)(display))
+                    == c"GdkWaylandDisplay"
+        }
+    }
 }
 
 thread_local! {
@@ -119,12 +128,34 @@ impl Backend {
     }
 }
 
+/// WebKitGTK 2.48.0 to 2.48.3 end the whole process when a page opens in an offscreen window
+/// (WebKit bug 291372, corrected in 2.48.4).
+fn crashes_offscreen(version: (c_uint, c_uint, c_uint)) -> bool {
+    matches!(version, (2, 48, 0..=3))
+}
+
 /// The body of the GTK thread.
 fn serve(ready: &mpsc::Sender<Result<&'static Api>>) {
     let api: &'static Api = match Api::load() {
         Ok(api) => Box::leak(Box::new(api)),
         Err(error) => return reply_with(ready, Err(error)),
     };
+    // SAFETY: the three take nothing and return a number compiled into the library.
+    let version = unsafe {
+        (
+            (api.webkit_get_major_version)(),
+            (api.webkit_get_minor_version)(),
+            (api.webkit_get_micro_version)(),
+        )
+    };
+    if crashes_offscreen(version) {
+        return reply_with(
+            ready,
+            Err(Error::Unavailable(
+                "this version of the system web view (WebKitGTK) cannot show pages here; update it to 2.48.4 or later",
+            )),
+        );
+    }
     let mut argc: c_int = 0;
     // SAFETY: GTK is initialized once, on this thread, with no arguments.
     let displayed = unsafe { (api.gtk_init_check)(&raw mut argc, std::ptr::null_mut()) };
@@ -248,6 +279,19 @@ impl WebView {
         self.with_view(move |_, view| view.edit_with(c"InsertText", text.as_deref()));
     }
 
+    /// Pastes the primary selection after a middle click at `(x, y)` if an editable field is there.
+    /// On X11 the web view has already pasted it: there the offscreen window can read it.
+    pub fn paste_primary(&self, x: f64, y: f64, text: &str) {
+        let Some(text) = calls::c_string(text) else {
+            return;
+        };
+        self.with_view(move |gtk, view| {
+            if gtk.on_wayland() {
+                calls::paste_primary(view.api, view.webview(), x, y, text);
+            }
+        });
+    }
+
     pub fn select_all(&self) {
         self.with_view(|_, view| view.edit_with(c"SelectAll", None));
     }
@@ -305,3 +349,18 @@ const _: fn() = || {
     fn is_send_and_sync<T: Send + Sync>() {}
     is_send_and_sync::<WebView>();
 };
+
+#[cfg(test)]
+mod tests {
+    use super::crashes_offscreen;
+
+    #[test]
+    fn only_the_versions_that_crash_are_refused() {
+        for version in [(2, 48, 0), (2, 48, 3)] {
+            assert!(crashes_offscreen(version), "{version:?}");
+        }
+        for version in [(2, 46, 6), (2, 48, 4), (2, 50, 0), (2, 52, 6)] {
+            assert!(!crashes_offscreen(version), "{version:?}");
+        }
+    }
+}
