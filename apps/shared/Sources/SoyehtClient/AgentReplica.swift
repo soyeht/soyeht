@@ -193,17 +193,8 @@ public struct AgentWebAttachmentDraft: Sendable {
   }
 
   private func limited(_ value: String, _ maxBytes: Int) -> String {
-    if value.utf8.count <= maxBytes { return value }
-    var result = ""
-    var used = 0
-    result.reserveCapacity(maxBytes)
-    for character in value {
-      let size = String(character).utf8.count
-      if used + size > maxBytes - 3 { break }
-      result.append(character)
-      used += size
-    }
-    return result + "…"
+    guard value.utf8.count > maxBytes else { return value }
+    return value.utf8Prefix(maxBytes - 3) + "…"
   }
 }
 

@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Observation
 import SoyehtProtocol
+import SoyehtWatchRelay
 
 /// A picture on its way into the library: chosen from a file or the photos, shown, named, and then
 /// added with `avatar.create`. The avatar screen has one of these for "Upload a picture"; the
@@ -37,7 +38,7 @@ import SoyehtProtocol
   public var blocker: String? {
     if picture == nil { return "Choose a picture of a face." }
     if trimmedName.isEmpty { return "Give the avatar a name." }
-    if trimmedName.count > ProtocolLimits.avatarNameChars {
+    if WatchText.length(trimmedName) > ProtocolLimits.avatarNameChars {
       return "A name takes at most \(ProtocolLimits.avatarNameChars) characters."
     }
     if client.avatars.avatars.count >= ProtocolLimits.avatarCount {
@@ -81,9 +82,9 @@ import SoyehtProtocol
       picture = chosen
       face = chosen.face(longestSide: AvatarPictureCache.longestSide)
       if trimmedName.isEmpty {
-        name = String(
-          suggestedName().trimmingCharacters(in: .whitespacesAndNewlines).prefix(
-            ProtocolLimits.avatarNameChars))
+        name = WatchText.head(
+          suggestedName().trimmingCharacters(in: .whitespacesAndNewlines),
+          ProtocolLimits.avatarNameChars)
       }
     } catch let problem as AvatarPictureFailure {
       failure = problem.message
