@@ -71,6 +71,7 @@ extension EngineClient {
   /// A workspace the engine closed leaves with its layout and what its editor said.
   func forgetWorkspace(_ workspaceId: String?) {
     guard let workspaceId else { return }
+    closedWorkspaceIds.insert(workspaceId)
     paneLayouts.remove(workspaceId: workspaceId)
     editorWorkspace.refusals[workspaceId] = nil
     editorWorkspace.missingFolders.remove(workspaceId)
@@ -80,6 +81,11 @@ extension EngineClient {
     paneStore.forgetWorkspace(workspaceId)
     attentionTracker.forgetWorkspace(workspaceId)
     slashSources.forgetWorkspace(workspaceId)
+    tasks.removeAll { $0.workspaceId == workspaceId }
+    for key in taskDetails.keys where key.workspaceId == workspaceId {
+      taskDetails.removeValue(forKey: key)
+    }
+    attentionByWorkspace.removeValue(forKey: workspaceId)
     for key in taskCommentDrafts.keys where key.workspaceId == workspaceId {
       taskCommentDrafts.removeValue(forKey: key)
     }

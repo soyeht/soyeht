@@ -105,15 +105,21 @@ impl State {
                 }
                 None => self.returned_prompts.push(returned),
             }
+        } else {
+            self.report_prompt_not_sent();
         }
         Vec::new()
     }
 
     /// The messages the engine did not take, once, for the window to put back. A pane that is gone
-    /// by now gets nothing.
+    /// by now gets nothing, and the person is told.
     pub fn take_returned_prompts(&mut self) -> Vec<ReturnedPrompt> {
-        let mut returned = std::mem::take(&mut self.returned_prompts);
-        returned.retain(|held| self.pane(&held.pane_id).is_some());
+        let (returned, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.returned_prompts)
+            .into_iter()
+            .partition(|held| self.pane(&held.pane_id).is_some());
+        if !gone.is_empty() {
+            self.report_prompt_not_sent();
+        }
         returned
     }
 }
@@ -273,6 +279,7 @@ mod tests {
         ));
         assert!(state.pane("a").is_none());
         assert!(state.take_returned_prompts().is_empty());
+        assert!(state.problem.is_some(), "and the person is told");
         // And one that fails after the pane is gone is not kept.
         let mut state = connected(&[("b", "agent")]);
         sent_and_failed(&mut state, "hello", Vec::new(), &Error::Disconnected);

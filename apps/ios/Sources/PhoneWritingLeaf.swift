@@ -95,8 +95,13 @@ struct PhoneWritingLeaf: View {
           initialSlide: selectedPresentationSlide,
           accessibilityName: leaf.name)
       } else {
-        ContentUnavailableView(
-          "Presentation unavailable", systemImage: "rectangle.on.rectangle")
+        ContentUnavailableView {
+          Label("Presentation unavailable", systemImage: "rectangle.on.rectangle")
+        } actions: {
+          Button("Close") { presentingSlides = false }
+            .buttonStyle(.borderedProminent)
+            .accessibilityIdentifier("phone-writing-presentation-close")
+        }
       }
     }
     .onChange(of: scrollActivityTick) { _, _ in updateChrome(.pointerMoved) }

@@ -127,6 +127,15 @@ impl Editors {
         }
     }
 
+    /// Calls off a waiting workspace close and releases its remaining files from waiting on it.
+    pub(super) fn cancel_workspace_close(&mut self, workspace_id: &str) {
+        self.call_off(workspace_id);
+        self.files
+            .values_mut()
+            .filter(|file| file.doc.workspace_id == workspace_id)
+            .for_each(EditorFile::leave_workspace_close);
+    }
+
     /// A person who typed while the close of the workspace waited has gone on: it is not made,
     /// whichever of its files they typed in.
     pub(crate) fn heed_typing(&mut self, pane_id: &str) {
@@ -136,11 +145,7 @@ impl Editors {
         let Some(workspace_id) = typed_in.filter(|id| self.closing.contains(id)) else {
             return;
         };
-        self.call_off(&workspace_id);
-        self.files
-            .values_mut()
-            .filter(|file| file.doc.workspace_id == workspace_id)
-            .for_each(EditorFile::leave_workspace_close);
+        self.cancel_workspace_close(&workspace_id);
     }
 
     /// A close that waits for edits a conflict now holds would wait for ever.

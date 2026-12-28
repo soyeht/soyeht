@@ -274,8 +274,15 @@ impl Editors {
     }
 
     /// A pane closed with its file. When text the engine lacks goes with it, without the
-    /// person's word, the line that says so.
-    pub fn pane_closed(&mut self, pane_id: &str) -> Option<Effect> {
+    /// person's word, the line that says so and any waiting close of its workspace is called off;
+    /// when nothing was lost, a waiting close with nothing left to wait for finishes at once.
+    pub fn pane_closed(&mut self, pane_id: &str) -> Vec<Effect> {
+        let workspaces: Vec<String> = self
+            .files
+            .values()
+            .filter(|file| file.doc.pane_id == pane_id)
+            .map(|file| file.doc.workspace_id.clone())
+            .collect();
         let lost = workspace_close::lost(
             self.files
                 .values()
@@ -294,7 +301,13 @@ impl Editors {
         for history in self.history.values_mut() {
             history.retain(|other| other != pane_id);
         }
-        lost
+        if let Some(lost) = lost {
+            for workspace_id in workspaces {
+                self.cancel_workspace_close(&workspace_id);
+            }
+            return vec![lost];
+        }
+        self.settled_workspace_closes()
     }
 
     /// A workspace closed with its tabs and its tree.

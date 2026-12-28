@@ -297,7 +297,8 @@ private struct EditorPaneBody: View {
     HStack(spacing: 0) {
       if showsProjectPanel {
         EditorProjectPanel(
-          client: client, workspaceId: view.file.workspaceId, activePath: view.file.path)
+          client: client, workspaceId: view.file.workspaceId, activePath: view.file.path
+        ).id(view.file.workspaceId)
       }
       VStack(spacing: 0) {
         EditorTabBar(client: client, selected: view.file)

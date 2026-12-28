@@ -58,6 +58,10 @@ object Board {
     fun focusFor(panes: List<PaneRow>, current: String?): PaneRow? =
         if (panes.any { it.paneId == current }) null else defaultFocus(panes)
 
+    /** Whether a focused terminal asks for keyboard focus: held back after an automatic replacement until the person taps or chooses a pane. */
+    fun shouldRequestTerminalFocus(keyboardWithheld: Boolean, keyboardRequests: Int): Boolean =
+        !keyboardWithheld || keyboardRequests > 0
+
     /** The panes the rail's destination shows: the agents page holds every pane, the others one kind. */
     fun panes(destination: Destination, all: List<PaneRow>): List<PaneRow> = when (destination) {
         Destination.Agents -> all

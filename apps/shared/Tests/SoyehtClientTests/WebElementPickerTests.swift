@@ -143,4 +143,18 @@
       #expect(color.redComponent > 0.8 && color.greenComponent < 0.2, "zoom=\(zoom)")
     }
   }
+
+  @Test @MainActor
+  func webScriptUtf8PrefixNeverSplitsMultibyteOrSurrogateCharacters() async throws {
+    let fixture = await WebPageFixture.loaded(pickerPage)
+    let cut2 = try await script(
+      "\(WebScriptBounds.utf8Prefix)\nreturn utf8Prefix('é'.repeat(20), 9);", in: fixture)
+    let cut3 = try await script(
+      "\(WebScriptBounds.utf8Prefix)\nreturn utf8Prefix('漢'.repeat(10), 8);", in: fixture)
+    let cut4 = try await script(
+      "\(WebScriptBounds.utf8Prefix)\nreturn utf8Prefix('a😀b', 4);", in: fixture)
+    #expect(cut2 == "éééé" && cut2.utf8.count == 8)
+    #expect(cut3 == "漢漢" && cut3.utf8.count == 6)
+    #expect(cut4 == "a" && cut4.utf8.count == 1)
+  }
 #endif

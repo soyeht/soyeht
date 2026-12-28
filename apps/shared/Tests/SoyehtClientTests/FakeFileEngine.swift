@@ -269,6 +269,12 @@ import SoyehtProtocol
       fileId: "file-1", edits: [TextEdit(range: TextRange(start: at, end: at), text: text)])
   }
 
+  /// Pastes as much text as the client keeps, or a part of it, in pieces the engine takes.
+  func pasteFull(part: Int = 1) {
+    let piece = String(repeating: "x", count: ProtocolLimits.editorEditBytes)
+    for _ in 0..<(fullPaste.count / piece.count / part) { type(piece, line: 0, column: 0) }
+  }
+
   /// A draft the engine has, then text typed without a connection while another program writes
   /// the file.
   func returnToAConflict() async throws {

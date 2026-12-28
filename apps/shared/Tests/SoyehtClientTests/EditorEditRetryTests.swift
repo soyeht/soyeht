@@ -50,16 +50,14 @@ private func queue(typed: String...) -> EditorWriteQueue {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
   engine.client.disconnect()
-  let half = String(engine.fullPaste.prefix(ClientPolicy.capsEditorUnsentBytes / 2))
-  engine.type(half, line: 0, column: 0)
-  engine.type(half, line: 0, column: 0)
+  engine.pasteFull()
   #expect(engine.view?.takesEdits == false)
   // The first answer is read, and none after it.
   engine.beforeAnswer = (.fileWrite, { engine.unreadableAnswer = ClientFailure.invalidFrame })
   try await engine.connect()
 
   let queue = try #require(engine.client.editorWriteQueues["file-1"])
-  #expect(engine.lines == [half + "one"])
+  #expect(engine.lines.first?.utf8.count == ProtocolLimits.editorEditBytes + "one".utf8.count)
   #expect(queue.hasUnacknowledged && !queue.isFull)
   #expect(engine.view?.takesEdits == false)
   #expect(engine.pauseText == ClientPolicy.editorEditsFullSending)
@@ -344,4 +342,23 @@ func aPreviewClosesNoTabWithTextTheEngineDoesNotHave(refused: Bool) async throws
   #expect(try await clickAsksForAPreview(engine))
   list(preview: true, at: "1")
   #expect(try await !clickAsksForAPreview(engine))
+}
+
+/// A paste past `editorEditBytes` (even past `capsEditorUnsentBytes`) pauses with Discard and no
+/// retry before anything is sent, keeping the pasted text on screen.
+@MainActor @Test func anOversizedPastePausesWithDiscardAndNeverRetries() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  let huge = String(repeating: "é", count: ClientPolicy.capsEditorUnsentBytes / 2 + 1)
+  engine.type(huge, line: 0, column: 3)
+  await engine.client.settleEditorWrites("file-1")
+
+  let view = try #require(engine.view)
+  let refusal = try #require(view.refusal)
+  let queue = try #require(engine.client.editorWriteQueues["file-1"])
+  #expect(engine.writes.isEmpty)
+  #expect(engine.shown == ["one" + huge])
+  #expect(!view.takesEdits && refusal.offersDiscard && !refusal.offersRetry)
+  #expect(queue.halt == .refused && !queue.retryWaits)
+  #expect(engine.pauseText == EditorEditRefusal.paused(ClientFailure.tooLargeToSend))
 }

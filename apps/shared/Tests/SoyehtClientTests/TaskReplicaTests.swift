@@ -132,6 +132,33 @@ private func pane() -> Pane {
   #expect(keyA.text != keyB.text)
 }
 
+@MainActor @Test func aClosedWorkspaceTakesItsTasksAndNoticesAndNoLateAnswerBringsThemBack()
+  async throws
+{
+  let client = EngineClient(socket: "/tmp/sn-task-closed/engine.sock")
+  let (closed, open) = (task(workspace: "ws-a"), task(workspace: "ws-b"))
+  let item = AttentionItem(
+    attentionId: "a-1", paneId: "p", message: "Asks", createdAt: "2026-09-12T00:00:00Z")
+  let asks = try JsonValue.encoded(
+    AttentionChangedEvent(
+      eventId: "1", at: item.createdAt, workspaceId: "ws-a", count: 1, items: [item]))
+  client.requestStub = { method, _ in
+    guard method == .taskList else { throw ClientFailure.invalidFrame }
+    return try .encoded(TaskListResult(items: [closed], nextCursor: nil))
+  }
+  client.upsertTask(open)
+  for late in [false, true] {
+    client.upsertTask(closed)
+    try client.applyAttentionEvent(asks)
+    try await client.loadTasks("ws-a")
+    #expect(client.tasks(in: "ws-a").isEmpty == late)
+    #expect(client.attention(in: "ws-a").isEmpty == late)
+    client.forgetWorkspace("ws-a")
+  }
+  #expect(client.tasks(in: "ws-a").isEmpty && client.attention(in: "ws-a").isEmpty)
+  #expect(client.tasks(in: "ws-b").count == 1)
+}
+
 @MainActor @Test func taskSnapshotRefreshesCachedDetailAndDropsGoneTasks() throws {
   let client = EngineClient(socket: "/tmp/sn-task-prune/engine.sock")
   let kept = task(workspace: "ws-a", id: "WS-1", state: .todo)

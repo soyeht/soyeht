@@ -531,6 +531,9 @@ impl State {
         }
         let neighbour = self.neighbour_of_a_workspace_gone(&snapshot.workspaces);
         self.workspaces = snapshot.workspaces;
+        self.close_avatar_settings_if_missing();
+        self.race_closing
+            .retain(|(ws, _), _| self.workspaces.iter().any(|w| w.workspace_id == *ws));
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
         self.forget_unlisted_returns();
@@ -571,6 +574,8 @@ impl State {
         self.editors.note_capabilities(&snapshot.capabilities);
         effects.extend(self.editors.adopt(snapshot.files, &self.panes));
         self.writings.adopt(snapshot.writing, &self.editors);
+        self.writings
+            .retain_workspaces(|ws| self.workspaces.iter().any(|w| w.workspace_id == ws));
         self.trust.adopt(snapshot.trust);
         let focus = snapshot.focus;
         let keep =
