@@ -52,6 +52,24 @@ pub(crate) fn insert(
 }
 
 impl Core {
+    /// Open editor panes of `workspace_id` that are not in `excluding`.
+    pub(crate) fn remaining_editor_panes<'a>(
+        &'a self,
+        workspace_id: &str,
+        excluding: &[&str],
+    ) -> Vec<&'a str> {
+        self.panes
+            .values()
+            .filter(|p| {
+                !p.stored.closed
+                    && p.stored.pane.workspace_id == workspace_id
+                    && p.stored.pane.mode == soyeht_protocol::PaneMode::Editor
+                    && !excluding.contains(&p.stored.pane.pane_id.as_str())
+            })
+            .map(|p| p.stored.pane.pane_id.as_str())
+            .collect()
+    }
+
     pub(crate) fn workspace_after_closing_pane(
         &self,
         workspace_id: &str,
@@ -62,17 +80,8 @@ impl Core {
             .panes
             .get(pane_id)
             .is_some_and(|p| p.stored.pane.mode == soyeht_protocol::PaneMode::Editor);
-        let other_editors: Vec<&str> = if is_editor {
-            self.panes
-                .values()
-                .filter(|p| {
-                    !p.stored.closed
-                        && p.stored.pane.workspace_id == workspace_id
-                        && p.stored.pane.mode == soyeht_protocol::PaneMode::Editor
-                        && p.stored.pane.pane_id != pane_id
-                })
-                .map(|p| p.stored.pane.pane_id.as_str())
-                .collect()
+        let other_editors = if is_editor {
+            self.remaining_editor_panes(workspace_id, &[pane_id])
         } else {
             Vec::new()
         };
@@ -210,6 +219,10 @@ impl Core {
                 prepared.saved.pane.sized_by = None;
                 closing_agents.push(prepared);
             }
+        }
+        // While the store still knows the folder of the workspace.
+        for pane in &closed {
+            self.settle_editor_pane_before_close(&pane.pane.pane_id);
         }
         let closed_events = closed
             .iter()

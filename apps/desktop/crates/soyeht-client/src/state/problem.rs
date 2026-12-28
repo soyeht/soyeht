@@ -37,6 +37,7 @@ pub mod kind {
     pub const PREFERENCE_NOT_SAVED: &str = "preference_not_saved";
     pub const PROJECT_TRUST_NOT_SAVED: &str = "project_trust_not_saved";
     pub const PROJECT_TRUST_REFUSED: &str = "project_trust_refused";
+    pub const PROMPT_NOT_SENT: &str = "prompt_not_sent";
     pub const QUESTION_UNREADABLE: &str = "question_unreadable";
     pub const REQUEST_FAILED: &str = "request_failed";
     pub const SUPERVISOR_LOST: &str = "supervisor_lost";
@@ -81,6 +82,14 @@ impl State {
         self.report(
             kind::FOLDER_NAME_NOT_TEXT,
             "That folder's name is not text Soyeht can use.",
+        );
+    }
+
+    /// A message came back for a pane that has already closed.
+    pub(crate) fn report_prompt_not_sent(&mut self) {
+        self.report(
+            kind::PROMPT_NOT_SENT,
+            "Your message was not sent because its pane closed.",
         );
     }
 

@@ -137,11 +137,39 @@ async fn a_workspace_closed_while_its_file_is_deleted_ends_the_delete_too() {
 
     end(&mut rig, &gate);
     assert!(!rig.path().exists());
-    let answered = offload.run_inline(&mut rig.fixture.core).err().unwrap();
-    assert_eq!(
-        crate::errors::wire(answered).data.kind,
-        soyeht_protocol::ErrorKind::NotFound
+    let Outcome::Reply(reply) = offload.run_inline(&mut rig.fixture.core).unwrap() else {
+        panic!("delete after workspace close should return its outcome");
+    };
+    assert_eq!(reply["outcome"], "deleted");
+    // A repeat receives the stored receipt instead of failing on the closed workspace.
+    let Outcome::Reply(repeated) = asked(&mut rig) else {
+        panic!("stored receipt should answer repeat");
+    };
+    assert_eq!(repeated["outcome"], "deleted");
+}
+
+#[tokio::test]
+async fn deleting_one_editor_file_keeps_editor_area_in_layout_for_remaining_tab() {
+    let mut rig = Rig::new().await;
+    fs::write(rig.fixture.project().join("other.rs"), "beta\n").unwrap();
+    let other = rig.fixture.open("other.rs", false);
+    let pane1 = rig.file().pane_id.unwrap();
+    let pane2 = other["file"]["paneId"].as_str().unwrap().to_owned();
+    let ws = rig.fixture.workspace_id.clone();
+    let layout = json!({
+        "version": 2, "mode": "custom",
+        "tree": {"paneId": pane1, "kind": "editor"}
+    });
+    rig.fixture.call(
+        "workspace.layout.set",
+        json!({"workspaceId": ws, "layout": layout, "idempotencyKey": "set-layout"}),
     );
+    rig.fixture.call(
+        "project.entry.delete",
+        json!({"workspaceId": ws, "path": "main.rs", "permanent": true, "idempotencyKey": "del"}),
+    );
+    let saved = crate::model::workspace(&rig.fixture.core.store, &ws).unwrap();
+    assert_eq!(saved.layout["tree"]["paneId"], pane2);
 }
 
 /// The requests behind a delete go on only once it refuses the ones it clashes with.

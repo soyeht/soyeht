@@ -315,3 +315,56 @@ async fn saving_again_while_an_autosave_is_in_flight_still_creates_the_deleted_f
     });
     assert_eq!(fs::read_to_string(rig.path()).unwrap(), "alpha beta\n");
 }
+
+#[tokio::test]
+async fn closing_workspace_saves_draft_with_and_without_job_in_flight() {
+    let close_and_settle = |rig: &mut Rig, release: bool| {
+        let ws = rig.fixture.workspace_id.clone();
+        let params = json!({"workspaceId":ws,"idempotencyKey":key()});
+        rig.fixture.call("workspace.close", params);
+        if release {
+            rig.writes.release();
+        }
+        tick_until(rig, "disk jobs never ended", |r| {
+            !job_running(&r.fixture.core, &r.file_id)
+                && !r.fixture.core.background.is_active(&close_key(&r.file_id))
+        });
+    };
+    let row = |rig: &Rig| {
+        rig.fixture
+            .core
+            .store
+            .editor_file(&rig.file_id)
+            .unwrap()
+            .unwrap()
+    };
+
+    // Case 1: disk job in flight when workspace closes.
+    let mut rig = Rig::saving().await;
+    rig.type_at(10, " gamma");
+    close_and_settle(&mut rig, true);
+    assert_eq!(
+        fs::read_to_string(rig.path()).unwrap(),
+        "alpha beta gamma\n"
+    );
+    assert_eq!(row(&rig).draft_text, None);
+
+    // Case 2: no disk job in flight when workspace closes.
+    let mut rig = Rig::new().await;
+    rig.type_at(5, " beta");
+    close_and_settle(&mut rig, false);
+    assert_eq!(fs::read_to_string(rig.path()).unwrap(), "alpha beta\n");
+
+    // Case 3: conflicted draft stays untouched in the store.
+    let mut rig = Rig::new().await;
+    rig.type_at(5, " beta");
+    fs::write(rig.path(), "outside\n").unwrap();
+    rig.fixture.core.advance_editor_effects();
+    tick_until(&mut rig, "conflict never recorded", |r| {
+        r.file().conflict_text.is_some()
+    });
+    close_and_settle(&mut rig, false);
+    assert_eq!(fs::read_to_string(rig.path()).unwrap(), "outside\n");
+    assert_eq!(row(&rig).conflict_text.as_deref(), Some("outside\n"));
+    assert_eq!(row(&rig).draft_text.as_deref(), Some("alpha beta\n"));
+}

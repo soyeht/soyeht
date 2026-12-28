@@ -10,16 +10,26 @@ use soyeht_protocol::{
 };
 
 impl Core {
-    fn harness_is_bound(&self, harness: &str) -> bool {
-        self.panes.values().any(|pane| {
+    fn harness_is_bound(&self, harness: &str) -> Result<bool> {
+        let in_pane = self.panes.values().any(|pane| {
             !pane.stored.closed
-                && pane
+                && (pane
                     .stored
                     .pane
                     .agent
                     .as_ref()
                     .is_some_and(|agent| agent.harness == harness)
-        })
+                    || self
+                        .agents
+                        .get(&pane.stored.pane.pane_id)
+                        .and_then(|running| running.state.harness_switch.as_ref())
+                        .is_some_and(|switch| switch.to_harness == harness))
+        });
+        if in_pane {
+            return Ok(true);
+        }
+        let bindings = soyeht_store::avatars::bindings(&self.store).map_err(errors::storage)?;
+        Ok(bindings.iter().any(|binding| binding.harness == harness))
     }
 
     fn commit_harness_file_mutation(
@@ -64,7 +74,7 @@ impl Core {
         }
         let parsed: HarnessCustomUpdateParams = serde_json::from_value(params.clone())
             .map_err(|_| errors::invalid("Invalid custom harness parameters"))?;
-        if self.harness_is_bound(&parsed.harness.id) {
+        if self.harness_is_bound(&parsed.harness.id)? {
             return Err(errors::pane_busy(
                 "Close panes using this harness before editing it",
             ));
@@ -86,7 +96,7 @@ impl Core {
         }
         let parsed: HarnessCustomRemoveParams = serde_json::from_value(params.clone())
             .map_err(|_| errors::invalid("Invalid custom harness parameters"))?;
-        if self.harness_is_bound(&parsed.harness_id) {
+        if self.harness_is_bound(&parsed.harness_id)? {
             return Err(errors::pane_busy(
                 "Close panes using this harness before removing it",
             ));
@@ -135,6 +145,59 @@ mod tests {
         let answer = core.commit_harness_file_mutation(unknown, method, &json!({}), json!({}));
         assert!(answer.is_err());
         assert_ne!(core.agents.catalog_epoch(), before);
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn custom_harness_removal_is_refused_while_in_use_by_switch_or_avatar() {
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let (conn, _rx) = crate::test_panes::human_client(&mut core);
+        core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
+        let ws = core.panes["agent"].stored.pane.workspace_id.clone();
+        let harness = serde_json::from_value(json!({
+            "id":"custom.bound","name":"Bound","command":"/bin/echo","args":[],"version":"1"
+        }))
+        .unwrap();
+        registry::create_custom(&core.directory, harness).unwrap();
+        let remove = |core: &mut Core, key: &str| {
+            core.agent_custom_harness(
+                &conn,
+                method::HARNESS_CUSTOM_REMOVE,
+                &json!({"harnessId": "custom.bound", "idempotencyKey": key}),
+            )
+        };
+        core.agents.get_mut("agent").unwrap().state.harness_switch =
+            serde_json::from_value(json!({
+                "user":{"scope":"local:test","key":"sw"},"from_harness":"fake",
+                "to_harness":"custom.bound","to_name":"Bound","candidate_instance_key":"cand",
+                "previous_queue_paused":false
+            }))
+            .unwrap();
+        assert!(remove(&mut core, "rm-1").is_err());
+        core.agents.get_mut("agent").unwrap().state.harness_switch = None;
+        let avatar: soyeht_protocol::Avatar = serde_json::from_value(json!({
+            "avatarId":"av-1","name":"Chief","kind":"uploaded","sourceHash":"a".repeat(64),
+            "createdAt":"2026-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        let binding: soyeht_protocol::AvatarBinding = serde_json::from_value(json!({
+            "workspaceId":ws,"avatarId":"av-1","harness":"custom.bound","persona":"","revision":"1"
+        }))
+        .unwrap();
+        soyeht_store::database::Store::mutate(&mut core.store, "t", "av", "av", |tx| {
+            soyeht_store::avatars::insert_in(tx, &avatar)?;
+            soyeht_store::avatars::bind_in(tx, &binding)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+        assert!(remove(&mut core, "rm-2").is_err());
+        core.workspace_edit(
+            &conn,
+            method::WORKSPACE_CLOSE,
+            &json!({"workspaceId": ws, "idempotencyKey": "close-ws"}),
+        )
+        .unwrap();
+        assert!(remove(&mut core, "rm-3").is_ok());
         crate::test_paths::remove_after(core, directory);
     }
 }

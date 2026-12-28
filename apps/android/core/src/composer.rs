@@ -35,6 +35,8 @@ pub struct ChoiceMenu {
 /// The harness chip.
 #[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
 pub struct HarnessChip {
+    /// The identifier of the harness the pane runs.
+    pub id: String,
     /// The harness the pane runs ("Claude"), or the one it is switching to while a switch runs.
     pub title: String,
     /// The logo of the provider that reads the harness, when there is one (`ProviderGlyph`'s mapping).
@@ -138,6 +140,7 @@ pub(crate) fn composer(state: &State, pane_id: &str) -> Option<ComposerControls>
     );
     Some(ComposerControls {
         harness: HarnessChip {
+            id: agent.harness.clone(),
             title,
             icon: UsageProvider::for_harness(&agent.harness)
                 .map(|provider| usage::icon_key(&provider).to_owned()),

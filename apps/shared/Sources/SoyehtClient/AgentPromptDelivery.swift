@@ -42,9 +42,13 @@ extension EngineClient {
     guard !text.isEmpty else { return nil }
     let prompt = web.map { $0.markdown + "\n\n## Request\n\n" + text } ?? text
     guard prompt.utf8.count <= ProtocolLimits.promptBytes else {
-      throw ClientFailure.invalidFrame
+      throw ClientFailure.outgoingLimit(
+        "This message is too long. Shorten it and send it again.")
     }
     let (attachments, frames) = Self.promptAttachments(web: web, drafts: drafts)
+    guard attachments.count <= ProtocolLimits.promptAttachments else {
+      throw ClientFailure.outgoingLimit(ClientFailure.tooManyFiles)
+    }
     let result = try await mutation(
       .panePrompt,
       PanePromptParams(

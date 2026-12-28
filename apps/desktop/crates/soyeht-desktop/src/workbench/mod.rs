@@ -378,6 +378,7 @@ impl Workbench {
             self.sync_web();
         }
         self.forget_closed_panes();
+        self.cancel_gone_rename(cx);
         self.close_menu_of_gone_pane(cx);
         if self.machines.in_view_is_local() {
             self.raise_alerts(cx);
@@ -387,6 +388,7 @@ impl Workbench {
         if library_grew {
             crate::avatar_settings_ui::library_changed(self, cx);
         }
+        crate::avatar_settings_ui::settle(self, cx);
         crate::pairing_ui::settle(self, cx);
         if self.switch.is_some() {
             self.settle_switch(cx);

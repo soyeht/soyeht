@@ -9,6 +9,7 @@ struct MacAvatarStage: View {
   let session: AvatarPaneSession
   let isVisible: Bool
   @State private var window = WindowSight()
+  @State private var viewer = UUID()
 
   var body: some View {
     AvatarPaneStage(
@@ -16,7 +17,13 @@ struct MacAvatarStage: View {
       visible: !window.covered, appActive: window.appActive, docked: true
     )
     .background(WindowSightReader(sight: $window))
-    .onChange(of: isVisible, initial: true) { _, shown in session.setStageShown(shown) }
+    .onChange(of: isVisible, initial: true) { _, shown in
+      session.setStageShown(shown, viewer: viewer)
+    }
+    .onChange(of: ObjectIdentifier(session)) { _, _ in
+      session.setStageShown(isVisible, viewer: viewer)
+    }
+    .onDisappear { session.setStageShown(false, viewer: viewer) }
   }
 }
 

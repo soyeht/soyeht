@@ -136,9 +136,13 @@ fn external_action(task: &Task, owner_alive: bool) -> Result<BlockingAction> {
     Ok(BlockingAction::NeedsInformation(updated))
 }
 
+pub(crate) fn attention_id(task_id: &str) -> String {
+    format!("task:{task_id}:blocking")
+}
+
 pub(crate) fn attention(task: &Task, pane: &str, timestamp: String) -> AttentionItem {
     AttentionItem {
-        attention_id: format!("task:{}:blocking", task.task_id),
+        attention_id: attention_id(&task.task_id),
         pane_id: pane.into(),
         request_id: None,
         message: format!("{}: {}", task.task_id, task.phrase),
@@ -369,7 +373,7 @@ impl Core {
         needs_attention: Option<()>,
     ) -> Result<()> {
         let task_for_attention = change.task.clone();
-        let attention_id = format!("task:{}:blocking", change.task.task_id);
+        let attention_id = attention_id(&change.task.task_id);
         let state = queued
             .as_ref()
             .map_or_else(|| self.agent_state(pane), |(state, _)| Ok(state.clone()))?;

@@ -353,6 +353,24 @@ impl Core {
         Ok(())
     }
 
+    /// Releases web state, pending waiters and open permissions for a closed pane.
+    /// Failures are logged and never stop the pane close.
+    pub(crate) fn release_web_pane(&mut self, pane_id: &str) {
+        self.web.pages.forget(pane_id);
+        self.forget_web_destination(pane_id);
+        let ids: Vec<_> = self
+            .web_waiters
+            .iter()
+            .filter(|(_, waiter)| waiter.pane_id == pane_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            let failed = self.fail_web_waiter(&id, "Web pane closed");
+            errors::log_if_failed("engine.web_close_waiter_failed", failed);
+        }
+        self.end_open_web_permissions(Some(pane_id));
+    }
+
     /// When the tick must give up on a command the web host has not answered. A command that
     /// waits for the person's permission has no deadline here: the store's poll has it.
     pub(crate) fn web_commands_due(&self, next: &mut crate::tick_due::Next, now: i64) {

@@ -40,6 +40,8 @@ fun ComposerControlsLine(
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     val menus = listOfNotNull(controls.model, controls.effort, controls.permission)
+    // The question is about the harness the pane ran when it was asked; another window can change it.
+    LaunchedEffect(controls.harness.id) { restart = null }
     LaunchedEffect(controls.harness.canSwitch) {
         if (!controls.harness.canSwitch) restart = null
     }
@@ -79,10 +81,20 @@ private fun MenuText(
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     var open by remember { mutableStateOf(false) }
+    val currentOnClose by rememberUpdatedState(onClose)
     LaunchedEffect(enabled) {
         if (!enabled && open) {
             open = false
-            onClose()
+            currentOnClose()
+        }
+    }
+    // Tell the caller when the menu leaves the screen while open so it stops polling for a closed menu.
+    DisposableEffect(Unit) {
+        onDispose {
+            if (open) {
+                open = false
+                currentOnClose()
+            }
         }
     }
     Box {

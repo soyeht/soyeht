@@ -112,18 +112,14 @@ impl Workbench {
         paths: Vec<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        if paths.is_empty() {
+        if paths.is_empty() || self.state.pane(pane_id).is_none() {
             return;
         }
-        // The pane's engine: the one whose replica lists the pane.
-        let machine = self
-            .state
-            .pane(pane_id)
-            .map(|_| self.machines.in_view().clone());
+        let machine = self.machines.in_view().clone();
         let work = cx.background_spawn(async move {
             paths
                 .iter()
-                .map(|path| machines::stage_file(machine.as_ref(), path))
+                .map(|path| machines::stage_file(Some(&machine), path))
                 .collect()
         });
         self.finish_staging(pane_id, work, cx);
@@ -179,6 +175,9 @@ impl Workbench {
     }
 
     fn finish_staging(&mut self, pane_id: &str, work: Task<Staging>, cx: &mut Context<Self>) {
+        if self.state.pane(pane_id).is_none() {
+            return;
+        }
         let pane_id = pane_id.to_owned();
         let machine = self.machines.in_view().clone();
         self.panes
@@ -329,5 +328,25 @@ mod tests {
             entries: vec![file, text("a.txt")],
         };
         assert!(carries_files(&file_with_name));
+    }
+
+    #[gpui::test]
+    fn attaching_after_the_pane_closed_leaves_no_staged_file(cx: &mut TestAppContext) {
+        let file =
+            std::env::temp_dir().join(format!("soyeht-attach-gone-{}.txt", std::process::id()));
+        std::fs::write(&file, "words").unwrap();
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| this.pick_attachments("t", cx));
+        workbench.update(cx, |this, cx| {
+            let closed = soyeht_protocol::EventName::PaneClosed;
+            testing::tell(this, crate::rename::tests::closed_elsewhere(closed), cx);
+        });
+        cx.simulate_path_prompt_response(|_| Some(vec![file.clone()]));
+        cx.run_until_parked();
+        workbench.read_with(cx, |this, _| {
+            assert!(this.panes.get("t").is_none());
+            assert!(this.staged("t").is_none());
+        });
+        std::fs::remove_file(file).unwrap();
     }
 }
