@@ -62,6 +62,17 @@ What was checked on the VM:
 - A website data manager with a base data directory and a cookie storage file keeps a cookie
   across two runs of the program.
 
+Changed since:
+
+- WebKitGTK 2.48.0 to 2.48.3 end the whole process when a view opens in an offscreen window
+  (WebKit bug 291372, corrected in 2.48.4). `soyeht-webview` reads the version before the first
+  view and, for those four, the pane says that the web view must be updated.
+- A middle click pastes the primary selection. On X11 the web view does it: the offscreen window
+  can read that selection. On Wayland it cannot, because it never has the focus, so the window
+  hands over the text and the page inserts it where the click put the caret. Both were tried on
+  Ubuntu 26.04 with WebKitGTK 2.52.6 in a field, a text area and an editable element: one paste
+  each, and none on plain text, a link or a read-only field.
+
 ### Why not a wrapper (wry)
 
 `wry` was read, not adopted: its documentation says `build_as_child` is X11 only on Linux and

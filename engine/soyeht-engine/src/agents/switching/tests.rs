@@ -627,7 +627,7 @@ fn a_failed_switch_keeps_a_faulted_or_starting_pane_in_its_own_state() {
     for (phase, expected_phrase, expected_sentence) in [
         (
             Phase::NeedsLogin,
-            "Sign-in required",
+            "Sign in from a terminal, then send a message",
             "The original agent session requires sign-in.",
         ),
         (
@@ -647,6 +647,18 @@ fn a_failed_switch_keeps_a_faulted_or_starting_pane_in_its_own_state() {
         );
         crate::test_paths::remove_after(core, directory);
     }
+
+    let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+    core.agents.get_mut("agent").unwrap().state.initialized = Some(
+        soyeht_acp::session::Initialization::parse(&json!({
+            "protocolVersion": 1,
+            "authMethods": [{"id": "login", "name": "Login"}]
+        }))
+        .unwrap(),
+    );
+    let (pane, _, _, _) = fail_switch_in_phase(&mut core, Phase::NeedsLogin, "Switching to Other");
+    assert_eq!(pane.phrase, "Sign-in required");
+    crate::test_paths::remove_after(core, directory);
 }
 
 #[test]

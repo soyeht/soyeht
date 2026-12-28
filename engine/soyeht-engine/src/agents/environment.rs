@@ -167,8 +167,10 @@ pub fn launch_environment_with(
 ) -> BTreeMap<String, String> {
     let mut environment = launch_environment();
     for variable in recipe.into_iter().flatten() {
-        if !matches!(variable.key.as_str(), "PATH" | "HOME" | "USER" | "LOGNAME")
-            && !variable.key.starts_with("SOYEHT_")
+        // Without case: Windows takes `Path` for `PATH`.
+        let name = variable.key.to_ascii_uppercase();
+        if !matches!(name.as_str(), "PATH" | "HOME" | "USER" | "LOGNAME")
+            && !name.starts_with("SOYEHT_")
         {
             environment.insert(variable.key.clone(), variable.value.clone());
         }
@@ -240,10 +242,14 @@ mod tests {
                 key: "HOME".into(),
                 value: "/tmp/empty".into(),
             },
+            HarnessEnvironmentVariable {
+                key: "Path".into(),
+                value: "/tmp/empty".into(),
+            },
         ]));
         assert_eq!(environment.get("AGENT_MODE"), Some(&"acp".into()));
         assert_eq!(environment.get("PATH"), Some(&launch_path()));
-        assert!(!environment.contains_key("HOME"));
+        assert!(!environment.contains_key("HOME") && !environment.contains_key("Path"));
     }
 
     #[test]

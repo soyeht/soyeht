@@ -43,10 +43,11 @@ pub(super) fn remove_tree(path: &Path) {
     }
 }
 
-/// Deletes what an install that was cut short left in `root`: staging folders, and trees that a
-/// replacement moved aside and could not delete. The caller holds the install lock, so none of
-/// them is in use by an install of this engine.
-pub(super) fn sweep(root: &Path) {
+/// Deletes what an install that was cut short left in `root`: this adapter's staging folders, and
+/// trees that a replacement moved aside and could not delete. The caller holds this adapter's
+/// install lock and the short placement lock, so none of them is in use.
+pub(super) fn sweep(root: &Path, adapter: &str) {
+    let staging = format!("{STAGING}{adapter}-");
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) => return report("engine.adapter_cleanup_failed", error),
@@ -61,7 +62,7 @@ pub(super) fn sweep(root: &Path) {
         };
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with(STAGING) || name.starts_with(ASIDE) {
+        if name.starts_with(&staging) || name.starts_with(ASIDE) {
             remove_tree(&entry.path());
         }
     }

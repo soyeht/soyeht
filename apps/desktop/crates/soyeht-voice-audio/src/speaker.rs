@@ -93,6 +93,21 @@ fn build_output(player: Arc<Player>) -> Result<cpal::Stream, AudioError> {
     with_sample_format!(format, build, &device, config, player)
 }
 
+/// Writes mono `samples` to the first two channels and silence to the rest so surround devices do
+/// not send voice to the subwoofer or rear speakers.
+fn write_frames<T>(data: &mut [T], channels: usize, samples: &[f32])
+where
+    T: SizedSample + FromSample<f32>,
+{
+    let spoken = channels.min(2);
+    let silence = T::from_sample(0.0_f32);
+    for (frame, sample) in data.chunks_exact_mut(channels).zip(samples) {
+        let value = T::from_sample(*sample);
+        frame[..spoken].fill(value);
+        frame[spoken..].fill(silence);
+    }
+}
+
 fn build<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
@@ -110,9 +125,7 @@ where
             move |data: &mut [T], _| {
                 mono.resize(data.len() / channels, 0.0);
                 player.fill(&mut mono);
-                for (frame, sample) in data.chunks_exact_mut(channels).zip(&mono) {
-                    frame.fill(T::from_sample(*sample));
-                }
+                write_frames(data, channels, &mono);
             },
             move |error| {
                 if ends_output_stream(&error) {
@@ -232,5 +245,20 @@ mod tests {
                 .iter()
                 .all(|sample| (sample - 0.5).abs() < 0.01)
         );
+    }
+
+    #[test]
+    fn surround_output_writes_speech_to_the_front_pair_and_silence_to_the_rest() {
+        let mut surround = [9.0_f32; 12];
+        write_frames(&mut surround, 6, &[0.5, -0.25]);
+        assert_eq!(
+            surround,
+            [
+                0.5, 0.5, 0.0, 0.0, 0.0, 0.0, -0.25, -0.25, 0.0, 0.0, 0.0, 0.0
+            ]
+        );
+        let mut stereo = [9.0_f32; 4];
+        write_frames(&mut stereo, 2, &[0.5, -0.25]);
+        assert_eq!(stereo, [0.5, 0.5, -0.25, -0.25]);
     }
 }

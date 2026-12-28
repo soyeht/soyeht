@@ -465,6 +465,7 @@ impl Core {
                 },
             );
             if let Some(agent) = agent {
+                crate::agents::adapter_install::forget_failure(&self.directory, &agent.launch);
                 self.agents.track(id.clone(), agent);
             }
             if let Some((session, _)) = terminal_harness {

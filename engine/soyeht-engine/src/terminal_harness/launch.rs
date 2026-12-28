@@ -358,7 +358,9 @@ fn codex(data_directory: &Path, program: &Path, hooks: bool, tools: &Tools) -> R
             ]
         }));
     }
-    args.extend(without_shared_server(CODEX, program).map(str::to_owned));
+    // ignored: a path that cannot be canonicalized (such as in tests) is inspected as given
+    let resolved = soyeht_platform::fs::canonicalize(program).unwrap_or_else(|_| program.into());
+    args.extend(without_shared_server(CODEX, &resolved).map(str::to_owned));
     Ok(Start {
         args,
         ..Start::default()
@@ -427,6 +429,8 @@ fn gemini(data_directory: &Path, program: &Path) -> Result<Start> {
 /// installed a shim (`<dir>\name.cmd`) whose parents hold no manifest. `None` when neither names
 /// the package or its manifest does not say. It reads a few small files and runs nothing.
 fn installed_release(program: &Path, package: &str) -> Option<Version> {
+    // ignored: a path that cannot be canonicalized (such as in tests) is inspected as given
+    let program = soyeht_platform::fs::canonicalize(program).unwrap_or_else(|_| program.into());
     let named = |folder: &Path| match npm_manifest::read(folder) {
         Ok(manifest) => (manifest.name.as_deref() == Some(package)).then_some(manifest),
         // Most folders above a program have none.
