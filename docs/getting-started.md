@@ -12,7 +12,7 @@ read "Status" in the [README](../README.md).
   Node.js. The Setup list (below) shows the command that installs each one that is missing.
 - At least one agent: Claude Code, Codex, Cursor, OpenCode or Antigravity. The list says "one is enough".
 - To use a phone: [Tailscale](https://tailscale.com) on the computer and on the phone, signed in
-  to the same tailnet, and a Mac (see "Pair an iPhone or iPad").
+  to the same tailnet, and a Mac or Linux computer (see "Pair an iPhone or iPad").
 
 ## Install
 
@@ -66,7 +66,7 @@ terminal, and choose "Check again". You can also use any other program that runs
 open it in a terminal pane.
 
 An agent is listed with one of these states: "Ready", "Installed", "Not checked", "Sign in",
-"Check setup" or "Not installed". Preferences (Harnesses on the Mac) says why for each one.
+"Check setup" or "Not installed". Preferences (Agents on the Mac) says why for each one.
 
 The first time you start an agent that is not signed in, its pane shows "Sign in to continue"
 with the methods the agent offers. The sign-in runs in a terminal pane next to the agent and you
@@ -88,8 +88,9 @@ exists.
 3. For an agent, which is the default, type the first message under "Ask anything", pick the
    agent with the chip that shows its name, and pick a permission mode if the agent
    offers one. Send with the arrow button or Shift-Command-Return.
-4. For a terminal, choose "Open a terminal" ("Prefer the command line?"), then the "Terminal"
-   button.
+4. For a terminal, choose "Open a terminal" ("Prefer the command line?"), pick a shell or harness
+   from the selector (default "Plain shell"), and start it with the arrow button or
+   Shift-Command-Return.
 
 The rail on the left switches between the places of a workspace: Agents, Editor, Web, Tasks,
 Terminal, iPhone, Texts, Presentations and Screenplays.
@@ -134,9 +135,11 @@ of earlier builds on the Mac. While a pane is zoomed the arrows and the next and
 
 ## Pair an iPhone or iPad
 
-A phone connects to a Mac that runs Soyeht, and shows the same panes. Pairing needs the Mac app:
-**on Windows and Linux a phone cannot be paired yet**, because the app cannot yet prove itself to
-the engine ([ADR 0162](adr/0162-pairing-is-decided-only-by-the-signed-app-on-every-system.md),
+A phone connects to a Mac or Linux computer that runs Soyeht, and shows the same panes. Pairing
+works on macOS (through the signed Mac app) and on Linux (where you type the six-digit code shown
+on the new device, over Tailscale). **On Windows a phone cannot be paired yet**, because the app
+cannot yet prove itself to the engine
+([ADR 0162](adr/0162-pairing-is-decided-only-by-the-signed-app-on-every-system.md),
 [ADR 0163](adr/0163-opening-a-pairing-window-is-the-signed-apps-alone.md)).
 
 1. Install Soyeht on the iPhone or iPad, and keep Tailscale connected on both devices, on the
@@ -145,16 +148,17 @@ the engine ([ADR 0162](adr/0162-pairing-is-decided-only-by-the-signed-app-on-eve
    "Continue on iPhone or iPad" shows a QR code that is valid for 10 minutes. If it says "Not
    reachable from your devices", the line after it says why; with no Tailscale address the code
    cannot be used.
-3. On the phone, choose "Scan Mac QR" and allow the camera. If the camera is not available, open
+3. On the phone, choose "Scan QR code" and allow the camera. If the camera is not available, open
    "Use a pairing link", paste the link and choose "Connect".
-4. The phone shows "Confirm on the Mac" and a code of four groups of four characters. The Mac
-   shows "Allow access for" and the phone's name, with its own code.
+4. The phone shows "Confirm on the computer" and a code of four groups of four characters (on
+   Linux, it also shows a six-digit code to type on the computer). The Mac shows "Allow access for"
+   and the phone's name, with its own code.
 5. **Compare the two codes.** Choose "Allow" only if they are the same. If the Mac shows another
    code, or none, choose "Deny" on the Mac and "Cancel" on the phone.
 
 A paired phone can type in your terminals and answer your agents, so it has the power of the
-person at the Mac. In the same sheet, "Revoke" ends a phone's access; on the phone, "Forget this
-Mac" removes the pairing.
+person at the computer. In the same sheet, "Revoke" ends a phone's access; on the phone, "Forget
+this computer" removes the pairing.
 
 ## Talk to a workspace's avatar
 
@@ -198,13 +202,20 @@ on a real watch is not yet checked.
 
 ## Work on another machine
 
-A window will show the workspaces of an engine on another computer, such as a Linux server or another
+A window can show the workspaces of an engine on another computer, such as a Linux server or another
 Mac, next to the ones on this computer. The terminals and agents of such a workspace run on that
 machine and keep running when your laptop sleeps. The route is your own `ssh`, so your keys, your agent,
 your jump hosts and your known hosts are the ones you already use ([contract 22](contracts/22-remote-machines.md),
 section 4; [SECURITY.md](../SECURITY.md) says what it means that an SSH sign-in reaches the engine).
 
-**What exists today** is the bridge on the machine, `soyeht connect`. It joins its standard input and output
+1. Install Soyeht on the other machine. For a Linux machine with no screen, [docs/server.md](server.md)
+   says how.
+2. Check that `ssh` reaches it from this computer with a key.
+3. On the Mac, open the list of machines at the top of the window and choose "Add machine…". On Windows and
+   Linux, choose "Add a machine…" in the "+" menu.
+4. Type the address as `user@host`, with `:port` when the port is not 22.
+
+What the window runs on that machine is `soyeht connect`. It joins its standard input and output
 to the engine's local endpoint of that account and prints one greeting line first, so a client can find the
 start of the engine's bytes after anything a login prints. `soyeht connect --start` also starts the
 engine and the supervisor through the login services (`soyeht service install` registers them) when no
@@ -219,11 +230,8 @@ engine answers. Its exit status says why it ended:
 | 5 | `--start`: the login services are not registered on this machine. |
 | 6 | `--start`: the service manager refused, or no engine answered in time. |
 
-**What does not exist yet** is the part you would click: adding a machine by its `[user@]host[:port]`, the
-machines in the workspace list and the remote folder tree, in the Windows and Linux app and in the Mac app,
-and a package of the engine for a server with no screen. Until they are built, `soyeht connect` is a
-building block and not a way to use another machine. A phone or tablet with several machines, and
-approving a pairing on a server with no screen, come after.
+A phone or tablet is paired with one machine, and a pairing cannot be approved yet on a server with no
+screen.
 
 ## Logs and diagnostics
 

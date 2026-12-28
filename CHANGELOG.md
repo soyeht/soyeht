@@ -58,9 +58,10 @@ Security.
 - Pairing a device no longer sends the one-time code to the address the device dials before that address
   has proved it is your computer. Update both the computer and the device to get this.
 
-- On every system, only the signed Soyeht app can start a pairing, approve one or revoke a device. A
-  shell, a script or a terminal on your computer can no longer open a pairing window and make an approval
-  prompt appear in the app with a device name of its own.
+- On macOS, only the signed Soyeht app can start a pairing, approve one or revoke a device. On Linux, a
+  pairing is approved with the six-digit code that the new device shows. On Windows, a device cannot be
+  paired yet. On macOS, a shell, a script or a terminal can no longer open a
+  pairing window and make an approval prompt appear in the app with a device name of its own.
 
 ## [0.1.0] - 2026-11-04
 

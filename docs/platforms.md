@@ -101,9 +101,9 @@ can make slow. Two things used to hold the socket back for seconds on a busy mac
 
 ## Starting the engine from the desktop window
 
-Linux and Windows have no service for the engine yet. When the desktop client finds nothing at the
-engine endpoint it starts `soyeht-ptyd` (unless it answers) and `soyeht-engine` itself, from the
-folder of its own executable, with `--data-dir` set to the directory it resolved, and connects
+When the login services are not installed or not running and the desktop client finds nothing at
+the engine endpoint, it starts `soyeht-ptyd` (unless it answers) and `soyeht-engine` itself, from
+the folder of its own executable, with `--data-dir` set to the directory it resolved, and connects
 (ADR 0102). The programs are started by `soyeht_platform::process::detached::spawn_detached`, so
 they outlive the window: a session of their own on Linux, a hidden console and a process group of
 their own on Windows (outside the launcher's job when the job lets them go). Their output goes to
@@ -128,10 +128,10 @@ PowerShell application identity until a packaged build registers its own.
 
 The Windows and Linux app's update check (`apps/desktop/crates/soyeht-client/src/update.rs`) runs
 `curl` with its own command line, apart from the engine's one builder (`soyeht_process::curl`,
-used by the usage readings and the image adapters). It already starts `curl` with `--disable`, but
-it finds `curl` on the search path on Unix, a third lookup rule beside the builder's system
-locations and the usage host's former fixed path. Moving it to the builder is a follow-up, left
-out of the avatar work for scope, not for any difference in what it needs.
+used by the usage readings and the image adapters). It already starts `curl` with `--disable` and
+resolves `curl` through `soyeht_process::curl::system_program()`. Moving its command line to the
+builder is a follow-up, left out of the avatar work for scope, not for any difference in what it
+needs.
 
 ## Tests
 
@@ -192,8 +192,9 @@ supervisor of the profile and unregisters them, and keeps the person's data. `so
 --delete-data` also deletes the profile's data directory, after the person types the profile's name
 (`--yes` skips the question for a script). The project folders Soyeht made in it stay unless
 `--delete-projects` asks for them too; on a Mac it
-also deletes the app's settings, web pane logins, voice provider keys and the access to paired
-machines, which the Mac keeps outside that folder. The window also asks each paired machine to forget
+also deletes the app's settings, web pane logins, the access to paired machines, and the voice
+provider keys (unless another profile still has data on the Mac), which the Mac keeps outside that
+folder. The window also asks each paired machine to forget
 this computer. It touches only the profile's own names and directory, all of which carry
 "next", and never the older app's. Deleting the programs themselves is the package's job
 (docs/contracts/13-service-seam.md, section 7, which lists what stays).
@@ -219,8 +220,8 @@ engine is not one of them: the window shows it.
 ### The Mac package
 
 `uv run python scripts/package_mac.py` makes the production Mac app from a clean checkout (ADR 0120):
-the four engine programs in release for Apple silicon (`soyeht-engine`, `soyeht-ptyd`, `soyeht`,
-`soyeht-mcp`, built with `SOYEHT_BUILD_PROFILE=prod`), the app in Release, the programs inside it
+the six engine programs in release for Apple silicon (`soyeht-engine`, `soyeht-ptyd`, `soyeht`,
+`soyeht-mcp`, `soyeht-avatar-build` and `soyeht-powerd`, built with `SOYEHT_BUILD_PROFILE=prod`), the app in Release, the programs inside it
 in `Contents/MacOS`, every program signed under its identifier and then the app (hardened runtime,
 secure timestamp, the entitlements of `apps/mac/Soyeht.entitlements`, never `--deep`), the app
 notarized and stapled, and `dist/soyeht-<version>-macos-aarch64.dmg` with its `.sha256`, signed,
@@ -394,7 +395,7 @@ open a console.
 | | |
 | --- | --- |
 | Needs | no administrator. An x64 installer also opens on Windows on Arm (it runs the x64 programs); an Arm64 one opens only on Arm |
-| Programs | `%LOCALAPPDATA%\Programs\Soyeht Next\`: `soyeht-desktop.exe` (no console), `soyeht-engine.exe`, `soyeht-ptyd.exe`, `soyeht-mcp.exe`, `soyeht.exe` (the command line) and `soyeht-service-host.exe`, with `LICENSE`, `NOTICE` and `THIRD-PARTY-NOTICES.txt` |
+| Programs | `%LOCALAPPDATA%\Programs\Soyeht Next\`: `soyeht-desktop.exe` (no console), `soyeht-engine.exe`, `soyeht-ptyd.exe`, `soyeht-mcp.exe`, `soyeht-avatar-build.exe`, `soyeht.exe` (the command line) and `soyeht-service-host.exe`, with `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `PRIVACY.md`, `PRIVACY-VOICE.txt` and `soyeht.png` |
 | Start menu | one shortcut, "Soyeht" |
 | Add or remove programs | "Soyeht", under `HKCU`, key `com.soyeht.next_is1` (`appIds.windows`) |
 | Data | `%LOCALAPPDATA%\Soyeht.next`, outside the install folder; install, upgrade and removal keep it unless the person says otherwise |

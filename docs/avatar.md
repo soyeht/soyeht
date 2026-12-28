@@ -18,9 +18,9 @@ no screen yet.
 | The avatar pane of a workspace that has an avatar: stage, microphone and read-aloud buttons, then the agent's conversation | Yes | Yes |
 | Talking to the avatar (the voice conversation) | Yes | Yes (half duplex) |
 | Reading replies aloud | Yes | Yes |
-| An Install button for the hearing and voice models of that screen (Nemotron, Kokoro) | Yes | Not on that screen: Preferences, Voice installs Whisper, Kokoro, Silero VAD and Smart Turn, and the screen says so beside a model that is not ready |
-| An install screen for the turn-taking models (Silero VAD, Smart Turn) | Not yet | Yes (Preferences, Voice) |
-| A screen to add a cloud speech provider or to enter its key | Not yet | Yes (Preferences, Voice, Cloud providers) |
+| An Install button for the hearing and voice models of that screen (Nemotron, Kokoro) | Yes ("On-device models" on the avatar screen) | Not on that screen: Preferences, Voice installs Whisper, Kokoro, Silero VAD and Smart Turn, and the screen says so beside a model that is not ready |
+| An install screen for the turn-taking models (Silero VAD, Smart Turn) | Yes ("On-device models" on the avatar screen) | Yes (Preferences, Voice) |
+| A screen to add a cloud speech provider or to enter its key | Yes ("Cloud providers" on the avatar screen) | Yes (Preferences, Voice, Cloud providers) |
 | A line under the stage that says what to do when the voice cannot start (microphone refused or missing, a missing system library, the voice runtime missing from the computer), with a button to open the page of settings where Windows has one | Yes, for the microphone | Yes, with no terminal |
 | A model download that fails | Not applicable | Said on the model's card in Preferences, Voice (what failed and what to check), with a Retry |
 | Making the face on the engine's computer from the picture (the "Face" section of the avatar screen: install the face models, choose an image service and give its key, press "Make the face" or "Try again") | Yes | Yes |
@@ -131,18 +131,19 @@ uses them.
 
 **A provider of your own.** The code can use a cloud service you add, for hearing and for voices, that
 answers the common `/audio/transcriptions` and `/audio/speech` requests: you give its address, the
-model names, the voices and a key. None is built in, no screen adds one or enters a key yet, and so none is
-listed on the avatar screen. The key stays in the Keychain of the device that talks to the service, and
-the screen would show what such a service receives before you choose it. A service that hears you receives your recordings
-and your dictation vocabulary, and a service that speaks receives the text it reads
-([PRIVACY.md](../PRIVACY.md)).
+model names, the voices and a key. None is built in. You can add one and enter its key under "Cloud
+providers" on the avatar screen (Mac, iPhone and iPad) or in Preferences, Voice, Cloud providers
+(Windows and Linux). The key stays in the Keychain of the device that talks to the service (or in an
+owner-only file on Windows and Linux), and the screen shows what such a service receives before you
+choose it. A service that hears you receives your recordings and your dictation vocabulary, and a
+service that speaks receives the text it reads ([PRIVACY.md](../PRIVACY.md)).
 
 **Installing a model.** A model is never bundled and never downloaded by itself. It is fetched only after
-you press Install, from the Hugging Face model hub, with its size and licence shown. Nemotron can be removed again in Preferences; the voice models have no remove button yet. Nemotron has an Install button in Preferences and in the "Hearing" list of the avatar
-screen, and Kokoro has one in the "Voice" list; each row says "Not installed. Download size: ..."
-until you install it, then "Installed. Works offline.", and it cannot be chosen before it is ready.
-Silero VAD and Smart Turn are in the app's catalogues but no screen installs them yet, so the
-avatar uses loudness and a pause until one does.
+you press Install, from the Hugging Face model hub, with its size and licence shown. On Mac, iPhone and
+iPad, Nemotron, Kokoro, Silero VAD and Smart Turn are listed under "On-device models" on the avatar
+screen, where each can be installed or removed (Nemotron can also be installed and removed in
+Preferences); each row says its status until you install it, then "Installed. Works offline.", and a
+model cannot be chosen before it is ready.
 Each model's licence is in `scripts/third_party/models.json`.
 
 ## The face and the picture
