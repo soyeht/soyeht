@@ -54,13 +54,13 @@ impl<K: Clone + Eq + Hash, V> BoundedMap<K, V> {
         self.entries.insert(key, (self.written, value));
     }
 
-    pub fn remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q)
+    pub fn remove<Q: Hash + Eq + ?Sized>(&mut self, key: &Q) -> Option<V>
     where
         K: Borrow<Q>,
     {
-        if let Some((written, _)) = self.entries.remove(key) {
-            self.order.remove(&written);
-        }
+        let (written, value) = self.entries.remove(key)?;
+        self.order.remove(&written);
+        Some(value)
     }
 
     #[cfg(test)]

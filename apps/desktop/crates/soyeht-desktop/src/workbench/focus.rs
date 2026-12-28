@@ -230,12 +230,7 @@ impl Workbench {
             self.field_request = Some(start.field.focus_handle(cx));
             return;
         }
-        let pane = self
-            .state
-            .focused_pane()
-            .filter(|pane| self.destination.shows(&pane.mode))
-            .map(|pane| pane.pane_id.clone());
-        match pane {
+        match self.focused_pane_shown().map(|pane| pane.pane_id.clone()) {
             Some(pane_id) => {
                 self.field_request = None;
                 self.focus_request = Some(pane_id);
