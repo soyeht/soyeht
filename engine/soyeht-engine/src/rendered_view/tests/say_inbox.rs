@@ -26,7 +26,7 @@ struct Scene {
 
 impl Scene {
     fn new() -> Self {
-        let mut scene = Self::just_started();
+        let scene = Self::just_started();
         scene.rig.advance(2_000);
         scene
     }
