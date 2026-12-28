@@ -11,7 +11,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.soyeht.next.android.ink.Handwriting
@@ -56,6 +55,57 @@ sealed interface Pairing {
     data class Working(val fingerprint: String?, val waiting: Boolean, val code: ApprovalCode? = null) : Pairing
 
     data class Failed(val message: String) : Pairing
+}
+
+/**
+ * Serializes pairing start, cancellation, and credential commit without blocking the main thread
+ * on disk I/O: once a pairing commits, a later cancel sees it done so disk and screen agree.
+ */
+internal class PairingGate {
+    private enum class Phase { Idle, Working, Committing }
+
+    private var phase = Phase.Idle
+    private var current = 0
+
+    @Synchronized
+    fun begin(): Int? {
+        if (phase != Phase.Idle) return null
+        current += 1
+        phase = Phase.Working
+        return current
+    }
+
+    @Synchronized
+    fun isWorking(attempt: Int): Boolean = phase == Phase.Working && current == attempt
+
+    @Synchronized
+    fun cancel(): Boolean {
+        if (phase != Phase.Working) return false
+        phase = Phase.Idle
+        return true
+    }
+
+    @Synchronized
+    fun finish(attempt: Int): Boolean {
+        if (phase != Phase.Working || current != attempt) return false
+        phase = Phase.Idle
+        return true
+    }
+
+    fun commit(attempt: Int, write: () -> Unit): Boolean {
+        synchronized(this) {
+            if (phase != Phase.Working || current != attempt) return false
+            phase = Phase.Committing
+        }
+        try {
+            write()
+        } finally {
+            synchronized(this) {
+                if (phase == Phase.Committing && current == attempt) phase = Phase.Idle
+            }
+        }
+        return true
+    }
 }
 
 /**
@@ -154,8 +204,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val credentials = CredentialStore(application)
     private val main = Handler(Looper.getMainLooper())
     private val pending = AtomicBoolean(false)
-    // Identifies the pairing attempt in flight so late callbacks from a cancelled one are ignored.
-    private val pairingAttempt = AtomicInteger(0)
+    // Keeps pairing start, cancel, and save atomic so a late cancel never diverges screen and disk.
+    private val pairingGate = PairingGate()
     private val computer = ComputerState()
 
     /** Handwriting on the message field, below Android 14 (ADR 0157). */
@@ -392,38 +442,43 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun pair(link: String) {
-        val attempt = pairingAttempt.incrementAndGet()
+        val attempt = pairingGate.begin() ?: return
         pairing = Pairing.Working(null, waiting = false)
         viewModelScope.launch(Dispatchers.IO) {
-            if (pairingAttempt.get() != attempt) return@launch
+            if (!pairingGate.isWorking(attempt)) return@launch
             val name = deviceName(Build.MANUFACTURER, Build.MODEL)
             try {
                 val credential = core.pair(link.trim(), name, PairingSteps(attempt))
-                if (pairingAttempt.get() != attempt) return@launch
-                try {
-                    credentials.save(credential)
+                val committed = try {
+                    pairingGate.commit(attempt) { credentials.save(credential) }
                 } catch (failure: IOException) {
                     // The computer allowed this phone but it cannot keep the access: say so.
                     main.post {
-                        if (pairingAttempt.get() == attempt) {
+                        if (pairing is Pairing.Working) {
                             pairing = Pairing.Failed("This phone could not save the access. Pair again.")
                         }
                     }
                     return@launch
                 }
+                if (!committed) return@launch
                 main.post {
-                    if (pairingAttempt.get() == attempt) {
-                        paired = true
-                        pairing = Pairing.Idle
-                        computer.clear()
-                        connect(credential)
+                    paired = true
+                    pairing = when (val current = pairing) {
+                        is Pairing.Working -> Pairing.Idle
+                        is Pairing.Confirm -> current.copy(replaces = true)
+                        else -> current
                     }
+                    computer.clear()
+                    connect(credential)
                 }
             } catch (failure: CoreException.Cancelled) {
                 // The person stopped it: nothing to tell.
+                pairingGate.finish(attempt)
             } catch (failure: CoreException) {
-                main.post {
-                    if (pairingAttempt.get() == attempt) pairing = Pairing.Failed(failure.reason())
+                if (pairingGate.finish(attempt)) {
+                    main.post {
+                        if (pairing is Pairing.Working) pairing = Pairing.Failed(failure.reason())
+                    }
                 }
             }
         }
@@ -440,13 +495,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private fun show(next: (Pairing.Working) -> Pairing.Working) {
             main.post {
                 val current = pairing
-                if (pairingAttempt.get() == attempt && current is Pairing.Working) pairing = next(current)
+                if (pairingGate.isWorking(attempt) && current is Pairing.Working) pairing = next(current)
             }
         }
     }
 
     fun cancelPairing() {
-        pairingAttempt.incrementAndGet()
+        if (!pairingGate.cancel()) return
         core.cancelPairing()
         pairing = Pairing.Idle
     }

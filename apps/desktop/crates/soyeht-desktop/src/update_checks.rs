@@ -14,13 +14,12 @@ use std::time::Duration;
 impl Workbench {
     /// Reads the person's choice and starts the daily check. Called once, when the window opens.
     pub(crate) fn start_update_checks(&mut self, cx: &mut Context<Self>) {
-        let saved = self.preferences.as_deref().map(LocalPreferences::load);
-        self.updates = Updates::new(
-            saved
-                .as_ref()
-                .is_none_or(LocalPreferences::checks_for_updates),
-            saved.as_ref().map_or(0, LocalPreferences::update_floor),
-        );
+        let (saved, readable) = match self.preferences.as_deref() {
+            Some(directory) => LocalPreferences::load_checked(directory),
+            None => (LocalPreferences::default(), true),
+        };
+        // An unreadable preferences file may have had updates turned off: do not check on our own.
+        self.updates = Updates::new(readable && saved.checks_for_updates(), saved.update_floor());
         self.update_loop = Some(cx.spawn(async move |this, cx| {
             loop {
                 if this
@@ -83,3 +82,6 @@ impl Workbench {
         cx.notify();
     }
 }
+
+#[cfg(test)]
+mod restore_tests;

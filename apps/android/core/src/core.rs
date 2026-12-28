@@ -200,7 +200,9 @@ impl Core {
         listener: Arc<dyn PairingListener>,
     ) -> Result<String, CoreError> {
         let cancel = Arc::new(Cancel::default());
-        *lock(&self.pairing) = Arc::clone(&cancel);
+        // Stop any pairing still waiting so a replacement never leaves two running.
+        let previous = std::mem::replace(&mut *lock(&self.pairing), Arc::clone(&cancel));
+        previous.stop();
         let credential = device::pair(
             &link,
             &device_name,

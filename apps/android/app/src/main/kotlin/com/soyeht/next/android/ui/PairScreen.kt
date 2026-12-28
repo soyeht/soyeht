@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.*
 import com.soyeht.next.android.*
 import com.soyeht.next.android.theme.*
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.window.DialogProperties
 import uniffi.soyeht_android.ApprovalCode
 
 /**
@@ -119,7 +120,8 @@ fun PairingDialogs(model: AppModel) {
             dismissButton = { TextButton(model::dismissPairing) { Text("Cancel", color = roles.secondary) } },
         )
         is Pairing.Working -> AlertDialog(
-            onDismissRequest = {},
+            onDismissRequest = model::cancelPairing,
+            properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = false),
             containerColor = roles.face,
             modifier = dialog,
             shape = dialogShape,
