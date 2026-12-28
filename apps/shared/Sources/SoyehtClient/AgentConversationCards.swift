@@ -179,11 +179,15 @@ struct AgentPermissionCard: View {
   let client: EngineClient
   let request: PermissionRequest
   let style: AgentConversationStyle
+  var isVisible = true
 
   var body: some View {
     PermissionOptionsCard(
+      requestId: request.requestId, connected: client.connected, isVisible: isVisible,
       title: request.title, options: request.options, style: style,
-      choose: { client.answerPermission(request, optionId: $0) },
+      choose: { optionId, release in
+        client.answerPermission(request, optionId: optionId, onFailure: release)
+      },
       asked: {
         if !request.detail.isEmpty {
           Text(request.detail).font(style.bodyFont).foregroundStyle(style.secondary)
@@ -199,26 +203,31 @@ struct AgentPermissionCard: View {
 /// The card of a request that waits for the person: its title, what it asks (`asked`) and one pill
 /// per option. An agent's permission request and a terminal harness's question share it.
 struct PermissionOptionsCard<Asked: View>: View {
+  let requestId: String
+  var connected = true
+  var isVisible = true
   let title: String
   let options: [PermissionOption]
   let style: AgentConversationStyle
-  let choose: (String) -> Void
+  let choose: (String, @escaping @MainActor () -> Void) -> Void
   @ViewBuilder let asked: Asked
 
   var body: some View {
-    VStack(alignment: .leading, spacing: PaneInteriorMetrics.rowSpacing) {
-      Text(title).font(style.headingFont).foregroundStyle(style.ink)
-      asked
-      HStack(spacing: PaneInteriorMetrics.compactSpacing) {
-        ForEach(options, id: \.optionId) { option in
-          Button(option.name) { choose(option.optionId) }
-            .buttonStyle(PanePillButtonStyle(Self.role(option.kind), style: style))
+    ArmedApproval(requestId: requestId, connected: connected, isVisible: isVisible) { armed in
+      VStack(alignment: .leading, spacing: PaneInteriorMetrics.rowSpacing) {
+        Text(title).font(style.headingFont).foregroundStyle(style.ink)
+        asked
+        HStack(spacing: PaneInteriorMetrics.compactSpacing) {
+          ForEach(options, id: \.optionId) { option in
+            Button(option.name) { armed.send { choose(option.optionId, armed.release) } }
+              .buttonStyle(PanePillButtonStyle(Self.role(option.kind), style: style))
+          }
         }
       }
+      .padding(PaneInteriorMetrics.cardPadding)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .paneInteriorFill(style.canvas)
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .paneInteriorFill(style.canvas)
   }
 
   static func role(_ kind: PermissionOptionKind) -> PanePillButtonStyle.Role {
@@ -234,48 +243,59 @@ struct AgentElicitationCard: View {
   let client: EngineClient
   let request: ElicitationRequest
   let style: AgentConversationStyle
+  var isVisible = true
 
   private var fields: [AgentElicitationFields.Field] {
     AgentElicitationFields.fields(schema: request.schema)
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: PaneInteriorMetrics.rowSpacing) {
-      Label(request.title, systemImage: "list.clipboard").font(style.headingFont)
-      ForEach(fields, id: \.key) { field in
-        let value = Binding(
-          get: {
-            client.drafts.elicitationValues(for: request.paneId, requestId: request.requestId)[
-              field.key, default: ""]
-          },
-          set: {
-            client.drafts.setElicitationValue(
-              $0, for: request.paneId, requestId: request.requestId, key: field.key)
-          })
-        TextField(field.title, text: value)
-          .keepsHostPathsOut(of: value, for: client)
-          .textFieldStyle(.plain).font(style.bodyFont)
-          .padding(.horizontal, PaneInteriorMetrics.rowSpacing)
-          .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
-          .paneInteriorFill(style.well, radius: PaneInteriorMetrics.wellRadius)
-      }
-      HStack {
-        Button(AgentElicitationFields.cancelTitle, role: .cancel) {
-          client.answerElicitation(request, fields: nil, cancel: true)
+    ArmedApproval(
+      requestId: request.requestId, connected: client.connected, isVisible: isVisible
+    ) { armed in
+      VStack(alignment: .leading, spacing: PaneInteriorMetrics.rowSpacing) {
+        Label(request.title, systemImage: "list.clipboard").font(style.headingFont)
+        ForEach(fields, id: \.key) { field in
+          let value = Binding(
+            get: {
+              client.drafts.elicitationValues(for: request.paneId, requestId: request.requestId)[
+                field.key, default: ""]
+            },
+            set: {
+              client.drafts.setElicitationValue(
+                $0, for: request.paneId, requestId: request.requestId, key: field.key)
+            })
+          TextField(field.title, text: value)
+            .keepsHostPathsOut(of: value, for: client)
+            .textFieldStyle(.plain).font(style.bodyFont)
+            .padding(.horizontal, PaneInteriorMetrics.rowSpacing)
+            .padding(.vertical, PaneInteriorMetrics.rowVerticalPadding)
+            .paneInteriorFill(style.well, radius: PaneInteriorMetrics.wellRadius)
         }
-        .buttonStyle(PanePillButtonStyle(.secondary, style: style))
-        Spacer()
-        Button(AgentElicitationFields.submitTitle) {
-          let values = client.drafts.elicitationValues(
-            for: request.paneId, requestId: request.requestId)
-          client.answerElicitation(
-            request, fields: .object(values.mapValues(JsonValue.string)), cancel: false)
+        HStack {
+          Button(AgentElicitationFields.cancelTitle, role: .cancel) {
+            armed.send {
+              client.answerElicitation(
+                request, fields: nil, cancel: true, onFailure: armed.release)
+            }
+          }
+          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+          Spacer()
+          Button(AgentElicitationFields.submitTitle) {
+            armed.send {
+              let values = client.drafts.elicitationValues(
+                for: request.paneId, requestId: request.requestId)
+              client.answerElicitation(
+                request, fields: .object(values.mapValues(JsonValue.string)), cancel: false,
+                onFailure: armed.release)
+            }
+          }
+          .buttonStyle(PanePillButtonStyle(.primary, style: style)).disabled(fields.isEmpty)
         }
-        .buttonStyle(PanePillButtonStyle(.primary, style: style)).disabled(fields.isEmpty)
       }
+      .padding(PaneInteriorMetrics.cardPadding)
+      .paneInteriorFill(style.canvas)
     }
-    .padding(PaneInteriorMetrics.cardPadding)
-    .paneInteriorFill(style.canvas)
   }
 }
 

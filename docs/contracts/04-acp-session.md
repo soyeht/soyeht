@@ -174,6 +174,11 @@ shows those names; the harness decides which actions it asks about.
   first response wins; the engine answers the agent and notifies the other
   clients. No answer within 30 min: the engine responds `cancelled`, and the
   pane shows “waiting for your permission” in the attention inbox.
+- An answer is for the request the person saw. A card that has just appeared, or that took the place
+  of another one, takes no press for `approvalArmsMs` (`x-clientPolicy`): the second click of a double
+  click would otherwise approve the next request in the same place. A press that began on one request
+  never answers another. The trust of a folder (contract 18) and the approval of a device follow the
+  same rule.
 - An MCP tool request is shown as “Use <server> · <tool>” with each argument
   in full, whichever harness sends it (codex-acp: kind `execute` with
   `rawInput {server, tool, arguments}`; claude-acp: tool name

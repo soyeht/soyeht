@@ -130,6 +130,24 @@ private func counting(to count: Int) -> String {
   #expect(view.messages.first?.text == "reloaded")
 }
 
+/// How many replies one test's own cache parsed: a count shared by the whole process would also hold
+/// the replies of the tests that run beside it.
+final class ReplyParses: @unchecked Sendable {
+  private let lock = NSLock()
+  private var parsed = 0
+  var count: Int { lock.withLock { parsed } }
+  func add() { lock.withLock { parsed += 1 } }
+}
+
+func countingReplyCache() -> (cache: MarkdownReplyCache, parses: ReplyParses) {
+  let parses = ReplyParses()
+  let cache = MarkdownReplyCache { text, streaming in
+    parses.add()
+    return MarkdownReply.parse(text, streaming: streaming)
+  }
+  return (cache, parses)
+}
+
 @MainActor @Test func twoThousandPartialUpdatesCostOneWritePerFrameAndOneParsePerWrite() throws {
   let client = EngineClient(socket: "/tmp/sn-agent-streaming/engine.sock")
   showPane(client, streamingPane)
@@ -137,7 +155,7 @@ private func counting(to count: Int) -> String {
   view.merge(history(300))
   client.agentPanes[streamingPane] = view
   let before = client.agentPanes[streamingPane]?.revisions ?? [:]
-  let parsesBefore = MarkdownReplyCache.parseCount
+  let (cache, parses) = countingReplyCache()
 
   let updates = 2_000
   let perFrame = 16
@@ -149,14 +167,14 @@ private func counting(to count: Int) -> String {
       client.partials.flush()
       // The row of the changed message parses its text; the other 300 rows do not run.
       let text = try #require(client.agentPanes[streamingPane]?.messages.last?.text)
-      _ = MarkdownReplyCache.blocks(for: text, streaming: true)
+      _ = cache.blocks(for: text, streaming: true)
     }
   }
   client.partials.flush()
 
   let frames = updates / perFrame + 1
   #expect(client.partials.deliveries <= frames)
-  #expect(MarkdownReplyCache.parseCount - parsesBefore <= frames)
+  #expect(parses.count <= frames)
   let after = try #require(client.agentPanes[streamingPane]?.revisions)
   #expect(after.filter { before[$0.key] != $0.value }.keys.sorted() == [streamingMessage])
   #expect(client.agentPanes[streamingPane]?.messages.last?.text == counting(to: 2_000 / 10 + 1))

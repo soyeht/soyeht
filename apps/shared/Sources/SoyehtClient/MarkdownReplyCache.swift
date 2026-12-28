@@ -2,35 +2,35 @@ import Foundation
 
 /// The parse of every reply a transcript shows, kept by text. A transcript re-evaluates its rows
 /// each time any message changes, and a reply that has not changed must not be parsed again.
-enum MarkdownReplyCache {
+final class MarkdownReplyCache: @unchecked Sendable {
+  typealias Parse = @Sendable (_ text: String, _ streaming: Bool) -> [MarkdownBlock]
+
   private final class Parsed {
     let blocks: [MarkdownBlock]
     init(_ blocks: [MarkdownBlock]) { self.blocks = blocks }
   }
 
-  private nonisolated(unsafe) static let cache: NSCache<NSString, Parsed> = {
-    let cache = NSCache<NSString, Parsed>()
-    cache.countLimit = 512
-    return cache
-  }()
+  /// The cache the views draw from.
+  static let shared = MarkdownReplyCache { MarkdownReply.parse($0, streaming: $1) }
 
+  private let parse: Parse
+  // An `NSCache` may be used from any thread.
+  private let finished = NSCache<NSString, Parsed>()
   /// A small separate cache for replies still arriving, so streaming chunks neither evict
   /// finished replies nor retain hundreds of partial snapshots.
-  private nonisolated(unsafe) static let streamingCache: NSCache<NSString, Parsed> = {
-    let cache = NSCache<NSString, Parsed>()
-    cache.countLimit = 16
-    return cache
-  }()
+  private let arriving = NSCache<NSString, Parsed>()
 
-  /// How many replies were parsed rather than found, for the tests that bound the work.
-  private(set) nonisolated(unsafe) static var parseCount = 0
+  init(parse: @escaping Parse) {
+    self.parse = parse
+    finished.countLimit = 512
+    arriving.countLimit = 16
+  }
 
-  static func blocks(for text: String, streaming: Bool) -> [MarkdownBlock] {
-    let store = streaming ? streamingCache : cache
+  func blocks(for text: String, streaming: Bool) -> [MarkdownBlock] {
+    let store = streaming ? arriving : finished
     let key = text as NSString
     if let known = store.object(forKey: key) { return known.blocks }
-    parseCount += 1
-    let parsed = MarkdownReply.parse(text, streaming: streaming)
+    let parsed = parse(text, streaming)
     store.setObject(Parsed(parsed), forKey: key)
     return parsed
   }

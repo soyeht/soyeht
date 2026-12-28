@@ -13,7 +13,8 @@ struct AgentMarkdownText: View {
 
   var body: some View {
     MarkdownBlocksView(
-      blocks: MarkdownReplyCache.blocks(for: text, streaming: streaming), workspaceId: workspaceId,
+      blocks: MarkdownReplyCache.shared.blocks(for: text, streaming: streaming),
+      workspaceId: workspaceId,
       style: style, ink: ink ?? style.ink)
   }
 }

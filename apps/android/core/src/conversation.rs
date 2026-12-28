@@ -3,6 +3,7 @@
 use soyeht_client::{State, switch::StatusKind};
 use soyeht_protocol::{
     PermissionOptionKind, ToolStatus, TranscriptKind, TranscriptMessage, TranscriptRole,
+    client_policy,
 };
 use std::collections::HashSet;
 
@@ -75,6 +76,8 @@ pub struct PermissionQuestion {
     pub options: Vec<PermissionOption>,
     /// The person's answer is on its way: the question takes no second one.
     pub answered: bool,
+    /// Milliseconds the card must stay on screen before a press answers it (`x-clientPolicy.approvalArmsMs`).
+    pub approval_arms_millis: u64,
 }
 
 #[derive(uniffi::Record)]
@@ -183,6 +186,7 @@ pub(crate) fn conversation(
                 })
                 .collect(),
             answered: answered.contains(&request.request_id),
+            approval_arms_millis: client_policy::APPROVAL_ARMS_MS,
         }),
         notice: view
             .notice
