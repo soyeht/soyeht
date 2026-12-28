@@ -240,3 +240,50 @@ private func tabFile(_ name: String, revision: String, conflicted: Bool = false)
     path: "\(name).rs", language: .rust, revision: revision, diskRevision: "1", lineCount: 1,
     byteCount: "1", dirty: conflicted, conflicted: conflicted, watching: true)
 }
+
+@MainActor @Test func latestTaskDropsSupersededAndCancelledAnswersWithoutReporting() async {
+  let slot = LatestTask()
+  var applied: [String] = []
+  var failed: [String] = []
+  var firstGate: CheckedContinuation<String, Error>?
+  var secondGate: CheckedContinuation<String, Error>?
+
+  slot.run(
+    { try await withCheckedThrowingContinuation { firstGate = $0 } },
+    then: { applied.append($0) },
+    onFailure: { failed.append($0.localizedDescription) })
+  while firstGate == nil { await Task.yield() }
+
+  // A newer run supersedes the first; even a late error from the first is ignored.
+  slot.run(
+    { try await withCheckedThrowingContinuation { secondGate = $0 } },
+    then: { applied.append($0) },
+    onFailure: { failed.append($0.localizedDescription) })
+  while secondGate == nil { await Task.yield() }
+  firstGate?.resume(throwing: ClientFailure.remote("internal_error", "stale"))
+  secondGate?.resume(returning: "newer")
+  for _ in 0..<6 { await Task.yield() }
+  #expect(applied == ["newer"])
+  #expect(failed.isEmpty)
+
+  // Cancelling drops a late success as well as a late failure.
+  var thirdGate: CheckedContinuation<String, Error>?
+  slot.run(
+    { try await withCheckedThrowingContinuation { thirdGate = $0 } },
+    then: { applied.append($0) },
+    onFailure: { failed.append($0.localizedDescription) })
+  while thirdGate == nil { await Task.yield() }
+  slot.cancel()
+  thirdGate?.resume(returning: "late")
+  for _ in 0..<6 { await Task.yield() }
+  #expect(applied == ["newer"])
+  #expect(failed.isEmpty)
+
+  // A non-cancelled failure still reports.
+  slot.run(
+    { throw ClientFailure.remote("internal_error", "boom") },
+    then: { (_: Void) in },
+    onFailure: { failed.append($0.localizedDescription) })
+  for _ in 0..<6 { await Task.yield() }
+  #expect(failed.count == 1)
+}

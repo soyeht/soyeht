@@ -20,6 +20,7 @@ struct EditorPaneView: View {
   @State private var showDiff = false
   @State private var vimMode = EditorVimMode.normal
   @State private var vimCommandLine: String?
+  @State private var navigationTask = LatestTask()
 
   private var view: EditorFileView? {
     client.editorFiles.values.first { $0.file.paneId == pane.paneId }
@@ -111,6 +112,10 @@ struct EditorPaneView: View {
     .onReceive(NotificationCenter.default.publisher(for: .toggleSoyehtProjectPanel)) { _ in
       if isVisible { toggleProjectPanel() }
     }
+    .onChange(of: isVisible) { _, visible in
+      if !visible { navigationTask.cancel() }
+    }
+    .onDisappear { navigationTask.cancel() }
     .task(id: languageStatusKey) { await pollLanguageStatus() }
     .task(id: diffKey) {
       if let fileId = view?.file.fileId { await client.loadEditorDiff(fileId: fileId) }
@@ -161,29 +166,40 @@ struct EditorPaneView: View {
 
   private func openDefinition(_ position: TextPosition) {
     guard let file = view?.file else { return }
-    Task { @MainActor in
-      do {
-        let result = try await client.editorDefinition(
-          fileId: file.fileId, revision: file.revision, position: position)
-        guard let location = result.location else {
+    navigationTask.run(
+      {
+        try await client.editorDefinition(
+          fileId: file.fileId, revision: file.revision, position: position
+        ).location
+      },
+      then: { location in
+        guard let location else {
           client.problem = "No definition was found at this position."
           return
         }
-        _ = try await client.openEditorLocation(location)
-      } catch { client.problem = error.localizedDescription }
-    }
+        // Opening may hide this pane, which cancels `navigationTask`: it runs on its own.
+        Task {
+          do {
+            _ = try await client.openEditorLocation(location)
+          } catch { client.problem = error.localizedDescription }
+        }
+      },
+      onFailure: { client.problem = $0.localizedDescription })
   }
 
   private func findReferences(_ position: TextPosition) {
     guard let file = view?.file else { return }
-    Task { @MainActor in
-      do {
-        references = try await client.editorReferences(
+    navigationTask.run(
+      {
+        try await client.editorReferences(
           fileId: file.fileId, revision: file.revision, position: position
         ).items
+      },
+      then: { items in
+        references = items
         showReferences = true
-      } catch { client.problem = error.localizedDescription }
-    }
+      },
+      onFailure: { client.problem = $0.localizedDescription })
   }
 }
 
@@ -385,8 +401,6 @@ struct EditorAgentReviewBar: View {
   let selectedPosition: TextPosition?
   @State private var resolvingHunkId: String?
   @State private var showComment = false
-  @State private var commentBody = ""
-  @State private var commentFailure = SheetFailure()
 
   private var presentation: EditorAgentReviewPresentation? {
     view.review.map {
@@ -428,8 +442,8 @@ struct EditorAgentReviewBar: View {
       .background(MacTheme.canvas)
       .appSheet(isPresented: $showComment) {
         EditorReviewCommentSheet(
-          client: client, line: selectedPosition?.line, comment: $commentBody,
-          isPresented: $showComment, failure: commentFailure, submit: submitComment)
+          client: client, fileId: view.file.fileId, position: selectedPosition,
+          isPresented: $showComment)
       }
     }
   }
@@ -452,20 +466,6 @@ struct EditorAgentReviewBar: View {
             fileId: view.file.fileId, hunkId: hunk.id, baseRevision: review.revision)
         }
       } catch { client.problem = error.localizedDescription }
-    }
-  }
-
-  private func submitComment() {
-    guard let position = selectedPosition else { return }
-    let body = commentBody.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !body.isEmpty else { return }
-    commentFailure.run(in: client) {
-      let range = SoyehtProtocol.TextRange(start: position, end: position)
-      let result = try await client.commentOnEditorReview(
-        fileId: view.file.fileId, range: range, body: body)
-      commentBody = ""
-      showComment = false
-      if !result.delivered { client.problem = "The author pane is no longer available." }
     }
   }
 }
@@ -504,11 +504,11 @@ private struct EditorAgentReviewHunkCard: View {
 
 private struct EditorReviewCommentSheet: View {
   let client: EngineClient
-  let line: UInt32?
-  @Binding var comment: String
+  let fileId: String
+  let position: TextPosition?
   @Binding var isPresented: Bool
-  let failure: SheetFailure
-  let submit: () -> Void
+  @State private var comment = ""
+  @State private var failure = SheetFailure()
 
   private var contentReady: Bool {
     !comment.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -516,7 +516,7 @@ private struct EditorReviewCommentSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
-      Text("Request a change on line \(identifier: UInt64(line ?? 0) + 1)")
+      Text("Request a change on line \(identifier: UInt64(position?.line ?? 0) + 1)")
         .font(MacTheme.ui(MacTheme.TypeScale.heading, weight: .semibold))
       Text("The request goes to the agent that authored the pending change.")
         .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
@@ -529,12 +529,26 @@ private struct EditorReviewCommentSheet: View {
         Spacer()
         Button("Cancel") { failure.close { isPresented = false } }.buttonStyle(.floatingSecondary)
         Button("Send request", action: submit)
-          .buttonStyle(.floatingPrimary).disabled(!contentReady)
+          .buttonStyle(.floatingPrimary).disabled(!contentReady || failure.isBusy)
       }
     }
     .padding(MacTheme.Space.x16).macSheetSurface(.reviewComment)
     .closesOnEscape { failure.close { isPresented = false } }
     .foregroundStyle(MacTheme.ink).onDisappear { failure.close() }
+  }
+
+  private func submit() {
+    guard let position, !failure.isBusy else { return }
+    let body = comment.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !body.isEmpty else { return }
+    failure.run(in: client) {
+      let range = SoyehtProtocol.TextRange(start: position, end: position)
+      let result = try await client.commentOnEditorReview(
+        fileId: fileId, range: range, body: body)
+      if !result.delivered { client.problem = "The author pane is no longer available." }
+    } ifStillOpen: {
+      failure.close { isPresented = false }
+    }
   }
 }
 

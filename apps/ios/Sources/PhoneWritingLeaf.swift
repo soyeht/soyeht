@@ -21,6 +21,7 @@ struct PhoneWritingLeaf: View {
   @State private var presentingSlides = false
   @State private var selectedPresentationSlide: UInt32 = 0
   @State private var footnoteHeight = WritingChromeMetrics.standard.headerHeight
+  @State private var presentationTask = LatestTask()
 
   private var writing: WritingDocumentView? {
     guard let fileId = leaf.identity.fileId else { return nil }
@@ -102,6 +103,11 @@ struct PhoneWritingLeaf: View {
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { updateChrome(.pointerMoved) }
     }
+    .onChange(of: leaf.expanded) { _, expanded in
+      if !expanded { presentationTask.cancel() }
+    }
+    .onChange(of: leaf.activeTab) { _, _ in presentationTask.cancel() }
+    .onDisappear { presentationTask.cancel() }
     .task(id: leaf.expanded ? client.writingLoadKey(leaf.identity.paneId) : nil) {
       guard leaf.expanded else { return }
       await client.loadWritingPaneForItsView(leaf.identity.paneId)
@@ -560,29 +566,23 @@ struct PhoneWritingLeaf: View {
 
   private func openScreenplaySheet(_ sheet: ScreenplaySheet) {
     updateChrome(.menuChanged(false))
-    Task { @MainActor in
-      do {
-        try await client.loadWritingPane(leaf.identity.paneId)
+    presentationTask.run(
+      { try await client.loadWritingPane(leaf.identity.paneId) },
+      then: {
         switch sheet {
         case .ideaBoard: showingIdeaBoard = true
         case .scenes: showingScenes = true
         }
-      } catch {
-        client.problem = "Could not load the screenplay."
-      }
-    }
+      },
+      onFailure: { _ in client.problem = "Could not load the screenplay." })
   }
 
   private func presentSlides() {
     updateChrome(.menuChanged(false))
-    Task { @MainActor in
-      do {
-        try await client.loadWritingPane(leaf.identity.paneId)
-        presentingSlides = true
-      } catch {
-        client.problem = "Could not load the presentation."
-      }
-    }
+    presentationTask.run(
+      { try await client.loadWritingPane(leaf.identity.paneId) },
+      then: { presentingSlides = true },
+      onFailure: { _ in client.problem = "Could not load the presentation." })
   }
 
   private func requestClose() {

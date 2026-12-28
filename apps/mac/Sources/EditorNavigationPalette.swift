@@ -40,6 +40,9 @@ struct EditorNavigationPalette: View {
   @State private var matches: [FileSearchMatch] = []
   @State private var symbols: [FileSymbol] = []
   @State private var status: String?
+  @State private var replacing = false
+  @State private var actionTask = LatestTask()
+  @State private var replaceTask = LatestTask()
   @FocusState private var queryFocused: Bool
 
   var body: some View {
@@ -62,6 +65,10 @@ struct EditorNavigationPalette: View {
     .floatingSurface(.sheet)
     .macCover(.editorPalette)
     .task(id: searchKey) { await updateResults() }
+    .onDisappear {
+      actionTask.cancel()
+      replaceTask.cancel()
+    }
     .task {
       // The overlay is inserted in the same update that opens the palette. Wait until SwiftUI
       // has installed its field before assigning focus; an onAppear assignment is too early.
@@ -90,7 +97,7 @@ struct EditorNavigationPalette: View {
         .textFieldStyle(.plain).floatingField()
         .keepsHostPathsOut(of: $replacement, for: client)
       Button("Replace all") { replaceAll() }
-        .buttonStyle(.floatingPrimary).disabled(query.isEmpty).fixedSize()
+        .buttonStyle(.floatingPrimary).disabled(query.isEmpty || replacing).fixedSize()
     }
   }
 
@@ -279,6 +286,7 @@ struct EditorNavigationPalette: View {
   }
 
   private func reset(to nextMode: EditorPaletteMode) {
+    actionTask.cancel()
     query = ""
     replacement = ""
     matches = []
@@ -288,25 +296,26 @@ struct EditorNavigationPalette: View {
     queryFocused = true
   }
 
+  private func performAndClose(_ work: @escaping @MainActor () async throws -> Void) {
+    actionTask.run(
+      work,
+      then: { mode = nil },
+      onFailure: { status = $0.localizedDescription })
+  }
+
   private func open(_ match: FileSearchMatch) {
-    Task { @MainActor in
-      do {
-        _ = try await client.openEditorFile(
-          workspaceId: match.workspaceId, path: match.path, line: match.range.start.line,
-          column: match.range.start.column)
-        mode = nil
-      } catch { status = error.localizedDescription }
+    performAndClose {
+      _ = try await client.openEditorFile(
+        workspaceId: match.workspaceId, path: match.path, line: match.range.start.line,
+        column: match.range.start.column)
     }
   }
 
   private func open(_ symbol: FileSymbol) {
     guard let file = client.selectedEditorFile?.file else { return }
-    Task { @MainActor in
-      do {
-        let start = symbol.selectionRange.start
-        try await client.goToEditorLine(file.fileId, line: start.line, column: start.column)
-        mode = nil
-      } catch { status = error.localizedDescription }
+    let start = symbol.selectionRange.start
+    performAndClose {
+      try await client.goToEditorLine(file.fileId, line: start.line, column: start.column)
     }
   }
 
@@ -325,24 +334,31 @@ struct EditorNavigationPalette: View {
       status = EditorNavigationTarget.noLineNamed
       return
     }
-    Task { @MainActor in
-      do {
-        try await client.goToEditorLine(file.file.fileId, line: line)
-        mode = nil
-      } catch { status = error.localizedDescription }
+    performAndClose {
+      try await client.goToEditorLine(file.file.fileId, line: line)
     }
   }
 
   private func replaceAll() {
-    guard let workspaceId else { return }
-    Task { @MainActor in
-      do {
-        let result = try await client.searchEditorFiles(
-          workspaceId: workspaceId, query: query, replacement: replacement)
+    guard let workspaceId, !query.isEmpty, !replacing else { return }
+    let requestedSearch = searchKey
+    let targetQuery = query
+    let targetReplacement = replacement
+    replacing = true
+    replaceTask.run(
+      {
+        defer { replacing = false }
+        return try await client.searchEditorFiles(
+          workspaceId: workspaceId, query: targetQuery, replacement: targetReplacement)
+      },
+      then: { result in
+        guard searchKey == requestedSearch else { return }
         status = "Replaced \(result.replaced) matches"
         matches = result.items
-      } catch { status = error.localizedDescription }
-    }
+      },
+      onFailure: { error in
+        if searchKey == requestedSearch { status = error.localizedDescription }
+      })
   }
 
   private func formatDocument() {
@@ -350,11 +366,8 @@ struct EditorNavigationPalette: View {
       status = "Open an editor file before formatting"
       return
     }
-    Task { @MainActor in
-      do {
-        _ = try await client.formatEditorFile(file.fileId)
-        mode = nil
-      } catch { status = error.localizedDescription }
+    performAndClose {
+      _ = try await client.formatEditorFile(file.fileId)
     }
   }
 }

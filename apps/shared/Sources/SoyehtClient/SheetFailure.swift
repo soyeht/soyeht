@@ -23,7 +23,12 @@ public struct SheetNotice: Equatable, Sendable {
 @MainActor @Observable public final class SheetFailure {
   public private(set) var notice: SheetNotice?
   /// Counts the times the sheet was closed: a call belongs to the showing that asked for it.
-  @ObservationIgnored private var closings = 0
+  private var closings = 0
+  /// The showing whose call is in flight, so closing and reopening does not inherit it.
+  private var runningShowing: Int?
+
+  /// True while a call started by this showing of the sheet is still waiting.
+  public var isBusy: Bool { runningShowing == closings }
 
   public init() {}
 
@@ -48,10 +53,26 @@ public struct SheetNotice: Equatable, Sendable {
     in client: EngineClient, saying headline: String? = nil,
     _ call: @escaping @MainActor () async throws -> Void
   ) -> Task<Void, Never> {
+    run(in: client, saying: headline, call, ifStillOpen: { _ in })
+  }
+
+  /// Runs a call of the sheet, then `ifStillOpen` only if the sheet has not been closed meanwhile.
+  @discardableResult public func run<T>(
+    in client: EngineClient, saying headline: String? = nil,
+    _ call: @escaping @MainActor () async throws -> T,
+    ifStillOpen: @escaping @MainActor (T) throws -> Void
+  ) -> Task<Void, Never> {
     notice = nil
     let showing = closings
+    runningShowing = showing
     return Task {
-      do { try await call() } catch is CancellationError {
+      defer {
+        if runningShowing == showing { runningShowing = nil }
+      }
+      do {
+        let result = try await call()
+        if showing == closings { try ifStillOpen(result) }
+      } catch is CancellationError {
         // Whoever cancelled the call knows: there is nothing to say.
       } catch {
         let words = error.localizedDescription

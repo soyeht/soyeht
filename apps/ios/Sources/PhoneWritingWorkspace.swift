@@ -53,12 +53,10 @@ struct PhoneWritingWorkspace: View {
   @State private var localState: PhoneWritingLocalState?
   @State private var showingNewText = false
   @State private var newTextTitle = ""
-  @State private var creatingText = false
   @State private var splitRequest: PhoneWritingSplitRequest?
   @State private var splitChoice: PhoneWritingSplitChoice = .text
   @State private var splitTitle = ""
   @State private var splitHarnessId = ""
-  @State private var creatingSplit = false
   /// What the sheet on screen (new text or split) says when its call did not succeed.
   @State private var sheetFailure = SheetFailure()
   @State private var scrollActivityTick = 0
@@ -127,6 +125,7 @@ struct PhoneWritingWorkspace: View {
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Button {
+          sheetFailure.close()
           newTextTitle = ""
           showingNewText = true
         } label: {
@@ -157,7 +156,7 @@ struct PhoneWritingWorkspace: View {
           Button("Create") { createText() }
             .disabled(
               newTextTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                || creatingText
+                || sheetFailure.isBusy
             )
             .accessibilityIdentifier("phone-writing-create-text")
         }
@@ -208,7 +207,7 @@ struct PhoneWritingWorkspace: View {
         }
         ToolbarItem(placement: .confirmationAction) {
           Button("Create") { createSplit(request) }
-            .disabled(!splitIsReady || creatingSplit)
+            .disabled(!splitIsReady || sheetFailure.isBusy)
             .accessibilityIdentifier("phone-writing-create-split")
         }
       }
@@ -307,6 +306,7 @@ struct PhoneWritingWorkspace: View {
       client.problem = "Could not open the split chooser. The layout was not changed."
       return
     }
+    sheetFailure.close()
     splitChoice = .text
     splitTitle = ""
     client.refreshHarnesses()
@@ -318,63 +318,61 @@ struct PhoneWritingWorkspace: View {
   }
 
   private func createSplit(_ request: PhoneWritingSplitRequest) {
-    guard splitIsReady, !creatingSplit else { return }
+    guard splitIsReady, !sheetFailure.isBusy else { return }
     let choice = splitChoice
     let title = splitTitle.trimmingCharacters(in: .whitespacesAndNewlines)
     let harnessId = splitHarnessId
-    creatingSplit = true
     sheetFailure.run(
       in: client, saying: "Could not create the split. The layout was not changed."
     ) {
-      defer { creatingSplit = false }
       let insertion = PaneLayoutProvisionalInsertion(
         baseTree: request.baseTree,
         placeholder: PaneLayoutLeaf(paneId: "phone-new-pane", kind: choice.kind),
         placement: .split(anchorPaneId: request.anchorPaneId, axis: request.axis))
-      let paneId: String
-      let completed: PaneLayoutTree
       if let section = choice.section {
         let result = try await client.createWritingDocument(
           workspaceId: workspaceId, section: section, title: title,
           selectPane: false)
-        paneId = result.pane.paneId
-        completed = try insertion.completedTree(
-          with: PaneLayoutLeaf(paneId: paneId, kind: choice.kind),
+        let completed = try insertion.completedTree(
+          with: PaneLayoutLeaf(paneId: result.pane.paneId, kind: choice.kind),
           sizing: PhoneWritingMetrics.sizing)
         let identity = PhoneWritingIdentity(
-          paneId: paneId, fileId: result.document.file.fileId)
+          paneId: result.pane.paneId, fileId: result.document.file.fileId)
+        return (completed, identity as PhoneWritingIdentity?)
+      }
+      guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId })
+      else { throw PhoneWritingSplitFailure.missingWorkspace }
+      let paneId = try await client.createAgentPaneNow(
+        directory: workspace.path, harness: harnessId,
+        model: nil, effort: nil, selectPane: false)
+      let completed = try insertion.completedWritingCompanionTree(
+        with: PaneLayoutLeaf(paneId: paneId, kind: .agent),
+        writingPaneId: request.anchorPaneId, sizing: PhoneWritingMetrics.sizing)
+      return (completed, nil as PhoneWritingIdentity?)
+    } ifStillOpen: { completed, identity in
+      try client.paneLayouts.commit(tree: completed, workspaceId: workspaceId)
+      if let identity {
         let state = (localState ?? PhoneWritingLocalState()).opening(identity)
         localState = state
         persist(state)
-      } else {
-        guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId })
-        else { throw PhoneWritingSplitFailure.missingWorkspace }
-        paneId = try await client.createAgentPaneNow(
-          directory: workspace.path, harness: harnessId,
-          model: nil, effort: nil, selectPane: false)
-        completed = try insertion.completedWritingCompanionTree(
-          with: PaneLayoutLeaf(paneId: paneId, kind: .agent),
-          writingPaneId: request.anchorPaneId, sizing: PhoneWritingMetrics.sizing)
       }
-      try client.paneLayouts.commit(tree: completed, workspaceId: workspaceId)
-      splitRequest = nil
+      sheetFailure.close { splitRequest = nil }
     }
   }
 
   private func createText() {
     let title = newTextTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !title.isEmpty, !creatingText else { return }
-    creatingText = true
+    guard !title.isEmpty, !sheetFailure.isBusy else { return }
     sheetFailure.run(in: client, saying: "Could not create the text document.") {
-      defer { creatingText = false }
-      let result = try await client.createWritingDocument(
+      try await client.createWritingDocument(
         workspaceId: workspaceId, section: .texts, title: title, selectPane: false)
+    } ifStillOpen: { result in
       let identity = PhoneWritingIdentity(
         paneId: result.pane.paneId, fileId: result.document.file.fileId)
       let state = (localState ?? PhoneWritingLocalState()).opening(identity)
       localState = state
       persist(state)
-      showingNewText = false
+      sheetFailure.close { showingNewText = false }
     }
   }
 }

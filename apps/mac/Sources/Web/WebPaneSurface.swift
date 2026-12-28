@@ -48,7 +48,7 @@ struct WebPaneSurface: View {
     VStack(spacing: MacTheme.Space.x8) {
       WebNavigationBar(
         client: client, address: $address, addressEdited: $addressEdited, pane: pane,
-        session: session, navigate: navigate, resize: resize,
+        session: session, isVisible: isVisible, navigate: navigate, resize: resize,
         togglePicker: session.elementPicker.toggle, reportProblem: { client.problem = $0 })
       ZStack(alignment: .bottom) {
         viewportBody(session, viewport: session.viewport ?? pane.viewport)
@@ -189,6 +189,7 @@ private struct WebNavigationBar: View {
   @Binding var addressEdited: Bool
   let pane: Pane
   let session: MacWebSession
+  let isVisible: Bool
   let navigate: (String?, WebNavigationAction?) -> Void
   let resize: (WebViewportPreset, Bool) -> Void
   let togglePicker: () -> Void
@@ -200,6 +201,7 @@ private struct WebNavigationBar: View {
   @State private var addressRowWidth: CGFloat = 0
   @State private var addressWidth: CGFloat = 0
   @State private var serverLabelWidth: CGFloat = 0
+  @State private var screenshotTask = LatestTask()
   @FocusState private var addressFocused: Bool
 
   var body: some View {
@@ -225,6 +227,10 @@ private struct WebNavigationBar: View {
     .padding(.horizontal, MacTheme.Space.x10)
     .frame(height: PaneLayoutContentMetrics.webNavigationHeight)
     .paneCard(radius: MacTheme.Radius.pill)
+    .onChange(of: isVisible) { _, visible in
+      if !visible { screenshotTask.cancel() }
+    }
+    .onDisappear { screenshotTask.cancel() }
   }
 
   private var zoomMenu: some View {
@@ -306,9 +312,9 @@ private struct WebNavigationBar: View {
 
   private func screenshot(fullPage: Bool, destination: ScreenshotDestination) {
     session.noteHumanInput()
-    Task {
-      do {
-        let data = try await session.humanScreenshot(fullPage: fullPage)
+    screenshotTask.run(
+      { try await session.humanScreenshot(fullPage: fullPage) },
+      then: { data in
         switch destination {
         case .clipboard:
           NSPasteboard.general.clearContents()
@@ -318,8 +324,8 @@ private struct WebNavigationBar: View {
         case .file:
           try saveScreenshot(data)
         }
-      } catch { reportProblem(error.localizedDescription) }
-    }
+      },
+      onFailure: { reportProblem($0.localizedDescription) })
   }
 
   private func saveScreenshot(_ data: Data) throws {

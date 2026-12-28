@@ -318,3 +318,55 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
     #expect(formatAttempts == 0)
   }
 #endif
+
+@MainActor @Test func sheetFailureTracksBusyPerShowingAndSkipsClosedSheetFollowUp() async {
+  let client = EngineClient(socket: "/tmp/sheet-failure-showing.sock")
+  let failure = SheetFailure()
+  var closedAfterAnswer = 0
+  var firstGate: CheckedContinuation<String, Error>?
+
+  let first = failure.run(in: client) {
+    try await withCheckedThrowingContinuation { firstGate = $0 }
+  } ifStillOpen: { _ in
+    closedAfterAnswer += 1
+  }
+  #expect(failure.isBusy)
+  while firstGate == nil { await Task.yield() }
+
+  // Closing frees the next showing immediately and suppresses the late answer's follow-up.
+  failure.close()
+  #expect(!failure.isBusy)
+
+  var secondGate: CheckedContinuation<String, Error>?
+  let second = failure.run(in: client) {
+    try await withCheckedThrowingContinuation { secondGate = $0 }
+  } ifStillOpen: { _ in
+    closedAfterAnswer += 1
+  }
+  #expect(failure.isBusy)
+  while secondGate == nil { await Task.yield() }
+
+  firstGate?.resume(returning: "first")
+  await first.value
+  #expect(closedAfterAnswer == 0)
+  #expect(failure.isBusy)
+
+  // A failure on the open showing shows inline and frees the button for retry.
+  secondGate?.resume(throwing: ClientFailure.remote("internal_error", "rejected"))
+  await second.value
+  #expect(!failure.isBusy)
+  #expect(failure.notice?.message.contains("rejected") == true)
+  #expect(client.problem == nil)
+
+  // A success on the open showing runs its follow-up; a failure inside it still shows inline.
+  let third = failure.run(in: client) {
+    "ok"
+  } ifStillOpen: { _ in
+    closedAfterAnswer += 1
+    throw ClientFailure.remote("internal_error", "commit")
+  }
+  await third.value
+  #expect(closedAfterAnswer == 1)
+  #expect(!failure.isBusy)
+  #expect(failure.notice?.message.contains("commit") == true)
+}
