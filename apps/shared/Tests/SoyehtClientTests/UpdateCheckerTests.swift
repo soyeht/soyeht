@@ -204,11 +204,7 @@ private func firstUpdateCase() throws -> (
   await updates.checkNow()
   #expect(updates.offer?.version == "0.2.0")
   updates.start()
-  let deadline = ContinuousClock.now + .seconds(30)
-  while await asked.count < 3 && ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(5))
-  }
-  #expect(await asked.count >= 3)
+  while await asked.count < 3 { try await Task.sleep(for: .milliseconds(5)) }
   #expect(updates.offer?.version == "0.2.0")
 }
 

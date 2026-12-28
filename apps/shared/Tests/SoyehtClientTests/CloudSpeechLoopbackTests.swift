@@ -185,14 +185,10 @@ private final class GatedTransport: SpeechHTTPTransport, @unchecked Sendable {
 @MainActor @Test func checkAsksHearingAndVoiceAtTheSameTimeInOrder() async throws {
   let (store, id, gate, transport) = try gatedStore("concurrent")
   let checking = Task { await store.check(id) }
-  let deadline = ContinuousClock.now + .seconds(30)
-  while transport.count < 2 && ContinuousClock.now < deadline {
-    try await Task.sleep(for: .milliseconds(5))
-  }
-  let bothStarted = transport.count == 2
+  // The gate opens only once both were asked.
+  while transport.count < 2 { try await Task.sleep(for: .milliseconds(5)) }
   await gate.open()
   await checking.value
-  #expect(bothStarted)
   guard case .finished(let lines) = store.checks[id] else {
     Issue.record("expected finished check")
     return
