@@ -213,6 +213,32 @@ fn a_cancelled_pairing_is_told_as_cancelled() {
 }
 
 #[test]
+fn a_new_pairing_stops_the_one_it_replaces() {
+    let core = Core::new(Arc::new(Silent));
+    let first = Arc::new(Cancel::default());
+    *lock(&core.pairing) = Arc::clone(&first);
+    assert!(
+        core.pair(
+            "not a link".to_owned(),
+            "Phone".to_owned(),
+            Arc::new(Silent)
+        )
+        .is_err()
+    );
+    let link = pairing_link::uri(
+        "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b",
+        "127.0.0.1:1",
+        &"A".repeat(limits::PAIRING_CODE_CHARS),
+        "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+    );
+    let outcome = device::pair(&link, "Phone", None, &mut |_| {}, &first);
+    assert!(matches!(
+        outcome,
+        Err(Error::Pairing(PairingFailure::Cancelled))
+    ));
+}
+
+#[test]
 fn a_text_that_is_not_a_pairing_link_is_refused_in_words() {
     let core = Core::new(Arc::new(Silent));
     let refused = core.pair(
