@@ -478,7 +478,7 @@ struct WebPaneKey: Hashable {
         throw ClientFailure.webHost(.stale_reference, WebCommandAccess.siteChangedMessage)
       case .arriving:
         guard ContinuousClock.now < deadline else {
-          throw ClientFailure.webHost(.stale_reference, WebCommandAccess.siteChangedMessage)
+          throw ClientFailure.webHost(.internal_error, "The page did not finish loading in time.")
         }
         try await Task.sleep(for: .milliseconds(25))
       }

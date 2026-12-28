@@ -44,6 +44,8 @@ private final class MoveWork: Sendable {
     state = OSAllocatedUnfairLock(
       initialState: State(queue: queue.map { (kind: $0.0, index: $0.1) }))
   }
+
+  var failure: MoveCopyFailure? { state.withLock { $0.failure } }
 }
 
 /// A failed attempt at a part, and which engine it failed at.
@@ -94,10 +96,14 @@ extension MoveCall {
     report(.phase(.sending))
     let work = MoveWork(run: run, round: round, manifest: manifest, missing: missing)
     let workers = max(1, ClientPolicy.movePartsInFlight)
-    await withTaskGroup(of: Void.self) { group in
-      for _ in 0..<workers { group.addTask { await self.work(work) } }
+    // A cancel, or a part that failed for good, ends the requests of the other parts with it.
+    await control.run {
+      await withTaskGroup(of: Void.self) { group in
+        for _ in 0..<workers { group.addTask { await self.work(work) } }
+        for await _ in group where work.failure != nil { group.cancelAll() }
+      }
     }
-    return work.state.withLock { $0.failure }
+    return work.failure
   }
 
   /// One of the parts in flight: takes the next part until none is left or one failed.
@@ -143,6 +149,8 @@ extension MoveCall {
       switch await attemptPart(work, kind, index, attempt) {
       case .success(let bytes): return .success(bytes)
       // A part that did not come across whole, or a connection that dropped, is asked for again.
+      case .failure where control.isCancelled: return .failure(.halt(.person))
+      case .failure where work.failure != nil: return .failure(.exhausted)
       case .failure(let failed) where isRetryable(failed.failure):
         if failed.failure.isLost { carrier.noteFailure(failed.end) }
         await time.pause(partPause)
