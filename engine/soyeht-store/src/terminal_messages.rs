@@ -281,6 +281,47 @@ pub fn set_state_in(change: &Change<'_>, id: &str, step: &StateChange<'_>) -> Re
     Ok(changed > 0)
 }
 
+/// Reconciles messages left in flight when the engine stopped: a message that was being typed may
+/// have left text in the input line (`needs_you`), and one whose Enter was written can no longer
+/// be confirmed by a hook (`unconfirmed`).
+pub fn recover_on_restart_in(change: &Change<'_>, now_ms: i64) -> Result<()> {
+    change.connection().execute(
+        "UPDATE terminal_messages SET state='needs_you', changed_ms=?1, reason=NULL \
+         WHERE state='typing'",
+        [now_ms],
+    )?;
+    change.connection().execute(
+        "UPDATE terminal_messages SET state='unconfirmed', changed_ms=?1, reason=NULL \
+         WHERE state='typed'",
+        [now_ms],
+    )?;
+    Ok(())
+}
+
+/// The panes with a message that has not ended, and whether one of them is `queued`.
+pub fn open_panes(store: &Store) -> Result<Vec<(String, bool)>> {
+    let panes = store
+        .connection()
+        .prepare_cached(&format!(
+            "SELECT pane_id, MAX(state='queued') FROM terminal_messages \
+             WHERE state NOT IN {FINAL} GROUP BY pane_id"
+        ))?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(panes)
+}
+
+/// Ends every non-final message of `pane` as `closed` when the pane closes or its process ends.
+pub fn close_pane_in(change: &Change<'_>, pane: &str, now_ms: i64) -> Result<usize> {
+    Ok(change.connection().execute(
+        &format!(
+            "UPDATE terminal_messages SET state='closed', changed_ms=?2, reason=NULL \
+             WHERE pane_id=?1 AND state NOT IN {FINAL}"
+        ),
+        params![pane, now_ms],
+    )?)
+}
+
 /// Gives up, at `now_ms`, on every message of any pane that can expire and was accepted at
 /// `through_ms` or before, and answers their ids, oldest first.
 pub fn expire_in(change: &Change<'_>, through_ms: i64, now_ms: i64) -> Result<Vec<String>> {

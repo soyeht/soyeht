@@ -30,6 +30,7 @@ mod source;
 mod unheard;
 
 pub(crate) use prompt::{holds_question, input_sent, person_typed};
+pub(crate) use say::{message_accepted, reconcile_on_restart, waits_at_prompt};
 pub(crate) use unheard::found as found_running;
 
 use crate::{
@@ -69,14 +70,15 @@ pub(crate) struct Service {
     /// The sessions the harnesses of panes told the engine of (`pane.view.bind`). They are kept in
     /// memory: the harness tells again at its next hook.
     bound: BTreeMap<String, bind::Bound>,
-    /// The kind of the last refusal of `pane.view.bind` the log was told of, by pane (a connection
-    /// of no pane has the empty name), so a hook that is refused at every start, resume and clear
-    /// says it once (and says when it is taken again) and one pane's refusals do not hide another's.
+    /// The kind of the last refusal of `pane.view.bind` the log was told of, by pane, so a hook
+    /// refused repeatedly says it once per pane.
     refused: BTreeMap<String, String>,
     /// The question each pane's harness waits on (`pane.view.ask`).
     prompts: BTreeMap<String, prompt::Prompt>,
     /// What is known of the screen of each pane's harness, for `pane.view.say`.
     screens: BTreeMap<String, say::Screen>,
+    /// The stored terminal messages being typed, confirmed or waited on.
+    inbox: say::Inbox,
     /// The harnesses found running when the engine started, of which nothing has been told since.
     unheard: BTreeMap<String, unheard::Unheard>,
     /// The panes whose harness's hooks no longer say which of its dialogs the screen shows.
@@ -611,6 +613,7 @@ pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
 
 /// What the view service holds of a pane that closed: the last refusal its hook was logged for.
 pub(crate) fn forget_pane(core: &mut Core, pane_id: &str) {
+    say::close_pane(core, pane_id);
     let service = core.rendered_views_mut();
     service.refused.remove(pane_id);
     service.prompts.remove(pane_id);

@@ -1,0 +1,565 @@
+//! Typing stored terminal messages (`terminal_messages`) through the same screen-checked machine
+//! as `pane.view.say`, with no request behind them (contract 29, R11 to R22).
+
+use super::{Stored, current, gates, look_for_rest, rested, sight, start_stored, types_messages};
+use crate::{
+    agents::peer,
+    core::Core,
+    dispatch::Outcome,
+    errors::{self, Result},
+    model::TerminalInstance,
+    pane_binding::require_current,
+    ports::StorePort,
+    rendered_view::look::{self, At, Seen},
+    terminal_inbox,
+    tick_due::Next,
+};
+use serde_json::json;
+use soyeht_protocol::PaneState;
+use soyeht_store::terminal_messages::{
+    self, StateChange, TerminalMessage, TerminalMessageState as State,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use uuid::Uuid;
+
+/// How long a pane with a waiting message must receive no input before the engine looks for an
+/// empty prompt (contract 29, R16).
+const TERMINAL_QUIET_MS: i64 = 2_000;
+/// How long after the Enter the engine waits for a prompt hook before marking the message
+/// `unconfirmed` (contract 29, R21).
+const TERMINAL_CONFIRM_MS: i64 = 8_000;
+/// How long until a screen that did not change is looked at again: what kept the last attempt from
+/// typing may not have been on it (a look that ran out of time, a supervisor that was away).
+const SAME_SCREEN_MS: i64 = 30_000;
+
+/// What the engine keeps in memory of stored terminal messages being typed, confirmed or waited
+/// on: with nothing here, nothing is read from the database or looked at.
+#[derive(Default)]
+pub(in crate::rendered_view) struct Inbox {
+    /// Panes with a message that has not ended, and the process it is for.
+    open: BTreeMap<String, TerminalInstance>,
+    /// Those of them with a `queued` message.
+    waiting: BTreeSet<String>,
+    /// Panes currently running the look-paste-enter machine.
+    typing: BTreeMap<String, Run>,
+    /// Panes with a `typed` message waiting for its prompt hook or the confirmation timeout.
+    typed: BTreeMap<String, Typed>,
+    /// The screen a quiet look last read, and when: the same one is read again after
+    /// `SAME_SCREEN_MS`, and one that changed after `TERMINAL_QUIET_MS`.
+    quiet_looked: BTreeMap<String, (At, i64)>,
+    /// Distinguishes consecutive background steps of the same pane's typing run.
+    step: u64,
+}
+
+/// One message on its way through the look-paste-enter machine.
+struct Run {
+    id: String,
+    terminal: TerminalInstance,
+    /// The store says `typing`, and nothing yet of how it ended.
+    typing: bool,
+    /// A prompt hook came before the end of the write was applied here.
+    prompted: bool,
+}
+
+struct Typed {
+    id: String,
+    terminal: TerminalInstance,
+    until_ms: i64,
+}
+
+fn instance_of(core: &Core, pane_id: &str) -> Option<TerminalInstance> {
+    let running = core.panes.get(pane_id)?;
+    let stored = &running.stored;
+    (!stored.closed && stored.pane.state != PaneState::Dead).then(|| TerminalInstance {
+        pane_id: pane_id.to_owned(),
+        instance_key: stored.instance_key.clone(),
+        generation: stored.pane.generation,
+    })
+}
+
+fn is_alive(core: &Core, terminal: &TerminalInstance) -> bool {
+    require_current(&core.panes, terminal).is_ok()
+        && core
+            .panes
+            .get(&terminal.pane_id)
+            .is_some_and(|running| running.stored.pane.state != PaneState::Dead)
+}
+
+fn commit_state(core: &mut Core, id: &str, step: &StateChange<'_>) -> Result<bool> {
+    let mut changed = false;
+    StorePort::mutate(
+        &mut core.store,
+        "engine",
+        &Uuid::new_v4().to_string(),
+        "terminal_message.state",
+        |change| {
+            changed = terminal_messages::set_state_in(change, id, step)?;
+            Ok((json!({}), Vec::new()))
+        },
+    )
+    .map_err(errors::storage)?;
+    Ok(changed)
+}
+
+/// Reconciles messages left in flight across an engine restart and loads waiting panes once.
+pub(crate) fn reconcile_on_restart(core: &mut Core) {
+    let now = core.now_ms();
+    let recovered = StorePort::mutate(
+        &mut core.store,
+        "engine",
+        &Uuid::new_v4().to_string(),
+        "terminal_message.restart",
+        |change| {
+            terminal_messages::recover_on_restart_in(change, now)?;
+            Ok((json!({}), Vec::new()))
+        },
+    )
+    .map_err(errors::storage);
+    errors::log_if_failed(
+        "engine.terminal_message_restart_failed",
+        recovered.map(drop),
+    );
+    let panes = match terminal_messages::open_panes(&core.store).map_err(errors::storage) {
+        Ok(panes) => panes,
+        Err(error) => {
+            errors::log_if_failed("engine.terminal_message_restart_failed", Err(error));
+            return;
+        }
+    };
+    for (pane_id, queued) in panes {
+        match instance_of(core, &pane_id) {
+            Some(terminal) => {
+                let inbox = &mut core.rendered_views_mut().inbox;
+                if queued {
+                    inbox.waiting.insert(pane_id.clone());
+                }
+                inbox.open.insert(pane_id, terminal);
+            }
+            None => close_pane(core, &pane_id),
+        }
+    }
+}
+
+/// Notes that a new message was accepted for `pane_id` and types it at once if the harness waits.
+pub(crate) fn message_accepted(core: &mut Core, pane_id: &str) {
+    let Some(terminal) = instance_of(core, pane_id) else {
+        return close_pane(core, pane_id);
+    };
+    let inbox = &mut core.rendered_views_mut().inbox;
+    inbox.open.insert(pane_id.to_owned(), terminal);
+    inbox.waiting.insert(pane_id.to_owned());
+    try_type(core, pane_id);
+}
+
+/// Whether `pane_id` has a queued message waiting to be typed.
+pub(in crate::rendered_view) fn has_waiting(core: &Core, pane_id: &str) -> bool {
+    core.rendered_views().inbox.waiting.contains(pane_id)
+}
+
+/// Clears the cached quiet-look screen when input arrives on `pane_id`.
+pub(super) fn note_input(core: &mut Core, pane_id: &str) {
+    core.rendered_views_mut().inbox.quiet_looked.remove(pane_id);
+}
+
+/// Ends every non-final message of `pane_id` as `closed` and drops its in-memory tracking.
+pub(in crate::rendered_view) fn close_pane(core: &mut Core, pane_id: &str) {
+    let inbox = &mut core.rendered_views_mut().inbox;
+    inbox.open.remove(pane_id);
+    inbox.waiting.remove(pane_id);
+    inbox.typing.remove(pane_id);
+    inbox.typed.remove(pane_id);
+    inbox.quiet_looked.remove(pane_id);
+    let now = core.now_ms();
+    let closed = StorePort::mutate(
+        &mut core.store,
+        "engine",
+        &Uuid::new_v4().to_string(),
+        "terminal_message.close",
+        |change| {
+            terminal_messages::close_pane_in(change, pane_id, now)?;
+            Ok((json!({}), Vec::new()))
+        },
+    )
+    .map_err(errors::storage);
+    errors::log_if_failed("engine.terminal_message_close_failed", closed.map(drop));
+}
+
+/// Closes messages of panes whose process ended or was replaced.
+pub(super) fn forget_stale(core: &mut Core) {
+    let stale: Vec<String> = core
+        .rendered_views()
+        .inbox
+        .open
+        .iter()
+        .filter(|(_, terminal)| !is_alive(core, terminal))
+        .map(|(pane, _)| pane.clone())
+        .collect();
+    for pane in stale {
+        close_pane(core, &pane);
+    }
+}
+
+/// Starts typing the oldest queued message of `pane_id` when the gate holds and none is in flight.
+pub(super) fn try_type(core: &mut Core, pane_id: &str) {
+    if !types_messages(cfg!(windows)) || !eligible_now(core, pane_id) {
+        return;
+    }
+    let (Some(oldest), Some(terminal)) = (oldest(core, pane_id), instance_of(core, pane_id)) else {
+        return;
+    };
+    let sender = oldest
+        .accepted
+        .source
+        .as_ref()
+        .map_or("Soyeht", |source| source.name.as_str());
+    let text = peer::header(
+        sender,
+        &oldest.accepted.recipient.name,
+        &oldest.accepted.message_id,
+    ) + &oldest.accepted.text;
+    let stored = Stored {
+        id: oldest.accepted.id,
+        pane_id: pane_id.to_owned(),
+        text,
+    };
+    let id = stored.id.clone();
+    let run = Run {
+        id: id.clone(),
+        terminal,
+        typing: false,
+        prompted: false,
+    };
+    core.rendered_views_mut()
+        .inbox
+        .typing
+        .insert(pane_id.to_owned(), run);
+    let outcome = start_stored(core, stored);
+    drive_background(core, pane_id.to_owned(), id, outcome);
+}
+
+/// The message of `pane_id` to type next; a pane with none waits no more.
+fn oldest(core: &mut Core, pane_id: &str) -> Option<TerminalMessage> {
+    match terminal_messages::oldest_queued(&core.store, pane_id).map_err(errors::storage) {
+        Ok(Some(message)) => Some(message),
+        Ok(None) => {
+            core.rendered_views_mut().inbox.waiting.remove(pane_id);
+            None
+        }
+        Err(error) => {
+            errors::log_if_failed("engine.terminal_message_read_failed", Err(error));
+            None
+        }
+    }
+}
+
+fn eligible_pane(core: &Core, pane_id: &str) -> bool {
+    let inbox = &core.rendered_views().inbox;
+    if !inbox.waiting.contains(pane_id)
+        || inbox.typing.contains_key(pane_id)
+        || inbox.typed.contains_key(pane_id)
+        || core.rendered_views().prompts.contains_key(pane_id)
+    {
+        return false;
+    }
+    core.panes.get(pane_id).is_some_and(|running| {
+        !running.stored.closed
+            && running.stored.pane.state != PaneState::Dead
+            && terminal_inbox::held(core, &running.stored.pane).is_none()
+    })
+}
+
+/// Whether the oldest message is tried now. After an input the quiet look tries it: what was typed
+/// just before a turn ended may not be drawn yet.
+fn eligible_now(core: &Core, pane_id: &str) -> bool {
+    let now = core.now_ms();
+    eligible_pane(core, pane_id)
+        && gates(core, pane_id) == (true, true, true)
+        && current(core, pane_id)
+            .is_some_and(|screen| now >= screen.last_input_ms.saturating_add(TERMINAL_QUIET_MS))
+}
+
+/// Runs an `Outcome::Offload` chain in the background with no client request behind it.
+fn drive_background(core: &mut Core, pane_id: String, id: String, outcome: Result<Outcome>) {
+    let Ok(Outcome::Offload(offload)) = outcome else {
+        finish_typing(core, &pane_id, &id);
+        return;
+    };
+    let inbox = &mut core.rendered_views_mut().inbox;
+    inbox.step = inbox.step.wrapping_add(1);
+    let key = format!("inbox.type:{pane_id}:{}", inbox.step);
+    let (_, work, late) = offload.into_parts();
+    let (pane, message) = (pane_id.clone(), id.clone());
+    // A step waits on the supervisor or for the harness to draw: never on a shared worker.
+    core.background.run_alone(&key);
+    let spawned = core.spawn_prompt_background(
+        key,
+        move || Ok(work()),
+        move |core, apply| {
+            let next = match apply {
+                Ok(apply) => apply(core),
+                Err(error) => Err(error),
+            };
+            drive_background(core, pane, message, next);
+            Ok(())
+        },
+        |_| true,
+    );
+    if spawned.is_err() {
+        // ignored: the step puts back what it had taken; what it would answer has no reader.
+        let _ = late(core);
+        finish_typing(core, &pane_id, &id);
+    }
+}
+
+/// Ends the run of the message `id`; one still in `typing` becomes `needs_you`.
+fn finish_typing(core: &mut Core, pane_id: &str, id: &str) {
+    let typing = run_of(core, pane_id, id).map(|run| run.typing);
+    if typing.is_some() {
+        core.rendered_views_mut().inbox.typing.remove(pane_id);
+    }
+    if typing != Some(true) {
+        return;
+    }
+    let step = StateChange {
+        from: State::Typing,
+        to: State::NeedsYou,
+        at_ms: core.now_ms(),
+        reason: None,
+        input_key: None,
+    };
+    errors::log_if_failed(
+        "engine.terminal_message_state_failed",
+        commit_state(core, id, &step).map(drop),
+    );
+}
+
+/// The run of the message `id`, unless the pane types another one by now.
+fn run_of<'a>(core: &'a mut Core, pane_id: &str, id: &str) -> Option<&'a mut Run> {
+    let runs = &mut core.rendered_views_mut().inbox.typing;
+    runs.get_mut(pane_id).filter(|run| run.id == id)
+}
+
+/// Commits `queued -> typing` with `input_key` before any byte is written to the terminal.
+pub(super) fn mark_typing(
+    core: &mut Core,
+    pane_id: &str,
+    id: &str,
+    input_key: &str,
+) -> Result<bool> {
+    let step = StateChange {
+        from: State::Queued,
+        to: State::Typing,
+        at_ms: core.now_ms(),
+        reason: None,
+        input_key: Some(input_key),
+    };
+    let changed = commit_state(core, id, &step)?;
+    if changed {
+        if let Some(run) = run_of(core, pane_id, id) {
+            run.typing = true;
+        }
+        // With no other message queued, the pane waits no more.
+        oldest(core, pane_id);
+    }
+    Ok(changed)
+}
+
+/// Returns a message to `queued` when nothing reached the terminal.
+pub(super) fn revert_to_queued(core: &mut Core, pane_id: &str, id: &str) -> Result<()> {
+    let step = StateChange {
+        from: State::Typing,
+        to: State::Queued,
+        at_ms: core.now_ms(),
+        reason: None,
+        input_key: None,
+    };
+    commit_state(core, id, &step)?;
+    core.rendered_views_mut()
+        .inbox
+        .waiting
+        .insert(pane_id.to_owned());
+    if let Some(run) = run_of(core, pane_id, id) {
+        run.typing = false;
+    }
+    Ok(())
+}
+
+/// Records `typing -> typed` once the Enter was written whole and arms the confirmation timeout.
+pub(super) fn mark_typed(core: &mut Core, pane_id: &str, id: &str) {
+    let now = core.now_ms();
+    let step = StateChange {
+        from: State::Typing,
+        to: State::Typed,
+        at_ms: now,
+        reason: None,
+        input_key: None,
+    };
+    let changed = match commit_state(core, id, &step) {
+        Ok(changed) => changed,
+        Err(error) => {
+            errors::log_if_failed("engine.terminal_message_state_failed", Err(error));
+            return;
+        }
+    };
+    let prompted = run_of(core, pane_id, id).is_some_and(|run| {
+        run.typing = false;
+        run.prompted
+    });
+    if changed && prompted {
+        delivered(core, id);
+    } else if changed && let Some(terminal) = instance_of(core, pane_id) {
+        core.rendered_views_mut().inbox.typed.insert(
+            pane_id.to_owned(),
+            Typed {
+                id: id.to_owned(),
+                terminal,
+                until_ms: now.saturating_add(TERMINAL_CONFIRM_MS),
+            },
+        );
+    }
+}
+
+/// Confirms a `typed` message of `terminal` as `delivered` when the next prompt hook arrives.
+pub(super) fn prompt_sent(core: &mut Core, terminal: &TerminalInstance) {
+    let inbox = &mut core.rendered_views_mut().inbox;
+    if let Some(run) = inbox.typing.get_mut(&terminal.pane_id) {
+        run.prompted |= run.terminal == *terminal;
+    }
+    let matches = core
+        .rendered_views()
+        .inbox
+        .typed
+        .get(&terminal.pane_id)
+        .is_some_and(|typed| typed.terminal == *terminal);
+    if !matches {
+        return;
+    }
+    let Some(typed) = core
+        .rendered_views_mut()
+        .inbox
+        .typed
+        .remove(&terminal.pane_id)
+    else {
+        return;
+    };
+    delivered(core, &typed.id);
+}
+
+fn delivered(core: &mut Core, id: &str) {
+    let step = StateChange {
+        from: State::Typed,
+        to: State::Delivered,
+        at_ms: core.now_ms(),
+        reason: None,
+        input_key: None,
+    };
+    errors::log_if_failed(
+        "engine.terminal_message_state_failed",
+        commit_state(core, id, &step).map(drop),
+    );
+}
+
+/// Advances confirmation timeouts and quiet re-arm looks for panes with waiting messages.
+pub(super) fn offer(core: &mut Core) {
+    let now = core.now_ms();
+    let expired: Vec<String> = core
+        .rendered_views()
+        .inbox
+        .typed
+        .iter()
+        .filter(|(_, typed)| now >= typed.until_ms)
+        .map(|(pane, _)| pane.clone())
+        .collect();
+    for pane_id in expired {
+        if let Some(typed) = core.rendered_views_mut().inbox.typed.remove(&pane_id) {
+            let step = StateChange {
+                from: State::Typed,
+                to: State::Unconfirmed,
+                at_ms: now,
+                reason: None,
+                input_key: None,
+            };
+            errors::log_if_failed(
+                "engine.terminal_message_state_failed",
+                commit_state(core, &typed.id, &step).map(drop),
+            );
+        }
+    }
+    if !types_messages(cfg!(windows)) {
+        return;
+    }
+    let waiting: Vec<String> = core
+        .rendered_views()
+        .inbox
+        .waiting
+        .iter()
+        .cloned()
+        .collect();
+    for pane_id in waiting {
+        offer_quiet_look(core, &pane_id, now);
+    }
+}
+
+fn quiet_due_ms(core: &Core, pane_id: &str) -> Option<(i64, At, u64)> {
+    if !eligible_pane(core, pane_id) {
+        return None;
+    }
+    // Also of a harness that was told to wait: an attempt failed on what its screen showed then.
+    let screen = current(core, pane_id).filter(|screen| screen.started)?;
+    let at = look::now_at(core, pane_id)?;
+    let last = core.rendered_views().inbox.quiet_looked.get(pane_id);
+    let quiet_at = match last {
+        Some((seen, when)) if *seen == at => when.saturating_add(SAME_SCREEN_MS),
+        Some((_, when)) => when.saturating_add(TERMINAL_QUIET_MS),
+        None => screen.last_input_ms.saturating_add(TERMINAL_QUIET_MS),
+    };
+    let rested = look::rests_until(core, pane_id).unwrap_or(0);
+    Some((quiet_at.max(rested), at, screen.changes))
+}
+
+fn offer_quiet_look(core: &mut Core, pane_id: &str, now: i64) {
+    let Some((due_ms, at, changes)) = quiet_due_ms(core, pane_id) else {
+        return;
+    };
+    if now < due_ms {
+        return;
+    }
+    let Some((sight_at, sight)) = sight(core, pane_id) else {
+        return;
+    };
+    if sight_at != at {
+        return;
+    }
+    core.rendered_views_mut()
+        .inbox
+        .quiet_looked
+        .insert(pane_id.to_owned(), (at, now));
+    let pane = pane_id.to_owned();
+    look_for_rest(
+        core,
+        format!("view.quiet:{pane_id}"),
+        sight,
+        move |core, seen, took| {
+            look::rest(core, &pane, took, 0);
+            if seen == Seen::Shown {
+                rested(core, &pane, at, changes);
+            }
+        },
+    );
+}
+
+/// Reports the next confirmation timeout or quiet re-arm look to the tick.
+pub(super) fn dues(core: &Core, next: &mut Next, now: i64) {
+    let inbox = &core.rendered_views().inbox;
+    for typed in inbox.typed.values() {
+        next.at_ms(now, typed.until_ms);
+    }
+    if !types_messages(cfg!(windows)) {
+        return;
+    }
+    for pane_id in &inbox.waiting {
+        if let Some((due_ms, _, _)) = quiet_due_ms(core, pane_id) {
+            next.at_ms(now, due_ms);
+        }
+    }
+}

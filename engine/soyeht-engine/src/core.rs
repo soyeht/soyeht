@@ -326,6 +326,8 @@ impl Core {
         crate::avatars::interrupt_builds(self);
         // A commit that was reading the folder when the engine stopped is asked for again.
         crate::moves::reconcile(self);
+        // Stored terminal messages left in flight are reconciled and waiting panes reloaded.
+        crate::rendered_view::reconcile_on_restart(self);
     }
 
     pub(crate) fn system_event(&mut self, method: &str, params: Value) -> Result<()> {

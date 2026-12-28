@@ -119,7 +119,7 @@ impl Terminal {
     }
 
     /// Draws the newest message pasted since the last time, as the harness does.
-    fn draw(&self, rig: &mut Rig) {
+    pub(super) fn draw(&self, rig: &mut Rig) {
         let typed = self.typed();
         let pastes = typed.matches("\u{1b}[201~").count();
         if pastes == self.drawn.swap(pastes, Ordering::SeqCst)
