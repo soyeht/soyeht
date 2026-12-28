@@ -28,6 +28,8 @@ idle, or descriptor handoff (outside v1).
   panes, ACP sessions (native ID, cwd, harness, version), ACP transcript
   (messages), the messages that wait for the harness of a terminal pane
   (`terminal_messages`: each with its state, kept for `terminalMessageTtlSec` after it ended),
+  the requests of a harness (`agent_requests`: an answered one is kept for a day, and for as long
+  as an answer of its pane waits to be sent),
   tasks, subitems, comments, attempts, loops, paired devices,
   events (append-only log with increasing IDs for reconnection and iPhone).
 - CBOR only where an append-only signed log already exists (`owner_events`);

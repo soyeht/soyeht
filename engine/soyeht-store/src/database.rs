@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 mod migrations;
 
-pub const SCHEMA_VERSION: u32 = 44;
+pub const SCHEMA_VERSION: u32 = 45;
 /// What the operation key of a message of `pane.view.say` starts with. The engine's orphan sweep
 /// leaves its intent for [`Store::prune`]: a message is never typed a second time while its key is
 /// remembered.
@@ -770,7 +770,9 @@ impl Store {
             "DELETE FROM pair_windows WHERE expires_unix<=?1",
             [Utc::now().timestamp()],
         )?;
-        crate::terminal_messages::prune(&tx, Utc::now().timestamp_millis())?;
+        let now_ms = Utc::now().timestamp_millis();
+        crate::terminal_messages::prune(&tx, now_ms)?;
+        crate::agents::prune_requests(&tx, now_ms)?;
         tx.commit()?;
         Ok(())
     }

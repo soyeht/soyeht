@@ -560,6 +560,11 @@ pub struct Decision {
     pub first: bool,
     pub result: Value,
 }
+/// How long an answered request stays in the database, matching idempotency receipts.
+const ANSWERED_REQUEST_KEPT_MS: i64 = 86_400 * 1_000;
+/// Most answered requests one prune pass deletes, so the engine's lock stays brief.
+const PRUNE_REQUEST_BATCH: i64 = 256;
+
 /// First answer wins inside the same transaction as its native response and
 /// public event. A rollback restores the open request, including its deadline.
 pub fn answer(change: &Change<'_>, id: &str, result: &Value) -> Result<Decision> {
@@ -572,14 +577,35 @@ pub fn answer(change: &Change<'_>, id: &str, result: &Value) -> Result<Decision>
         });
     }
     generation_matches(tx, &prior.pane_id, prior.generation)?;
+    // Once answered, nobody reads the request's deadline; expires_ms records when it was answered
+    // so Store::prune can delete it after a day.
     tx.execute(
-        "UPDATE agent_requests SET result=?1 WHERE request_id=?2 AND result IS NULL",
-        params![serde_json::to_string(result)?, id],
+        "UPDATE agent_requests SET result=?1,expires_ms=?2 WHERE request_id=?3 AND result IS NULL",
+        params![
+            serde_json::to_string(result)?,
+            chrono::Utc::now().timestamp_millis(),
+            id,
+        ],
     )?;
     Ok(Decision {
         first: true,
         result: result.clone(),
     })
+}
+
+/// Deletes answered requests older than a day whose pane has no pending outbox.
+pub(crate) fn prune_requests(connection: &Connection, now_ms: i64) -> Result<()> {
+    let before_ms = now_ms.saturating_sub(ANSWERED_REQUEST_KEPT_MS);
+    connection.execute(
+        "DELETE FROM agent_requests WHERE rowid IN (\
+            SELECT rowid FROM agent_requests \
+            WHERE result IS NOT NULL AND expires_ms<?1 \
+              AND NOT EXISTS (SELECT 1 FROM agent_outbox WHERE agent_outbox.pane_id=agent_requests.pane_id) \
+            ORDER BY expires_ms LIMIT ?2\
+        )",
+        params![before_ms, PRUNE_REQUEST_BATCH],
+    )?;
+    Ok(())
 }
 
 pub fn start_effect(change: &Change<'_>, id: &str, metadata: &Value) -> Result<()> {

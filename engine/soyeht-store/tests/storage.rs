@@ -541,3 +541,87 @@ fn segments_rotate_and_retention_removes_only_whole_old_segments() {
         }]
     );
 }
+
+fn native_req(id: &str, pane: &str, seq: u64, exp: i64) -> soyeht_store::agents::NativeRequest {
+    soyeht_store::agents::NativeRequest {
+        request_id: id.into(),
+        pane_id: pane.into(),
+        generation: 1,
+        source_seq: seq,
+        native_id: json!(seq),
+        method: "fs/read_text_file".into(),
+        params: json!({}),
+        public: json!({}),
+        expires_ms: exp,
+        result: None,
+    }
+}
+
+#[test]
+fn answered_requests_are_pruned_after_a_day_when_the_outbox_is_empty() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    support::seed_agent_panes(&mut store, &["a", "b"]);
+    support::commit(&mut store, "reqs", |tx| {
+        for (id, pane, seq, exp) in [
+            ("old", "a", 1, 100),
+            ("fresh", "a", 2, 100),
+            ("open", "a", 3, 0),
+            ("queued", "b", 1, 100),
+        ] {
+            soyeht_store::agents::receive(tx, &native_req(id, pane, seq, exp))?;
+        }
+        for id in ["old", "fresh", "queued"] {
+            soyeht_store::agents::answer(tx, id, &json!({"ok":true}))?;
+        }
+        let out = soyeht_store::agents::Outgoing {
+            operation_key: "out-b".into(),
+            pane_id: "b".into(),
+            generation: 1,
+            instance_id: "i".into(),
+            supervisor_id: "s".into(),
+            bytes: b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n".to_vec(),
+            accepted_bytes: 0,
+            attempt: 0,
+        };
+        soyeht_store::agents::enqueue(tx, &out)
+    });
+    let sql = "UPDATE agent_requests SET expires_ms=0 WHERE request_id IN ('old','queued')";
+    store.connection().execute(sql, []).unwrap();
+    store.prune().unwrap();
+    let kept = |id| soyeht_store::agents::request(&store, id).unwrap().is_some();
+    assert_eq!(
+        [kept("old"), kept("fresh"), kept("open"), kept("queued")],
+        [false, true, true, true]
+    );
+}
+
+#[test]
+fn migration_from_v44_indexes_answered_requests_and_dates_max_expiry() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    support::seed_agent_panes(&mut store, &["a"]);
+    support::commit(&mut store, "wait", |tx| {
+        soyeht_store::agents::receive(tx, &native_req("wait", "a", 1, i64::MAX))?;
+        soyeht_store::agents::answer(tx, "wait", &json!({"ok":true}))
+    });
+    drop(store);
+    let sql = "DROP INDEX agent_requests_answered;\
+               UPDATE agent_requests SET expires_ms=9223372036854775807 WHERE request_id='wait';\
+               PRAGMA user_version=44;";
+    profile.connection().execute_batch(sql).unwrap();
+    let store = profile.store();
+    let req = soyeht_store::agents::request(&store, "wait")
+        .unwrap()
+        .unwrap();
+    assert!(req.expires_ms < i64::MAX);
+    let idx: i64 = store
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='agent_requests_answered'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(idx, 1);
+}
