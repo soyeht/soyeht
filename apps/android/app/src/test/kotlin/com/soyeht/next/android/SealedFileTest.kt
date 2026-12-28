@@ -8,7 +8,6 @@ import java.security.ProviderException
 import javax.crypto.AEADBadTagException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -40,7 +39,7 @@ class SealedFileTest {
     fun whatIsSavedIsLoadedAndNothingIsLeftBesideIt() {
         val sealer = Fake()
         store(sealer).save("key and token")
-        assertEquals("key and token", store(sealer).load())
+        assertEquals(SealedLoad.Loaded("key and token"), store(sealer).load())
         assertEquals(listOf("access.bin"), folder.root.list()!!.toList())
         assertFalse(logged.joinToString().contains("token"))
     }
@@ -57,7 +56,7 @@ class SealedFileTest {
             // The caller tells the person.
         }
         sealer.sealing = null
-        assertEquals("first", store(sealer).load())
+        assertEquals(SealedLoad.Loaded("first"), store(sealer).load())
         assertEquals(listOf("access.bin"), folder.root.list()!!.toList())
     }
 
@@ -66,12 +65,12 @@ class SealedFileTest {
         val sealer = Fake()
         store(sealer).save("first")
         store(sealer).save("second")
-        assertEquals("second", store(sealer).load())
+        assertEquals(SealedLoad.Loaded("second"), store(sealer).load())
     }
 
     @Test
-    fun nothingSavedIsNull() {
-        assertNull(store(Fake()).load())
+    fun nothingSavedIsNone() {
+        assertEquals(SealedLoad.None, store(Fake()).load())
     }
 
     @Test
@@ -81,7 +80,7 @@ class SealedFileTest {
             val sealer = Fake()
             store(sealer).save("secret")
             sealer.opening = failure
-            assertNull(failure.javaClass.simpleName, store(sealer).load())
+            assertEquals(failure.javaClass.simpleName, SealedLoad.Lost, store(sealer).load())
             assertFalse(failure.javaClass.simpleName, file().exists())
         }
         assertTrue(logged.all { it.startsWith("saved access cannot be read again: ") })
@@ -90,7 +89,7 @@ class SealedFileTest {
     @Test
     fun aFileThatIsNotBase64IsDropped() {
         file().writeText("notbase64!!")
-        assertNull(store(Fake()).load())
+        assertEquals(SealedLoad.Lost, store(Fake()).load())
         assertFalse(file().exists())
     }
 
@@ -101,10 +100,10 @@ class SealedFileTest {
             val sealer = Fake()
             store(sealer).save("secret")
             sealer.opening = failure
-            assertNull(failure.javaClass.simpleName, store(sealer).load())
+            assertEquals(failure.javaClass.simpleName, SealedLoad.Unreadable, store(sealer).load())
             assertTrue(failure.javaClass.simpleName, file().exists())
             sealer.opening = null
-            assertEquals("secret", store(sealer).load())
+            assertEquals(SealedLoad.Loaded("secret"), store(sealer).load())
         }
         assertTrue(logged.all { it.startsWith("saved access cannot be read now: ") })
     }
@@ -114,7 +113,18 @@ class SealedFileTest {
         val sealer = Fake()
         store(sealer).save("secret")
         store(sealer).forget()
-        assertNull(store(sealer).load())
+        assertEquals(SealedLoad.None, store(sealer).load())
         assertTrue(folder.root.list()!!.isEmpty())
+    }
+
+    @Test
+    fun savedAccessStateTellsApartNoneLostUnreadableAndLoaded() {
+        assertEquals(SavedAccessOutcome(), savedAccessState(SealedLoad.None))
+        assertEquals(SavedAccessOutcome(credential = "tok"), savedAccessState(SealedLoad.Loaded("tok")))
+        assertEquals(
+            SavedAccessOutcome(failure = "This phone can no longer read its saved access. Pair again."),
+            savedAccessState(SealedLoad.Lost),
+        )
+        assertEquals(SavedAccessOutcome(unreadable = true), savedAccessState(SealedLoad.Unreadable))
     }
 }
