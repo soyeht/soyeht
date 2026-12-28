@@ -20,7 +20,7 @@ write (ADR 0205), and a harness that Soyeht starts has the message tools (R9). A
 harness runs is refused (H6, ADR 0223; not on Windows). The needs-you list of the Mac, and of the Windows and Linux
 app, lists a terminal harness by the state it reports (contract 24, section 1.1). The engine stores a message for a
 terminal pane before it answers the sender (R19), in the order of acceptance, with a bound for the pane and one for
-each sender (contract 08), and keeps it across a restart. On macOS and Linux it types the message into a harness
+each sender (contract 08), and keeps it across a restart. It types the message into a harness
 that Soyeht started and whose turns and questions the hooks tell (R11, R12): at once when the harness waits, else at
 the turn's end or when the screen shows the empty prompt again (R16), one message for each turn (R20). On macOS and
 Linux it also types into a harness started by hand in a verified shell (`zsh` 5.9+ or `bash` 5.3+, H10) when H2
@@ -48,9 +48,14 @@ that draws its input line in another way matches nothing, so its message waits. 
 shell is not seen (H10): between it and the paste stands only the guarded write, which a harness that ends in that
 moment still passes.
 
-**Not built:** the hand-started reply line (H6), OpenCode's prompt shape and bracketed-paste proof, a Soyeht-started
-harness without turn hooks (R17), the hand-over at a turn's end (section 7), the retry (R22), typing and the check of
-H6 on Windows, and the rest of this contract.
+On Windows Codex gets no hooks from Soyeht (contract 28, section 5), so one that Soyeht started there is typed into by
+the rules of a harness started by hand, H2 to H4, with what it reports of itself. Its pane runs the harness and no
+shell, so H10 asks nothing of it. A harness started by hand on Windows is held, and the person pastes: no shell there
+was seen to keep a paste on its line (section 12.2).
+
+**Not built:** the hand-started reply line (H6), OpenCode's prompt shape and bracketed-paste proof, the other
+Soyeht-started harnesses without turn hooks (R17), the hand-over at a turn's end (section 7), the retry (R22), typing
+into a harness started by hand and the check of H6 on Windows, and the rest of this contract.
 
 The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
 Each lands in `contracts/protocol.json` with the code that implements it, additively (ADR 0161;
@@ -616,26 +621,27 @@ program; until then it is held, and the person pastes.
 
 | Harness | Turn hooks | Prompt hook | How "waits" is known | Receives | Confirmed by | Sends | Verified by |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | its launch, all three systems | yes | hooks, ready start, and the witness | macOS and Linux: typed, and handed over at a turn's end; **Windows: held**, until the runs named below pass there | a sign of the continued turn, the prompt hook or the record | MCP server | a test VM with a stand-in model, all three systems |
-| Codex | its launch, macOS and Linux, after the person trusts them once | yes, where hooks run | hooks and the witness; before a hook spoke, R17 | typed on macOS and Linux, and handed over if the hand-back probe confirms it; **held on Windows** until the hook line is proven there | the prompt hook or the record | MCP server | a test VM with a stand-in model, macOS and Linux |
+| Claude Code | its launch, all three systems | yes | hooks, ready start, and the witness | typed; handed over at a turn's end, on Windows once the probe below passes there | a sign of the continued turn, the prompt hook or the record | MCP server | a test VM with a stand-in model, all three systems |
+| Codex | its launch, macOS and Linux, after the person trusts them once | yes, where hooks run | hooks and the witness; before a hook spoke, R17 | typed, on Windows by its reports; handed over on macOS and Linux if the hand-back probe confirms it | the prompt hook or the record; on Windows nothing, so `unconfirmed` (H4) | MCP server | a test VM with a stand-in model, macOS and Linux |
 | OpenCode | none | no | record and witness | typed once its prompt shape is captured and its paste fact entered | the record | `soyeht message` from its shell tool, once seen | a test VM in a scratch home |
 | Cursor Agent | a launch could give them (read, never run) | not proven | not proven | held until captured | nothing proven | not proven | a signed-in session on a test VM |
 | Antigravity | none | no | record and witness; no interactive session seen | held until captured | the record, not proven | `soyeht message`, under its default sandbox if seen | a signed-in session on a test VM |
 
 On Windows the harnesses whose hook is one command line get none, so they have neither turn hooks
-nor, for those bound by a hook, a record to read: the screen witness alone types nothing for them
-(R17 asks for both), and they are held.
+nor, for those bound by a hook, a record to read. The screen witness alone types nothing for them
+(R17 asks for both). Codex reports its state, which takes the place of the record; one that reports
+nothing is held.
 
 On Windows a bracketed paste passes through ConPTY to a program that reads VT input (the spike, section 6,
 Windows 11 24H2). The header's `→` and `·` were once seen to arrive there as other characters. On 2026-12-22
 that was not reproduced: typed and pasted through the real engine on build 26300, they reached Claude Code
 2.1.296 and OpenCode 1.18.30 as written, and the first result was probably the rig's (same document,
-"Correction"). Build 26100 was not run again. What is still missing there is a whole message typed **under the
-gate**, with the empty-prompt shape captured on Windows. Until that run, automatic delivery **by typing** on
-Windows is `held` with the reason `unverified`. **If the probe of the turn-end hand-back passes on Windows**
-(it was run on another system), a message that the hand-over can carry to a Claude Code with its hooks is
-`waiting` with the reason `turn_end` instead, so an idle one receives it only at the end of its next turn. An
-older Windows console host is not measured.
+"Correction"). On 2026-12-28 whole messages were typed under the gate, on build 26300 (ARM) with a stand-in model,
+into Claude Code 2.1.354 and Codex 0.179.0 that Soyeht had started: at the empty prompt, at the end of a turn that ran
+when the message came, and, with a draft in the input line, only once the draft was gone. Each arrived whole, `→` and
+`·` included, and one Enter submitted it. Build 26100, an x64 machine and an older Windows console host are not
+measured. **If the probe of the turn-end hand-back passes on Windows** (it was run on another system), it is enabled
+there as well.
 
 ### 12.2 Started by hand
 
@@ -654,8 +660,9 @@ H10. The rows on `PATH` wait for the engine to put `soyeht` there (H6).
 | Codex, Linux | its reports, no answer needed: **seen**, plain `codex` included: each pane gets only its own (contract 05, section 3.1) | typed (H2) | no: its default sandbox refuses the socket, and a command of plain `codex` carries another pane's binding and is refused (H6) | its shape is captured, and A18 passes with it |
 | OpenCode, Linux | its reports, no answer needed: **seen** | typed (H2) | `soyeht message`: not seen | its shape is captured, its paste fact entered, and A18 passes with it |
 | the same three, macOS | the same reports, **not run** there | held | as on Linux, once `soyeht` is on the `PATH` | the same reports are seen in a real pane on macOS, then as on Linux |
-| Claude Code, Windows | **not run**; may stay silent there (ADR 0211) | held | not seen, once `soyeht` is on the `PATH` | the four points of ADR 0211 pass on builds 26100 and 26300, then W below |
-| Codex and OpenCode, Windows | **not run**; depends only on the reports passing through the console | held | as Claude Code, Windows; Codex as on Linux | W below |
+| Claude Code, Windows | nothing: it asks, and the engine does not answer there (ADR 0211) | held, `by_hand` | not seen, once `soyeht` is on the `PATH` | the answer of ADR 0211 is measured there, then W below |
+| Codex, Windows | its reports: **seen** through the console, byte for byte | held | as on Linux | point 5 of W below |
+| OpenCode, Windows | **not run**; depends only on the reports passing through the console | held | as Claude Code, Windows | W below |
 | Cursor Agent and Antigravity, every system | nobody has seen them report | held, `by_hand` | not proven | a signed-in session shows whether they report |
 
 **W, what the measurement on Windows must show**, on builds 26100 and 26300:
@@ -671,6 +678,11 @@ H10. The rows on `PATH` wait for the engine to put `soyeht` there (H6).
 
 Until then a message to a harness started by hand on Windows is `held` with the reason `unverified`, or `by_hand`
 when it does not report.
+
+Measured on 2026-12-28 on build 26300 (ARM) only: Codex 0.179.0 passes point 1 with the ending it uses (`ESC \`), and
+the input lines of Claude Code 2.1.354 and Codex 0.179.0 pass point 3 empty, with a paste and with a draft. On point 5,
+`cmd.exe` and Windows PowerShell 5.1 both **run the first line** of a paste of two lines, so neither joins the list.
+Point 2, PowerShell 7 and build 26100 are not measured.
 
 ## 13. Security
 

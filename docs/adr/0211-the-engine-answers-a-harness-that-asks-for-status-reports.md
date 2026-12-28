@@ -148,6 +148,9 @@ Windows**. The measurement must show, on builds 26100 and 26300:
 
 If 2 or 3 fails, Claude Code started by hand has no state on Windows, and its messages are held.
 
+Seen since, on 2026-12-28 on build 26300 (ARM): the reports of Codex 0.179.0, which end in `ESC \`, and the question of
+Claude Code 2.1.354, which ends in a bell, reach the engine as the programs wrote them. Points 2 to 4 are not measured.
+
 ## What a forged question can do
 
 Any program can print the question. The answer goes out only while a harness that needs it is in front, once for

@@ -179,10 +179,9 @@ pub(super) fn start(
 }
 
 /// Whether the launch of `harness` gives it hooks that tell when a prompt is sent and when a turn
-/// ends, on a system where the header of a message is known to reach its prompt as it was typed: on
-/// Windows its arrow and dot were seen to arrive as other characters.
+/// ends.
 pub(crate) fn tells_turns(harness: &str) -> bool {
-    LINE_HOOKS && matches!(harness, CLAUDE_HARNESS_ID | CODEX)
+    harness == CLAUDE_HARNESS_ID || (LINE_HOOKS && harness == CODEX)
 }
 
 /// The launches that went without a server they could have had: logged at the first and at each

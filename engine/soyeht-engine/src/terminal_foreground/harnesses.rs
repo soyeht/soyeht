@@ -164,6 +164,7 @@ pub(super) const KNOWN: [Known; 6] = [
 pub(crate) enum System {
     Linux,
     MacOs,
+    Windows,
     Other,
 }
 
@@ -172,6 +173,8 @@ impl System {
         Self::Linux
     } else if cfg!(target_os = "macos") {
         Self::MacOs
+    } else if cfg!(windows) {
+        Self::Windows
     } else {
         Self::Other
     };
@@ -183,6 +186,7 @@ const HAND_STARTED_ENABLED: &[(&str, System)] = &[
     (registry_id(0), System::MacOs),
     (registry_id(1), System::Linux),
     (registry_id(1), System::MacOs),
+    (registry_id(1), System::Windows),
     (registry_id(3), System::Linux),
     (registry_id(3), System::MacOs),
 ];

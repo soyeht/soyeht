@@ -69,7 +69,7 @@ fn working(core: &mut Core, pane_id: &str, pid: u32, began: bool) {
         record(core, &late.id, State::NeedsYou, State::Unconfirmed);
         return;
     }
-    if began && !super::is_soyeht_started(core, pane_id) {
+    if began && !super::told_by_hooks(core, pane_id) {
         paste::taken(core, pane_id, State::Unconfirmed);
     }
 }

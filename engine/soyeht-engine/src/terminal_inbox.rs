@@ -92,15 +92,16 @@ pub(crate) fn refusal(pane: &Pane) -> &'static str {
 /// to paste, or none when something tells it whether the harness waits (contract 29, H5).
 pub(crate) fn held(core: &Core, pane: &Pane) -> Option<AgentMessageReason> {
     match terminal_harness::started(core, pane) {
-        Some(harness) => {
-            (!terminal_harness::tells_turns(harness)).then_some(AgentMessageReason::Unverified)
-        }
-        None => held_by_hand(core, pane),
+        Some(harness) if terminal_harness::tells_turns(harness) => None,
+        // The harness is the pane's own process, so no shell is left to run a paste when it ends.
+        Some(_) => held_by_reports(core, pane, true).map(|_| AgentMessageReason::Unverified),
+        None => held_by_reports(core, pane, false),
     }
 }
 
-/// The `held` rows of contract 29, H5, in their order, for a harness started by hand.
-fn held_by_hand(core: &Core, pane: &Pane) -> Option<AgentMessageReason> {
+/// The `held` rows of contract 29, H5, in their order, for a harness known only by its reports.
+/// `no_shell` says that none is behind it.
+fn held_by_reports(core: &Core, pane: &Pane, no_shell: bool) -> Option<AgentMessageReason> {
     if !core.supervisor().is_ok_and(|link| link.guards_input()) {
         return Some(AgentMessageReason::ByHand);
     }
@@ -119,7 +120,11 @@ fn held_by_hand(core: &Core, pane: &Pane) -> Option<AgentMessageReason> {
     {
         return Some(AgentMessageReason::Unverified);
     }
-    if reported.through_shell || !terminal_foreground::shell_verified(core, &pane.pane_id) {
+    // The versions of H10 were read on Linux and macOS.
+    let shell_keeps_a_paste = !cfg!(windows)
+        && !reported.through_shell
+        && terminal_foreground::shell_verified(core, &pane.pane_id);
+    if !no_shell && !shell_keeps_a_paste {
         return Some(AgentMessageReason::Unverified);
     }
     None
@@ -146,7 +151,7 @@ pub(crate) fn arrival(
             Some(AgentMessageReason::Behind),
         );
     }
-    if terminal_harness::started(core, pane).is_some() {
+    if terminal_harness::told_by_hooks(core, pane) {
         if rendered_view::holds_question(core, &pane.pane_id) {
             return (
                 AgentMessageDelivery::Waiting,
@@ -161,11 +166,14 @@ pub(crate) fn arrival(
             Some(AgentMessageReason::Busy),
         );
     }
-    arrival_by_hand(core, pane)
+    arrival_by_reports(core, pane)
 }
 
-/// The non-held rows of H5 for a hand-started harness, after `held` and `behind`.
-fn arrival_by_hand(core: &Core, pane: &Pane) -> (AgentMessageDelivery, Option<AgentMessageReason>) {
+/// The non-held rows of H5 for a harness known by its reports, after `held` and `behind`.
+fn arrival_by_reports(
+    core: &Core,
+    pane: &Pane,
+) -> (AgentMessageDelivery, Option<AgentMessageReason>) {
     let Some(reported) = terminal_status::live_report(core, &pane.pane_id) else {
         return (AgentMessageDelivery::Held, Some(AgentMessageReason::ByHand));
     };
