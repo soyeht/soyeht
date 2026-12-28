@@ -46,12 +46,8 @@ impl Replies {
         streaming: bool,
         pages: usize,
     ) -> markdown::Shown {
-        let blocks = self.cache.blocks(owner, text, streaming, self.dialect);
-        if streaming {
-            markdown::shown_tail(&blocks, pages)
-        } else {
-            markdown::shown(&blocks, pages)
-        }
+        self.cache
+            .shown(owner, text, streaming, self.dialect, pages)
     }
 
     /// The blocks of the Markdown preview of the file an editor pane shows.
@@ -79,6 +75,7 @@ struct Draw<'a> {
     ink: u32,
     owner: &'a str,
     opens: Opens<'a>,
+    shown: Option<&'a markdown::Shown>,
     paragraphs: usize,
     codes: usize,
 }
@@ -105,9 +102,11 @@ impl Opens<'_> {
     }
 }
 
-/// The blocks of one message, in `ink`. `owner` names the message, for its links.
+/// The blocks of one message, in `ink`. `owner` names the message, for its links. `shown` is the
+/// part of the message the blocks are, which knows the whole text of a code block it cuts.
 pub(super) fn reply(
     blocks: &[Block],
+    shown: Option<&markdown::Shown>,
     owner: &str,
     palette: &'static Palette,
     ink: u32,
@@ -118,6 +117,7 @@ pub(super) fn reply(
         ink,
         owner,
         opens,
+        shown,
         paragraphs: 0,
         codes: 0,
     };
@@ -143,13 +143,21 @@ fn block(block: &Block, draw: &mut Draw) -> AnyElement {
         Block::Paragraph(runs) => text(runs, false, draw).w_full().into_any_element(),
         Block::Heading { runs, .. } => text(runs, true, draw).w_full().into_any_element(),
         Block::Code { text, .. } => {
-            let key = markdown::code_key(draw.owner, draw.codes);
+            let index = draw.codes;
+            let key = markdown::code_key(draw.owner, index);
             draw.codes += 1;
             let selectable = Selectable::plain(key.clone(), text.clone(), palette);
+            let copy_text = draw
+                .shown
+                .and_then(|shown| shown.full_code(index))
+                .map_or_else(
+                    || SharedString::from(text.clone()),
+                    |full| SharedString::from(Arc::clone(full)),
+                );
             copyable(
                 code_well(selectable, palette).text_color(rgb(draw.ink)),
                 &key,
-                text.clone(),
+                copy_text,
                 COPY_CODE,
                 pane_interior::CARD_PADDING,
                 palette,
@@ -371,7 +379,7 @@ mod tests {
             }])];
             let palette = crate::theme::ThemeName::DEFAULT.palette();
             let opens = Opens::Links(&self.browser, None);
-            reply(&blocks, "m", palette, palette.ink, opens)
+            reply(&blocks, None, "m", palette, palette.ink, opens)
         }
     }
 

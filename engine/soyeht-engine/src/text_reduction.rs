@@ -26,6 +26,35 @@ fn removed(categories: CodePointMapDataBorrowed<'_, GeneralCategory>, character:
         )
 }
 
+fn escaped(categories: CodePointMapDataBorrowed<'_, GeneralCategory>, character: char) -> bool {
+    !matches!(character, '\n' | '\t' | '\u{200C}' | '\u{200D}')
+        && matches!(
+            categories.get(character),
+            GeneralCategory::Control | GeneralCategory::Format
+        )
+}
+
+/// `text` with control and format characters (bidirectional controls, zero-width space, word
+/// joiner, byte-order mark and the like) shown as `\u{XXXX}`. Newline, tab, a carriage return
+/// before a line feed, and the zero-width joiners stay as they are.
+pub(crate) fn visible(text: &str) -> String {
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let mut shown = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\r' && characters.peek() == Some(&'\n') {
+            shown.push('\r');
+        } else if escaped(categories, character) {
+            use std::fmt::Write;
+            // ignored: writing to a `String` is infallible.
+            let _ = write!(shown, "\\u{{{:04X}}}", u32::from(character));
+        } else {
+            shown.push(character);
+        }
+    }
+    shown
+}
+
 /// `text` without controls (the 8-bit ones included), format characters (bidirectional and
 /// zero-width ones, the tag block), private-use and unassigned code points. A carriage return,
 /// alone or before a line feed, becomes one newline. Newline and tab stay.
@@ -131,6 +160,21 @@ mod tests {
         assert_eq!(name(&spaced), "n".repeat(limits::AGENT_NAME_CHARS - 1));
         let wide = "世".repeat(limits::AGENT_NAME_CHARS + 1);
         assert_eq!(name(&wide).chars().count(), limits::AGENT_NAME_CHARS);
+    }
+
+    #[test]
+    fn visible_escapes_controls_bidi_and_invisibles_but_keeps_newlines_tabs_and_joiners() {
+        assert_eq!(
+            visible("a\u{202E}b\u{2066}c\u{200E}d\u{200F}e\u{061C}f"),
+            "a\\u{202E}b\\u{2066}c\\u{200E}d\\u{200F}e\\u{061C}f"
+        );
+        assert_eq!(
+            visible("a\u{1B}[31mb\rc\r\nd\te\u{200B}f\u{2060}g\u{FEFF}h"),
+            "a\\u{001B}[31mb\\u{000D}c\r\nd\te\\u{200B}f\\u{2060}g\\u{FEFF}h"
+        );
+        // Zero-width joiners stay for scripts and emoji sequences.
+        let joined = "\u{1F468}\u{200D}\u{1F469} \u{0645}\u{06CC}\u{200C}\u{062E}";
+        assert_eq!(visible(joined), joined);
     }
 
     #[test]

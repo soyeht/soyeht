@@ -61,12 +61,14 @@ struct WritingAssetImage: View {
 /// The text view of a writing surface: Command-B and Command-I format the selection, and a
 /// pasted or dropped image goes to `imageHandler` first.
 @MainActor final class WritingImagePasteTextView: WritingDocumentTextView {
-  var imageHandler: ((NSPasteboard) -> Bool)?
+  var imageHandler: ((NSPasteboard, Bool) -> Bool)?
   var writingFormatShortcutHandler: ((WritingFormatKind) -> Void)?
 
   /// Accepts images pasted or dropped on a document of `engine`; `insert` returns whether it
   /// took them.
-  func acceptImages(for engine: EngineClient, _ insert: @escaping (NSPasteboard) -> Bool) {
+  func acceptImages(
+    for engine: EngineClient, _ insert: @escaping (NSPasteboard, Bool) -> Bool
+  ) {
     registerForDraggedTypes([.png, .tiff, .fileURL])
     documentEngine = engine
     imageHandler = insert
@@ -89,12 +91,12 @@ struct WritingAssetImage: View {
   }
 
   override func paste(_ sender: Any?) {
-    if imageHandler?(NSPasteboard.general) == true { return }
+    if isEditable, imageHandler?(NSPasteboard.general, false) == true { return }
     super.paste(sender)
   }
 
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    if imageHandler?(sender.draggingPasteboard) == true { return true }
+    if isEditable, imageHandler?(sender.draggingPasteboard, true) == true { return true }
     return super.performDragOperation(sender)
   }
 }
@@ -104,19 +106,23 @@ enum WritingImageInsertion {
   /// pane is on screen. Returns false when the pasteboard holds no image, so the view can paste it
   /// as text.
   @MainActor static func insert(
-    from pasteboard: NSPasteboard, caret: EditorCaretKeeper, client: EngineClient, fileId: String,
-    at selection: @escaping @MainActor () -> SoyehtProtocol.TextRange?
+    from pasteboard: NSPasteboard, isDrop: Bool, caret: EditorCaretKeeper, client: EngineClient,
+    fileId: String, at selection: @escaping @MainActor () -> SoyehtProtocol.TextRange?
   ) -> Bool {
-    guard let image = NSImage(pasteboard: pasteboard) else { return false }
+    let content = AgentPasteboardContent(pasteboard: pasteboard)
+    guard content.takesWritingImage(isDrop: isDrop),
+      let image = NSImage(pasteboard: pasteboard)
+    else { return false }
+    let notice = content.extraWritingImagesNotice
     let key: EditorCaretKeeper.Key = {
-      insert(image, client: client, fileId: fileId, at: selection)
+      insert(image, notice: notice, client: client, fileId: fileId, at: selection)
     }
     if !client.keeps(key, for: caret) { key() }
     return true
   }
 
   @MainActor private static func insert(
-    _ image: NSImage, client: EngineClient, fileId: String,
+    _ image: NSImage, notice: String?, client: EngineClient, fileId: String,
     at selection: () -> SoyehtProtocol.TextRange?
   ) {
     guard let range = selection() else { return }
@@ -128,6 +134,7 @@ enum WritingImageInsertion {
     client.perform {
       _ = try await client.formatWritingDocument(
         fileId: fileId, range: range, kind: .image, image: attachment)
+      if let notice { client.problem = notice }
     }
   }
 }

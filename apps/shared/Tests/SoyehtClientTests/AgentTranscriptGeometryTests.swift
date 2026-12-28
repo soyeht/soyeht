@@ -505,14 +505,14 @@ private struct Scroller {
   let input = TranscriptPersonInput()
   let scroll = NSObject()
   input.liveScroll(ObjectIdentifier(scroll), began: true, at: 10)
-  input.holdScroller(at: 10)
+  input.holdPointer(at: 10)
   input.forget()
   #expect(!input.isActive(at: 60, buttonsDown: true))
 }
 
 @MainActor @Test func aPressedScrollerIsThePersonsWhileTheButtonIsDown() {
   let input = TranscriptPersonInput()
-  input.holdScroller(at: 10)
+  input.holdPointer(at: 10)
   #expect(input.isActive(at: 30, buttonsDown: true))
   // Released: the offset the drag moved is still reported for a moment.
   #expect(input.isActive(at: 30.1, buttonsDown: false))

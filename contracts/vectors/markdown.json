@@ -716,6 +716,30 @@
     "blocks": [{"type": "paragraph", "inlines": [{"text": "http://good.test/a", "link": "https://good.test/b/"}]}]
   },
   {
+    "name": "a link whose words hold an address of another host loses the link",
+    "markdown": "[open (https://good.test/a) now](https://evil.test/b)",
+    "streaming": false,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "open (https://good.test/a) now"}]}]
+  },
+  {
+    "name": "one address of another host among the words is enough to lose the link",
+    "markdown": "[https://evil.test/b or HTTPS://good.test](https://evil.test/b)",
+    "streaming": false,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "https://evil.test/b or HTTPS://good.test"}]}]
+  },
+  {
+    "name": "an address of another host that touches one of the same host is seen too",
+    "markdown": "[https://evil.test/b,https://good.test](https://evil.test/b)",
+    "streaming": false,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "https://evil.test/b,https://good.test"}]}]
+  },
+  {
+    "name": "a link whose words hold an address of the same host stays a link",
+    "markdown": "[see (https://good.test/a), please](https://good.test/b/)",
+    "streaming": false,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "see (https://good.test/a), please", "link": "https://good.test/b/"}]}]
+  },
+  {
     "name": "streaming: a four-backtick fence is not closed by three backticks",
     "markdown": "````md\n```sh\nls\n```\n**note",
     "streaming": true,

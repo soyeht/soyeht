@@ -309,6 +309,7 @@ impl Workbench {
                 field.update(cx, |field, _| field.style(palette, "Name"));
                 label
                     .min_w(px(desktop::RENAME_FIELD_MIN_WIDTH))
+                    .own_press()
                     .child(field)
             }
             None => name_label(label, shown, text.name_width, palette),

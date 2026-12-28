@@ -21,7 +21,7 @@ import SwiftUI
   private var lastInput: TimeInterval = -.infinity
   /// The scroll views a live scroll was heard to begin in and not yet to end in.
   private var liveScrolls: Set<ObjectIdentifier> = []
-  private var holdsScroller = false
+  private var holdsPointer = false
 
   func note(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
     lastInput = now
@@ -44,23 +44,24 @@ import SwiftUI
   /// Nobody watches any more: an end that was not heard must not hold the pin released.
   func forget() {
     liveScrolls = []
-    holdsScroller = false
+    holdsPointer = false
   }
 
-  /// The scroller was pressed: the drag that follows is tracked without events this can see.
-  func holdScroller(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
-    holdsScroller = true
+  /// The pointer holds the transcript still while the button stays down: dragging the scroller
+  /// (tracked without events this can see) or dragging to select text while a reply streams in.
+  func holdPointer(at now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+    holdsPointer = true
     note(at: now)
   }
 
   func isActive(
     at now: TimeInterval = ProcessInfo.processInfo.systemUptime, buttonsDown: Bool
   ) -> Bool {
-    if holdsScroller && !buttonsDown {
-      holdsScroller = false
+    if holdsPointer && !buttonsDown {
+      holdsPointer = false
       note(at: now)
     }
-    return holdsScroller || !liveScrolls.isEmpty || now - lastInput < Self.lingering
+    return holdsPointer || !liveScrolls.isEmpty || now - lastInput < Self.lingering
   }
 
   var isActiveNow: Bool {
@@ -144,6 +145,7 @@ import SwiftUI
       monitor = nil
       observers.forEach(NotificationCenter.default.removeObserver)
       observers = []
+      selects = false
       input.forget()
     }
 
@@ -230,12 +232,12 @@ import SwiftUI
         guard selects else { return false }
         let hit = window.contentView?.superview?.hitTest(event.locationInWindow)
         if let scroll = (hit as? NSScroller)?.superview as? NSScrollView, isTranscript(scroll) {
-          input.holdScroller()
+          input.holdPointer()
         }
-      // A selection dragged past the top or bottom edge scrolls the transcript with it; one
-      // that stays inside moves nothing.
+      // A drag that began in the transcript selects its text (or scrolls past an edge): hold the
+      // transcript still until the button is let go so streaming chunks do not pull text away.
       case .leftMouseDragged:
-        if selects && (point.y < bounds.minY || point.y > bounds.maxY) { input.note() }
+        if selects { input.holdPointer() }
       default: break
       }
       return false

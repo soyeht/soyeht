@@ -83,10 +83,10 @@ extension WritingTextCoordinator where TextView: HostFileTextView {
 extension WritingTextCoordinator where TextView == WritingImagePasteTextView {
   /// Puts a pasted or dropped image in the document, at the selection.
   func acceptImages() {
-    textView.acceptImages(for: client) { [weak self] pasteboard in
+    textView.acceptImages(for: client) { [weak self] pasteboard, isDrop in
       guard let self else { return false }
       return WritingImageInsertion.insert(
-        from: pasteboard, caret: caret, client: client, fileId: fileId
+        from: pasteboard, isDrop: isDrop, caret: caret, client: client, fileId: fileId
       ) { [weak self] in self.flatMap { $0.text.wireRange($0.textView.selectedRange()) } }
     }
   }

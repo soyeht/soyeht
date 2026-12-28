@@ -272,6 +272,7 @@ impl Workbench {
             return field.clone();
         }
         let field = new_field(self.theme.palette(), cx);
+        field.update(cx, |field, _| field.allow_attachments());
         let owner = pane_id.to_owned();
         cx.subscribe(
             &field,

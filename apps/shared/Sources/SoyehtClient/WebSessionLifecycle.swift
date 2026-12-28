@@ -34,7 +34,9 @@ public enum WebNavigationPolicy {
   public static func allowedWebURL(_ raw: String) -> URL? {
     guard let components = URLComponents(string: raw),
       let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
-      components.host?.isEmpty == false
+      components.host?.isEmpty == false,
+      // The engine holds no address with a user name: the pane would show the page before.
+      components.percentEncodedUser == nil, components.percentEncodedPassword == nil
     else { return nil }
     return components.url
   }
@@ -87,6 +89,19 @@ public enum WebNavigationPolicy {
   public static func asksForPassword(status: Int, authenticate: String?) -> Bool {
     guard status == 401, let scheme = authenticate?.lowercased() else { return false }
     return scheme.hasPrefix("basic") || scheme.hasPrefix("digest")
+  }
+
+  /// Prompt for a web page's file picker so the person sees which site asks; only safe host
+  /// characters are shown because the host comes from the page's origin.
+  public static func openPanelMessage(host: String, allowsMultipleSelection: Bool) -> String {
+    let cleaned = String(
+      host.unicodeScalars.filter {
+        ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0)
+          || $0 == "." || $0 == "-" || $0 == ":"
+      })
+    let site = cleaned.isEmpty ? "this page" : cleaned
+    let noun = allowsMultipleSelection ? "files" : "a file"
+    return "Choose \(noun) for \(site)."
   }
 }
 
