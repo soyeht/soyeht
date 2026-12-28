@@ -26,6 +26,12 @@ struct Scene {
 
 impl Scene {
     fn new() -> Self {
+        let mut scene = Self::just_started();
+        scene.rig.advance(2_000);
+        scene
+    }
+
+    fn just_started() -> Self {
         let (mut rig, hook, terminal) = started();
         let workspace = rig.core.panes[&rig.pane].stored.pane.workspace_id.clone();
         {
@@ -188,6 +194,20 @@ fn a_prompt_hook_that_overtakes_the_end_of_the_write_still_confirms() {
     scene.prompt_sent();
     scene.drain();
     assert_eq!(scene.stored(id).state, State::Delivered);
+}
+
+#[test]
+fn a_harness_just_known_may_hold_words_nobody_told_of() {
+    let mut scene = Scene::just_started();
+    let answer = scene.send("soon", "k-1");
+    let id = answer["messageId"].as_str().unwrap();
+    assert_eq!(answer["delivery"], "waiting");
+    scene.drain();
+    assert_eq!(scene.stored(id).state, State::Queued);
+    scene.rig.advance(2_000);
+    advance(&mut scene.rig.core).unwrap();
+    scene.drain();
+    assert_eq!(scene.stored(id).state, State::Typed);
 }
 
 #[test]

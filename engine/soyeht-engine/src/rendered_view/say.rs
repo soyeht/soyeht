@@ -89,13 +89,15 @@ pub(super) fn told_of(core: &Core, pane_id: &str) -> u64 {
 /// Records one thing told of or typed into the process `terminal`, and tells the clients when
 /// the harness's waiting at its prompt changed with it.
 fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut Screen)) {
+    // What was typed before the engine knew of this process is not recorded: it may be just now.
+    let last_input_ms = core.now_ms();
     let fresh = || Screen {
         terminal: terminal.clone(),
         started: false,
         idle: false,
         left: false,
         typed_since_left: false,
-        last_input_ms: 0,
+        last_input_ms,
         rest: None,
         changes: 0,
     };
@@ -448,6 +450,7 @@ pub(super) fn gates(core: &Core, pane_id: &str) -> (bool, bool, bool) {
 /// Whether the harness of `pane_id` is past its start and waits at its prompt now.
 pub(crate) fn waits_at_prompt(core: &Core, pane_id: &str) -> bool {
     gates(core, pane_id) == (true, true, true)
+        && inbox::quiet(core, pane_id)
         && core
             .panes
             .get(pane_id)

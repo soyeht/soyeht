@@ -271,11 +271,16 @@ fn eligible_pane(core: &Core, pane_id: &str) -> bool {
 /// Whether the oldest message is tried now. After an input the quiet look tries it: what was typed
 /// just before a turn ended may not be drawn yet.
 fn eligible_now(core: &Core, pane_id: &str) -> bool {
-    let now = core.now_ms();
     eligible_pane(core, pane_id)
         && gates(core, pane_id) == (true, true, true)
-        && current(core, pane_id)
-            .is_some_and(|screen| now >= screen.last_input_ms.saturating_add(TERMINAL_QUIET_MS))
+        && quiet(core, pane_id)
+}
+
+/// Whether no input reached the pane for a while.
+pub(super) fn quiet(core: &Core, pane_id: &str) -> bool {
+    current(core, pane_id).is_some_and(|screen| {
+        core.now_ms() >= screen.last_input_ms.saturating_add(TERMINAL_QUIET_MS)
+    })
 }
 
 /// Runs an `Outcome::Offload` chain in the background with no client request behind it.
@@ -373,7 +378,10 @@ pub(super) fn revert_to_queued(core: &mut Core, pane_id: &str, id: &str) -> Resu
         reason: None,
         input_key: None,
     };
-    commit_state(core, id, &step)?;
+    if !commit_state(core, id, &step)? {
+        // The pane closed meanwhile, and its messages with it.
+        return Ok(());
+    }
     core.rendered_views_mut()
         .inbox
         .waiting
@@ -521,7 +529,8 @@ fn offer_quiet_look(core: &mut Core, pane_id: &str, now: i64) {
     let Some((due_ms, at, changes)) = quiet_due_ms(core, pane_id) else {
         return;
     };
-    if now < due_ms {
+    // A message may have expired since the last look.
+    if now < due_ms || oldest(core, pane_id).is_none() {
         return;
     }
     let Some((sight_at, sight)) = sight(core, pane_id) else {
