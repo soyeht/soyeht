@@ -130,10 +130,17 @@ struct WebPaneSurface: View {
   }
 
   private func attachSelection(to agentPaneId: String) {
-    guard let selection = host.session(for: pane)?.elementPicker.takeSelection() else { return }
-    client.attachWebElements(
-      from: pane.paneId, package: selection.package, images: selection.images,
-      to: agentPaneId)
+    guard let picker = host.session(for: pane)?.elementPicker,
+      let selection = picker.selection
+    else { return }
+    do {
+      try client.attachWebElements(
+        from: pane.paneId, package: selection.package, images: selection.images,
+        to: agentPaneId)
+      picker.finishSelection()
+    } catch {
+      client.problem = error.localizedDescription
+    }
   }
 }
 

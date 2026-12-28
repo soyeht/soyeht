@@ -115,8 +115,12 @@ struct PhoneWritingWorkspace: View {
       .background(PhonePalette.canvas)
       .onAppear {
         reconcile(plan.localState)
+        client.reportPaneLayoutFailure(for: workspaceId)
       }
       .onChange(of: plan.localState) { _, reconciled in reconcile(reconciled) }
+      .onChange(of: client.paneLayouts.failure) { _, _ in
+        client.reportPaneLayoutFailure(for: workspaceId)
+      }
     }
     .navigationTitle(workspaceName)
     .navigationBarTitleDisplayMode(.inline)

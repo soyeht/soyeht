@@ -5,11 +5,12 @@
 use super::{Parked, Roster, attach, end_moves_of, hand_to_moves, show_dialling, switch, unsent};
 use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field},
+    pane_ui::PaneUis,
     workbench::{Workbench, quit},
 };
 use gpui::{Context, Entity};
 use soyeht_client::{
-    Event,
+    Event, State,
     machines::{
         Held as MachineHeld, MachineId, Presence, Removal, RemovalRule, Set, Target, scrub,
     },
@@ -42,6 +43,12 @@ impl Roster {
     /// What to tell the person before a paired machine is removed, when there is something.
     pub(crate) fn removal_warning(&self, id: &MachineId) -> Option<&'static str> {
         self.set.removal_warning(id)
+    }
+
+    /// The replica and panes of `id` when it is not the one in view.
+    pub(crate) fn parked_panes_mut(&mut self, id: &MachineId) -> Option<(&State, &mut PaneUis)> {
+        let parked = self.parked.get_mut(id)?;
+        Some((&parked.state, &mut parked.panes))
     }
 }
 
@@ -201,11 +208,11 @@ pub(crate) fn remove(
 
 fn forget(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
     // It may have gone, or a move opened on it, while what it held was sent.
-    if id == &MachineId::local()
-        || window.machines.set.machine(id).is_none()
-        || removal(window, id) == RemovalRule::Refuse
-    {
+    if id == &MachineId::local() || window.machines.set.machine(id).is_none() {
         return not_removed(window, id, cx);
+    }
+    if removal(window, id) == RemovalRule::Refuse {
+        return kept_by_a_move(window, id, cx);
     }
     let already_revoked = window
         .machines
@@ -236,6 +243,15 @@ fn not_removed(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbenc
     cx.notify();
 }
 
+/// A move opened on the machine after the person confirmed: the menu that says so has closed.
+fn kept_by_a_move(window: &mut Workbench, id: &MachineId, cx: &mut Context<Workbench>) {
+    let name = window.machines.set.machine(id).map(|m| m.name.clone());
+    if let (Some(name), Some(words)) = (name, RemovalRule::Refuse.note()) {
+        window.state.report("machines", format!("{name}: {words}"));
+    }
+    not_removed(window, id, cx);
+}
+
 /// The second half of [`forget`], once a paired machine was asked to revoke this computer.
 fn finish_forget(
     window: &mut Workbench,
@@ -250,7 +266,7 @@ fn finish_forget(
     // revoked this computer's device nothing can be decided there any more, and the machine goes.
     if revocation == Removal::StillListed && removal(window, id) == RemovalRule::Refuse {
         window.machines.set.keep(id);
-        return not_removed(window, id, cx);
+        return kept_by_a_move(window, id, cx);
     }
     let ended = window.machines.set.computers(id).source;
     let engine = ended.map(|computer| computer.peer.engine_id);

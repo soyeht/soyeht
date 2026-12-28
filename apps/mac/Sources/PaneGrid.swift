@@ -126,8 +126,8 @@ struct PaneGrid: View {
       }
     }
     .frame(width: viewportSize.width, height: viewportSize.height)
-    .onChange(of: client.paneLayouts.failure) { _, failure in
-      handleLayoutFailure(failure)
+    .onChange(of: client.paneLayouts.failure) { _, _ in
+      handleLayoutFailure()
     }
     .onChange(of: activeDraftTree) { _, draft in
       if interaction.divider != nil, draft == nil { interaction.clear() }
@@ -140,7 +140,7 @@ struct PaneGrid: View {
       if let workspaceId { client.paneLayouts.cancelDraft(workspaceId: workspaceId) }
       interaction.clear()
     }
-    .onAppear { handleLayoutFailure(client.paneLayouts.failure) }
+    .onAppear { handleLayoutFailure() }
   }
 
   /// What stands where the panes would be, for the engine in view (`EngineInView`).
@@ -181,9 +181,11 @@ struct PaneGrid: View {
     panel.canChooseDirectories = false
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = false
-    guard panel.runModalLettingQuit() == .OK, let file = panel.url,
-      let relative = relativePath(file, within: root)
-    else { return }
+    guard panel.runModalLettingQuit() == .OK, let file = panel.url else { return }
+    guard let relative = relativePath(file, within: root) else {
+      client.problem = "Only files inside this workspace's folder can be opened here."
+      return
+    }
     Task { @MainActor in
       do {
         _ = try await client.openEditorFile(workspaceId: workspace.workspaceId, path: relative)
@@ -300,12 +302,8 @@ struct PaneGrid: View {
     interaction.clear()
   }
 
-  private func handleLayoutFailure(_ failure: PaneLayoutCommitFailure?) {
-    guard let failure, failure.workspaceId == workspaceId else { return }
-    client.paneLayouts.cancelDraft(workspaceId: failure.workspaceId)
-    interaction.clear()
-    client.problem = PaneLayoutCommitFailure.userMessage
-    client.paneLayouts.clearFailure()
+  private func handleLayoutFailure() {
+    if client.reportPaneLayoutFailure(for: workspaceId) { interaction.clear() }
   }
 }
 

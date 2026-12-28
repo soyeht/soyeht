@@ -246,10 +246,6 @@ impl Staged {
         self.apply(results);
     }
 
-    pub fn cancel_preparing(&mut self) {
-        self.preparing = self.preparing.saturating_sub(1);
-    }
-
     /// Whether the composer shows anything of this: a chip, a preparing line, or a notice.
     pub fn is_shown(&self) -> bool {
         !self.list.is_empty() || self.is_preparing() || self.notice.is_some()

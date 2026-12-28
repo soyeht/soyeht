@@ -9,9 +9,10 @@ use crate::{
     workbench::Workbench,
 };
 use gpui::{Context, Entity};
-use soyeht_client::{Command, local_preferences::LocalPreferences};
+use soyeht_client::{Command, local_preferences::LocalPreferences, state::problem::kind};
+use soyeht_platform::log::Failure;
 use soyeht_protocol::UsageProvider;
-use std::{path::Path, time::Instant};
+use std::time::Instant;
 
 /// A panel of Preferences, in the order of the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,11 +113,6 @@ pub(crate) fn saved_theme(saved: &LocalPreferences) -> ThemeName {
         .as_deref()
         .and_then(ThemeName::from_id)
         .unwrap_or(ThemeName::DEFAULT)
-}
-
-/// Writes `theme` as the choice of the next launch, keeping the other choices in the file.
-fn remember_theme(directory: &Path, theme: ThemeName) -> std::io::Result<()> {
-    LocalPreferences::change(directory, |saved| saved.theme = Some(theme.id().to_owned()))
 }
 
 impl Prefs {
@@ -241,15 +237,24 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Writes a device-local choice; on failure, says so in the banner and logs it.
+    pub(crate) fn save_local_preference(&mut self, edit: impl FnOnce(&mut LocalPreferences)) {
+        if let Some(directory) = self.preferences.as_deref()
+            && let Err(error) = LocalPreferences::change(directory, edit)
+        {
+            self.state.report_failure(
+                kind::PREFERENCE_NOT_SAVED,
+                &error.failure_kind(),
+                "That choice could not be saved for the next launch.",
+            );
+        }
+    }
+
     /// Applies `theme` at once and keeps it for the next launch, as the Mac does.
     pub(crate) fn select_theme(&mut self, theme: ThemeName, cx: &mut Context<Self>) {
         if self.theme != theme {
             self.theme = theme;
-            if let Some(directory) = self.preferences.as_deref()
-                && let Err(error) = remember_theme(directory, theme)
-            {
-                soyeht_platform::log::failure("desktop.theme_not_saved", &error);
-            }
+            self.save_local_preference(|saved| saved.theme = Some(theme.id().to_owned()));
         }
         cx.notify();
     }
@@ -466,7 +471,10 @@ mod tests {
             "a first launch opens in the default"
         );
         for theme in ThemeName::ALL.iter().copied() {
-            remember_theme(&directory, theme).unwrap();
+            LocalPreferences::change(&directory, |saved| {
+                saved.theme = Some(theme.id().to_owned())
+            })
+            .unwrap();
             assert_eq!(saved_theme(&LocalPreferences::load(&directory)), theme);
         }
         let _ = std::fs::remove_dir_all(&directory);

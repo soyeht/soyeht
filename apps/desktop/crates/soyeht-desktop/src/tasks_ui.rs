@@ -10,7 +10,7 @@ use crate::{
 };
 use gpui::{Context, Entity, Subscription, Window, actions};
 use soyeht_client::{
-    Command, Connection, Event,
+    Command, Event,
     commands::NewTask,
     tasks::{self, PRIORITIES, TaskUpdate},
 };
@@ -377,7 +377,7 @@ impl Workbench {
         let Some(text) = typed(&comment.field, cx) else {
             return;
         };
-        if comment.sending.is_some() || self.state.connection != Connection::Connected {
+        if comment.sending.is_some() || !self.require_connection(cx) {
             return;
         }
         let ticket = self.next_ticket();
@@ -663,9 +663,6 @@ impl Workbench {
 
     /// Creates the task, and dispatches it when asked, once the required fields are filled.
     pub(crate) fn submit_new_task(&mut self, dispatch: bool, cx: &mut Context<Self>) {
-        if self.state.connection != Connection::Connected {
-            return;
-        }
         let Some([title, description, must_not_change]) = self.new_task_text(cx) else {
             return;
         };
@@ -677,12 +674,15 @@ impl Workbench {
         };
         let how_to_verify = typed(&form.how_to_verify, cx);
         let missing = tasks::missing_required_fields(&title, &description, &must_not_change);
-        if form.submitting.is_some()
+        let blocked = form.submitting.is_some()
             || !missing.is_empty()
-            || (!form.workspace_default && form.harness.is_none())
-        {
+            || (!form.workspace_default && form.harness.is_none());
+        if blocked || !self.require_connection(cx) {
             return;
         }
+        let Some(form) = self.tasks_ui.form.as_ref() else {
+            return;
+        };
         let executor = TaskExecutor {
             workspace_default: form.workspace_default,
             harness: form.harness.clone().filter(|_| !form.workspace_default),

@@ -28,7 +28,7 @@ public enum EditorDocumentBoundary: Equatable, Sendable {
       do {
         try await reach(fileId, in: client, extending: selected)
       } catch {
-        client.reportEditorFailure(error, fileId: fileId)
+        client.reportEditorFailure(error, fileId: fileId, requested: true)
       }
     }
     return true

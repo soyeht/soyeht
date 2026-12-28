@@ -434,7 +434,8 @@ impl State {
             Event::PromptTaken { .. }
             | Event::RemovalFailed { .. }
             | Event::SkillCreated { .. }
-            | Event::TaskCommented { .. } => Vec::new(),
+            | Event::TaskCommented { .. }
+            | Event::WebNavigateFailed { .. } => Vec::new(),
             Event::OpenFailed { ticket } => {
                 self.fail_request(ticket);
                 Vec::new()

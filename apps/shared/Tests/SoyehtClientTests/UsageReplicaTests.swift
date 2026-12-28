@@ -452,3 +452,20 @@ final class ChangeFlag: @unchecked Sendable {
   let client = EngineClient(socket: "/tmp/sn-usage-replicas/engine.sock")
   #expect(client.replicas.contains { $0 === client.usage })
 }
+
+@MainActor @Test func manualRefreshNoticeReportsFailureAndClearsOnSuccess() async {
+  let client = EngineClient(socket: "/tmp/sn-usage-manual-notice/engine.sock")
+  var seen: [String?] = []
+  client.refreshUsageNotice(.claude) { seen.append($0) }
+  for _ in 0..<200 where seen.count < 2 { await Task.yield() }
+  #expect(seen == [nil, "Not connected to the engine."])
+
+  client.connected = true
+  client.requestStub = { _, _ in
+    try .encoded(UsageRefreshResult(providers: [reading(.claude, used: 0.5)]))
+  }
+  seen = []
+  client.refreshUsageNotice(.claude) { seen.append($0) }
+  for _ in 0..<200 where seen.count < 2 { await Task.yield() }
+  #expect(seen == [nil, nil])
+}

@@ -448,6 +448,9 @@ mod tests {
         }
         workbench.update(window, |this, cx| {
             assert!(this.machines.has_remote());
+            // The menu that would have said why closed when the person confirmed.
+            let why = soyeht_client::machines::RemovalRule::Refuse.note().unwrap();
+            assert!(this.state.problem().unwrap().ends_with(why));
             let refused = not_taken(1, Unsent::Refused(Because::Other));
             testing::tell(this, vec![refused], cx);
             assert!(this.state.editors.unsent().is_empty(), "it is not kept");

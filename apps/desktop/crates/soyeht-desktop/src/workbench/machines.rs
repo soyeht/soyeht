@@ -476,7 +476,7 @@ pub(crate) fn check_again(window: &mut Workbench, id: &MachineId, cx: &mut Conte
     if let Some(machine) = window.machines.set.machine(id)
         && let Err(failure) = machine.engine.send(Command::LoadSupervisor)
     {
-        soyeht_platform::log::failure("desktop.machine_check_failed", &failure);
+        window.report_send_failure(&failure);
     }
     cx.notify();
 }

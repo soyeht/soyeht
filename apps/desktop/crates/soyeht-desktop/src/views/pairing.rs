@@ -183,7 +183,7 @@ fn entry_row(
         Entry::Waiting(_) => "pairing-waiting",
         Entry::Paired(..) => "paired-device",
     };
-    let (name, note, status, button) = match entry {
+    let (name, note, status, button, failure) = match entry {
         Entry::Waiting(request) => (
             request.device_name.clone(),
             copy::with_kind(
@@ -192,6 +192,7 @@ fn entry_row(
             ),
             (copy::WAITING_FOR_APPROVAL, palette.warning()),
             Some(deny_button(cx, palette, request, "deny-waiting")),
+            request.note.clone(),
         ),
         Entry::Paired(device, revocable) => {
             let id = device.device_id.clone();
@@ -216,26 +217,33 @@ fn entry_row(
                 None => compact(&device.fingerprint),
             };
             let note = copy::with_kind(device.kind.as_ref(), note);
-            (device.name.clone(), note, status, revoke)
+            (device.name.clone(), note, status, revoke, None)
         }
     };
-    row()
-        .gap(px(space::X12))
+    column()
+        .gap(px(space::X8))
         .px(px(space::X12))
         .py(px(space::X10))
         .rounded(px(radius::CONTROL))
         .bg(rgb(palette.well))
-        .items_center()
-        .child(entry_mark(palette, Icon::Smartphone))
-        .child(entry_words(palette, &name, &note))
         .child(
-            div()
-                .text_size(px(type_scale::SMALL))
-                .text_color(rgb(status.1))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(status.0),
+            row()
+                .gap(px(space::X12))
+                .items_center()
+                .child(entry_mark(palette, Icon::Smartphone))
+                .child(entry_words(palette, &name, &note))
+                .child(
+                    div()
+                        .text_size(px(type_scale::SMALL))
+                        .text_color(rgb(status.1))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(status.0),
+                )
+                .children(button),
         )
-        .children(button)
+        .children(failure.map(|text| {
+            warning(palette, text).debug_selector(|| "pairing-waiting-note".to_owned())
+        }))
         .debug_selector(|| kind.to_owned())
         .into_any_element()
 }

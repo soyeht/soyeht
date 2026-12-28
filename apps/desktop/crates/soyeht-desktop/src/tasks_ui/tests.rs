@@ -166,3 +166,23 @@ fn idle_comment_fields_are_dropped_on_leave_and_all_on_workspace_close(cx: &mut 
         assert!(this.tasks_ui.comments.is_empty());
     });
 }
+
+#[gpui::test]
+fn without_a_connection_a_comment_and_a_new_task_say_so_and_keep_the_text(cx: &mut TestAppContext) {
+    testing::window(cx, false).update(cx, |this, cx| {
+        let task = Event::Task(TaskUpdate::Changed(sample_task()));
+        testing::tell(this, vec![task], cx);
+        this.open_task("w", "WS-1", cx);
+        let comment = this.tasks_ui.open_comment().unwrap().field.clone();
+        comment.update(cx, |field, cx| field.replace("keep me", cx));
+        testing::tell(this, vec![Event::Disconnected("lost".into())], cx);
+        this.state.dismiss_problem();
+        this.submit_task_comment(cx);
+        assert!(this.state.problem().is_some());
+        assert_eq!(comment.read(cx).draft().text(), "keep me");
+        this.state.dismiss_problem();
+        open_and_fill_task(this, cx);
+        this.submit_new_task(false, cx);
+        assert!(this.state.problem().is_some() && this.tasks_ui.form.is_some());
+    });
+}

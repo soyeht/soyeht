@@ -172,6 +172,61 @@ import Testing
   #expect(client.editorFiles["file-a"]?.file.path == "lib/a.rs")
 }
 
+@MainActor @Test func aFailedTabMoveRevertsOnlyWhenNothingNewerChangedTheTabs() async throws {
+  func makeClient() -> EngineClient {
+    let client = EngineClient(socket: "/tmp/editor-move-revert.sock")
+    for name in ["a", "b", "c"] {
+      client.upsertPane(tabPane(name))
+      client.upsertEditor(tabFile(name, revision: "1"))
+    }
+    return client
+  }
+  // Alone: refused move restores previous order and still throws.
+  let idle = makeClient()
+  idle.requestStub = { _, _ in throw ClientFailure.remote("internal_error", "refused") }
+  await #expect(throws: ClientFailure.self) {
+    try await idle.moveEditorTab(workspaceId: "workspace-1", paneId: "pane-c", to: 0)
+  }
+  #expect(idle.editorTabs(in: "workspace-1").map(\.paneId) == ["pane-a", "pane-b", "pane-c"])
+
+  // Interrupted by an engine event, a closed tab, or a newer move: failed move keeps newer state.
+  for change in ["event", "close", "move"] {
+    let client = makeClient()
+    let makeTabs = { (names: [String]) in
+      names.map {
+        EditorTab(paneId: "pane-\($0)", fileId: "file-\($0)", path: "\($0).rs", preview: false)
+      }
+    }
+    var release: CheckedContinuation<JsonValue, Error>?
+    client.requestStub = { _, _ in
+      if release == nil {
+        return try await withCheckedThrowingContinuation { release = $0 }
+      }
+      return try .encoded(
+        EditorTabsListResult(workspaceId: "workspace-1", tabs: makeTabs(["b", "c", "a"])))
+    }
+    let first = Task {
+      try await client.moveEditorTab(workspaceId: "workspace-1", paneId: "pane-c", to: 0)
+    }
+    while release == nil { await Task.yield() }
+    #expect(client.editorTabs(in: "workspace-1").map(\.paneId) == ["pane-c", "pane-a", "pane-b"])
+    if change == "event" {
+      let event = EditorTabsUpdatedEvent(
+        eventId: "9", at: "2026-10-01T12:00:00Z", workspaceId: "workspace-1",
+        tabs: makeTabs(["b", "a", "c"]))
+      try client.applyEditorEvent(.editorTabsUpdated, .encoded(event))
+    } else if change == "close" {
+      client.removePane("pane-a")
+    } else {
+      try await client.moveEditorTab(workspaceId: "workspace-1", paneId: "pane-b", to: 0)
+    }
+    let beforeFail = client.editorTabs(in: "workspace-1").map(\.paneId)
+    release?.resume(throwing: ClientFailure.remote("internal_error", "refused"))
+    await #expect(throws: ClientFailure.self) { try await first.value }
+    #expect(client.editorTabs(in: "workspace-1").map(\.paneId) == beforeFail, "\(change)")
+  }
+}
+
 private func tabPane(_ name: String, mode: PaneMode = .editor) -> Pane {
   Pane(
     paneId: "pane-\(name)", workspaceId: "workspace-1", name: name, cwd: "/repo", mode: mode,

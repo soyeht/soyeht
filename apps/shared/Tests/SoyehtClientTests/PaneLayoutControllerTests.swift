@@ -253,6 +253,25 @@ func responseFromARemovedWorkspaceCannotStopItsReplacementWorker() async throws 
   #expect(controller.presentation(for: "workspace")?.confirmed.tree == replacement)
 }
 
+@Test @MainActor
+func reportPaneLayoutFailureReportsMatchingWorkspaceAndClearsIt() async throws {
+  let client = EngineClient(socket: "/tmp/pane-layout-failure.sock")
+  client.requestStub = { _, _ in throw ClientFailure.remote("internal_error", "refused") }
+  let initial = horizontalTree("a", "b")
+  client.paneLayouts.synchronize(
+    workspaceId: "workspace", confirmed: PaneLayoutState(tree: initial, mode: .custom))
+  try client.paneLayouts.commit(tree: verticalTree("b", "a"), workspaceId: "workspace")
+  await expectEventually { client.paneLayouts.failure != nil }
+
+  #expect(!client.reportPaneLayoutFailure(for: "other"))
+  #expect(client.problem == nil)
+  #expect(client.paneLayouts.failure != nil)
+
+  #expect(client.reportPaneLayoutFailure(for: "workspace"))
+  #expect(client.problem == PaneLayoutCommitFailure.userMessage)
+  #expect(client.paneLayouts.failure == nil)
+}
+
 @MainActor
 private final class PaneLayoutPersistProbe {
   struct Request {

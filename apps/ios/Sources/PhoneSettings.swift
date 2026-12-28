@@ -6,6 +6,7 @@ struct PhoneSettings: View {
   @Bindable var client: EngineClient
   @Environment(\.dismiss) private var dismiss
   @State private var selectedProvider: UsageProvider?
+  @State private var refreshNotice: String?
   @State private var scrolledTo: String?
   private let webLinks = WebLinkPreferences.shared
   private let clipboard = TerminalClipboardPreferences.shared
@@ -18,6 +19,12 @@ struct PhoneSettings: View {
           Text("Subscription windows reported by the provider tools signed in on your computer.")
             .font(.subheadline)
             .foregroundStyle(PhonePalette.secondary)
+          if let refreshNotice {
+            Text(refreshNotice)
+              .font(.footnote)
+              .foregroundStyle(PhonePalette.secondary)
+              .accessibilityIdentifier("usage-refresh-notice")
+          }
           if client.usage.readings.isEmpty {
             ContentUnavailableView(
               "No usage readers", systemImage: "chart.donut",
@@ -54,6 +61,9 @@ struct PhoneSettings: View {
         if DictationEngineStore.shared.installPrompt != nil { scrolledTo = Self.dictationSection }
       }
       .onChange(of: client.usage.readings.map(\.provider)) { _, _ in chooseProvider() }
+      .onChange(of: selectedProvider) { _, _ in refreshNotice = nil }
+      .onChange(of: selectedReading?.fetchedAt) { _, _ in refreshNotice = nil }
+      .onChange(of: client.connected) { _, connected in if connected { refreshNotice = nil } }
       .task { await refreshPeriodically() }
     }
     .tint(PhonePalette.accent)
@@ -138,7 +148,8 @@ struct PhoneSettings: View {
   }
 
   private func refresh() {
-    Task { await client.refreshUsageInBackground(selectedProvider) }
+    let chosen = selectedProvider
+    client.refreshUsageNotice(chosen) { if selectedProvider == chosen { refreshNotice = $0 } }
   }
 
   private func refreshPeriodically() async {

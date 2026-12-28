@@ -21,6 +21,22 @@ extension EngineClient {
     }
   }
 
+  /// Refreshes usage for a manual press and delivers the plain-words notice (or `nil`) to `apply`.
+  public func refreshUsageNotice(
+    _ provider: UsageProvider? = nil, apply: @escaping @MainActor (String?) -> Void
+  ) {
+    apply(nil)
+    Task {
+      do {
+        try await refreshUsage(provider)
+        apply(nil)
+      } catch is CancellationError {
+      } catch {
+        apply(UsageReplica.refreshNotice(for: error))
+      }
+    }
+  }
+
   /// Refreshes usage in the background: the rings keep their last reading, and a failed
   /// refresh goes to the log instead of being dropped. Cancellation stays silent.
   public func refreshUsageInBackground(
