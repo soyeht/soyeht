@@ -167,10 +167,14 @@ impl TasksUi {
             self.form = form;
             return;
         }
-        if let Some(other) = form.filter(|form| form.submitting.is_none()) {
+        if let Some(other) = form {
             self.put_away.insert(other.workspace_id.clone(), other);
         }
         self.form = self.put_away.remove(workspace);
+    }
+
+    fn forms_mut(&mut self) -> impl Iterator<Item = &mut NewTaskForm> {
+        self.form.iter_mut().chain(self.put_away.values_mut())
     }
 
     /// The comment line of the open detail.
@@ -190,14 +194,16 @@ impl TasksUi {
                 {
                     return self.form.take().is_some_and(|form| form.shown);
                 }
+                self.put_away
+                    .retain(|_, form| form.submitting != Some(*ticket));
                 false
             }
             Event::OpenFailed { ticket } => {
                 self.dispatching.remove(ticket);
-                if let Some(form) = self.form.as_mut()
-                    && form.submitting.take_if(|sent| sent == ticket).is_some()
-                {
-                    form.awaiting_error = true;
+                for form in self.forms_mut() {
+                    if form.submitting.take_if(|sent| sent == ticket).is_some() {
+                        form.awaiting_error = true;
+                    }
                 }
                 for comment in self.comments.values_mut() {
                     comment.sending.take_if(|sent| sent == ticket);
@@ -205,11 +211,11 @@ impl TasksUi {
                 false
             }
             Event::Problem { message, .. } => {
-                if let Some(form) = self.form.as_mut()
-                    && form.awaiting_error
-                {
-                    form.awaiting_error = false;
-                    form.error = Some(message.clone());
+                for form in self.forms_mut() {
+                    if form.awaiting_error {
+                        form.awaiting_error = false;
+                        form.error = Some(message.clone());
+                    }
                 }
                 false
             }
@@ -264,7 +270,7 @@ impl TasksUi {
     fn reset_in_flight(&mut self) {
         self.moving.clear();
         self.dispatching.clear();
-        if let Some(form) = self.form.as_mut() {
+        for form in self.forms_mut() {
             let was_submitting = form.submitting.take().is_some();
             form.awaiting_error = false;
             if was_submitting {
