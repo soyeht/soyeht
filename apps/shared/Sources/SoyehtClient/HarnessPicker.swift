@@ -199,7 +199,22 @@ public enum HarnessPickerModel {
     harnesses.map { "\($0.id):\($0.available):\(statusLabel(for: $0))" }
   }
 
+  /// What the engine's trouble with the machine's environment says.
+  public static func environmentIssueText(_ issue: HarnessEnvironmentIssue) -> String {
+    switch issue {
+    case .missing_shell: ClientPolicy.harnessEnvironmentMissingShell
+    case .unsupported_shell: ClientPolicy.harnessEnvironmentUnsupportedShell
+    case .unavailable_shell: ClientPolicy.harnessEnvironmentUnavailableShell
+    case .probe_failed: ClientPolicy.harnessEnvironmentProbeFailed
+    case .probe_timed_out: ClientPolicy.harnessEnvironmentProbeTimedOut
+    case .output_too_large: ClientPolicy.harnessEnvironmentOutputTooLarge
+    case .invalid_output: ClientPolicy.harnessEnvironmentInvalidOutput
+    case .unknown: ClientPolicy.harnessEnvironmentUnknown
+    }
+  }
+
   public static func statusLabel(for harness: HarnessInfo) -> String {
+    if let runner = missingRunner(for: harness) { return "Needs \(runner)" }
     // Found and never started is not "Ready": no session has opened yet.
     if setupState(for: harness) == .not_checked && shownState(for: harness) == .ready {
       return "Installed"
@@ -230,6 +245,9 @@ public enum HarnessPickerModel {
   }
 
   public static func statusReason(for harness: HarnessInfo) -> String {
+    if let runner = missingRunner(for: harness) {
+      return "Install \(runner), which this agent's adapter needs, then rescan."
+    }
     let reason = harness.setupReason ?? fallbackReason(for: setupState(for: harness))
     return switch reason {
     case .never_started: "Installed; this agent has not been started yet. You can start it now."
@@ -258,6 +276,15 @@ public enum HarnessPickerModel {
   public static func acknowledgedPackage(for harness: HarnessInfo?) -> String? {
     guard let harness, harness.packageLocked != true else { return nil }
     return harness.package
+  }
+
+  /// When the agent itself is installed, its adapter package needs a runner on `PATH`.
+  private static func missingRunner(for harness: HarnessInfo) -> String? {
+    guard harness.installed == true, !harness.available,
+      harness.setupReason == .executable_missing,
+      let package = harness.package, !package.isEmpty
+    else { return nil }
+    return package.contains("==") ? "uv" : "Node.js"
   }
 
   private static func fallbackReason(for state: HarnessSetupState) -> HarnessSetupReason? {

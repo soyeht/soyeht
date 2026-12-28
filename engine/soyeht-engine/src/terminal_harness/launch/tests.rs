@@ -621,6 +621,21 @@ fn an_npm_shim_finds_its_release_in_its_sibling_node_modules_without_shadowing_p
     assert_eq!(found, Some(Version::new(0, 46, 0)));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_symlinked_program_entry_still_finds_its_installed_package_release() {
+    let directory = folder();
+    let target = gemini_program(&directory, "0.60.0");
+    std::fs::write(&target, "#!/bin/sh\n").unwrap();
+    let link = directory.join("bin/gemini");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    soyeht_platform::fs::symlink(&target, &link).unwrap();
+    assert_eq!(
+        installed_release(&link, GEMINI_PACKAGE),
+        Some(Version::new(0, 60, 0))
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn a_harness_whose_hook_is_a_command_line_starts_without_one_on_windows() {

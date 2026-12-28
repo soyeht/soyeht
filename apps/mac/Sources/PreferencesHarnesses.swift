@@ -18,13 +18,21 @@ struct PreferencesHarnesses: View {
       .foregroundStyle(MacTheme.secondary)
       .lineSpacing(4)
       if let issue = client.harnessEnvironmentIssue {
-        Label(environmentIssueText(issue), systemImage: "exclamationmark.triangle")
+        let text = HarnessPickerModel.environmentIssueText(issue)
+        Label(text, systemImage: "exclamationmark.triangle")
           .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .foregroundStyle(MacTheme.warning)
-          .accessibilityLabel("Agent setup: \(environmentIssueText(issue))")
+          .accessibilityLabel("Agent setup: \(text)")
       }
       ScrollView {
         VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
+          if client.connected, !client.harnesses.isEmpty,
+            let reason = client.loadFailure(.harnesses)
+          {
+            HarnessLoadStateRow(
+              state: .failed(BackgroundLoad.harnesses.failureText), detail: reason,
+              retry: { client.refreshHarnesses() })
+          }
           // The settings stay beside the names while every row holds them whole; else they go
           // under the name in every row, so that nothing is cut and the columns stay aligned.
           ViewThatFits(in: .horizontal) {
@@ -110,19 +118,6 @@ struct PreferencesHarnesses: View {
       }
       .buttonStyle(.floatingSecondary)
       .help("Read the login-shell environment again and refresh installed agents")
-    }
-  }
-
-  private func environmentIssueText(_ issue: HarnessEnvironmentIssue) -> String {
-    switch issue {
-    case .missing_shell: return ClientPolicy.harnessEnvironmentMissingShell
-    case .unsupported_shell: return ClientPolicy.harnessEnvironmentUnsupportedShell
-    case .unavailable_shell: return ClientPolicy.harnessEnvironmentUnavailableShell
-    case .probe_failed: return ClientPolicy.harnessEnvironmentProbeFailed
-    case .probe_timed_out: return ClientPolicy.harnessEnvironmentProbeTimedOut
-    case .output_too_large: return ClientPolicy.harnessEnvironmentOutputTooLarge
-    case .invalid_output: return ClientPolicy.harnessEnvironmentInvalidOutput
-    case .unknown: return ClientPolicy.harnessEnvironmentUnknown
     }
   }
 

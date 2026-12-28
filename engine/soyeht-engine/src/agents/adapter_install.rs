@@ -11,9 +11,9 @@
 //!
 //! The install takes minutes on a slow link, so a start that may install never holds one of the
 //! shared background workers or the deadline of a request: it runs on a thread of its own
-//! (`Core::start_process`, `Core::spawn_then_reply`). One install runs at a time, and a failed
-//! one is remembered for a while, so the panes restored after an upgrade do not each retry an
-//! install that cannot work (offline).
+//! (`Core::start_process`, `Core::spawn_then_reply`). One install runs at a time per adapter, and
+//! a failed one is remembered for a while, so the panes restored after an upgrade do not each
+//! retry an install that cannot work (offline).
 //!
 //! Each start checks the installed tree again, cheaply (`place::tree_digest`): the entry script,
 //! the adapter's manifest and npm's own record of the tree, against the digest taken when it was
@@ -40,7 +40,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -99,10 +99,24 @@ pub(crate) const LOCKED: [Locked; 2] = [
 
 /// The failure to install, which repeats with each start.
 static FAILURES: Mutex<Streak> = Mutex::new(Streak::once());
-/// One install at a time: a pane and a harness switch can start the same adapter together.
-static INSTALLING: Mutex<()> = Mutex::new(());
+/// One install lock per adapter folder: starts of the same adapter wait for one install, while
+/// different adapters install at the same time.
+static INSTALLING: Mutex<InstallLocks> = Mutex::new(BTreeMap::new());
+type InstallLocks = BTreeMap<PathBuf, Arc<Mutex<()>>>;
+/// Held for the moment an install touches what the adapters share in `installed/`: the folders
+/// moved aside, which one install sweeps while another may be making its own.
+static PLACEMENT: Mutex<()> = Mutex::new(());
 /// When the install of a folder last failed.
 static FAILED_AT: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
+
+fn folder_lock(folder: &Path) -> Arc<Mutex<()>> {
+    let mut locks = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(
+        locks
+            .entry(folder.to_owned())
+            .or_insert_with(|| Arc::new(Mutex::new(()))),
+    )
+}
 
 impl Locked {
     /// The digest of the lock, which an installed tree carries to show what it was made from.
@@ -178,6 +192,12 @@ pub(crate) fn fixed_environment(argv: &[String]) -> &'static [(&'static str, &'s
     locked_launch(argv).map_or(&[], |(locked, _)| locked.environment)
 }
 
+fn argv_of(launch: &soyeht_protocol::HarnessLaunch) -> Vec<String> {
+    std::iter::once(launch.command.clone())
+        .chain(launch.args.iter().cloned())
+        .collect()
+}
+
 /// Refuses the start of a built-in harness whose launch names a locked adapter at a version the
 /// lock is not: the lock is the only way the engine starts a built-in adapter (ADR 0143), so a
 /// launch saved under an older pin is refused, not run unlocked through `npx`. A custom entry is
@@ -186,10 +206,7 @@ pub(crate) fn refuse_stale_builtin(launch: &soyeht_protocol::HarnessLaunch) -> R
     if !launch.id.starts_with(super::registry::BUILTIN_PREFIX) {
         return Ok(());
     }
-    let argv: Vec<String> = std::iter::once(launch.command.clone())
-        .chain(launch.args.iter().cloned())
-        .collect();
-    match stale_locked_launch(&argv) {
+    match stale_locked_launch(&argv_of(launch)) {
         Some((locked, version)) => Err(errors::stale_adapter(format!(
             "{}@{version} is not the version this Soyeht installs ({}). Restart Soyeht or switch \
              this pane's harness, and the pane starts {}@{}",
@@ -214,27 +231,79 @@ pub(crate) fn runner_package(launch: &soyeht_protocol::HarnessLaunch) -> Option<
         PackageRunner::Npx => launch.args.get(1),
         PackageRunner::Uvx => launch.args.first(),
     }?;
-    let argv: Vec<String> = std::iter::once(launch.command.clone())
-        .chain(launch.args.iter().cloned())
-        .collect();
-    Some((package.clone(), locked_launch(&argv).is_some()))
+    Some((package.clone(), locked_launch(&argv_of(launch)).is_some()))
 }
 
-fn npm_program() -> &'static str {
-    if cfg!(windows) { "npm.cmd" } else { "npm" }
+fn npm_program_in(directories: impl IntoIterator<Item = PathBuf>) -> PathBuf {
+    super::registry::resolve_executable("npm", directories)
+        .unwrap_or_else(|| PathBuf::from(if cfg!(windows) { "npm.cmd" } else { "npm" }))
+}
+
+fn npm_program() -> PathBuf {
+    // Absolute entries only, as for every program the engine runs itself.
+    let path = super::environment::launch_search_path();
+    npm_program_in(std::env::split_paths(&path))
+}
+
+/// Turns npm's own error code in `stderr` into a fixed sentence for the person. Never includes
+/// npm's text itself, which can hold paths.
+fn install_failure_message(stderr: &str) -> &'static str {
+    for line in stderr.lines() {
+        let trimmed = line.trim();
+        let code = trimmed
+            .strip_prefix("npm error code ")
+            .or_else(|| trimmed.strip_prefix("npm ERR! code "))
+            .and_then(|rest| rest.split_whitespace().next());
+        let Some(code) = code else {
+            continue;
+        };
+        return match code {
+            "ENOTFOUND" | "EAI_AGAIN" | "ECONNREFUSED" | "ECONNRESET" | "ETIMEDOUT"
+            | "ENETUNREACH" => {
+                "The adapter's packages could not be installed because the package registry \
+                 could not be reached. Check your network connection and try again."
+            }
+            code if matches!(code, "E407" | "UNABLE_TO_VERIFY_LEAF_SIGNATURE")
+                || code.contains("CERT")
+                || code.contains("SSL") =>
+            {
+                "The adapter's packages could not be installed because a proxy or TLS \
+                 certificate was refused. Check your proxy or certificate settings and try again."
+            }
+            "ENOSPC" => {
+                "The adapter's packages could not be installed because the disk is full. Free \
+                 some space and try again."
+            }
+            "EINTEGRITY" => {
+                "The adapter's packages could not be installed because a downloaded package did \
+                 not match the engine's lock."
+            }
+            "EBADENGINE" => {
+                "The adapter's packages could not be installed because this Node.js version is \
+                 too old. Update Node.js and try again."
+            }
+            _ => continue,
+        };
+    }
+    if stderr.to_ascii_lowercase().contains("unsupported engine") {
+        return "The adapter's packages could not be installed because this Node.js version is \
+                too old. Update Node.js and try again.";
+    }
+    "The adapter's packages could not be installed from the engine's lock"
 }
 
 /// Installs `locked` into `folder`: `npm ci` with scripts off, in a staging folder that holds only
 /// the engine's own manifest and lock, then moved into place. Off the Core lock.
-fn install(locked: &Locked, profile: &Path, folder: &Path, npm: &str) -> Result<()> {
+fn install(locked: &Locked, profile: &Path, folder: &Path, npm: &Path) -> Result<()> {
     let root = folder
         .parent()
         .ok_or_else(|| errors::internal("Adapter folder has no parent"))?;
-    ensure_private_dir(&adapter_directory::path(profile)).map_err(Error::from)?;
-    ensure_private_dir(root).map_err(Error::from)?;
-    // Holding the install lock, nothing of ours is being made: what is left is from an install
-    // that was cut short.
-    place::sweep(root);
+    {
+        let _placing = PLACEMENT.lock().unwrap_or_else(PoisonError::into_inner);
+        ensure_private_dir(&adapter_directory::path(profile)).map_err(Error::from)?;
+        ensure_private_dir(root).map_err(Error::from)?;
+        place::sweep(root, locked.name);
+    }
     let staging = root.join(format!(
         "{}{}-{}",
         place::STAGING,
@@ -242,14 +311,17 @@ fn install(locked: &Locked, profile: &Path, folder: &Path, npm: &str) -> Result<
         uuid::Uuid::new_v4()
     ));
     ensure_private_dir(&staging).map_err(Error::from)?;
-    let result = stage(locked, &staging, npm).and_then(|()| place::replace(&staging, folder, root));
+    let result = stage(locked, &staging, npm).and_then(|()| {
+        let _placing = PLACEMENT.lock().unwrap_or_else(PoisonError::into_inner);
+        place::replace(&staging, folder, root)
+    });
     if result.is_err() {
         place::remove_tree(&staging);
     }
     result
 }
 
-fn stage(locked: &Locked, staging: &Path, npm: &str) -> Result<()> {
+fn stage(locked: &Locked, staging: &Path, npm: &Path) -> Result<()> {
     fs::write(staging.join("package.json"), locked.manifest)?;
     fs::write(staging.join("package-lock.json"), locked.lock)?;
     let mut command = Command::new(npm);
@@ -266,9 +338,9 @@ fn stage(locked: &Locked, staging: &Path, npm: &str) -> Result<()> {
     let output = soyeht_process::run(command, Limits::new(INSTALL_TIMEOUT, INSTALL_OUTPUT_BYTES))
         .map_err(|error| errors::harness_unavailable(error.to_string()))?;
     if !output.success() {
-        return Err(errors::harness_unavailable(
-            "The adapter's packages could not be installed from the engine's lock",
-        ));
+        return Err(errors::harness_unavailable(install_failure_message(
+            &output.stderr_text(),
+        )));
     }
     // npm checked every package against the lock. The tree must also be the adapter asked for.
     let manifest = staging
@@ -312,22 +384,32 @@ fn remember_failure(folder: &Path, failed: bool) {
     }
 }
 
+/// Forgets a recent install failure for the locked adapter `launch` names, so a start a person
+/// asked for tries at once instead of waiting out the cooldown.
+pub(crate) fn forget_failure(profile: &Path, launch: &soyeht_protocol::HarnessLaunch) {
+    if let Some((locked, _)) = locked_launch(&argv_of(launch)) {
+        remember_failure(&locked.folder(profile), false);
+    }
+}
+
 /// The installed entry of `locked`, installed first when it is not there or is not as it was
 /// made. Starts that arrive while an install runs wait for it and use its tree; after a failure
 /// they fail at once for a while.
-fn ensure(locked: &Locked, profile: &Path, npm: &str) -> Result<PathBuf> {
+fn ensure(locked: &Locked, profile: &Path, npm: Option<&Path>) -> Result<PathBuf> {
     let folder = locked.folder(profile);
     if locked.installed(&folder) {
         return Ok(locked.entry_path(&folder));
     }
-    let _one_at_a_time = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    let lock = folder_lock(&folder);
+    let _one_at_a_time = lock.lock().unwrap_or_else(PoisonError::into_inner);
     if locked.installed(&folder) {
         return Ok(locked.entry_path(&folder));
     }
     if let Some(error) = recent_failure(&folder) {
         return Err(error);
     }
-    match install(locked, profile, &folder, npm) {
+    let resolved = npm.map_or_else(npm_program, Path::to_path_buf);
+    match install(locked, profile, &folder, &resolved) {
         Ok(()) => {
             remember_failure(&folder, false);
             recovered(&FAILURES);
@@ -347,10 +429,15 @@ fn ensure(locked: &Locked, profile: &Path, npm: &str) -> Result<PathBuf> {
 /// the arguments after the package. Any other process is returned as it is. It runs `npm` the
 /// first time, so it runs where the start is sent, off the Core lock.
 pub(crate) fn installed_spawn(profile: &Path, config: Spawn) -> Result<Spawn> {
-    installed_spawn_with(profile, config, npm_program())
+    installed_spawn_inner(profile, config, None)
 }
 
-fn installed_spawn_with(profile: &Path, mut config: Spawn, npm: &str) -> Result<Spawn> {
+#[cfg(test)]
+fn installed_spawn_with(profile: &Path, config: Spawn, npm: &str) -> Result<Spawn> {
+    installed_spawn_inner(profile, config, Some(Path::new(npm)))
+}
+
+fn installed_spawn_inner(profile: &Path, mut config: Spawn, npm: Option<&Path>) -> Result<Spawn> {
     let Some((locked, rest)) = locked_launch(&config.argv) else {
         return Ok(config);
     };
@@ -365,9 +452,9 @@ fn installed_spawn_with(profile: &Path, mut config: Spawn, npm: &str) -> Result<
     Ok(config)
 }
 
-/// Holds the install lock, so a start that must install waits as it does behind a running `npm`.
+/// Holds installs, so a start that must install waits as it does behind a running `npm`.
 #[cfg(test)]
-pub(crate) fn hold_installs_for_test() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn hold_installs_for_test() -> std::sync::MutexGuard<'static, InstallLocks> {
     INSTALLING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
