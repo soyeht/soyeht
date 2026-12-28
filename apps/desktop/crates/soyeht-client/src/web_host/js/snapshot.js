@@ -83,5 +83,8 @@
   }
   globalThis.__soyehtReferences = references;
   globalThis.__soyehtGeneration = generation;
-  return JSON.stringify({ nodes, truncated });
+  // Half of a character the text was cut in, or that the page itself holds, is not text: the
+  // reader of this answer refuses all of it.
+  const whole = (_, value) => typeof value === "string" ? value.replace(/\p{Cs}/gu, "") : value;
+  return JSON.stringify({ nodes, truncated }, whole);
 })

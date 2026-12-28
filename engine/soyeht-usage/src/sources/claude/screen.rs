@@ -183,8 +183,7 @@ fn used_percent(line: &str) -> Option<f64> {
 fn reset_text(line: &str) -> Option<String> {
     let lower = line.to_lowercase();
     let at = lower.find("reset")?;
-    let rest = &line[at..];
-    let rest = rest
+    let rest = lower[at..]
         .trim_start_matches(|character: char| character.is_alphabetic())
         .trim();
     Some(rest.to_owned()).filter(|text| !text.is_empty())
@@ -244,7 +243,9 @@ pub(crate) fn reset_time(text: &str, now_sec: u64) -> Option<String> {
 }
 
 fn local(naive: NaiveDateTime) -> Option<DateTime<Local>> {
-    Local.from_local_datetime(&naive).earliest()
+    // The hour a change to summer time skips is read as the one after it.
+    let at = |naive| Local.from_local_datetime(&naive).earliest();
+    at(naive).or_else(|| at(naive + Days::hours(1)))
 }
 
 fn clock(text: &str) -> Option<NaiveTime> {
@@ -324,6 +325,9 @@ mod tests {
         );
         assert!(DateTime::parse_from_rfc3339(&dated).unwrap().timestamp() > now as i64 - 86_400);
         assert!(reset_time("soon", now).is_none());
+        // A letter whose small form is longer moves no place in the line.
+        let named = reset_text("\u{130}\u{130}\u{130} Resets 3pm (Area/City)").unwrap();
+        assert_eq!(reset_time(&named, now), Some(reset));
     }
 
     #[test]
