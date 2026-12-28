@@ -70,6 +70,7 @@ internal class ComputerState {
     var focusedPaneId: String? by mutableStateOf(null)
     var showingSettings by mutableStateOf(false)
     var confirmingForget by mutableStateOf(false)
+    var cameraProblem: CameraProblem? by mutableStateOf(null)
     var harnessChoices: HarnessChoices? by mutableStateOf(null)
     var choosingHarness: String? = null
     var shown: Set<String> = emptySet()
@@ -89,13 +90,18 @@ internal class ComputerState {
         focusedPaneId = null
     }
 
+    fun closeSettings() {
+        showingSettings = false
+        cameraProblem = null
+    }
+
     fun clear() {
         overview = null
         rings = emptyList()
         workspaceId = null
         phoneWorkspaceId = null
         focusedPaneId = null
-        showingSettings = false
+        closeSettings()
         confirmingForget = false
         shown = emptySet()
         usageAsked = false
@@ -215,8 +221,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         private set
 
     /** The camera cannot be used (refused, or it failed to start): the screen says where else to pair. */
-    var cameraProblem: CameraProblem? by mutableStateOf(null)
-        private set
+    val cameraProblem: CameraProblem?
+        get() = computer.cameraProblem
 
     /** "Forget this computer" waits for the person to say yes: it cannot be undone from the phone. */
     val confirmingForget: Boolean
@@ -324,9 +330,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         computer.showingSettings = true
     }
 
-    fun closeSettings() {
-        computer.showingSettings = false
-    }
+    fun closeSettings() = computer.closeSettings()
 
     /** The person touched a pane: it takes the keyboard here and on the computer. */
     fun focus(paneId: String) {
@@ -342,7 +346,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun ask(link: String): String? = try {
         val text = link.trim()
         pairing = Pairing.Confirm(text, pairingOffer(text).address, replaces = paired)
-        computer.showingSettings = false
+        computer.closeSettings()
         null
     } catch (failure: CoreException) {
         failure.reason()
@@ -352,14 +356,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun offer(link: String) {
         cancelPairing()
         stopScanning()
-        computer.showingSettings = false
+        computer.closeSettings()
         computer.confirmingForget = false
         ask(link)?.let { pairing = Pairing.Failed(it) }
     }
 
     /** The person asked to scan, and the camera is allowed. */
     fun startScanning() {
-        cameraProblem = null
+        computer.cameraProblem = null
         scanProblem = null
         scanning = true
     }
@@ -370,14 +374,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cameraRefused() {
-        cameraProblem = CameraProblem.Denied
+        computer.cameraProblem = CameraProblem.Denied
     }
 
     /** The camera did not start (none on this device, or it is in use): leave the scan and say so, never crash. */
     fun cameraFailed() {
         scanning = false
         scanProblem = null
-        cameraProblem = CameraProblem.Failed
+        computer.cameraProblem = CameraProblem.Failed
     }
 
     /** The camera read a code: a pairing link is asked about as a tapped one is, anything else is said and the camera keeps looking. */

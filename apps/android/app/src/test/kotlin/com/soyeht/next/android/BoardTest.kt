@@ -135,6 +135,7 @@ class BoardTest {
             moreTitle = "",
             more = emptyList(),
             loaded = true,
+            problem = null,
             loadingText = "",
             noneText = "",
             rescanText = "",
