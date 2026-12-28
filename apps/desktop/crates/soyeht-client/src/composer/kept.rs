@@ -2,11 +2,13 @@
 //! survive a restart (contract 03, R21).
 
 use super::returned_text;
+use crate::local_preferences::{JsonObject, object_to_change, read_json_object};
+use serde_json::{Map, Value};
 use soyeht_platform::fs::{WriteMode, write_atomic};
 use soyeht_protocol::limits::PROMPT_BYTES;
 use std::{
     collections::{BTreeMap, HashSet},
-    fs, io,
+    io,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -33,6 +35,10 @@ pub struct KeptDrafts {
     last_written: BTreeMap<String, String>,
     /// The filtered map currently held, for change detection.
     held: BTreeMap<String, String>,
+    /// Panes this window has seen open on the local engine, to tell gone panes from unknown ones.
+    seen_panes: HashSet<String>,
+    /// Panes that were open on the local engine and have since closed, pending removal on write.
+    gone_panes: HashSet<String>,
     /// When `held` last changed and differed from `last_written`.
     dirty_since: Option<Instant>,
     /// False when the file could not be read or parsed; nothing overwrites it until new text is
@@ -47,22 +53,17 @@ impl KeptDrafts {
     /// or malformed file is logged and left untouched until the person types something new.
     pub fn load(directory: PathBuf) -> Self {
         let mut intact = true;
-        let restored = match fs::read_to_string(directory.join(FILE)) {
-            Ok(text) => match serde_json::from_str::<BTreeMap<String, String>>(&text) {
-                Ok(map) => keep_valid(map),
-                // Malformed JSON: logged without content or path and preserved until new typing.
-                Err(error) => {
-                    let kind = format!("{:?}", error.classify());
-                    soyeht_platform::log::event(
-                        "desktop.composer_drafts_invalid",
-                        &[("kind", &kind)],
-                    );
-                    intact = false;
-                    BTreeMap::new()
-                }
-            },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(error) => {
+        let restored = match read_json_object(&directory.join(FILE)) {
+            JsonObject::Found(map) => keep_valid(strings_of(map)),
+            JsonObject::Missing => BTreeMap::new(),
+            // Malformed JSON: logged without content or path and preserved until new typing.
+            JsonObject::Invalid(category) => {
+                let kind = category.map_or_else(|| "Type".to_owned(), |c| format!("{c:?}"));
+                soyeht_platform::log::event("desktop.composer_drafts_invalid", &[("kind", &kind)]);
+                intact = false;
+                BTreeMap::new()
+            }
+            JsonObject::Unreadable(error) => {
                 soyeht_platform::log::failure("desktop.composer_drafts_unreadable", &error);
                 intact = false;
                 BTreeMap::new()
@@ -77,6 +78,8 @@ impl KeptDrafts {
             in_flight: BTreeMap::new(),
             last_written,
             held,
+            seen_panes: HashSet::new(),
+            gone_panes: HashSet::new(),
             dirty_since: None,
             intact,
             write_failed: false,
@@ -113,7 +116,24 @@ impl KeptDrafts {
         self.restored.retain(|id, _| open.contains(id.as_str()));
         self.live.retain(|id, _| open.contains(id.as_str()));
         self.in_flight.retain(|id, _| open.contains(id.as_str()));
+        let mut newly_gone = false;
+        self.seen_panes.retain(|id| {
+            let stays = open.contains(id.as_str());
+            if !stays {
+                newly_gone |= self.gone_panes.insert(id.clone());
+            }
+            stays
+        });
+        for id in open {
+            self.gone_panes.remove(id);
+            if !self.seen_panes.contains(id) {
+                self.seen_panes.insert(id.to_owned());
+            }
+        }
         self.refresh(now);
+        if newly_gone && self.intact {
+            self.dirty_since.get_or_insert(now);
+        }
     }
 
     /// Keeps `text` after `submit_prompt` cleared the field, until the engine takes or returns it.
@@ -191,22 +211,27 @@ impl KeptDrafts {
         keep_valid(combined)
     }
 
+    fn has_pending(&self) -> bool {
+        self.held != self.last_written || !self.gone_panes.is_empty()
+    }
+
     fn refresh(&mut self, now: Instant) {
         let next = self.compose();
         if next != self.held {
             self.held = next;
-            self.dirty_since = (self.held != self.last_written).then_some(now);
+            self.dirty_since = self.has_pending().then_some(now);
         }
     }
 
     fn write(&mut self) {
-        if !self.intact || self.held == self.last_written {
+        if !self.intact || !self.has_pending() {
             self.dirty_since = None;
             return;
         }
         match self.write_file() {
             Ok(()) => {
                 self.last_written = self.held.clone();
+                self.gone_panes.clear();
                 self.dirty_since = None;
                 self.write_failed = false;
             }
@@ -220,10 +245,53 @@ impl KeptDrafts {
     }
 
     fn write_file(&self) -> io::Result<()> {
-        let bytes = serde_json::to_vec_pretty(&self.held)?;
+        let path = self.directory.join(FILE);
+        // No lock file: the short race of two windows writing at the same instant is accepted.
+        let mut disk = object_to_change(&path)?;
+        for pane_id in &self.gone_panes {
+            if disk.get(pane_id).is_some_and(Value::is_string) {
+                disk.remove(pane_id);
+            }
+        }
+        for (pane_id, previous) in &self.last_written {
+            if self.held.get(pane_id) != Some(previous)
+                && !self.held.contains_key(pane_id)
+                && disk.get(pane_id).is_some_and(Value::is_string)
+            {
+                disk.remove(pane_id);
+            }
+        }
+        for (pane_id, text) in &self.held {
+            if self.last_written.get(pane_id) != Some(text) {
+                disk.insert(pane_id.clone(), Value::String(text.clone()));
+            }
+        }
+        cap_string_entries(&mut disk);
+        let bytes = serde_json::to_vec_pretty(&disk)?;
         // Never create the directory: a late write after uninstall must not recreate profile data.
-        write_atomic(&self.directory.join(FILE), &bytes, WriteMode::OwnerOnly)
+        write_atomic(&path, &bytes, WriteMode::OwnerOnly)
     }
+}
+
+fn strings_of(map: Map<String, Value>) -> BTreeMap<String, String> {
+    map.into_iter()
+        .filter_map(|(k, v)| match v {
+            Value::String(text) => Some((k, text)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn cap_string_entries(disk: &mut Map<String, Value>) {
+    let mut strings = 0;
+    disk.retain(|_, value| match value {
+        Value::String(text) => {
+            let keep = !text.is_empty() && text.len() <= PROMPT_BYTES && strings < MAX_DRAFTS;
+            strings += usize::from(keep);
+            keep
+        }
+        _ => true,
+    });
 }
 
 fn keep_valid(map: BTreeMap<String, String>) -> BTreeMap<String, String> {
@@ -243,10 +311,13 @@ fn join_queued(queued: &[String]) -> Option<String> {
 }
 
 #[cfg(test)]
+mod restore_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::scratch;
-    use std::path::Path;
+    use std::{fs, path::Path};
 
     fn dir(name: &str) -> PathBuf {
         let path = scratch(name);
