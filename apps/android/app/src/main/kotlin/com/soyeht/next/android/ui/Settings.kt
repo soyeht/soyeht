@@ -45,14 +45,23 @@ fun SettingsSheet(model: AppModel) {
             }
             if (!model.handwriting.platformHandles) HandwritingRow(model.handwriting)
             if (model.paired) {
+                val pasteLink = { model.closeSettings(); paste() }
                 SettingRow("Another computer", "Pairing replaces the computer this device controls.") {
                     if (hasCamera) {
                         Pill("Pair another", startScan)
                     } else {
-                        Pill("Paste a link", { model.closeSettings(); paste() })
+                        Pill("Paste a link", pasteLink)
                     }
                 }
-                model.cameraProblem?.let { CameraNotice(it) }
+                model.cameraProblem?.let { problem ->
+                    CameraNotice(problem)
+                    if (hasCamera) {
+                        // A device with a camera still needs a way to paste when the camera cannot be used.
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Pill("Paste a link", pasteLink)
+                        }
+                    }
+                }
                 SettingRow("This computer", "This device stops controlling it.") {
                     Pill("Forget", { model.closeSettings(); model.askToForget() }, tone = Tone.Danger, description = "Forget this computer")
                 }
@@ -88,13 +97,16 @@ private fun HandwritingRow(handwriting: Handwriting) {
     val (detail, action) = when (val state = handwriting.state) {
         ModelState.Checking -> "Looking for the $language model…" to null
         ModelState.NotInstalled -> "The $language model downloads once, when you press Install." to ("Install" to handwriting::install)
-        ModelState.Downloading -> "Installing the $language model…" to ("Installing…" to {})
+        ModelState.Downloading -> "Installing the $language model…" to ("Installing…" to null)
+        ModelState.Removing -> "Removing the $language model…" to null
         ModelState.Installed -> "The $language model is installed." to ("Remove" to handwriting::remove)
         is ModelState.Failed -> "Could not ${state.step.verb} the $language model. Try again." to ("Retry" to handwriting::retry)
         ModelState.NoModel -> "There is no handwriting model for $language." to null
     }
     SettingRow("Language model", detail) {
-        action?.let { (label, run) -> Pill(label, run, tone = if (label == "Install") Tone.Primary else Tone.Neutral) }
+        action?.let { (label, run) ->
+            Pill(label, run ?: {}, tone = if (label == "Install") Tone.Primary else Tone.Neutral, enabled = run != null)
+        }
     }
 }
 

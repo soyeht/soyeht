@@ -61,7 +61,7 @@ pub(super) fn file_status(
             ("\u{b7} not saved", palette.danger())
         }
         // "Saved" is only said of text the engine has.
-        Some(file) if file.doc.dirty || file.has_unsent() => ("\u{b7} unsaved", palette.warning()),
+        Some(file) if file.is_unsaved() => ("\u{b7} unsaved", palette.warning()),
         Some(_) => ("\u{b7} saved", palette.muted),
     }
 }
@@ -492,9 +492,12 @@ pub(super) fn strip(palette: &Palette) -> Div {
 /// could not be applied.
 fn status_notice(file: &EditorFile) -> Option<String> {
     let dropped = file.dropped_keys;
-    file.notice()
-        .map(str::to_owned)
-        .or_else(|| (dropped > 0).then(|| format!("{dropped} keys could not be applied")))
+    file.notice().map(str::to_owned).or_else(|| {
+        (dropped > 0).then(|| {
+            let noun = super::plural(dropped as usize, "key", "keys");
+            format!("{dropped} {noun} could not be applied")
+        })
+    })
 }
 
 /// The strip under the lines: the language, the encoding, the line ending and the caret.
@@ -624,6 +627,21 @@ mod tests {
         assert_eq!(
             file_status(Some(&file), false, palette).0,
             "\u{b7} not saved"
+        );
+    }
+
+    #[test]
+    fn dropped_keys_notice_uses_singular_at_one() {
+        let mut file = file(false);
+        file.dropped_keys = 1;
+        assert_eq!(
+            status_notice(&file).as_deref(),
+            Some("1 key could not be applied")
+        );
+        file.dropped_keys = 2;
+        assert_eq!(
+            status_notice(&file).as_deref(),
+            Some("2 keys could not be applied")
         );
     }
 }

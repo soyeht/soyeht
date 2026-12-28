@@ -7,7 +7,7 @@ use super::{
     keep_awake,
     machines::status_dot,
     menus, terminal_harness,
-    top_bar_popup::{inbox_button, popup_button, with_body},
+    top_bar_popup::{inbox_button, overflow_tip, popup_button, with_body},
     ui::{
         ChromeBold, HoverFill, OwnPress, Typeface, chrome_text, edge_fades, folder_row,
         hidden_ends, hint, icon, id, refusal_line, row, spacer, text_width, top_bar_button,
@@ -448,10 +448,7 @@ impl Workbench {
                 .text_color(rgb(palette.accent))
                 // The tooltip of a button whose menu is open stays under the menu's rows: no tooltip then.
                 .when(!open, |button| {
-                    button.tooltip(hint(
-                        format!("Show {} more workspaces", hidden.len()),
-                        palette,
-                    ))
+                    button.tooltip(hint(overflow_tip(hidden.len()), palette))
                 })
                 .on_click(
                     cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(Menu::Overflow, cx)),
@@ -762,7 +759,7 @@ fn reconnecting_note(palette: &'static Palette, text: &'static str) -> AnyElemen
 
 /// Asks for another frame once this one is drawn: the window ignores a notification that a view
 /// makes while it is being drawn.
-fn notify_after_draw(cx: &mut Context<Workbench>) {
+pub(super) fn notify_after_draw(cx: &mut Context<Workbench>) {
     let workbench = cx.entity();
     cx.defer(move |cx| workbench.update(cx, |_, cx| cx.notify()));
 }
