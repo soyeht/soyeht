@@ -73,6 +73,7 @@ impl Service {
 
     /// Pane `id` was closed.
     pub(crate) fn forget(&mut self, id: &str) {
+        self.printed.remove(id);
         self.versions.forget(id);
     }
 }
