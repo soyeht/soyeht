@@ -93,16 +93,52 @@ public protocol MoveTime: Sendable {
 /// again, Cancel the move, Force), pass a new `MoveControl` to the next call. The carrier is what
 /// outlives them.
 public final class MoveControl: Sendable {
-  private let flag = OSAllocatedUnfairLock(initialState: false)
+  private struct State {
+    var cancelled = false
+    var nextHook: UInt64 = 0
+    var hooks: [UInt64: @Sendable () -> Void] = [:]
+  }
+  private let state = OSAllocatedUnfairLock(initialState: State())
   /// Which call of its caller this is, when the caller numbers them: what a report says, so a
   /// task the call starts tells it as the call's own.
   public let number: UInt64?
 
   public init(number: UInt64? = nil) { self.number = number }
 
-  public func cancel() { flag.withLock { $0 = true } }
+  public func cancel() {
+    let hooks = state.withLock { state -> [@Sendable () -> Void] in
+      guard !state.cancelled else { return [] }
+      state.cancelled = true
+      let current = Array(state.hooks.values)
+      state.hooks.removeAll()
+      return current
+    }
+    for hook in hooks { hook() }
+  }
 
-  var isCancelled: Bool { flag.withLock { $0 } }
+  var isCancelled: Bool { state.withLock { $0.cancelled } }
+
+  /// Runs `work` in a child task that is cancelled when this control is cancelled.
+  func run<T: Sendable>(_ work: @escaping @Sendable () async -> T) async -> T {
+    let task = Task { await work() }
+    let id: UInt64? = state.withLock { state in
+      if state.cancelled { return nil }
+      state.nextHook += 1
+      let id = state.nextHook
+      state.hooks[id] = { task.cancel() }
+      return id
+    }
+    guard let id else {
+      task.cancel()
+      return await task.value
+    }
+    defer { _ = state.withLock { $0.hooks.removeValue(forKey: id) } }
+    return await withTaskCancellationHandler {
+      await task.value
+    } onCancel: {
+      task.cancel()
+    }
+  }
 }
 
 /// One end of a move: the engine, and who the carrier says it is to the other end (contract 26,
@@ -136,6 +172,7 @@ public final class MoveInbox: Sendable {
     var unread: [MoveUpdatedEvent] = []
     var manifests: [(moveId: String, manifest: MoveManifest)] = []
     var waiters: [Waiter] = []
+    var pending: Set<UInt64> = []
     var nextWaiter: UInt64 = 0
   }
 
@@ -178,29 +215,45 @@ public final class MoveInbox: Sendable {
   /// The oldest unread update of `moveId`, waiting up to `within` for one.
   public func next(moveId: String, within: Duration) async -> MoveUpdatedEvent? {
     if let found = take(moveId) { return found }
-    if within <= .zero { return nil }
-    return await withCheckedContinuation { continuation in
-      let id: UInt64? = held.withLock { held in
-        // An update may have arrived since the first look.
-        if held.unread.contains(where: { $0.moveId == moveId }) { return nil }
-        held.nextWaiter += 1
-        held.waiters.append(
-          Waiter(id: held.nextWaiter, moveId: moveId, continuation: continuation))
-        return held.nextWaiter
-      }
-      guard let id else {
-        continuation.resume(returning: take(moveId))
-        return
-      }
-      Task {
-        try? await Task.sleep(for: within)  // ignored: a cancelled wait only ends sooner
-        let expired = held.withLock { held -> Waiter? in
-          guard let at = held.waiters.firstIndex(where: { $0.id == id }) else { return nil }
-          return held.waiters.remove(at: at)
-        }
-        expired?.continuation.resume(returning: nil)
-      }
+    if within <= .zero || Task.isCancelled { return nil }
+    let id = held.withLock { held -> UInt64 in
+      held.nextWaiter += 1
+      held.pending.insert(held.nextWaiter)
+      return held.nextWaiter
     }
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        let parked: (Bool, MoveUpdatedEvent?) = held.withLock { held in
+          guard held.pending.remove(id) != nil else { return (false, nil) }
+          // An update may have arrived since the first look.
+          if let at = held.unread.firstIndex(where: { $0.moveId == moveId }) {
+            return (false, held.unread.remove(at: at))
+          }
+          held.waiters.append(Waiter(id: id, moveId: moveId, continuation: continuation))
+          return (true, nil)
+        }
+        guard parked.0 else {
+          continuation.resume(returning: parked.1)
+          return
+        }
+        Task {
+          // ignored: a cancelled wait only ends sooner
+          try? await Task.sleep(for: within)
+          self.cancelWaiter(id)
+        }
+      }
+    } onCancel: {
+      self.cancelWaiter(id)
+    }
+  }
+
+  private func cancelWaiter(_ id: UInt64) {
+    let waiter = held.withLock { held -> Waiter? in
+      held.pending.remove(id)
+      guard let at = held.waiters.firstIndex(where: { $0.id == id }) else { return nil }
+      return held.waiters.remove(at: at)
+    }
+    waiter?.continuation.resume(returning: nil)
   }
 
   private func take(_ moveId: String) -> MoveUpdatedEvent? {
