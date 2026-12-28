@@ -3,7 +3,8 @@
 Hosted CI (`.github/workflows/check-all.yml`) runs the fast tier on every pull request and
 push to main, as a check for contributors. The merge gate stays local: before every merge, run
 `bash scripts/check_all.sh --tier fast` with `FORBIDDEN_TERMS` supplied through the
-environment; after the merge `scripts/main_watch.py` runs the full tier on main through
+environment (outside contributors without the vocabulary use `SOYEHT_SKIP_FORBIDDEN_TERMS=1`;
+see `CONTRIBUTING.md`); after the merge `scripts/main_watch.py` runs the full tier on main through
 `scripts/post_merge.py` and reverts a confirmed culprit (ADRs 0089 and 0092).
 `scripts/check_all.sh` is the only list of gate steps; it runs them in sequence
 and stops at the first failure. Record the results in the PR description. To
@@ -96,10 +97,12 @@ engine/target/debug/soyeht --profile dev pane create --shell
 engine/target/debug/soyeht --profile dev pane list
 ```
 
-The installer signs every profile binary with the machine's Apple Development
-identity and a stable `com.soyeht.next.dev.*` identifier. This keeps macOS
-privacy grants attached across rebuilds. When more than one Apple Development
-identity is available, select one explicitly:
+`scripts/install_dev.py` is macOS-only and signs every profile binary with the
+machine's Apple Development identity and a stable `com.soyeht.next.dev.*`
+identifier. This keeps macOS privacy grants attached across rebuilds. Without an
+Apple Development identity, run the engine directly with `--data-dir` (see
+`CONTRIBUTING.md`). When more than one Apple Development identity is available,
+select one explicitly:
 
 ```sh
 SOYEHT_DEVELOPMENT_SIGNING_IDENTITY="Apple Development: Your Name (TEAMID)" \
@@ -479,9 +482,11 @@ have no Swift test directories, so their scans cover `Sources`; add any future
 test targets to the scanner when they are created.
 
 Enable the versioned fast pre-push hook with
-`git config core.hooksPath .githooks`. It runs only
-`uv run python scripts/check_quality.py`, not the merge gate. The fast tier,
-`bash scripts/check_all.sh --tier fast`, remains a manual pre-merge requirement.
+`git config core.hooksPath .githooks`. It runs
+`uv run python scripts/forbidden_terms.py --pre-push` (AI attribution and, when
+available, restricted terms) and `uv run python scripts/check_quality.py`, not
+the merge gate. The fast tier, `bash scripts/check_all.sh --tier fast`, remains
+a manual pre-merge requirement.
 
 No measurement may be above `scripts/quality_baseline.json`. More
 clones or duplicated lines, a file growing past its cap, more loose literals in
