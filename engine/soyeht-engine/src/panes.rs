@@ -59,13 +59,22 @@ fn pane_defaults(store: &impl StorePort) -> Result<PaneDefaults> {
     Ok(PaneDefaults { cols, rows, record })
 }
 
+/// Refuses a `folder` that nothing can start in, in words the person reads: it may have been
+/// deleted, moved, or on a disk that was taken out since the client learned of it.
+pub(crate) fn folder_is_there(folder: &str) -> Result<()> {
+    if Path::new(folder).is_absolute() && Path::new(folder).is_dir() {
+        return Ok(());
+    }
+    Err(errors::invalid(
+        "This folder is not there any more, or the system does not let Soyeht open it",
+    ))
+}
+
 /// The folder a pane's process starts in, always in the platform's canonical form: a client may
 /// send any spelling of the folder, including the extended `\\?\C:\...` one that `cmd.exe` cannot
 /// start in.
 pub(crate) fn process_directory(requested: &str) -> Result<String> {
-    if !Path::new(requested).is_absolute() || !Path::new(requested).is_dir() {
-        return Err(errors::invalid("Pane directory must exist and be absolute"));
-    }
+    folder_is_there(requested)?;
     let canonical = soyeht_platform::fs::canonicalize(Path::new(requested)).map_err(errors::io)?;
     canonical
         .to_str()

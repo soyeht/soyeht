@@ -52,6 +52,39 @@ private func folderGone() -> ClientFailure {
   #expect(client.missingWorkspaceFolder(in: "w1") != nil)
 }
 
+/// The panel of `w1` with a folder open in it.
+@MainActor private func clientWithListedFolder() -> EngineClient {
+  let client = clientWithWorkspace()
+  client.editorWorkspace.trees["w1"] = loadedTree()
+  return client
+}
+
+@MainActor @Test func aFolderThatGoesWhileItIsShownLeavesNoListBehind() {
+  let client = clientWithListedFolder()
+
+  client.closeUnreadDirectory("w1", path: EditorProjectTree.root, folderGone())
+
+  #expect(client.missingWorkspaceFolder(in: "w1") != nil)
+  #expect(client.projectTree("w1").rows.isEmpty)
+  #expect(client.projectTree("w1").directoriesToLoad.contains(EditorProjectTree.root))
+  #expect(client.problem == nil)
+}
+
+@MainActor @Test func aFolderThatCannotBeReadClosesAndSaysWhyButOneThatVanishedOnlyCloses() {
+  let vanished = clientWithListedFolder()
+  vanished.closeUnreadDirectory(
+    "w1", path: "src", ClientFailure.remote(ErrorKind.not_found.rawValue, "No such folder"))
+  #expect(!vanished.projectTree("w1").watchedDirectories.contains("src"))
+  #expect(vanished.problem == nil)
+
+  let locked = clientWithListedFolder()
+  locked.closeUnreadDirectory(
+    "w1", path: "src",
+    ClientFailure.remote(ErrorKind.internal_error.rawValue, "I/O operation failed"))
+  #expect(!locked.projectTree("w1").watchedDirectories.contains("src"))
+  #expect(locked.problem != nil)
+}
+
 @MainActor @Test func aClosedWorkspaceTakesItsStateWithIt() {
   let client = clientWithWorkspace()
   client.noteMissingWorkspaceFolder(folderGone(), workspaceId: "w1")
