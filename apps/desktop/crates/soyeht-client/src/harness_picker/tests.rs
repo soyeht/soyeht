@@ -211,3 +211,37 @@ fn identifiers_and_the_chip_follow_the_shared_vectors() {
         assert_eq!(busy, case["busy"], "{}", case["name"]);
     }
 }
+
+#[test]
+fn an_installed_adapter_names_its_missing_runner() {
+    let mut node: HarnessInfo = serde_json::from_value(json!({
+        "id": "registry.agent", "name": "Agent", "available": false, "installed": true,
+        "capabilities": [], "options": [], "authMethods": [],
+        "setupState": "not_installed", "setupReason": "executable_missing",
+        "package": "adapter@1.0.0"
+    }))
+    .unwrap();
+    assert_eq!(status_label(&node), "Needs Node.js");
+    assert_eq!(
+        status_reason(&node),
+        "Install Node.js, which this agent's adapter needs, then rescan."
+    );
+    assert_eq!(
+        picker_notice(&node).as_deref(),
+        Some(status_reason(&node).as_str())
+    );
+
+    let mut python = node.clone();
+    python.package = Some("adapter==1.0.0".into());
+    assert_eq!(status_label(&python), "Needs uv");
+    assert_eq!(
+        status_reason(&python),
+        "Install uv, which this agent's adapter needs, then rescan."
+    );
+
+    node.installed = Some(false);
+    assert_eq!(status_label(&node), "Not installed");
+    node.installed = Some(true);
+    node.setup_reason = Some(HarnessSetupReason::EnvironmentUnavailable);
+    assert_eq!(status_label(&node), "Not installed");
+}

@@ -136,6 +136,19 @@ struct AgentHarnessPicker: View {
           .padding(.trailing, MacTheme.Space.x4)
         }
         .modifier(HarnessListHeight(fixed: height != nil))
+        if excludingHarness == nil,
+          client.harnesses.contains(where: { !$0.available }),
+          let issue = client.harnessEnvironmentIssue
+        {
+          Label(
+            HarnessPickerModel.environmentIssueText(issue),
+            systemImage: "exclamationmark.triangle"
+          )
+          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+          .foregroundStyle(MacTheme.warning)
+          .fixedSize(horizontal: false, vertical: true)
+          .accessibilityIdentifier("agent-environment-issue")
+        }
       }
       Divider().overlay(MacTheme.border)
       // In a popover as tall as its content the block keeps its place while the models of a

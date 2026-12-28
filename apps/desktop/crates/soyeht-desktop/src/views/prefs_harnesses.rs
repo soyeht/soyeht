@@ -5,10 +5,9 @@
 
 use super::{
     form_fields::row_label,
-    harness_menu::not_listed,
+    harness_menu::{environment_issue, load_failed, not_listed},
     menus,
     preferences::{flat_row, hairline_button, page},
-    switch_popover::warning_row,
     ui::{
         OwnPress, Typeface, UiSemibold, chip_chevron, chip_label, column, field_row, icon, id, row,
         ui_text,
@@ -76,15 +75,13 @@ impl Workbench {
         } else {
             column().gap(px(space::X10)).children(rows)
         };
-        let issue = self.state.harness_environment_issue().map(|issue| {
-            warning_row(palette).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(harness_picker::environment_issue_text(issue)),
-            )
-        });
-        let content = column().gap(px(space::X10)).children(issue).child(list);
+        let failed = (!harnesses.is_empty() && self.state.harness_refresh_failed())
+            .then(|| load_failed(palette, "retry-harnesses", cx));
+        let content = column()
+            .gap(px(space::X10))
+            .children(environment_issue(&self.state, palette))
+            .children(failed)
+            .child(list);
         page(palette, "Agents", Some(SUMMARY), Some(actions), content)
     }
 

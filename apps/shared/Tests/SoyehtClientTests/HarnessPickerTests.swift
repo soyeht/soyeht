@@ -214,3 +214,34 @@ private func harness(
   let symbols = HarnessSetupState.allCases.map(HarnessPickerModel.statusSymbol)
   #expect(Set(symbols).count == HarnessSetupState.allCases.count)
 }
+
+@Test func anInstalledAdapterNamesItsMissingRunner() {
+  func adapter(
+    package: String?, installed: Bool = true, reason: HarnessSetupReason = .executable_missing
+  ) -> HarnessInfo {
+    HarnessInfo(
+      id: "registry.agent", name: "Agent", available: false, installed: installed,
+      capabilities: [], options: [], authMethods: [], source: .built_in,
+      setupState: .not_installed, setupReason: reason, package: package)
+  }
+
+  let node = adapter(package: "adapter@1.0.0")
+  #expect(HarnessPickerModel.statusLabel(for: node) == "Needs Node.js")
+  #expect(
+    HarnessPickerModel.statusReason(for: node)
+      == "Install Node.js, which this agent's adapter needs, then rescan.")
+  #expect(HarnessPickerModel.pickerNotice(for: node) == HarnessPickerModel.statusReason(for: node))
+
+  let python = adapter(package: "adapter==1.0.0")
+  #expect(HarnessPickerModel.statusLabel(for: python) == "Needs uv")
+  #expect(
+    HarnessPickerModel.statusReason(for: python)
+      == "Install uv, which this agent's adapter needs, then rescan.")
+
+  #expect(
+    HarnessPickerModel.statusLabel(for: adapter(package: "adapter@1.0.0", installed: false))
+      == "Not installed")
+  #expect(
+    HarnessPickerModel.statusLabel(
+      for: adapter(package: "adapter@1.0.0", reason: .environment_unavailable)) == "Not installed")
+}

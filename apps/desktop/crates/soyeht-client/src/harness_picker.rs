@@ -173,7 +173,32 @@ fn download_notice(package: &str, locked: bool) -> String {
     }
 }
 
+fn missing_runner(harness: &HarnessInfo) -> Option<(&'static str, &'static str)> {
+    // When the agent itself is installed, its adapter package needs a runner on `PATH`.
+    if harness.installed == Some(true)
+        && !harness.available
+        && harness.setup_reason == Some(HarnessSetupReason::ExecutableMissing)
+    {
+        let package = harness.package.as_deref().filter(|pkg| !pkg.is_empty())?;
+        return Some(if package.contains("==") {
+            (
+                "Needs uv",
+                "Install uv, which this agent's adapter needs, then rescan.",
+            )
+        } else {
+            (
+                "Needs Node.js",
+                "Install Node.js, which this agent's adapter needs, then rescan.",
+            )
+        });
+    }
+    None
+}
+
 fn fixed_reason(harness: &HarnessInfo) -> &'static str {
+    if let Some((_, detail)) = missing_runner(harness) {
+        return detail;
+    }
     let reason = harness.setup_reason.clone().or(match setup_state(harness) {
         HarnessSetupState::Ready => None,
         HarnessSetupState::NotChecked => Some(HarnessSetupReason::NeverStarted),
@@ -304,6 +329,9 @@ pub fn model_label(model: &ModelInfo) -> String {
 /// The second line of a harness row: how ready it is, which tells apart two harnesses that
 /// share a name.
 pub fn status_label(harness: &HarnessInfo) -> &'static str {
+    if let Some((label, _)) = missing_runner(harness) {
+        return label;
+    }
     // Found and never started is not "Ready": no session has opened yet.
     if setup_state(harness) == HarnessSetupState::NotChecked
         && shown_state(harness) == HarnessSetupState::Ready
