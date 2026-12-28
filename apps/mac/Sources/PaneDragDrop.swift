@@ -96,6 +96,20 @@ extension View {
       self
     }
   }
+
+  /// Activates a draggable card on tap, Return, Space, and accessibility action.
+  /// Not a button: a button keeps the press a drag starts with.
+  func draggableCardAction(_ action: @escaping () -> Void) -> some View {
+    onTapGesture(perform: action)
+      .focusable(interactions: .activate)
+      .onKeyPress(keys: [.return, .space]) { _ in
+        action()
+        return .handled
+      }
+      .accessibilityElement(children: .combine)
+      .accessibilityAddTraits(.isButton)
+      .accessibilityAction { action() }
+  }
 }
 
 private struct PaneDragGhost: View {

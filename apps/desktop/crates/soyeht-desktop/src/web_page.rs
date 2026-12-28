@@ -6,7 +6,7 @@
 use soyeht_client::web_host::{
     Handoff, HostError, Page, PageInfo, Pages, PersonInput, Picture, Target,
 };
-use soyeht_protocol::{Pane, web::same_origin};
+use soyeht_protocol::{Pane, limits, web::same_origin};
 use soyeht_webview::{
     Backend, Error, Frame, Modifiers, Navigation, PageLimit, PageState, Placement, ScrollInput,
     ViewOptions, ViewSink, ViewUpdate, WebView,
@@ -256,10 +256,14 @@ fn unreported_from(
     reported: &(String, String),
 ) -> Option<(u64, String, String)> {
     let is_web = state.url.starts_with("http://") || state.url.starts_with("https://");
-    if state.loading || !is_web || (reported.0 == state.url && reported.1 == state.title) {
+    if state.loading || !is_web || state.url.len() > limits::WEB_FIELD_BYTES {
         return None;
     }
-    Some((generation, state.url.clone(), state.title.clone()))
+    let title = &state.title[..state.title.floor_char_boundary(limits::WEB_TITLE_BYTES)];
+    if reported.0 == state.url && reported.1 == title {
+        return None;
+    }
+    Some((generation, state.url.clone(), title.to_owned()))
 }
 
 impl Page for WebPage {
@@ -602,6 +606,9 @@ impl Pages for WebRegistry {
         self.get(pane_id).map(|page| page as Arc<dyn Page>)
     }
 }
+
+#[cfg(test)]
+mod report_tests;
 
 #[cfg(test)]
 mod tests {

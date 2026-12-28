@@ -90,6 +90,19 @@ public enum WebNavigationPolicy {
     guard status == 401, let scheme = authenticate?.lowercased() else { return false }
     return scheme.hasPrefix("basic") || scheme.hasPrefix("digest")
   }
+
+  /// Prompt for a web page's file picker so the person sees which site asks; only safe host
+  /// characters are shown because the host comes from the page's origin.
+  public static func openPanelMessage(host: String, allowsMultipleSelection: Bool) -> String {
+    let cleaned = String(
+      host.unicodeScalars.filter {
+        ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0)
+          || $0 == "." || $0 == "-" || $0 == ":"
+      })
+    let site = cleaned.isEmpty ? "this page" : cleaned
+    let noun = allowsMultipleSelection ? "files" : "a file"
+    return "Choose \(noun) for \(site)."
+  }
 }
 
 /// Plain-language failure state shown inside a web pane when a navigation fails or the page

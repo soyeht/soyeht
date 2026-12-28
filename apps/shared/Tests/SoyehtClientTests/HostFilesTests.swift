@@ -149,6 +149,8 @@
       #expect(added("/srv/other/b.png", to: "") == [])
       // A path that was already there is not put in by what comes after it.
       #expect(added("/Users/ana/a.png and/or more", to: "/Users/ana/a.png") == [])
+      // A file present on both pasteboards is returned once.
+      #expect(HostPathText.files(added: "/Users/ana/a.png", to: "") { [file, file] } == [file])
     }
 
     /// A pane drawn in two windows has one draft and one set of attachments: one of the fields

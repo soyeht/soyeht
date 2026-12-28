@@ -469,3 +469,27 @@ async fn closing_web_pane_while_in_use_fails_waiters_clears_driving_and_ends_per
     assert!(saw_driving_off, "closing pane must clear agent driving");
     crate::test_paths::remove_after(drive.core, root);
 }
+
+#[tokio::test]
+async fn evaluate_presentation_escapes_controls_without_changing_script_and_bounds_expansion() {
+    let (mut core, host, mut host_rx, caller, _caller_rx, pane, root) = setup().await;
+    let script = "/*\u{202E}ok*/\u{1B};1+1";
+    let raw = json!({"paneId": pane, "js": script, "idempotencyKey": "bidi-js"});
+    queued(&mut core, &caller, request(95, method::WEB_EVALUATE, raw));
+    let pending = open_eval_request(&core, &pane);
+    assert_eq!(
+        pending.public.presentation.unwrap().command.as_deref(),
+        Some("/*\\u{202E}ok*/\\u{001B};1+1")
+    );
+    answer_permission(&mut core, &host, &pane, &pending.request_id, "allow", "a9");
+    let sent = next_json(&mut host_rx).await;
+    assert_eq!(sent["params"]["args"]["js"], script);
+
+    let too_long = format!("{}\u{202E}", "x".repeat(limits::WEB_EVALUATE_BYTES - 4));
+    let overflow = json!({"paneId": pane, "js": too_long, "idempotencyKey": "bidi-long"});
+    let Err(err) = core.dispatch(&caller, request(96, method::WEB_EVALUATE, overflow)) else {
+        panic!("expanded script should be refused");
+    };
+    assert_eq!(errors::kind(&err), ErrorKind::InvalidParams);
+    crate::test_paths::remove_after(core, root);
+}

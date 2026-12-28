@@ -20,7 +20,7 @@ use soyeht_client::{
         EditorFile, gutter,
         keys::{Action, Chord, action, types_text},
         selection::Motion,
-        text::{cells_before, column_at_cell, line_cells},
+        text::{cells_before, cluster_start, column_at_cell, line_cells},
         tree::Key as TreeKey,
     },
     switch,
@@ -331,7 +331,12 @@ impl Workbench {
     pub(crate) fn editor_paste(&mut self, pane_id: &str, text: &str, cx: &mut Context<Self>) {
         let finding = self.finding(pane_id);
         if finding {
-            let line = text.lines().next().unwrap_or_default().to_owned();
+            let line = text
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .or_else(|| text.lines().next())
+                .unwrap_or_default()
+                .to_owned();
             self.panes.of(pane_id).editor.find.query.push_str(&line);
             self.search_changed(pane_id);
         } else {
@@ -448,7 +453,7 @@ impl Workbench {
             .unwrap_or_default()
     }
 
-    fn find_key(
+    pub(crate) fn find_key(
         &mut self,
         pane_id: &str,
         act: Action,
@@ -465,7 +470,9 @@ impl Workbench {
                 self.search_changed(pane_id);
             }
             Action::Backspace => {
-                self.panes.of(pane_id).editor.find.query.pop();
+                let query = &mut self.panes.of(pane_id).editor.find.query;
+                let start = cluster_start(query, query.len());
+                query.truncate(start);
                 self.search_changed(pane_id);
             }
             Action::Escape => self.close_find(pane_id),

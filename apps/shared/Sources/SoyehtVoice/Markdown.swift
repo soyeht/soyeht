@@ -227,17 +227,26 @@ public enum MarkdownReply {
   }
 
   /// The children of a link or an image, linked to `address` when a pane may open it and the text
-  /// is neither the address itself nor an address of another host.
+  /// is neither the address itself nor words holding an address of another host.
   private static func linked(
     _ markup: Markup, address: String?, _ style: Style, into runs: inout [MarkdownRun]
   ) {
     var inner = style
     if let address, allowed(address) {
       let text = plainText(of: markup)
-      let otherHost = webHost(text).map { webHost(address) != $0 } ?? false
-      if text != address && !otherHost { inner.link = address }
+      if text != address && !namesAnotherHost(text, target: address) { inner.link = address }
     }
     for child in markup.children { collect(child, inner, into: &runs) }
+  }
+
+  /// Whether an address in the words of a link names another host than `target`. An address begins
+  /// at its scheme and ends at the next blank.
+  private static func namesAnotherHost(_ text: String, target: String) -> Bool {
+    let host = webHost(target)
+    return text.ranges(of: /https?:\/\//.ignoresCase()).contains { scheme in
+      let shown = webHost(String(text[scheme.lowerBound...].prefix { !$0.isWhitespace }))
+      return shown != nil && shown != host
+    }
   }
 
   /// The lowercase host of an `http://` or `https://` address, when `text` is one on its own. A

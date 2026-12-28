@@ -58,6 +58,10 @@ impl Workbench {
             }),
             _ => cx.new(|cx| ComposerField::prose(palette, writing_style::highlights, scroll, cx)),
         };
+        let remote = !self.machines.in_view_is_local();
+        if remote {
+            field.update(cx, |field, _| field.set_remote(true));
+        }
         cx.subscribe(&field, move |this, _, event: &ProseEvent, cx| match event {
             ProseEvent::Edited => {
                 this.writing_edited(&owner, cx);
@@ -71,6 +75,13 @@ impl Workbench {
             ProseEvent::Keep if this.asks_to_discard(&owner) => this.keep_refused_text(&owner, cx),
             ProseEvent::Keep => this.writing_key_refused(&owner, cx),
             ProseEvent::Discard => this.ask_to_discard_refused(&owner, cx),
+            ProseEvent::FileRefused => {
+                this.state.report(
+                    kind::WRITING_EDIT_REFUSED,
+                    "A file of this computer cannot go into a text of another machine.",
+                );
+                cx.notify();
+            }
         })
         .detach();
         self.panes.of(pane_id).writing.field = Some(field.clone());
