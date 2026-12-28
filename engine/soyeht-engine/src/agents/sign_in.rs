@@ -14,7 +14,36 @@ use serde_json::json;
 use soyeht_protocol::{PromptItem, PromptOrigin, TranscriptKind, TranscriptRole, event};
 
 /// What the transcript says once, after the prompts it could not start.
-pub(super) const WAITING_NOTICE: &str = "Sign-in is required before the agent can run this. Your prompt stays queued and runs once the agent is signed in. Sending another prompt checks the sign-in again.";
+pub(super) const WAITING_NOTICE: &str = "Sign-in is required before the agent can run this. \
+    Your prompt stays queued and runs once the agent is signed in. \
+    Sending another prompt checks the sign-in again.";
+
+const NO_METHOD_SENTENCE: &str =
+    "This agent offers no sign-in here: use its own command in a terminal.";
+
+fn has_auth_methods(state: &State) -> bool {
+    state
+        .initialized
+        .as_ref()
+        .is_some_and(|init| !init.auth_methods.is_empty())
+}
+
+/// What the pane says while it waits for sign-in.
+pub(super) fn phrase(state: &State) -> &'static str {
+    if has_auth_methods(state) {
+        "Sign-in required"
+    } else {
+        "Sign in from a terminal, then send a message"
+    }
+}
+
+fn waiting_notice(state: &State) -> String {
+    if has_auth_methods(state) {
+        WAITING_NOTICE.into()
+    } else {
+        format!("{WAITING_NOTICE} {NO_METHOD_SENTENCE}")
+    }
+}
 
 /// The agent asked for sign-in: the pane waits for the person.
 pub(super) fn needs_login(
@@ -27,7 +56,7 @@ pub(super) fn needs_login(
     state.auth_required = true;
     state.probe_started_ms = None;
     saved.pane.state = soyeht_protocol::PaneState::Starting;
-    saved.pane.phrase = "Sign-in required".into();
+    saved.pane.phrase = phrase(state).into();
     let methods = state
         .initialized
         .as_ref()
@@ -107,7 +136,7 @@ fn record_waiting_prompts(
         generation,
         TranscriptRole::System,
         TranscriptKind::System,
-        WAITING_NOTICE.into(),
+        waiting_notice(state),
         true,
     )?;
     transcript::put(changes, &saved.pane.pane_id, notice, "system_message")
@@ -125,4 +154,55 @@ pub(super) fn record_started(
         return Ok(());
     }
     transcript::user_prompt(state, generation, prompt, changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use soyeht_acp::session::Initialization;
+    use soyeht_protocol::PaneMode;
+
+    fn run_needs_login(init: Option<Value>) -> (String, String) {
+        let mut state = crate::agents::state::tests::state();
+        state.initialized = init.map(|value| Initialization::parse(&value).unwrap());
+        state
+            .enqueue("hello".into(), PromptOrigin::Human, "now".into())
+            .unwrap();
+        let mut saved = StoredPane {
+            pane: crate::test_panes::pane("agent", "w", PaneMode::Agent, "/"),
+            closed: false,
+            instance_key: "k".into(),
+            instance_id: None,
+            supervisor_id: None,
+            sequence_base: 0,
+        };
+        let mut changes = Changes::default();
+        needs_login(&mut state, &mut saved, &mut changes).unwrap();
+        let notice = changes
+            .messages
+            .iter()
+            .find(|message| message.role == TranscriptRole::System)
+            .unwrap()
+            .text
+            .clone();
+        (saved.pane.phrase, notice)
+    }
+
+    #[test]
+    fn sign_in_phrase_and_notice_tell_the_person_when_no_method_is_offered() {
+        let expected_notice = format!("{WAITING_NOTICE} {NO_METHOD_SENTENCE}");
+        for init in [None, Some(json!({"protocolVersion": 1, "authMethods": []}))] {
+            let (phrase, notice) = run_needs_login(init);
+            assert_eq!(phrase, "Sign in from a terminal, then send a message");
+            assert_eq!(notice, expected_notice);
+        }
+        let with_method = json!({
+            "protocolVersion": 1,
+            "authMethods": [{"id": "login", "name": "Login"}]
+        });
+        let (phrase, notice) = run_needs_login(Some(with_method));
+        assert_eq!(phrase, "Sign-in required");
+        assert_eq!(notice, WAITING_NOTICE);
+    }
 }

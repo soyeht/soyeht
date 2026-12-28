@@ -422,6 +422,53 @@ mod installing {
     }
 
     #[test]
+    fn an_install_of_one_adapter_does_not_hold_the_install_of_another() {
+        let profile = soyeht_platform::testing::scratch_dir("adapter-parallel");
+        let (first, second) = (&LOCKED[0], &LOCKED[1]);
+        let (started, release) = (profile.join("started"), profile.join("release"));
+        assert!(
+            Command::new("mkfifo")
+                .args([&started, &release])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let holder = profile.join("hold-npm");
+        let script = format!(
+            "#!/bin/sh\necho ready > '{started}'\nread _ < '{release}'\n\
+             mkdir -p node_modules/{pkg}/dist\n\
+             echo '{{\"version\":\"{ver}\"}}' > node_modules/{pkg}/package.json\n\
+             echo '' > node_modules/{pkg}/dist/index.js\n\
+             echo '{{}}' > node_modules/.package-lock.json\n",
+            started = started.display(),
+            release = release.display(),
+            pkg = first.package,
+            ver = first.version,
+        );
+        fs::write(&holder, script).unwrap();
+        fs::set_permissions(&holder, fs::Permissions::from_mode(0o755)).unwrap();
+        let fast = Npm::new(&profile, second, second.version, true);
+
+        let done = std::thread::scope(|scope| {
+            let holding = scope.spawn(|| {
+                installed_spawn_with(&profile, launch(first), holder.to_str().unwrap()).unwrap()
+            });
+            // Blocks until the first adapter's stand-in is inside `stage`.
+            assert_eq!(fs::read_to_string(&started).unwrap().trim(), "ready");
+            // While the first is held, the second installs and finishes without sweeping it.
+            let other = installed_spawn_with(&profile, launch(second), fast.program()).unwrap();
+            assert!(second.installed(&second.folder(&profile)));
+            fs::write(&release, "go\n").unwrap();
+            (holding.join().unwrap(), other)
+        });
+        assert_eq!(done.0.argv[0], "node");
+        assert_eq!(done.1.argv[0], "node");
+        assert!(first.installed(&first.folder(&profile)));
+        assert_eq!(fast.calls().len(), 1);
+        fs::remove_dir_all(profile).unwrap();
+    }
+
+    #[test]
     fn what_an_install_cut_short_left_is_swept_when_the_next_one_starts() {
         let profile = soyeht_platform::testing::scratch_dir("adapter-sweep");
         let locked = &LOCKED[0];
