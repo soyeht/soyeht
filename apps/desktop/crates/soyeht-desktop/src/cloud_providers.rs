@@ -422,35 +422,26 @@ mod tests {
             languages: vec!["en".to_owned()],
             terms_url: None,
         };
-        for error in [CloudSpeechError::Unreachable, CloudSpeechError::TimedOut] {
+        for (answer, asked) in [
+            (Err(CloudSpeechError::Unreachable), 1),
+            (Err(CloudSpeechError::TimedOut), 1),
+            (Ok(404), 2),
+        ] {
             let transport = Arc::new(FakeTransport {
                 calls: AtomicUsize::new(0),
-                answer: Err(error),
+                answer,
             });
-            let requests = CloudRequests {
+            let lines = test_requests(&CloudRequests {
                 configuration: configuration.clone(),
                 vault: Arc::clone(&vault),
                 transport: transport.clone(),
-            };
-            let lines = test_requests(&requests);
-            assert_eq!(transport.calls.load(Ordering::Relaxed), 1);
+            });
+            assert_eq!(transport.calls.load(Ordering::Relaxed), asked);
             assert_eq!(lines.len(), 2);
             assert_eq!((lines[0].what, lines[1].what), ("Hearing", "Voice"));
-            assert_eq!(lines[0].problem, lines[1].problem);
             assert!(lines[0].problem.is_some());
+            assert_eq!(lines[0].problem, lines[1].problem);
         }
-        let transport = Arc::new(FakeTransport {
-            calls: AtomicUsize::new(0),
-            answer: Ok(404),
-        });
-        let requests = CloudRequests {
-            configuration,
-            vault,
-            transport: transport.clone(),
-        };
-        let lines = test_requests(&requests);
-        assert_eq!(transport.calls.load(Ordering::Relaxed), 2);
-        assert_eq!(lines.len(), 2);
     }
 }
 

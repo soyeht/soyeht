@@ -42,8 +42,7 @@ fn a_failed_check_retries_after_an_hour_and_a_succeeded_one_waits_a_day(cx: &mut
             size: 1,
         },
     };
-    let workbench = testing::agent_window(cx);
-    workbench.update(cx, |this, cx| {
+    testing::agent_window(cx).update(cx, |this, cx| {
         this.preferences = None;
         this.updates = Updates::new(true, 0);
         this.updates.finish(Ok(Checked {
