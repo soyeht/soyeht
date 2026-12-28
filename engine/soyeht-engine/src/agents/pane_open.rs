@@ -257,7 +257,9 @@ mod tests {
     }
 
     fn fake_executable(dir: &Path, name: &str) -> PathBuf {
-        let path = dir.join(name);
+        let path = dir
+            .join(name)
+            .with_extension(std::env::consts::EXE_EXTENSION);
         std::fs::write(&path, b"#!/bin/sh\n").unwrap();
         #[cfg(unix)]
         {

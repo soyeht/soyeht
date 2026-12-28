@@ -1,7 +1,7 @@
 //! `pane.message.paste`: the person has a stored message pasted, framed as the engine types it and
 //! with no Enter, into a harness that the engine may not type into by itself (contract 29, R18).
 
-use super::{by_hand, commit_typing, is_soyeht_started, message_text, record, revert_to_queued};
+use super::{by_hand, commit_typing, message_text, record, revert_to_queued, told_by_hooks};
 use crate::{
     agents::peer,
     core::Core,
@@ -15,7 +15,7 @@ use crate::{
         look::{self, Seen},
         say::{SCREEN_TIMEOUT, sight_for},
     },
-    terminal_harness, terminal_inbox,
+    terminal_inbox,
     terminal_status::{self, LiveReport},
 };
 use serde_json::Value;
@@ -45,7 +45,7 @@ pub(crate) fn paste(core: &mut Core, connection: &str, params: &Value) -> Result
         _ => return Err(not_queued()),
     }
     pane_size::computer_acted(core, connection, &asked.pane_id);
-    if is_soyeht_started(core, &asked.pane_id) {
+    if told_by_hooks(core, &asked.pane_id) {
         return write_unless_asked(core, message, None);
     }
     let no_harness = || errors::terminal_only("No harness has the foreground of this terminal");
@@ -173,11 +173,7 @@ fn told(message: &TerminalMessage, accepted: usize, complete: bool) -> Result<Va
 /// A prompt was submitted in a harness that tells its turns: the message pasted first into its
 /// input line is `delivered`.
 pub(super) fn sent(core: &mut Core, terminal: &TerminalInstance) {
-    let tells_turns = core.panes.get(&terminal.pane_id).is_some_and(|running| {
-        terminal_harness::started(core, &running.stored.pane)
-            .is_some_and(terminal_harness::tells_turns)
-    });
-    if tells_turns {
+    if told_by_hooks(core, &terminal.pane_id) {
         taken(core, &terminal.pane_id, State::Delivered);
     }
 }

@@ -414,11 +414,8 @@ pub(super) fn forget_stale(core: &mut Core) {
 /// The process Soyeht started a harness in for `pane_id`, so with its hooks, as the engine stored
 /// it, when every release of that harness that the view shows tells its dialog (the clients'
 /// `renderedDialogHarnesses`). A harness a person started and wired by hand may tell its session
-/// and no dialog. Never where nothing may be typed unseen.
+/// and no dialog.
 pub(super) fn started_by_soyeht(core: &Core, pane_id: &str) -> Option<TerminalInstance> {
-    if !types_messages(cfg!(windows)) {
-        return None;
-    }
     let session = core.terminal_harnesses.get(pane_id)?;
     let started = TerminalInstance {
         pane_id: pane_id.to_owned(),
@@ -459,13 +456,6 @@ pub(crate) fn waits_at_prompt(core: &Core, pane_id: &str) -> bool {
             .panes
             .get(pane_id)
             .is_some_and(|running| running.stored.pane.state != PaneState::Dead)
-}
-
-/// Whether the engine types messages at all. Not on Windows: a pseudo console has no foreground
-/// group to say who reads it, `cmd.exe` knows no paste markers, and the screens of the prompts
-/// were not read there (ADR 0165, rule 4).
-pub(super) const fn types_messages(windows: bool) -> bool {
-    !windows
 }
 
 fn busy() -> errors::Error {

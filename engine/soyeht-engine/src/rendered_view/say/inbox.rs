@@ -3,7 +3,6 @@
 
 use super::{
     DeliveryMode, Stored, current, gates, look_for_rest, rested, sight, sight_for, start_stored,
-    types_messages,
 };
 use crate::{
     agents::peer,
@@ -271,10 +270,10 @@ pub(super) fn forget_stale(core: &mut Core) {
     }
 }
 
-fn is_soyeht_started(core: &Core, pane_id: &str) -> bool {
+fn told_by_hooks(core: &Core, pane_id: &str) -> bool {
     core.panes
         .get(pane_id)
-        .is_some_and(|running| terminal_harness::started(core, &running.stored.pane).is_some())
+        .is_some_and(|running| terminal_harness::told_by_hooks(core, &running.stored.pane))
 }
 
 pub(crate) fn message_text(oldest: &TerminalMessage) -> String {
@@ -292,10 +291,10 @@ pub(crate) fn message_text(oldest: &TerminalMessage) -> String {
 
 /// Starts typing the oldest queued message of `pane_id` when the gate holds and none is in flight.
 pub(crate) fn try_type(core: &mut Core, pane_id: &str) {
-    if !types_messages(cfg!(windows)) || !eligible_pane(core, pane_id) {
+    if !eligible_pane(core, pane_id) {
         return;
     }
-    if !is_soyeht_started(core, pane_id) {
+    if !told_by_hooks(core, pane_id) {
         return by_hand::try_type(core, pane_id);
     }
     if !eligible_hooks_now(core, pane_id) {
@@ -592,9 +591,6 @@ pub(super) fn offer(core: &mut Core) {
             }
         }
     }
-    if !types_messages(cfg!(windows)) {
-        return;
-    }
     let waiting: Vec<String> = core
         .rendered_views()
         .inbox
@@ -611,7 +607,7 @@ fn quiet_due_ms(core: &Core, pane_id: &str) -> Option<(i64, At, Option<u64>)> {
     if !eligible_pane(core, pane_id) {
         return None;
     }
-    let (last_input_ms, changes) = if is_soyeht_started(core, pane_id) {
+    let (last_input_ms, changes) = if told_by_hooks(core, pane_id) {
         // Also of a harness that was told to wait: an attempt failed on what its screen showed.
         let screen = current(core, pane_id).filter(|screen| screen.started)?;
         (screen.last_input_ms, Some(screen.changes))
@@ -689,9 +685,6 @@ pub(super) fn dues(core: &Core, next: &mut Next, now: i64) {
     let inbox = &core.rendered_views().inbox;
     for typed in inbox.typed.values() {
         next.at_ms(now, typed.until_ms);
-    }
-    if !types_messages(cfg!(windows)) {
-        return;
     }
     for pane_id in &inbox.waiting {
         if let Some((due_ms, _, _)) = quiet_due_ms(core, pane_id) {

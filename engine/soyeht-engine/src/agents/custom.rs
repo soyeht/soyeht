@@ -155,7 +155,8 @@ mod tests {
         core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
         let ws = core.panes["agent"].stored.pane.workspace_id.clone();
         let harness = serde_json::from_value(json!({
-            "id":"custom.bound","name":"Bound","command":"/bin/echo","args":[],"version":"1"
+            "id":"custom.bound","name":"Bound","command":std::env::current_exe().unwrap(),
+            "args":[],"version":"1"
         }))
         .unwrap();
         registry::create_custom(&core.directory, harness).unwrap();

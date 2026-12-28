@@ -87,6 +87,12 @@ pub(crate) fn started<'a>(core: &'a Core, pane: &Pane) -> Option<&'a str> {
     (require_current(&core.panes, &started).is_ok() && running.id == harness).then_some(harness)
 }
 
+/// Whether hooks tell the turns of the harness of `pane`: Soyeht started it, with hooks that do.
+/// Every other harness is known by what it reports of itself (contract 29, H2).
+pub(crate) fn told_by_hooks(core: &Core, pane: &Pane) -> bool {
+    started(core, pane).is_some_and(tells_turns)
+}
+
 /// What the engine keeps for the harness of a pane that closed: the file of its process, removed
 /// off the Core lock.
 pub(crate) fn release(core: &mut Core, pane_id: &str) {
