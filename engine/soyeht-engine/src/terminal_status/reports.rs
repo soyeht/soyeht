@@ -192,6 +192,15 @@ impl Shown {
         }
     }
 
+    /// A terminal whose process ended.
+    pub(super) fn exited() -> Self {
+        Self {
+            state: PaneState::Dead,
+            phrase: "Shell exited",
+            ..Self::nothing()
+        }
+    }
+
     /// A terminal nothing is known of.
     pub(super) fn nothing() -> Self {
         Self {
