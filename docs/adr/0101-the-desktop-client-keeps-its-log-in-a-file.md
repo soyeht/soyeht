@@ -19,8 +19,8 @@ that bound lived in the engine crate, which the desktop may not depend on.
 - `soyeht_platform::log::to_file(path)` makes every log line also go to a rotating file, from
   then on. It creates the file's directory owner-only. Standard error stays as it was.
 - The desktop client calls it first thing, with `logs/desktop.log` in the Dev profile directory
-  (`soyeht_client::profile::log_file`), beside the engine's `logs/engine.log`, and logs the path
-  once (`desktop.log_file`). A client that cannot open the file logs the I/O kind to standard
+  (`soyeht_client::profile::log_file`), beside the engine's `logs/engine.log`, and logs once
+  that it did (`desktop.log_file`), without the path. A client that cannot open the file logs the I/O kind to standard
   error and goes on.
 - The window logs the renderer it draws on when that is the processor
   (`desktop.software_renderer`, with the device and the driver), for support. It is not a

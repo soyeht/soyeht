@@ -13,8 +13,9 @@ use soyeht_platform::{
 use soyeht_protocol::profile::DESKTOP_LOG;
 use std::path::Path;
 
-/// Starts writing log lines to the profile's log file, and logs where it is. A client that
-/// cannot open the file keeps logging to standard error alone.
+/// Starts writing log lines to the profile's log file, and logs the build that does. The line
+/// holds no path, since a home folder names its person (ADR 0088). A client that cannot open the
+/// file keeps logging to standard error alone.
 pub(crate) fn start() {
     // No home directory means no profile directory: `run` reports that same cause and stops.
     let Ok(path) = profile::log_file() else {
@@ -34,13 +35,7 @@ pub(crate) fn start() {
 
 fn start_at(path: &Path) {
     match log::to_file(path) {
-        Ok(()) => log::event(
-            "desktop.log_file",
-            &[
-                ("path", &path.to_string_lossy()),
-                ("build", &crate::build_info::id()),
-            ],
-        ),
+        Ok(()) => log::event("desktop.log_file", &[("build", &crate::build_info::id())]),
         Err(error) => log::failure("desktop.log_file_unavailable", &error),
     }
 }
@@ -72,12 +67,8 @@ mod tests {
         log::event("desktop.test_event", &[]);
 
         let text = fs::read_to_string(&path).unwrap();
-        let located = text
-            .lines()
-            .find(|line| line.contains("desktop.log_file"))
-            .unwrap();
-        assert!(located.starts_with(r#"{"event":"desktop.log_file","path":""#));
-        assert!(located.contains(DESKTOP_LOG));
+        assert!(text.contains(r#"{"event":"desktop.log_file","build":""#));
+        assert!(!text.contains(&*root.file_name().unwrap().to_string_lossy()));
         assert!(text.contains(r#"{"event":"desktop.fatal","kind":"window_open_failed"}"#));
         assert!(text.contains(r#"{"event":"desktop.test_event"}"#));
         // The open log may keep the directory on Windows; a leftover in the temp directory is
