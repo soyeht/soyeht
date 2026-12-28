@@ -44,8 +44,8 @@ extension EngineClient {
       default: kept.append(scalar)
       }
     }
-    var name = String(kept).trimmingCharacters(in: .whitespaces)
-    while name.utf8.count > ProtocolLimits.deviceNameBytes { name.removeLast() }
+    let name = String(kept).trimmingCharacters(in: .whitespaces)
+      .utf8Prefix(ProtocolLimits.deviceNameBytes)
     return name.isEmpty ? nil : name
   }
 

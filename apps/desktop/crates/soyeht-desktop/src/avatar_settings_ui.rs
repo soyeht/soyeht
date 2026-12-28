@@ -278,11 +278,19 @@ pub(crate) fn escape(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     close(wb, cx);
 }
 
+/// Drops the sheet's fields and voice test and returns the keyboard whenever the replica has
+/// closed the screen (after Save, Cancel, or a workspace going away).
+pub(crate) fn settle(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    if wb.state.avatar_settings().is_none() && wb.avatar_ui.take().is_some() {
+        wb.field_request = None;
+        wb.focus_pane_or_window(cx);
+        cx.notify();
+    }
+}
+
 pub(crate) fn close(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     wb.state.close_avatar_settings();
-    wb.avatar_ui = None;
-    wb.field_request = None;
-    cx.notify();
+    settle(wb, cx);
 }
 
 /// Whether the avatar screen is the sheet in front.
@@ -645,5 +653,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[gpui::test]
+    fn closing_or_saving_the_avatar_sheet_drops_ui_and_returns_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workbench::machines::testing;
+        use soyeht_client::{Event, avatar_settings::Event as AvatarEvent};
+
+        let workbench = testing::agent_window(cx);
+        workbench.update(cx, |this, cx| {
+            open_sheet(this, "w", cx);
+            close(this, cx);
+            assert!(this.avatar_ui.is_none());
+            assert_eq!(this.focus_request.as_deref(), Some("t"));
+
+            open_sheet(this, "w", cx);
+            this.focus_request = None;
+            let binding = testing::typed(serde_json::json!({
+                "workspaceId": "w", "avatarId": "a1", "harness": "claude",
+                "persona": "", "revision": "1"
+            }));
+            testing::tell(
+                this,
+                vec![Event::Avatar(AvatarEvent::Assigned(binding))],
+                cx,
+            );
+            assert!(this.avatar_ui.is_none());
+            assert_eq!(this.focus_request.as_deref(), Some("t"));
+        });
     }
 }

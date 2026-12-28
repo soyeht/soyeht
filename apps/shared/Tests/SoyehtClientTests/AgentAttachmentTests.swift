@@ -483,3 +483,30 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
     .failure(NSError(domain: "test", code: 1, userInfo: [NSLocalizedDescriptionKey: "denied"])))
   #expect(composer.notice?.contains("denied") == true)
 }
+
+@MainActor @Test func oversizedPromptAndCombinedAttachmentsThrowOutgoingLimit() async {
+  let client = EngineClient(socket: "/tmp/prompt-limit.sock")
+  let longText = String(repeating: "a", count: ProtocolLimits.promptBytes + 1)
+  await #expect {
+    try await client.deliverPrompt("p1", text: longText, attachments: [], web: nil)
+  } throws: { error in
+    guard case ClientFailure.outgoingLimit(let message) = error else { return false }
+    return message == "This message is too long. Shorten it and send it again."
+  }
+  let webImages = (0..<11).map { index in
+    WebHostAttachment(
+      reference: AttachmentRef(
+        attachmentId: UUID().uuidString.lowercased(), mimeType: "image/png",
+        name: "e\(index).png", bytes: "1"), bytes: Data([1]))
+  }
+  let web = AgentWebAttachmentDraft(
+    sourcePaneId: "web", package: WebElementPackage(url: "u", title: "t", elements: []),
+    images: webImages)
+  let files = (0..<10).map { draft(bytes: 1, name: "f\($0).bin") }
+  await #expect {
+    try await client.deliverPrompt("p1", text: "hi", attachments: files, web: web)
+  } throws: { error in
+    guard case ClientFailure.outgoingLimit(let message) = error else { return false }
+    return message == ClientFailure.tooManyFiles
+  }
+}

@@ -20,10 +20,13 @@ impl State {
         self.skills.remove(workspace_id);
         self.trust.forget(workspace_id);
         self.avatars.forget(workspace_id);
+        self.close_avatar_settings_if_missing();
         self.editors.workspace_closed(workspace_id);
+        self.writings.forget_workspace(workspace_id);
         self.left_panes.remove(workspace_id);
         self.tasks.retain(|task| task.workspace_id != workspace_id);
         self.task_details.retain(|(ws, _), _| ws != workspace_id);
+        self.race_closing.retain(|(ws, _), _| ws != workspace_id);
         self.attention.remove(workspace_id);
         if self.selected_workspace.as_deref() == Some(workspace_id) {
             self.selected_workspace = workspaces::selection_after_closing(&order, workspace_id);
@@ -180,7 +183,8 @@ impl State {
         self.agent_driven.remove(pane_id);
         self.agent_driving.remove(pane_id);
         self.commands.remove(pane_id);
-        let lost = self.editors.pane_closed(pane_id);
+        self.loops.remove(pane_id);
+        let mut effects = self.editors.pane_closed(pane_id);
         self.writings.forget_pane(pane_id);
         // The last tab closing leaves the empty editor place, which has no file to explain.
         if let Some(workspace_id) = closing.filter(|workspace_id| {
@@ -196,9 +200,8 @@ impl State {
             self.focused_pane = None;
             self.repair_selection();
         }
-        lost.into_iter()
-            .chain(next.map(Effect::FocusPane))
-            .collect()
+        effects.extend(next.map(Effect::FocusPane));
+        effects
     }
 
     /// The natural `(rows, cols)` this window last settled for `pane_id` on this connection.
@@ -386,5 +389,46 @@ mod tests {
         assert!(state.tasks_in("w").next().is_none() && state.task_detail("w", "WS-1").is_none());
         assert!(state.attention_in("w").is_empty() && state.attention_in("v").len() == 1);
         assert!(state.task("v", "WS-1").is_some() && state.task_detail("v", "WS-1").is_some());
+    }
+
+    #[test]
+    fn removing_pane_forgets_loop_and_losing_workspace_forgets_race_and_writing_sections() {
+        let mut state = connected(&[("a", "agent")]);
+        let loop_cfg: soyeht_protocol::LoopConfig = serde_json::from_value(json!({
+            "prompt": "go", "interval": 60, "maxRounds": 3,
+            "stopWhen": "round_limit", "enabled": true
+        }))
+        .unwrap();
+        state.apply(Event::LoopSet {
+            pane_id: "a".into(),
+            config: loop_cfg,
+            ticket: 1,
+        });
+        let section = soyeht_protocol::WritingSection::Texts;
+        let dropped = |s: &State, ws: &str| {
+            s.race_closing.is_empty() && s.writings.section(ws, &section).is_none()
+        };
+        state
+            .race_closing
+            .insert(("w".into(), "T-1".into()), "a".into());
+        state.writing_list("w", &section, false);
+        state.apply(event(
+            EventName::PaneClosed,
+            json!({"eventId": "1", "at": "now", "paneId": "a", "workspaceId": "w"}),
+        ));
+        assert!(!state.loops.contains_key("a"));
+
+        state.apply(event(
+            EventName::WorkspaceClosed,
+            json!({"eventId": "2", "at": "now", "workspaceId": "w"}),
+        ));
+        assert!(dropped(&state, "w"));
+
+        state
+            .race_closing
+            .insert(("v".into(), "T-2".into()), "b".into());
+        state.writing_list("v", &section, false);
+        state.apply(Event::Connected(Snapshot::default()));
+        assert!(dropped(&state, "v"));
     }
 }

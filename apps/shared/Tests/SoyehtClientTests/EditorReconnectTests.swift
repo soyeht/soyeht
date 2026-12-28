@@ -135,7 +135,7 @@ import Testing
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.open()
   engine.unreadableAnswer = ClientFailure.invalidFrame
-  engine.type(engine.fullPaste, line: 0, column: 0)
+  engine.pasteFull()
   await engine.client.settleEditorWrites("file-1")
   #expect(engine.view?.takesEdits == false)
   #expect(engine.pauseText == ClientPolicy.editorEditsFullSending)
@@ -156,13 +156,13 @@ import Testing
 @MainActor @Test func aFullPaneSaysWhatItWaitsFor() async throws {
   let engine = FakeFileEngine(lines: ["one"])
   try await engine.openWithADraft()
-  engine.type(engine.fullPaste, line: 0, column: 0)
+  engine.pasteFull()
   #expect(engine.pauseText == ClientPolicy.editorEditsFullSending)
   await engine.client.settleEditorWrites("file-1")
   #expect(engine.pauseText == nil)
 
   engine.client.disconnect()
-  engine.type(engine.fullPaste, line: 0, column: 0)
+  engine.pasteFull()
   #expect(engine.pauseText == ClientPolicy.editorEditsFull)
   engine.changeOnDisk(["theirs"])
   try await engine.connect()
@@ -181,9 +181,9 @@ import Testing
   try await engine.open()
   engine.client.disconnect()
   let paste = String(engine.fullPaste.prefix(ClientPolicy.capsEditorUnsentBytes / 2))
-  engine.type(paste, line: 0, column: 0)
+  engine.pasteFull(part: 2)
   #expect(engine.view?.takesEdits == true)
-  engine.type(paste, line: 0, column: 0)
+  engine.pasteFull(part: 2)
   #expect(engine.view?.takesEdits == false)
   #expect(engine.view?.headerStatus == .notSaved)
   #expect(engine.view?.refusal == .full)
@@ -207,7 +207,7 @@ import Testing
   try await engine.open()
   engine.client.panes[0].mode = .writing
   engine.client.disconnect()
-  engine.type(engine.fullPaste, line: 0, column: 0)
+  engine.pasteFull()
   // The line under its page says it, and there is nothing to discard.
   #expect(engine.view?.takesEdits == false)
   #expect(engine.pauseText == ClientPolicy.editorEditsFull)

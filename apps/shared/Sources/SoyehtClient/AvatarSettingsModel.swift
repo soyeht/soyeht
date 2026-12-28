@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import SoyehtProtocol
 import SoyehtVoice
+import SoyehtWatchRelay
 
 /// The avatar screen of one workspace (ADR 0166 section 3): which avatar it has, what the avatar
 /// thinks with, how it hears and speaks, its name and its persona. The Mac sheet and the phone's
@@ -260,10 +261,12 @@ import SoyehtVoice
     if draft.avatarId.isEmpty || selectedAvatar == nil { return .noAvatar }
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty { return .nameBlank }
-    if trimmed.count > ProtocolLimits.avatarNameChars { return .nameTooLong }
+    if WatchText.length(trimmed) > ProtocolLimits.avatarNameChars { return .nameTooLong }
     if draft.harness.isEmpty { return .noAgent }
     if client.harness(id: draft.harness)?.available != true { return .agentNotReady }
-    if draft.persona.count > ProtocolLimits.avatarPersonaChars { return .personaTooLong }
+    if WatchText.length(draft.persona) > ProtocolLimits.avatarPersonaChars {
+      return .personaTooLong
+    }
     // A provider this device does not know is another device's: it is not this device's to
     // block on, and saving keeps it as it is.
     if let hearing = row(of: hearingRows, draft.hearingProvider), !hearing.isUsable {

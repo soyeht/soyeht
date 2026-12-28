@@ -162,6 +162,16 @@ impl Writings {
             .retain(|_, document| document.doc.file.pane_id != pane_id);
     }
 
+    /// A workspace closed with its section lists.
+    pub fn forget_workspace(&mut self, workspace_id: &str) {
+        self.retain_workspaces(|ws| ws != workspace_id);
+    }
+
+    /// Drops the section lists of workspaces that are no longer open.
+    pub fn retain_workspaces(&mut self, keep: impl Fn(&str) -> bool) {
+        self.sections.retain(|((ws, _), _)| keep(ws));
+    }
+
     pub fn section(&self, workspace_id: &str, section: &WritingSection) -> Option<&SectionList> {
         let name = rules::name(section);
         self.sections
