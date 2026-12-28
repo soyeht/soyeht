@@ -104,6 +104,25 @@ impl Scene {
             .unwrap()
     }
 
+    /// Runs the tick `ms` later, and the work it starts.
+    fn later(&mut self, ms: i64) {
+        self.rig.advance(ms);
+        advance(&mut self.rig.core).unwrap();
+        self.drain();
+    }
+
+    /// The turn ends with `screen` shown.
+    fn turn_ends_at(&mut self, screen: &str) {
+        show_screen(&mut self.rig, screen);
+        turn_ends(&mut self.rig, &self.hook);
+        self.drain();
+    }
+
+    /// The message waits and no byte was typed.
+    fn untouched(&self, label: &str) -> bool {
+        self.terminal.typed().is_empty() && self.stored(label).state == State::Queued
+    }
+
     fn prompt_sent(&mut self) {
         hook_says(&mut self.rig, &self.hook, json!({"promptSent": true}));
     }
@@ -138,20 +157,15 @@ fn a_message_waits_during_a_turn_is_typed_at_its_end_and_unconfirmed_after_eight
     assert_eq!(answer["reason"], "busy");
     let id = answer["messageId"].as_str().unwrap();
     scene.drain();
-    assert_eq!(scene.terminal.typed(), "");
-    assert_eq!(scene.stored(id).state, State::Queued);
+    assert!(scene.untouched(id));
 
-    show_screen(&mut scene.rig, AT_PROMPT);
-    turn_ends(&mut scene.rig, &scene.hook);
-    scene.drain();
+    scene.turn_ends_at(AT_PROMPT);
     let expected = format!("[Plans → Reviews · {id}]\nafter turn");
     assert_eq!(scene.terminal.typed(), entered(&expected));
     assert_eq!(scene.stored(id).state, State::Typed);
 
     // No prompt hook within 8 s: unconfirmed, and not typed again.
-    scene.rig.advance(8_000);
-    advance(&mut scene.rig.core).unwrap();
-    scene.drain();
+    scene.later(8_000);
     assert_eq!(scene.stored(id).state, State::Unconfirmed);
     assert_eq!(scene.terminal.typed(), entered(&expected));
 }
@@ -160,19 +174,14 @@ fn a_message_waits_during_a_turn_is_typed_at_its_end_and_unconfirmed_after_eight
 fn a_message_not_typed_at_a_turns_end_goes_once_the_prompt_is_drawn() {
     let mut scene = Scene::new();
     hook_says(&mut scene.rig, &scene.hook, json!({"event": "working"}));
-    show_screen(&mut scene.rig, "Finishing up");
     let answer = scene.send("late prompt", "k-1");
     let id = answer["messageId"].as_str().unwrap();
     // The hook comes before the harness draws its prompt again.
-    turn_ends(&mut scene.rig, &scene.hook);
-    scene.drain();
-    assert_eq!(scene.terminal.typed(), "");
-    assert_eq!(scene.stored(id).state, State::Queued);
+    scene.turn_ends_at("Finishing up");
+    assert!(scene.untouched(id));
 
     show_screen(&mut scene.rig, AT_PROMPT);
-    scene.rig.advance(2_000);
-    advance(&mut scene.rig.core).unwrap();
-    scene.drain();
+    scene.later(2_000);
     assert_eq!(scene.stored(id).state, State::Typed);
 }
 
@@ -204,9 +213,7 @@ fn a_harness_just_known_may_hold_words_nobody_told_of() {
     assert_eq!(answer["delivery"], "waiting");
     scene.drain();
     assert_eq!(scene.stored(id).state, State::Queued);
-    scene.rig.advance(2_000);
-    advance(&mut scene.rig.core).unwrap();
-    scene.drain();
+    scene.later(2_000);
     assert_eq!(scene.stored(id).state, State::Typed);
 }
 
@@ -233,9 +240,7 @@ fn two_messages_are_typed_in_order_one_per_turn() {
     assert_eq!(scene.stored(first_id).state, State::Delivered);
     assert_eq!(scene.stored(second_id).state, State::Queued);
 
-    show_screen(&mut scene.rig, AT_PROMPT);
-    turn_ends(&mut scene.rig, &scene.hook);
-    scene.drain();
+    scene.turn_ends_at(AT_PROMPT);
     let second_text = format!("[Plans → Reviews · {second_id}]\nsecond");
     assert_eq!(
         scene.terminal.typed(),
@@ -255,24 +260,18 @@ fn a_draft_holds_the_message_and_deleting_it_lets_it_go_with_no_new_turn() {
     let id = answer["messageId"].as_str().unwrap();
 
     // After 2 s quiet, the engine looks once and sees the draft: nothing is typed.
-    scene.rig.advance(2_000);
-    advance(&mut scene.rig.core).unwrap();
-    scene.drain();
+    scene.later(2_000);
     assert_eq!(scene.stored(id).state, State::Queued);
     assert_eq!(scene.terminal.typed(), "draft");
 
     // Person clears the draft; no turn hook runs.
     input(&mut scene.rig, b"\x15", "k-clear");
     show_screen(&mut scene.rig, AT_PROMPT);
-    scene.rig.advance(1_000);
-    advance(&mut scene.rig.core).unwrap();
-    scene.drain();
+    scene.later(1_000);
     assert_eq!(scene.stored(id).state, State::Queued);
 
     // 2 s after the last key, the screen shows the empty prompt and the message is typed.
-    scene.rig.advance(1_000);
-    advance(&mut scene.rig.core).unwrap();
-    scene.drain();
+    scene.later(1_000);
     let expected = format!("[Plans → Reviews · {id}]\nqueued behind draft");
     assert_eq!(
         scene.terminal.typed(),
@@ -288,15 +287,11 @@ fn what_was_typed_just_before_a_turn_ended_is_not_joined_by_a_message() {
     let id = scene.send("waits for the line", "k-1")["messageId"].clone();
     input(&mut scene.rig, b"draft", "k-draft");
     // The turn ends before the harness drew the draft: its line looks empty.
-    show_screen(&mut scene.rig, AT_PROMPT);
-    turn_ends(&mut scene.rig, &scene.hook);
-    scene.drain();
+    scene.turn_ends_at(AT_PROMPT);
     assert_eq!(scene.terminal.typed(), "draft");
 
     show_screen(&mut scene.rig, &with_line("draft"));
-    scene.rig.advance(2_000);
-    advance(&mut scene.rig.core).unwrap();
-    scene.drain();
+    scene.later(2_000);
     assert_eq!(scene.terminal.typed(), "draft");
     assert_eq!(scene.stored(id.as_str().unwrap()).state, State::Queued);
 }

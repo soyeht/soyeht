@@ -101,6 +101,21 @@ fn commit_state(core: &mut Core, id: &str, step: &StateChange<'_>) -> Result<boo
     Ok(changed)
 }
 
+/// Stores what became of a message. A failure is logged: nothing waits on it.
+fn record(core: &mut Core, id: &str, from: State, to: State) {
+    let step = StateChange {
+        from,
+        to,
+        at_ms: core.now_ms(),
+        reason: None,
+        input_key: None,
+    };
+    errors::log_if_failed(
+        "engine.terminal_message_state_failed",
+        commit_state(core, id, &step).map(drop),
+    );
+}
+
 /// Reconciles messages left in flight across an engine restart and loads waiting panes once.
 pub(crate) fn reconcile_on_restart(core: &mut Core) {
     let now = core.now_ms();
@@ -325,17 +340,7 @@ fn finish_typing(core: &mut Core, pane_id: &str, id: &str) {
     if typing != Some(true) {
         return;
     }
-    let step = StateChange {
-        from: State::Typing,
-        to: State::NeedsYou,
-        at_ms: core.now_ms(),
-        reason: None,
-        input_key: None,
-    };
-    errors::log_if_failed(
-        "engine.terminal_message_state_failed",
-        commit_state(core, id, &step).map(drop),
-    );
+    record(core, id, State::Typing, State::NeedsYou);
 }
 
 /// The run of the message `id`, unless the pane types another one by now.
@@ -414,7 +419,7 @@ pub(super) fn mark_typed(core: &mut Core, pane_id: &str, id: &str) {
         run.prompted
     });
     if changed && prompted {
-        delivered(core, id);
+        record(core, id, State::Typed, State::Delivered);
     } else if changed && let Some(terminal) = instance_of(core, pane_id) {
         core.rendered_views_mut().inbox.typed.insert(
             pane_id.to_owned(),
@@ -450,21 +455,7 @@ pub(super) fn prompt_sent(core: &mut Core, terminal: &TerminalInstance) {
     else {
         return;
     };
-    delivered(core, &typed.id);
-}
-
-fn delivered(core: &mut Core, id: &str) {
-    let step = StateChange {
-        from: State::Typed,
-        to: State::Delivered,
-        at_ms: core.now_ms(),
-        reason: None,
-        input_key: None,
-    };
-    errors::log_if_failed(
-        "engine.terminal_message_state_failed",
-        commit_state(core, id, &step).map(drop),
-    );
+    record(core, &typed.id, State::Typed, State::Delivered);
 }
 
 /// Advances confirmation timeouts and quiet re-arm looks for panes with waiting messages.
@@ -480,17 +471,7 @@ pub(super) fn offer(core: &mut Core) {
         .collect();
     for pane_id in expired {
         if let Some(typed) = core.rendered_views_mut().inbox.typed.remove(&pane_id) {
-            let step = StateChange {
-                from: State::Typed,
-                to: State::Unconfirmed,
-                at_ms: now,
-                reason: None,
-                input_key: None,
-            };
-            errors::log_if_failed(
-                "engine.terminal_message_state_failed",
-                commit_state(core, &typed.id, &step).map(drop),
-            );
+            record(core, &typed.id, State::Typed, State::Unconfirmed);
         }
     }
     if !types_messages(cfg!(windows)) {
