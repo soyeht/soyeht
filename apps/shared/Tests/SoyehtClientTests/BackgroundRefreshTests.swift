@@ -290,3 +290,21 @@ private let refused: @MainActor (RequestMethod) throws -> JsonValue = { _ in
   await settle { flights.isIdle }
   #expect(log.suffix(1) == ["third"] && log.count == 3, "the second was replaced by the third")
 }
+
+@MainActor @Test func requestedEditorTimeoutIsToldWhileConnectedAndUnrequestedStaysQuiet() {
+  let client = engine(Asked(), answer: timesOut)
+  let timeout = ClientFailure.requestTimeout("file.save")
+  client.reportEditorFailure(timeout, fileId: "f", requested: false)
+  #expect(client.problem == nil && client.quietFailures == 1)
+
+  client.reportEditorFailure(timeout, fileId: "f", requested: true)
+  #expect(client.problem == ClientPolicy.requestNotAnswered)
+
+  client.problem = nil
+  client.reportEditorFailure(ClientFailure.disconnected, fileId: "f", requested: true)
+  #expect(client.problem == nil)
+
+  client.connected = false
+  client.reportEditorFailure(timeout, fileId: "f", requested: true)
+  #expect(client.problem == nil)
+}

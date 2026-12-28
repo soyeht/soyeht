@@ -121,6 +121,23 @@ public struct AgentCatalogue: Sendable {
   }
 }
 
+/// Why picked web elements could not be attached to an agent pane.
+public enum WebElementAttachFailure: Error, LocalizedError, Equatable, Sendable {
+  case missingAgent
+  case tooLarge
+  case tooMany
+  case invalidSelection
+
+  public var errorDescription: String? {
+    switch self {
+    case .missingAgent: "That agent pane is no longer open."
+    case .tooLarge: "The selected element screenshots are too large to attach."
+    case .tooMany: "At most 20 elements can be attached at once."
+    case .invalidSelection: "The selected elements could not be attached."
+    }
+  }
+}
+
 public struct AgentWebAttachmentDraft: Sendable {
   public let sourcePaneId: String
   public let package: WebElementPackage
@@ -635,14 +652,18 @@ extension EngineClient {
   public func attachWebElements(
     from sourcePaneId: String, package: WebElementPackage,
     images: [WebHostAttachment], to agentPaneId: String
-  ) {
+  ) throws(WebElementAttachFailure) {
+    guard package.elements.count == images.count, !package.elements.isEmpty else {
+      throw .invalidSelection
+    }
+    guard package.elements.count <= 20 else { throw .tooMany }
+    guard panes.contains(where: { $0.paneId == agentPaneId && $0.mode == .agent }) else {
+      throw .missingAgent
+    }
     let imageBytes = images.reduce(0) { $0 + $1.bytes.count }
-    guard package.elements.count == images.count, !package.elements.isEmpty,
-      package.elements.count <= 20,
-      imageBytes
-        <= (ProtocolLimits.acpMessageBytes - ProtocolLimits.promptBytes * 2 - 32_768) * 3 / 4,
-      panes.contains(where: { $0.paneId == agentPaneId && $0.mode == .agent })
-    else { return }
+    let limit =
+      (ProtocolLimits.acpMessageBytes - ProtocolLimits.promptBytes * 2 - 32_768) * 3 / 4
+    guard imageBytes <= limit else { throw .tooLarge }
     agentWebDrafts[agentPaneId] = AgentWebAttachmentDraft(
       sourcePaneId: sourcePaneId, package: package, images: images)
     select(agentPaneId)

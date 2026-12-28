@@ -395,7 +395,7 @@ fn preparing_attachments_is_tracked_until_every_batch_finishes_or_cancels() {
     // Starting a new addition when none is under way clears the previous notice.
     staged.begin_preparing();
     assert_eq!(staged.notice(), None);
-    staged.cancel_preparing();
+    staged.finish_preparing(Vec::new());
     assert!(!staged.is_preparing());
     assert!(staged.is_shown());
 }

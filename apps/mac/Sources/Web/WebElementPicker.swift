@@ -56,10 +56,8 @@ private struct PickedMetadata: Decodable {
     images = []
   }
 
-  func takeSelection() -> WebElementSelection? {
-    let value = selection
+  func finishSelection() {
     deactivate(clear: true)
-    return value
   }
 
   func navigationStarted() {

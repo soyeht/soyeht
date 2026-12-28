@@ -356,16 +356,21 @@ extension EngineClient {
       ErrorKind.web_host_unavailable.rawValue, ClientPolicy.machineNoWebPane)
   }
 
+  /// Queries `engine.status` for whether a remote engine keeps running after logout.
+  private func readLogoutBehaviour() async throws {
+    let status = try await request(
+      .engineStatus, .object([:]), timeoutSeconds: ReconnectBackoff.liveProbe.deadline.seconds,
+      lane: .priority
+    )
+    .decoded(EngineStatusResult.self)
+    remote.keepsRunningAfterLogout = status.keepsRunningAfterLogout
+  }
+
   /// Asks `engine.status` once after a connection to a remote engine, for what it says of the
   /// logout. An engine that does not answer in time says nothing: the warning is not shown.
   func checkLogoutBehaviour() async {
     do {
-      let status = try await request(
-        .engineStatus, .object([:]), timeoutSeconds: ReconnectBackoff.liveProbe.deadline.seconds,
-        lane: .priority
-      )
-      .decoded(EngineStatusResult.self)
-      remote.keepsRunningAfterLogout = status.keepsRunningAfterLogout
+      try await readLogoutBehaviour()
     } catch {
       // The status is a courtesy of the machine's details; a failure of it is not the route's.
     }
@@ -394,7 +399,7 @@ extension EngineClient {
   }
 
   /// The person asked again ("Check again"): one more `engine.status`, never a poll.
-  public func recheckLogoutBehaviour() { perform { await self.checkLogoutBehaviour() } }
+  public func recheckLogoutBehaviour() { perform { try await self.readLogoutBehaviour() } }
 
   /// The pairing sheet opens a window for another device at the engine's own computer; on a
   /// machine reached by `ssh` the code is meant to be typed at that machine (contract 22, section 3).

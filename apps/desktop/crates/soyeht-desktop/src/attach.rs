@@ -192,39 +192,35 @@ impl Workbench {
             let results = work.await;
             // Once the window is gone the update fails, and nobody waits for the files.
             this.update(cx, |this, cx| {
-                // The pane belongs to the machine it was staged on, which may not be in view now.
-                // Take back the preparing mark if this pane's UI state is still held, drop the
-                // files, and log the drop.
-                if this.machines.in_view() != &machine {
-                    if let Some(staged) = this
-                        .panes
-                        .get_mut(&pane_id)
-                        .and_then(|ui| ui.staged.as_mut())
-                    {
-                        staged.cancel_preparing();
-                        this.sync_submit_blocked(&pane_id, cx);
-                    }
-                    soyeht_platform::log::event(
-                        "desktop.attachments_dropped_machine_changed",
-                        &[("count", &results.len().to_string())],
-                    );
-                    cx.notify();
-                    return;
-                }
-                if this.state.pane(&pane_id).is_none() {
-                    if let Some(ui) = this.panes.get_mut(&pane_id) {
+                // Deliver to the machine and pane that asked, even if parked; drop if gone.
+                let in_view = this.machines.in_view() == &machine;
+                let (state, panes) = if in_view {
+                    (&this.state, &mut this.panes)
+                } else {
+                    let Some(parked) = this.machines.parked_panes_mut(&machine) else {
+                        return;
+                    };
+                    parked
+                };
+                if state.pane(&pane_id).is_none() {
+                    if let Some(ui) = panes.get_mut(&pane_id) {
                         ui.staged = None;
-                        this.sync_submit_blocked(&pane_id, cx);
+                        if let Some(field) = ui.field.as_ref() {
+                            field.update(cx, |field, _| field.set_submit_blocked(false));
+                        }
                     }
                     return;
                 }
-                this.panes
-                    .of(&pane_id)
-                    .staged
-                    .get_or_insert_default()
-                    .finish_preparing(results);
-                this.sync_submit_blocked(&pane_id, cx);
-                cx.notify();
+                let ui = panes.of(&pane_id);
+                let staged = ui.staged.get_or_insert_default();
+                staged.finish_preparing(results);
+                let preparing = staged.is_preparing();
+                if let Some(field) = ui.field.as_ref() {
+                    field.update(cx, |field, _| field.set_submit_blocked(preparing));
+                }
+                if in_view {
+                    cx.notify();
+                }
             })
         })
         .detach();

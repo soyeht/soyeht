@@ -166,6 +166,8 @@ pub enum Event {
     },
     /// The engine accepted the comment sent under `ticket`; the comment itself arrives by event.
     TaskCommented { ticket: u64 },
+    /// A request to send a web pane to `url` (`Command::NavigateWeb`) failed.
+    WebNavigateFailed { pane_id: String, url: String },
     /// What the engine told an editor pane.
     Editor(EditorEvent),
     /// What the engine told the writing panes and the lists of their sections.

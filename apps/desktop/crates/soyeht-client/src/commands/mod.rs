@@ -503,6 +503,14 @@ impl Command {
                 avatar_id: avatar.avatar_id.clone(),
                 outcome: PackageOutcome::Failed,
             })),
+            Self::NavigateWeb {
+                pane_id,
+                url: Some(url),
+                ..
+            } => Some(Event::WebNavigateFailed {
+                pane_id: pane_id.clone(),
+                url: url.clone(),
+            }),
             _ => None,
         }
     }

@@ -277,7 +277,7 @@ func pickedElement(selector: String, image: AttachmentRef) -> WebPickedElement {
   #expect(draft.images.map(\.bytes) == [Data([0]), Data([1])])
 }
 
-@MainActor @Test func selectedElementsTargetTheLastFocusedAgentInTheirWorkspace() {
+@MainActor @Test func selectedElementsTargetTheLastFocusedAgentInTheirWorkspace() throws {
   let client = EngineClient(socket: "/tmp/web-pick.sock")
   let first = agentPane("agent-1", name: "First")
   let last = agentPane("agent-2", name: "Last")
@@ -290,22 +290,34 @@ func pickedElement(selector: String, image: AttachmentRef) -> WebPickedElement {
   let reference = AttachmentRef(
     attachmentId: "20000000-0000-0000-0000-000000000000", mimeType: "image/png",
     name: "selected-element.png", bytes: String(bytes.count))
-  let element = WebPickedElement(
-    selector: "button", path: ["html", "body", "button"], outerHtml: "<button>Save</button>",
-    styles: WebComputedStyles(
-      boxSizing: "border-box", color: "black", background: "white", font: "12px sans-serif",
-      border: "none", borderRadius: "0px", display: "block", position: "static"),
-    accessibility: WebAccessibility(role: "button", name: "Save", state: "enabled"),
-    viewportRect: WebRect(x: 1, y: 2, width: 3, height: 4),
-    pageRect: WebRect(x: 1, y: 2, width: 3, height: 4), image: reference)
-  client.attachWebElements(
-    from: "web-1",
-    package: WebElementPackage(
-      url: "https://example.test/", title: "Example", elements: [element]),
+  let element = pickedElement(selector: "button", image: reference)
+  let package = WebElementPackage(
+    url: "https://example.test/", title: "Example", elements: [element])
+  try client.attachWebElements(
+    from: "web-1", package: package,
     images: [WebHostAttachment(reference: reference, bytes: bytes)], to: last.paneId)
   #expect(client.agentWebDrafts[last.paneId]?.sourcePaneId == "web-1")
   #expect(client.selectedPaneId == last.paneId)
   client.discardWebAttachmentDraft(last.paneId)
+  #expect(client.agentWebDrafts.isEmpty)
+
+  #expect(throws: WebElementAttachFailure.missingAgent) {
+    try client.attachWebElements(
+      from: "web-1", package: package,
+      images: [WebHostAttachment(reference: reference, bytes: bytes)], to: "gone")
+  }
+  let hugeBytes = Data(repeating: 1, count: ProtocolLimits.acpMessageBytes)
+  let hugeRef = AttachmentRef(
+    attachmentId: "20000000-0000-0000-0000-000000000001", mimeType: "image/png",
+    name: "huge.png", bytes: String(hugeBytes.count))
+  #expect(throws: WebElementAttachFailure.tooLarge) {
+    try client.attachWebElements(
+      from: "web-1",
+      package: WebElementPackage(
+        url: "https://example.test/", title: "Example",
+        elements: [pickedElement(selector: "div", image: hugeRef)]),
+      images: [WebHostAttachment(reference: hugeRef, bytes: hugeBytes)], to: last.paneId)
+  }
   #expect(client.agentWebDrafts.isEmpty)
 }
 

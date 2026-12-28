@@ -90,15 +90,14 @@ impl Workbench {
     }
 
     /// Writes whether the person declined to the device's own choices, when it changed.
-    fn keep_login_start_choice(&self) {
+    fn keep_login_start_choice(&mut self) {
         let declined = self.login_start.declined();
         if let Some(directory) = self.preferences.as_deref()
             && LocalPreferences::load(directory).declined_login_start() != declined
-            && let Err(error) = LocalPreferences::change(directory, |saved| {
-                saved.login_start_declined = declined.then_some(true);
-            })
         {
-            log::failure("desktop.login_start_choice_not_saved", &error);
+            self.save_local_preference(|saved| {
+                saved.login_start_declined = declined.then_some(true);
+            });
         }
     }
 }

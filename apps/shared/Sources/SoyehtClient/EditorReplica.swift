@@ -183,6 +183,9 @@ extension EngineClient {
     let discardedFileIds = Set(
       editorFiles.values.lazy.filter { $0.file.paneId == paneId }.map(\.file.fileId))
     for fileId in discardedFileIds {
+      if let workspaceId = editorFiles[fileId]?.file.workspaceId {
+        editorWorkspace.tabsRevision[workspaceId, default: 0] &+= 1
+      }
       // A read still on its way finds its turn gone, and the clock never gives it out again.
       editorRefreshTasks[fileId]?.cancel()
       editorRefreshTasks[fileId] = nil

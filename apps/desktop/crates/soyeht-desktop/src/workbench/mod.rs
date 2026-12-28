@@ -47,6 +47,8 @@ pub(crate) mod machines;
 mod menus;
 mod pane_keys;
 pub(crate) mod quit;
+#[cfg(test)]
+mod silent_failure_tests;
 mod text_input;
 mod web;
 pub(crate) use pane_keys::{
@@ -338,6 +340,9 @@ impl Workbench {
             if let Event::RemovalFailed { pane_id, prompt_id } = &event {
                 crate::avatar_actions::removal_failed(self, pane_id, prompt_id);
             }
+            if let Event::WebNavigateFailed { pane_id, url } = &event {
+                self.web_navigate_failed(pane_id, url, cx);
+            }
             if matches!(
                 event,
                 Event::Disconnected(_)
@@ -408,14 +413,19 @@ impl Workbench {
         match sent {
             Ok(()) => true,
             Err(error) => {
-                self.state.report_failure(
-                    kind::REQUEST_FAILED,
-                    &error.failure_kind(),
-                    error.to_string(),
-                );
+                self.report_send_failure(&error);
                 false
             }
         }
+    }
+
+    /// Reports a command that could not be queued to an engine in the window's banner.
+    pub(crate) fn report_send_failure(&mut self, error: &soyeht_client::Error) {
+        self.state.report_failure(
+            kind::REQUEST_FAILED,
+            &error.failure_kind(),
+            error.to_string(),
+        );
     }
 }
 

@@ -266,4 +266,16 @@ extension EngineClient {
     }
     return state.tree
   }
+
+  /// Reports a failed layout commit for `workspaceId`, cancels its draft, and clears the failure.
+  @discardableResult
+  public func reportPaneLayoutFailure(for workspaceId: String?) -> Bool {
+    guard let failure = paneLayouts.failure, failure.workspaceId == workspaceId else {
+      return false
+    }
+    paneLayouts.cancelDraft(workspaceId: failure.workspaceId)
+    problem = PaneLayoutCommitFailure.userMessage
+    paneLayouts.clearFailure()
+    return true
+  }
 }

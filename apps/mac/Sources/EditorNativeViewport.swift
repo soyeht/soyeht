@@ -756,7 +756,8 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     private func report(_ operation: () async throws -> Void) async {
       do { try await operation() } catch {
-        parent.client.reportEditorFailure(error, fileId: parent.view.file.fileId)
+        parent.client.reportEditorFailure(
+          error, fileId: parent.view.file.fileId, requested: true)
       }
     }
 

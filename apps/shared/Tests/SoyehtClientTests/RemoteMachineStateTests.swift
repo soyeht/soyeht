@@ -190,6 +190,17 @@ func savedAccess(
     #expect(client.remote.lingerWarning == nil)
   }
 
+  @Test func recheckingLogoutBehaviourReportsFailureWhileInitialCheckStaysQuiet() async {
+    let client = machine()
+    client.requestStub = { _, _ in throw ClientFailure.requestTimeout("engine.status") }
+    await client.checkLogoutBehaviour()
+    #expect(client.problem == nil)
+
+    client.recheckLogoutBehaviour()
+    for _ in 0..<200 where client.problem == nil { await Task.yield() }
+    #expect(client.problem == ClientPolicy.requestNotAnswered)
+  }
+
   @Test func everythingKeptForAMachineIsItsOwn() {
     #expect(machine().drafts === AgentPromptDrafts.shared)
     #expect(!EngineClient(socket: "").remote.isRemote && machine().remote.isRemote)

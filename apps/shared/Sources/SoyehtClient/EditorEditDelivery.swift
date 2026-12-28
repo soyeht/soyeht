@@ -623,10 +623,21 @@ extension EngineClient {
     editorWriteQueues[fileId]?.needsWordToClose == true
   }
 
-  /// Says a failure of something the person did in the editor. A lost connection is not said
-  /// here: the pane shows it for as long as it lasts.
-  public func reportEditorFailure(_ error: any Error, fileId: String) {
+  /// Says a failure of an editor command (`requested: true`) or an unrequested load. A lost
+  /// connection stays silent because the pane shows it; a connected command timeout is told.
+  public func reportEditorFailure(
+    _ error: any Error, fileId: String, requested: Bool = false
+  ) {
+    if requested, connected, !isDisconnected(error) {
+      tell(error)
+      return
+    }
     settleUnrequested(error, kind: "editor", key: fileId)
+  }
+
+  private func isDisconnected(_ error: any Error) -> Bool {
+    if case ClientFailure.disconnected = error { return true }
+    return false
   }
 
   /// The files whose last changes only this app has, by their paths.

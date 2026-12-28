@@ -284,12 +284,58 @@ impl Workbench {
             return;
         }
         self.note_web(pane_id, PersonInput::Address);
-        self.send(Command::NavigateWeb {
+        let sent = self.send(Command::NavigateWeb {
             pane_id: pane_id.to_owned(),
             url: Some(address.to_owned()),
             action: None,
         });
+        if !sent {
+            self.web_navigate_failed(pane_id, address, cx);
+        }
         cx.notify();
+    }
+
+    /// Puts the address bar back to the page's real address when navigation to `url` failed,
+    /// unless the person has typed something else since.
+    pub(crate) fn web_navigate_failed(&mut self, pane_id: &str, url: &str, cx: &mut Context<Self>) {
+        let page = self.web.as_ref().and_then(|web| web.get(pane_id));
+        let field = self
+            .panes
+            .get(pane_id)
+            .and_then(|ui| ui.web.address.clone());
+        let unchanged = field.as_ref().is_some_and(|field| {
+            field
+                .read(cx)
+                .draft()
+                .text()
+                .replace(['\n', '\r'], "")
+                .trim()
+                == url
+        });
+        if !unchanged {
+            if let Some(page) = page {
+                page.clear_pending_address();
+            }
+            return;
+        }
+        let real = match page {
+            Some(page) => {
+                let current = page.state().url;
+                page.revert_address(&current);
+                current
+            }
+            None => self
+                .state
+                .pane(pane_id)
+                .and_then(|pane| pane.url.clone())
+                .unwrap_or_default(),
+        };
+        if let Some(field) = field {
+            field.update(cx, |field, cx| field.replace(&real, cx));
+        }
+        if let Some(ui) = self.panes.get_mut(pane_id) {
+            ui.web.shown = real;
+        }
     }
 
     /// Back, forward or again.

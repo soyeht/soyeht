@@ -357,18 +357,7 @@ struct UsageSettingsDetail: View {
   }
 
   private func refresh() {
-    let provider = selectedProvider
-    refreshNotice = nil
-    Task {
-      do {
-        try await client.refreshUsage(provider)
-        if selectedProvider == provider { refreshNotice = nil }
-      } catch is CancellationError {
-      } catch {
-        if selectedProvider == provider {
-          refreshNotice = UsageReplica.refreshNotice(for: error)
-        }
-      }
-    }
+    let chosen = selectedProvider
+    client.refreshUsageNotice(chosen) { if selectedProvider == chosen { refreshNotice = $0 } }
   }
 }

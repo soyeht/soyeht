@@ -20,8 +20,17 @@ public struct EditorWorkspaceReplica: Sendable {
   /// watches belong to a connection, so a new one starts them over.
   var tabsConnection: [String: UInt64] = [:]
   var treeConnection: [String: UInt64] = [:]
+  /// Incremented on every tab-order change or tab close so a failed move only reverts when idle.
+  var tabsRevision: [String: UInt64] = [:]
 
   public init() {}
+
+  @discardableResult
+  mutating func setTabs(_ next: [EditorTab], for workspaceId: String) -> UInt64 {
+    tabs[workspaceId] = next
+    tabsRevision[workspaceId, default: 0] &+= 1
+    return tabsRevision[workspaceId, default: 0]
+  }
 }
 
 extension EngineClient {
@@ -114,7 +123,7 @@ extension EngineClient {
     let result = try await request(
       .editorTabsList, .encoded(EditorTabsListParams(workspaceId: workspaceId))
     ).decoded(EditorTabsListResult.self)
-    editorWorkspace.tabs[result.workspaceId] = result.tabs
+    editorWorkspace.setTabs(result.tabs, for: result.workspaceId)
   }
 
   /// Closes a tab. Queued keystrokes reach the engine first, and the engine
@@ -141,18 +150,28 @@ extension EngineClient {
   }
 
   public func moveEditorTab(workspaceId: String, paneId: String, to index: Int) async throws {
+    let previous = editorWorkspace.tabs[workspaceId]
     let current = editorTabs(in: workspaceId)
     let order = EditorTabPolicy.moved(current.map(\.paneId), paneId: paneId, to: index)
-    editorWorkspace.tabs[workspaceId] = order.compactMap { id in
-      current.first { $0.paneId == id }
+    let optimistic = order.compactMap { id in current.first { $0.paneId == id } }
+    let revision = editorWorkspace.setTabs(optimistic, for: workspaceId)
+    let expectedIds = optimistic.map(\.paneId)
+    do {
+      let result = try await mutation(
+        .editorTabsMove,
+        EditorTabsMoveParams(
+          workspaceId: workspaceId, paneId: paneId, index: UInt32(max(0, index)),
+          idempotencyKey: UUID().uuidString)
+      ).decoded(EditorTabsListResult.self)
+      editorWorkspace.setTabs(result.tabs, for: workspaceId)
+    } catch {
+      if editorWorkspace.tabsRevision[workspaceId] == revision,
+        editorTabs(in: workspaceId).map(\.paneId) == expectedIds
+      {
+        editorWorkspace.tabs[workspaceId] = previous
+      }
+      throw error
     }
-    let result = try await mutation(
-      .editorTabsMove,
-      EditorTabsMoveParams(
-        workspaceId: workspaceId, paneId: paneId, index: UInt32(max(0, index)),
-        idempotencyKey: UUID().uuidString)
-    ).decoded(EditorTabsListResult.self)
-    editorWorkspace.tabs[workspaceId] = result.tabs
   }
 
   /// Lets a platform surface drain the shared editor writer before it unmounts.
@@ -164,7 +183,7 @@ extension EngineClient {
     switch eventName {
     case .editorTabsUpdated:
       let event = try params.decoded(EditorTabsUpdatedEvent.self)
-      editorWorkspace.tabs[event.workspaceId] = event.tabs
+      editorWorkspace.setTabs(event.tabs, for: event.workspaceId)
     case .projectEntryRenamed:
       let event = try params.decoded(ProjectEntryRenamedEvent.self)
       for file in event.files { upsertEditor(file) }
