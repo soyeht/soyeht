@@ -281,6 +281,10 @@ fn located(attachment: PromptAttachment, path: &Path, bytes: u64) -> Result<Prom
     })
 }
 
+/// The bytes a staged file name may have, and those of the extension that is kept whole.
+const LONGEST_NAME: usize = 200;
+const LONGEST_EXTENSION: usize = 20;
+
 /// A safe single file name that keeps the user's name and extension where it
 /// can, so the agent sees a meaningful path.
 fn file_name(name: &str) -> PathBuf {
@@ -294,9 +298,16 @@ fn file_name(name: &str) -> PathBuf {
         })
         .collect();
     let mut cleaned = cleaned.trim().trim_start_matches('.').to_owned();
-    while cleaned.len() > 200 {
+    // A long name gives up the end of its stem: the extension says what the file is.
+    let extension = cleaned
+        .rfind('.')
+        .filter(|dot| cleaned.len() - dot <= LONGEST_EXTENSION)
+        .map(|dot| cleaned.split_off(dot))
+        .unwrap_or_default();
+    while cleaned.len() + extension.len() > LONGEST_NAME {
         cleaned.pop();
     }
+    cleaned.push_str(&extension);
     PathBuf::from(if cleaned.is_empty() {
         "attachment".to_owned()
     } else {
@@ -343,7 +354,10 @@ pub(super) mod tests {
             "why?.txt"
         };
         assert_eq!(file_name("why?.txt"), PathBuf::from(asked));
-        assert!(file_name(&"é".repeat(150)).as_os_str().len() <= 200);
+        assert!(file_name(&"é".repeat(150)).as_os_str().len() <= LONGEST_NAME);
+        let long = file_name(&format!("{}.png", "é".repeat(150)));
+        assert_eq!(long.extension(), Some("png".as_ref()));
+        assert!(long.as_os_str().len() <= LONGEST_NAME);
     }
 
     #[test]
