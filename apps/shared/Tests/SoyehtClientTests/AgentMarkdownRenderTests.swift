@@ -86,21 +86,16 @@
     #expect(PaneInteriorRendering.share(of: theme.palette.accent, in: pixels) == 0)
   }
 
-  /// Streaming chunks do not push finished replies out of the cache, and parseCount still tracks
-  /// cache misses.
-  @Test func streamingRepliesDoNotEvictFinishedRepliesFromTheCache() {
-    let finished = "settled-reply-\(UUID().uuidString)"
-    _ = MarkdownReplyCache.blocks(for: finished, streaming: false)
-    let afterFinished = MarkdownReplyCache.parseCount
-    var lastChunk = ""
+  /// Streaming chunks do not push finished replies out of the cache.
+  @MainActor @Test func streamingRepliesDoNotEvictFinishedRepliesFromTheCache() {
+    let (cache, parses) = countingReplyCache()
+    _ = cache.blocks(for: "settled", streaming: false)
     for step in 1...600 {
-      lastChunk = "stream-chunk-\(step)-\(UUID().uuidString)"
-      _ = MarkdownReplyCache.blocks(for: lastChunk, streaming: true)
+      _ = cache.blocks(for: "chunk \(step)", streaming: true)
     }
-    let afterStream = MarkdownReplyCache.parseCount
-    #expect(afterStream == afterFinished + 600)
-    _ = MarkdownReplyCache.blocks(for: finished, streaming: false)
-    _ = MarkdownReplyCache.blocks(for: lastChunk, streaming: true)
-    #expect(MarkdownReplyCache.parseCount == afterStream)
+    #expect(parses.count == 601)
+    _ = cache.blocks(for: "settled", streaming: false)
+    _ = cache.blocks(for: "chunk 600", streaming: true)
+    #expect(parses.count == 601)
   }
 #endif
