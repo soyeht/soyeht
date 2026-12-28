@@ -36,7 +36,13 @@ struct PaneCardBody: View {
       banner: {
         // A moved session says where it went or came from; the agent that stopped is not news.
         if let card = MoveSheetEntry.record(for: pane.paneId, in: client) {
-          MoveRecordCardView(card: card) {
+          MoveRecordCardView(
+            card: card,
+            text: {
+              MoveSheetEntry.record(for: pane.paneId, in: client, now: $0)?.record.text
+                ?? card.record.text
+            }
+          ) {
             NotificationCenter.default.post(name: .answerSoyehtMoveRecord, object: pane.paneId)
           }
         } else if let notice = AgentPaneStatusPresentation.endedNotice(
@@ -45,7 +51,12 @@ struct PaneCardBody: View {
           // The reason an agent ended comes before the arrival, which only says how it began.
           stateBanner(notice, identifier: "agent-ended-\(pane.paneId)")
         } else if let arrival = MoveSheetEntry.arrival(for: pane.paneId, in: client) {
-          MoveArrivalCardView(arrival: arrival)
+          MoveArrivalCardView(
+            arrival: arrival,
+            text: {
+              MoveSheetEntry.arrival(for: pane.paneId, in: client, now: $0)?.marker
+                ?? arrival.marker
+            })
         }
       },
       stage: { session in MacAvatarStage(session: session, isVisible: isVisible) },

@@ -13,6 +13,8 @@ struct EditorHistorySheet: View {
   @State private var preview: FileReadResult?
   @State private var previewVersionId: String?
   @State private var loading = true
+  @State private var loadedList = false
+  @State private var previewFailed = false
   @State private var problem: String?
 
   var body: some View {
@@ -23,7 +25,9 @@ struct EditorHistorySheet: View {
         Divider().overlay(MacTheme.well)
         EditorVersionPreview(
           title: previewTitle, viewport: preview,
-          placeholder: selected == nil ? "Choose a saved version" : "Loading version")
+          placeholder: selected == nil
+            ? "Choose a saved version"
+            : previewFailed ? "Could not load version" : "Loading version")
       }
       footer
     }
@@ -50,7 +54,7 @@ struct EditorHistorySheet: View {
       if loading {
         ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
       } else if versions.isEmpty {
-        Text("No saved versions yet")
+        Text(loadedList ? "No saved versions yet" : "Could not load saved versions")
           .font(MacTheme.ui(MacTheme.TypeScale.caption)).foregroundStyle(MacTheme.secondary)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       } else {
@@ -121,16 +125,19 @@ struct EditorHistorySheet: View {
   private func loadFirstPage() async {
     let fileId = file.fileId
     loading = true
+    loadedList = false
     versions = []
     nextCursor = nil
     selected = nil
     preview = nil
     previewVersionId = nil
+    previewFailed = false
     problem = nil
     defer { if file.fileId == fileId { loading = false } }
     do {
       let page = try await client.editorHistory(fileId)
       guard file.fileId == fileId else { return }
+      loadedList = true
       versions = page.items
       nextCursor = page.nextCursor
       if let first = versions.first { await select(first) }
@@ -163,6 +170,7 @@ struct EditorHistorySheet: View {
     selected = version
     preview = nil
     previewVersionId = nil
+    previewFailed = false
     problem = nil
     do {
       let loaded = try await client.previewEditorFile(
@@ -174,6 +182,7 @@ struct EditorHistorySheet: View {
       return
     } catch {
       guard file.fileId == fileId, selected?.versionId == version.versionId else { return }
+      previewFailed = true
       problem = error.localizedDescription
     }
   }
@@ -202,6 +211,7 @@ struct EditorConflictSheet: View {
   @Environment(\.dismiss) private var dismiss
   @State private var draft: FileReadResult?
   @State private var disk: FileReadResult?
+  @State private var loadFailed = false
   @State private var problem: String?
   @State private var choosing = false
 
@@ -211,10 +221,10 @@ struct EditorConflictSheet: View {
       HStack(spacing: MacTheme.Space.x10) {
         EditorVersionPreview(
           title: "Your draft · r\(draft?.file.revision ?? file.revision)", viewport: draft,
-          placeholder: "Loading preserved draft")
+          placeholder: loadFailed ? "Could not load preserved draft" : "Loading preserved draft")
         EditorVersionPreview(
           title: "On disk · r\(disk?.file.diskRevision ?? file.diskRevision)", viewport: disk,
-          placeholder: "Loading disk version")
+          placeholder: loadFailed ? "Could not load disk version" : "Loading disk version")
       }
       conflictFooter
     }
@@ -266,10 +276,17 @@ struct EditorConflictSheet: View {
   }
 
   private func load() async {
+    loadFailed = false
+    problem = nil
     do {
       draft = try await client.previewEditorDraft(file.fileId)
       disk = try await client.previewEditorFile(fileId: file.fileId, source: .disk)
-    } catch { problem = error.localizedDescription }
+    } catch is CancellationError {
+      return
+    } catch {
+      loadFailed = true
+      problem = error.localizedDescription
+    }
   }
 
   /// What a choice made now names: the two texts the sheet shows.

@@ -1,6 +1,24 @@
 import Foundation
 import SoyehtProtocol
 
+/// What the top bar's connection indicator says while the engine is not connected.
+public enum TopBarConnectionNotice: Equatable, Sendable {
+  case reconnecting
+  case disconnected
+
+  public init?(connected: Bool, stopped: Bool) {
+    guard !connected else { return nil }
+    self = stopped ? .disconnected : .reconnecting
+  }
+
+  public var label: String {
+    switch self {
+    case .reconnecting: "Reconnecting"
+    case .disconnected: "Disconnected"
+    }
+  }
+}
+
 /// What the window says of one saved machine (contract 22, sections 3 and 4.5): its state, the
 /// words, the command the person runs once, and which action is offered beside it.
 public struct MachineStatus: Sendable, Equatable {

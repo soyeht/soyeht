@@ -54,6 +54,11 @@ public struct WorkspaceTabStripPlan: Equatable, Sendable {
   }
 
   public var hiddenCount: Int { hiddenWorkspaceIds.count }
+
+  /// Singular at 1 so the overflow tooltip and accessibility label match the count.
+  public var moreWorkspacesLabel: String {
+    "\(hiddenCount) more \(hiddenCount == 1 ? "workspace" : "workspaces")"
+  }
 }
 
 public enum WorkspaceTabFocusDirection: Sendable {

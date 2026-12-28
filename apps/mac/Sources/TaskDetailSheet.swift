@@ -81,11 +81,19 @@ struct TaskDetailSheet: View {
         DetailSection(
           title: "Blocking · \(blocking.kind.title)", text: blocking.reason)
       }
-      subitems
-      attempts
+      if let detail {
+        subitems(detail.subitems)
+        attempts(detail.attempts)
+      }
       summary(task)
-      driftReview(task)
-      timeline
+      driftReview(task, comments: detail?.comments)
+      if let detail {
+        timeline(detail)
+      } else {
+        Text(TaskPresentation.detailPlaceholder(connected: client.connected))
+          .font(MacTheme.ui(MacTheme.TypeScale.caption))
+          .foregroundStyle(MacTheme.secondary)
+      }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -139,10 +147,9 @@ struct TaskDetailSheet: View {
     }
   }
 
-  private var subitems: some View {
-    let values = detail?.subitems ?? []
-    return DetailGroup(title: TaskPresentation.subitemsTitle(values)) {
-      if detail?.subitems.isEmpty != false {
+  private func subitems(_ values: [Subitem]) -> some View {
+    DetailGroup(title: TaskPresentation.subitemsTitle(values)) {
+      if values.isEmpty {
         Text("No subitems.").font(MacTheme.ui(MacTheme.TypeScale.caption))
           .foregroundStyle(MacTheme.secondary)
       } else {
@@ -164,9 +171,9 @@ struct TaskDetailSheet: View {
     }
   }
 
-  private var attempts: some View {
+  private func attempts(_ values: [Attempt]) -> some View {
     DetailGroup(title: "Attempts") {
-      ForEach(detail?.attempts ?? [], id: \.n) { attempt in
+      ForEach(values, id: \.n) { attempt in
         VStack(alignment: .leading, spacing: 3) {
           Text(TaskPresentation.attemptLine(attempt)).font(
             MacTheme.ui(MacTheme.TypeScale.control, weight: .semibold))
@@ -189,30 +196,32 @@ struct TaskDetailSheet: View {
     }
   }
 
-  private func driftReview(_ task: TaskRecord) -> some View {
-    let lines = TaskPresentation.driftFindings(detail?.comments ?? [])
-    return DetailGroup(title: "Drift review") {
+  private func driftReview(_ task: TaskRecord, comments: [Comment]?) -> some View {
+    DetailGroup(title: "Drift review") {
       DeclarationList(
         title: "Contract changes",
         values: task.contractChanges?.map(TaskPresentation.contractChange) ?? [])
       DeclarationList(
         title: "Out-of-scope edits",
         values: task.outOfScopeEdits?.map(TaskPresentation.outOfScopeEdit) ?? [])
-      if lines.isEmpty {
-        Text("No reviewer findings.").font(MacTheme.ui(MacTheme.TypeScale.caption))
-          .foregroundStyle(MacTheme.secondary)
-      } else {
-        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-          FilePathText(line, workspaceId: workspaceId)
-            .font(MacTheme.mono(MacTheme.TypeScale.small)).textSelection(.enabled)
+      if let comments {
+        let lines = TaskPresentation.driftFindings(comments)
+        if lines.isEmpty {
+          Text("No reviewer findings.").font(MacTheme.ui(MacTheme.TypeScale.caption))
+            .foregroundStyle(MacTheme.secondary)
+        } else {
+          ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+            FilePathText(line, workspaceId: workspaceId)
+              .font(MacTheme.mono(MacTheme.TypeScale.small)).textSelection(.enabled)
+          }
         }
       }
     }
   }
 
-  private var timeline: some View {
+  private func timeline(_ detail: TaskShowResult) -> some View {
     DetailGroup(title: "History and comments") {
-      ForEach(timelineEntries, id: \.id) { entry in
+      ForEach(TaskPresentation.timeline(detail), id: \.id) { entry in
         HStack(alignment: .top, spacing: MacTheme.Space.x8) {
           Image(systemName: entry.author == nil ? "circle.fill" : "person.crop.circle.fill")
             .font(.system(size: MacTheme.TypeScale.micro)).foregroundStyle(MacTheme.muted)
@@ -233,10 +242,6 @@ struct TaskDetailSheet: View {
         }.padding(.vertical, MacTheme.Space.x3)
       }
     }
-  }
-
-  private var timelineEntries: [TaskPresentation.TimelineEntry] {
-    detail.map(TaskPresentation.timeline) ?? []
   }
 
   private var commentComposer: some View {

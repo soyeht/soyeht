@@ -281,6 +281,7 @@ final class AgentAttentionNotifications {
   private let delegate = AgentAttentionNotificationDelegate()
   private let settings = AgentAttentionNotificationSettings()
   private var cursor = AgentAttentionNotificationCursor()
+  private var lastWaitingCount = 0
   var enabled: Bool { settings.enabled }
   private(set) var systemPermission: AgentAttentionNotificationSettings.Permission = .notDetermined
   var blockedBySystem: Bool { settings.isBlockedBySystem(permission: systemPermission) }
@@ -310,10 +311,16 @@ final class AgentAttentionNotifications {
 
   func setEnabled(_ requested: Bool) async {
     settings.setEnabled(requested)
+    updateDockBadge()
     if requested {
       let _ = await requestAuthorization()  // ignored: refreshPermission reads the resulting status
     }
     await refreshPermission()
+  }
+
+  private func updateDockBadge() {
+    NSApp.dockTile.badgeLabel = settings.dockBadgeLabel(waitingCount: lastWaitingCount)
+    NSApp.dockTile.display()
   }
 
   /// What the engine of this computer asks of the person: only it raises this computer's
@@ -323,8 +330,8 @@ final class AgentAttentionNotifications {
   }
 
   func observe(_ requests: [AgentAttentionRequest], workspaces: [Workspace], connected: Bool) {
-    NSApp.dockTile.badgeLabel = requests.isEmpty ? nil : String(requests.count)
-    NSApp.dockTile.display()
+    lastWaitingCount = requests.count
+    updateDockBadge()
     let (newRequests, settled) = cursor.update(in: requests, connected: connected)
     if !settled.isEmpty {
       center.removeDeliveredNotifications(withIdentifiers: settled)
