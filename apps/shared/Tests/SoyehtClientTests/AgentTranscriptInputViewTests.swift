@@ -161,17 +161,25 @@
     #expect(panes.transcript.contentView.bounds.minY > from)
   }
 
-  @MainActor @Test func aDragIsAScrollOnlyPastTheEdgeItStartedInside() throws {
+  @MainActor @Test func aDragThatBeganInTheTranscriptHoldsUntilReleaseAndAClickDoesNot() throws {
     let panes = Panes()
-    // Selecting text inside, and a drag that began in the pane beside it.
+    // A click alone in the transcript, and a drag that began in the pane beside it, do not hold.
     try panes.mouse(.leftMouseDown, x: 100, y: 200)
-    try panes.mouse(.leftMouseDragged, x: 200, y: 250)
+    #expect(!panes.input.isActive(buttonsDown: true))
     try panes.mouse(.leftMouseDown, x: 600, y: 200)
     try panes.mouse(.leftMouseDragged, x: 100, y: 500)
-    #expect(!panes.isPerson)
+    #expect(!panes.input.isActive(buttonsDown: true))
+    // Selecting text inside holds while the button is down, and lets go after release.
+    try panes.mouse(.leftMouseDown, x: 100, y: 200)
+    try panes.mouse(.leftMouseDragged, x: 200, y: 250)
+    #expect(panes.input.isActive(at: .greatestFiniteMagnitude, buttonsDown: true))
+    #expect(panes.input.isActive(at: 100, buttonsDown: false))
+    #expect(!panes.input.isActive(at: 101, buttonsDown: false))
+    // Leaving the window gives the hold back.
     try panes.mouse(.leftMouseDown, x: 100, y: 200)
     try panes.mouse(.leftMouseDragged, x: 100, y: 450)
-    #expect(panes.isPerson)
+    panes.watcher.removeFromSuperview()
+    #expect(!panes.input.isActive(at: .greatestFiniteMagnitude, buttonsDown: true))
   }
 
   @MainActor @Test func onlyTheTranscriptsOwnLiveScrollCountsAndNoneIsLeftHanging() {

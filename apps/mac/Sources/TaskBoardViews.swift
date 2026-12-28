@@ -45,16 +45,7 @@ struct TaskColumn: View {
           task: task, ownerName: client.ownerName(of: task),
           commentCount: client.commentCount(of: task)
         )
-        // Not a button: a button keeps the press a drag starts with.
-        .onTapGesture { open(task) }
-        .focusable(interactions: .activate)
-        .onKeyPress(keys: [.return, .space]) { _ in
-          open(task)
-          return .handled
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityAction { open(task) }
+        .draggableCardAction { open(task) }
         .draggable(TaskKey(task).text)
       }
       Spacer(minLength: 40)
