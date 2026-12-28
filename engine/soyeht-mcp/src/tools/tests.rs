@@ -101,6 +101,12 @@ fn a_terminal_pane_can_look_up_and_message_agents_and_nothing_else() {
         let text = tool["description"].as_str().unwrap();
         assert!(text.contains("tell the person yourself"), "{text}");
     }
+    // Unsaid, a harness takes each for one that destroys, and asks the person before every message.
+    let hints = |at: usize| listed["tools"][at]["annotations"].clone();
+    assert_eq!(hints(0)["readOnlyHint"], true);
+    assert_eq!(hints(1)["destructiveHint"], false);
+    assert_eq!(hints(1)["openWorldHint"], false);
+    assert_eq!(hints(2)["readOnlyHint"], true);
 
     service.call("list_agents", json!({})).unwrap();
     service

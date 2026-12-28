@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import e2e_terminal_harnesses as harnesses
 import test_gate_list as gate_list
-from e2e_model_server import UNSCRIPTED, ModelServer, user_texts
+from e2e_model_server import UNSCRIPTED, Call, ModelServer, user_texts
 from e2e_real_terminal_messaging import (
     MESSAGE,
     choose,
@@ -80,6 +80,27 @@ class ModelServerTest(unittest.TestCase):
             pass
         script.release()
         self.assertIn("pong", ask(self.server, "/v1/responses", {"input": "ping"}))
+
+    def test_a_scripted_call_is_looked_up_made_once_and_followed_by_the_reply(self):
+        self.server.script("ping", "pong", call=Call("send", lambda text: {"text": text.upper()}))
+        asked = {"role": "user", "content": "ping"}
+        lookup, tool = {"name": "ToolSearch"}, {"name": "mcp__x__send"}
+        space = {"type": "namespace", "name": "mcp__x", "tools": [{"name": "send"}]}
+        used = {"role": "assistant", "content": [{"type": "tool_use", "name": tool["name"]}]}
+        made = {"type": "function_call", "name": "send"}
+
+        def answer(path, items, tools):
+            field = "messages" if path.endswith("messages") else "input"
+            return ask(self.server, path, {field: items, "tools": tools, "stream": True})
+
+        self.assertIn('"ToolSearch"', answer("/v1/messages", [asked], [lookup]))
+        called = answer("/v1/messages", [asked], [lookup, tool])
+        self.assertIn('"mcp__x__send"', called)
+        self.assertIn("PING", called)
+        self.assertIn('"namespace": "mcp__x"', answer("/v1/responses", [asked], [space]))
+        for items, tools in (([asked, used], [tool]), ([asked], [])):
+            self.assertIn("pong", answer("/v1/messages", items, tools))
+        self.assertIn("pong", answer("/v1/responses", [asked, made], [space]))
 
     def test_only_the_users_words_are_read(self):
         self.assertEqual(user_texts({"input": [

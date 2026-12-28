@@ -3,28 +3,41 @@
 It speaks just enough of three model protocols for a real harness to complete a turn: Messages
 (`/v1/messages`), Responses (`/v1/responses`) and Chat Completions (`/v1/chat/completions`). It
 does not think: an acceptance says what the reply to a prompt is (`ModelServer.script`), and may
-hold the reply back to keep the harness's turn running.
+hold the reply back to keep the harness's turn running. In the first two protocols the reply may
+call a tool first (`Call`).
 """
 
 import json
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOOPBACK = "127.0.0.1"
 # What a request that carries no scripted prompt gets: a harness also asks for titles and the like.
 UNSCRIPTED = "OK"
+# The tool with which one harness loads the tools it names and does not describe.
+TOOL_LOOKUP = "ToolSearch"
 # A held reply is let go after this, so that a failed run never leaves a request open for ever.
 HOLD_SECONDS = 600
 
 
+@dataclass(frozen=True)
+class Call:
+    """A call of the tool whose name ends in `tool`, with what `arguments` makes of the prompt."""
+
+    tool: str
+    arguments: Callable
+
+
 @dataclass
 class Script:
-    """The reply to the prompt that holds `marker`."""
+    """The reply to the prompt that holds `marker`, and the tool call that comes before it."""
 
     marker: str
     reply: str
+    call: Call | None = None
     released: threading.Event = field(default_factory=threading.Event)
     # The texts of the user messages that held the marker, as the harness sent them.
     received: list = field(default_factory=list)
@@ -49,6 +62,39 @@ def user_texts(body):
             if isinstance(message, dict) and message.get("role") == "user"]
 
 
+def offered(body):
+    """The tools a request offers: (namespace or `None`, name)."""
+    for tool in body.get("tools", []):
+        inner = tool.get("tools") if tool.get("type") == "namespace" else None
+        for each in inner or [tool]:
+            yield (tool["name"] if inner else None), each.get("name") or ""
+
+
+def called_since(body, marker):
+    """The names of the tools called after the newest user message that holds `marker`."""
+    for item in reversed(body.get("messages", body.get("input", []))):
+        parts = item.get("content") if isinstance(item.get("content"), list) else []
+        if item.get("role") == "user" and marker in content_text(item.get("content")):
+            return
+        for part in (item, *parts):
+            if part.get("type") in ("tool_use", "function_call"):
+                yield part["name"]
+
+
+def next_call(body, script):
+    """The tool a request is answered with before `script`'s reply: (namespace, name, arguments), or
+    `None`. A tool the harness offers only by name is looked up first."""
+    call, tools = script.call, list(offered(body))
+    if call is None or not tools or any(name.endswith(call.tool) for name in called_since(body, script.marker)):
+        return None
+    for space, name in tools:
+        if name.endswith(call.tool):
+            return space, name, call.arguments(script.received[-1])
+    if (None, TOOL_LOOKUP) in tools:
+        return None, TOOL_LOOKUP, {"query": call.tool, "max_results": 5}
+    return None
+
+
 def message_id():
     """A new id for each reply, as a real server gives: a harness records its messages by it, and
     the rendered view would show two replies of one id as one."""
@@ -68,6 +114,16 @@ def messages_events(model, reply):
          "usage": {"output_tokens": 1}},
         {"type": "message_stop"},
     ]
+
+
+def messages_call(model, call):
+    _, name, arguments = call
+    events = messages_events(model, "")
+    events[1]["content_block"] = {
+        "type": "tool_use", "id": f"toolu_{uuid.uuid4().hex}", "name": name, "input": {}}
+    events[2]["delta"] = {"type": "input_json_delta", "partial_json": json.dumps(arguments)}
+    events[4]["delta"]["stop_reason"] = "tool_use"
+    return events
 
 
 def messages_whole(model, reply):
@@ -93,6 +149,18 @@ def responses_events(model, reply):
     ]
 
 
+def responses_call(model, call):
+    space, name, arguments = call
+    number = uuid.uuid4().hex
+    item = {"type": "function_call", "id": f"fc_{number}", "call_id": f"call_{number}",
+            "name": name, "arguments": json.dumps(arguments), "status": "completed",
+            **({"namespace": space} if space else {})}
+    events = responses_events(model, "")
+    events[1]["item"] = item
+    events[2]["response"]["output"] = [item]
+    return events
+
+
 def completions_chunk(model, delta, finish):
     return {"id": "chatcmpl_1", "object": "chat.completion.chunk", "created": 0, "model": model,
             "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
@@ -110,28 +178,29 @@ def completions_whole(model, reply):
     return {**chunk, "object": "chat.completion", "choices": [message]}
 
 
-# The end of each protocol's path: the events of a streamed reply, and a reply in one piece.
+# The end of each protocol's path: the events of a streamed reply, a reply in one piece, and the
+# events of a tool call where one can be scripted.
 PROTOCOLS = {
-    "/messages": (messages_events, messages_whole),
-    "/responses": (responses_events, responses_whole),
-    "/chat/completions": (completions_events, completions_whole),
+    "/messages": (messages_events, messages_whole, messages_call),
+    "/responses": (responses_events, responses_whole, responses_call),
+    "/chat/completions": (completions_events, completions_whole, None),
 }
 
 
-def encode(path, body, reply):
-    """The answer to a request: its content type and its bytes."""
+def encode(path, body, reply, call=None):
+    """The answer to a request, `reply` or the tool `call`: its content type and its bytes."""
     path = path.split("?")[0].rstrip("/")
     if path.endswith("/count_tokens"):
         return "application/json", b'{"input_tokens": 1}'
     protocol = next((value for end, value in PROTOCOLS.items() if path.endswith(end)), None)
     if protocol is None:
         return "application/json", b"{}"
-    events, whole = protocol
+    events, whole, tool_call = protocol
     model = str(body.get("model", "stand-in"))
     if not body.get("stream"):
         return "application/json", json.dumps(whole(model, reply)).encode()
     lines = []
-    for event in events(model, reply):
+    for event in tool_call(model, call) if call and tool_call else events(model, reply):
         # Chat Completions events have no name; the other two protocols name each one.
         lines.append((f"event: {event['type']}\n" if "type" in event else "")
                      + f"data: {json.dumps(event)}\n\n")
@@ -180,9 +249,10 @@ class ModelServer:
     def url(self):
         return f"http://{LOOPBACK}:{self.server.server_address[1]}"
 
-    def script(self, marker, reply, held=False):
-        """Says the reply to the prompt that holds `marker`; `held` keeps it back until `release`."""
-        script = Script(marker, reply)
+    def script(self, marker, reply, held=False, call=None):
+        """Says the reply to the prompt that holds `marker`; `held` keeps it back until `release`,
+        and `call` is the tool that is called before it."""
+        script = Script(marker, reply, call)
         if not held:
             script.release()
         self.scripts.append(script)
@@ -202,7 +272,7 @@ class ModelServer:
             return encode(path, body, UNSCRIPTED)
         script.received.append(text)
         script.released.wait(HOLD_SECONDS)
-        return encode(path, body, script.reply)
+        return encode(path, body, script.reply, next_call(body, script))
 
     def close(self):
         for script in self.scripts:

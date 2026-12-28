@@ -68,6 +68,21 @@ struct Tool {
     schema: fn() -> Value,
 }
 
+/// What a harness is told a tool does, for the tools two agents talk through: without it a harness
+/// takes a tool for one that destroys and reaches the outside, and asks the person each time. A
+/// message changes nothing by itself, and goes to a pane of this computer only.
+fn hints(method: &str) -> Option<Value> {
+    match method {
+        method::AGENT_LIST | method::AGENT_MESSAGE_STATUS => {
+            Some(json!({"readOnlyHint":true,"openWorldHint":false}))
+        }
+        method::AGENT_MESSAGE => {
+            Some(json!({"readOnlyHint":false,"destructiveHint":false,"openWorldHint":false}))
+        }
+        _ => None,
+    }
+}
+
 const TOOLS: [Tool; 40] = [
     Tool {
         name: "list_agents",
@@ -413,7 +428,13 @@ impl<P: EnginePort> Service<P> {
         let tools = TOOLS
             .iter()
             .filter(|tool| self.scope.offers(tool) && allowed(self.engine.role(), tool.audience))
-            .map(|tool| json!({"name":tool.name,"description":filled(tool.description),"inputSchema":schema_for(tool, self.engine.role())}))
+            .map(|tool| {
+                let mut listed = json!({"name":tool.name,"description":filled(tool.description),"inputSchema":schema_for(tool, self.engine.role())});
+                if let Some(hints) = hints(tool.method) {
+                    listed["annotations"] = hints;
+                }
+                listed
+            })
             .collect::<Vec<_>>();
         json!({"tools":tools})
     }

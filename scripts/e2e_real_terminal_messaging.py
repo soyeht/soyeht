@@ -19,6 +19,7 @@ machine and not on the one you work on.
 """
 
 import base64
+import itertools
 import json
 import os
 import re
@@ -43,7 +44,7 @@ from e2e import (
     wait_pane,
 )
 from e2e_agents import query, until
-from e2e_model_server import ModelServer
+from e2e_model_server import Call, ModelServer
 from e2e_platform import LAUNCHER_ENV, raise_file_limit
 
 # A harness may take this long to draw its first screen, and a turn to go through its hooks.
@@ -448,12 +449,92 @@ def a_message_is_typed_into_a_harness_started_by_hand(rig):
         {"name": "a_message_is_typed_into_a_harness_started_by_hand", "passed": True})
 
 
+def make_file(harness, name):
+    """The call with which the model of `harness` asks to run a command that makes the file `name`
+    in the workspace, and that the harness asks the person about first."""
+    command = f"touch ./{name}"
+    return {
+        "claude": Call("Bash", lambda _: {"command": command, "description": "Make a file"}),
+        "codex": Call("exec_command", lambda _: {
+            "cmd": command, "sandbox_permissions": "require_escalated",
+            "justification": "make a file"}),
+    }.get(harness.key)
+
+
+def a_question_is_answered_from_the_view(rig):
+    """A harness that asks before it runs a command shows the question on the pane's view, as on a
+    phone. Allowing it there runs the command, and refusing it there does not."""
+    for pane in rig.panes:
+        for choice in ("allow_once", "reject_once"):
+            name = f"{pane.harness.key}-{choice}"
+            call = make_file(pane.harness, name)
+            if call is None:
+                continue
+            asked = f"rig: ask before {name}"
+            rig.model.script(asked, f"after {name}", call=call)
+            rig.enter(pane, asked)
+
+            def question():
+                asking = [item for item in rig.view(pane)[1]
+                          if item["kind"] == "permission_request" and item.get("options")]
+                return asking[-1:]
+
+            wait(question, lambda: f"no question of {pane.harness.key} can be answered: "
+                 f"{json.dumps(rig.view(pane)[1][-2:])} on {rig.screen(pane)[-600:]}")
+            item, = question()
+            option, = [option for option in item["options"] if option["kind"] == choice]
+            rig.client.mutate("pane.view.answer", paneId=pane.pane_id, itemId=item["localId"],
+                              optionId=option["optionId"])
+            rests(rig, pane)
+            made = (rig.folder(pane.harness.key) / name).exists()
+            require(made == (choice == "allow_once"),
+                    f"{choice} for {pane.harness.key}: the command ran is {made}")
+    rig.results.append({"name": "a_question_is_answered_from_the_view", "passed": True})
+
+
+# The first line of a message as its recipient reads it: who sent it, and its id.
+HEADER = re.compile(r"\[(?P<sender>[^\n]+) → [^\n]+ · m:(?P<id>\w+)\]\n")
+
+
+def two_harnesses_talk(rig):
+    """One harness sends its plan to another with the message tool, the other answers with a review,
+    and the first one reads it. The person only asks for the plan, and approves nothing."""
+    talkers = [pane for pane in rig.panes if pane.harness.tells_turns]
+    for planner, reviewer in itertools.permutations(talkers, 2):
+        plan, review = (f"{what} by {pane.harness.key}: one, then two" for what, pane in (
+            ("rig plan", planner), ("rig review", reviewer)))
+        asked = f"rig: have {reviewer.harness.key} look at a plan"
+
+        def answer(text, review=review):
+            header = HEADER.search(text)
+            return {"targetName": header["sender"], "inReplyTo": header["id"], "text": review}
+
+        def send(_, to=reviewer.name, plan=plan):
+            return {"targetName": to, "text": plan}
+
+        rig.model.script(asked, "the plan is out", call=Call("message_agent", send))
+        rig.model.script(plan, f"{reviewer.harness.key} sent the review",
+                         call=Call("message_agent", answer))
+        read = rig.model.script(review, f"{planner.harness.key} read the review")
+        rig.enter(planner, asked)
+        wait(lambda: read.received,
+             f"{planner.harness.key} got no review from {reviewer.harness.key}")
+        require(HEADER.search(read.received[0])["sender"] == reviewer.name,
+                f"the review does not say who wrote it: {read.received[0]}")
+        # The last words of both turns: the view may have nothing to say after an engine restart.
+        rig.shows(planner, f"{planner.harness.key} read the review")
+        rig.shows(reviewer, f"{reviewer.harness.key} sent the review")
+    rig.results.append({"name": "two_harnesses_talk", "passed": True})
+
+
 # In order, on one set of panes. The changes that deliver more messages add theirs here.
 ACCEPTANCES = (
     panes_report_their_harness,
     turns_run_at_once,
     restart_keeps_the_panes,
+    a_question_is_answered_from_the_view,
     a_message_is_typed_when_the_harness_waits,
+    two_harnesses_talk,
     a_message_is_typed_into_a_harness_started_by_hand,
 )
 
