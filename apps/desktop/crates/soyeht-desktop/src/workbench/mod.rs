@@ -29,6 +29,8 @@ use soyeht_client::{
 };
 use soyeht_platform::log::Failure;
 
+#[cfg(test)]
+mod accidental_loss_tests;
 pub(crate) mod approval;
 #[cfg(test)]
 mod approval_tests;

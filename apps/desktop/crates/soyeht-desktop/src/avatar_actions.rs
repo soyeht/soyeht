@@ -156,7 +156,7 @@ fn carry_out(wb: &mut Workbench, pane_id: &str, steps: Vec<Step>, cx: &mut Conte
             }
             Step::Cancel => wb.cancel_turn(pane_id),
             Step::Remove(prompt_id) => {
-                if !wb.remove_queued(pane_id, &prompt_id) {
+                if !wb.remove_queued(pane_id, &prompt_id, None) {
                     removal_failed(wb, pane_id, &prompt_id);
                 }
             }

@@ -728,7 +728,13 @@ extension EngineClient {
   }
 
   public func removeQueuedPrompt(_ paneId: String, promptId: String) {
-    perform { try await self.takeOutQueuedPrompt(paneId, promptId: promptId) }
+    let prompt = agentPanes[paneId]?.queue.first { $0.promptId == promptId }
+    perform {
+      try await self.takeOutQueuedPrompt(paneId, promptId: promptId)
+      // Another agent's message is not the person's to edit.
+      guard let prompt, prompt.agentMessage == nil, self.agentPanes[paneId] != nil else { return }
+      self.drafts.takeBack(prompt.text, for: paneId)
+    }
   }
 
   func takeOutQueuedPrompt(_ paneId: String, promptId: String) async throws {

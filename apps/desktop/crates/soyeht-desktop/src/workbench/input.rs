@@ -100,12 +100,11 @@ impl Workbench {
             cx.stop_propagation();
             return;
         }
-        // The avatar screen closes with Escape, as its Cancel button does, whether or not one of
-        // its fields has the keyboard. The other keys are left to the field.
+        // The avatar screen closes an open choice or upload form first on Escape, else the sheet.
         if crate::avatar_settings_ui::shown(self)
             && crate::avatar_settings_ui::closes_sheet(&keystroke.key)
         {
-            crate::avatar_settings_ui::close(self, cx);
+            crate::avatar_settings_ui::escape(self, cx);
             cx.stop_propagation();
             return;
         }
@@ -123,7 +122,7 @@ impl Workbench {
         }
         // F6 goes to the choices of a conflict. A terminal gets every Escape; others leave the zoom.
         let escape = keystroke.key == "escape";
-        if (escape && self.escape_menu(cx))
+        if (escape && (self.escape_menu(cx) || self.escape_start(cx)))
             || focus_conflict_choices(self, event, window, cx)
             || (escape && self.escape_ends_zoom(window, cx))
         {

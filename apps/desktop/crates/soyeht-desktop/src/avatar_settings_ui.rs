@@ -10,7 +10,9 @@ use crate::{
 };
 use gpui::{AppContext, Context, Entity, Focusable, ScrollAnchor, ScrollHandle, Window, actions};
 use soyeht_client::{
-    avatar_settings::{AvatarPicture, Choices, FILE_LIMIT_BYTES, PictureFailure, Sheet, face_file},
+    avatar_settings::{
+        AvatarPicture, Choices, FILE_LIMIT_BYTES, Intake, PictureFailure, Sheet, face_file,
+    },
     profile,
 };
 use std::{collections::HashSet, path::PathBuf, sync::Arc};
@@ -180,7 +182,7 @@ fn sheet_ui(wb: &Workbench, cx: &mut Context<Workbench>) -> AvatarSheetUi {
                     field.update(cx, |field, cx| field.insert("\n", cx));
                 }
                 ComposerEvent::Submit | ComposerEvent::Attach => {}
-                ComposerEvent::Dismiss => close(this, cx),
+                ComposerEvent::Dismiss => escape(this, cx),
             },
         )
         .detach();
@@ -247,6 +249,33 @@ fn find_faces(wb: &mut Workbench, cx: &mut Context<Workbench>) {
         })
     })
     .detach();
+}
+
+/// Escape closes an open choice or the upload form first, else the sheet.
+pub(crate) fn escape(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    if let Some(ui) = wb.avatar_ui.as_mut()
+        && ui.choice.take().is_some()
+    {
+        cx.notify();
+        return;
+    }
+    let uploading = wb.avatar_ui.as_ref().is_some_and(|ui| ui.uploading)
+        || wb
+            .state
+            .avatar_settings()
+            .is_some_and(|sheet| sheet.intake.picture.is_some());
+    if uploading {
+        if let Some(ui) = wb.avatar_ui.as_mut() {
+            ui.uploading = false;
+        }
+        wb.state.edit_avatar_settings(&choices(wb), |sheet, _| {
+            sheet.intake = Intake::default();
+        });
+        wb.field_request = Some(wb.focus.clone());
+        cx.notify();
+        return;
+    }
+    close(wb, cx);
 }
 
 pub(crate) fn close(wb: &mut Workbench, cx: &mut Context<Workbench>) {
@@ -481,8 +510,11 @@ fn read_picture_of(wb: &mut Workbench, path: PathBuf, cx: &mut Context<Workbench
     cx.spawn(async move |this, cx| {
         let result = read.await;
         this.update(cx, |this, cx| {
-            // The sheet it was read for belongs to the machine it was opened on.
-            if this.machines.in_view() == &asked_on {
+            // The sheet it was read for belongs to the machine it was opened on, and Escape there
+            // gives the picture up.
+            let sheet = this.state.avatar_settings();
+            let waits = sheet.is_some_and(|sheet| sheet.intake.working);
+            if waits && this.machines.in_view() == &asked_on {
                 this.state.avatar_picture_chosen(result, &name);
             }
             cx.notify();

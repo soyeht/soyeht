@@ -1,7 +1,7 @@
 //! What the engine's answer to a command that fetches something tells the application.
 
 use super::Command;
-use crate::{Error, Result, event::Event, tasks::TaskUpdate};
+use crate::{Error, Result, composer::ReturnedPrompt, event::Event, tasks::TaskUpdate};
 use serde_json::Value;
 use soyeht_protocol::{
     AvatarListResult, EngineReadinessResult, EngineStatusResult, FolderListResult, HarnessInfo,
@@ -30,22 +30,23 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
                 epoch,
             })
         }
-        // An answer that cannot be read is no failure: the engine has the message.
         Command::Prompt {
             pane_id,
             typed: Some(typed),
             ..
-        } => {
-            if let Ok(taken) = serde_json::from_value::<PanePromptResult>(result) {
-                Some(Event::PromptTaken {
-                    pane_id: pane_id.clone(),
-                    typed: typed.clone(),
-                    prompt_id: taken.prompt_id,
-                })
-            } else {
-                None
-            }
-        }
+        } => serde_json::from_value::<PanePromptResult>(result)
+            // ignored: an answer that cannot be read is no failure, the engine has the message.
+            .ok()
+            .map(|taken| Event::PromptTaken {
+                pane_id: pane_id.clone(),
+                typed: typed.clone(),
+                prompt_id: taken.prompt_id,
+            }),
+        Command::RemoveQueued {
+            pane_id,
+            take_back: Some(typed),
+            ..
+        } => Some(given_back(pane_id, typed)),
         Command::ResetConversation { pane_id } => Some(Event::ConversationStartedOver {
             pane_id: pane_id.clone(),
         }),
@@ -126,6 +127,15 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
             pane_id: serde_json::from_value::<PaneCreateResult>(result)?.pane_id,
         }),
         _ => None,
+    })
+}
+
+/// The text of a message the person took out of the queue, for the pane's composer.
+fn given_back(pane_id: &str, typed: &str) -> Event {
+    Event::PromptReturned(ReturnedPrompt {
+        pane_id: pane_id.to_owned(),
+        typed: typed.to_owned(),
+        attachments: Vec::new(),
     })
 }
 

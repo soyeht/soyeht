@@ -131,11 +131,25 @@ impl Workbench {
     }
 
     /// False when the request could not be sent, which the person is shown.
-    pub(crate) fn remove_queued(&mut self, pane_id: &str, prompt_id: &str) -> bool {
+    pub(crate) fn remove_queued(&mut self, pane: &str, prompt: &str, back: Option<String>) -> bool {
         self.send(Command::RemoveQueued {
-            pane_id: pane_id.to_owned(),
-            prompt_id: prompt_id.to_owned(),
+            pane_id: pane.to_owned(),
+            prompt_id: prompt.to_owned(),
+            take_back: back,
         })
+    }
+
+    /// The person takes a message out of the queue: its text comes back to an empty composer
+    /// (`restore_returned_prompts`), so a press that was not meant loses nothing. Another agent's
+    /// message is not theirs to edit.
+    pub(crate) fn take_back_queued(&mut self, pane: &str, prompt: &str, cx: Cx<'_, '_>) {
+        let empty = self.composer_field(pane, cx).read(cx).draft().is_blank();
+        let text = self.state.agent(pane).filter(|_| empty).and_then(|view| {
+            let mut queue = view.cards.queue.iter();
+            let item = queue.find(|item| item.prompt_id == prompt)?;
+            item.agent_message.is_none().then(|| item.text.clone())
+        });
+        self.remove_queued(pane, prompt, text);
     }
 
     pub(crate) fn resume_queue(&mut self, pane_id: &str) {

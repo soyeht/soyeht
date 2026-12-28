@@ -50,9 +50,9 @@ impl Workbench {
                 return true;
             }
             if self.prefs.section() == crate::prefs::Section::Skills
-                && self.prefs.skill_form.is_some()
+                && self.prefs.skill_form_shown()
             {
-                self.cancel_skill(cx);
+                self.escape_skill(cx);
                 return true;
             }
             if self.prefs.section() == crate::prefs::Section::Voice

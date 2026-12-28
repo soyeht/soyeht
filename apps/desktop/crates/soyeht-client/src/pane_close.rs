@@ -49,16 +49,20 @@ pub fn workspace_confirmation(name: &str, pane_count: usize) -> Closing {
     }
 }
 
-/// The question closing a pane of `mode` asks. A pane that runs a process always asks, as the
+/// The question closing the pane `name` (as its header says) of `mode` asks. A pane that runs a process always asks, as the
 /// Mac does, whether or not anything is running in it. A document and an editor tab ask by
 /// rules of their own (`writing::rules::closing`, the editor's conflict with the disk), which
 /// need their file, so for them this is `Immediately`.
-pub fn confirmation(mode: &PaneMode) -> Closing {
+pub fn confirmation(mode: &PaneMode, name: &str) -> Closing {
     match mode {
-        PaneMode::Terminal | PaneMode::Agent | PaneMode::Web => Closing::asking(
-            "Close pane?",
-            "The process in this pane will be terminated.",
-        ),
+        PaneMode::Terminal | PaneMode::Agent | PaneMode::Web => {
+            let name = Some(name.trim()).filter(|name| !name.is_empty());
+            let name = name.unwrap_or("pane");
+            Closing::asking(
+                format!("Close {name}?"),
+                "The process in this pane will be terminated.",
+            )
+        }
         PaneMode::Editor | PaneMode::Writing => Closing::Immediately,
     }
 }
@@ -72,7 +76,8 @@ mod tests {
     fn a_pane_asks_as_the_vector_says() {
         for case in cases("pane-close", "panes") {
             let mode: PaneMode = serde_json::from_value(case["mode"].clone()).unwrap();
-            assert_eq!(confirmation(&mode), expected(&case, ""), "{}", case["name"]);
+            let asked = confirmation(&mode, case["paneName"].as_str().unwrap_or_default());
+            assert_eq!(asked, expected(&case, ""), "{}", case["name"]);
         }
     }
 

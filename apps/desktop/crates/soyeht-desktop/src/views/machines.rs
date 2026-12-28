@@ -222,11 +222,14 @@ fn machine_notes(row: &Row<'_>, wb: &Workbench, cx: &mut Context<Workbench>) -> 
     }
     if row.presence.changed_to().is_some() {
         let machine = row.id.clone();
-        let confirm = move |this: &mut Workbench, cx: &mut Context<Workbench>| {
-            machines::confirm(this, &machine, cx)
-        };
-        let text = MACHINE_ENGINE_CHANGED_CONFIRM;
-        notes.push(pick(palette, "confirm", row, text, None, cx, confirm));
+        let frame = menus::item(
+            palette,
+            &pick_key("confirm", &row.id),
+            MACHINE_ENGINE_CHANGED_CONFIRM,
+        );
+        notes.push(menus::on_click(frame, cx, move |this, click, cx| {
+            confirm_click(this, &machine, click.click_count(), cx);
+        }));
         let loses = change_loss(wb, &row.id);
         notes.extend(loses.map(|words| menus::note(palette, words).into_any_element()));
     }
@@ -271,8 +274,11 @@ pub(super) fn away_stage(
     if presence.is_some_and(|presence| presence.changed_to().is_some()) {
         let id = machine.clone();
         buttons = buttons.child(
-            button("confirm", Role::Primary, MACHINE_ENGINE_CHANGED_CONFIRM)
-                .on_click(cx.listener(move |this, _, _, cx| machines::confirm(this, &id, cx))),
+            button("confirm", Role::Primary, MACHINE_ENGINE_CHANGED_CONFIRM).on_click(cx.listener(
+                move |this, click: &ClickEvent, _, cx| {
+                    confirm_click(this, &id, click.click_count(), cx)
+                },
+            )),
         );
     }
     // Offered while a timer dials too: the person need not wait for it.
@@ -292,6 +298,14 @@ pub(super) fn away_stage(
         .child(buttons.child(back))
         .children(change_loss(window, &machine).map(|words| caption(palette).child(words)))
         .into_any_element()
+}
+
+/// The second click of a double click does not confirm a changed engine after the first asked.
+fn confirm_click(wb: &mut Workbench, id: &MachineId, clicks: usize, cx: &mut Context<Workbench>) {
+    let armed = wb.menus.is_armed(&unsent::change_key(id));
+    if !armed || soyeht_client::switch::may_end(clicks) {
+        machines::confirm(wb, id, cx);
+    }
 }
 
 /// What going on with a changed engine loses, under its button once it was pressed.

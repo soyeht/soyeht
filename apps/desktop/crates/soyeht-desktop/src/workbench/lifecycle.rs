@@ -74,10 +74,11 @@ impl Workbench {
             self.request_close_writing(pane_id, cx);
             return;
         }
-        let Some(mode) = self.state.pane(pane_id).map(|pane| pane.mode.clone()) else {
+        let Some(pane) = self.state.pane(pane_id) else {
             return;
         };
-        self.ask_before_closing(pane_id, pane_close::confirmation(&mode), cx);
+        let closing = pane_close::confirmation(&pane.mode, &pane.name);
+        self.ask_before_closing(pane_id, closing, cx);
     }
 
     /// Closes the pane at once, or shows the question that has to be answered first.

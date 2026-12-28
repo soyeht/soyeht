@@ -9,7 +9,7 @@ private let questions: [QuestionPresentation] = [
   .loginStart, .appMove, .appMoveReplace,
   .appMoveReport(title: "Failed", report: "No.", offersRetry: true),
   .appMoveReport(title: "Moved", report: "Open it.", offersRetry: false),
-  .closing(.runningPane, about: "p"),
+  .closing(.runningPane(named: "zsh"), about: "p"),
   .closing(
     CloseConfirmation(title: "Close a.rs?", message: "Stays.", isDestructive: false), about: "p"),
   .startingOver(about: "p"),
@@ -19,7 +19,10 @@ private let questions: [QuestionPresentation] = [
   .problem("The engine refused."),
   .recordingConsent(for: .agent, about: "p"),
   .capturedData(exportsPath: "/exports", about: "p"),
-  .removingMachine("studio", notes: [], about: "m1"), .revokingDevice,
+  .removingMachine("studio", notes: [], about: "m1"),
+  .revokingDevice(name: "iPhone", about: "d1"),
+  .removingTake(2, of: 3, lineId: "l1", variantId: "v2"),
+  .discardingChanges(about: "beat-editor"),
   .quitLosingEdits(in: ["a.txt"]), .changingEngine("Connect", note: "Lost.", about: "m1"),
 ]
 
@@ -133,7 +136,7 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
   let question = QuestionPresentation.closing(asked, about: "p")
   #expect(question.primary == .confirm)
   #expect(question.answers == [.dismiss, .confirm])
-  #expect(CloseConfirmation.runningPane.isDestructive)
+  #expect(CloseConfirmation.runningPane(named: "zsh").isDestructive)
 }
 
 @Test func aQuestionShownInPlaceOfAnotherTakesTheKeyboardOnItsOwnAnswer() {
@@ -149,8 +152,8 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
 }
 
 @Test func twoQuestionsWithOneTitleAreTwoQuestions() {
-  let first = QuestionPresentation.closing(.runningPane, about: "first")
-  let second = QuestionPresentation.closing(.runningPane, about: "second")
+  let first = QuestionPresentation.closing(.runningPane(named: "zsh"), about: "first")
+  let second = QuestionPresentation.closing(.runningPane(named: "zsh"), about: "second")
   #expect(first.title == second.title && first.id != second.id)
 
   var keyboard = QuestionKeyboard()
@@ -254,9 +257,40 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
 }
 
 @Test func revokingADeviceSaysWhatItLosesAndReturnKeepsIt() {
-  let question = QuestionPresentation.revokingDevice
-  #expect(question.title == "Revoke this device's access?")
+  let question = QuestionPresentation.revokingDevice(name: "iPhone", about: "d1")
+  #expect(question.title == "Revoke access of \u{201C}iPhone\u{201D}?")
   #expect(question.message == "Connections will close. Access will require pairing again.")
   #expect(question.label(of: .confirm) == "Revoke")
   #expect(question.label(of: question.primary) == ClientPolicy.cancel)
+  let other = QuestionPresentation.revokingDevice(name: "iPhone", about: "d2")
+  #expect(other.id != question.id)
+  #expect(
+    QuestionPresentation.revokingDevice(name: " ", about: "d3").title
+      == "Revoke this device's access?")
+}
+
+@Test func deletingAnIdeaRemovingATakeAndDiscardingChangesKeepOnReturn() throws {
+  let blank = BeatCard(
+    beatId: "b0", title: " ", body: "\n", category: .story, order: 0, sceneId: nil)
+  #expect(QuestionPresentation.deletingIdea(blank) == nil)
+  let titled = BeatCard(
+    beatId: "b1", title: "Opening", body: "", category: .story, order: 0, sceneId: nil)
+  let idea = try #require(QuestionPresentation.deletingIdea(titled))
+  #expect(idea.title == "Delete \u{201C}Opening\u{201D}?")
+  #expect(idea.primary == .dismiss && idea.keys(of: .confirm) == [.commandDelete])
+  let noteOnly = BeatCard(
+    beatId: "b2", title: "", body: "A note", category: .story, order: 1, sceneId: nil)
+  let sceneOnly = BeatCard(
+    beatId: "b3", title: "", body: "", category: .story, order: 2, sceneId: "s1")
+  #expect(QuestionPresentation.deletingIdea(noteOnly)?.title == "Delete this idea?")
+  #expect(QuestionPresentation.deletingIdea(sceneOnly)?.id != idea.id)
+
+  let take = QuestionPresentation.removingTake(2, of: 3, lineId: "l1", variantId: "v2")
+  let otherTake = QuestionPresentation.removingTake(2, of: 3, lineId: "l1", variantId: "v3")
+  #expect(take.title == "Remove take 2 of 3?" && take.id != otherTake.id)
+  #expect(take.primary == .dismiss && take.keys(of: .confirm) == [.commandDelete])
+
+  let discard = QuestionPresentation.discardingChanges(about: "beat-editor")
+  #expect(discard.title == "Discard your changes?" && discard.primary == .dismiss)
+  #expect(discard.keys(of: .dismiss) == [.returnKey, .escape])
 }

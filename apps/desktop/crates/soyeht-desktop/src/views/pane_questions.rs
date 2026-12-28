@@ -77,7 +77,7 @@ pub(super) fn close_question_strip(
         let once = close && keyed.is_some();
         answers.push(control.own_press().on_click(cx.listener(
             move |this, event: &ClickEvent, _, cx| {
-                if !(once && event.click_count() > 1) {
+                if !once || soyeht_client::switch::may_end(event.click_count()) {
                     answer(this, close, cx);
                 }
             },

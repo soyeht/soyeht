@@ -272,6 +272,7 @@ fn the_queue_the_question_and_the_sign_in_use_the_engines_methods() {
     let remove = body(Command::RemoveQueued {
         pane_id: "p".into(),
         prompt_id: "q".into(),
+        take_back: Some("typed".into()),
     });
     assert_eq!(remove["method"], "pane.queue.remove");
     assert_eq!(remove["params"]["promptId"], "q");
@@ -427,7 +428,13 @@ fn a_prompt_the_engine_took_is_told_by_its_id_to_whoever_typed_it() {
     let removal = Command::RemoveQueued {
         pane_id: "p".into(),
         prompt_id: "p7".into(),
+        take_back: Some("typed".into()),
     };
+    let answer = serde_json::json!({"removed": true});
+    assert!(matches!(
+        outcome(&removal, answer).unwrap(),
+        Some(Event::PromptReturned(back)) if back.pane_id == "p" && back.typed == "typed"
+    ));
     assert!(matches!(
         removal.failure(&crate::Error::Busy),
         Some(Event::RemovalFailed { pane_id, prompt_id }) if pane_id == "p" && prompt_id == "p7"

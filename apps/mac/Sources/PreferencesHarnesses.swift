@@ -327,28 +327,39 @@ private struct HarnessPreferenceRow: View {
 }
 
 private struct CustomHarnessEditor: View {
+  private struct Fields: Equatable {
+    var name: String
+    var command: String
+    var arguments: String
+    var version: String
+    var environment: String
+
+    init(from original: HarnessLaunch?) {
+      name = original?.name ?? ""
+      command = original?.command ?? ""
+      arguments = original?.args.joined(separator: "\n") ?? ""
+      version = original?.version ?? "custom"
+      environment =
+        original?.environment?.map { "\($0.key)=\($0.value)" }.joined(separator: "\n") ?? ""
+    }
+  }
+
   @Bindable var client: EngineClient
   let original: HarnessLaunch?
   @Binding var isPresented: Bool
-  @State private var name: String
-  @State private var command: String
-  @State private var arguments: String
-  @State private var version: String
-  @State private var environment: String
+  private let initial: Fields
+  @State private var fields: Fields
   @State private var submitting = false
+  @State private var askingToDiscard = false
   @State private var failure: String?
 
   init(client: EngineClient, original: HarnessLaunch?, isPresented: Binding<Bool>) {
     self.client = client
     self.original = original
     _isPresented = isPresented
-    _name = State(initialValue: original?.name ?? "")
-    _command = State(initialValue: original?.command ?? "")
-    _arguments = State(initialValue: original?.args.joined(separator: "\n") ?? "")
-    _version = State(initialValue: original?.version ?? "custom")
-    _environment = State(
-      initialValue: original?.environment?.map { "\($0.key)=\($0.value)" }.joined(separator: "\n")
-        ?? "")
+    let initial = Fields(from: original)
+    self.initial = initial
+    _fields = State(initialValue: initial)
   }
 
   var body: some View {
@@ -357,15 +368,18 @@ private struct CustomHarnessEditor: View {
         title: original == nil ? "Add custom agent" : "Edit custom agent",
         summary: "Use an installed ACP-compatible command. No install command is ever run.",
         canCancel: !submitting
-      ) { if !submitting { isPresented = false } }
-      PreferenceSheetField(client, "Display name · required", text: $name, prompt: "My agent")
-      PreferenceSheetField(client, "Command · required", text: $command, prompt: "agent-command")
-      PreferenceSheetField(client, "Version · required", text: $version, prompt: "custom")
+      ) { requestClose() }
       PreferenceSheetField(
-        client, "Arguments · one per line", text: $arguments,
+        client, "Display name · required", text: $fields.name, prompt: "My agent")
+      PreferenceSheetField(
+        client, "Command · required", text: $fields.command, prompt: "agent-command")
+      PreferenceSheetField(
+        client, "Version · required", text: $fields.version, prompt: "custom")
+      PreferenceSheetField(
+        client, "Arguments · one per line", text: $fields.arguments,
         prompt: "acp\n--optional-flag", lines: true)
       PreferenceSheetField(
-        client, "Environment · key=value per line", text: $environment,
+        client, "Environment · key=value per line", text: $fields.environment,
         prompt: "OPTION=value", lines: true)
       if parsedEnvironment == nil {
         Text("Each line needs NAME=value")
@@ -389,12 +403,20 @@ private struct CustomHarnessEditor: View {
     .padding(MacTheme.Space.x24)
     .macSheetSurface(.harnessEditor)
     .foregroundStyle(MacTheme.ink)
-    .interactiveDismissDisabled(submitting)
-    .closesOnEscape { if !submitting { isPresented = false } }
+    .confirmsDiscardOnClose(
+      "custom-harness", hasChanges: hasChanges, canClose: !submitting, asking: $askingToDiscard
+    ) { isPresented = false }
+  }
+
+  private var hasChanges: Bool { fields != initial }
+
+  private func requestClose() {
+    guard !submitting else { return }
+    if hasChanges { askingToDiscard = true } else { isPresented = false }
   }
 
   private var parsedEnvironment: [HarnessEnvironmentVariable]? {
-    let lines = environment.split(whereSeparator: \.isNewline)
+    let lines = fields.environment.split(whereSeparator: \.isNewline)
       .map(String.init)
       .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
     guard !lines.isEmpty else { return [] }
@@ -410,9 +432,9 @@ private struct CustomHarnessEditor: View {
   }
 
   private var valid: Bool {
-    !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !fields.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !fields.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      && !fields.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && parsedEnvironment != nil
   }
 
@@ -422,10 +444,10 @@ private struct CustomHarnessEditor: View {
     failure = nil
     let launch = HarnessLaunch(
       id: original?.id ?? "custom.\(UUID().uuidString.lowercased())",
-      name: name.trimmingCharacters(in: .whitespacesAndNewlines),
-      command: command.trimmingCharacters(in: .whitespacesAndNewlines),
-      args: arguments.split(whereSeparator: \.isNewline).map(String.init),
-      version: version.trimmingCharacters(in: .whitespacesAndNewlines),
+      name: fields.name.trimmingCharacters(in: .whitespacesAndNewlines),
+      command: fields.command.trimmingCharacters(in: .whitespacesAndNewlines),
+      args: fields.arguments.split(whereSeparator: \.isNewline).map(String.init),
+      version: fields.version.trimmingCharacters(in: .whitespacesAndNewlines),
       environment: environment.isEmpty ? nil : environment)
     Task {
       do {

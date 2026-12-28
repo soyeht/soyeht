@@ -526,7 +526,7 @@ import Testing
   let unasked = client.closeConfirmation(forPane: "pane-1")
   engine.changeOnDisk(["theirs"])
   try await engine.connect()
-  for answered in [unasked, .runningPane] {
+  for answered in [unasked, .runningPane(named: "zsh")] {
     await client.closePaneSavingEdits("pane-1", answered: answered)
     #expect(client.problem == "a.txt: \(ClientPolicy.editorEditsCloseHeld)")
     #expect(engine.closes == 0)

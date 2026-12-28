@@ -181,7 +181,7 @@ impl Workbench {
                     .children(comments.map(|count| comment_count(count, palette))),
             )
             .when(selected, |card| card.bg(rgb(palette.well)));
-        tab_stop(card, self.tasks_ui.form.is_none(), palette).into_any_element()
+        tab_stop(card, !self.tasks_ui.form_shown(), palette).into_any_element()
     }
 
     /// The name of the pane that owns a task and how many comments it has when its detail was read.

@@ -161,10 +161,51 @@ public struct QuestionPresentation: Equatable, Identifiable, Sendable {
       confirmTitle: "Remove", dismissTitle: ClientPolicy.cancel, isDestructive: true)
   }
 
+  /// Before an idea card is deleted from the idea board, or `nil` when it has no title, note or
+  /// scene and can be deleted at once.
+  public static func deletingIdea(_ beat: BeatCard) -> Self? {
+    let title = beat.title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let note = beat.body.trimmingCharacters(in: .whitespacesAndNewlines)
+    let hasScene =
+      beat.sceneId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+    guard !title.isEmpty || !note.isEmpty || hasScene else { return nil }
+    let heading = title.isEmpty ? "Delete this idea?" : "Delete \u{201C}\(title)\u{201D}?"
+    return losing(
+      id: "delete-idea:" + beat.beatId, title: heading,
+      message: "This idea will be removed from the idea board and cannot be undone.",
+      confirmTitle: "Delete")
+  }
+
+  /// Before an alternate take of a screenplay line is removed. `take` is 1-based.
+  public static func removingTake(
+    _ take: Int, of total: Int, lineId: String, variantId: String
+  ) -> Self {
+    losing(
+      id: "remove-take:\(lineId):\(variantId)",
+      title: "Remove take \(take) of \(total)?",
+      message: "This alternate take will be removed and cannot be undone.",
+      confirmTitle: "Remove")
+  }
+
+  /// Before a form sheet throws away fields that differ from what it opened with.
+  public static func discardingChanges(about sheet: String) -> Self {
+    losing(
+      id: "discard-changes:" + sheet, title: "Discard your changes?",
+      message: "Your edits in this form will be lost.",
+      confirmTitle: "Discard")
+  }
+
   /// Before a paired device loses its access to this computer.
-  public static let revokingDevice = Self(
-    id: "revoke-device", title: PairingCopy.revokeQuestion, message: PairingCopy.revokeNote,
-    confirmTitle: PairingCopy.revoke, dismissTitle: ClientPolicy.cancel, isDestructive: true)
+  public static func revokingDevice(name: String, about deviceId: String) -> Self {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let title =
+      trimmed.isEmpty
+      ? PairingCopy.revokeQuestion
+      : "Revoke access of \u{201C}\(trimmed)\u{201D}?"
+    return losing(
+      id: "revoke-device:" + deviceId, title: title, message: PairingCopy.revokeNote,
+      confirmTitle: PairingCopy.revoke)
+  }
 
   /// The one question before the engine is set up to start at login.
   public static let loginStart = Self(

@@ -97,8 +97,10 @@ impl Workbench {
                         .cursor_pointer()
                         .own_press()
                         .tooltip(crate::views::ui::hint(queue_words::REMOVE, palette))
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, _| {
-                            this.remove_queued(&pane_id, &prompt_id);
+                        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                            if soyeht_client::switch::may_end(event.click_count()) {
+                                this.take_back_queued(&pane_id, &prompt_id, cx);
+                            }
                         }))
                         .child(icon(Icon::Close, desktop::INLINE_GLYPH, palette.secondary)),
                 )

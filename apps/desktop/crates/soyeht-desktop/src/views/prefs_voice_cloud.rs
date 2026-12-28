@@ -8,7 +8,7 @@ use super::preferences::hairline_button;
 use super::prefs_skills::{WorkbenchAct, form_buttons, well_field, wells};
 use super::prefs_voice::{caption, card, heading, voice_group};
 use super::sheet::role_button;
-use super::ui::{acting, column, id, row, switch, ui_text};
+use super::ui::{acting, column, id, owned, row, switch, ui_text};
 use crate::cloud_form::{self, Act, CloudForm, KeyForm};
 use crate::cloud_providers::{Provider, Test};
 use crate::theme::{Palette, space, type_scale};
@@ -121,38 +121,35 @@ fn provider_card(
             cloud_form::begin_key,
         ));
     }
+    let mut guarded =
+        |prefix: &'static str,
+         label: &str,
+         act: fn(&mut Workbench, &str, usize, &mut Context<Workbench>)| {
+            role_button(palette, id(prefix, &provider.id), Role::Destructive)
+                .child(label.to_owned())
+                .on_click(owned(
+                    cx,
+                    &provider.id,
+                    move |this, id, event: &ClickEvent, _, cx| {
+                        act(this, id, event.click_count(), cx);
+                    },
+                ))
+                .into_any_element()
+        };
     if provider.has_key {
-        buttons.push(action(
-            cx,
-            palette,
-            "cloud-clear",
-            provider,
-            (
-                Role::Destructive,
-                if armed(Act::ClearKey) {
-                    "Press again to clear"
-                } else {
-                    "Clear key"
-                },
-            ),
-            cloud_form::clear_key,
-        ));
+        let label = if armed(Act::ClearKey) {
+            "Press again to clear"
+        } else {
+            "Clear key"
+        };
+        buttons.push(guarded("cloud-clear", label, cloud_form::clear_key));
     }
-    buttons.push(action(
-        cx,
-        palette,
-        "cloud-remove",
-        provider,
-        (
-            Role::Destructive,
-            if armed(Act::Remove) {
-                "Press again to remove"
-            } else {
-                "Remove"
-            },
-        ),
-        cloud_form::remove,
-    ));
+    let remove_label = if armed(Act::Remove) {
+        "Press again to remove"
+    } else {
+        "Remove"
+    };
+    buttons.push(guarded("cloud-remove", remove_label, cloud_form::remove));
     let key_form = cloud
         .key
         .as_ref()

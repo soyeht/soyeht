@@ -478,7 +478,7 @@ impl Workbench {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use crate::workbench::{Workbench, machines::testing};
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use serde_json::json;
@@ -488,6 +488,16 @@ mod tests {
         writing::{Command as WritingCommand, WritingEvent, presentation::ShowInput},
     };
     use soyeht_protocol::{PaneMode, ScreenplayElementKind, WritingFormatKind, WritingSection};
+
+    /// The engine refused a change of file `f`: it changed on the disk.
+    pub(crate) fn refused_write() -> Event {
+        Event::Editor(EditorEvent::Failed(Failure::Write {
+            file_id: "f".into(),
+            send: 1,
+            why: Unsent::Refused(Because::FileChanged),
+            reason: "No.".into(),
+        }))
+    }
 
     fn file_json(path: &str, lines: u32) -> serde_json::Value {
         json!({
@@ -584,13 +594,7 @@ mod tests {
         assert_eq!(typed.1, None);
         assert!(typed.0.contains('x'), "{typed:?}");
         workbench.update(window, |this, cx| {
-            let refused = Event::Editor(EditorEvent::Failed(Failure::Write {
-                file_id: "f".into(),
-                send: 1,
-                why: Unsent::Refused(Because::FileChanged),
-                reason: "No.".into(),
-            }));
-            testing::tell(this, vec![refused], cx);
+            testing::tell(this, vec![refused_write()], cx);
         });
         let paused = (typed.0.clone(), Some(false));
         assert_eq!(held(window, &workbench), paused);

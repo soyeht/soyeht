@@ -9,8 +9,11 @@ use crate::theme::Palette;
 use crate::voice_models::VoiceModels;
 use crate::workbench::Workbench;
 use gpui::{Context, Entity};
+use soyeht_client::switch;
 use soyeht_voice_providers::CloudSpeechForm;
 use std::sync::Arc;
+
+type Cx<'a, 'b> = &'a mut Context<'b, Workbench>;
 
 /// The fields of the form that adds a provider.
 pub(crate) struct CloudForm {
@@ -219,26 +222,29 @@ pub(crate) enum Act {
 
 /// Asks the provider `id` for one answer of each thing it offers.
 pub(crate) fn test(wb: &mut Workbench, id: &str, cx: &mut Context<Workbench>) {
-    act(wb, id, Act::Test, cx);
+    act(wb, id, Act::Test, 1, cx);
 }
 
 /// Forgets the key of the provider `id`, on the second press: the provider stays, and is not used until
 /// it has a key again.
-pub(crate) fn clear_key(wb: &mut Workbench, id: &str, cx: &mut Context<Workbench>) {
-    act(wb, id, Act::ClearKey, cx);
+pub(crate) fn clear_key(wb: &mut Workbench, id: &str, clicks: usize, cx: Cx<'_, '_>) {
+    act(wb, id, Act::ClearKey, clicks, cx);
 }
 
 /// Removes the provider `id` and its key, on the second press as the Mac asks first.
-pub(crate) fn remove(wb: &mut Workbench, id: &str, cx: &mut Context<Workbench>) {
-    act(wb, id, Act::Remove, cx);
+pub(crate) fn remove(wb: &mut Workbench, id: &str, clicks: usize, cx: Cx<'_, '_>) {
+    act(wb, id, Act::Remove, clicks, cx);
 }
 
-fn act(wb: &mut Workbench, id: &str, act: Act, cx: &mut Context<Workbench>) {
+fn act(wb: &mut Workbench, id: &str, act: Act, clicks: usize, cx: Cx<'_, '_>) {
     let Some(models) = models(wb) else {
         return;
     };
     let cloud = &models.cloud;
     let confirmed = wb.prefs.cloud.armed == Some((act, id.to_owned()));
+    if confirmed && !switch::may_end(clicks) {
+        return;
+    }
     wb.prefs.cloud.failure = None;
     wb.prefs.cloud.armed = None;
     let done = match act {
