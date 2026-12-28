@@ -698,7 +698,7 @@ impl Core {
         let files = crate::languages::parking::pane_files(self, id);
         self.editor.remove_pane(id);
         crate::languages::parking::files_left(self, &files);
-        self.web.pages.forget(id);
+        self.release_web_pane(id);
         self.terminal_captures.remove(id);
         self.agent_captures.remove(id);
         crate::terminal_harness::release(self, id);

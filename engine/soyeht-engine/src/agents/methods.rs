@@ -559,27 +559,26 @@ impl Core {
         user: Option<(&str, &str, &Value)>,
     ) -> Result<Value> {
         let mut prepared = super::closing::prepare(self, pane, reason, false)?;
-        let instance = prepared.saved.instance_id.clone();
         prepared.changes.workspace_layout =
             self.prepare_pane_close(&mut prepared.saved, &mut prepared.changes.events)?;
-        let result = self
-            .commit_agent(
-                prepared.saved,
-                prepared.state,
-                prepared.changes,
-                user,
-                json!({"paneId":pane}),
-            )?
-            .result;
-        if let Some(instance_id) = instance {
-            // Closure intent is durable; reconciliation completes it if this
-            // supervisor request fails or the engine exits before sending it.
-            self.send_later(soyeht_ptyd::wire::Request::Close { instance_id });
+        let mutation = self.commit_agent(
+            prepared.saved,
+            prepared.state,
+            prepared.changes,
+            user,
+            json!({"paneId":pane}),
+        )?;
+        if !mutation.repeated {
+            let mut processes = vec![self.release_closed_pane(pane)?];
+            processes.extend(
+                prepared
+                    .child_instances
+                    .into_iter()
+                    .map(crate::panes::PaneProcess::Recorded),
+            );
+            self.end_processes(processes);
         }
-        for instance_id in prepared.child_instances {
-            self.send_later(soyeht_ptyd::wire::Request::Close { instance_id });
-        }
-        Ok(result)
+        Ok(mutation.result)
     }
 
     /// The methods of `handles` but `pane.prompt`, which is `prompt_request`'s.

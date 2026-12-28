@@ -193,14 +193,10 @@ fn closed_document_uris(core: &Core, key: &str, file_ids: &[String]) -> Vec<Stri
         .filter(|(uri, document)| {
             file_ids.contains(&document.file_id)
                 && !open_editor_files(core).any(|file| {
-                    file.file_id == document.file_id
-                        || (file.workspace_id == server.workspace_id
-                            && file.language == server.language
-                            && super::runtime::file_uri(
-                                Path::new(&server.root),
-                                &file.relative_path,
-                            )
-                            .is_ok_and(|open_uri| open_uri == **uri))
+                    file.workspace_id == server.workspace_id
+                        && file.language == server.language
+                        && super::runtime::file_uri(Path::new(&server.root), &file.relative_path)
+                            .is_ok_and(|open_uri| open_uri == **uri)
                 })
         })
         .map(|(uri, _)| uri.clone())

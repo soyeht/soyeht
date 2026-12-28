@@ -170,3 +170,27 @@ fn workspace_close_aborts_switch_emits_one_attention_and_flushes_output() {
     assert_eq!(reopened.next_offset(), b"final-bytes".len() as u64);
     remove_after(core, root);
 }
+
+#[test]
+fn closing_one_agent_pane_releases_in_use_resources_and_closes_once() {
+    let (mut core, root) = core_with_agent(&[]);
+    let closed_instances = record_closes(&mut core);
+    let conn = client(&mut core);
+    core.clients.get_mut(&conn).unwrap().signed_ui = true;
+    let ws = core.panes["agent"].stored.pane.workspace_id.clone();
+    insert_agent_pane(&mut core, &root, "unrecorded", &ws);
+    core.panes.get_mut("agent").unwrap().stored.instance_id = Some("agent-proc".into());
+    for (i, pane) in ["agent", "unrecorded"].iter().enumerate() {
+        let req = json!({"jsonrpc":"2.0","id":i + 1,"method":method::PANE_EXPERIMENT_SET,
+            "params":{"paneId":pane,"on":true,"idempotencyKey":format!("cap-{i}")}});
+        core.dispatch_inline(&conn, req).unwrap();
+        let params = json!({"paneId":pane,"idempotencyKey":format!("close-{pane}")});
+        core.pane_edit(&conn, method::PANE_CLOSE, &params).unwrap();
+        assert!(!core.agent_captures.contains_key(*pane));
+    }
+    core.flush_later();
+    let closed = closed_instances.lock().unwrap();
+    assert_eq!(closed.iter().filter(|id| *id == "agent-proc").count(), 1);
+    drop(closed);
+    remove_after(core, root);
+}

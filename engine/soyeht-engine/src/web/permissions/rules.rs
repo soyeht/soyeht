@@ -110,7 +110,7 @@ pub(super) fn permission_events(
     result: &PanePermissionAnswerResult,
 ) -> Result<Vec<(String, Value)>> {
     let mut events = vec![model::permission_answered(&request.pane_id, result)?];
-    if request.kind == PermissionRequestKind::WebSession {
+    if request.kind == PermissionRequestKind::WebSession && !saved.closed {
         events.push(model::pane_updated(&saved.pane)?);
     }
     Ok(events)
