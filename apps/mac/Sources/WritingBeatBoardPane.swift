@@ -30,7 +30,6 @@ struct WritingBeatBoardPane: View {
     .task(id: "\(fileId):\(document.sidecarRevision)") { await reload() }
     .appSheet(item: $editor) { draft in
       BeatEditorSheet(client: client, fileId: fileId, scenes: structure.scenes, draft: draft) {
-        editor = nil
         Task { await reload() }
       }
     }
@@ -273,7 +272,6 @@ private struct BeatEditorSheet: View {
   @State private var bodyText: String
   @State private var category: BeatCategory
   @State private var sceneId: String?
-  @State private var saving = false
   @State private var askingToDiscard = false
   @State private var failure = SheetFailure()
 
@@ -319,7 +317,7 @@ private struct BeatEditorSheet: View {
         Button("Cancel") { requestClose() }.buttonStyle(.floatingSecondary)
         Spacer()
         Button("Save idea") { save() }
-          .buttonStyle(.floatingPrimary).disabled(!valid || saving)
+          .buttonStyle(.floatingPrimary).disabled(!valid || failure.isBusy)
       }
     }
     .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor)
@@ -347,7 +345,7 @@ private struct BeatEditorSheet: View {
 
   /// Whether closing would lose something: a save under way reports its own failure.
   private var hasChanges: Bool {
-    !saving
+    !failure.isBusy
       && (title != draft.title || bodyText != draft.body
         || category != draft.category || sceneId != draft.sceneId)
   }
@@ -361,16 +359,16 @@ private struct BeatEditorSheet: View {
   }
 
   private func save() {
-    saving = true
+    guard valid, !failure.isBusy else { return }
     failure.run(in: client) {
-      defer { saving = false }
       _ = try await client.putWritingBeat(
         fileId: fileId, beatId: draft.beatId,
         title: title.trimmingCharacters(in: .whitespacesAndNewlines),
         body: bodyText.trimmingCharacters(in: .whitespacesAndNewlines),
         category: category, order: draft.order, sceneId: sceneId)
-      dismiss()
       complete()
+    } ifStillOpen: {
+      failure.close { dismiss() }
     }
   }
 }

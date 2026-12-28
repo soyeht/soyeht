@@ -171,6 +171,8 @@ struct WebPaneKey: Hashable {
   @ObservationIgnored
   var openPanel: NSOpenPanel?
   @ObservationIgnored
+  private var stopped = false
+  @ObservationIgnored
   let structuredActions: WebStructuredActions
   @ObservationIgnored
   let pageObservation: WebPageObservation
@@ -312,12 +314,23 @@ struct WebPaneKey: Hashable {
   }
 
   func humanScreenshot(fullPage: Bool) async throws -> Data {
-    guard fullPage else { return try await WebScreenshotCapture.capture(webView: webView).bytes }
-    return try await WebScreenshotCapture.captureFullPage(
-      reader: reader,
-      deadline: WebPageReader.deadline(forTimeoutMs: UInt32(ProtocolLimits.webWaitTimeoutMs)),
-      between: {}
-    ).attachment.bytes
+    let stillOpen = { [weak self] in
+      try Task.checkCancellation()
+      guard let self, !self.stopped else { throw CancellationError() }
+    }
+    try stillOpen()
+    let bytes: Data
+    if fullPage {
+      bytes = try await WebScreenshotCapture.captureFullPage(
+        reader: reader,
+        deadline: WebPageReader.deadline(forTimeoutMs: UInt32(ProtocolLimits.webWaitTimeoutMs)),
+        between: stillOpen
+      ).attachment.bytes
+    } else {
+      bytes = try await WebScreenshotCapture.capture(webView: webView).bytes
+    }
+    try stillOpen()
+    return bytes
   }
 
   func loadIfNeeded(_ rawURL: String?) {
@@ -536,6 +549,7 @@ struct WebPaneKey: Hashable {
   }
 
   func stop() {
+    stopped = true
     navigationReportTask?.cancel()
     navigationReportTask = nil
     openPanel?.cancel(nil)

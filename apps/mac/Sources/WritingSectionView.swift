@@ -23,10 +23,13 @@ struct WritingSectionView: View {
     .background(MacTheme.canvas)
     .task(id: refreshKey) { await reload() }
     .appSheet(isPresented: $showingCreate) {
-      WritingDocumentCreateSheet(client: client, workspaceId: workspaceId, section: section) {
-        showingCreate = false
-        onOpen($0)
-      }
+      WritingDocumentCreateSheet(
+        client: client, workspaceId: workspaceId, section: section,
+        onCreated: {
+          showingCreate = false
+          onOpen($0)
+        },
+        onRefresh: { Task { await reload() } })
     }
   }
 
@@ -228,9 +231,9 @@ private struct WritingDocumentCreateSheet: View {
   let workspaceId: String
   let section: WritingSection
   let onCreated: (String) -> Void
+  let onRefresh: () -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var draft = WritingDocumentDraft()
-  @State private var creating = false
   @State private var failure = SheetFailure()
 
   var body: some View {
@@ -256,7 +259,7 @@ private struct WritingDocumentCreateSheet: View {
         Button("Create") { create() }
           .buttonStyle(.floatingPrimary)
           .keyboardShortcut(.defaultAction)
-          .disabled(draft.submission(creating: creating) == nil)
+          .disabled(draft.submission(creating: failure.isBusy) == nil)
       }
     }
     .padding(MacTheme.Space.x18)
@@ -265,19 +268,15 @@ private struct WritingDocumentCreateSheet: View {
   }
 
   private func create() {
-    guard let submission = draft.submission(creating: creating) else { return }
-    creating = true
+    guard let submission = draft.submission(creating: failure.isBusy) else { return }
     failure.run(in: client) {
-      do {
-        let result = try await client.createWritingDocument(
-          workspaceId: workspaceId, section: section, title: submission.title,
-          relativeFolder: submission.relativeFolder)
-        onCreated(result.pane.paneId)
-      } catch {
-        // Only a failure gives the button back: after a success the sheet is on its way out.
-        creating = false
-        throw error
-      }
+      let result = try await client.createWritingDocument(
+        workspaceId: workspaceId, section: section, title: submission.title,
+        relativeFolder: submission.relativeFolder)
+      onRefresh()
+      return result.pane.paneId
+    } ifStillOpen: { paneId in
+      failure.close { onCreated(paneId) }
     }
   }
 }
