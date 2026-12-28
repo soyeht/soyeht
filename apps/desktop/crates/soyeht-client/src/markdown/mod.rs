@@ -337,7 +337,7 @@ impl Builder {
             .iter()
             .map(|run| run.text.as_str())
             .collect();
-        let different_host = web_host(&text).is_some_and(|shown| web_host(&address) != Some(shown));
+        let different_host = names_other_host(&text, &address);
         if text == address || different_host {
             for run in &mut self.runs[start..] {
                 run.style.link = None;
@@ -433,6 +433,18 @@ fn allowed(address: &str) -> Option<String> {
         .then(|| address.to_owned())
 }
 
+/// Whether an address in the words of a link names another host than `address`. An address begins
+/// at its scheme and ends at the next blank.
+fn names_other_host(text: &str, address: &str) -> bool {
+    let host = web_host(address);
+    let text = text.to_ascii_lowercase();
+    ["http://", "https://"]
+        .iter()
+        .flat_map(|scheme| text.match_indices(scheme))
+        .filter_map(|(start, _)| web_host(text[start..].split(char::is_whitespace).next()?))
+        .any(|shown| host.as_ref() != Some(&shown))
+}
+
 /// The lowercase host of an `http://` or `https://` address, when `text` is one on its own. A
 /// browser reads `\` as `/`, so it ends the host too.
 fn web_host(text: &str) -> Option<String> {
@@ -477,6 +489,7 @@ struct Entry {
     streaming: bool,
     dialect: Option<Dialect>,
     blocks: Arc<[Block]>,
+    shown: Option<(usize, Shown)>,
 }
 
 impl Cache {
@@ -514,9 +527,38 @@ impl Cache {
                 streaming,
                 dialect,
                 blocks: Arc::clone(&blocks),
+                shown: None,
             },
         );
         blocks
+    }
+
+    /// The shown pages of `owner`, cached so repaints share cut blocks and full code text.
+    pub fn shown(
+        &mut self,
+        owner: &str,
+        text: &str,
+        streaming: bool,
+        dialect: Option<Dialect>,
+        pages: usize,
+    ) -> Shown {
+        let blocks = self.blocks(owner, text, streaming, dialect);
+        if let Some(entry) = self.entries.get(owner)
+            && let Some((cached, shown)) = &entry.shown
+            && *cached == pages
+        {
+            return shown.clone();
+        }
+        let result = if streaming {
+            shown_tail(&blocks, pages)
+        } else {
+            shown(&blocks, pages)
+        };
+        if let Some(mut entry) = self.entries.remove(owner) {
+            entry.shown = Some((pages, result.clone()));
+            self.entries.insert(owner.to_owned(), entry);
+        }
+        result
     }
 }
 

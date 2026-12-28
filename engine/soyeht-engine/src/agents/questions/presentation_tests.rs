@@ -340,3 +340,49 @@ fn execute_command_over_display_limit_fails_closed() {
         "options": [{"optionId": "yes", "kind": "allow_once", "name": "Yes"}]});
     assert!(permission(&params, None, &PaneNames::new()).is_err());
 }
+
+#[test]
+fn presentation_options_and_title_escape_bidi_and_controls_and_enforce_limits_after() {
+    let params = json!({
+        "toolCall": {
+            "kind": "execute",
+            "title": "Run\u{202E} safe",
+            "rawInput": {"command": "echo \u{202E}hi\u{1B}[0m\r\n"},
+            "locations": [{"path": "/tmp/a\u{2066}b"}],
+            "content": [
+                {"type": "content", "content": {"type": "text", "text": "note\u{200B}x"}},
+                {"type": "diff", "path": "/tmp/d\u{FEFF}f", "oldText": "a\u{2060}b", "newText": "c\rd"}
+            ]
+        },
+        "options": [{"optionId": "allow\u{202E}id", "kind": "allow_once", "name": "Allow\u{202E} once"}],
+        "_meta": {"permission": {"version": 1, "title": "Check\u{202E} it", "description": "why\u{061C}?"}}
+    });
+    let (public, _) = permission(&params, None, &PaneNames::new()).expect("visible");
+    assert_eq!(public["title"], "Check\\u{202E} it");
+    assert_eq!(public["detail"], "why\\u{061C}?");
+    assert_eq!(public["options"][0]["optionId"], "allow\u{202E}id");
+    assert_eq!(public["options"][0]["name"], "Allow\\u{202E} once");
+    assert_eq!(
+        public["presentation"]["command"],
+        "echo \\u{202E}hi\\u{001B}[0m\r\n"
+    );
+    assert_eq!(
+        public["presentation"]["executionDetails"][0],
+        "note\\u{200B}x"
+    );
+    assert_eq!(public["presentation"]["targetPath"], "/tmp/a\\u{2066}b");
+    let change = &public["presentation"]["fileChanges"][0];
+    assert_eq!(change["path"], "/tmp/d\\u{FEFF}f");
+    assert_eq!(change["oldText"], "a\\u{2060}b");
+    assert_eq!(change["newText"], "c\\u{000D}d");
+    // A command that fits raw but grows past the byte limit after escaping fails closed.
+    let command = format!(
+        "{}\u{202E}",
+        "x".repeat(limits::PERMISSION_COMMAND_BYTES - 4)
+    );
+    let expanded = json!({
+        "toolCall": {"kind": "execute", "title": "Run", "rawInput": {"command": command}},
+        "options": [{"optionId": "yes", "kind": "allow_once", "name": "Yes"}]
+    });
+    assert!(permission(&expanded, None, &PaneNames::new()).is_err());
+}

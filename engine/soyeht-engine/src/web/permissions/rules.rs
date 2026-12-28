@@ -50,17 +50,26 @@ pub(super) fn page_changed_error() -> RpcError {
     error
 }
 
-/// The code the person is asked to run, whole: a script is no longer than a presentation holds.
-pub(super) fn evaluate_presentation(params: &WebCommandParams) -> Option<PermissionPresentation> {
-    let script = params.args.get("js").and_then(Value::as_str)?;
-    Some(PermissionPresentation {
+/// The code the person is asked to run, whole: a script is no longer than a presentation holds,
+/// after control and direction characters are made visible.
+pub(super) fn evaluate_presentation(
+    params: &WebCommandParams,
+) -> Result<Option<PermissionPresentation>> {
+    let Some(script) = params.args.get("js").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let shown = crate::text_reduction::visible(script);
+    if shown.len() > limits::PERMISSION_COMMAND_BYTES {
+        return Err(errors::invalid("Page code exceeds display limit"));
+    }
+    Ok(Some(PermissionPresentation {
         target_path: None,
-        command: Some(script.to_owned()),
+        command: Some(shown),
         execution_details: None,
         tool_arguments: None,
         file_changes: Vec::new(),
         preview_omitted: false,
-    })
+    }))
 }
 
 const _: () = assert!(limits::WEB_EVALUATE_BYTES <= limits::PERMISSION_COMMAND_BYTES);

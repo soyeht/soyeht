@@ -59,6 +59,8 @@ server, no network, a certificate that is not trusted) does too, and Reload asks
 failed; a server that asks for a name and a password cannot get them here, and the pane says that. A
 link to a new window opens in the same page, and never from a project's page. A download is refused,
 and on the Mac a line says so. The dialogs of a page (`alert`, `confirm`, `prompt`) are closed at once.
+A page whose address has a user name before its site (`https://name@site`) is not opened: the engine
+holds no such address, and the pane would go on showing the page before.
 
 In the Web place, which shows web panes alone, the header's split opens another web pane beside the
 one it is on, private if that one is and at its address (blank for a project's file, §5b). A split
