@@ -56,6 +56,13 @@ fun TerminalBody(model: AppModel, row: PaneRow, focused: Boolean, modifier: Modi
     TerminalRefresh(if (focused) frame else null, refresh, metrics.eink && focused)
     var control by remember { mutableStateOf(false) }
     var keyboardRequests by remember { mutableIntStateOf(0) }
+    // Forget armed Ctrl and old soft-keyboard taps once focus leaves this pane.
+    LaunchedEffect(focused) {
+        if (!focused) {
+            control = false
+            keyboardRequests = 0
+        }
+    }
     // Like the conversation of an agent: the end stays in view until the person scrolls back, and again once they type.
     val follow = remember(frame == null) { TranscriptFollow() }
     val vertical = rememberScrollState()
@@ -97,7 +104,7 @@ fun TerminalBody(model: AppModel, row: PaneRow, focused: Boolean, modifier: Modi
                 KeyCatcher(model, row.paneId, control, keyboardRequests, follow::atEnd) { control = false }
             }
         }
-        if (focused) KeyRow(model, row.paneId, control, follow::atEnd) { control = !control }
+        if (focused) KeyRow(model, row.paneId, control, follow::atEnd) { control = it }
     }
 }
 
@@ -274,7 +281,7 @@ private fun withAccent(accent: Int, codePoint: Int): String {
 
 /** The keys a soft keyboard does not have: Esc, Tab, Ctrl, arrows, Backspace. */
 @Composable
-private fun KeyRow(model: AppModel, paneId: String, control: Boolean, typed: () -> Unit, toggleControl: () -> Unit) {
+private fun KeyRow(model: AppModel, paneId: String, control: Boolean, typed: () -> Unit, setControl: (Boolean) -> Unit) {
     val keys = listOf(
         "Esc" to TerminalKey.Escape, "Tab" to TerminalKey.Tab, "↑" to TerminalKey.Up, "↓" to TerminalKey.Down,
         "←" to TerminalKey.Left, "→" to TerminalKey.Right, "⌫" to TerminalKey.Backspace, "⏎" to TerminalKey.Enter,
@@ -285,11 +292,12 @@ private fun KeyRow(model: AppModel, paneId: String, control: Boolean, typed: () 
     ) {
         val fit = Modifier.weight(1f)
         val size = LocalMetrics.current.paneMonoSmall
-        Pill("Ctrl", toggleControl, fit, tone = if (control) Tone.Primary else Tone.Neutral, padding = 0f, textSize = size)
+        Pill("Ctrl", { setControl(!control) }, fit, tone = if (control) Tone.Primary else Tone.Neutral, padding = 0f, textSize = size)
         keys.forEach { (label, key) ->
             val press = {
                 typed()
                 model.press(paneId, key)
+                if (control) setControl(false)
             }
             Pill(label, press, fit, padding = 0f, textSize = size)
         }
