@@ -375,6 +375,11 @@ pub(super) fn create(gtk: &Gtk, id: u64, options: &ViewOptions, shared: Arc<Shar
 /// `G_SIGNAL_MATCH_DATA`: match the handlers by the data they were connected with.
 const SIGNAL_MATCH_DATA: c_uint = 1 << 4;
 
+/// The most entries and characters of an entry taken from a page's list: the page chooses both, and
+/// the window holds all of them while the list is open.
+const LIST_ENTRIES: c_uint = 10_000;
+const LIST_ENTRY_CHARS: usize = 256;
+
 /// Disconnects every signal handler connected to `instance` with `data`.
 unsafe fn disconnect_signals(api: &Api, instance: Ptr, data: Ptr) {
     let (disconnect, null) = (api.g_signal_handlers_disconnect_matched, ptr::null_mut());
@@ -618,7 +623,7 @@ unsafe extern "C" fn on_option_menu(
     };
     // SAFETY: `menu` is alive for this handler; each item's label is copied immediately.
     let items = unsafe {
-        let count = (api.webkit_option_menu_get_n_items)(menu);
+        let count = (api.webkit_option_menu_get_n_items)(menu).min(LIST_ENTRIES);
         (0..count)
             .map(|index| {
                 let item = (api.webkit_option_menu_get_item)(menu, index);
@@ -630,6 +635,9 @@ unsafe extern "C" fn on_option_menu(
                         String::new()
                     } else {
                         copy_string((api.webkit_option_menu_item_get_label)(item))
+                            .chars()
+                            .take(LIST_ENTRY_CHARS)
+                            .collect()
                     },
                     enabled: flag(api.webkit_option_menu_item_is_enabled),
                     selected: flag(api.webkit_option_menu_item_is_selected),
