@@ -48,6 +48,28 @@ pub(super) fn take(page: &dyn Page, pane_id: &str, args: &Value) -> Result<Outco
     Ok(outcome)
 }
 
+/// Clips `field` to at most `limit` UTF-8 bytes at a character boundary; true when shortened.
+fn clip_field(field: &mut String, limit: usize) -> bool {
+    let kept = clip(field, limit).len();
+    if kept == field.len() {
+        return false;
+    }
+    field.truncate(kept);
+    true
+}
+
+/// Clips every text field of `node` to the contract's byte limits; true when any was shortened.
+fn clip_node(node: &mut WebSnapshotNode) -> bool {
+    let mut cut = false;
+    cut |= clip_field(&mut node.name, limits::WEB_LABEL_BYTES);
+    cut |= clip_field(&mut node.role, limits::WEB_TOKEN_BYTES);
+    cut |= clip_field(&mut node.state, limits::WEB_LABEL_BYTES);
+    if let Some(value) = &mut node.value {
+        cut |= clip_field(value, limits::WEB_FIELD_BYTES);
+    }
+    cut
+}
+
 /// The nodes that fit the budget, in order, and whether any were left out.
 fn bounded(capture: Capture) -> (Vec<WebSnapshotNode>, bool) {
     let mut kept: Vec<WebSnapshotNode> = Vec::new();
@@ -55,6 +77,9 @@ fn bounded(capture: Capture) -> (Vec<WebSnapshotNode>, bool) {
     let mut used = 2;
     let mut truncated = capture.truncated;
     for mut node in capture.nodes {
+        if clip_node(&mut node) {
+            truncated = true;
+        }
         if node
             .parent_ref
             .as_ref()
@@ -76,6 +101,9 @@ fn bounded(capture: Capture) -> (Vec<WebSnapshotNode>, bool) {
     }
     (kept, truncated)
 }
+
+#[cfg(test)]
+mod clip_tests;
 
 #[cfg(test)]
 mod tests {

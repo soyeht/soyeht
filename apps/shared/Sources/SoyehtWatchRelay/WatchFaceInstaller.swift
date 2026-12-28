@@ -86,7 +86,8 @@ public struct WatchFaceInstaller: Sendable {
       }
       do { try validate(staging) } catch { throw Failure.invalidPackage }
       let final = directory.appending(path: faceId, directoryHint: .isDirectory)
-      try manager.moveItem(at: staging, to: final)
+      // `folder(of:)` already ruled out a valid install, so anything at `final` is incomplete.
+      _ = try manager.replaceItemAt(final, withItemAt: staging)
       return final
     } catch let failure as Failure {
       discard(staging)

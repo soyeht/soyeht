@@ -70,6 +70,7 @@ pub(super) fn popover(
             ),
         ))
         .children(unlisted)
+        .children(menus::prompt_note(palette, prompt))
         .when(few, |body| {
             body.child(menus::note(
                 palette,

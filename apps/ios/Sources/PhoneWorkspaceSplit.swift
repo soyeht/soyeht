@@ -192,9 +192,10 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
     if fillsDetail { columns = .all }
   }
 
+  /// Shows the pane a notification or the new-pane sheet asked for once the list has it: a new one
+  /// can come after the answer that names it, and one that closed meanwhile never comes.
   private func showRequestedPane() {
-    guard let pane = requestedPaneId else { return }
-    guard client.connected || client.panes.contains(where: { $0.paneId == pane }) else {
+    guard let pane = requestedPaneId, client.panes.contains(where: { $0.paneId == pane }) else {
       return
     }
     selection = pane

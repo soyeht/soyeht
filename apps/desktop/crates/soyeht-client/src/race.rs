@@ -58,11 +58,11 @@ pub fn selected<'a>(candidates: &[&'a HarnessInfo], chosen: &[String]) -> Vec<&'
         .collect()
 }
 
-/// A race needs a prompt and between the least and the most harnesses.
+/// A race needs a prompt within the limit and between the least and the most harnesses.
 pub fn can_start(prompt: &str, selected: usize) -> bool {
     let wanted = usize::try_from(RACE_MIN_HARNESSES).unwrap_or(usize::MAX)
         ..=usize::try_from(RACE_MAX_HARNESSES).unwrap_or(0);
-    !prompt.trim().is_empty() && wanted.contains(&selected)
+    !prompt.trim().is_empty() && crate::new_agent::prompt_fits(prompt) && wanted.contains(&selected)
 }
 
 /// The most harnesses a race takes.

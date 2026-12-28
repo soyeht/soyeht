@@ -15,6 +15,7 @@ import SoyehtProtocol
 public final class AgentPromptDrafts {
   public static let shared = AgentPromptDrafts()
   static let fileName = "composer-drafts.json"
+  static let unreadableFileName = "composer-drafts.unreadable.json"
   private static let maxPersistedCount = 100
   private static let saveDelay = Duration.milliseconds(500)
 
@@ -23,13 +24,21 @@ public final class AgentPromptDrafts {
     var values: [String: String]
   }
 
+  private enum UnreadableFile {
+    case none
+    /// `keep(in:)` could not read the file; nothing is written until the person types.
+    case untouched
+    /// The person has typed; move the unreadable file aside before the first write.
+    case pendingRename
+  }
+
   private var texts: [String: String] = [:]
   private var elicitations: [String: ElicitationDraft] = [:]
   /// Prompts on their way: the file has them until the engine does, so a quit loses none.
   @ObservationIgnored private var inFlight: [String: [(id: UUID, text: String)]] = [:]
   @ObservationIgnored private var fileURL: URL?
   @ObservationIgnored private var dirty = false
-  @ObservationIgnored private var unreadableFile = false
+  @ObservationIgnored private var unreadableFile: UnreadableFile = .none
   @ObservationIgnored private var writeFailureLogged = false
   @ObservationIgnored private var lastWritten: [String: String]?
   @ObservationIgnored private var saveTask: Task<Void, Never>?
@@ -55,19 +64,19 @@ public final class AgentPromptDrafts {
     dirty = false
     writeFailureLogged = false
     guard FileManager.default.fileExists(atPath: url.path) else {
-      unreadableFile = false
+      unreadableFile = .none
       lastWritten = [:]
       return
     }
     do {
       let loaded = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: url))
-      unreadableFile = false
+      unreadableFile = .none
       lastWritten = loaded
       for (paneId, text) in loaded where !text.isEmpty && texts[paneId] == nil {
         texts[paneId] = text
       }
     } catch {
-      unreadableFile = true
+      unreadableFile = .untouched
       lastWritten = nil
       ClientDiagnostics.failed("composer_drafts_unreadable", kind: error)
     }
@@ -77,7 +86,7 @@ public final class AgentPromptDrafts {
   public func flush() {
     saveTask?.cancel()
     saveTask = nil
-    guard dirty, !unreadableFile, let url = fileURL else { return }
+    guard dirty, unreadableFile != .untouched, let url = fileURL else { return }
     let payload = persistedTexts()
     if payload == lastWritten {
       dirty = false
@@ -85,6 +94,10 @@ public final class AgentPromptDrafts {
     }
     do {
       let data = try JSONEncoder().encode(payload)
+      if unreadableFile == .pendingRename {
+        try preserveUnreadableFile(at: url)
+        unreadableFile = .none
+      }
       try writeOwnerOnly(data, to: url, createDirectory: false)
       dirty = false
       writeFailureLogged = false
@@ -97,13 +110,21 @@ public final class AgentPromptDrafts {
     }
   }
 
+  /// Moves an unreadable draft file beside itself so the first write does not destroy it.
+  private func preserveUnreadableFile(at url: URL) throws {
+    let backup = url.deletingLastPathComponent().appending(path: Self.unreadableFileName)
+    if rename(url.path, backup.path) != 0, errno != ENOENT {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+  }
+
   func text(for paneId: String) -> String { texts[paneId] ?? "" }
 
   func set(_ text: String, for paneId: String) {
     let next = text.isEmpty ? nil : text
     guard texts[paneId] != next else { return }
     texts[paneId] = next
-    unreadableFile = false
+    if unreadableFile == .untouched { unreadableFile = .pendingRename }
     noteChanged()
   }
 
@@ -255,7 +276,7 @@ public final class AgentPromptDrafts {
   }
 
   private func noteChanged() {
-    guard fileURL != nil, !unreadableFile else { return }
+    guard fileURL != nil, unreadableFile != .untouched else { return }
     dirty = true
     saveTask?.cancel()
     saveTask = Task { [weak self] in

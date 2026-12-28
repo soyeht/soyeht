@@ -8,7 +8,7 @@ use soyeht_protocol::{
     Actor, FileAuthor, Request, Role,
     attachment::attachment_frames,
     client_policy,
-    frame::{Frame, write_json},
+    frame::{Frame, validate_length},
     limits, setting,
 };
 use std::{
@@ -384,6 +384,9 @@ impl Rpc {
 
     /// Writes the frames and then the message, with nothing between them.
     fn write(&self, frames: &[Frame], message: &Value) -> Result<()> {
+        let bytes = serde_json::to_vec(message)?;
+        validate_length(limits::FRAME_KIND_JSON, bytes.len())?;
+        let json = Frame::Json(bytes);
         let mut writer = self.writer.lock().unwrap_or_else(PoisonError::into_inner);
         if self.is_lost() {
             return Err(Error::Disconnected);
@@ -392,7 +395,7 @@ impl Rpc {
         frames
             .iter()
             .try_for_each(|frame| frame.write_to(&mut *writer))
-            .and_then(|()| write_json(&mut *writer, message))
+            .and_then(|()| json.write_to(&mut *writer))
             .and_then(|()| Ok(writer.flush()?))
             .map_err(|error| match error {
                 soyeht_protocol::Error::Io(_) => {
@@ -641,5 +644,23 @@ mod tests {
         rpc.write(&frames, &json!({})).unwrap();
         assert!(!rpc.is_lost());
         assert!(pieces.load(Ordering::Relaxed) >= 8);
+    }
+
+    #[test]
+    fn a_request_that_is_too_large_leaves_nothing_on_the_connection() {
+        let pieces = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writer = SlowWriter {
+            pause: Duration::ZERO,
+            pieces: Arc::clone(&pieces),
+        };
+        let rpc = Rpc::new(Box::new(writer), Arc::new(|| {}), 1);
+        let blob = upload(8);
+        let frames = attachment_frames(&blob.reference, &blob.bytes).unwrap();
+        let huge = json!({"pad": "x".repeat(limits::JSON_BYTES)});
+        assert!(rpc.write(&frames, &huge).is_err());
+        assert_eq!(pieces.load(Ordering::Relaxed), 0);
+        assert!(!rpc.is_lost());
+        rpc.write(&[], &json!({})).unwrap();
+        assert!(pieces.load(Ordering::Relaxed) > 0);
     }
 }

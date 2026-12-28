@@ -233,19 +233,32 @@ pub fn stays_behind(summary: &MoveSummary) -> Vec<String> {
             &[("count", &left.ignored.to_string())],
         ));
     }
-    lines.extend(
-        left.large
-            .names
-            .iter()
-            .map(|name| fill(MOVE_STAYS_LARGE, &[("name", name)])),
+    push_listed(
+        &mut lines,
+        &left.large.names,
+        left.large.count,
+        MOVE_STAYS_LARGE,
+        "large",
     );
-    lines.extend(
-        left.secret
-            .names
-            .iter()
-            .map(|name| fill(MOVE_STAYS_SECRET, &[("name", name)])),
+    push_listed(
+        &mut lines,
+        &left.secret.names,
+        left.secret.count,
+        MOVE_STAYS_SECRET,
+        "secret-looking",
     );
     lines
+}
+
+fn push_listed(lines: &mut Vec<String>, names: &[String], count: u32, line: &str, kind: &str) {
+    lines.extend(names.iter().map(|name| fill(line, &[("name", name)])));
+    let more = usize::try_from(count)
+        .unwrap_or(usize::MAX)
+        .saturating_sub(names.len());
+    if more > 0 {
+        let noun = if more == 1 { "file" } else { "files" };
+        lines.push(format!("and {more} more {kind} {noun}"));
+    }
 }
 
 /// "Sending 12 of 40 MB": the sent count in the unit of the total, with no unit of its own.
@@ -303,5 +316,7 @@ pub fn ago(at: f64, now: f64) -> String {
     fill(MOVE_AGO, &[("duration", &duration_text(seconds as u64))])
 }
 
+#[cfg(test)]
+mod overflow_tests;
 #[cfg(test)]
 mod tests;

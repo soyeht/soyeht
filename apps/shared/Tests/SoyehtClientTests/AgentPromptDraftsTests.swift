@@ -175,8 +175,45 @@ func makeDraftFolder() throws -> URL {
 
     drafts.set("fresh start", for: "p1")
     drafts.flush()
+    let backup = folder.appending(path: AgentPromptDrafts.unreadableFileName)
+    #expect(try Data(contentsOf: backup) == garbage)
     let reloaded = openDrafts(in: folder)
     #expect(reloaded.text(for: "p1") == "fresh start")
+  }
+}
+
+@MainActor @Test func preservingAnUnreadableFileReplacesAnOlderBackup() async throws {
+  try await withDraftFolder { folder, file in
+    let backup = folder.appending(path: AgentPromptDrafts.unreadableFileName)
+    try Data("older".utf8).write(to: backup)
+    let newer = Data("newer-corrupt".utf8)
+    try newer.write(to: file)
+
+    let drafts = openDrafts(in: folder)
+    drafts.set("kept", for: "p1")
+    drafts.flush()
+    #expect(try Data(contentsOf: backup) == newer)
+    #expect(openDrafts(in: folder).text(for: "p1") == "kept")
+  }
+}
+
+@MainActor @Test func aFailedRenameLeavesTheUnreadableFileUntouched() async throws {
+  try await withDraftFolder { folder, file in
+    let garbage = Data("do-not-lose".utf8)
+    try garbage.write(to: file)
+    // A directory at the backup path makes `rename` fail while the folder stays writable.
+    let backup = folder.appending(path: AgentPromptDrafts.unreadableFileName)
+    try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+
+    let drafts = openDrafts(in: folder)
+    drafts.set("typed", for: "p1")
+    drafts.flush()
+    #expect(try Data(contentsOf: file) == garbage)
+
+    try FileManager.default.removeItem(at: backup)
+    drafts.flush()
+    #expect(try Data(contentsOf: backup) == garbage)
+    #expect(openDrafts(in: folder).text(for: "p1") == "typed")
   }
 }
 

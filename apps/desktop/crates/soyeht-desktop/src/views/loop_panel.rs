@@ -34,8 +34,9 @@ impl Workbench {
             held.panel.choice,
         );
         let prompt = held.prompt.clone();
-        let can_apply = held.submitting.is_none()
-            && loops::can_apply(form.enabled, prompt.read(cx).draft().text());
+        let text = prompt.read(cx).draft().text();
+        let can_apply = held.submitting.is_none() && loops::can_apply(form.enabled, text);
+        let too_long = menus::prompt_note(palette, text);
         let pane_id = pane.pane_id.clone();
         let applied = pane.clone();
         column()
@@ -50,6 +51,7 @@ impl Workbench {
                     .text_size(px(type_scale::CAPTION))
                     .child(prompt),
             )
+            .children(too_long)
             .child(heading(palette, loops::WHEN_HEADING))
             .child(idle_trigger(palette))
             .child(self.loop_options(&pane_id, &form, choice, palette, cx))
