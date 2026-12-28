@@ -494,7 +494,7 @@ turn, messaging between them through `list_agents` and `message_agent`, one pane
 through all of them, and an engine kill during turns. On the
 Mac run it with `SOYEHT_REAL_ACP=1 uv run python scripts/e2e_real_harnesses.py`; from a
 Mac into a VM use `scripts/vmpal_check_real_agents.sh linux|windows "<VM>"` (the VM needs
-Node.js 22 or later and Python 3.10 or later besides the engine prerequisites, and the Cursor,
+Node.js 22 or later and Python 3.11 or later besides the engine prerequisites, and the Cursor,
 OpenCode and Antigravity (`agy`) commands on the account's `PATH`; on Windows they are `.cmd` shims or `.exe`
 files, which the engine resolves by extension).
 
@@ -515,7 +515,9 @@ The desktop client compiles GPUI, which needs `cmake`, `clang` and the developme
 libraries of Wayland, X11, xkbcommon, fontconfig, freetype, OpenSSL and ALSA (on
 Ubuntu: `libwayland-dev libx11-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 libxcursor-dev libxrandr-dev libxi-dev libfontconfig-dev libfreetype-dev libssl-dev
-libasound2-dev`; on Fedora the same names ending in `-devel`). To run it, the system
+libasound2-dev`; on Fedora: `wayland-devel libX11-devel libxcb-devel libxkbcommon-devel
+libxkbcommon-x11-devel libXcursor-devel libXrandr-devel libXi-devel fontconfig-devel
+freetype-devel openssl-devel alsa-lib-devel`). To run it, the system
 needs a Vulkan driver (`mesa-vulkan-drivers`); its tests open no window.
 
 ### The desktop client's log
@@ -670,7 +672,9 @@ install path.
 One-time VM setup. Take a snapshot first so the VM can return to a clean state:
 `vmpal snapshot "<VM>" <name>`.
 
-- Ubuntu: `apt-get install build-essential git curl`, then rustup with the profile
+- Ubuntu: `apt-get install build-essential git curl cmake clang libwayland-dev libx11-dev
+  libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libxcursor-dev libxrandr-dev libxi-dev
+  libfontconfig-dev libfreetype-dev libssl-dev libasound2-dev`, then rustup with the profile
   `minimal`.
 - Windows (on a fresh VM, from an elevated `vmpal exec --admin`): `winget` is installed but not on
   the PATH of the exec session; run the `winget.exe` in
