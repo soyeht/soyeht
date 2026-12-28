@@ -321,7 +321,7 @@ fn a_restart_in_typing_gives_needs_you_and_a_queued_message_types_when_found_at_
     *scene.rig.core.rendered_views_mut() = Default::default();
     scene.rig.core.watch = Default::default();
     scene.rig.core.watch.pretend_active();
-    reconcile_on_restart(&mut scene.rig.core);
+    inbox::reconcile_on_restart(&mut scene.rig.core);
     found_running(&mut scene.rig.core, &scene.rig.pane);
 
     assert_eq!(scene.stored(typing_id).state, State::NeedsYou);

@@ -32,6 +32,7 @@ use crate::{
     errors::{self, Result},
     model::StoredPane,
     offload::Offload,
+    rendered_view,
     supervisor_handle::Supervisor,
     terminal_status,
     tick_due::{Next, within_ms},
@@ -204,8 +205,9 @@ impl Scan {
 
     /// Asks the supervisor and matches the programs it reports. It runs with no lock. A pane the
     /// supervisor does not answer for keeps what it had: the supervisor could not read it, which
-    /// does not say the harness left. It waits for the supervisor alone: a version that only a
-    /// manifest says is read by a job of its own, once the scan is applied ([`package`]).
+    /// does not say the harness left. It waits for the supervisor, and for the shells it is to ask
+    /// their version; one that only a manifest says is read by a job of its own, once the scan is
+    /// applied ([`package`]).
     pub(crate) fn run(self) -> Result<Scanned> {
         let instance_ids = self
             .targets
@@ -460,11 +462,17 @@ impl Core {
             .iter()
             .map(|target| target.pane_id.clone())
             .collect();
-        let Some(scan) = self.start_scan(targets, whole)? else {
+        let Some(mut scan) = self.start_scan(targets, whole)? else {
             // A supervisor that cannot be asked will not be asked: nothing is kept for it.
             self.foreground_mut().printed.clear();
             return Ok(());
         };
+        if ids
+            .iter()
+            .any(|id| rendered_view::inbox::has_waiting(self, id))
+        {
+            attach_shell_probes(self, &mut scan);
+        }
         let used = scan.supervisor.clone();
         self.spawn_background(
             SCAN_JOB.into(),
@@ -505,7 +513,8 @@ impl Core {
                 return other.map(|_| ());
             }
         };
-        if !probed_shells.is_empty() {
+        let probed = !probed_shells.is_empty();
+        if probed {
             self.foreground_mut().shells.record_probed(probed_shells);
         }
         if !retry.is_empty() {
@@ -532,6 +541,7 @@ impl Core {
                 continue;
             }
             let (harness, front) = harness.unzip();
+            let before = terminal_status::live_report(self, &pane_id);
             // The answer of a scan that a later one overtook is out of date.
             if terminal_status::take_front(self, &pane_id, &instance_id, number, front)? {
                 let packaged = packaged.map(|packaged| Process::new(&instance_id, packaged));
@@ -542,6 +552,10 @@ impl Core {
                 });
                 self.set_terminal_harness(&pane_id, harness)?;
                 package::read_version(self, &pane_id);
+                // A waiting message asks for the harness, its report and its shell: all are known.
+                if probed || terminal_status::live_report(self, &pane_id) != before {
+                    rendered_view::inbox::reported(self, &pane_id);
+                }
             }
         }
         Ok(())
@@ -599,7 +613,8 @@ impl Core {
         let fresh = self
             .foreground()
             .scanned_ms
-            .is_some_and(|at| within_ms(now, at, FRESH_MS));
+            .is_some_and(|at| within_ms(now, at, FRESH_MS))
+            && shell::all_asked(self);
         let scan = if fresh {
             None
         } else {

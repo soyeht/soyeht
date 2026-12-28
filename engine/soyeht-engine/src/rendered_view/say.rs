@@ -13,11 +13,10 @@
 //! asked, a tool run, a key of any person.
 
 mod entering;
-mod inbox;
+pub(crate) mod inbox;
 mod target;
 
-pub(super) use inbox::{Inbox, close_pane, has_waiting};
-pub(crate) use inbox::{by_hand::reported, message_accepted, reconcile_on_restart};
+pub(super) use inbox::{Inbox, close_pane};
 
 use super::look::{self, At, Seen};
 use crate::errors::{self, Result};

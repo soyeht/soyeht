@@ -374,11 +374,11 @@ fn hand_started_messages_wait_when_harness_leaves_and_type_to_its_next_run() {
     );
 
     // A later run of the same harness (pid 41) starts and reports idle -> message types to pid 41.
+    // The report comes before the read that finds the run.
     scene.terminal.set_programs(claude_program(41));
-    scene.scan_front();
     show_screen(&mut scene.rig, AT_PROMPT);
     scene.report("state=idle:app=claude-code");
-    scene.drain();
+    scene.scan_front();
     let expected = with_header(id, "for next run");
     assert_eq!(scene.terminal.typed(), entered(&expected));
     assert_eq!(*scene.terminal.guarded_pids.lock().unwrap(), vec![41, 41]);
@@ -429,6 +429,39 @@ fn hand_started_unverified_shell_or_missing_guard_keeps_message_held() {
     assert_eq!(answer["reason"], "by_hand");
     unguarded.drain();
     assert_eq!(unguarded.terminal.typed(), "");
+}
+
+/// After a restart no version is known, and nobody may list the panes while the message waits.
+#[cfg(unix)]
+#[test]
+fn the_shell_is_asked_its_version_while_a_message_waits() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut scene = HandScene::ready(40);
+    let folder = std::env::temp_dir().join(format!("sn-shell-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&folder).unwrap();
+    let shell = folder.join("zsh");
+    std::fs::write(&shell, "#!/bin/sh\necho 'zsh 5.9 (test)'\n").unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let instance = scene.terminal.instance_id.clone();
+    let pane = scene.rig.pane.clone();
+    terminal_foreground::note_shell(&mut scene.rig.core, &pane, &instance, shell.to_str());
+
+    let answer = scene.send("after a restart", "k-1");
+    assert_eq!(answer["reason"], "unverified");
+    let id = answer["messageId"].as_str().unwrap();
+    scene.drain();
+    assert_eq!(scene.terminal.typed(), "");
+    // What the terminals run was read a moment ago, and the shell still has to be asked.
+    let asked = scene
+        .rig
+        .core
+        .after_foreground(|_| panic!("answered with no read"));
+    assert!(matches!(asked, Ok(Outcome::Offload(_))));
+
+    scene.scan_front();
+    let expected = with_header(id, "after a restart");
+    assert_eq!(scene.terminal.typed(), entered(&expected));
+    std::fs::remove_dir_all(folder).unwrap();
 }
 
 /// What does not go to the terminal in one write could leave its end to the shell (H9).

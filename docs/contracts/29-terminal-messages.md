@@ -37,6 +37,11 @@ one is `unconfirmed` too. The engine keeps no bit `drafted` (R13): before each p
 is empty, and never in the 2 seconds after an input. A screen that did not change is looked at again after 30
 seconds (R16).
 
+Two points of a harness started by hand are looser than its rules. No list of releases is kept (R15): a release
+that draws its input line in another way matches nothing, so its message waits. A shell started inside the pane's
+shell is not seen (H10): between it and the paste stands only the guarded write, which a harness that ends in that
+moment still passes.
+
 **Not built:** the hand-started reply line (H6), OpenCode's prompt shape and
 bracketed-paste proof, a Soyeht-started harness without turn hooks (R17), the hand-over at a turn's end (section 7),
 Paste and Dismiss (R18), the notes to the sender (R24), the retry (R22), typing and the check of H6 on Windows, and

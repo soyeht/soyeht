@@ -30,7 +30,7 @@ mod source;
 mod unheard;
 
 pub(crate) use prompt::{holds_question, input_sent, person_typed};
-pub(crate) use say::{message_accepted, reconcile_on_restart, reported, waits_at_prompt};
+pub(crate) use say::{inbox, waits_at_prompt};
 pub(crate) use unheard::found as found_running;
 
 use crate::{

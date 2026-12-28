@@ -258,7 +258,7 @@ pub(crate) fn accept(
         )?;
         Ok((result, Vec::new()))
     })?;
-    rendered_view::message_accepted(core, &target.pane_id);
+    rendered_view::inbox::message_accepted(core, &target.pane_id);
     Ok(stored.result)
 }
 

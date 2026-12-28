@@ -6,6 +6,7 @@
 //! or one whose version cannot be read, is unverified.
 
 use super::harnesses::command_name;
+use crate::core::Core;
 use soyeht_platform::log;
 use soyeht_process::Limits;
 use std::{
@@ -32,6 +33,12 @@ pub(super) struct Shells {
     versions: BTreeMap<String, Option<(u32, u32)>>,
 }
 
+/// Whether the version of every shell that may keep a paste on its line was asked.
+pub(super) fn all_asked(core: &Core) -> bool {
+    let panes = core.panes.keys().map(String::as_str);
+    core.foreground().shells.unprobed_for(panes).is_empty()
+}
+
 impl Shells {
     /// Records the shell Soyeht started for `pane_id` (`argv[0]` of its `Spawn`).
     pub(super) fn note(&mut self, pane_id: &str, instance_id: &str, argv0: Option<&str>) {
@@ -39,6 +46,10 @@ impl Shells {
             self.panes.remove(pane_id);
             return;
         };
+        // A shell that did not say its version is asked again when a pane starts it anew.
+        if self.versions.get(path) == Some(&None) {
+            self.versions.remove(path);
+        }
         let raw_name = command_name(path);
         let name = raw_name.strip_prefix('-').unwrap_or(&raw_name).to_owned();
         self.panes.insert(
@@ -126,22 +137,22 @@ pub(super) fn is_safe_shell(name: &str, version: (u32, u32)) -> bool {
 }
 
 /// Asks each `(path, name)` its version. Off the Core lock only: `soyeht_process::run` refuses
-/// otherwise. A shell that did not answer is left out, and asked again by the next read.
+/// otherwise. A shell that did not answer has no version, so it is not run again at each read.
 pub(super) fn probe(shells: &[(String, String)]) -> Vec<(String, Option<(u32, u32)>)> {
     shells
         .iter()
-        .filter_map(|(path, name)| {
+        .map(|(path, name)| {
             let mut command = Command::new(path);
             command.arg("--version");
             match soyeht_process::run(command, Limits::new(VERSION_TIMEOUT, VERSION_OUTPUT_BYTES)) {
                 Ok(output) => {
                     let text = String::from_utf8_lossy(&output.stdout);
                     let version = output.success().then(|| parse_shell_version(name, &text));
-                    Some((path.clone(), version.flatten()))
+                    (path.clone(), version.flatten())
                 }
                 Err(error) => {
                     log::failure("engine.shell_version_failed", &error);
-                    None
+                    (path.clone(), None)
                 }
             }
         })
@@ -197,5 +208,19 @@ mod tests {
 
         assert_eq!(parse_shell_version("dash", "dash 0.5.13"), None);
         assert!(!is_safe_shell("dash", (5, 9)));
+    }
+
+    #[test]
+    fn a_shell_that_does_not_answer_is_asked_again_only_for_a_new_pane() {
+        let mut shells = Shells::default();
+        shells.note("one", "i-1", Some("/nowhere/zsh"));
+        let asked = shells.unprobed_for(["one"].into_iter());
+        assert_eq!(asked.len(), 1);
+        shells.record_probed(probe(&asked));
+        assert!(!shells.is_verified("one", "i-1"));
+        assert!(shells.unprobed_for(["one"].into_iter()).is_empty());
+
+        shells.note("two", "i-2", Some("/nowhere/zsh"));
+        assert_eq!(shells.unprobed_for(["one", "two"].into_iter()).len(), 1);
     }
 }

@@ -410,7 +410,7 @@ pub(crate) fn take_reports(
         return Ok(());
     }
     show_status(core, id)?;
-    crate::rendered_view::reported(core, id);
+    crate::rendered_view::inbox::reported(core, id);
     Ok(())
 }
 
@@ -423,17 +423,12 @@ pub(crate) fn take_front(
     read: u64,
     front: Option<Front>,
 ) -> Result<bool> {
-    let before = live_report(core, id);
     let tracker = core.terminal_status_mut().tracker(id, instance_id);
     if read < tracker.read {
         return Ok(false);
     }
     tracker.read_front(read, front);
     show_status(core, id)?;
-    let after = live_report(core, id);
-    if after != before {
-        crate::rendered_view::reported(core, id);
-    }
     Ok(true)
 }
 

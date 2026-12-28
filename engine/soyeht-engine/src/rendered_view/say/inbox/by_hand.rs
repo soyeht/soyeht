@@ -11,7 +11,7 @@ use crate::{
     dispatch::Outcome,
     errors,
     offload::Offload,
-    terminal_foreground::{self, Scan},
+    terminal_foreground::{Scan, Scanned},
     terminal_status::{self, LiveReport},
     text_reduction,
 };
@@ -111,10 +111,9 @@ pub(super) fn try_type(core: &mut Core, pane_id: &str) {
     if !harness_matches(core, pane_id, &expected_harness) {
         return;
     }
-    let Some(mut scan) = scan(core, pane_id) else {
+    let Some(scan) = scan(core, pane_id) else {
         return;
     };
-    terminal_foreground::attach_shell_probes(core, &mut scan);
     let used = scan.supervisor();
     let id = oldest.accepted.id.clone();
     let text = message_text(&oldest);
@@ -126,9 +125,11 @@ pub(super) fn try_type(core: &mut Core, pane_id: &str) {
         SCAN_TIMEOUT,
         move || scan.run(),
         move |core, scanned| {
+            let front = scanned.as_ref().map_or(None, Scanned::only_front);
             core.finish_foreground(&used, scanned, std::slice::from_ref(&pane))?;
             let reported = terminal_status::live_report(core, &pane)
                 .filter(|r| r.state == LiveReport::Idle && r.at > entered_report_at(core, &pane))
+                .filter(|r| front.is_some_and(|front| front.pid == r.pid))
                 .ok_or_else(busy)?;
             if !quiet(core, &pane) || !harness_matches(core, &pane, &expected_harness) {
                 return Err(busy());

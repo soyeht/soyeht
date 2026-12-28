@@ -27,6 +27,8 @@ use uuid::Uuid;
 
 pub(super) mod by_hand;
 
+pub(crate) use by_hand::reported;
+
 /// How long a pane with a waiting message must receive no input before the engine looks for an
 /// empty prompt (contract 29, R16).
 pub(super) const TERMINAL_QUIET_MS: i64 = 2_000;
@@ -179,7 +181,7 @@ pub(crate) fn message_accepted(core: &mut Core, pane_id: &str) {
 }
 
 /// Whether `pane_id` has a queued message waiting to be typed.
-pub(in crate::rendered_view) fn has_waiting(core: &Core, pane_id: &str) -> bool {
+pub(crate) fn has_waiting(core: &Core, pane_id: &str) -> bool {
     core.rendered_views().inbox.waiting.contains(pane_id)
 }
 
