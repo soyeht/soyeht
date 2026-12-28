@@ -210,6 +210,8 @@ enum Phase {
     #[default]
     Closed,
     Asking,
+    /// Waiting for typed text to be sent or asked about before `soyeht` starts.
+    Waiting,
     Working,
     /// `soyeht` refused or did not run: nothing was changed.
     NotStarted,
@@ -266,6 +268,15 @@ impl Uninstall {
         self.phase == Phase::Working
     }
 
+    pub fn waiting(&self) -> bool {
+        self.phase == Phase::Waiting
+    }
+
+    /// True once an answer was pressed, while waiting to start or running `soyeht`.
+    pub fn busy(&self) -> bool {
+        matches!(self.phase, Phase::Waiting | Phase::Working)
+    }
+
     /// The person asked: the installer's uninstaller to open, or nothing when the window asks
     /// the question itself (or has no way at all).
     pub fn ask(&mut self) -> Option<PathBuf> {
@@ -289,7 +300,9 @@ impl Uninstall {
 
     /// What `soyeht` said of the project folders.
     pub fn found(&mut self, projects: Option<Projects>) {
-        self.projects = projects;
+        if !self.busy() {
+            self.projects = projects;
+        }
     }
 
     /// The project folders the person may choose to delete too.
@@ -300,20 +313,40 @@ impl Uninstall {
     /// Chooses whether deleting the data takes the project folders, which is not chosen until the
     /// person does.
     pub fn toggle_projects(&mut self) {
-        if self.projects.is_some() && !self.working() {
+        if self.projects.is_some() && !self.busy() {
             self.delete_projects = !self.delete_projects;
         }
     }
 
     pub fn deletes_projects(&self) -> bool {
-        self.delete_projects
+        self.projects.is_some() && self.delete_projects
+    }
+
+    /// Locks the sheet while typed text is sent first: false when nothing can be answered.
+    pub fn wait(&mut self) -> bool {
+        if !matches!(
+            self.phase,
+            Phase::Asking | Phase::NotStarted | Phase::OtherWindow(_)
+        ) {
+            return false;
+        }
+        self.phase = Phase::Waiting;
+        self.reason = None;
+        true
+    }
+
+    /// Ends the wait without starting, so the person can answer or change the box again.
+    pub fn stop_waiting(&mut self) {
+        if self.phase == Phase::Waiting {
+            self.phase = Phase::Asking;
+        }
     }
 
     /// Takes an answer: false means do nothing.
     pub fn begin(&mut self) -> bool {
         if !matches!(
             self.phase,
-            Phase::Asking | Phase::NotStarted | Phase::OtherWindow(_)
+            Phase::Asking | Phase::Waiting | Phase::NotStarted | Phase::OtherWindow(_)
         ) {
             return false;
         }
@@ -350,7 +383,7 @@ impl Uninstall {
     pub fn message(&self) -> Option<(Cow<'static, str>, bool)> {
         match self.phase {
             Phase::Closed | Phase::Asking => None,
-            Phase::Working => Some((UNINSTALL_WORKING.into(), false)),
+            Phase::Waiting | Phase::Working => Some((UNINSTALL_WORKING.into(), false)),
             Phase::NotStarted | Phase::NoUninstaller => Some((
                 self.reason
                     .as_ref()

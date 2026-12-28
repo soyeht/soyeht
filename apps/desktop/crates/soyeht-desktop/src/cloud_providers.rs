@@ -53,6 +53,28 @@ pub(crate) struct Provider {
     pub(crate) test: Option<Test>,
 }
 
+#[derive(Default)]
+struct Tests {
+    next: u64,
+    by_id: HashMap<String, (u64, Test)>,
+}
+
+impl Tests {
+    /// Ends the run `stamp` of `id`, unless a newer one or a change of the provider took its
+    /// place. Without lines it never ran.
+    fn settle(&mut self, id: &str, stamp: u64, lines: Option<Vec<TestLine>>) -> bool {
+        let current = self.by_id.get(id).is_some_and(|(at, _)| *at == stamp);
+        if current
+            && self.by_id.remove(id).is_some()
+            && let Some(lines) = lines
+        {
+            let finished = (stamp, Test::Finished(lines));
+            self.by_id.insert(id.to_owned(), finished);
+        }
+        current
+    }
+}
+
 pub(crate) struct CloudProviders {
     store: Mutex<CloudProviderStore>,
     vault: Arc<dyn ProviderKeyVault>,
@@ -61,7 +83,7 @@ pub(crate) struct CloudProviders {
     /// The providers that have a key, as the last look at the vault said: the panel never asks the
     /// disk while it draws, and never reads a key.
     keys: Mutex<HashSet<String>>,
-    tests: Mutex<HashMap<String, Test>>,
+    tests: Mutex<Tests>,
     wake: Wake,
 }
 
@@ -103,7 +125,10 @@ impl CloudProviders {
             .map(|configuration| Provider {
                 has_key: keys.contains(&configuration.id),
                 offers: configuration.offers(),
-                test: tests.get(&configuration.id).cloned(),
+                test: tests
+                    .by_id
+                    .get(&configuration.id)
+                    .map(|(_, test)| test.clone()),
                 disclosure: cloud_disclosure(&configuration).disclosure(),
                 host: configuration.host(),
                 problem: configuration.problem(),
@@ -131,7 +156,7 @@ impl CloudProviders {
     ) -> Result<(), String> {
         change(&mut lock(&self.store))?;
         if let Some(id) = id {
-            lock(&self.tests).remove(id);
+            lock(&self.tests).by_id.remove(id);
         }
         self.look_at_keys();
         (self.wake)();
@@ -159,6 +184,14 @@ impl CloudProviders {
     /// of silence to transcribe and a short word to speak. It sends to the provider's own address, as
     /// every use of it does.
     pub(crate) fn test(self: &Arc<Self>, id: &str) {
+        self.test_with(id, Self::run_test);
+    }
+
+    fn test_with(
+        self: &Arc<Self>,
+        id: &str,
+        run: impl FnOnce(&Self, &CloudSpeechConfiguration) -> Vec<TestLine> + Send + 'static,
+    ) {
         let Some(configuration) = self
             .configurations()
             .into_iter()
@@ -166,25 +199,33 @@ impl CloudProviders {
         else {
             return;
         };
-        {
+        let stamp = {
             let mut tests = lock(&self.tests);
-            if tests.get(id) == Some(&Test::Running) {
+            if tests
+                .by_id
+                .get(id)
+                .is_some_and(|(_, test)| *test == Test::Running)
+            {
                 return;
             }
-            tests.insert(id.to_owned(), Test::Running);
-        }
+            tests.next += 1;
+            let stamp = tests.next;
+            tests.by_id.insert(id.to_owned(), (stamp, Test::Running));
+            stamp
+        };
         (self.wake)();
         let providers = Arc::clone(self);
         let spawned = std::thread::Builder::new()
             .name("soyeht-cloud-test".to_owned())
             .spawn(move || {
-                let lines = providers.run_test(&configuration);
-                lock(&providers.tests).insert(configuration.id, Test::Finished(lines));
-                (providers.wake)();
+                let lines = run(&providers, &configuration);
+                if lock(&providers.tests).settle(&configuration.id, stamp, Some(lines)) {
+                    (providers.wake)();
+                }
             });
         if let Err(error) = spawned {
             soyeht_platform::log::failure("voice.cloud_test_thread_not_started", &error);
-            lock(&self.tests).remove(id);
+            lock(&self.tests).settle(id, stamp, None);
         }
     }
 
@@ -338,3 +379,6 @@ mod tests {
         assert_eq!(sentence, "The provider could not be reached.");
     }
 }
+
+#[cfg(test)]
+mod stale_tests;

@@ -129,9 +129,11 @@ impl Replica {
             }
             other => other,
         };
-        // The answer that failed is not named, so every question can be answered again: a second
-        // answer to one the engine took is only refused.
-        if matches!(event, Event::Problem { .. } | Event::Disconnected(_)) {
+        // A failed answer is not named, and a new snapshot carries only questions still open.
+        if matches!(
+            event,
+            Event::Problem { .. } | Event::Disconnected(_) | Event::Connected(_)
+        ) {
             self.answered.clear();
         }
         let refusal = match &event {
@@ -542,10 +544,17 @@ fn terminal_is_live(state: &State, pane_id: &str) -> bool {
             .is_some_and(|pane| pane.state != PaneState::Dead)
 }
 
-/// Whether `engine` took the command. One nobody could take is a connection that is not there: the
-/// views show the link, and the person tries again.
+/// Whether `engine` took the command. When an engine refuses one its line stopped answering, so
+/// we ask it to resync and reconnect; with no engine, the views already show the link.
 fn hand_over(engine: Option<&Engine>, state: &mut State, command: Command) -> bool {
-    let taken = engine.is_some_and(|engine| engine.send_for(state, command).is_ok());
+    let taken = match engine {
+        Some(engine) if engine.send_for(state, command).is_ok() => true,
+        Some(engine) => {
+            engine.resync();
+            false
+        }
+        None => false,
+    };
     if !taken {
         soyeht_platform::log::event("android.command_dropped", &[]);
     }

@@ -1,5 +1,6 @@
 package com.soyeht.next.android.ui
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -13,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,9 +81,14 @@ private fun Block(block: MarkdownBlock, copy: CodeCopy, ink: Color) {
     val metrics = LocalMetrics.current
     // A rule and a quote's bar are the well's grey, which on e-ink is too near the page to show: they take the border.
     val line = roles.border ?: roles.well
+    val context = LocalContext.current
     val uri = LocalUriHandler.current
     // A phone with nothing to open a link with must not lose the conversation over it.
-    val open: (String) -> Unit = { address -> runCatching { uri.openUri(address) } }
+    val open: (String) -> Unit = { address ->
+        runCatching { uri.openUri(address) }.onFailure {
+            Toast.makeText(context, "No app on this device can open this link.", Toast.LENGTH_SHORT).show()
+        }
+    }
     when (block) {
         is MarkdownBlock.Paragraph ->
             Text(annotate(block.runs, RunLook(roles.accent, roles.well), open), color = ink, fontSize = metrics.body.sp)

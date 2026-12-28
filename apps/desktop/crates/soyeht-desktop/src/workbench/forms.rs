@@ -1,13 +1,14 @@
 //! The forms that stay open, with what was typed in them, until the engine has taken it.
 
 use super::Workbench;
+use crate::destination::Destination;
 use gpui::Context;
 use soyeht_client::Event;
 
 impl Workbench {
     /// Closes the form `event` answers, or gives it back to be sent again.
     pub(super) fn tell_waiting_forms(&mut self, event: &Event, cx: &mut Context<Self>) {
-        if self.tasks_ui.answered(event) {
+        if self.tasks_ui.answered(event) && self.destination == Destination::Tasks {
             self.close_new_task(cx);
         }
         match event {

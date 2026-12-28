@@ -53,7 +53,13 @@ fn list_projects(cx: &mut Context<Workbench>) {
 /// What the person pressed in the sheet.
 pub(crate) fn act(workbench: &mut Workbench, act: UninstallAct, cx: &mut Context<Workbench>) {
     match act {
-        UninstallAct::Cancel => workbench.uninstall.cancel(),
+        UninstallAct::Cancel => {
+            let waiting = workbench.uninstall.waiting();
+            workbench.uninstall.cancel();
+            if waiting {
+                quit::stays(workbench);
+            }
+        }
         UninstallAct::ToggleProjects => workbench.uninstall.toggle_projects(),
         UninstallAct::Answer { delete_data } => answer(workbench, delete_data, cx),
     }
@@ -73,13 +79,17 @@ pub(crate) fn answer_with(
     start: impl FnOnce(bool, bool) -> Result<(), Refusal> + Send + 'static,
     cx: &mut Context<Workbench>,
 ) {
-    let delete_projects = workbench.uninstall.deletes_projects();
-    quit::before(workbench, cx, move |workbench, cx| {
+    if !workbench.uninstall.wait() {
+        return;
+    }
+    let started = quit::before(workbench, cx, move |workbench, cx| {
         // The sheet was closed while the text was on its way.
         if !workbench.uninstall.begin() {
             quit::stays(workbench);
             return;
         }
+        // Read when it really starts; keeping data never deletes project folders.
+        let delete_projects = delete_data && workbench.uninstall.deletes_projects();
         cx.spawn(async move |window, cx| {
             let started = cx
                 .background_executor()
@@ -106,4 +116,10 @@ pub(crate) fn answer_with(
         .detach();
         cx.notify();
     });
+    if !started {
+        workbench.uninstall.stop_waiting();
+    }
 }
+
+#[cfg(test)]
+mod tests;
