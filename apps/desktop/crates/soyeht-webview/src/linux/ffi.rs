@@ -161,6 +161,7 @@ symbols! {
         g_get_monotonic_time() -> i64;
     }
     gobject {
+        g_type_name_from_instance(Ptr) -> *const c_char;
         g_signal_connect_data(Ptr, *const c_char, Ptr, Ptr, Option<ClosureNotify>, c_int) -> c_ulong;
         g_signal_handlers_disconnect_matched(Ptr, c_uint, c_uint, c_uint, Ptr, Ptr, Ptr) -> c_uint;
         g_object_unref(Ptr);
@@ -201,6 +202,9 @@ symbols! {
         cairo_image_surface_get_stride(Ptr) -> c_int;
     }
     webkit {
+        webkit_get_major_version() -> c_uint;
+        webkit_get_minor_version() -> c_uint;
+        webkit_get_micro_version() -> c_uint;
         webkit_website_data_manager_get_type() -> GType;
         webkit_website_data_manager_get_cookie_manager(Ptr) -> Ptr;
         webkit_cookie_manager_set_persistent_storage(Ptr, *const c_char, c_int);
