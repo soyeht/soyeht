@@ -5,6 +5,7 @@ use super::{LiveRecord, Screen};
 use crate::errors;
 use soyeht_platform::log::Line;
 use soyeht_store::segments::Record;
+use soyeht_transcript::ShownPrompt;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -105,9 +106,14 @@ impl Look {
     /// guessed, and part of an output is another screen: there are none unless all of it was
     /// replayed `within` the time. Call it off the Core lock.
     ///
-    /// With the `mark` a program's input line starts with, a line that holds only what the program
-    /// writes where nothing was typed (a placeholder, a suggestion: faint text) reads as the mark.
-    pub fn rows(&self, within: Duration, mark: Option<char>) -> Result<Vec<String>, GaveUp> {
+    /// With the `prompt` of a program, its input line is out of the box it is drawn in, and one
+    /// that holds only what the program writes where nothing was typed (a placeholder, a
+    /// suggestion: faint text) reads as its mark.
+    pub fn rows(
+        &self,
+        within: Duration,
+        prompt: Option<&ShownPrompt>,
+    ) -> Result<Vec<String>, GaveUp> {
         if u32::from(self.rows) * u32::from(self.cols) > SHOWN_CELLS {
             return Err(GaveUp::TooLarge);
         }
@@ -127,9 +133,14 @@ impl Look {
         }
         let screen = terminal.screen();
         let mut rows: Vec<String> = screen.rows(0, self.cols).collect();
-        if let Some(mark) = mark {
-            without_ghost(screen, mark, &mut rows);
+        let Some(prompt) = prompt else {
+            return Ok(rows);
+        };
+        if let Some(boxed) = &prompt.boxed {
+            let cursor = (!screen.hide_cursor()).then(|| screen.cursor_position());
+            return Ok(boxed.opened(&rows, prompt.mark, cursor));
         }
+        without_ghost(screen, prompt.mark, &mut rows);
         Ok(rows)
     }
 }
@@ -172,15 +183,20 @@ mod tests {
     use super::*;
     use uuid::Uuid;
 
-    fn shown(
+    fn shown(output: &[u8], size: (u16, u16), within: Duration) -> Result<Vec<String>, GaveUp> {
+        shown_to(output, size, within, None)
+    }
+
+    fn shown_to(
         output: &[u8],
         (rows, cols): (u16, u16),
         within: Duration,
+        prompt: Option<&ShownPrompt>,
     ) -> Result<Vec<String>, GaveUp> {
         let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
         let mut screen = Screen::open(&directory, false).unwrap();
         screen.append_data_flushed(0, output.to_vec()).unwrap();
-        let rows = screen.look(rows, cols).rows(within, None);
+        let rows = screen.look(rows, cols).rows(within, prompt);
         std::fs::remove_dir_all(directory).unwrap();
         rows
     }
@@ -269,14 +285,7 @@ mod tests {
                 .find(|harness| harness.slug == slug)
                 .unwrap();
             let prompt = harness.prompt.shown.unwrap();
-            let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
-            let mut screen = Screen::open(&directory, false).unwrap();
-            screen.append_data_flushed(0, output.to_vec()).unwrap();
-            let rows = screen
-                .look(40, 120)
-                .rows(second, Some(prompt.mark))
-                .unwrap();
-            std::fs::remove_dir_all(directory).unwrap();
+            let rows = shown_to(output, (40, 120), second, Some(prompt)).unwrap();
             assert!(prompt.takes(&rows), "{slug} {name}");
             // A long paste is drawn as a short mark that stands for it, which is text too.
             let held = matches!(name, "typed" | "long-paste");
@@ -292,7 +301,8 @@ mod tests {
         let line = |drawn: &str| {
             let rule = "─".repeat(20);
             let output = format!("{rule}\r\n{drawn}\r\n{rule}");
-            let rows = shown_without_ghost(output.as_bytes(), prompt.mark);
+            let second = Duration::from_secs(1);
+            let rows = shown_to(output.as_bytes(), (6, 40), second, Some(prompt)).unwrap();
             prompt.bare(&rows)
         };
         assert!(!line("❯ \u{1b}[7ma\u{1b}[0m draft"));
@@ -304,13 +314,23 @@ mod tests {
         assert!(!line("❯ \u{1b}[2mfaint\u{1b}[0m\r\n  typed"));
     }
 
-    fn shown_without_ghost(output: &[u8], mark: char) -> Vec<String> {
-        let directory = std::env::temp_dir().join(Uuid::new_v4().to_string());
-        let mut screen = Screen::open(&directory, false).unwrap();
-        screen.append_data_flushed(0, output.to_vec()).unwrap();
-        let rows = screen.look(6, 40).rows(Duration::from_secs(1), Some(mark));
-        std::fs::remove_dir_all(directory).unwrap();
-        rows.unwrap()
+    /// The box stays on the screen under a menu, which has the cursor, and a question hides it.
+    #[test]
+    fn a_line_in_a_box_is_read_only_with_the_cursor_in_it() {
+        let prompt = soyeht_transcript::prompt("registry.opencode").unwrap();
+        let prompt = prompt.shown.unwrap();
+        let rests = |after: &str| {
+            let drawn = format!(
+                "\u{1b}[2J\u{1b}[H┃\r\n┃\r\n┃\r\n┃  Build · a-model\r\n╹{}{after}",
+                "▀".repeat(30)
+            );
+            let second = Duration::from_secs(1);
+            let rows = shown_to(drawn.as_bytes(), (8, 40), second, Some(prompt)).unwrap();
+            prompt.bare(&rows) && prompt.takes(&rows)
+        };
+        assert!(rests("\u{1b}[2;4H"));
+        assert!(!rests("\u{1b}[7;4H"));
+        assert!(!rests("\u{1b}[2;4H\u{1b}[?25l"));
     }
 
     #[test]

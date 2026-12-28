@@ -336,8 +336,7 @@ def stored(rig, sender, pane, ahead, *options):
     """Sends `MESSAGE` to a harness at work and requires the answer contracts 08 and 29 give: its
     id, and why it waits (`ahead`: behind an earlier one) or is held."""
     answer = rig.message(sender, pane, *options)
-    expected = (("waiting", "behind" if ahead else "busy") if pane.harness.tells_turns
-                else ("held", "unverified"))
+    expected = "waiting", "behind" if ahead else "busy"
     require(answer["queued"] and (answer["delivery"], answer["reason"]) == expected,
             f"a message to {pane.harness.key} was not stored as {expected}: {answer}")
     require(re.fullmatch("m:[0-9A-Z]{4,5}", answer["messageId"]), f"no message id: {answer}")
@@ -357,9 +356,12 @@ def inbox_holds(rig, pane, ids):
 OWN_NOTE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
 
 
-def arrives(rig, pane, message, taken, told="delivered"):
-    """Waits until the harness tells that it took the message, which a model received once by itself:
-    its header, and nothing but the text after it. `told` is the state that leaves the message in."""
+def arrives(rig, pane, message, taken, by_hand=False):
+    """Waits until the harness took the message, which a model received once by itself: its header,
+    and nothing but the text after it. One with a hook of its turns, which a harness started by hand
+    has not, tells that it took it. Of another, that it began to work is all there is to know."""
+    told = "delivered" if pane.harness.tells_turns and not by_hand else "unconfirmed"
+
     def state():
         return query(rig.services, "SELECT state FROM terminal_messages WHERE 'm:' || message_id=?",
                      (message,))
@@ -372,8 +374,9 @@ def arrives(rig, pane, message, taken, told="delivered"):
 
 
 def rests(rig, pane):
-    """Waits until the last turn of the pane's conversation is over."""
-    wait(lambda: said(rig.view(pane)[1])[-1][0] == "turn_end", f"{pane.harness.key} did not rest")
+    """Waits until the turn the harness runs is over."""
+    wait(lambda: rig.client.pane(pane.pane_id)["state"] == "idle",
+         f"{pane.harness.key} did not rest")
 
 
 def held_by_a_draft(rig, sender, pane):
@@ -393,8 +396,7 @@ def held_by_a_draft(rig, sender, pane):
 def a_message_is_typed_when_the_harness_waits(rig):
     """Another pane finds each harness by name and sends it messages while its turn runs. They are
     stored in order, and typed one for each turn once it ends. A draft in the input line holds a
-    message back, and deleting the draft lets it go. One sent after an engine restart arrives too.
-    A harness whose turns are not told keeps its messages, untyped."""
+    message back, and deleting the draft lets it go. One sent after an engine restart arrives too."""
     sender = rig.sender()
     listed = rig.listed(sender)
     taken = rig.model.script(MESSAGE, "the message was read")
@@ -403,7 +405,7 @@ def a_message_is_typed_when_the_harness_waits(rig):
     for pane in rig.panes:
         item = listed.get(pane.pane_id, {})
         told = (item.get("name"), item.get("canReceive"), item.get("reason"))
-        require(told == (pane.name, True, None if pane.harness.tells_turns else "unverified"),
+        require(told == (pane.name, True, None),
                 f"{pane.harness.key} is not listed as one that receives: {item}")
         again = ("--idempotency-key", str(uuid.uuid4()))
         first = stored(rig, sender, pane, False, *again)
@@ -413,38 +415,37 @@ def a_message_is_typed_when_the_harness_waits(rig):
         inbox_holds(rig, pane, ids[pane.pane_id])
     for script in running:
         script.release()
-    typed = [pane for pane in rig.panes if pane.harness.tells_turns]
-    for pane in typed:
+    for pane in rig.panes:
         for message in ids[pane.pane_id]:
             arrives(rig, pane, message, taken)
         rests(rig, pane)
         arrives(rig, pane, held_by_a_draft(rig, sender, pane), taken)
         rests(rig, pane)
     rig.restart_engine()
-    for pane in typed:
-        arrives(rig, pane, rig.message(sender, pane)["messageId"], taken)
     for pane in rig.panes:
-        if pane not in typed:
-            inbox_holds(rig, pane, ids[pane.pane_id])
-            require(unspaced(MESSAGE) not in rig.screen(pane),
-                    f"a held message was typed into {pane.harness.key}")
+        answer = rig.message(sender, pane)
+        if not pane.harness.tells_turns:
+            # What it said before the restart is not known, so the message waits for its next turn.
+            require((answer["delivery"], answer["reason"]) == ("held", "unverified"),
+                    f"a message to {pane.harness.key} after the restart is {answer}")
+            rig.prompt(pane).release()
+        arrives(rig, pane, answer["messageId"], taken)
     rig.results.append({"name": "a_message_is_typed_when_the_harness_waits", "passed": True})
 
 
 def a_message_is_typed_into_a_harness_started_by_hand(rig):
-    """A harness typed at a shell gets its messages too, and a draft in its line holds them back. It
-    has no hook to tell that it took one: that it began to work is all there is to know."""
+    """A harness typed at a shell gets its messages too, and a draft in its line holds them back."""
     sender = rig.sender()
     taken = rig.model.script(MESSAGE, "the message was read")
-    for pane in [rig.type_harness(pane) for pane in rig.panes if pane.harness.tells_turns]:
+    for pane in [rig.type_harness(pane) for pane in rig.panes]:
         def listed(pane=pane):
             item = rig.listed(sender).get(pane.pane_id, {})
             return item.get("canReceive"), item.get("reason")
 
         wait(lambda: listed() == (True, None),
              lambda: f"{pane.harness.key}, started by hand, is listed as {listed()}")
-        arrives(rig, pane, rig.message(sender, pane)["messageId"], taken, "unconfirmed")
-        arrives(rig, pane, held_by_a_draft(rig, sender, pane), taken, "unconfirmed")
+        arrives(rig, pane, rig.message(sender, pane)["messageId"], taken, by_hand=True)
+        arrives(rig, pane, held_by_a_draft(rig, sender, pane), taken, by_hand=True)
     rig.results.append(
         {"name": "a_message_is_typed_into_a_harness_started_by_hand", "passed": True})
 

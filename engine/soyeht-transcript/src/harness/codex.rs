@@ -75,6 +75,7 @@ pub(super) const HARNESS: Harness = Harness {
             working: &["esc to interrupt"],
             spinner: &[],
             status: &['•', '◦'],
+            boxed: None,
         }),
     },
 };

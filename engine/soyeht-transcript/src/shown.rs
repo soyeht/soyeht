@@ -5,6 +5,8 @@
 //! wraps, is cut, scrolled out of the screen or drawn otherwise than it is (a tab, a control
 //! character) is not shown, and its question has no answers.
 
+use crate::shown_box::ShownBox;
+
 /// The shape of one harness's dialog. A row is compared without its trailing U+0020.
 pub enum ShownDialog {
     /// A box with the tool and the line in its header, and the line again in a box of its own.
@@ -139,6 +141,8 @@ pub struct ShownPrompt {
     /// The marks a row at the left edge starts with when it says a turn runs in the words of
     /// `working`.
     pub status: &'static [char],
+    /// The box around the input line, of a program that draws one.
+    pub boxed: Option<ShownBox>,
 }
 
 /// The rows at the bottom of a screen that a footer takes: a narrow one wraps onto two.

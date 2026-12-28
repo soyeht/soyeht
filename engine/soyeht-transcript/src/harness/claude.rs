@@ -74,6 +74,7 @@ pub(super) const HARNESS: Harness = Harness {
             spinner: &['·', '✢', '✳', '✶', '✻', '✽', '*', '∗'],
             // Its words stand in the footer.
             status: &[],
+            boxed: None,
         }),
     },
 };

@@ -15,7 +15,7 @@
 //! A question about a tool is not a message of the listing: it is an event of the server, which a
 //! later source reads (contract 28, section 3).
 
-use super::Served;
+use super::{Prompt, Served, ShownBox, ShownPrompt};
 use crate::draft::{Decoder, Draft};
 use serde_json::Value;
 use soyeht_protocol::TurnStopReason;
@@ -25,6 +25,26 @@ pub(super) const SERVED: Served = Served {
     slug: "opencode",
     args: request,
     decoder: || Box::new(OpenCode),
+    prompt: Prompt {
+        bracketed_paste: true,
+        ready_starts: &[],
+        seen_in: "2.2.5",
+        shown: Some(&ShownPrompt {
+            mark: '❯',
+            ruled: false,
+            empty: "❯",
+            dialog: &["enter confirm"],
+            working: &["esc interrupt"],
+            spinner: &[],
+            status: &[],
+            boxed: Some(ShownBox {
+                edge: '┃',
+                close: ('╹', '▀'),
+                names: " · ",
+                placeholder: "Ask anything…",
+            }),
+        }),
+    },
 };
 
 /// Kinds of message the view has nothing to draw for.

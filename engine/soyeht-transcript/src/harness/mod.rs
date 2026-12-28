@@ -21,6 +21,7 @@ use crate::{
     listing::Listing,
     locate::is_session_id,
     shown::{ShownDialog, ShownPrompt},
+    shown_box::ShownBox,
 };
 use soyeht_protocol::PermissionOptionKind;
 use std::{
@@ -174,6 +175,8 @@ pub struct Served {
     args: fn(session: &str, limit: usize) -> Vec<String>,
     /// A decoder that starts at the oldest message it is given.
     pub decoder: fn() -> Box<dyn Decoder>,
+    /// What was seen of its input prompt.
+    pub prompt: Prompt,
 }
 
 impl Served {
@@ -206,6 +209,14 @@ pub const SERVED: &[Served] = &[opencode::SERVED];
 /// The served harness with this registry id, when it has a decoder.
 pub fn served(id: &str) -> Option<&'static Served> {
     SERVED.iter().find(|harness| harness.id == id)
+}
+
+/// What was seen of the input prompt of the harness with this registry id, however its
+/// conversation is read.
+pub fn prompt(id: &str) -> Option<&'static Prompt> {
+    harness(id)
+        .map(|harness| &harness.prompt)
+        .or_else(|| served(id).map(|harness| &harness.prompt))
 }
 
 #[cfg(test)]

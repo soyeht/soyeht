@@ -111,11 +111,11 @@ fn held_by_reports(core: &Core, pane: &Pane, no_shell: bool) -> Option<AgentMess
     let Some(harness) = pane.terminal_harness.as_ref() else {
         return Some(AgentMessageReason::ByHand);
     };
-    let transcript = soyeht_transcript::harness(&harness.id);
-    if !transcript.is_some_and(|h| h.prompt.bracketed_paste) {
+    let prompt = soyeht_transcript::prompt(&harness.id);
+    if !prompt.is_some_and(|prompt| prompt.bracketed_paste) {
         return Some(AgentMessageReason::NoPaste);
     }
-    if !transcript.is_some_and(|h| h.prompt.shown.is_some())
+    if !prompt.is_some_and(|prompt| prompt.shown.is_some())
         || !terminal_foreground::hand_started_enabled(&harness.id, System::CURRENT)
     {
         return Some(AgentMessageReason::Unverified);
