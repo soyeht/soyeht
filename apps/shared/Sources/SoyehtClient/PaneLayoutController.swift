@@ -143,9 +143,8 @@ public final class PaneLayoutController {
     return tree
   }
 
-  /// Starts a gesture draft from the tree on screen. A workspace in automatic mode has no
-  /// stored tree until its first arrangement, so the draft starts from the live panes reconciled
-  /// the way the view shows them; the repair is not confirmed until the gesture commits.
+  /// Starts a gesture draft from the tree on screen, reconciled with `livePanes` so panes added
+  /// since the stored layout stay in the draft; the repair is not confirmed until commit.
   @discardableResult
   public func beginDraft<Source: PaneLayoutSource>(
     workspaceId: String, livePanes: [Source], sizing: PaneLayoutSizingPolicy
@@ -153,7 +152,6 @@ public final class PaneLayoutController {
     guard let entry = entries[workspaceId] else {
       throw PaneLayoutControllerError.missingWorkspace(workspaceId)
     }
-    if presentedState(entry).tree != nil { return try beginDraft(workspaceId: workspaceId) }
     guard
       let tree = try reconciledPresentation(
         for: workspaceId, livePanes: livePanes, sizing: sizing
