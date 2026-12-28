@@ -288,4 +288,30 @@
     #expect(capture.screens == ProtocolLimits.webReadScreens)
     #expect(!capture.endOfPage)
   }
+
+  @Test @MainActor func aPageWithATextOfAnySizeOrHalfACharacterIsRead() async throws {
+    let fixture = await WebPageFixture.loaded(
+      WebTestPages.page(
+        body: """
+          <p id=half></p><p id=long style='height:20px;overflow:hidden'></p>
+          <a id=far href='/x'>Far</a> <a href='/near' aria-label='Near'>Near</a>
+          <button id=button></button>
+          """,
+        script: """
+          document.getElementById('half').textContent = 'Half\\ud83d of it';
+          document.getElementById('long').textContent = 'word '.repeat(400000);
+          document.getElementById('far').href = '/' + 'x'.repeat(100000);
+          document.getElementById('button').textContent = 'Go\\ude00 on';
+          """))
+
+    let capture = try await fixture.read(screens: 1)
+
+    #expect(capture.text.hasPrefix("Half of it\nword word"))
+    #expect(capture.text.utf8.count <= ProtocolLimits.webReadTextBytes)
+    #expect(capture.text.utf8.count > ProtocolLimits.webReadTextBytes - 100)
+    #expect(capture.links.map(\.href) == ["https://reader.example/near"])
+    #expect(capture.truncated)
+    let snapshot = try await fixture.actions.snapshot(generation: 1)
+    #expect(String(describing: snapshot).contains("Go on"))
+  }
 #endif
