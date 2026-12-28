@@ -15,10 +15,11 @@
 /// Shared JavaScript helpers injected into web pane scripts.
 enum WebScriptBounds {
   /// Cuts a string at a whole Unicode code point within `limit` UTF-8 bytes so neither surrogate
-  /// pairs nor multi-byte sequences are split.
+  /// pairs nor multi-byte sequences are split. Half of a surrogate pair that the page itself holds
+  /// is left out: it is not text, and the decoder of the answer refuses the whole answer for it.
   static let utf8Prefix = #"""
     const utf8Prefix = (value, limit) => {
-      const text = String(value);
+      const text = String(value).replace(/\p{Cs}/gu, "");
       if (limit <= 0) return "";
       if (text.length * 3 <= limit) return text;
       let used = 0, end = 0;
