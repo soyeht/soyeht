@@ -30,6 +30,8 @@ fn unreadable_preferences_leave_automatic_update_checks_off(cx: &mut TestAppCont
 
 #[gpui::test]
 fn a_failed_check_retries_after_an_hour_and_a_succeeded_one_waits_a_day(cx: &mut TestAppContext) {
+    // Held to the end: the checks stop with the window.
+    let workbench = testing::agent_window(cx);
     let calls = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&calls);
     let offer = Offer {
@@ -42,7 +44,7 @@ fn a_failed_check_retries_after_an_hour_and_a_succeeded_one_waits_a_day(cx: &mut
             size: 1,
         },
     };
-    testing::agent_window(cx).update(cx, |this, cx| {
+    workbench.update(cx, |this, cx| {
         this.preferences = None;
         this.updates = Updates::new(true, 0);
         this.updates.finish(Ok(Checked {
