@@ -12,6 +12,14 @@ private func pane(
   return pane
 }
 
+@Test func aPageWithAUserNameInItsAddressIsNotOpened() {
+  for refused in ["https://good.test@other.test/", "https://ana:key@example.com/"] {
+    #expect(WebNavigationPolicy.allowedWebURL(refused) == nil, "\(refused)")
+    #expect(!WebNavigationPolicy.allowsRegularNavigation(url: refused, isSubframe: true))
+  }
+  #expect(WebNavigationPolicy.allowedWebURL("https://example.com/@ana?to=b@c.d") != nil)
+}
+
 @Test func aSessionOfALiveWebPaneOfTheSameKindContinues() {
   #expect(
     WebSessionLifecycle.ended(

@@ -34,7 +34,9 @@ public enum WebNavigationPolicy {
   public static func allowedWebURL(_ raw: String) -> URL? {
     guard let components = URLComponents(string: raw),
       let scheme = components.scheme?.lowercased(), ["http", "https"].contains(scheme),
-      components.host?.isEmpty == false
+      components.host?.isEmpty == false,
+      // The engine holds no address with a user name: the pane would show the page before.
+      components.percentEncodedUser == nil, components.percentEncodedPassword == nil
     else { return nil }
     return components.url
   }

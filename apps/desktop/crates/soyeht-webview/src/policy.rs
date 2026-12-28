@@ -104,7 +104,12 @@ pub(crate) fn allows(uri: &str) -> bool {
         return false;
     };
     match scheme.to_ascii_lowercase().as_str() {
-        "http" | "https" => rest.starts_with("//") && rest.len() > 2,
+        // The engine holds no address with a user name: the pane would show the page before. A
+        // browser reads `\` as `/`, so it ends the host too.
+        "http" | "https" => rest.strip_prefix("//").is_some_and(|rest| {
+            let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+            !rest.is_empty() && !host.contains('@')
+        }),
         "about" => rest == "blank",
         "blob" => !rest.is_empty(),
         _ => false,
@@ -166,6 +171,7 @@ mod tests {
         for open in [
             "http://localhost:5173/",
             "https://example.com/a?b=c",
+            "https://example.com/@ana?to=b@c.d#e@f",
             "HTTPS://EXAMPLE.COM/",
             "about:blank",
             "blob:https://example.com/7a1c",
@@ -180,6 +186,8 @@ mod tests {
             "mailto:a@b.c",
             "x-steam://run/1",
             "https://",
+            "https://good.test@other.test/",
+            "https://ana:key@example.com/",
             "example.com",
             "",
         ] {
