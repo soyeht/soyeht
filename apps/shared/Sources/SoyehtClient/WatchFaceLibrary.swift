@@ -32,14 +32,20 @@ actor WatchFaceLibrary {
       return nil
     }
     let signature = found.map { "\($0.path):\($0.size):\($0.modified)" }.joined(separator: "|")
-    if let held = entries[avatarId], held.signature == signature { return held }
+    if let held = entries[avatarId], held.signature == signature,
+      Self.hasBundle(at: held.url, bytes: held.bytes)
+    {
+      return held
+    }
     do {
       let bundle = try WatchFaceBundle.pack(
         try found.map { WatchFaceFile(path: $0.path, bytes: try Data(contentsOf: $0.url)) })
       let faceId = WatchFaceBundle.id(of: bundle)
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       let url = directory.appending(path: faceId + ".bundle")
-      if !FileManager.default.fileExists(atPath: url.path) { try bundle.write(to: url) }
+      if !Self.hasBundle(at: url, bytes: bundle.count) {
+        try bundle.write(to: url, options: .atomic)
+      }
       let made = Entry(
         avatarId: avatarId, faceId: faceId, bytes: bundle.count, url: url, signature: signature)
       entries[avatarId] = made
@@ -51,8 +57,20 @@ actor WatchFaceLibrary {
     }
   }
 
-  /// The bundle with this id, when the library made it.
-  func entry(faceId: String) -> Entry? { entries.values.first { $0.faceId == faceId } }
+  /// The bundle with this id, when the library made it and its file is still intact.
+  func entry(faceId: String) -> Entry? {
+    entries.values.first { $0.faceId == faceId && Self.hasBundle(at: $0.url, bytes: $0.bytes) }
+  }
+
+  /// Whether the bundle file is still on disk with the size it was built at.
+  private static func hasBundle(at url: URL, bytes: Int) -> Bool {
+    let attrs: [FileAttributeKey: Any]
+    do { attrs = try FileManager.default.attributesOfItem(atPath: url.path) } catch {
+      return false
+    }
+    return attrs[.type] as? FileAttributeType == .typeRegular
+      && (attrs[.size] as? NSNumber)?.intValue == bytes
+  }
 
   /// Keeps the bundles of these avatars and deletes every other, in the library and on disk.
   func keep(avatars: Set<String>) {
