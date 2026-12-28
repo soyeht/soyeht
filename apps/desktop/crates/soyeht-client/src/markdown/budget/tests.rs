@@ -275,3 +275,18 @@ fn cuts_inside_multibyte_runs_never_panic_or_drop_the_rest() {
     let shown_text: String = runs.iter().map(|run| run.text.as_str()).collect();
     assert!(!shown_text.contains("tail"));
 }
+
+#[test]
+fn a_cut_code_block_keeps_its_whole_text_shared_across_frames() {
+    let body: String = (0..5_000).map(|n| format!("let v{n} = {n};\n")).collect();
+    let source = format!("```rust\n{body}```\n");
+    let mut cache = super::super::Cache::default();
+    for streaming in [false, true] {
+        let first = cache.shown("m", &source, streaming, None, 1);
+        let again = cache.shown("m", &source, streaming, None, 1);
+        let full = first.full_code(0).expect("cut code keeps full text");
+        assert_eq!(full.as_ref(), body.trim_end_matches('\n'));
+        assert!(Arc::ptr_eq(full, again.full_code(0).unwrap()));
+        assert!(texts(&first.blocks)[0].len() < full.len());
+    }
+}
