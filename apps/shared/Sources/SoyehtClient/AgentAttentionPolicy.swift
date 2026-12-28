@@ -244,6 +244,18 @@ final class AgentAttentionTracker {
   /// The attention of one workspace; a workspace nobody asked about is made when it is first read.
   func workspace(_ workspaceId: String) -> WorkspaceAttention { box(workspaceId).value }
 
+  /// A workspace that is gone: its readers are told, and the tracker keeps nothing of it.
+  func forgetWorkspace(_ workspaceId: String) {
+    boxes.removeValue(forKey: workspaceId)?.value = .none
+  }
+
+  /// Drops workspaces absent from a snapshot; open workspaces keep their boxes.
+  func retainWorkspaces(_ workspaceIds: Set<String>) {
+    for workspaceId in boxes.keys where !workspaceIds.contains(workspaceId) {
+      forgetWorkspace(workspaceId)
+    }
+  }
+
   /// Makes the summary again, after what it reads changed; readers hear only of a value that
   /// is different.
   func refresh() {

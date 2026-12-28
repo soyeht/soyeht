@@ -7,6 +7,21 @@ import SoyehtProtocol
 public struct SlashSources: Sendable {
   public internal(set) var skills: [String: SkillsListResult] = [:]
   public internal(set) var commands: [String: [AgentCommand]] = [:]
+
+  mutating func forgetWorkspace(_ workspaceId: String) {
+    guard !workspaceId.isEmpty else { return }
+    skills.removeValue(forKey: workspaceId)
+  }
+
+  mutating func forgetPane(_ paneId: String) {
+    commands.removeValue(forKey: paneId)
+  }
+
+  /// Keeps the user's listing (`""`) and open workspaces, plus commands of live panes.
+  mutating func retainOnly(workspaceIds: Set<String>, paneIds: Set<String>) {
+    skills = skills.filter { $0.key.isEmpty || workspaceIds.contains($0.key) }
+    commands = commands.filter { paneIds.contains($0.key) }
+  }
 }
 
 extension EngineClient {

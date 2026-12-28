@@ -276,6 +276,9 @@ public final class AgentPaneStore {
     let gone = models.keys.filter { !paneIds.contains($0) }
     for paneId in gone { models.removeValue(forKey: paneId) }
     for paneId in gone { forget(paneId) }
+    stale.formIntersection(paneIds)
+    reading.formIntersection(paneIds)
+    turnClocks = turnClocks.filter { paneIds.contains($0.key) }
     if !gone.isEmpty { attentionChanged?() }
   }
 
