@@ -135,7 +135,7 @@ that project's own git remote.
 
 ### Update check (Mac, Windows and Linux)
 
-Once at start and then once a day while the app runs, the app asks GitHub for a small signed file,
+Once at start and then once a day while the app runs (an hour later after a check that failed), the app asks GitHub for a small signed file,
 `update-manifest.json`, at
 `github.com/soyeht/soyeht/releases/latest/download/update-manifest.json`. The request is a plain
 HTTPS `GET` that follows up to five HTTPS redirects, so the file can come from GitHub's own download

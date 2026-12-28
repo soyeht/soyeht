@@ -25,7 +25,7 @@ FIELDS = ("version", "manifest", "signature", "channels", "defaultChannel", "sys
           "architectures", "urlPrefixes", "release", "check", "texts", "failures")
 MANIFEST_FIELDS = ("asset", "url", "format", "maxBytes", "maxPackages", "maxPackageBytes", "maxAddressBytes",
                    "sha256HexLength", "versionPartLimit", "maxSequence", "maxLifetimeSeconds")
-CHECK_FIELDS = ("intervalSeconds", "timeoutSeconds", "connectSeconds", "maxRedirects", "userAgent")
+CHECK_FIELDS = ("intervalSeconds", "retrySeconds", "timeoutSeconds", "connectSeconds", "maxRedirects", "userAgent")
 WORD = re.compile(r"[a-z][a-z0-9_]*")
 FAILURE_ID = re.compile(r"[a-z][A-Za-z0-9]*")
 TEXT_KEY = re.compile(r"[a-z][A-Za-z0-9]*")
@@ -183,6 +183,8 @@ pub const DEFAULT_CHANNEL: &str = "{document["defaultChannel"]}";
 {_rust_list("URL_PREFIXES", document["urlPrefixes"], "A package and a notes address must start with one of these.")}
 /// How often a running client asks again.
 pub const CHECK_INTERVAL_SECONDS: u64 = {check["intervalSeconds"]};
+/// How long it waits after a check that failed.
+pub const CHECK_RETRY_SECONDS: u64 = {check["retrySeconds"]};
 /// How long a fetch of the manifest may take.
 pub const CHECK_TIMEOUT_SECONDS: u64 = {check["timeoutSeconds"]};
 /// How long a connection may take to open.
@@ -255,6 +257,7 @@ def render_swift(document, header):
         + _swift_list("architectures", document["architectures"], "The architectures a package can be for.")
         + _swift_list("urlPrefixes", document["urlPrefixes"], "A package and a notes address must start with one of these.")
         + f"  /// How often a running client asks again.\n  public static let checkIntervalSeconds = {check['intervalSeconds']}\n"
+        f"  /// How long it waits after a check that failed.\n  public static let checkRetrySeconds = {check['retrySeconds']}\n"
         f"  /// How long a fetch of the manifest may take.\n  public static let checkTimeoutSeconds = {check['timeoutSeconds']}\n"
         f"  /// How long a connection may take to open.\n  public static let connectSeconds = {check['connectSeconds']}\n"
         f"  /// Redirects a release asset address goes through before the file.\n  public static let maxRedirects = {check['maxRedirects']}\n"

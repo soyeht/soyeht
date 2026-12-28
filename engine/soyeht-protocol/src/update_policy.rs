@@ -49,6 +49,8 @@ pub const URL_PREFIXES: [&str; 1] = ["https://github.com/soyeht/soyeht/releases/
 
 /// How often a running client asks again.
 pub const CHECK_INTERVAL_SECONDS: u64 = 86400;
+/// How long it waits after a check that failed.
+pub const CHECK_RETRY_SECONDS: u64 = 3600;
 /// How long a fetch of the manifest may take.
 pub const CHECK_TIMEOUT_SECONDS: u64 = 20;
 /// How long a connection may take to open.
