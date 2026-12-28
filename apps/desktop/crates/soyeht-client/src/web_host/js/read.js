@@ -120,5 +120,8 @@
     state.links.push({ text: String(label).replace(/\s+/g, " ").trim(), href: anchor.href });
     if (state.links.length >= linkCap) break;
   }
-  return JSON.stringify(state);
+  // Half of a character the text was cut in, or that the page itself holds, is not text: the
+  // reader of this answer refuses all of it.
+  const whole = (_, value) => typeof value === "string" ? value.replace(/\p{Cs}/gu, "") : value;
+  return JSON.stringify(state, whole);
 })
