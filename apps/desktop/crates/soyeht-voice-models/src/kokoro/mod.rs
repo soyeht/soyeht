@@ -69,6 +69,16 @@ pub struct Kokoro {
     /// Where each file of the model is, by its place in `KOKORO.files`.
     paths: Vec<PathBuf>,
     lexicons: Mutex<HashMap<Accent, Arc<Lexicon>>>,
+    /// Style rows kept per voice in use so removing the model folder does not break a session.
+    styles: Mutex<HashMap<String, Arc<[f32]>>>,
+}
+
+fn accent_of(voice: &str) -> Accent {
+    if voice.starts_with('b') {
+        Accent::British
+    } else {
+        Accent::American
+    }
 }
 
 fn token_table(tokenizer: &[u8]) -> Result<HashMap<char, i64>, SpeechModelError> {
@@ -122,7 +132,16 @@ impl Kokoro {
             tokens,
             paths,
             lexicons: Mutex::new(HashMap::new()),
+            styles: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// Reads the voice's style rows and its accent's lexicon once, so removing the model's folder
+    /// later cannot break a conversation that already holds it.
+    pub fn prepare(&self, voice: &str) -> Result<(), SpeechModelError> {
+        self.style_rows(voice)?;
+        self.lexicon(accent_of(voice))?;
+        Ok(())
     }
 
     fn lexicon(&self, accent: Accent) -> Result<Arc<Lexicon>, SpeechModelError> {
@@ -144,8 +163,12 @@ impl Kokoro {
         Ok(lexicon)
     }
 
-    /// The style rows of a voice: one of 256 numbers for each length of text.
-    fn style_rows(&self, voice: &str) -> Result<Vec<f32>, SpeechModelError> {
+    /// The style rows of a voice: one of 256 numbers for each length of text, read once per voice.
+    fn style_rows(&self, voice: &str) -> Result<Arc<[f32]>, SpeechModelError> {
+        let mut styles = self.styles.lock().unwrap_or_else(|held| held.into_inner());
+        if let Some(rows) = styles.get(voice) {
+            return Ok(Arc::clone(rows));
+        }
         let at = voice_ids()
             .position(|id| id == voice)
             .ok_or(SpeechModelError::NoVoice)?;
@@ -154,12 +177,14 @@ impl Kokoro {
         if u64::try_from(bytes.len()) != Ok(VOICE_BYTES) {
             return Err(SpeechModelError::Files);
         }
-        Ok(bytes
+        let rows: Arc<[f32]> = bytes
             .as_chunks::<4>()
             .0
             .iter()
             .map(|word| f32::from_le_bytes(*word))
-            .collect())
+            .collect();
+        styles.insert(voice.to_owned(), Arc::clone(&rows));
+        Ok(rows)
     }
 
     /// The audio of `text` in `voice` at `speed` (1 is the voice's own pace), at `SAMPLE_RATE`.
@@ -172,12 +197,7 @@ impl Kokoro {
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<f32>, SpeechModelError> {
         let rows = self.style_rows(voice)?;
-        let accent = if voice.starts_with('b') {
-            Accent::British
-        } else {
-            Accent::American
-        };
-        let passes = self.lexicon(accent)?.passes(text, PASS_PHONEMES);
+        let passes = self.lexicon(accent_of(voice))?.passes(text, PASS_PHONEMES);
         if passes.is_empty() {
             return Err(SpeechModelError::NothingToSay);
         }
@@ -369,5 +389,28 @@ mod tests {
         assert_eq!(table.len(), 2);
         assert_eq!(table[&'a'], 1);
         assert!(token_table(b"{}").is_err());
+    }
+
+    #[test]
+    fn a_voice_keeps_speaking_after_the_models_folder_is_removed() {
+        let (model, _) = kokoro("removed");
+        model.prepare("af_heart").unwrap();
+        let folder = model.paths[KOKORO_US_GOLD].parent().unwrap().to_path_buf();
+        std::fs::remove_dir_all(&folder).unwrap();
+        for _ in 0..2 {
+            assert!(
+                model
+                    .synthesize("Hi there.", "af_heart", 1.0, &|| false)
+                    .is_ok()
+            );
+        }
+        assert_eq!(
+            model.synthesize("Hi there.", "am_adam", 1.0, &|| false),
+            Err(SpeechModelError::Files)
+        );
+        assert_eq!(
+            model.synthesize("Hi there.", "bm_george", 1.0, &|| false),
+            Err(SpeechModelError::Files)
+        );
     }
 }

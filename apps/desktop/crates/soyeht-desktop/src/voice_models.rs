@@ -100,6 +100,8 @@ pub(crate) struct Row {
     pub(crate) runtime: Option<RuntimeDownload>,
     /// Another download that writes the runtime folder is running, so this install waits.
     pub(crate) busy: bool,
+    /// Files of this model are on disk while the model is not whole, and no install of it runs.
+    pub(crate) partial: bool,
     /// Why the last removal failed, until the next change.
     pub(crate) removal_failure: Option<String>,
 }
@@ -126,6 +128,8 @@ pub(crate) struct VoiceModels {
     wake: Wake,
     /// The models that were on disk at the last look, by id.
     installed: Mutex<HashSet<&'static str>>,
+    /// Models with some files on disk while not whole, at the last look, by id.
+    partial: Mutex<HashSet<&'static str>>,
     /// The runtime an install would fetch too, as the last look left it: none when it is on disk.
     runtime: Mutex<Option<RuntimeDownload>>,
     jobs: Mutex<HashMap<&'static str, Job>>,
@@ -159,6 +163,7 @@ impl VoiceModels {
             cloud,
             wake,
             installed: Mutex::default(),
+            partial: Mutex::default(),
             runtime: Mutex::default(),
             jobs: Mutex::default(),
             choices: Mutex::default(),
@@ -206,6 +211,7 @@ impl VoiceModels {
     /// disk.
     pub(crate) fn rows(&self) -> Vec<Row> {
         let installed = lock(&self.installed);
+        let partial = lock(&self.partial);
         let jobs = lock(&self.jobs);
         let failures = lock(&self.removal_failures);
         let runtime = lock(&self.runtime);
@@ -225,11 +231,14 @@ impl VoiceModels {
                     None if installed.contains(id) => State::Installed,
                     None => State::NotInstalled,
                 };
+                let has_partial = partial.contains(id)
+                    && !matches!(state, State::Installing { .. } | State::Installed);
                 Row {
                     entry,
                     state,
                     runtime: runtime.clone(),
                     busy,
+                    partial: has_partial,
                     removal_failure: failures.get(id).cloned(),
                 }
             })
@@ -264,8 +273,15 @@ impl VoiceModels {
             .filter(|model| catalogue.is_installed(model))
             .map(|model| model.id)
             .collect();
+        let partial: HashSet<&'static str> = ENTRIES
+            .iter()
+            .map(|entry| entry.model)
+            .filter(|model| !now.contains(model.id) && self.store.has_files(model))
+            .map(|model| model.id)
+            .collect();
         *lock(&self.choices) = Arc::new(choices_of(&catalogue, &now));
         *lock(&self.installed) = now;
+        *lock(&self.partial) = partial;
         self.runtime_card.look();
         *lock(&self.runtime) = self.store.runtime_download();
         (self.wake)();
@@ -280,13 +296,7 @@ impl VoiceModels {
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut jobs = lock(&self.jobs);
-            if matches!(
-                jobs.get(entry.model.id),
-                Some(Job {
-                    phase: Phase::Installing(_),
-                    ..
-                })
-            ) {
+            if is_installing(&jobs, entry.model.id) {
                 return;
             }
             if self.runtime_comes_with(&jobs) {
@@ -318,12 +328,19 @@ impl VoiceModels {
 
     /// Takes the model `entry` off the disk, and lets go of it when it is loaded.
     pub(crate) fn remove(self: &Arc<Self>, entry: &'static Entry) {
+        if is_installing(&lock(&self.jobs), entry.model.id) {
+            return;
+        }
         let models = Arc::clone(self);
         spawn("soyeht-voice-models-remove", move || {
             let model = entry.model;
             match models.catalogue().remove(model) {
                 Ok(()) => {
                     lock(&models.removal_failures).remove(model.id);
+                    let mut jobs = lock(&models.jobs);
+                    if !is_installing(&jobs, model.id) {
+                        jobs.remove(model.id);
+                    }
                 }
                 Err(error) => {
                     soyeht_platform::log::failure_with(
@@ -378,6 +395,16 @@ impl VoiceModels {
         }
         (self.wake)();
     }
+}
+
+fn is_installing(jobs: &HashMap<&'static str, Job>, id: &str) -> bool {
+    matches!(
+        jobs.get(id),
+        Some(Job {
+            phase: Phase::Installing(_),
+            ..
+        })
+    )
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -697,5 +724,38 @@ mod tests {
         let id = models.cloud.rows()[0].id.clone();
         models.cloud.remove(&id).unwrap();
         assert_eq!(cloud_ids(&models.catalogue()), 0);
+    }
+
+    #[test]
+    fn a_partial_model_offers_removal_except_while_installing_and_removal_clears_it() {
+        let scratch = crate::cloud_providers::Scratch::new("partial-model");
+        let (done, woken) = std::sync::mpsc::channel();
+        let models = VoiceModels::over(
+            &scratch.0,
+            Arc::new(move || {
+                let _ = done.send(());
+            }),
+        );
+        let entry = &ENTRIES[0];
+        let first = models.store.file_path(entry.model, 0);
+        std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+        std::fs::write(&first, b"part").unwrap();
+        models.look();
+        assert!(models.rows()[0].partial);
+        assert_eq!(models.rows()[0].state, State::NotInstalled);
+        let in_phase = |phase| {
+            let cancel = Arc::new(AtomicBool::new(false));
+            lock(&models.jobs).insert(entry.model.id, Job { phase, cancel });
+        };
+        in_phase(Phase::Installing(0.5));
+        assert!(!models.rows()[0].partial);
+        in_phase(Phase::Failed("stopped".to_owned()));
+        assert!(models.rows()[0].partial);
+        while woken.try_recv().is_ok() {}
+        models.remove(entry);
+        woken.recv().unwrap();
+        assert!(!first.exists());
+        assert!(!models.rows()[0].partial);
+        assert_eq!(models.rows()[0].state, State::NotInstalled);
     }
 }
