@@ -1,8 +1,9 @@
 use super::*;
 use std::cell::{Cell, RefCell};
 
-#[derive(Clone, Copy, PartialEq)]
-enum Lock {
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(super) enum Lock {
+    #[default]
     Free,
     /// Another window holds it.
     Held,
@@ -10,13 +11,14 @@ enum Lock {
 }
 
 /// A host that records what is started and lets the test say what answers.
-struct Fake {
+#[derive(Default)]
+pub(super) struct Fake {
     engine_up: Cell<bool>,
     /// An uninstall ended the programs while the window was open.
     uninstalled: bool,
     supervisor_up: Cell<bool>,
-    missing: Vec<&'static str>,
-    lock: Lock,
+    pub(super) missing: Vec<&'static str>,
+    pub(super) lock: Lock,
     /// The lock is let go after this many pauses: the window that held it has failed and left.
     lock_freed_after: Option<u32>,
     spawn_fails: bool,
@@ -25,7 +27,7 @@ struct Fake {
     /// The started program has already ended.
     exits: bool,
     /// The engine answers after this many pauses (with the lock held, from the start).
-    engine_after: Option<u32>,
+    pub(super) engine_after: Option<u32>,
     /// The engine answers once the lock has been tried, as when another window won the race.
     engine_after_lock: bool,
     stop_after: Option<u32>,
@@ -33,11 +35,14 @@ struct Fake {
     registered: bool,
     /// Only some of the services are registered (`registered` is then not set).
     partial: bool,
+    pub(super) stale: bool,
+    pub(super) repair_fails: bool,
+    pub(super) repair_asked: Cell<u32>,
     /// The service manager refuses to start them.
     service_refuses: bool,
     /// The engine answers once the service has been asked to start.
-    engine_after_service: bool,
-    service_asked: Cell<u32>,
+    pub(super) engine_after_service: bool,
+    pub(super) service_asked: Cell<u32>,
     /// How many times `service status` was asked, and whether it ever was before the start lock.
     status_asked: Cell<u32>,
     status_asked_without_lock: Cell<bool>,
@@ -46,38 +51,18 @@ struct Fake {
     started: RefCell<Vec<String>>,
     /// The supervisor each started program was told to restart.
     restart: RefCell<Vec<Option<PathBuf>>>,
+    /// A `data-is-newer` note present before the start (cleared before asking or spawning).
+    note_present: Cell<bool>,
+    /// A `data-is-newer` note written once this many pauses have passed.
+    note_after: Option<u32>,
 }
 
 impl Fake {
-    fn new() -> Self {
-        Self {
-            engine_up: Cell::new(false),
-            uninstalled: false,
-            supervisor_up: Cell::new(false),
-            missing: Vec::new(),
-            lock: Lock::Free,
-            lock_freed_after: None,
-            spawn_fails: false,
-            logs_fail: false,
-            exits: false,
-            engine_after: None,
-            engine_after_lock: false,
-            stop_after: None,
-            registered: false,
-            partial: false,
-            status_asked: Cell::new(0),
-            status_asked_without_lock: Cell::new(false),
-            service_refuses: false,
-            engine_after_service: false,
-            service_asked: Cell::new(0),
-            pauses: Cell::new(0),
-            locked: Cell::new(false),
-            started: RefCell::new(Vec::new()),
-            restart: RefCell::new(Vec::new()),
-        }
+    pub(super) fn new() -> Self {
+        Self::default()
     }
 
-    fn started(&self) -> Vec<String> {
+    pub(super) fn started(&self) -> Vec<String> {
         self.started.borrow().clone()
     }
 }
@@ -97,7 +82,8 @@ impl Host for Fake {
 
     fn engine_reachable(&self) -> bool {
         self.engine_up.get()
-            || (self.engine_after_service && self.service_asked.get() > 0)
+            || (self.engine_after_service
+                && (self.service_asked.get() > 0 || self.repair_asked.get() > 0))
             || (self.engine_after_lock && self.locked.get())
             || self
                 .engine_after
@@ -114,18 +100,22 @@ impl Host for Fake {
         if !self.locked.get() {
             self.status_asked_without_lock.set(true);
         }
-        if self.registered {
-            Registration::Full
-        } else if self.partial {
-            Registration::Partial
-        } else {
-            Registration::None
+        match (self.stale, self.registered, self.partial) {
+            (true, _, _) => Registration::Stale,
+            (_, true, _) => Registration::Full,
+            (_, _, true) => Registration::Partial,
+            _ => Registration::None,
         }
     }
 
     fn start_service(&self) -> bool {
         self.service_asked.set(self.service_asked.get() + 1);
         !self.service_refuses
+    }
+
+    fn repair_service(&self) -> bool {
+        self.repair_asked.set(self.repair_asked.get() + 1);
+        !self.repair_fails
     }
 
     fn program_exists(&self, path: &Path) -> bool {
@@ -180,6 +170,17 @@ impl Host for Fake {
         self.stop_after
             .is_none_or(|after| self.pauses.get() < after)
     }
+
+    fn clear_newer_data_note(&self) {
+        self.note_present.set(false);
+    }
+
+    fn data_is_newer(&self) -> bool {
+        self.note_present.get()
+            || self
+                .note_after
+                .is_some_and(|after| self.pauses.get() >= after)
+    }
 }
 
 /// A host whose services are registered to start at login.
@@ -191,12 +192,12 @@ fn registered() -> Fake {
 }
 
 /// The start succeeds and no program was started.
-fn ensured_without_starting(host: &Fake) {
+pub(super) fn ensured_without_starting(host: &Fake) {
     assert_eq!(ensure(&plan(), host), Ok(()));
     assert!(host.started().is_empty());
 }
 
-fn plan() -> Plan {
+pub(super) fn plan() -> Plan {
     Plan {
         directory: PathBuf::from("/data"),
         programs: Some(PathBuf::from("/app")),
@@ -732,8 +733,42 @@ fn the_log_keeps_the_kind_and_the_message_names_no_path() {
         StartError::MissingProgram("soyeht-engine"),
         StartError::Exited("soyeht-ptyd"),
         StartError::Directory(io::ErrorKind::NotFound),
+        StartError::DataIsNewer,
         error,
     ] {
         assert!(!error.to_string().contains('/'), "{error}");
     }
+    assert_eq!(StartError::DataIsNewer.failure_kind(), "data_is_newer");
+    assert_eq!(
+        StartError::DataIsNewer.to_string(),
+        "This Soyeht is older than the data on this computer. \
+         Install the latest version to open it. Your data was not changed."
+    );
+}
+
+#[test]
+fn newer_data_note_ends_service_and_detached_waits_and_stale_or_live_engine_wins() {
+    let mut service = registered();
+    service.note_after = Some(2);
+    assert_eq!(ensure(&plan(), &service), Err(StartError::DataIsNewer));
+    assert_eq!(service.pauses.get(), 2);
+    assert!(service.started().is_empty());
+    let mut detached = Fake::new();
+    detached.supervisor_up.set(true);
+    detached.exits = true;
+    detached.note_after = Some(0);
+    assert_eq!(ensure(&plan(), &detached), Err(StartError::DataIsNewer));
+    assert_eq!(detached.pauses.get(), 0);
+    let mut stale = Fake::new();
+    stale.note_present.set(true);
+    stale.engine_after = Some(2);
+    assert_eq!(ensure(&plan(), &stale), Ok(()));
+    let mut stale_service = registered();
+    stale_service.note_present.set(true);
+    stale_service.engine_after_service = true;
+    ensured_without_starting(&stale_service);
+    let mut engine_wins = registered();
+    engine_wins.engine_after = Some(2);
+    engine_wins.note_after = Some(2);
+    ensured_without_starting(&engine_wins);
 }

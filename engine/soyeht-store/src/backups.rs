@@ -271,6 +271,8 @@ mod tests {
         let error = crate::database::backup_before_migration(&connection, &profile).unwrap_err();
         assert!(matches!(error, crate::database::Error::Sql(_)));
         assert_eq!(fs::read_dir(folder(&profile)).unwrap().count(), 0);
+        // Windows removes no file that is still open.
+        drop(connection);
         fs::remove_dir_all(profile).unwrap();
     }
 
@@ -300,7 +302,7 @@ mod tests {
             soyeht_platform::fs::symlink(&target, &link).unwrap();
             (target, link)
         };
-        let _store = Store::open(&profile).unwrap();
+        drop(Store::open(&profile).unwrap());
         assert!(!leftover.exists() && !journal.exists());
         assert_eq!(fs::read_to_string(&similar).unwrap(), "keep");
         assert_eq!(fs::read_to_string(&suffixed).unwrap(), "keep");

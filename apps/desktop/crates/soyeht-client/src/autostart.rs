@@ -28,7 +28,7 @@ use soyeht_platform::{
 };
 use soyeht_protocol::{
     client_policy::SERVICE_COMMAND_MS,
-    data_directory::RESTART_SUPERVISOR_FLAG,
+    data_directory::{DATA_IS_NEWER, RESTART_SUPERVISOR_FLAG},
     profile::{ENGINE_LOG, PTYD_LOG, PTYD_SOCKET},
 };
 use std::{
@@ -133,6 +133,8 @@ pub enum StartError {
     /// Only some of the profile's services are registered: the window starts none of its own
     /// programs beside them, and says how to repair the registration.
     PartialService,
+    /// The data directory belongs to a newer version of Soyeht than the engine that was started.
+    DataIsNewer,
 }
 
 impl StartError {
@@ -147,6 +149,7 @@ impl StartError {
             Self::Stopped => "stopped",
             Self::Uninstalled => "uninstalled",
             Self::PartialService => "partial_service",
+            Self::DataIsNewer => "data_is_newer",
         }
     }
 }
@@ -181,6 +184,10 @@ impl fmt::Display for StartError {
                  the engine beside it. Open Preferences, Setup, and turn on Start Soyeht at \
                  login to repair it.",
             ),
+            Self::DataIsNewer => formatter.write_str(
+                "This Soyeht is older than the data on this computer. Install the latest version \
+                 to open it. Your data was not changed.",
+            ),
         }
     }
 }
@@ -210,6 +217,8 @@ pub(crate) trait Host {
     /// Asks the service manager to start what is registered. False when it did not accept the
     /// request.
     fn start_service(&self) -> bool;
+    /// Rewrites and starts stale registered services for this copy's programs. False on failure.
+    fn repair_service(&self) -> bool;
     fn program_exists(&self, path: &Path) -> bool;
     /// Takes the lock that serialises starts: `None` when another start holds it. The lock
     /// ends when the returned value is dropped.
@@ -226,6 +235,10 @@ pub(crate) trait Host {
     ) -> io::Result<Box<dyn Started>>;
     /// Waits one poll. False when the application has stopped and the start should end.
     fn pause(&self) -> bool;
+    /// Removes a stale `data-is-newer` note before this start asks the service or spawns an engine.
+    fn clear_newer_data_note(&self);
+    /// Whether the engine wrote a `data-is-newer` note in the data directory.
+    fn data_is_newer(&self) -> bool;
 }
 
 pub(crate) trait Started {
@@ -266,15 +279,18 @@ pub(crate) fn ensure(plan: &Plan, host: &impl Host) -> Result<(), StartError> {
     if host.engine_reachable() {
         return Ok(());
     }
+    // Drop any note left by an earlier start so only a note from this start ends the wait.
+    host.clear_newer_data_note();
     // The service started, so the engine is its to bring up; a start that failed leaves the
     // window to start its own. A service starts the programs from the folder it was registered
     // with, so the folder of this window needs to hold them only for a start of its own. With
     // only part of the services registered the window starts nothing: its own programs would
     // run beside a unit that starts at the next login and fails on their lock.
     match host.service_registration() {
+        Registration::Stale if host.repair_service() => return wait_for_engine(host),
         Registration::Full if host.start_service() => return wait_for_engine(host),
         Registration::Partial => return Err(StartError::PartialService),
-        Registration::Full | Registration::None => {}
+        Registration::Full | Registration::Stale | Registration::None => {}
     }
     let (programs, engine) = programs_of(plan, host)?;
     start_programs(host, &programs, &engine)
@@ -375,6 +391,9 @@ fn wait_until(
     for _ in 0..polls {
         if ready() {
             return Ok(());
+        }
+        if name == ENGINE_PROGRAM && host.data_is_newer() {
+            return Err(StartError::DataIsNewer);
         }
         if exited() {
             return Err(StartError::Exited(name));
@@ -501,6 +520,16 @@ impl Host for Local<'_> {
         }
     }
 
+    fn repair_service(&self) -> bool {
+        match login_start::register() {
+            Ok(()) => true,
+            Err(failure) => {
+                log::failure("desktop.service_repair_failed", &failure);
+                false
+            }
+        }
+    }
+
     fn program_exists(&self, path: &Path) -> bool {
         path.is_file()
     }
@@ -535,6 +564,25 @@ impl Host for Local<'_> {
         std::thread::sleep(POLL);
         !(self.stopped)()
     }
+
+    fn clear_newer_data_note(&self) {
+        match std::fs::remove_file(self.plan.directory.join(DATA_IS_NEWER)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                log::failure("desktop.data_is_newer_note_clear_failed", &error);
+            }
+            _ => {}
+        }
+    }
+
+    fn data_is_newer(&self) -> bool {
+        match self.plan.directory.join(DATA_IS_NEWER).try_exists() {
+            Ok(exists) => exists,
+            Err(error) => {
+                log::failure("desktop.data_is_newer_note_unreadable", &error);
+                false
+            }
+        }
+    }
 }
 
 impl Started for Service {
@@ -543,5 +591,7 @@ impl Started for Service {
     }
 }
 
+#[cfg(test)]
+mod stale_tests;
 #[cfg(test)]
 mod tests;

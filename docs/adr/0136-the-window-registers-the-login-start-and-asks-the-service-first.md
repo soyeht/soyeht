@@ -56,9 +56,15 @@ it cannot be checked on the Mac and Windows from this change.
 
 **The start asks the service first.** `autostart::ensure` runs, in order: the engine answers
 (done); an uninstall record is new (stop, ADR 0131); the window's `desktop-start.lock` (a window
-that does not get it waits); the engine answers (done); if `service status` says registered,
-`service start` and wait for the endpoint;
+that does not get it waits); the engine answers (done); remove any stale `data-is-newer` note;
+if `service status` says registered, `service start` and wait for the endpoint;
 otherwise, or if `service start` failed, the detached start of ADR 0102.
+Changed since: `service status --programs` is asked; when all services are registered and at least
+one is not current for this copy's programs, `autostart::ensure` runs `service install` under the
+lock instead of `service start` (falling back to detached start if `service install` fails). While waiting for the
+engine in either path, a `data-is-newer` note written by an engine that refused a newer database
+ends the wait at the next poll with an upgrade message instead of timing out or reporting an early
+exit; an engine that answers takes precedence.
 
 The contract says the app must not fall back when the service start fails. This keeps that for a
 start that was **accepted** and did not bring the engine up in time (an error, no second engine),
@@ -99,6 +105,10 @@ copy is worse than the small risk of a refused request that the manager honours 
 - The window does not repair a registration whose programs moved (the Mac does, contract 13
   section 3): a unit whose program is gone is skipped by systemd (ADR 0121), `service start`
   reports it, and the window falls back to its own start. Turning the switch off and on repairs it.
+  Changed since: when `service status --programs` reports all services registered and at least one
+  not current, the window runs `service install` once in the background when it opens (leaving
+  running programs alone; a failure is logged by its kind and leaves the setting on), and
+  `autostart::ensure` repairs under the start lock before starting when no engine runs.
 
 ## Verified
 

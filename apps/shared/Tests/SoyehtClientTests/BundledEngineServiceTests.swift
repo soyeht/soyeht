@@ -250,4 +250,89 @@
     #expect(!setup.shouldAsk)
     #expect(!setup.offersStart)
   }
+
+  @MainActor private func withTemporaryDirectory(
+    _ body: @MainActor (URL) async throws -> Void
+  ) async throws {
+    let dir = FileManager.default.temporaryDirectory
+      .appending(path: "soyeht-newer-data-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer {
+      // Best-effort cleanup of a disposable test directory.
+      try? FileManager.default.removeItem(at: dir)
+    }
+    try await body(dir)
+  }
+
+  @MainActor @Test func staleNewerDataFileIsRemovedAtStartAndShownWhileRefused() async throws {
+    try await withTemporaryDirectory { dir in
+      let marker = dir.appending(path: EngineServiceSetup.newerDataFileName)
+      #expect(FileManager.default.createFile(atPath: marker.path, contents: Data()))
+      let setup = EngineServiceSetup(
+        service: service(ScriptedRunner(registered: true, current: true)),
+        preferences: MemoryPreferences(), dataDirectory: dir)
+      await setup.refresh()
+      var step = 0
+      await setup.watchDataIsNewer(connected: false) {
+        defer { step += 1 }
+        switch step {
+        case 0:
+          #expect(!FileManager.default.fileExists(atPath: marker.path))
+          #expect(setup.newerDataNotice(for: .thisComputerDown) == nil)
+          #expect(setup.offersStart)
+          #expect(FileManager.default.createFile(atPath: marker.path, contents: Data()))
+          return true
+        case 1:
+          #expect(
+            setup.newerDataNotice(for: .thisComputerDown)
+              == "This Soyeht is older than the data on this computer. "
+              + "Install the latest version to open it. Your data was not changed.")
+          #expect(!setup.offersStart)
+          #expect(setup.newerDataNotice(for: .answers(needsSetup: true)) == nil)
+          let away = MachineStatus(state: .notReachable, text: "offline", command: nil)
+          #expect(setup.newerDataNotice(for: .machineAway(name: "Box", status: away)) == nil)
+          // Remove the marker to verify recovery once it is gone.
+          try? FileManager.default.removeItem(at: marker)
+          return true
+        default:
+          #expect(setup.newerDataNotice(for: .thisComputerDown) == nil)
+          #expect(setup.offersStart)
+          return false
+        }
+      }
+      #expect(step == 3)
+    }
+  }
+
+  @MainActor @Test func connectingClearsNewerDataNoticeWithoutWaiting() async throws {
+    try await withTemporaryDirectory { dir in
+      let marker = dir.appending(path: EngineServiceSetup.newerDataFileName)
+      let setup = EngineServiceSetup(
+        service: service(ScriptedRunner(registered: true, current: true)),
+        preferences: MemoryPreferences(), dataDirectory: dir)
+      await setup.refresh()
+      var firstPass = 0
+      await setup.watchDataIsNewer(connected: false) {
+        firstPass += 1
+        if firstPass == 1 {
+          #expect(FileManager.default.createFile(atPath: marker.path, contents: Data()))
+          return true
+        }
+        return false
+      }
+      #expect(setup.newerDataNotice(for: .thisComputerDown) != nil)
+      #expect(!setup.offersStart)
+      var waitedWhileConnected = false
+      await setup.watchDataIsNewer(connected: true) {
+        waitedWhileConnected = true
+        return false
+      }
+      #expect(!waitedWhileConnected)
+      #expect(setup.newerDataNotice(for: .thisComputerDown) == nil)
+      #expect(setup.offersStart)
+      // A later disconnect does not delete the marker again; it sees it right away.
+      await setup.watchDataIsNewer(connected: false) { false }
+      #expect(setup.newerDataNotice(for: .thisComputerDown) != nil)
+    }
+  }
 #endif

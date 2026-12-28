@@ -27,7 +27,9 @@ impl Workbench {
         }
         cx.notify();
         cx.spawn(async move |this, cx| {
-            let answer = cx.background_spawn(async { login_start::status() }).await;
+            let answer = cx
+                .background_spawn(async { login_start::check_on_open() })
+                .await;
             // Once the window is gone nobody waits for the answer.
             this.update(cx, |this, cx| {
                 if let Err(failure) = &answer
