@@ -9,12 +9,16 @@ use crate::{
     agents::{message_rate, peer},
     core::Core,
     errors::{self, Result},
-    model, rendered_view, terminal_harness, text_reduction,
+    model, rendered_view,
+    terminal_foreground::{self, System},
+    terminal_harness,
+    terminal_status::{self, LiveReport},
+    text_reduction,
 };
 use serde_json::Value;
 use soyeht_protocol::{
     AgentMessageDelivery, AgentMessageParams, AgentMessageReason, AgentMessageResult,
-    AgentMessageSource, Pane, PaneMode, client_policy, limits,
+    AgentMessageSource, Pane, PaneMode, client_policy, limits, rendered_input,
 };
 use soyeht_store::{agents, terminal_messages};
 
@@ -32,6 +36,11 @@ const RESERVED_BYTES: usize = 1024;
 
 /// The longest text of a message to a terminal pane: what one terminal input takes with it.
 const TEXT_BYTES: usize = client_policy::TERMINAL_INPUT_CHUNK_BYTES - RESERVED_BYTES;
+
+/// The longest paste typed into a harness the person started, its marks and header included: what a
+/// terminal of macOS takes in one write, so that no part of it is left for the shell (contract 29,
+/// H9).
+pub(crate) const HAND_STARTED_PASTE_BYTES: usize = 1022;
 
 /// How long a message waits, in milliseconds.
 const TTL_MS: i64 = limits::TERMINAL_MESSAGE_TTL_SEC as i64 * 1000;
@@ -53,34 +62,54 @@ pub(crate) fn refusal(pane: &Pane) -> &'static str {
 }
 
 /// Why the engine cannot type into the harness of `pane` safely, so that a message is the person's
-/// to paste, or none when something tells it whether the harness waits.
+/// to paste, or none when something tells it whether the harness waits (contract 29, H5).
 pub(crate) fn held(core: &Core, pane: &Pane) -> Option<AgentMessageReason> {
-    // What a harness reports of itself is not used here yet: the other reasons to hold a message
-    // for it (contract 29, H5) have no table, and without them it would wait for a prompt nobody
-    // knows how to see.
-    held_for(terminal_harness::started(core, pane), false)
-}
-
-/// [`held`] for the harness Soyeht `started`, or for one the person started (none). `reports` is
-/// whether one the person started tells its state now, in a pane whose supervisor can guard what
-/// is typed into a shell: its messages then wait like any other. What else keeps the engine from
-/// typing into such a harness is not known here yet, and comes after that in the order of reasons.
-fn held_for(started: Option<&str>, reports: bool) -> Option<AgentMessageReason> {
-    match started {
-        None => (!reports).then_some(AgentMessageReason::ByHand),
+    match terminal_harness::started(core, pane) {
         Some(harness) => {
             (!terminal_harness::tells_turns(harness)).then_some(AgentMessageReason::Unverified)
         }
+        None => held_by_hand(core, pane),
     }
 }
 
-/// What the sender of a new message to `pane` is told of it: `typing_now` when the harness waits
-/// at its prompt and nothing is ahead, `held` when the engine cannot type safely, else `waiting`.
-fn arrival(
+/// The `held` rows of contract 29, H5, in their order, for a harness started by hand.
+fn held_by_hand(core: &Core, pane: &Pane) -> Option<AgentMessageReason> {
+    if !core.supervisor().is_ok_and(|link| link.guards_input()) {
+        return Some(AgentMessageReason::ByHand);
+    }
+    let Some(reported) = terminal_status::live_report(core, &pane.pane_id) else {
+        return Some(AgentMessageReason::ByHand);
+    };
+    let Some(harness) = pane.terminal_harness.as_ref() else {
+        return Some(AgentMessageReason::ByHand);
+    };
+    let transcript = soyeht_transcript::harness(&harness.id);
+    if !transcript.is_some_and(|h| h.prompt.bracketed_paste) {
+        return Some(AgentMessageReason::NoPaste);
+    }
+    if !transcript.is_some_and(|h| h.prompt.shown.is_some())
+        || !terminal_foreground::hand_started_enabled(&harness.id, System::CURRENT)
+    {
+        return Some(AgentMessageReason::Unverified);
+    }
+    if reported.through_shell || !terminal_foreground::shell_verified(core, &pane.pane_id) {
+        return Some(AgentMessageReason::Unverified);
+    }
+    None
+}
+
+/// What the sender of a new message to `pane` is told of it (contract 29, W1 and H5).
+pub(crate) fn arrival(
     core: &Core,
     pane: &Pane,
     ahead: bool,
 ) -> (AgentMessageDelivery, Option<AgentMessageReason>) {
+    if pane.terminal_harness.is_none() {
+        return (
+            AgentMessageDelivery::Waiting,
+            Some(AgentMessageReason::NotRunning),
+        );
+    }
     if let Some(reason) = held(core, pane) {
         return (AgentMessageDelivery::Held, Some(reason));
     }
@@ -90,19 +119,48 @@ fn arrival(
             Some(AgentMessageReason::Behind),
         );
     }
-    if rendered_view::holds_question(core, &pane.pane_id) {
+    if terminal_harness::started(core, pane).is_some() {
+        if rendered_view::holds_question(core, &pane.pane_id) {
+            return (
+                AgentMessageDelivery::Waiting,
+                Some(AgentMessageReason::Question),
+            );
+        }
+        if rendered_view::waits_at_prompt(core, &pane.pane_id) {
+            return (AgentMessageDelivery::TypingNow, None);
+        }
+        return (
+            AgentMessageDelivery::Waiting,
+            Some(AgentMessageReason::Busy),
+        );
+    }
+    arrival_by_hand(core, pane)
+}
+
+/// The non-held rows of H5 for a hand-started harness, after `held` and `behind`.
+fn arrival_by_hand(core: &Core, pane: &Pane) -> (AgentMessageDelivery, Option<AgentMessageReason>) {
+    let Some(reported) = terminal_status::live_report(core, &pane.pane_id) else {
+        return (AgentMessageDelivery::Held, Some(AgentMessageReason::ByHand));
+    };
+    if reported.state == LiveReport::Blocked || rendered_view::holds_question(core, &pane.pane_id) {
         return (
             AgentMessageDelivery::Waiting,
             Some(AgentMessageReason::Question),
         );
     }
-    if rendered_view::waits_at_prompt(core, &pane.pane_id) {
-        return (AgentMessageDelivery::TypingNow, None);
+    if matches!(reported.state, LiveReport::Working | LiveReport::Error) {
+        return (
+            AgentMessageDelivery::Waiting,
+            Some(AgentMessageReason::Busy),
+        );
     }
-    (
-        AgentMessageDelivery::Waiting,
-        Some(AgentMessageReason::Busy),
-    )
+    if terminal_status::input_since_report(core, &pane.pane_id) {
+        return (
+            AgentMessageDelivery::Waiting,
+            Some(AgentMessageReason::Draft),
+        );
+    }
+    (AgentMessageDelivery::TypingNow, None)
 }
 
 /// Who sent the terminal pane `pane` the message `id`, as its harness may write it, while the
@@ -173,11 +231,15 @@ pub(crate) fn accept(
     let (id, message_id) = peer::fresh_ids(|id| {
         terminal_messages::has_message_id(&core.store, id).map_err(errors::storage)
     })?;
+    let (from, to) = (core.peer_source(sender)?, core.peer_source(target)?);
+    if terminal_harness::started(core, target).is_none() {
+        admit_by_hand(&peer::header(&from.name, &to.name, &message_id), &text)?;
+    }
     let message = terminal_messages::NewTerminalMessage {
         id,
         message_id,
-        recipient: core.peer_source(target)?,
-        source: Some(core.peer_source(sender)?),
+        recipient: to,
+        source: Some(from),
         idempotency_key: Some(key.to_owned()),
         text,
         accepted_ms: window.now_ms,
@@ -196,8 +258,22 @@ pub(crate) fn accept(
         )?;
         Ok((result, Vec::new()))
     })?;
-    rendered_view::message_accepted(core, &target.pane_id);
+    rendered_view::inbox::message_accepted(core, &target.pane_id);
     Ok(stored.result)
+}
+
+/// Refuses a text whose paste is longer than what is typed into a harness the person started.
+fn admit_by_hand(header: &str, text: &str) -> Result<()> {
+    let marks = rendered_input::paste("x").map_or(0, |paste| paste.len() - 1);
+    let most = HAND_STARTED_PASTE_BYTES.saturating_sub(marks + header.len());
+    if text.len() <= most {
+        return Ok(());
+    }
+    Err(errors::invalid(format!(
+        "A message to a harness that a person started in a terminal is at most {most} bytes and \
+         this one is {}: write it to a file and send the path",
+        text.len()
+    )))
 }
 
 /// Refuses one message more than a pane, or one sender of it, may have open.

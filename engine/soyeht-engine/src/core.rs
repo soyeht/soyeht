@@ -327,7 +327,7 @@ impl Core {
         // A commit that was reading the folder when the engine stopped is asked for again.
         crate::moves::reconcile(self);
         // Stored terminal messages left in flight are reconciled and waiting panes reloaded.
-        crate::rendered_view::reconcile_on_restart(self);
+        crate::rendered_view::inbox::reconcile_on_restart(self);
     }
 
     pub(crate) fn system_event(&mut self, method: &str, params: Value) -> Result<()> {
@@ -644,6 +644,12 @@ impl Core {
         // A harness that is already running, and idle, prints nothing to be noticed by: read the
         // pane once now that it has a process.
         self.foreground_mut().note_output(id);
+        crate::terminal_foreground::note_shell(
+            self,
+            id,
+            &instance.instance_id,
+            instance.spawn.argv.first().map(String::as_str),
+        );
         self.terminal_status_mut()
             .adopted(id, &instance.instance_id);
         let mut saved = self.pane(id)?.stored.clone();

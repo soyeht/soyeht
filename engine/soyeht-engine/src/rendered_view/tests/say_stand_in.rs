@@ -120,16 +120,9 @@ impl Terminal {
 
     /// Draws the newest message pasted since the last time, as the harness does.
     pub(super) fn draw(&self, rig: &mut Rig) {
-        let typed = self.typed();
-        let pastes = typed.matches("\u{1b}[201~").count();
-        if pastes == self.drawn.swap(pastes, Ordering::SeqCst)
-            || !self.echoes.load(Ordering::SeqCst)
-        {
-            return;
+        if self.echoes.load(Ordering::SeqCst) {
+            super::say_mail::draw_newest(rig, &self.typed(), &self.drawn);
         }
-        let message = typed.rsplit("\u{1b}[200~").next().unwrap();
-        let message = message.split("\u{1b}[201~").next().unwrap();
-        show_screen(rig, &with_line(message));
     }
 }
 

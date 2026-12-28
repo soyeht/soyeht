@@ -13,10 +13,10 @@
 //! asked, a tool run, a key of any person.
 
 mod entering;
-mod inbox;
+pub(crate) mod inbox;
+mod target;
 
-pub(super) use inbox::{Inbox, close_pane, has_waiting};
-pub(crate) use inbox::{message_accepted, reconcile_on_restart};
+pub(super) use inbox::{Inbox, close_pane};
 
 use super::look::{self, At, Seen};
 use crate::errors::{self, Result};
@@ -28,18 +28,14 @@ use crate::{
     model::TerminalInstance,
     offload::Offload,
     screen::{GaveUp, Look},
-    terminal_inbox,
     tick_due::Next,
 };
 use entering::{Before, ENTER_WITHIN_MS, Entering};
 use serde_json::Value;
-use soyeht_protocol::{
-    PaneState, PaneViewSayParams, RenderedViewState,
-    client_policy::{RENDERED_INPUT_SUBMIT, TERMINAL_INPUT_CHUNK_BYTES},
-    method, rendered_input,
-};
+use soyeht_protocol::{PaneState, client_policy::RENDERED_INPUT_SUBMIT, method, rendered_input};
 use soyeht_transcript::ShownPrompt;
 use std::time::{Duration, Instant};
+use target::{DeliveryMode, Said, SeenMark, Stored, Target};
 
 /// How many times the screen is looked at for the empty prompt after an interrupt.
 const REST_LOOKS: u8 = 8;
@@ -304,9 +300,9 @@ pub(super) fn look_for_rest(
     let _ = spawned;
 }
 
-/// A look at the screen `pane_id` has now, when the engine knows its harness's prompt.
-pub(super) fn sight(core: &Core, pane_id: &str) -> Option<(At, Sight)> {
-    let harness = super::harness_of(core, pane_id).and_then(soyeht_transcript::harness)?;
+/// A look at the screen `pane_id` has now, for the given `harness_id`.
+pub(super) fn sight_for(core: &Core, pane_id: &str, harness_id: &str) -> Option<(At, Sight)> {
+    let harness = soyeht_transcript::harness(harness_id)?;
     let prompt = harness.prompt.shown?;
     let at = look::now_at(core, pane_id)?;
     let (look, within) = look::copy_of(core, pane_id, at)?;
@@ -318,6 +314,12 @@ pub(super) fn sight(core: &Core, pane_id: &str) -> Option<(At, Sight)> {
             within,
         },
     ))
+}
+
+/// A look at the screen `pane_id` has now, when the engine knows its harness's prompt.
+pub(super) fn sight(core: &Core, pane_id: &str) -> Option<(At, Sight)> {
+    let id = super::harness_of(core, pane_id)?;
+    sight_for(core, pane_id, id)
 }
 
 /// Starts the looks that are due for the prompt of an interrupted turn and for waiting messages.
@@ -464,146 +466,6 @@ pub(super) const fn types_messages(windows: bool) -> bool {
     !windows
 }
 
-/// Why a message may not be typed into `pane_id`, apart from view checks and busyness.
-fn check_pane<'a>(core: &'a Core, pane_id: &str) -> Result<&'a soyeht_protocol::Pane> {
-    let pane = super::terminal_pane(core, pane_id)?;
-    if pane.state == PaneState::Dead {
-        return Err(errors::stale_reference("The process of the pane has ended"));
-    }
-    let pastes = super::harness_of(core, pane_id)
-        .and_then(soyeht_transcript::harness)
-        .is_some_and(|harness| harness.prompt.bracketed_paste);
-    if !reports_questions(core, pane_id) || !pastes {
-        return Err(errors::terminal_only(
-            "The engine does not know the screens of this harness",
-        ));
-    }
-    if !current(core, pane_id).is_some_and(|screen| screen.started) {
-        return Err(errors::terminal_only(
-            "The harness is not known to be past its start",
-        ));
-    }
-    if core.rendered_views().prompts.contains_key(pane_id) {
-        return Err(errors::stale_reference("The harness waits on a question"));
-    }
-    Ok(pane)
-}
-
-/// What is typed through the screen-checked machine: a person's `pane.view.say` or a stored
-/// terminal message.
-enum Target {
-    Say(Said),
-    Stored(Stored),
-}
-
-/// A stored terminal message on its way to its pane.
-struct Stored {
-    id: String,
-    pane_id: String,
-    text: String,
-}
-
-/// A `pane.view.say` on its way.
-struct Said {
-    connection: String,
-    params: PaneViewSayParams,
-    fingerprint: String,
-}
-
-impl Said {
-    /// What the first try of the message was answered with, when this is another.
-    fn told_before(&self, core: &Core) -> Result<Option<Value>> {
-        core.typed_before(
-            &self.connection,
-            &self.params.idempotency_key,
-            &self.fingerprint,
-        )
-    }
-
-    fn check_view(&self, core: &Core) -> Result<()> {
-        let pane_id = self.params.pane_id.as_str();
-        let after = self
-            .params
-            .after_seq
-            .parse::<u64>()
-            .map_err(|_| errors::invalid("afterSeq must be a number"))?;
-        let binding = super::record_binding(core, pane_id);
-        let unchanged = core
-            .rendered_views()
-            .entries
-            .get(pane_id)
-            .is_some_and(|entry| {
-                entry.epoch == self.params.epoch
-                    && entry.state == RenderedViewState::Live
-                    && binding.is_some_and(|binding| binding.session == entry.session)
-                    && !entry.view.page(Some(after), Some(1)).reset
-                    && !entry.view.asked_since(after)
-            });
-        unchanged
-            .then_some(())
-            .ok_or_else(|| errors::stale_reference("The view changed since it was read"))
-    }
-}
-
-impl Target {
-    fn pane_id(&self) -> &str {
-        match self {
-            Self::Say(said) => &said.params.pane_id,
-            Self::Stored(stored) => &stored.pane_id,
-        }
-    }
-
-    fn text(&self) -> &str {
-        match self {
-            Self::Say(said) => &said.params.text,
-            Self::Stored(stored) => &stored.text,
-        }
-    }
-
-    fn stored_id(&self) -> Option<&str> {
-        match self {
-            Self::Say(_) => None,
-            Self::Stored(stored) => Some(&stored.id),
-        }
-    }
-
-    fn check(&self, core: &Core) -> Result<()> {
-        let pane = check_pane(core, self.pane_id())?;
-        match self {
-            Self::Say(said) => said.check_view(core),
-            Self::Stored(_) => terminal_inbox::held(core, pane)
-                .is_none()
-                .then_some(())
-                .ok_or_else(|| errors::terminal_only("The harness is held")),
-        }
-    }
-
-    fn told_before(&self, core: &Core) -> Result<Option<Value>> {
-        match self {
-            Self::Say(said) => said.told_before(core),
-            Self::Stored(_) => Ok(None),
-        }
-    }
-
-    /// The paste of the message, when all the engine was told allows typing it. A pane that may
-    /// hold a message left in its input line is not refused as busy for `pane.view.say`: only its
-    /// screen can tell.
-    fn allowed(&self, core: &Core) -> Result<String> {
-        self.check(core)?;
-        let waits = current(core, self.pane_id()).is_some_and(|screen| screen.idle);
-        let probe_left = matches!(self, Self::Say(_)) && left(core, self.pane_id());
-        if !waits && !probe_left {
-            return Err(busy());
-        }
-        let paste = rendered_input::paste(self.text())
-            .ok_or_else(|| errors::invalid("There is no message to type"))?;
-        if paste.len() + RENDERED_INPUT_SUBMIT.len() > TERMINAL_INPUT_CHUNK_BYTES {
-            return Err(errors::invalid("The message is longer than one input"));
-        }
-        Ok(paste)
-    }
-}
-
 fn busy() -> errors::Error {
     errors::harness_busy("The harness is not known to wait at its prompt")
 }
@@ -665,7 +527,7 @@ fn start_stored(core: &mut Core, stored: Stored) -> Result<Outcome> {
 /// Looks at the screen off the lock, then pastes the message, everything checked again under the
 /// hold of the lock that takes the input's place in the order of the pane.
 fn look_then_paste(core: &mut Core, target: Target, looks: u8) -> Result<Outcome> {
-    let (at, sight) = sight(core, target.pane_id()).ok_or_else(no_prompt)?;
+    let (at, sight) = target.sight(core).ok_or_else(no_prompt)?;
     let message = rendered_input::message(target.text()).unwrap_or_default();
     Ok(Outcome::Offload(Offload::new(
         SCREEN_TIMEOUT,
@@ -711,6 +573,7 @@ fn paste(
 ) -> Result<Outcome> {
     let pane_id = target.pane_id().to_owned();
     let stored_id = target.stored_id().map(str::to_owned);
+    let expected_pid = target.expected_pid();
     let message = match &target {
         Target::Say(said) => core.begin_message(
             &said.connection,
@@ -724,7 +587,7 @@ fn paste(
         Target::Stored(stored) => {
             let id = stored.id.clone();
             let pane = pane_id.clone();
-            match core.begin_stored_message(&pane_id, &paste, |core, op_key| {
+            match core.begin_stored_message(&pane_id, &paste, expected_pid, |core, op_key| {
                 inbox::mark_typing(core, &pane, &id, op_key)
             })? {
                 Some(message) => message,
@@ -733,13 +596,17 @@ fn paste(
         }
     };
     // Counted with this message's own input: whatever comes after it holds the Enter back.
-    let seen = current(core, &pane_id).map(|screen| screen.changes);
+    let seen = SeenMark {
+        screen_changes: current(core, &pane_id).map(|screen| screen.changes),
+        inputs: inbox::by_hand::input_count(core, &pane_id),
+    };
     let pauses = [
         core.hooks.view_say_before_paste(),
         core.hooks.view_say_after_paste(),
     ];
     let text = rendered_input::message(target.text()).unwrap_or_default();
     let before = Before { at, input };
+    let screen_seen = seen.screen_changes;
     Ok(message.type_then_check(
         paste.into_bytes(),
         RENDERED_INPUT_SUBMIT,
@@ -747,7 +614,7 @@ fn paste(
         move |core, reached| {
             set_left(core, &pane_id, reached);
             // Nothing reached the terminal: the screen is what it was.
-            let same = current(core, &pane_id).filter(|screen| Some(screen.changes) == seen);
+            let same = current(core, &pane_id).filter(|screen| Some(screen.changes) == screen_seen);
             if let Some(terminal) = same.map(|screen| screen.terminal.clone())
                 && !reached
             {

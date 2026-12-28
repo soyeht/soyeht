@@ -1,7 +1,13 @@
 //! The second half of typing a message into a terminal pane: after the paste went in whole, look
 //! at the screen again, confirm the harness drew it, and write or withhold the Enter.
 
-use super::{Looked, Target, current, inbox, no_prompt, set_left, sight, unread};
+use super::{
+    Looked, Target, busy,
+    inbox::{self, by_hand},
+    no_prompt, set_left,
+    target::SeenMark,
+    unread,
+};
 use crate::{
     core::Core,
     dispatch::Outcome,
@@ -35,40 +41,53 @@ pub(super) struct Entering {
     pub(super) target: Target,
     pub(super) message: String,
     /// What was told and typed, this message's own input included.
-    pub(super) seen: Option<u64>,
+    pub(super) seen: SeenMark,
     pub(super) before: Before,
     pub(super) pasted: Pasted,
     pub(super) looks: usize,
     pub(super) until_ms: i64,
 }
 
-/// Why the Enter may not follow the paste, when something told or typed says so.
-fn undisturbed(core: &Core, target: &Target, seen: Option<u64>) -> Result<()> {
-    target.check(core)?;
-    (current(core, target.pane_id()).map(|screen| screen.changes) == seen)
-        .then_some(())
-        .ok_or_else(|| {
-            errors::harness_busy("Something reached the harness while the message was typed")
-        })
-}
-
 impl Entering {
     /// The second check, before the Enter: what the engine was told, and the screen again.
+    /// For a hand-started harness, also reads the foreground anew off the lock (contract 29, H3).
     pub(super) fn look(self, core: &mut Core) -> Result<Outcome> {
-        if let Err(error) = undisturbed(core, &self.target, self.seen) {
+        if let Err(error) = self.target.undisturbed(core, self.seen) {
             return self.pasted.withhold(core, &error);
         }
-        let Some((at, sight)) = sight(core, self.target.pane_id()) else {
+        let Some((at, sight)) = self.target.sight(core) else {
             return self.pasted.withhold(core, &no_prompt());
+        };
+        let scan = if self.target.is_by_hand() {
+            let Some(scan) = by_hand::scan(core, self.target.pane_id()) else {
+                return self.pasted.withhold(core, &busy());
+            };
+            Some((scan.supervisor(), scan))
+        } else {
+            None
         };
         let left_ms = u64::try_from(self.until_ms.saturating_sub(core.now_ms())).unwrap_or(0);
         let message = self.message.clone();
+        let pane_id = self.target.pane_id().to_owned();
+        let (used, scan) = scan.unzip();
         Ok(Outcome::Offload(Offload::new(
             super::SCREEN_TIMEOUT,
             look::ANSWER_DEADLINE.min(Duration::from_millis(left_ms)),
-            move || Ok(sight.prompted(&message)),
-            move |core, looked| {
-                let looked = looked.unwrap_or(Looked::GaveUp(GaveUp::TooSlow));
+            move || {
+                let scanned = scan.map(|scan| scan.run());
+                Ok((scanned, sight.prompted(&message)))
+            },
+            move |core, done| {
+                let (scanned, looked) = match done {
+                    Ok((scanned, looked)) => (scanned, looked),
+                    // ignored: the only failure of a background look is its deadline.
+                    Err(_) => (None, Looked::GaveUp(GaveUp::TooSlow)),
+                };
+                if let (Some(used), Some(scanned)) = (used.as_ref(), scanned)
+                    && let Err(error) = core.finish_foreground(used, scanned, &[pane_id])
+                {
+                    return self.pasted.withhold(core, &error);
+                }
                 self.judge(core, at, looked)
             },
         )))
@@ -79,7 +98,7 @@ impl Entering {
     /// the lock to the write, nothing is looked at again.
     fn judge(self, core: &mut Core, at: At, looked: Looked) -> Result<Outcome> {
         // What was told says more than what was not seen on the screen.
-        if let Err(error) = undisturbed(core, &self.target, self.seen) {
+        if let Err(error) = self.target.undisturbed(core, self.seen) {
             return self.pasted.withhold(core, &error);
         }
         if look::now_at(core, self.target.pane_id()) != Some(at) {
@@ -93,6 +112,9 @@ impl Entering {
             Looked::GaveUp(GaveUp::TooSlow) => return self.again(core, unread),
             Looked::GaveUp(GaveUp::TooLarge) => return self.pasted.withhold(core, &no_prompt()),
         };
+        if self.target.is_by_hand() && prompt.working {
+            return self.again(core, no_prompt);
+        }
         // The pane wrote since the paste, and its input line is another than the one before.
         let drawn = at.wrote_since(self.before.at) && prompt.input != self.before.input;
         if !drawn {

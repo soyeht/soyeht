@@ -18,7 +18,10 @@ use soyeht_protocol::{
     },
     method::PANE_INPUT,
 };
-use soyeht_ptyd::wire::{Request, Response};
+use soyeht_ptyd::{
+    wire::{Request, Response},
+    wire_kind,
+};
 use soyeht_store::{
     database::MESSAGE_OPERATION,
     domain::{FinishedInput, InputIntent},
@@ -155,6 +158,7 @@ impl Core {
             link,
             carried,
             turn,
+            expected_pid: None,
         })
     }
 
@@ -239,11 +243,13 @@ impl Core {
 
     /// The start of a stored terminal message, checked under this same hold of the lock: `record`
     /// commits its `typing` state with the new operation key before any byte is written, and the
-    /// message takes its turn on the pane.
+    /// message takes its turn on the pane. When `expected_pid` is set, every write of the paste
+    /// and Enter is a `GuardedInput` naming that process (ADR 0205).
     pub(crate) fn begin_stored_message(
         &mut self,
         pane_id: &str,
         paste: &str,
+        expected_pid: Option<u32>,
         record: impl FnOnce(&mut Core, &str) -> Result<bool>,
     ) -> Result<Option<Message>> {
         let (instance_id, _) = self.input_target(None, pane_id)?;
@@ -267,6 +273,7 @@ impl Core {
             link,
             carried,
             turn,
+            expected_pid,
         })))
     }
 }
@@ -282,6 +289,7 @@ struct Input {
     link: Supervisor,
     carried: Carried,
     turn: Turn,
+    expected_pid: Option<u32>,
 }
 
 /// What the outcome of an input is recorded under.
@@ -387,12 +395,14 @@ impl Message {
             link,
             carried,
             turn,
+            expected_pid,
         } = self.0;
         let write = Write {
             instance_id,
             message: paste,
             operation_key: receipt.operation_key.clone(),
             fingerprint: receipt.fingerprint.clone(),
+            expected_pid,
         };
         let used = link.clone();
         Outcome::Offload(Offload::new(
@@ -533,15 +543,26 @@ struct Write {
     message: Vec<u8>,
     operation_key: String,
     fingerprint: String,
+    expected_pid: Option<u32>,
 }
 
 impl Write {
     fn request(&self, operation_key: String, from: usize) -> Request {
-        Request::Input {
-            instance_id: self.instance_id.clone(),
-            bytes: STANDARD.encode(&self.message[from..]),
-            operation_key,
-            fingerprint: self.fingerprint.clone(),
+        let bytes = STANDARD.encode(&self.message[from..]);
+        match self.expected_pid {
+            Some(expected_pid) => Request::GuardedInput {
+                instance_id: self.instance_id.clone(),
+                bytes,
+                operation_key,
+                fingerprint: self.fingerprint.clone(),
+                expected_pid,
+            },
+            None => Request::Input {
+                instance_id: self.instance_id.clone(),
+                bytes,
+                operation_key,
+                fingerprint: self.fingerprint.clone(),
+            },
         }
     }
 
@@ -555,14 +576,19 @@ impl Write {
             return (None, 0);
         };
         let (receipt, taken) = self.rest(link, started, receipt);
-        self.close(link, taken);
+        let changed = matches!(
+            &receipt,
+            Err(errors::Error::Supervisor(soyeht_ptyd::Error::Remote { kind, .. }))
+                if kind == wire_kind::FOREGROUND_CHANGED
+        );
+        self.close(link, taken, if changed { None } else { self.expected_pid });
         (Some((earlier, receipt)), taken)
     }
 
     /// Writes the Enter that submits the pasted message, once: a terminal with no room for it
     /// gets none, because a later try would come after the last check.
     fn submit(&self, link: &Supervisor, submit: &[u8]) -> Result<Response> {
-        self.then(link, "enter", submit).1
+        self.then(link, "enter", submit, self.expected_pid).1
     }
 
     /// The bytes of the paste markers that a message of which the terminal took `taken` bytes
@@ -587,13 +613,13 @@ impl Write {
     /// Writes [`Write::missing`] once, at once, so that what the person types next is not taken as
     /// pasted text. A terminal that takes none or a part of it keeps the paste open, which is
     /// logged: a later try could reach a program that reads after this one.
-    fn close(&self, link: &Supervisor, taken: usize) {
+    fn close(&self, link: &Supervisor, taken: usize, expected_pid: Option<u32>) {
         let missing = self.missing(taken);
         if missing.is_empty() {
             return;
         }
         const LEFT_OPEN: &str = "engine.view_say_paste_left_open";
-        match self.then(link, "end", &missing).1 {
+        match self.then(link, "end", &missing, expected_pid).1 {
             Ok(Response::Accepted { bytes }) if bytes == missing.len() => {}
             Ok(_) => log::event(LEFT_OPEN, &[]),
             Err(error) => log::failure(LEFT_OPEN, &error),
@@ -601,12 +627,19 @@ impl Write {
     }
 
     /// Writes `bytes` once as an operation of its own beside the message's, `name` apart.
-    fn then(&self, link: &Supervisor, name: &str, bytes: &[u8]) -> (Self, Result<Response>) {
+    fn then(
+        &self,
+        link: &Supervisor,
+        name: &str,
+        bytes: &[u8],
+        expected_pid: Option<u32>,
+    ) -> (Self, Result<Response>) {
         let next = Self {
             instance_id: self.instance_id.clone(),
             message: bytes.to_vec(),
             operation_key: format!("{}.{name}", self.operation_key),
             fingerprint: self.fingerprint.clone(),
+            expected_pid,
         };
         let receipt = link.call(next.request(next.operation_key.clone(), 0));
         if receipt.is_ok() {
@@ -669,110 +702,4 @@ fn confirm(link: &Supervisor, operation_key: String) {
 mod retry_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ports::{
-        call_supervisor,
-        testing::{FakeSupervisor, MemoryStore},
-    };
-    use soyeht_protocol::ErrorKind;
-    use soyeht_ptyd::wire::Response;
-    use std::collections::VecDeque;
-
-    fn intent(supervisor: &str, instance: &str, operation_key: &str) -> InputIntent {
-        InputIntent {
-            fingerprint: "fingerprint".into(),
-            operation_key: operation_key.into(),
-            supervisor_id: supervisor.into(),
-            instance_id: instance.into(),
-        }
-    }
-
-    #[test]
-    fn input_rule_reserves_once_and_rejects_ambiguous_replacement() {
-        let mut store = MemoryStore::default();
-        let mut waiting = Vec::new();
-        let (first, _) = resolve_intent(
-            &mut store,
-            &mut waiting,
-            ("client", "key"),
-            intent("supervisor-1", "instance-1", "operation-1"),
-        )
-        .unwrap();
-        assert_eq!(first, "operation-1");
-        let (repeated, _) = resolve_intent(
-            &mut store,
-            &mut waiting,
-            ("client", "key"),
-            intent("supervisor-1", "instance-1", "unused"),
-        )
-        .unwrap();
-        assert_eq!(repeated, first);
-
-        let error = resolve_intent(
-            &mut store,
-            &mut waiting,
-            ("client", "key"),
-            intent("supervisor-2", "instance-2", "unused"),
-        )
-        .unwrap_err();
-        assert_eq!(errors::kind(&error), ErrorKind::ResyncRequired);
-        // Only the first wrote: a retry finds the intent and records nothing.
-        assert_eq!(store.input_writes, [(0, true)]);
-
-        let mut supervisor = FakeSupervisor {
-            responses: VecDeque::from([Ok(Response::Accepted { bytes: 4 })]),
-            ..FakeSupervisor::default()
-        };
-        let response = call_supervisor(
-            &mut supervisor,
-            Request::Input {
-                instance_id: "instance-1".into(),
-                bytes: "SAFE".into(),
-                operation_key: first,
-                fingerprint: "fingerprint".into(),
-            },
-        )
-        .unwrap();
-        assert!(matches!(response, Response::Accepted { bytes: 4 }));
-        assert_eq!(supervisor.requests.len(), 1);
-    }
-
-    #[test]
-    fn the_outcomes_that_wait_are_recorded_with_the_intent_of_the_next_input() {
-        let mut store = MemoryStore::default();
-        let mut waiting = vec![
-            Waiting::for_test("a", "op-a", 0),
-            Waiting::for_test("b", "op-b", 0),
-        ];
-
-        let (_, recorded) = resolve_intent(
-            &mut store,
-            &mut waiting,
-            ("client", "c"),
-            intent("supervisor", "instance", "op-c"),
-        )
-        .unwrap();
-
-        // One write for the two outcomes and the new intent, and the supervisor may now forget
-        // the operations whose outcome it carried.
-        assert_eq!(store.input_writes, [(2, true)]);
-        assert_eq!(recorded, ["op-a", "op-b"]);
-        assert!(waiting.is_empty());
-
-        // A retry of an input that is still waiting for its outcome finds its intent: no write,
-        // and the outcomes that wait stay.
-        let mut waiting = vec![Waiting::for_test("d", "op-d", 0)];
-        let (found, recorded) = resolve_intent(
-            &mut store,
-            &mut waiting,
-            ("client", "c"),
-            intent("supervisor", "instance", "unused"),
-        )
-        .unwrap();
-        assert_eq!(found, "op-c");
-        assert!(recorded.is_empty());
-        assert_eq!(waiting.len(), 1);
-        assert_eq!(store.input_writes.len(), 1);
-    }
-}
+mod tests;

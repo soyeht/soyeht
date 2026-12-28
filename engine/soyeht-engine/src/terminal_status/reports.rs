@@ -22,6 +22,16 @@ impl Kind {
     }
 }
 
+/// The state a harness's live reports currently give, for typing into a hand-started harness
+/// (contract 29, H2–H5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LiveReport {
+    Idle,
+    Blocked,
+    Working,
+    Error,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum State {
     Working,
@@ -122,6 +132,27 @@ impl Reports {
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &Report> {
         self.0.iter()
+    }
+
+    /// What the live reports say the harness does, and the sequence number of the deciding report.
+    pub(super) fn live_state(&self) -> Option<(LiveReport, u64)> {
+        if let Some(at) = self
+            .0
+            .iter()
+            .filter(|report| matches!(report.state, State::Blocked(_)))
+            .map(|report| report.at)
+            .max()
+        {
+            return Some((LiveReport::Blocked, at));
+        }
+        let root = self.0.iter().find(|report| report.id.is_empty())?;
+        let state = match root.state {
+            State::Idle | State::Done => LiveReport::Idle,
+            State::Working => LiveReport::Working,
+            State::Error => LiveReport::Error,
+            State::Blocked(_) | State::Clear => return None,
+        };
+        Some((state, root.at))
     }
 
     /// What the reports that hold say the pane does; `None` when they say nothing. A `blocked`

@@ -159,6 +159,39 @@ pub(super) const KNOWN: [Known; 6] = [
     },
 ];
 
+/// Systems on which a harness started by hand may be typed into (contract 29, section 6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum System {
+    Linux,
+    MacOs,
+    Other,
+}
+
+impl System {
+    pub(crate) const CURRENT: Self = if cfg!(target_os = "linux") {
+        Self::Linux
+    } else if cfg!(target_os = "macos") {
+        Self::MacOs
+    } else {
+        Self::Other
+    };
+}
+
+/// `(harness_id, system)` pairs where typing into a hand-started harness is enabled.
+const HAND_STARTED_ENABLED: &[(&str, System)] = &[
+    (registry_id(0), System::Linux),
+    (registry_id(0), System::MacOs),
+    (registry_id(1), System::Linux),
+    (registry_id(1), System::MacOs),
+    (registry_id(3), System::Linux),
+    (registry_id(3), System::MacOs),
+];
+
+/// Whether typing into a hand-started `harness_id` is enabled on `system`.
+pub(super) fn hand_started_enabled(harness_id: &str, system: System) -> bool {
+    HAND_STARTED_ENABLED.contains(&(harness_id, system))
+}
+
 /// Programs a harness may be started through, or hosted by: they are looked through, never
 /// taken for the harness. A shell is what a terminal pane runs; the others start a program for
 /// it. The console host of a Windows pane is among them.
@@ -193,6 +226,8 @@ pub(super) struct Matched<'a> {
     file: &'a str,
     /// Whether it is such a script.
     is_script: bool,
+    /// Whether a shell or launcher in the foreground group sits above this harness.
+    pub(super) through_shell: bool,
 }
 
 impl Matched<'_> {
@@ -279,6 +314,7 @@ pub(super) fn identify<'a>(
         program,
         file,
         is_script: false,
+        through_shell: false,
     };
     let file = executable.or(launch)?;
     if let Some(known) = KNOWN
@@ -352,7 +388,10 @@ pub(super) fn pick<'a>(
         if !reachable {
             continue;
         }
-        if let Some(matched) = identify(program, on_path) {
+        if let Some(mut matched) = identify(program, on_path) {
+            matched.through_shell = program
+                .parent_pid
+                .is_some_and(|parent| open.contains(&parent));
             return Some(matched);
         }
         if is_launcher(program) {

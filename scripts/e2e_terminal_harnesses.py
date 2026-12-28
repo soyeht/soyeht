@@ -90,6 +90,8 @@ class Harness:
     opening: tuple = ()
     # What its screen shows once it takes a prompt.
     ready: str = ""
+    # What a person's own start of it needs here: the pinned archive holds the bare program.
+    by_hand: tuple = ()
     # The arguments that end what it leaves running when its pane's process is gone.
     leaves: tuple = ()
 
@@ -312,6 +314,8 @@ CODEX = Harness(
     new_session="/new",
     # It runs no hook of the launch before the person trusts it, once for a home.
     opening=(("hooks are new or changed", "2"), ("› 2. Trust all and continue", "\r")),
+    # Its background server runs only from a complete installation.
+    by_hand=("--no-daemon",),
     ready=f"{MODEL} default ·", release=Release(
         "0.179.0", "https://registry.npmjs.org/@openai/codex/-/codex-{version}-{name}.tgz",
         "package/vendor/{target}/bin/codex", {

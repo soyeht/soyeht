@@ -22,7 +22,13 @@ app, lists a terminal harness by the state it reports (contract 24, section 1.1)
 terminal pane before it answers the sender (R19), in the order of acceptance, with a bound for the pane and one for
 each sender (contract 08), and keeps it across a restart. On macOS and Linux it types the message into a harness
 that Soyeht started and whose turns and questions the hooks tell (R11, R12): at once when the harness waits, else at
-the turn's end or when the screen shows the empty prompt again (R16), one message for each turn (R20).
+the turn's end or when the screen shows the empty prompt again (R16), one message for each turn (R20). On macOS and
+Linux it also types into a harness started by hand in a verified shell (`zsh` 5.9+ or `bash` 5.3+, H10) when H2
+holds, with guarded writes (ADR 0205), the second foreground and screen check before Enter (H3), confirmation by a
+`working` report to `unconfirmed` or `needs_you` (H4), the sender reasons of H5, the limit of one write (H9: a
+longer text is refused with the limit in words before it is stored), and queued messages kept across
+exits for a later run of the same harness (Claude Code and Codex have prompt shapes and bracketed-paste proof;
+OpenCode stays held for lack of both).
 
 Three points of the built part are simpler than the rules below. A message is `delivered` at the first prompt hook
 after its Enter, without a comparison of the header (R22): any other input before that Enter withholds it. With no
@@ -31,9 +37,15 @@ one is `unconfirmed` too. The engine keeps no bit `drafted` (R13): before each p
 is empty, and never in the 2 seconds after an input. A screen that did not change is looked at again after 30
 seconds (R16).
 
-**Not built:** a harness started by hand (section 6) and one without turn hooks (R17), the hand-over at a turn's end
-(section 7), Paste and Dismiss (R18), the notes to the sender (R24), the retry (R22), typing and the check of H6 on
-Windows, and the rest of this contract.
+Two points of a harness started by hand are looser than its rules. No list of releases is kept (R15): a release
+that draws its input line in another way matches nothing, so its message waits. A shell started inside the pane's
+shell is not seen (H10): between it and the paste stands only the guarded write, which a harness that ends in that
+moment still passes.
+
+**Not built:** the hand-started reply line (H6), OpenCode's prompt shape and
+bracketed-paste proof, a Soyeht-started harness without turn hooks (R17), the hand-over at a turn's end (section 7),
+Paste and Dismiss (R18), the notes to the sender (R24), the retry (R22), typing and the check of H6 on Windows, and
+the rest of this contract.
 
 The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
 Each lands in `contracts/protocol.json` with the code that implements it, additively (ADR 0161;

@@ -1,0 +1,476 @@
+//! Typing stored terminal messages into a harness started by hand in a shell
+//! (contract 29, H2 to H5 and H10).
+
+use super::prompt::show_screen;
+use super::say_mail::{Mail, drain, draw_newest, stored, typed_now, with_header};
+use super::say_stand_in::{AT_PROMPT, entered, input, pasted, with_line};
+use super::*;
+use crate::{
+    terminal_foreground::{self, tests::program},
+    terminal_inbox,
+    test_panes::{Answering, Featured, read_of},
+};
+use soyeht_protocol::{AgentMessageDelivery, AgentMessageReason};
+use soyeht_ptyd::{
+    wire::{FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT, Foreground, Program, Request, Response},
+    wire_kind,
+};
+use soyeht_store::terminal_messages::TerminalMessageState as State;
+use std::sync::atomic::AtomicBool;
+
+fn claude_program(pid: u32) -> Vec<Program> {
+    vec![program(pid, "/nowhere/bin/claude", &["claude"])]
+}
+
+fn zsh_program(pid: u32) -> Vec<Program> {
+    vec![program(pid, "/bin/zsh", &["-zsh"])]
+}
+
+/// Stand-in supervisor for a hand-started terminal pane: serves `Foreground`, `Drain`, and
+/// `GuardedInput` (refusing when the expected process is not in front).
+#[derive(Clone)]
+struct GuardedTerminal {
+    instance_id: String,
+    programs: Arc<Mutex<Vec<Program>>>,
+    printed: Arc<Mutex<Vec<u8>>>,
+    typed: Arc<Mutex<Vec<u8>>>,
+    guarded_pids: Arc<Mutex<Vec<u32>>>,
+    drawn: Arc<AtomicUsize>,
+    refuse_next_guard: Arc<AtomicBool>,
+    /// If set, replaces `programs` right after the first paste completes.
+    swap_after_paste: Arc<Mutex<Option<Vec<Program>>>>,
+}
+
+impl GuardedTerminal {
+    fn link(rig: &mut Rig, features: &[&str], initial: Vec<Program>) -> Self {
+        let instance_id = rig.core.panes[&rig.pane]
+            .stored
+            .instance_id
+            .clone()
+            .unwrap();
+        let terminal = Self {
+            instance_id: instance_id.clone(),
+            programs: Arc::new(Mutex::new(initial)),
+            printed: Arc::default(),
+            typed: Arc::default(),
+            guarded_pids: Arc::default(),
+            drawn: Arc::default(),
+            refuse_next_guard: Arc::default(),
+            swap_after_paste: Arc::default(),
+        };
+        let held = terminal.clone();
+        let port = Answering(move |request| match request {
+            Request::Foreground { instance_ids } => {
+                let programs = held.programs.lock().unwrap().clone();
+                Ok(Response::Foregrounds(
+                    instance_ids
+                        .into_iter()
+                        .filter(|id| *id == held.instance_id)
+                        .map(|id| Foreground {
+                            instance_id: id,
+                            programs: programs.clone(),
+                            truncated: false,
+                        })
+                        .collect(),
+                ))
+            }
+            Request::Drain { from_seq, .. } => {
+                let bytes = std::mem::take(&mut *held.printed.lock().unwrap());
+                Ok(read_of(from_seq, &bytes))
+            }
+            Request::GuardedInput {
+                bytes,
+                expected_pid,
+                ..
+            } => {
+                let refused = held.refuse_next_guard.swap(false, Ordering::SeqCst);
+                let in_front = held
+                    .programs
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p.pid == expected_pid);
+                if refused || !in_front {
+                    return Err(soyeht_ptyd::Error::Remote {
+                        kind: wire_kind::FOREGROUND_CHANGED.into(),
+                        message: "foreground changed".into(),
+                    });
+                }
+                let decoded = STANDARD.decode(bytes).unwrap();
+                let count = decoded.len();
+                held.typed.lock().unwrap().extend_from_slice(&decoded);
+                held.guarded_pids.lock().unwrap().push(expected_pid);
+                if decoded.ends_with(b"\x1b[201~")
+                    && let Some(next) = held.swap_after_paste.lock().unwrap().take()
+                {
+                    *held.programs.lock().unwrap() = next;
+                }
+                Ok(Response::Accepted { bytes: count })
+            }
+            Request::Input { .. } => Ok(Response::Accepted { bytes: 0 }),
+            _ => Ok(Response::Ok),
+        });
+        let features = features.iter().map(|f| (*f).to_owned()).collect();
+        rig.core
+            .link_supervisor(Box::new(Featured(Box::new(port), features)));
+        terminal
+    }
+
+    fn set_programs(&self, programs: Vec<Program>) {
+        *self.programs.lock().unwrap() = programs;
+    }
+
+    fn typed(&self) -> String {
+        String::from_utf8(self.typed.lock().unwrap().clone()).unwrap()
+    }
+
+    fn draw(&self, rig: &mut Rig) {
+        draw_newest(rig, &self.typed(), &self.drawn);
+    }
+}
+
+struct HandScene {
+    rig: Rig,
+    mail: Mail,
+    terminal: GuardedTerminal,
+}
+
+impl HandScene {
+    fn new(pid: u32, features: &[&str], shell: (&str, Option<(u32, u32)>)) -> Self {
+        let mut rig = Rig::read_once();
+        // Hand-started: remove the Soyeht-started harness session.
+        rig.core.terminal_harnesses.remove(&rig.pane);
+        let terminal = GuardedTerminal::link(&mut rig, features, claude_program(pid));
+        let mail = Mail::new(&mut rig);
+        terminal_foreground::set_shell_for_test(&mut rig.core, &rig.pane, shell.0, shell.1);
+        show_screen(&mut rig, AT_PROMPT);
+        Self {
+            rig,
+            mail,
+            terminal,
+        }
+    }
+
+    fn ready(pid: u32) -> Self {
+        let mut scene = Self::new(
+            pid,
+            &[FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT],
+            ("/bin/zsh", Some((5, 9))),
+        );
+        scene.scan_front();
+        scene.report("state=idle:app=claude-code");
+        scene
+    }
+
+    fn scan_front(&mut self) {
+        self.rig.core.foreground_mut().note_output(&self.rig.pane);
+        self.rig
+            .core
+            .clients
+            .values_mut()
+            .for_each(|c| c.events = true);
+        self.rig.advance(2_000);
+        self.rig.core.advance_foreground().unwrap();
+        self.drain();
+    }
+
+    fn report(&mut self, body: &str) {
+        let seq = format!("\x1b]7501;{body}\x1b\\");
+        self.terminal
+            .printed
+            .lock()
+            .unwrap()
+            .extend_from_slice(seq.as_bytes());
+        self.rig.core.drain_terminal(&self.rig.pane).unwrap();
+        self.drain();
+    }
+
+    fn send(&mut self, text: &str, key: &str) -> Value {
+        self.try_send(text, key).unwrap()
+    }
+
+    fn try_send(&mut self, text: &str, key: &str) -> crate::errors::Result<Value> {
+        self.mail.send(&mut self.rig, text, key)
+    }
+
+    fn drain(&mut self) {
+        drain(&mut self.rig, |rig| self.terminal.draw(rig));
+    }
+}
+
+#[test]
+fn hand_started_types_when_idle_and_empty_and_working_report_makes_unconfirmed() {
+    let mut scene = HandScene::ready(40);
+    let id = &typed_now(&scene.send("hello", "k-1"));
+
+    scene.drain();
+    assert!(
+        scene
+            .terminal
+            .guarded_pids
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|&p| p == 40)
+    );
+    assert_eq!(stored(&scene.rig, id).state, State::Typed);
+
+    // A working report of pid 40 makes it `unconfirmed` (never `delivered`).
+    scene.report("state=working:app=claude-code");
+    assert_eq!(stored(&scene.rig, id).state, State::Unconfirmed);
+
+    // A second message waits for a new idle/done report told after the first Enter.
+    let second = scene.send("second", "k-2");
+    assert_eq!(second["delivery"], "waiting");
+    assert_eq!(second["reason"], "busy");
+    let second_id = second["messageId"].as_str().unwrap();
+    scene.drain();
+    assert_eq!(stored(&scene.rig, second_id).state, State::Queued);
+
+    show_screen(&mut scene.rig, AT_PROMPT);
+    scene.rig.advance(2_000);
+    scene.report("state=done:app=claude-code");
+    scene.drain();
+    let first = entered(&with_header(id, "hello"));
+    let both = first + &entered(&with_header(second_id, "second"));
+    assert_eq!(scene.terminal.typed(), both);
+    assert_eq!(stored(&scene.rig, second_id).state, State::Typed);
+}
+
+#[test]
+fn hand_started_does_not_type_while_working_or_blocked() {
+    let mut working = HandScene::ready(40);
+    working.report("state=working:app=claude-code");
+    let first = working.send("wait", "k-1");
+    assert_eq!(first["delivery"], "waiting");
+    assert_eq!(first["reason"], "busy");
+    let id = first["messageId"].as_str().unwrap();
+    working.drain();
+    assert_eq!(working.terminal.typed(), "");
+    assert_eq!(stored(&working.rig, id).state, State::Queued);
+
+    // Blocked report holds the message with `question`; clearing it lets the message type.
+    let mut blocked = HandScene::ready(40);
+    blocked.report("state=blocked:kind=permission:id=perm:app=claude-code");
+    let second = blocked.send("also wait", "k-2");
+    assert_eq!(second["delivery"], "waiting");
+    assert_eq!(second["reason"], "question");
+    let id2 = second["messageId"].as_str().unwrap();
+    blocked.drain();
+    assert_eq!(blocked.terminal.typed(), "");
+    assert_eq!(stored(&blocked.rig, id2).state, State::Queued);
+
+    blocked.report("state=clear:id=perm");
+    blocked.drain();
+    assert_eq!(stored(&blocked.rig, id2).state, State::Typed);
+}
+
+#[test]
+fn hand_started_does_not_type_when_another_program_is_in_front_at_read_or_guarded_write() {
+    // Case A: another program is in front at the foreground read before paste.
+    let mut scene = HandScene::ready(40);
+    scene.terminal.set_programs(zsh_program(7));
+    let first = scene.send("nope", "k-1");
+    let id1 = first["messageId"].as_str().unwrap();
+    scene.drain();
+    assert_eq!(scene.terminal.typed(), "");
+    assert_eq!(stored(&scene.rig, id1).state, State::Queued);
+
+    // Case B: guarded write itself is refused with `foreground_changed`: reverts to `queued`.
+    let mut scene = HandScene::ready(40);
+    scene
+        .terminal
+        .refuse_next_guard
+        .store(true, Ordering::SeqCst);
+    let second = scene.send("refused", "k-2");
+    let id2 = second["messageId"].as_str().unwrap();
+    scene.drain();
+    assert_eq!(scene.terminal.typed(), "");
+    assert_eq!(stored(&scene.rig, id2).state, State::Queued);
+}
+
+#[test]
+fn hand_started_draft_holds_the_message_until_cleared_and_quiet() {
+    let mut scene = HandScene::ready(40);
+    input(&mut scene.rig, b"draft", "k-draft");
+    show_screen(&mut scene.rig, &with_line("draft"));
+
+    let answer = scene.send("behind draft", "k-1");
+    assert_eq!(answer["delivery"], "waiting");
+    assert_eq!(answer["reason"], "draft");
+    let id = answer["messageId"].as_str().unwrap();
+
+    scene.rig.advance(2_000);
+    advance(&mut scene.rig.core).unwrap();
+    scene.drain();
+    assert_eq!(stored(&scene.rig, id).state, State::Queued);
+    assert_eq!(scene.terminal.typed(), "");
+
+    // Person clears the draft; after 2 s quiet look sees empty prompt and types.
+    input(&mut scene.rig, b"\x15", "k-clear");
+    show_screen(&mut scene.rig, AT_PROMPT);
+    scene.rig.advance(2_000);
+    advance(&mut scene.rig.core).unwrap();
+    scene.drain();
+    assert_eq!(stored(&scene.rig, id).state, State::Typed);
+}
+
+#[test]
+fn hand_started_withholds_enter_when_front_changes_after_paste() {
+    let mut scene = HandScene::ready(40);
+    *scene.terminal.swap_after_paste.lock().unwrap() = Some(zsh_program(7));
+
+    let answer = scene.send("no enter", "k-1");
+    let id = answer["messageId"].as_str().unwrap();
+    scene.drain();
+
+    let expected = with_header(id, "no enter");
+    assert_eq!(scene.terminal.typed(), pasted(&expected));
+    assert_eq!(stored(&scene.rig, id).state, State::NeedsYou);
+}
+
+#[test]
+fn hand_started_needs_you_without_working_report_then_unconfirmed_on_first_working_report() {
+    let mut scene = HandScene::ready(40);
+    let answer = scene.send("confirm me", "k-1");
+    let id = answer["messageId"].as_str().unwrap();
+    scene.drain();
+    assert_eq!(stored(&scene.rig, id).state, State::Typed);
+
+    // No working report within 8 s -> needs_you, never typed again.
+    scene.rig.advance(8_000);
+    advance(&mut scene.rig.core).unwrap();
+    scene.drain();
+    assert_eq!(stored(&scene.rig, id).state, State::NeedsYou);
+    let typed_once = scene.terminal.typed();
+
+    // First working report after that, with no input between -> unconfirmed.
+    scene.report("state=working:app=claude-code");
+    assert_eq!(stored(&scene.rig, id).state, State::Unconfirmed);
+    assert_eq!(scene.terminal.typed(), typed_once);
+}
+
+#[test]
+fn hand_started_messages_wait_when_harness_leaves_and_type_to_its_next_run() {
+    let mut scene = HandScene::ready(40);
+    scene.report("state=working:app=claude-code");
+    let answer = scene.send("for next run", "k-1");
+    let id = answer["messageId"].as_str().unwrap();
+    scene.drain();
+    assert_eq!(stored(&scene.rig, id).state, State::Queued);
+
+    // Harness leaves front: shell runs instead. Message stays queued (not closed).
+    scene.terminal.set_programs(zsh_program(7));
+    scene.scan_front();
+    advance(&mut scene.rig.core).unwrap();
+    assert_eq!(stored(&scene.rig, id).state, State::Queued);
+    let pane = scene.rig.core.panes[&scene.rig.pane].stored.pane.clone();
+    assert_eq!(
+        terminal_inbox::arrival(&scene.rig.core, &pane, false),
+        (
+            AgentMessageDelivery::Waiting,
+            Some(AgentMessageReason::NotRunning)
+        )
+    );
+
+    // A later run of the same harness (pid 41) starts and reports idle -> message types to pid 41.
+    // The report comes before the read that finds the run.
+    scene.terminal.set_programs(claude_program(41));
+    show_screen(&mut scene.rig, AT_PROMPT);
+    scene.report("state=idle:app=claude-code");
+    scene.scan_front();
+    let expected = with_header(id, "for next run");
+    assert_eq!(scene.terminal.typed(), entered(&expected));
+    assert_eq!(*scene.terminal.guarded_pids.lock().unwrap(), vec![41, 41]);
+    assert_eq!(stored(&scene.rig, id).state, State::Typed);
+
+    // Closing the pane closes remaining open messages.
+    let pane_id = scene.rig.pane.clone();
+    forget_pane(&mut scene.rig.core, &pane_id);
+    assert_eq!(stored(&scene.rig, id).state, State::Closed);
+}
+
+#[test]
+fn hand_started_unverified_shell_or_missing_guard_keeps_message_held() {
+    // Shell outside H10 (dash) -> held with `unverified`.
+    let mut dash = HandScene::new(
+        40,
+        &[FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT],
+        ("/bin/dash", None),
+    );
+    dash.scan_front();
+    dash.report("state=idle:app=claude-code");
+    let answer = dash.send("held by dash", "k-1");
+    assert_eq!(answer["delivery"], "held");
+    assert_eq!(answer["reason"], "unverified");
+    dash.drain();
+    assert_eq!(dash.terminal.typed(), "");
+
+    // Older bash 3.2 -> held with `unverified`.
+    let mut bash32 = HandScene::new(
+        40,
+        &[FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT],
+        ("/bin/bash", Some((3, 2))),
+    );
+    bash32.scan_front();
+    bash32.report("state=idle:app=claude-code");
+    let answer = bash32.send("held by bash 3.2", "k-2");
+    assert_eq!(answer["delivery"], "held");
+    assert_eq!(answer["reason"], "unverified");
+    bash32.drain();
+    assert_eq!(bash32.terminal.typed(), "");
+
+    // Supervisor without guarded write -> held with `by_hand`.
+    let mut unguarded = HandScene::new(40, &[FEATURE_FOREGROUND], ("/bin/zsh", Some((5, 9))));
+    unguarded.scan_front();
+    unguarded.report("state=idle:app=claude-code");
+    let answer = unguarded.send("no guard", "k-3");
+    assert_eq!(answer["delivery"], "held");
+    assert_eq!(answer["reason"], "by_hand");
+    unguarded.drain();
+    assert_eq!(unguarded.terminal.typed(), "");
+}
+
+/// After a restart no version is known, and nobody may list the panes while the message waits.
+#[cfg(unix)]
+#[test]
+fn the_shell_is_asked_its_version_while_a_message_waits() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut scene = HandScene::ready(40);
+    let folder = std::env::temp_dir().join(format!("sn-shell-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&folder).unwrap();
+    let shell = folder.join("zsh");
+    std::fs::write(&shell, "#!/bin/sh\necho 'zsh 5.9 (test)'\n").unwrap();
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let instance = scene.terminal.instance_id.clone();
+    let pane = scene.rig.pane.clone();
+    terminal_foreground::note_shell(&mut scene.rig.core, &pane, &instance, shell.to_str());
+
+    let answer = scene.send("after a restart", "k-1");
+    assert_eq!(answer["reason"], "unverified");
+    let id = answer["messageId"].as_str().unwrap();
+    scene.drain();
+    assert_eq!(scene.terminal.typed(), "");
+    // What the terminals run was read a moment ago, and the shell still has to be asked.
+    let asked = scene
+        .rig
+        .core
+        .after_foreground(|_| panic!("answered with no read"));
+    assert!(matches!(asked, Ok(Outcome::Offload(_))));
+
+    scene.scan_front();
+    let expected = with_header(id, "after a restart");
+    assert_eq!(scene.terminal.typed(), entered(&expected));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// What does not go to the terminal in one write could leave its end to the shell (H9).
+#[test]
+fn a_message_longer_than_one_write_to_a_hand_started_harness_is_refused() {
+    let mut scene = HandScene::ready(77);
+    let header = "[Plans \u{2192} Reviews \u{b7} m:ABCD]\n";
+    let most = terminal_inbox::HAND_STARTED_PASTE_BYTES - header.len() - 12;
+    let refused = scene.try_send(&"x".repeat(most + 1), "long").unwrap_err();
+    assert!(refused.to_string().contains(&most.to_string()), "{refused}");
+    scene.try_send(&"x".repeat(most), "fits").unwrap();
+}

@@ -2,13 +2,13 @@
 //! screen-checked machine as `pane.view.say` (contract 29, R11 to R22).
 
 use super::prompt::show_screen;
+use super::say_mail::{Mail, drain, stored, typed_now, with_header};
 use super::say_stand_in::{
-    AT_PROMPT, CLAUDE, Terminal, begin, entered, hook_says, input, pasted, started, turn_ends,
-    with_line, work,
+    AT_PROMPT, Terminal, begin, entered, hook_says, input, pasted, started, turn_ends, with_line,
+    work,
 };
 use super::*;
-use crate::{offload::Background, rendered_view::found_running, test_panes::insert_terminal_pane};
-use soyeht_protocol::{Actor, Role, TerminalHarness, method};
+use crate::rendered_view::found_running;
 use soyeht_store::terminal_messages::{self, StateChange, TerminalMessageState as State};
 
 const WORKING: &str =
@@ -19,9 +19,8 @@ const WORKING: &str =
 struct Scene {
     rig: Rig,
     hook: String,
-    sender: String,
+    mail: Mail,
     terminal: Terminal,
-    _sender_outbox: outbox::Receiver,
 }
 
 impl Scene {
@@ -33,75 +32,25 @@ impl Scene {
 
     fn just_started() -> Self {
         let (mut rig, hook, terminal) = started();
-        let workspace = rig.core.panes[&rig.pane].stored.pane.workspace_id.clone();
-        {
-            let pane = &mut rig.core.panes.get_mut(&rig.pane).unwrap().stored.pane;
-            pane.name = "Reviews".into();
-            pane.terminal_harness = Some(TerminalHarness {
-                id: CLAUDE.into(),
-                name: "Claude".into(),
-                version: None,
-            });
-        }
-        let dir = rig.core.directory.clone();
-        let plans = insert_terminal_pane(&mut rig.core, &dir, "Plans", false);
-        rig.core
-            .panes
-            .get_mut(&plans)
-            .unwrap()
-            .stored
-            .pane
-            .workspace_id = workspace;
-        let (tx, rx) = outbox::channel();
-        let sender = rig.core.connect(true, false, tx).unwrap();
-        let client = rig.core.clients.get_mut(&sender).unwrap();
-        client.scope = format!("agent:{plans}");
-        client.actor = Some(Actor {
-            role: Role::Agent,
-            client: "test".into(),
-            device_id: None,
-            pane_id: Some(plans),
-        });
-        rig.core.background = Background::default();
+        let mail = Mail::new(&mut rig);
         Self {
             rig,
             hook,
-            sender,
+            mail,
             terminal,
-            _sender_outbox: rx,
         }
     }
 
     fn send(&mut self, text: &str, key: &str) -> Value {
-        let params = json!({
-            "targetPaneId": self.rig.pane,
-            "text": text,
-            "idempotencyKey": key,
-        });
-        self.rig
-            .core
-            .agent_peer_method(&self.sender, method::AGENT_MESSAGE, &params)
-            .unwrap()
+        self.mail.send(&mut self.rig, text, key).unwrap()
     }
 
-    /// Runs background steps until idle, letting the stand-in terminal draw each paste.
     fn drain(&mut self) {
-        for _ in 0..500 {
-            self.terminal.draw(&mut self.rig);
-            self.rig.core.apply_background();
-            if !self.rig.core.background.has_work() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(2));
-        }
-        panic!("background work did not finish");
+        drain(&mut self.rig, |rig| self.terminal.draw(rig));
     }
 
     fn stored(&self, label: &str) -> terminal_messages::TerminalMessage {
-        let id = label.strip_prefix("m:").unwrap_or(label);
-        terminal_messages::received(&self.rig.core.store, &self.rig.pane, id)
-            .unwrap()
-            .unwrap()
+        stored(&self.rig, label)
     }
 
     /// Runs the tick `ms` later, and the work it starts.
@@ -131,13 +80,10 @@ impl Scene {
 #[test]
 fn a_message_is_typed_at_once_when_idle_with_the_header_and_confirmed_by_prompt_hook() {
     let mut scene = Scene::new();
-    let answer = scene.send("hello", "k-1");
-    assert_eq!(answer["delivery"], "typing_now");
-    assert!(answer.get("reason").is_none());
-    let id = answer["messageId"].as_str().unwrap();
+    let id = &typed_now(&scene.send("hello", "k-1"));
 
     scene.drain();
-    let expected = format!("[Plans → Reviews · {id}]\nhello");
+    let expected = with_header(id, "hello");
     assert_eq!(scene.terminal.typed(), entered(&expected));
     assert_eq!(scene.stored(id).state, State::Typed);
     assert!(scene.stored(id).input_key.is_some());
@@ -160,7 +106,7 @@ fn a_message_waits_during_a_turn_is_typed_at_its_end_and_unconfirmed_after_eight
     assert!(scene.untouched(id));
 
     scene.turn_ends_at(AT_PROMPT);
-    let expected = format!("[Plans → Reviews · {id}]\nafter turn");
+    let expected = with_header(id, "after turn");
     assert_eq!(scene.terminal.typed(), entered(&expected));
     assert_eq!(scene.stored(id).state, State::Typed);
 
@@ -190,7 +136,7 @@ fn a_prompt_hook_that_overtakes_the_end_of_the_write_still_confirms() {
     let mut scene = Scene::new();
     let answer = scene.send("quick", "k-1");
     let id = answer["messageId"].as_str().unwrap();
-    let expected = entered(&format!("[Plans → Reviews · {id}]\nquick"));
+    let expected = entered(&with_header(id, "quick"));
     for _ in 0..500 {
         scene.terminal.draw(&mut scene.rig);
         if scene.terminal.typed() == expected {
@@ -224,7 +170,7 @@ fn two_messages_are_typed_in_order_one_per_turn() {
     assert_eq!(first["delivery"], "typing_now");
     let first_id = first["messageId"].as_str().unwrap();
     scene.drain();
-    let first_text = format!("[Plans → Reviews · {first_id}]\nfirst");
+    let first_text = with_header(first_id, "first");
     assert_eq!(scene.terminal.typed(), entered(&first_text));
 
     let second = scene.send("second", "k-2");
@@ -241,7 +187,7 @@ fn two_messages_are_typed_in_order_one_per_turn() {
     assert_eq!(scene.stored(second_id).state, State::Queued);
 
     scene.turn_ends_at(AT_PROMPT);
-    let second_text = format!("[Plans → Reviews · {second_id}]\nsecond");
+    let second_text = with_header(second_id, "second");
     assert_eq!(
         scene.terminal.typed(),
         entered(&first_text) + &entered(&second_text)
@@ -272,7 +218,7 @@ fn a_draft_holds_the_message_and_deleting_it_lets_it_go_with_no_new_turn() {
 
     // 2 s after the last key, the screen shows the empty prompt and the message is typed.
     scene.later(1_000);
-    let expected = format!("[Plans → Reviews · {id}]\nqueued behind draft");
+    let expected = with_header(id, "queued behind draft");
     assert_eq!(
         scene.terminal.typed(),
         format!("draft\x15{}", entered(&expected))
@@ -324,7 +270,7 @@ fn a_key_between_the_paste_and_the_enter_gives_needs_you_and_no_enter() {
     let key_offload = key_offload.expect("paste never reached the terminal");
     let apply = work(&mut scene.rig, key_offload);
     apply(&mut scene.rig);
-    let expected = format!("[Plans → Reviews · {id}]\ninterrupted");
+    let expected = with_header(id, "interrupted");
     assert_eq!(scene.terminal.typed(), pasted(&expected) + "x");
     assert_eq!(scene.stored(id).state, State::NeedsYou);
 }
@@ -375,7 +321,7 @@ fn a_restart_in_typing_gives_needs_you_and_a_queued_message_types_when_found_at_
     *scene.rig.core.rendered_views_mut() = Default::default();
     scene.rig.core.watch = Default::default();
     scene.rig.core.watch.pretend_active();
-    reconcile_on_restart(&mut scene.rig.core);
+    inbox::reconcile_on_restart(&mut scene.rig.core);
     found_running(&mut scene.rig.core, &scene.rig.pane);
 
     assert_eq!(scene.stored(typing_id).state, State::NeedsYou);
@@ -391,7 +337,7 @@ fn a_restart_in_typing_gives_needs_you_and_a_queued_message_types_when_found_at_
         scene.drain();
         scene.rig.advance(look::LOOK_AFTER_MS);
     }
-    let expected = format!("[Plans → Reviews · {queued_id}]\nstill queued");
+    let expected = with_header(queued_id, "still queued");
     assert_eq!(scene.terminal.typed(), entered(&expected));
     assert_eq!(scene.stored(queued_id).state, State::Typed);
     assert_eq!(scene.stored(typing_id).state, State::NeedsYou);

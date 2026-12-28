@@ -47,7 +47,7 @@ pub(crate) fn found(core: &mut Core, pane_id: &str) {
 }
 
 fn watched(core: &Core, pane_id: &str, now: i64) -> bool {
-    say::has_waiting(core, pane_id)
+    say::inbox::has_waiting(core, pane_id)
         || core
             .rendered_views()
             .entries
