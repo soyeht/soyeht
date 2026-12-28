@@ -7,9 +7,9 @@ import Testing
 /// A pane's views follow that pane alone. Each test reads what a view body reads and says whether
 /// a change made the body run again, so no window is involved.
 
-private func agentPane(_ id: String) -> Pane {
+private func agentPane(_ id: String, workspaceId: String = "w") -> Pane {
   Pane(
-    paneId: id, workspaceId: "w", name: id, cwd: "/tmp", mode: .agent, state: .working,
+    paneId: id, workspaceId: workspaceId, name: id, cwd: "/tmp", mode: .agent, state: .working,
     source: .protocol, confidence: 1, phrase: "", generation: 1, cols: 80, rows: 24, record: true)
 }
 
@@ -182,4 +182,99 @@ private func chunk(_ paneId: String, _ text: String) throws -> JsonValue {
   client.agentPaneShown(viewer, "a", true)
   await Task.yield()
   #expect(reads == 2, "what the read brought is not read again")
+}
+
+@MainActor private final class ObservationFlag { var fired = false }
+
+@MainActor private func watch(_ read: @MainActor () -> Void) -> ObservationFlag {
+  let flag = ObservationFlag()
+  withObservationTracking(read) { MainActor.assumeIsolated { flag.fired = true } }
+  return flag
+}
+
+@MainActor private func twoWorkspacesClient(
+  _ name: String
+) throws -> (EngineClient, Workspace, TaskKey, TaskKey) {
+  let client = EngineClient(socket: "/tmp/sn-pane-invalidation/\(name).sock")
+  client.connected = true
+  let open = Workspace(workspaceId: "open", name: "Open", path: "/tmp", layout: .null)
+  let closed = Workspace(workspaceId: "closed", name: "Closed", path: "/tmp", layout: .null)
+  client.upsertWorkspace(open)
+  client.upsertWorkspace(closed)
+  let empty = try JsonValue.object([
+    "items": .array([]), "userDirectory": .string("/tmp/skills"),
+  ]).decoded(SkillsListResult.self)
+  client.slashSources.skills[""] = empty
+  client.slashSources.skills["open"] = empty
+  client.slashSources.skills["closed"] = empty
+  let openTask = TaskKey(workspaceId: "open", taskId: "WS-1")
+  let closedTask = TaskKey(workspaceId: "closed", taskId: "WS-1")
+  client.taskCommentDrafts[openTask] = "keep"
+  client.taskCommentDrafts[closedTask] = "drop"
+  return (client, open, openTask, closedTask)
+}
+
+@MainActor @Test func aClosedWorkspaceLeavesNothingInItsStores() async throws {
+  let (client, _, openTask, closedTask) = try twoWorkspacesClient("closed-ws")
+  client.upsertPane(agentPane("c1", workspaceId: "closed"))
+  let panesFlag = watch { _ = client.panes(in: "closed") }
+  let outlinesFlag = watch { _ = client.outlinedPanes(in: "closed") }
+  let attentionFlag = watch { _ = client.agentAttention(in: "closed") }
+
+  client.applyWorkspaceClosed(.object(["workspaceId": .string("closed")]))
+
+  #expect(panesFlag.fired && outlinesFlag.fired && attentionFlag.fired)
+  #expect(client.slashSources.skills["closed"] == nil)
+  #expect(client.slashSources.skills[""] != nil && client.slashSources.skills["open"] != nil)
+  #expect(client.taskCommentDrafts[closedTask] == nil)
+  #expect(client.taskCommentDrafts[openTask] == "keep")
+
+  var askedWorkspaces: [String?] = []
+  client.requestStub = { method, params in
+    if method == .skillsList { askedWorkspaces.append(params["workspaceId"].string) }
+    return .object(["items": .array([]), "userDirectory": .string("/tmp/skills")])
+  }
+  try client.applySlashEvent(
+    .skillsChanged,
+    .object([
+      "eventId": .string("1"), "at": .string("2026-12-27T00:00:00Z"), "scope": .string("user"),
+    ]))
+  await settle { askedWorkspaces.count >= 2 }
+  #expect(!askedWorkspaces.contains("closed"))
+  #expect(askedWorkspaces.contains(nil) && askedWorkspaces.contains("open"))
+}
+
+@MainActor @Test func anEmptyOpenWorkspaceStillTellsItsReaderAfterASnapshot() throws {
+  let (client, open, openTask, closedTask) = try twoWorkspacesClient("empty-ws")
+  client.slashSources.commands["gone"] = []
+  client.agentPanes.markStale("ghost")
+
+  let outlinesFlag = watch { _ = client.outlinedPanes(in: "open") }
+  let attentionFlag = watch { _ = client.agentAttention(in: "open") }
+
+  try client.receive(
+    message: .object([
+      "jsonrpc": .string("2.0"),
+      "method": .string(EventName.stateSnapshotPart.rawValue),
+      "params": .object([
+        "snapshotId": .string("s1"), "index": .integer(0), "of": .integer(1),
+        "section": .string("workspaces"), "data": .array([try .encoded(open)]),
+      ]),
+    ]))
+  try client.applySnapshot(
+    .object(["snapshotId": .string("s1"), "parts": .integer(1), "cursor": .string("1")]))
+
+  #expect(!outlinesFlag.fired && !attentionFlag.fired)
+  #expect(client.slashSources.skills["closed"] == nil && client.slashSources.skills[""] != nil)
+  #expect(client.slashSources.commands["gone"] == nil)
+  #expect(client.taskCommentDrafts[closedTask] == nil)
+  #expect(client.taskCommentDrafts[openTask] == "keep")
+  #expect(!client.agentPanes.isStale("ghost"))
+
+  let openPanes = watch { _ = client.panes(in: "open") }
+  client.paneStore.retainWorkspaces(["open"])
+  #expect(!openPanes.fired)
+
+  client.upsertPane(agentPane("p", workspaceId: "open"))
+  #expect(openPanes.fired && outlinesFlag.fired && attentionFlag.fired)
 }

@@ -632,9 +632,11 @@ public final class EngineClient {
     #endif
     let previousOrder = self.workspaces.map(\.workspaceId)
     self.workspaces = workspaces
-    paneLayouts.retainOnly(workspaceIds: Set(workspaces.map(\.workspaceId)))
+    let workspaceIds = Set(workspaces.map(\.workspaceId))
     let paneIds = Set(panes.map(\.paneId))
-    workspaceReturns.retain(workspaceIds: Set(workspaces.map(\.workspaceId)), paneIds: paneIds)
+    paneLayouts.retainOnly(workspaceIds: workspaceIds)
+    workspaceReturns.retain(workspaceIds: workspaceIds, paneIds: paneIds)
+    retainSnapshot(workspaceIds: workspaceIds, paneIds: paneIds)
     for workspace in workspaces { synchronizePaneLayout(workspace) }
     try applyAgentSnapshot(sections, panes: panes)
     try applyTaskSnapshot(sections, panes: panes)

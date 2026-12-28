@@ -77,7 +77,25 @@ extension EngineClient {
     projectTrust.forget(workspaceId)
     avatars.forget(workspaceId)
     workspaceReturns.forget(workspaceId: workspaceId)
+    paneStore.forgetWorkspace(workspaceId)
+    attentionTracker.forgetWorkspace(workspaceId)
+    slashSources.forgetWorkspace(workspaceId)
+    for key in taskCommentDrafts.keys where key.workspaceId == workspaceId {
+      taskCommentDrafts.removeValue(forKey: key)
+    }
   }
+
+  /// Forgets the workspaces and panes a snapshot no longer has. One that is open and has no pane
+  /// stays: a view on the screen reads it.
+  func retainSnapshot(workspaceIds: Set<String>, paneIds: Set<String>) {
+    paneStore.retainWorkspaces(workspaceIds)
+    attentionTracker.retainWorkspaces(workspaceIds)
+    slashSources.retainOnly(workspaceIds: workspaceIds, paneIds: paneIds)
+    for key in taskCommentDrafts.keys where !workspaceIds.contains(key.workspaceId) {
+      taskCommentDrafts.removeValue(forKey: key)
+    }
+  }
+
   /// Forgets a pane and everything this client kept for it. When it was selected, the selection
   /// moves to the pane to return to in the workspace on screen, or to none: never to a pane of
   /// another workspace, which the person cannot see.
@@ -106,7 +124,7 @@ extension EngineClient {
     agentTranscriptRevisions.removeValue(forKey: paneId)
     agentSessionStarts.removeValue(forKey: paneId)
     agentTranscriptLoadsInFlight.removeValue(forKey: paneId)
-    slashSources.commands.removeValue(forKey: paneId)
+    slashSources.forgetPane(paneId)
     discardEditorPane(paneId)
     discardWritingPane(paneId)
     discardWebPane(paneId)

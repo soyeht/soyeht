@@ -139,6 +139,10 @@ public final class AgentPromptDrafts {
     for paneId in elicitations.keys where !paneIds.contains(paneId) {
       elicitations.removeValue(forKey: paneId)
     }
+    staged = staged.filter { paneIds.contains($0.key) }
+    carets = carets.filter { paneIds.contains($0.key) }
+    composersWithFocus.formIntersection(paneIds)
+    left.formIntersection(paneIds)
     if removed { noteChanged() }
   }
 

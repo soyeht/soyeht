@@ -172,6 +172,20 @@ final class PaneStore {
     refreshOutline(of: removed.workspaceId)
   }
 
+  /// A workspace that is gone: its readers are told, and the store keeps nothing of it.
+  func forgetWorkspace(_ workspaceId: String) {
+    byWorkspace.removeValue(forKey: workspaceId)?.panes = []
+    outlines.removeValue(forKey: workspaceId)?.panes = []
+  }
+
+  /// Drops workspaces absent from a snapshot; empty open workspaces keep their slices.
+  func retainWorkspaces(_ workspaceIds: Set<String>) {
+    for workspaceId in Set(byWorkspace.keys).union(outlines.keys)
+    where !workspaceIds.contains(workspaceId) {
+      forgetWorkspace(workspaceId)
+    }
+  }
+
   /// A pane that is gone: its readers are told, and the store keeps nothing of it.
   private func forget(_ paneId: String) {
     boxes[paneId]?.pane = nil

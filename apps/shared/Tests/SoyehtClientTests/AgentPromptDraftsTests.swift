@@ -198,6 +198,32 @@ func makeDraftFolder() throws -> URL {
 @MainActor @Test func aSnapshotOfOneMacLeavesTheDraftsAPhoneHasForAnother() {
   let drafts = AgentPromptDrafts()
   drafts.set("for the other Mac", for: "elsewhere")
+  let caret = drafts.caret(for: "elsewhere")
+  let files = drafts.attachments(for: "elsewhere", linkHostFiles: false)
+  drafts.keepFocus(true, for: "elsewhere", selected: true)
   drafts.retainOnly(["here"])
   #expect(drafts.text(for: "elsewhere") == "for the other Mac")
+  #expect(drafts.caret(for: "elsewhere") === caret)
+  #expect(drafts.attachments(for: "elsewhere", linkHostFiles: false) === files)
+  #expect(drafts.hadFocus("elsewhere"))
+}
+
+@MainActor @Test func retainOnlyDropsCaretAttachmentsAndFocusOfGonePanes() async throws {
+  try await withDraftFolder { folder, _ in
+    let drafts = openDrafts(in: folder)
+    let aliveCaret = drafts.caret(for: "alive")
+    let goneCaret = drafts.caret(for: "gone")
+    let aliveFiles = drafts.attachments(for: "alive", linkHostFiles: false)
+    let goneFiles = drafts.attachments(for: "gone", linkHostFiles: false)
+    drafts.keepFocus(true, for: "alive", selected: true)
+    drafts.keepFocus(true, for: "gone", selected: true)
+
+    drafts.retainOnly(["alive"])
+
+    #expect(drafts.caret(for: "alive") === aliveCaret)
+    #expect(drafts.caret(for: "gone") !== goneCaret)
+    #expect(drafts.attachments(for: "alive", linkHostFiles: false) === aliveFiles)
+    #expect(drafts.attachments(for: "gone", linkHostFiles: false) !== goneFiles)
+    #expect(drafts.hadFocus("alive") && !drafts.hadFocus("gone"))
+  }
 }
