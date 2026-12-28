@@ -18,7 +18,7 @@ pub struct Chord<'a> {
     pub control: bool,
     pub alt: bool,
     pub shift: bool,
-    /// The Command key of the Mac.
+    /// The Command key of the Mac; the Windows (Super) key elsewhere, which belongs to the system.
     pub platform: bool,
 }
 
@@ -83,6 +83,10 @@ pub fn action(chord: &Chord) -> Option<Action> {
     // Control and Alt together are AltGr on Windows, and what it types comes through the
     // platform's text input (`types_text`): never a shortcut, in a field or an editor.
     if chord.control && chord.alt && !chord.platform {
+        return None;
+    }
+    // Off the Mac this is the key of the system's own shortcuts, not a Command key.
+    if chord.platform && !cfg!(target_os = "macos") {
         return None;
     }
     match chord.key {
@@ -251,10 +255,11 @@ mod tests {
         };
         assert_eq!(
             action(&mac_line),
-            Some(Action::Move {
+            cfg!(target_os = "macos").then_some(Action::Move {
                 motion: Motion::LineEnd,
                 extend: false
-            })
+            }),
+            "Command moves by a line; the Windows key is not the editor's"
         );
         assert_eq!(
             action(&command("home")),
@@ -291,7 +296,8 @@ mod tests {
                 platform: true,
                 ..press(key, Some(key))
             };
-            assert_eq!(action(&mac), Some(wanted), "{key}");
+            let on_mac = cfg!(target_os = "macos");
+            assert_eq!(action(&mac), on_mac.then_some(wanted), "{key}");
         }
         let zoom = Chord {
             shift: true,

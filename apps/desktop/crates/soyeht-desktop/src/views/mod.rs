@@ -317,6 +317,11 @@ impl Workbench {
     }
 }
 
+/// Picks the singular or plural wording for `count`.
+pub(super) fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
+    if count == 1 { one } else { many }
+}
+
 /// What the stage says when the connection is not up, and so there is nothing else to show. A
 /// live connection with no workspace shows the welcome instead.
 pub(crate) fn connection_hint(connection: &Connection) -> Option<&'static str> {

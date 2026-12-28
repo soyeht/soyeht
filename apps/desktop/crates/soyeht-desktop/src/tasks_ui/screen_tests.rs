@@ -204,3 +204,32 @@ fn the_keyboard_opens_a_task_and_the_menu_of_its_state(cx: &mut TestAppContext) 
     window.run_until_parked();
     assert!(workbench.read_with(window, |this, _| this.tasks_ui.selected.is_none()));
 }
+
+#[gpui::test]
+fn task_detail_shows_pending_status_until_detail_arrives(cx: &mut TestAppContext) {
+    let wb = testing::window(cx, false);
+    wb.update(cx, |this, cx| {
+        setup(this, cx);
+        this.open_tasks(cx);
+        this.open_task("a", "WS-1", cx);
+    });
+    let window = testing::draw(cx, &wb);
+    assert!(window.debug_bounds("task-detail-pending").is_some());
+    assert!(window.debug_bounds("task-subitems").is_none());
+    assert!(window.debug_bounds("task-reviewer-findings").is_none());
+    wb.update(window, |this, cx| {
+        let task = this.state.task("a", "WS-1").unwrap().clone();
+        let detail = testing::typed(json!({
+            "task": task, "subitems": [], "comments": [], "attempts": [], "history": []
+        }));
+        testing::tell(
+            this,
+            vec![Event::Task(TaskUpdate::Detail(Box::new(detail)))],
+            cx,
+        );
+    });
+    window.run_until_parked();
+    assert!(window.debug_bounds("task-detail-pending").is_none());
+    assert!(window.debug_bounds("task-subitems").is_some());
+    assert!(window.debug_bounds("task-reviewer-findings").is_some());
+}

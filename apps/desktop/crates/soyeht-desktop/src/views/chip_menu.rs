@@ -68,7 +68,8 @@ pub(super) fn header_mode_chip(
         pane_id: pane.pane_id.clone(),
         config_id: chip.config_id.clone(),
     };
-    let open = wb.menus.is_open(&menu);
+    let enabled = wb.config_enabled(pane);
+    let open = wb.popup_open(&menu, enabled, cx);
     let choices: Vec<(String, String, bool)> = chip
         .modes
         .iter()
@@ -89,7 +90,6 @@ pub(super) fn header_mode_chip(
     } else {
         palette.secondary
     };
-    let enabled = wb.config_enabled(pane);
     let frame = header_chip(id("pane-mode", &pane.pane_id), chip.help.clone(), palette);
     let button = toggles_menu(frame.flex_none(), enabled, palette, menu, cx)
         .child(icon(

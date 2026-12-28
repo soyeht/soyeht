@@ -98,7 +98,7 @@ impl Workbench {
                 )
                 .on_click(acting(cx, workspace_id, Workbench::toggle_ignored)),
             )
-            .child(
+            .children(active.is_some().then(|| {
                 icon_button(
                     id("editor-reveal", workspace_id),
                     Icon::Compass,
@@ -106,8 +106,9 @@ impl Workbench {
                     "Reveal the active file",
                     palette,
                 )
-                .on_click(acting(cx, owner, Workbench::reveal_in_tree)),
-            );
+                .debug_selector(|| "editor-reveal".to_owned())
+                .on_click(acting(cx, owner, Workbench::reveal_in_tree))
+            }));
         let list = div()
             .id(id("editor-files", owner))
             .flex_1()
@@ -216,5 +217,21 @@ impl Workbench {
                     .child(SharedString::from(node.name.clone())),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{destination::Destination, workbench::machines::testing};
+
+    #[gpui::test]
+    fn reveal_button_is_drawn_only_when_a_file_is_open(cx: &mut gpui::TestAppContext) {
+        let wb = testing::window(cx, false);
+        wb.update(cx, |this, cx| {
+            this.select_destination(Destination::Editor, cx)
+        });
+        assert!(!testing::draws(cx, &wb, "editor-reveal"));
+        let open = super::super::editor_tabs::tests::open_editor(cx);
+        assert!(testing::draws(cx, &open, "editor-reveal"));
     }
 }

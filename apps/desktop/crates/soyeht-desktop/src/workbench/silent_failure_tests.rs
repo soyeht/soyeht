@@ -93,6 +93,37 @@ fn failed_web_navigation_reverts_address_bar_unless_typed_since(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn skill_and_loop_forms_clear_submitting_on_disconnect_and_reconnect(cx: &mut TestAppContext) {
+    let wb = testing::agent_window(cx);
+    wb.update(cx, |this, cx| {
+        let pane = this.state.pane("t").unwrap().clone();
+        this.begin_skill(cx);
+        let form = this.prefs.skill_form.as_ref().unwrap();
+        let (name, desc) = (form.name.clone(), form.description.clone());
+        name.update(cx, |f, cx| f.replace("review", cx));
+        desc.update(cx, |f, cx| f.replace("Checks", cx));
+        this.ensure_loop_form(&pane, cx);
+        let prompt = this.loop_form("t").unwrap().prompt.clone();
+        prompt.update(cx, |f, cx| f.replace("keep me", cx));
+        this.toggle_loop("t", cx);
+        for event in [
+            Event::Disconnected("lost".into()),
+            Event::Connected(testing::snapshot("agent")),
+        ] {
+            this.create_skill(cx);
+            this.apply_loop(&pane, cx);
+            assert!(this.prefs.skill_form.as_ref().unwrap().submitting.is_some());
+            assert!(this.loop_form("t").unwrap().submitting.is_some());
+            testing::tell(this, vec![event], cx);
+            assert!(this.prefs.skill_form.as_ref().unwrap().submitting.is_none());
+            assert!(this.loop_form("t").unwrap().submitting.is_none());
+            assert_eq!(name.read(cx).draft().text(), "review");
+            assert_eq!(prompt.read(cx).draft().text(), "keep me");
+        }
+    });
+}
+
+#[gpui::test]
 fn check_again_and_unwritable_preferences_report_in_banner(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("soyeht-pref-fail-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("client-preferences.json").join("blocked")).unwrap();

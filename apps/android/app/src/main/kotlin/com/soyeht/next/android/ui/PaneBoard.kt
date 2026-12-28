@@ -32,9 +32,14 @@ fun PaneBoard(model: AppModel, panes: List<PaneRow>, modifier: Modifier = Modifi
         }
         when {
             panes.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                if (Board.invitesToOpenAPane(model.overview?.link)) {
+                Board.emptyMessage(
+                    model.overview?.link,
+                    hasWorkspace = model.workspace != null,
+                    hasAnyPanes = model.workspace?.panes?.isNotEmpty() == true,
+                    destination = model.destination,
+                )?.let { message ->
                     Text(
-                        "No open panes. Open a pane on the computer to continue here.",
+                        message,
                         color = roles.secondary,
                         fontSize = LocalMetrics.current.paneBody.sp,
                         modifier = Modifier.padding(PaneInterior.phoneInset.dp),

@@ -119,7 +119,7 @@ to open the app reads the display name (`AppName`), so the iPhone names the Mac 
 no string names a build.
 
 On the new Mac app, choose “Pair iPhone or iPad”. On the
-device, choose “Scan Mac QR”. Compare fingerprints and allow access on the Mac.
+device, choose “Scan QR code”. Compare fingerprints and allow access on the Mac.
 Open a pane from the list.
 A paired iPhone or iPad is a full remote control of the Mac (owner decision,
 2026-09-26). Tap a terminal to type: the software keyboard has an Esc, Ctrl,
@@ -139,8 +139,9 @@ its panes side by side, arranged from the layout the Mac stores for the workspac
 they do not stack either they share one tab group. The board never edits the
 stored layout; a wider window shows the stored arrangement again. A tap on a pane
 focuses it (the accent outline), and the focused pane takes the keyboard. Each
-pane is an agent conversation, a terminal with input, or a web pane's “Open on the
-Mac”; an editor pane is shown on the Mac only. A workspace with one pane, or with a
+pane is an agent conversation, a terminal with input (or its conversation view
+when running a harness), or a web pane's “Open on the computer”; an editor pane
+is shown on the computer only. A workspace with one pane, or with a
 writing pane (the writing workspace arranges that pane and its companion itself),
 shows the selected pane alone, as before. The detail starts on the pane focused on
 the Mac. When the focused pane closes, focus moves to the nearest pane in the same
@@ -159,7 +160,8 @@ has a menu to open a pane in it, rename it or close it.
   already has, so the picker offers the folders the Mac works in, their sub-folders, and a
   path field; the Mac refuses a path that is not an existing folder. A folder that already
   has a workspace opens that one.
-- A pane closes from a swipe, the context menu of its row, or the button above the pane.
+- A pane closes from a swipe, the context menu of its row, or the button above the pane
+  (a writing document closes from its own menu instead of the toolbar button).
   Terminals, agents and web panes ask first (“The process in this pane will be
   terminated.”); a document asks only while it has unsaved changes. Closing a workspace
   asks when it holds panes, since they close with it; its folder is not touched. The Mac
@@ -205,12 +207,12 @@ The terminal menu (top right of a terminal pane) and a pinch change the text siz
 setting for every terminal between the limits of `paneLayout` in
 `contracts/design-tokens.json`.
 
-By default the iPad uses the size the pane already has and never reflows the Mac; a pane wider
-than the screen scrolls sideways. “Fit to this screen” in the same menu sizes the pane to the
-iPad instead, and “Use the Mac's size” asks for the size the pane had before the fit. The
-choice lasts until the app closes (ADR 0013). When the iPad is the only viewer, for example
-a pane the Mac made and no longer shows, the pane keeps the last size it had, which can look
-small; “Fit to this screen” fixes that.
+On a multi-pane board, a terminal follows the computer's size by default and scrolls sideways if
+wider than the card; on a single-pane screen, it fits to the device's screen by default. In the
+same menu, “Fit to this screen” sizes the pane to the device and “Use the computer's size” follows
+the computer's size instead. The choice lasts until the app closes (ADR 0013). On a board, when
+the iPad is the only viewer, for example a pane the Mac made and no longer shows, the pane keeps
+the last size it had, which can look small; “Fit to this screen” fixes that.
 
 Links open in Safari, or in a web pane on the Mac for an address on the Mac itself. Settings
 has a Terminal section with the web-link switch and “Let programs copy to the clipboard”, off
