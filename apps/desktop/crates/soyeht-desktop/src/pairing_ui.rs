@@ -6,7 +6,7 @@
 use crate::{
     composer_field::{ComposerEvent, ComposerField, new_field},
     theme::Palette,
-    workbench::Workbench,
+    workbench::{Workbench, approval::Approval},
 };
 use gpui::{App, ClipboardItem, Context, Entity, FocusHandle, Focusable};
 use soyeht_client::{Effect, State, pairing::Rejected, timestamp};
@@ -174,16 +174,15 @@ pub(crate) fn close(this: &mut Workbench, cx: &mut Context<Workbench>) {
     this.focus_pane_or_window(cx);
 }
 
-pub(crate) fn decide(
-    this: &mut Workbench,
-    request_id: &str,
-    approve: bool,
-    cx: &mut Context<Workbench>,
-) {
-    if decides_here(this) {
-        act(this, cx, |ui, state, cx| {
-            ui.decide(state, request_id, approve, cx)
-        });
+pub(crate) fn decide(wb: &mut Workbench, id: &str, approve: bool, cx: &mut Context<Workbench>) {
+    if !decides_here(wb) {
+        return;
+    }
+    let card = Approval::Pairing(id.to_owned());
+    let now = cx.background_executor().now();
+    // Denying a device never waits: it gives nothing away, and the list denies too.
+    if !approve || wb.approvals.may_answer(&card, now) {
+        act(wb, cx, |ui, state, cx| ui.decide(state, id, approve, cx));
     }
 }
 

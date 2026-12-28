@@ -120,9 +120,13 @@ fun AgentBody(model: AppModel, row: PaneRow, modifier: Modifier = Modifier) {
                 }
                 if (notice != null) Notice(notice, noticeMax)
                 conversation?.question?.let { question ->
-                    key(question.requestId) {
+                    ApprovalCard(
+                        question.requestId,
+                        question.approvalArmsMillis.toLong(),
+                        question.answered,
+                    ) { onAnswer ->
                         Question(question, row.name, questionMax, detailMax) { option ->
-                            model.answer(row.paneId, question.requestId, option)
+                            onAnswer { model.answer(row.paneId, question.requestId, option) }
                         }
                     }
                 }

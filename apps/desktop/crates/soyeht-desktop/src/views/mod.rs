@@ -130,6 +130,7 @@ impl Render for Workbench {
         self.window.height = f32::from(window.viewport_size().height);
         self.window.width = f32::from(window.viewport_size().width);
         self.web_shown.clear();
+        self.approvals.begin_frame();
         crate::avatar_actions::settle_avatars(self, cx);
         menus::window_measured(self.window.height, cx);
         overlay::begin_frame(cx);
@@ -192,7 +193,7 @@ impl Render for Workbench {
                     .then(|| self.preferences_overlay(palette, window.viewport_size(), cx)),
             )
             .children(folder_picker::sheet(self, cx))
-            .children(self.trust_prompt_sheet(cx, palette))
+            .children(self.trust_prompt_sheet(cx))
             .children(move_sheet::move_sheet(self, cx, palette))
             .children(uninstall::question(
                 palette,
@@ -210,6 +211,7 @@ impl Render for Workbench {
             .child(crate::workbench::input_surface(&self.focus, cx));
         // A page that is a window of its own stays where it was until it is told to go.
         self.hide_unshown_web();
+        self.approvals.end_frame();
         screen
     }
 }

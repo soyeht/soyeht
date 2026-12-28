@@ -29,6 +29,9 @@ use soyeht_client::{
 };
 use soyeht_platform::log::Failure;
 
+pub(crate) mod approval;
+#[cfg(test)]
+mod approval_tests;
 mod crash_notice;
 mod effects;
 mod focus;
@@ -145,6 +148,8 @@ pub struct Workbench {
     pub(crate) uninstall: Uninstall,
     /// What the pairing sheet and the list of devices keep: the field of each code.
     pub(crate) pairing_ui: PairingUi,
+    /// When each visible approval card first drew, to ignore stray presses and duplicate sends.
+    pub(crate) approvals: approval::Approvals,
     /// Makes the voice loop of an avatar pane when one starts. The window has none until the voice
     /// loop of the app (audio and models, slice 8a) is plugged in here; an avatar pane then shows
     /// its stage and what the avatar does, and no voice buttons.
@@ -258,6 +263,7 @@ impl Workbench {
             diagnostics: diagnostics::Phase::default(),
             uninstall: Uninstall::here(),
             pairing_ui: PairingUi::default(),
+            approvals: approval::Approvals::default(),
             crash_notice: Vec::new(),
             moving: None,
             move_updates: None,
@@ -329,6 +335,15 @@ impl Workbench {
             }
             if let Event::RemovalFailed { pane_id, prompt_id } = &event {
                 crate::avatar_actions::removal_failed(self, pane_id, prompt_id);
+            }
+            if matches!(
+                event,
+                Event::Disconnected(_)
+                    | Event::Connected(_)
+                    | Event::Problem { .. }
+                    | Event::ProjectTrustFailed { .. }
+            ) {
+                self.approvals.allow_retry();
             }
             self.tell_waiting_forms(&event, cx);
             if let Event::AvatarPackage(report) = &event
