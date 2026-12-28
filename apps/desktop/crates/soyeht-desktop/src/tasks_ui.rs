@@ -2,6 +2,7 @@
 //! what the person's clicks ask of the engine. What the surface says comes from
 //! `soyeht_client::tasks`.
 
+use crate::views::form_fields::untouched;
 use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field},
     destination::Destination,
@@ -55,6 +56,7 @@ pub(crate) struct NewTaskForm {
     pub choice: Option<NewChoice>,
     pub submitting: Option<u64>,
     pub error: Option<String>,
+    pub shown: bool,
     awaiting_error: bool,
 }
 
@@ -81,6 +83,8 @@ pub(crate) struct TasksUi {
     /// closed, so what was typed is there when the task is opened again.
     comments: HashMap<(String, String), CommentDraft>,
     pub form: Option<NewTaskForm>,
+    /// What was typed for a new task of the other workspaces.
+    put_away: HashMap<Option<String>, NewTaskForm>,
     /// The list of what needs the person is open.
     pub attention: bool,
     /// The Dispatch list is open.
@@ -98,6 +102,10 @@ fn typed(field: &Entity<ComposerField>, cx: &Context<Workbench>) -> Option<Strin
 }
 
 impl TasksUi {
+    pub(crate) fn form_shown(&self) -> bool {
+        self.form.as_ref().is_some_and(|form| form.shown)
+    }
+
     pub(crate) fn is_moving(&self, workspace_id: &str, task_id: &str) -> bool {
         self.moving
             .contains(&(workspace_id.to_owned(), task_id.to_owned()))
@@ -137,17 +145,32 @@ impl TasksUi {
         }
     }
 
-    /// Drops every comment draft and open detail belonging to a closed workspace.
-    fn forget_workspace(&mut self, workspace_id: &str) {
-        self.comments.retain(|(ws, _), _| ws != workspace_id);
-        if self
-            .selected
-            .as_ref()
-            .is_some_and(|(ws, _)| ws == workspace_id)
-        {
+    /// Drops every comment draft, open detail and task draft of a workspace that is not `open`.
+    fn keep_workspaces(&mut self, open: impl Fn(&str) -> bool) {
+        self.comments.retain(|(ws, _), _| open(ws));
+        if self.selected.as_ref().is_some_and(|(ws, _)| !open(ws)) {
             self.selected = None;
             self.state_menu = false;
         }
+        let of = |form: &NewTaskForm| form.workspace_id.as_deref().is_none_or(&open);
+        self.form = self.form.take().filter(of);
+        self.put_away.retain(|_, form| of(form));
+    }
+
+    /// Brings the form of `workspace` in place of another one's, whose text stays with it.
+    pub(crate) fn turn_to(&mut self, workspace: &Option<String>) {
+        let form = self.form.take();
+        if form
+            .as_ref()
+            .is_some_and(|form| form.workspace_id == *workspace)
+        {
+            self.form = form;
+            return;
+        }
+        if let Some(other) = form.filter(|form| form.submitting.is_none()) {
+            self.put_away.insert(other.workspace_id.clone(), other);
+        }
+        self.form = self.put_away.remove(workspace);
     }
 
     /// The comment line of the open detail.
@@ -155,7 +178,7 @@ impl TasksUi {
         self.comments.get(self.selected.as_ref()?)
     }
 
-    /// Updates task UI state for `event`; returns `true` when it closed the new-task form.
+    /// Updates task UI state for `event`; returns `true` when it closed the new-task form on screen.
     pub(crate) fn answered(&mut self, event: &Event) -> bool {
         match event {
             Event::TaskPane { ticket, .. } => {
@@ -165,8 +188,7 @@ impl TasksUi {
                     .as_ref()
                     .is_some_and(|form| form.submitting == Some(*ticket))
                 {
-                    self.form = None;
-                    return true;
+                    return self.form.take().is_some_and(|form| form.shown);
                 }
                 false
             }
@@ -217,7 +239,7 @@ impl TasksUi {
                     .get("workspaceId")
                     .and_then(serde_json::Value::as_str)
                 {
-                    self.forget_workspace(ws);
+                    self.keep_workspaces(|open| open != ws);
                 }
                 false
             }
@@ -232,16 +254,7 @@ impl TasksUi {
                     .iter()
                     .map(|w| w.workspace_id.as_str())
                     .collect();
-                self.comments
-                    .retain(|(ws, _), _| open.contains(ws.as_str()));
-                if self
-                    .selected
-                    .as_ref()
-                    .is_some_and(|(ws, _)| !open.contains(ws.as_str()))
-                {
-                    self.selected = None;
-                    self.state_menu = false;
-                }
+                self.keep_workspaces(|ws| open.contains(ws));
                 false
             }
             _ => false,
@@ -476,6 +489,15 @@ impl Workbench {
 
     pub(crate) fn open_new_task(&mut self, cx: &mut Context<Self>) {
         let workspace_id = self.tasks_workspace();
+        self.tasks_ui.turn_to(&workspace_id);
+        if let Some(form) = self.tasks_ui.form.as_mut() {
+            form.shown = true;
+            let title = form.title.clone();
+            self.focus_field_when_drawn(&title, cx);
+            self.tasks_ui.leave_task(cx);
+            cx.notify();
+            return;
+        }
         let palette = self.theme.palette();
         let field = |cx: &mut Context<Self>| {
             let field = new_form_field(palette, cx);
@@ -484,7 +506,7 @@ impl Workbench {
                 |this, field, event: &ComposerEvent, cx| match event {
                     // Return adds a line in the text areas and creates nothing by itself.
                     ComposerEvent::Submit => field.update(cx, |field, cx| field.insert("\n", cx)),
-                    ComposerEvent::Dismiss => this.close_new_task(cx),
+                    ComposerEvent::Dismiss => this.escape_new_task(cx),
                     ComposerEvent::Attach => {}
                 },
             )
@@ -505,6 +527,7 @@ impl Workbench {
             choice: None,
             submitting: None,
             error: None,
+            shown: true,
             awaiting_error: false,
         };
         self.focus_field_when_drawn(&form.title, cx);
@@ -514,9 +537,37 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Escape closes an open choice first, else puts the form away; what was typed in it waits for
+    /// the next "New task" of the workspace.
+    pub(crate) fn escape_new_task(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = self.tasks_ui.form.as_mut() else {
+            return;
+        };
+        if form.choice.take().is_some() {
+            return cx.notify();
+        }
+        let fields = [
+            &form.title,
+            &form.description,
+            &form.how_to_verify,
+            &form.must_not_change,
+        ];
+        let keep = form.submitting.is_some() || !untouched(&fields, cx);
+        self.leave_new_task(keep, cx);
+    }
+
     pub(crate) fn close_new_task(&mut self, cx: &mut Context<Self>) {
-        self.tasks_ui.form = None;
+        self.leave_new_task(false, cx);
+    }
+
+    fn leave_new_task(&mut self, keep: bool, cx: &mut Context<Self>) {
+        if keep && let Some(form) = self.tasks_ui.form.as_mut() {
+            form.shown = false;
+        } else {
+            self.tasks_ui.form = None;
+        }
         self.field_request = None;
+        self.focus_pane_or_window(cx);
         cx.notify();
     }
 
@@ -566,7 +617,7 @@ impl Workbench {
         match event.keystroke.key.as_str() {
             "tab" if modifiers.shift => window.focus_prev(cx),
             "tab" => window.focus_next(cx),
-            "escape" if self.tasks_ui.form.is_some() => self.close_new_task(cx),
+            "escape" if self.tasks_ui.form_shown() => self.escape_new_task(cx),
             "escape" if self.tasks_ui.state_menu => self.toggle_task_state_menu(cx),
             "escape" if self.tasks_ui.selected.is_some() => self.close_task(cx),
             _ => return,
@@ -603,7 +654,7 @@ impl Workbench {
         if self.sheet_is_modal() {
             return;
         }
-        if self.tasks_ui.form.is_some() && self.destination == Destination::Tasks {
+        if self.tasks_ui.form_shown() && self.destination == Destination::Tasks {
             self.submit_new_task(dispatch, cx);
         } else {
             cx.propagate();

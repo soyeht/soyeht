@@ -23,8 +23,11 @@ use soyeht_client::{
         text::{cells_before, column_at_cell, line_cells},
         tree::Key as TreeKey,
     },
+    switch,
 };
 use soyeht_protocol::{FileFindQuery, PaneMode, TextPosition, TextRange};
+
+type Cx<'a, 'b> = &'a mut Context<'b, Workbench>;
 
 impl Workbench {
     /// The editor pane that has the keyboard, when the focused pane is one.
@@ -317,8 +320,11 @@ impl Workbench {
         self.with_refused(pane_id, cx, |file| file.answer_discard(false));
     }
 
-    pub(crate) fn discard_refused_text(&mut self, pane_id: &str, cx: &mut Context<Self>) {
-        self.with_refused(pane_id, cx, |file| file.answer_discard(true));
+    pub(crate) fn discard_refused_text(&mut self, pane: &str, clicks: usize, cx: Cx<'_, '_>) {
+        if !switch::may_end(clicks) {
+            return;
+        }
+        self.with_refused(pane, cx, |file| file.answer_discard(true));
     }
 
     /// Pasted text goes where the keys go: the find bar when it has them, else the text.

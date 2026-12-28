@@ -49,11 +49,7 @@ impl Workbench {
         field.update(cx, |field, cx| field.insert(&form.prompt, cx));
         cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| match event {
             ComposerEvent::Submit => this.submit_start(cx),
-            ComposerEvent::Dismiss => {
-                if !this.escape_menu(cx) {
-                    this.close_start(cx);
-                }
-            }
+            ComposerEvent::Dismiss => drop(this.escape_start(cx)),
             ComposerEvent::Attach => {}
         })
         .detach();
@@ -83,6 +79,26 @@ impl Workbench {
         if let Some(start) = &mut self.start {
             start.shown = false;
         }
+    }
+
+    /// Escape closes an open popup first, else puts the form away; what was typed in it waits for
+    /// the next time. Returns whether the form was there to take the key.
+    pub(crate) fn escape_start(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(start) = self.start.as_ref().filter(|start| start.shown) else {
+            return false;
+        };
+        let empty = start.field.read(cx).draft().is_blank();
+        if self.escape_menu(cx) {
+            return true;
+        }
+        if empty {
+            self.close_start(cx);
+        } else {
+            self.hide_start();
+            self.focus_pane_or_window(cx);
+            cx.notify();
+        }
+        true
     }
 
     pub(crate) fn close_start(&mut self, cx: &mut Context<Self>) {

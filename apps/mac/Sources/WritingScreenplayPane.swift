@@ -37,6 +37,7 @@ struct WritingScreenplayPane: View {
   @State private var hoveredLine: UInt32?
   @State private var hoverY: CGFloat = 0
   @State private var showingBeatBoard = false
+  @State private var variantToRemove: PendingVariantRemoval?
 
   private var context: WritingPaneContext { WritingPaneContext(client: client, pane: pane) }
 
@@ -83,6 +84,16 @@ struct WritingScreenplayPane: View {
     }
     .onChange(of: elementMenuAnchor == nil) { _, hidden in
       if hidden { showingElementKindPicker = false }
+    }
+    .questionSheet(variantToRemove?.question) { answer in
+      let target = variantToRemove
+      variantToRemove = nil
+      if answer == .confirm, let target {
+        client.perform {
+          _ = try await client.removeWritingVariant(
+            fileId: target.fileId, lineId: target.lineId, variantId: target.variantId)
+        }
+      }
     }
   }
 
@@ -205,7 +216,8 @@ struct WritingScreenplayPane: View {
       if let variants = hoveredVariants(in: structure) {
         GeometryReader { geometry in
           ScreenplayVariantControl(
-            client: client, pane: pane, fileId: file.file.fileId, variants: variants
+            client: client, pane: pane, fileId: file.file.fileId, variants: variants,
+            onRemove: { variantToRemove = $0 }
           )
           .fixedSize()
           .position(
@@ -405,11 +417,19 @@ private struct ScreenplaySceneRail: View {
   private func page(for scene: ScreenplayScene) -> UInt32 { scene.line / 55 + 1 }
 }
 
+private struct PendingVariantRemoval {
+  let fileId: String
+  let lineId: String
+  let variantId: String
+  let question: QuestionPresentation
+}
+
 private struct ScreenplayVariantControl: View {
   @Bindable var client: EngineClient
   let pane: Pane
   let fileId: String
   let variants: WritingLineVariants
+  let onRemove: (PendingVariantRemoval) -> Void
 
   private var selected: WritingVariant? {
     variants.alternates[safe: Int(variants.selectedIndex)]
@@ -477,10 +497,13 @@ private struct ScreenplayVariantControl: View {
 
   private func removeSelected() {
     guard variants.alternates.count > 1, let selected else { return }
-    client.perform {
-      _ = try await client.removeWritingVariant(
-        fileId: fileId, lineId: variants.lineId, variantId: selected.variantId)
-    }
+    let take = Int(variants.selectedIndex) + 1
+    onRemove(
+      PendingVariantRemoval(
+        fileId: fileId, lineId: variants.lineId, variantId: selected.variantId,
+        question: .removingTake(
+          take, of: variants.alternates.count, lineId: variants.lineId,
+          variantId: selected.variantId)))
   }
 }
 

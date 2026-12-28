@@ -21,7 +21,7 @@ mod editor_find;
 mod editor_preview;
 mod editor_tabs;
 mod editor_tree;
-mod form_fields;
+pub(crate) mod form_fields;
 mod ground;
 mod harness_menu;
 mod hint;

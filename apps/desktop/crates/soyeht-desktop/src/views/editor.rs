@@ -415,12 +415,20 @@ pub(super) fn paused_banner(
             EDITOR_DISCARD_KEEP,
             Workbench::keep_refused_text,
         );
-        let discard = choice(
-            "editor-discard-refused",
+        let discard = button(
+            id("editor-discard-refused", pane_id),
             Role::Destructive,
             EDITOR_EDITS_DISCARD,
-            Workbench::discard_refused_text,
-        );
+            palette,
+        )
+        .own_press()
+        .on_click(owned(
+            cx,
+            pane_id,
+            |this, pane, event: &ClickEvent, _, cx| {
+                this.discard_refused_text(pane, event.click_count(), cx);
+            },
+        ));
         (words, vec![keep, discard])
     } else {
         let mut words = paused.text;

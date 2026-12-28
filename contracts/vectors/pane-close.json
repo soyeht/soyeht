@@ -1,19 +1,22 @@
 {
-  "description": "When closing a pane asks first, and the words it asks in, shared by the Mac and iOS clients (PaneClosePolicy) and the desktop client (soyeht_client::pane_close). A pane that runs a process (a terminal, an agent or a web page) always asks, whether or not anything is running in it. A document and an editor tab ask by rules of their own (writing.json `closing`, and the editor's conflict with the disk), so with nothing to lose they close at once. Closing a workspace asks whenever it holds at least one pane, because closing it closes every pane in it (`workspaces`); a workspace with no pane closes at once. Its folder and files are never touched. Every client passes the `workspaces` cases, replacing `{place}` with the one entry of `places`, whose key the Mac's test reads: every client says the computer, since the engine in view may run on another one.",
+  "description": "When closing a pane asks first, and the words it asks in, shared by the Mac and iOS clients (PaneClosePolicy) and the desktop client (soyeht_client::pane_close). A pane that runs a process (a terminal, an agent or a web page) always asks, whether or not anything is running in it, and names the pane (`paneName`, the name its header shows), so that a person who closes another pane than the one they meant sees it in time. A document and an editor tab ask by rules of their own (writing.json `closing`, and the editor's conflict with the disk), so with nothing to lose they close at once. Closing a workspace asks whenever it holds at least one pane, because closing it closes every pane in it (`workspaces`); a workspace with no pane closes at once. Its folder and files are never touched. Every client passes the `workspaces` cases, replacing `{place}` with the one entry of `places`, whose key the Mac's test reads: every client says the computer, since the engine in view may run on another one.",
   "panes": [
     {
       "name": "a terminal asks, idle or not",
       "mode": "terminal",
-      "confirm": { "title": "Close pane?", "message": "The process in this pane will be terminated.", "confirmTitle": "Close" }
+      "paneName": "zsh",
+      "confirm": { "title": "Close zsh?", "message": "The process in this pane will be terminated.", "confirmTitle": "Close" }
     },
     {
       "name": "an agent asks, mid-turn or not",
       "mode": "agent",
-      "confirm": { "title": "Close pane?", "message": "The process in this pane will be terminated.", "confirmTitle": "Close" }
+      "paneName": "reviewer",
+      "confirm": { "title": "Close reviewer?", "message": "The process in this pane will be terminated.", "confirmTitle": "Close" }
     },
     {
-      "name": "a web page asks",
+      "name": "a web page asks, without a name when it has none",
       "mode": "web",
+      "paneName": "",
       "confirm": { "title": "Close pane?", "message": "The process in this pane will be terminated.", "confirmTitle": "Close" }
     },
     { "name": "a document with nothing unsaved closes at once", "mode": "writing", "confirm": null },

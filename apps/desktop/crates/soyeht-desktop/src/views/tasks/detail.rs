@@ -257,7 +257,7 @@ impl Workbench {
             Icon::ChevronDown
         };
         let chip = state_chip(&task.state, palette).id(id("task-state-chip", &task.task_id));
-        let chip = tab_stop(chip, self.tasks_ui.form.is_none(), palette)
+        let chip = tab_stop(chip, !self.tasks_ui.form_shown(), palette)
             .flex()
             .flex_row()
             .items_center()

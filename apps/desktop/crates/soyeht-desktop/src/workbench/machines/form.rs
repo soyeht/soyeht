@@ -14,6 +14,7 @@ use soyeht_client::{
         Held as MachineHeld, MachineId, Presence, Removal, RemovalRule, Set, Target, scrub,
     },
     r#move::Held,
+    switch as harness_switch,
 };
 use soyeht_protocol::client_policy::{
     MACHINE_NOT_SAVED, MACHINE_REMOVE_STILL_LISTED, MACHINE_SAME_ENGINE,
@@ -170,7 +171,9 @@ pub(crate) fn remove(
     }
     let rule = removal(window, id);
     let key = removal_key(id, rule);
-    if (rule == RemovalRule::Refuse || clicks > 1) && window.menus.is_armed(&key) {
+    if (rule == RemovalRule::Refuse || !harness_switch::may_end(clicks))
+        && window.menus.is_armed(&key)
+    {
         return;
     }
     if !window.menus.confirm(&key) {

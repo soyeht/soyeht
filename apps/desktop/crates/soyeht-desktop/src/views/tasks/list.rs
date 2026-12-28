@@ -147,7 +147,7 @@ impl Workbench {
                 cell(COLUMNS[6].1).children(comments.map(|count| comment_count(count, palette))),
             );
         column()
-            .child(tab_stop(line, self.tasks_ui.form.is_none(), palette))
+            .child(tab_stop(line, !self.tasks_ui.form_shown(), palette))
             .child(
                 div()
                     .mx(px(space::X12))

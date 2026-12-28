@@ -24,7 +24,7 @@ const SUMMARY: &str = "Reusable instructions every agent in Soyeht can load: nat
 impl Workbench {
     pub(super) fn skills_page(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let listing = self.state.skills().cloned();
-        let drafting = self.prefs.skill_form.is_some();
+        let drafting = self.prefs.skill_form_shown();
         let toolbar = row()
             .gap(px(space::X10))
             .child(
@@ -141,16 +141,16 @@ impl Workbench {
                         "Delete"
                     },
                 )
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _, cx| this.delete_skill(&name, cx)),
-                ),
+                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                    this.delete_skill(&name, event.click_count(), cx)
+                })),
             )
             .into_any_element()
     }
 
     /// The form that makes a skill: a name, when to use it, and what it tells the agent.
     fn skill_form(&mut self, palette: &'static Palette, cx: &mut Context<Self>) -> Option<Div> {
-        let form = self.prefs.skill_form.as_ref()?;
+        let form = self.prefs.skill_form.as_ref().filter(|form| form.shown)?;
         let fields = [
             (&form.name, "name (lowercase-with-hyphens)"),
             (

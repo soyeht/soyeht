@@ -3,8 +3,12 @@ import Testing
 
 @testable import SoyehtClient
 
-private func pane(_ id: String, mode: PaneMode, workspace: String = "w") -> Pane {
-  PaneLayoutFixture.pane(id, workspace: workspace, mode: mode)
+private func pane(
+  _ id: String, mode: PaneMode, workspace: String = "w", name: String? = nil
+) -> Pane {
+  var value = PaneLayoutFixture.pane(id, workspace: workspace, mode: mode)
+  if let name { value.name = name }
+  return value
 }
 
 private func file(path: String, dirty: Bool = false, conflicted: Bool = false) -> FileDocument {
@@ -21,10 +25,14 @@ private func workspace(_ name: String) -> Workspace {
 @Test func aPaneThatRunsAProcessAlwaysAsksFirst() {
   for mode in [PaneMode.terminal, .agent, .web] {
     #expect(
-      PaneClosePolicy.confirmation(for: pane("p", mode: mode), file: nil) == .runningPane)
+      PaneClosePolicy.confirmation(for: pane("p", mode: mode, name: "zsh"), file: nil)
+        == .runningPane(named: "zsh"))
   }
-  #expect(CloseConfirmation.runningPane.title == "Close pane?")
-  #expect(CloseConfirmation.runningPane.message == "The process in this pane will be terminated.")
+  #expect(CloseConfirmation.runningPane(named: "zsh").title == "Close zsh?")
+  #expect(CloseConfirmation.runningPane(named: "  ").title == "Close pane?")
+  #expect(
+    CloseConfirmation.runningPane(named: "").message
+      == "The process in this pane will be terminated.")
 }
 
 /// The cases of `contracts/vectors/pane-close.json`, which the desktop client passes as well.
@@ -34,7 +42,9 @@ private func workspace(_ name: String) -> Workspace {
     let name = item["name"].string ?? ""
     let modeName = try #require(item["mode"].string)
     let mode = try #require(PaneMode(rawValue: modeName), "\(name)")
-    let asked = PaneClosePolicy.confirmation(for: pane("p", mode: mode), file: nil)
+    let paneName = item["paneName"].string ?? ""
+    let asked = PaneClosePolicy.confirmation(
+      for: pane("p", mode: mode, name: paneName), file: nil)
     let confirm = item["confirm"]
     if case .null = confirm {
       #expect(asked == nil, "\(name)")
@@ -107,12 +117,13 @@ private func workspace(_ name: String) -> Workspace {
 @MainActor @Test func theClientAsksAboutAPaneItHoldsAndAboutItsWorkspace() throws {
   let client = EngineClient(socket: "/tmp/pane-close-policy.sock")
   client.upsertWorkspace(workspace("repo"))
+  let terminal = pane("t", mode: .terminal)
   try client.applyPaneCreated(
-    PaneCreatedEvent(eventId: "1", at: "2026-10-19T12:00:00Z", pane: pane("t", mode: .terminal)))
+    PaneCreatedEvent(eventId: "1", at: "2026-10-19T12:00:00Z", pane: terminal))
   try client.applyPaneCreated(
     PaneCreatedEvent(eventId: "2", at: "2026-10-19T12:00:01Z", pane: pane("a", mode: .agent)))
 
-  #expect(client.closeConfirmation(forPane: "t") == .runningPane)
+  #expect(client.closeConfirmation(forPane: "t") == .runningPane(named: terminal.name))
   #expect(client.closeConfirmation(forPane: "missing") == nil)
   #expect(client.closeConfirmation(forWorkspace: "w")?.message.contains("its 2 panes") == true)
   #expect(client.closeConfirmation(forWorkspace: "missing") == nil)

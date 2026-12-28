@@ -302,6 +302,8 @@ pub enum Command {
     RemoveQueued {
         pane_id: String,
         prompt_id: String,
+        /// The text that goes back to the composer once the engine let go of the message.
+        take_back: Option<String>,
     },
     ResumeQueue {
         pane_id: String,
@@ -484,7 +486,9 @@ impl Command {
                 typed: typed.clone(),
                 attachments: attachments.clone(),
             })),
-            Self::RemoveQueued { pane_id, prompt_id } => Some(Event::RemovalFailed {
+            Self::RemoveQueued {
+                pane_id, prompt_id, ..
+            } => Some(Event::RemovalFailed {
                 pane_id: pane_id.clone(),
                 prompt_id: prompt_id.clone(),
             }),

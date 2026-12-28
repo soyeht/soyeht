@@ -17,6 +17,11 @@ pub fn label(palette: &Palette, text: &str) -> Div {
         .child(text.to_owned())
 }
 
+/// Whether nothing was typed in any of a form's `fields`.
+pub(crate) fn untouched(fields: &[&Entity<ComposerField>], cx: &App) -> bool {
+    fields.iter().all(|field| field.read(cx).draft().is_blank())
+}
+
 /// A text area in a box, under its label.
 pub fn editor(
     palette: &Palette,

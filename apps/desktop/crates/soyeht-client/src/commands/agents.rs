@@ -38,13 +38,13 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             active: *active,
             idempotency_key: key(),
         }),
-        Command::RemoveQueued { pane_id, prompt_id } => {
-            Request::PaneQueueRemove(PaneQueueRemoveParams {
-                pane_id: pane_id.clone(),
-                prompt_id: prompt_id.clone(),
-                idempotency_key: key(),
-            })
-        }
+        Command::RemoveQueued {
+            pane_id, prompt_id, ..
+        } => Request::PaneQueueRemove(PaneQueueRemoveParams {
+            pane_id: pane_id.clone(),
+            prompt_id: prompt_id.clone(),
+            idempotency_key: key(),
+        }),
         Command::ResumeQueue { pane_id } => Request::PaneQueueResume(PaneQueueResumeParams {
             pane_id: pane_id.clone(),
             idempotency_key: key(),

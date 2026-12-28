@@ -2,6 +2,7 @@
 //! engine holds (harnesses, settings, usage, skills) and what the person chose here (the theme).
 
 use crate::theme::{ThemeName, desktop, preferences};
+use crate::views::form_fields::untouched;
 use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field},
     open_menu::Menu,
@@ -54,6 +55,7 @@ pub struct SkillForm {
     pub description: Entity<ComposerField>,
     pub instructions: Entity<ComposerField>,
     pub submitting: Option<u64>,
+    pub shown: bool,
 }
 
 #[derive(Default)]
@@ -120,6 +122,10 @@ fn remember_theme(directory: &Path, theme: ThemeName) -> std::io::Result<()> {
 impl Prefs {
     pub fn section(&self) -> Section {
         self.section.unwrap_or(Section::Harnesses)
+    }
+
+    pub(crate) fn skill_form_shown(&self) -> bool {
+        self.skill_form.as_ref().is_some_and(|form| form.shown)
     }
 
     /// Opens or closes `harness`'s permission mode list at `now`. A click that is the second half
@@ -311,8 +317,15 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Opens the form that makes a skill.
+    /// Opens the form that makes a skill, or brings back a kept draft.
     pub(crate) fn begin_skill(&mut self, cx: &mut Context<Self>) {
+        if let Some(form) = self.prefs.skill_form.as_mut() {
+            form.shown = true;
+            let name = form.name.clone();
+            self.focus_field_when_drawn(&name, cx);
+            cx.notify();
+            return;
+        }
         let palette = self.theme.palette();
         // Return creates the skill, but adds a line in its instructions.
         let field = |many_lines: bool, cx: &mut Context<Self>| {
@@ -322,7 +335,7 @@ impl Workbench {
                     field.update(cx, |field, cx| field.insert("\n", cx));
                 }
                 ComposerEvent::Submit => this.create_skill(cx),
-                ComposerEvent::Dismiss => this.cancel_skill(cx),
+                ComposerEvent::Dismiss => this.escape_skill(cx),
                 ComposerEvent::Attach => {}
             })
             .detach();
@@ -333,15 +346,33 @@ impl Workbench {
             description: field(false, cx),
             instructions: field(true, cx),
             submitting: None,
+            shown: true,
         };
         self.focus_field_when_drawn(&form.name, cx);
         self.prefs.skill_form = Some(form);
         cx.notify();
     }
 
+    /// Escape puts the skill form away; what was typed in it waits for the next "New skill".
+    pub(crate) fn escape_skill(&mut self, cx: &mut Context<Self>) {
+        let keep = self.prefs.skill_form.as_ref().is_some_and(|form| {
+            let fields = [&form.name, &form.description, &form.instructions];
+            form.submitting.is_some() || !untouched(&fields, cx)
+        });
+        self.leave_skill(keep, cx);
+    }
+
     pub(crate) fn cancel_skill(&mut self, cx: &mut Context<Self>) {
-        self.prefs.skill_form = None;
-        if self.prefs_open() {
+        self.leave_skill(false, cx);
+    }
+
+    fn leave_skill(&mut self, keep: bool, cx: &mut Context<Self>) {
+        let form = self.prefs.skill_form.as_mut();
+        let was_shown = form.is_some_and(|form| std::mem::take(&mut form.shown));
+        if !keep {
+            self.prefs.skill_form = None;
+        }
+        if was_shown && self.prefs_open() {
             self.field_request = Some(self.focus.clone());
         }
         cx.notify();
@@ -395,8 +426,11 @@ impl Workbench {
     }
 
     /// Deletes a skill on the second press, as the Mac asks first.
-    pub(crate) fn delete_skill(&mut self, name: &str, cx: &mut Context<Self>) {
+    pub(crate) fn delete_skill(&mut self, name: &str, clicks: usize, cx: &mut Context<Self>) {
         if self.prefs.skill_to_delete.as_deref() == Some(name) {
+            if !soyeht_client::switch::may_end(clicks) {
+                return;
+            }
             self.send(Command::DeleteSkill {
                 name: name.to_owned(),
             });

@@ -579,6 +579,9 @@ extension AgentConversationView where HarnessControl == EmptyView {
           Spacer()
           unavailableSteer
           Button(role: .destructive) {
+            #if os(macOS)
+              guard PopoverPress.mayEnd(NSApp.currentEvent) else { return }
+            #endif
             client.removeQueuedPrompt(paneId, promptId: row.promptId)
           } label: {
             Image(systemName: "xmark").foregroundStyle(style.secondary)

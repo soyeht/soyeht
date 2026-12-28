@@ -13,6 +13,7 @@ struct WritingBeatBoardPane: View {
   let showScreenplay: () -> Void
   @State private var beats: [BeatCard] = []
   @State private var editor: BeatDraft?
+  @State private var beatToDelete: (id: String, question: QuestionPresentation)?
   @State private var loading = false
 
   private var fileId: String { document.file.fileId }
@@ -32,6 +33,11 @@ struct WritingBeatBoardPane: View {
         editor = nil
         Task { await reload() }
       }
+    }
+    .questionSheet(beatToDelete?.question) { answer in
+      let target = beatToDelete
+      beatToDelete = nil
+      if answer == .confirm, let target { delete(beatId: target.id) }
     }
     .accessibilityIdentifier("writing-beat-board")
   }
@@ -147,7 +153,7 @@ struct WritingBeatBoardPane: View {
     .dropDestination(for: String.self) { ids, _ in reorder(ids.first, before: beat) }
     .contextMenu {
       Button("Edit idea") { editor = BeatDraft(beat) }
-      Button("Delete idea", role: .destructive) { delete(beat) }
+      Button("Delete idea", role: .destructive) { requestDelete(beat) }
     }
     .accessibilityIdentifier("writing-beat-\(beat.beatId)")
   }
@@ -206,10 +212,18 @@ struct WritingBeatBoardPane: View {
     return true
   }
 
-  private func delete(_ beat: BeatCard) {
+  private func requestDelete(_ beat: BeatCard) {
+    if let question = QuestionPresentation.deletingIdea(beat) {
+      beatToDelete = (beat.beatId, question)
+    } else {
+      delete(beatId: beat.beatId)
+    }
+  }
+
+  private func delete(beatId: String) {
     Task { @MainActor in
       do {
-        _ = try await client.deleteWritingBeat(fileId: fileId, beatId: beat.beatId)
+        _ = try await client.deleteWritingBeat(fileId: fileId, beatId: beatId)
         await reload()
       } catch { client.problem = error.localizedDescription }
     }
@@ -260,6 +274,7 @@ private struct BeatEditorSheet: View {
   @State private var category: BeatCategory
   @State private var sceneId: String?
   @State private var saving = false
+  @State private var askingToDiscard = false
   @State private var failure = SheetFailure()
 
   init(
@@ -301,14 +316,17 @@ private struct BeatEditorSheet: View {
       .font(MacTheme.ui(MacTheme.TypeScale.control))
       SheetFailureText(failure, style: MacTheme.agentConversation)
       HStack {
-        Button("Cancel") { failure.close { dismiss() } }.buttonStyle(.floatingSecondary)
+        Button("Cancel") { requestClose() }.buttonStyle(.floatingSecondary)
         Spacer()
         Button("Save idea") { save() }
           .buttonStyle(.floatingPrimary).disabled(!valid || saving)
       }
     }
     .padding(MacTheme.Space.x18).macSheetSurface(.ideaEditor)
-    .closesOnEscape { failure.close { dismiss() } }.onDisappear { failure.close() }
+    .confirmsDiscardOnClose(
+      "beat-editor", hasChanges: hasChanges, asking: $askingToDiscard
+    ) { failure.close { dismiss() } }
+    .onDisappear { failure.close() }
   }
 
   private var categoryPicker: some View {
@@ -325,6 +343,17 @@ private struct BeatEditorSheet: View {
           .tag(String?.some(scene.sceneId))
       }
     }
+  }
+
+  /// Whether closing would lose something: a save under way reports its own failure.
+  private var hasChanges: Bool {
+    !saving
+      && (title != draft.title || bodyText != draft.body
+        || category != draft.category || sceneId != draft.sceneId)
+  }
+
+  private func requestClose() {
+    if hasChanges { askingToDiscard = true } else { failure.close { dismiss() } }
   }
 
   private var valid: Bool {

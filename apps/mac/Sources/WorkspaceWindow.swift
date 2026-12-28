@@ -21,7 +21,7 @@ struct WorkspaceWindow: View {
   @State private var workspaceToClose: AskedClose?
   @State private var newPaneDraft: NewPaneDraft?
   @State private var showPairing = false
-  @State private var deviceToRevoke: String?
+  @State private var deviceToRevoke: (id: String, name: String)?
   @State private var selectedUsageProvider: UsageProvider?
   @State private var editorPaletteMode: EditorPaletteMode?
   @State private var slideShow = MacWritingSlideShowCoordinator()
@@ -644,7 +644,9 @@ struct WorkspaceWindow: View {
             HStack {
               Label(device.name, systemImage: "iphone")
               Spacer()
-              Button(PairingCopy.revoke, role: .destructive) { deviceToRevoke = device.deviceId }
+              Button(PairingCopy.revoke, role: .destructive) {
+                deviceToRevoke = (device.deviceId, device.name)
+              }
             }
           }
         }.padding(.vertical, 12)
@@ -653,11 +655,14 @@ struct WorkspaceWindow: View {
     }.padding(32).frame(maxWidth: .infinity).foregroundStyle(
       MacTheme.ink
     )
-    .questionSheet(deviceToRevoke == nil ? nil : .revokingDevice) { answer in
-      if answer == .confirm, let id = deviceToRevoke {
-        client.revokeDevice(id, from: client.pairingFailure)
-      }
+    .questionSheet(
+      deviceToRevoke.map { .revokingDevice(name: $0.name, about: $0.id) }
+    ) { answer in
+      let target = deviceToRevoke
       deviceToRevoke = nil
+      if answer == .confirm, let target {
+        client.revokeDevice(target.id, from: client.pairingFailure)
+      }
     }
   }
 

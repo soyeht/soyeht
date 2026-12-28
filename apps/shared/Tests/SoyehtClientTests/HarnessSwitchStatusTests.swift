@@ -92,6 +92,15 @@ private func session(
   client.drafts.discard(paneId)
 }
 
+@MainActor @Test func aMessageTakenOutOfTheQueueReturnsOnlyToAnEmptyComposer() {
+  let drafts = AgentPromptDrafts()
+  drafts.set(" \n", for: paneId)
+  drafts.takeBack("first", for: paneId)
+  #expect(drafts.text(for: paneId) == "first")
+  drafts.takeBack("second", for: paneId)
+  #expect(drafts.text(for: paneId) == "first")
+}
+
 @MainActor @Test func aFailedSwitchStaysInThePaneUntilItIsRead() throws {
   let client = switchingClient()
   try started(client)

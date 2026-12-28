@@ -48,7 +48,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let [title, description, must_not_change] = self.new_task_text(cx)?;
-        let form = self.tasks_ui.form.as_ref()?;
+        let form = self.tasks_ui.form.as_ref().filter(|form| form.shown)?;
         let missing = tasks::missing_required_fields(&title, &description, &must_not_change);
         let harness_name = form
             .harness

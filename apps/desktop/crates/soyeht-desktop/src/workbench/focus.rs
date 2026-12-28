@@ -282,7 +282,7 @@ impl Workbench {
     fn form_open(&self) -> bool {
         self.sheet_is_modal()
             || self.start.as_ref().is_some_and(|start| start.shown)
-            || (self.destination == Destination::Tasks && self.tasks_ui.form.is_some())
+            || (self.destination == Destination::Tasks && self.tasks_ui.form_shown())
             || self.places.form_open_in(self.destination)
     }
 

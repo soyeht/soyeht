@@ -120,4 +120,37 @@ extension View {
   ) -> some View {
     modifier(QuestionSheetHost(question: question, answer: answer))
   }
+
+  /// Closes a form sheet on Escape (or when Cancel sets `asking`): at once while unchanged, or
+  /// after asking "Discard your changes?" when a field differs from what the sheet opened with.
+  func confirmsDiscardOnClose(
+    _ sheetId: String, hasChanges: Bool, canClose: Bool = true,
+    asking: Binding<Bool>, close: @escaping () -> Void
+  ) -> some View {
+    modifier(
+      ConfirmDiscardOnClose(
+        sheetId: sheetId, hasChanges: hasChanges, canClose: canClose,
+        asking: asking, close: close))
+  }
+}
+
+private struct ConfirmDiscardOnClose: ViewModifier {
+  let sheetId: String
+  let hasChanges: Bool
+  let canClose: Bool
+  @Binding var asking: Bool
+  let close: () -> Void
+
+  func body(content: Content) -> some View {
+    content
+      .interactiveDismissDisabled(!canClose || hasChanges)
+      .closesOnEscape {
+        guard canClose else { return }
+        if hasChanges { asking = true } else { close() }
+      }
+      .questionSheet(asking ? .discardingChanges(about: sheetId) : nil) { answer in
+        asking = false
+        if answer == .confirm { close() }
+      }
+  }
 }

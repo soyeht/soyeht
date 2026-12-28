@@ -107,6 +107,12 @@ public final class AgentPromptDrafts {
     noteChanged()
   }
 
+  /// Gives `removed`, a message taken out of the queue, back to a composer that holds nothing.
+  func takeBack(_ removed: String, for paneId: String) {
+    guard text(for: paneId).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    set(removed, for: paneId)
+  }
+
   func elicitationValues(for paneId: String, requestId: String) -> [String: String] {
     guard let draft = elicitations[paneId], draft.requestId == requestId else { return [:] }
     return draft.values

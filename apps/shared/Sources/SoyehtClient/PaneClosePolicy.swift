@@ -24,8 +24,12 @@ public struct CloseConfirmation: Equatable, Sendable {
   }
 
   /// The question for a pane that runs a process: a terminal, an agent or a web page.
-  public static let runningPane = CloseConfirmation(
-    title: "Close pane?", message: "The process in this pane will be terminated.")
+  public static func runningPane(named name: String) -> CloseConfirmation {
+    let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let subject = trimmed.isEmpty ? "pane" : trimmed
+    return CloseConfirmation(
+      title: "Close \(subject)?", message: "The process in this pane will be terminated.")
+  }
 }
 
 /// What a close that waits for the person's answer is now. The question is read from the replica,
@@ -64,7 +68,7 @@ public enum PaneClosePolicy {
   public static func confirmation(for pane: Pane, file: FileDocument?) -> CloseConfirmation? {
     switch pane.mode {
     case .terminal, .agent, .web:
-      return .runningPane
+      return .runningPane(named: pane.name)
     case .writing:
       let name = fileName(file, fallback: pane.name)
       switch WritingChromePolicy().closeDisposition(fileName: name, dirty: file?.dirty == true) {
