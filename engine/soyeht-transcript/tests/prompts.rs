@@ -66,21 +66,28 @@ fn every_screen_of_a_prompt_is_read_as_what_it_shows() {
         ("working", Takes),
         ("working-36-columns", Takes),
     ];
+    // The `-ruled` ones, the hooks' question and the slash menu are of 0.179.0.
     let codex: &[(&str, Screen)] = &[
         ("after-turn", Rests),
+        ("after-turn-ruled", Rests),
         ("draft", Takes),
         ("draft-36-columns", Takes),
+        ("draft-ruled", Takes),
         ("failed", Rests),
+        ("hooks-trust", Refused),
         ("interrupted", Rests),
         ("model-menu", Refused),
         ("model-menu-36-columns", Refused),
         ("plan-mode", Rests),
+        ("slash-menu", Takes),
         ("start", Rests),
         ("start-36-columns", Rests),
+        ("start-ruled", Rests),
         ("trust", Refused),
         ("trust-36-columns", Refused),
         ("working", Takes),
         ("working-36-columns", Takes),
+        ("working-ruled", Takes),
     ];
     for (slug, expected) in [("claude", claude), ("codex", codex)] {
         let screens = screens(slug, "prompts");

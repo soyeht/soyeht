@@ -317,7 +317,7 @@ markers, and the screens the engine looks for were read on Linux and macOS only,
 that follows it submits the message. The harness table says for which harnesses that was seen
 (`prompt.bracketed_paste`, `soyeht-transcript`). The paste mode alone is no sign of the prompt:
 a trust dialog of Claude Code has it on too. The facts of `prompt` are recorded with the release
-they were seen in (`prompt.seen_in`: Claude Code 2.1.354, Codex 0.169.0). The engine does not ask the
+they were seen in (`prompt.seen_in`: Claude Code 2.1.354, Codex 0.179.0). The engine does not ask the
 running program which release it is, and types for a later one all the same. Nor does it follow
 whether the program has the paste mode on when a message is typed. With the mode off the
 markers are still sent, followed by the Enter, and what reaches the screen is plain keys: most
@@ -361,11 +361,12 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   one no hook told (the folder's trust, a notice at start, a menu a person opened, a hook lost or
   late). The look is the bounded one of section 7, off the lock, and it asks for the input prompt
   of that harness, read from the program (`prompt.shown` of the harness table, Claude Code 2.1.354
-  and Codex 0.169.0, with their screens as fixtures): the row that starts with the prompt's mark at
+  and Codex 0.169.0 and 0.179.0, with their screens as fixtures): the row that starts with the prompt's mark at
   the left edge, the last such row of the screen, which is not a numbered choice (`› 1. Yes`), with
   no footer of a dialog or a menu under it ("esc to cancel", "esc back" and the like). Claude
   Code's stands under a rule and over one, with nothing between them but the further rows of the
-  line. Codex draws no rules, so under its line there may be only blank and indented rows: the
+  line, and so does Codex's in 0.179.0. In 0.169.0 Codex draws no rules: under a line with no rule
+  over it there may be only blank and indented rows: the
   further rows of the line right under it, and, parted by a blank row, no more than its footer of
   two rows (a list, a reply or other history drawn under a message the person sent before is not
   the prompt). Anything else is refused: the engine types into the prompt it knows, not into what it
