@@ -72,6 +72,14 @@ fun PairScreen(model: AppModel) {
                 Pill("Pair", { model.pair(link) }, tone = Tone.Primary)
                 if (hasCamera) Pill("Scan QR code", startScan) else Pill("Paste the pairing link", paste)
             }
+            if (model.accessUnreadable) {
+                Text(
+                    "The saved access could not be read right now.",
+                    color = roles.secondary,
+                    fontSize = metrics.paneBody.sp,
+                )
+                Row { Pill("Try again", model::retrySavedAccess) }
+            }
             model.cameraProblem?.let { CameraNotice(it) }
         }
         Spacer(Modifier.weight(2f))

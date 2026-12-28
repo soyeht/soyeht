@@ -228,6 +228,11 @@ class Handwriting(
      */
     suspend fun recognize(strokes: List<InkStroke>, before: String, width: Float, height: Float): String? {
         if (!ready || strokes.isEmpty()) return null
+        // Re-check when the system language changed while the app stayed alive.
+        if (locale().toLanguageTag() != resolvedTag) {
+            refresh()
+            job?.join()
+        }
         return readerLock.withLock {
             if (!ready) return@withLock null
             val wanted = model ?: return@withLock null

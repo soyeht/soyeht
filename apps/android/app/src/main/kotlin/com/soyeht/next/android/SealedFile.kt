@@ -20,6 +20,17 @@ interface Sealer {
     fun open(sealed: ByteArray): ByteArray
 }
 
+/** What reading the sealed file found: the text, nothing saved, lost for good, or unreadable for now. */
+sealed interface SealedLoad {
+    data class Loaded(val text: String) : SealedLoad
+
+    data object None : SealedLoad
+
+    data object Lost : SealedLoad
+
+    data object Unreadable : SealedLoad
+}
+
 /**
  * One sealed string kept in a file. It is written whole or not at all, and read back without ever
  * crashing the app. The Android-free part of [CredentialStore], so a unit test can run it.
@@ -32,16 +43,18 @@ class SealedFile(
     private val partial = File(file.path + ".new")
 
     /**
-     * The string, or null: there is none, or it cannot be read now. A file that can never be read again
-     * (the tag does not match, the key is gone or was invalidated, the bytes are not a sealed string) is
-     * deleted, so the person pairs again; a failure that may pass (the Keystore is busy, the storage
-     * cannot be read at this moment) keeps the file and asks again next time. Only the kind of a failure
-     * is logged.
+     * Reads the sealed string, telling apart none saved, a permanent loss, and a temporary failure.
+     * A file that can never be read again (the tag does not match, the key is gone or was invalidated,
+     * the bytes are not a sealed string) is deleted so the person pairs again; a failure that may pass
+     * (the Keystore is busy, the storage cannot be read right now) keeps the file. Only the kind of a
+     * failure is logged.
      */
-    fun load(): String? {
-        if (!file.exists()) return null
+    fun load(): SealedLoad {
+        if (!file.exists()) return SealedLoad.None
         return try {
-            String(sealer.open(Base64.getDecoder().decode(file.readText(Charsets.US_ASCII).trim())), Charsets.UTF_8)
+            SealedLoad.Loaded(
+                String(sealer.open(Base64.getDecoder().decode(file.readText(Charsets.US_ASCII).trim())), Charsets.UTF_8),
+            )
         } catch (failure: AEADBadTagException) {
             lost(failure)
         } catch (failure: KeyPermanentlyInvalidatedException) {
@@ -85,14 +98,14 @@ class SealedFile(
         partial.delete()
     }
 
-    private fun lost(failure: Exception): String? {
+    private fun lost(failure: Exception): SealedLoad {
         log("saved access cannot be read again: ${failure.javaClass.simpleName}")
         forget()
-        return null
+        return SealedLoad.Lost
     }
 
-    private fun unreadable(failure: Exception): String? {
+    private fun unreadable(failure: Exception): SealedLoad {
         log("saved access cannot be read now: ${failure.javaClass.simpleName}")
-        return null
+        return SealedLoad.Unreadable
     }
 }

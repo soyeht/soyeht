@@ -8,9 +8,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.properties.ReadWriteProperty
+import kotlin.reflect.KProperty
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.soyeht.next.android.ink.Handwriting
@@ -108,16 +111,51 @@ internal class PairingGate {
     }
 }
 
+/** What loading the saved access file means for the pairing screen. */
+internal data class SavedAccessOutcome(
+    val credential: String? = null,
+    val failure: String? = null,
+    val unreadable: Boolean = false,
+)
+
+internal fun savedAccessState(result: SealedLoad): SavedAccessOutcome = when (result) {
+    is SealedLoad.Loaded -> SavedAccessOutcome(credential = result.text)
+    SealedLoad.None -> SavedAccessOutcome()
+    SealedLoad.Lost -> SavedAccessOutcome(failure = "This phone can no longer read its saved access. Pair again.")
+    SealedLoad.Unreadable -> SavedAccessOutcome(unreadable = true)
+}
+
 /**
- * Per-computer state: kept across brief disconnects and cleared together when forgetting a
- * computer or pairing another.
+ * Per-computer state: kept across brief disconnects and process death (in [saved]), and cleared
+ * together when forgetting a computer or pairing another.
  */
-internal class ComputerState {
+internal class ComputerState(private val saved: SavedStateHandle = SavedStateHandle()) {
+    private fun <T> persisted(
+        key: String,
+        read: (Any?) -> T,
+        write: (T) -> Any? = { it },
+    ): ReadWriteProperty<Any?, T> = object : ReadWriteProperty<Any?, T> {
+        private var state by mutableStateOf(read(saved.get<Any?>(key)))
+
+        override fun getValue(thisRef: Any?, property: KProperty<*>): T = state
+
+        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
+            state = value
+            saved[key] = write(value)
+        }
+    }
+
     var overview: Overview? by mutableStateOf(null)
     var rings: List<UsageGauge> by mutableStateOf(emptyList())
-    var workspaceId: String? by mutableStateOf(null)
-    var phoneWorkspaceId: String? by mutableStateOf(null)
-    var focusedPaneId: String? by mutableStateOf(null)
+    var workspaceId: String? by persisted(KEY_WORKSPACE, { it as? String })
+    var phoneWorkspaceId: String? by persisted(KEY_PHONE_WORKSPACE, { it as? String })
+    var focusedPaneId: String? by persisted(KEY_FOCUSED_PANE, { it as? String })
+    var destination: Destination by persisted(
+        KEY_DESTINATION,
+        { name -> Destination.entries.firstOrNull { it.name == name } ?: Destination.Agents },
+        { it.name },
+    )
+    var appBarOpen: Boolean by persisted(KEY_APP_BAR_OPEN, { it as? Boolean ?: true })
     var showingSettings by mutableStateOf(false)
     var confirmingForget by mutableStateOf(false)
     var cameraProblem: CameraProblem? by mutableStateOf(null)
@@ -151,6 +189,8 @@ internal class ComputerState {
         workspaceId = null
         phoneWorkspaceId = null
         focusedPaneId = null
+        destination = Destination.Agents
+        appBarOpen = true
         closeSettings()
         confirmingForget = false
         shown = emptySet()
@@ -194,32 +234,44 @@ internal class ComputerState {
         data.keys.retainAll(rows.map { it.paneId }.toSet())
         return loadUsage
     }
+
+    private companion object {
+        const val KEY_WORKSPACE = "workspaceId"
+        const val KEY_PHONE_WORKSPACE = "phoneWorkspaceId"
+        const val KEY_FOCUSED_PANE = "focusedPaneId"
+        const val KEY_DESTINATION = "destination"
+        const val KEY_APP_BAR_OPEN = "appBarOpen"
+    }
 }
 
 /**
  * What the views read. The rules are the core's; this holds the screen the person is on, redraws
  * when the core says the replica changed, and forwards what the person does.
  */
-class AppModel(application: Application) : AndroidViewModel(application) {
+class AppModel(application: Application, savedState: SavedStateHandle) : AndroidViewModel(application) {
     private val credentials = CredentialStore(application)
     private val main = Handler(Looper.getMainLooper())
     private val pending = AtomicBoolean(false)
     // Keeps pairing start, cancel, and save atomic so a late cancel never diverges screen and disk.
     private val pairingGate = PairingGate()
-    private val computer = ComputerState()
+    private val computer = ComputerState(savedState)
 
     /** Handwriting on the message field, below Android 14 (ADR 0157). */
     val handwriting = Handwriting(StoredHandwritingChoice(application), MlKitInkEngine(application))
 
-    private val saved = credentials.load()
     private val display = DisplaySettings(application)
 
     /** The e-ink mode: the palette and sizes of a Boox's screen, no animation, and output batched into few redraws. */
     var eink by mutableStateOf(einkEnabled(display.saved(), Build.MANUFACTURER))
         private set
 
-    var paired by mutableStateOf(saved != null)
+    var paired by mutableStateOf(false)
         private set
+
+    /** The saved access file could not be read right now, so the pairing screen offers to try again. */
+    var accessUnreadable by mutableStateOf(false)
+        private set
+
     var pairing: Pairing by mutableStateOf(Pairing.Idle)
         private set
     val overview: Overview?
@@ -234,12 +286,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         get() = computer.workspaceId
 
     /** What the rail shows of the workspace: the agents (every kind of pane), or one kind. */
-    var destination by mutableStateOf(Destination.Agents)
-        private set
+    val destination: Destination
+        get() = computer.destination
 
     /** The rail is on screen (a large screen); the toggle of the top bar hides it. */
-    var appBarOpen by mutableStateOf(true)
-        private set
+    val appBarOpen: Boolean
+        get() = computer.appBarOpen
 
     /** The pane that has the keyboard and the outline: the one the person touched last. */
     val focusedPaneId: String?
@@ -285,8 +337,23 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     )
 
     init {
-        saved?.let { connect(it) }
+        loadSavedAccess()
         handwriting.refresh()
+    }
+
+    /** Tries reading the saved access file again after a temporary failure. */
+    fun retrySavedAccess() {
+        if (paired) return
+        loadSavedAccess()
+    }
+
+    private fun loadSavedAccess() {
+        val outcome = savedAccessState(credentials.load())
+        accessUnreadable = outcome.unreadable
+        outcome.failure?.let { pairing = Pairing.Failed(it) }
+        val credential = outcome.credential ?: return
+        paired = true
+        connect(credential)
     }
 
     private fun connect(credential: String) {
@@ -366,11 +433,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectDestination(next: Destination) {
-        destination = next
+        computer.destination = next
     }
 
     fun toggleAppBar() {
-        appBarOpen = !appBarOpen
+        computer.appBarOpen = !computer.appBarOpen
     }
 
     /** The phone goes into a workspace from the list, or back to the list with null. */
@@ -462,6 +529,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (!committed) return@launch
                 main.post {
+                    accessUnreadable = false
                     paired = true
                     pairing = when (val current = pairing) {
                         is Pairing.Working -> Pairing.Idle
@@ -522,6 +590,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun forget() {
         core.disconnect()
         credentials.forget()
+        accessUnreadable = false
         paired = false
         computer.clear()
     }

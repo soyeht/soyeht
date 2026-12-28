@@ -349,9 +349,14 @@ class HandwritingTest {
         assertEquals("word", handwriting.recognize(strokes, "", 100f, 100f))
         val oldReader = engine.readers.single()
         current = Locale.forLanguageTag("pt-BR")
-        handwriting.refresh()
+        assertEquals("word", handwriting.recognize(strokes, "", 100f, 100f))
         assertTrue(oldReader.closed)
+        assertEquals(2, engine.readers.size)
         assertEquals(Locale.forLanguageTag("pt").getDisplayLanguage(current), handwriting.language)
+        engine.downloaded = false
+        current = Locale.US
+        assertNull(handwriting.recognize(strokes, "", 100f, 100f))
+        assertFalse(handwriting.ready)
     }
 
     @Test

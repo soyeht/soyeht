@@ -20,7 +20,7 @@ import javax.crypto.spec.GCMParameterSpec
 class CredentialStore(context: Context) {
     private val saved = SealedFile(File(context.filesDir, "access.bin"), KeystoreSealer()) { Log.w(TAG, it) }
 
-    fun load(): String? = saved.load()
+    fun load(): SealedLoad = saved.load()
 
     @Throws(IOException::class)
     fun save(credential: String) = saved.save(credential)

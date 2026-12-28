@@ -1,6 +1,7 @@
 package com.soyeht.next.android
 
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.lifecycle.SavedStateHandle
 import com.soyeht.next.android.ui.Board
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -197,5 +198,40 @@ class BoardTest {
         scrolled(20f)
         follow.sent("second")
         assertTrue(follow.follows)
+    }
+
+    @Test
+    fun saved_state_restores_navigation_keeps_it_while_connecting_and_clears_with_computer() {
+        val handle = SavedStateHandle()
+        val first = ComputerState(handle)
+        first.workspaceId = "w2"
+        first.phoneWorkspaceId = "w2"
+        first.focusedPaneId = "p2"
+        first.destination = Destination.Terminal
+        first.appBarOpen = false
+
+        val restored = ComputerState(handle)
+        assertEquals("w2", restored.workspaceId)
+        assertEquals("w2", restored.phoneWorkspaceId)
+        assertEquals("p2", restored.focusedPaneId)
+        assertEquals(Destination.Terminal, restored.destination)
+        assertFalse(restored.appBarOpen)
+
+        assertFalse(restored.applyOverview(Overview(Link.Connecting, emptyList(), null)))
+        assertEquals("w2", restored.workspaceId)
+        assertEquals("w2", restored.phoneWorkspaceId)
+        assertEquals("p2", restored.focusedPaneId)
+
+        val destKey = handle.keys().single { handle.get<Any?>(it) == Destination.Terminal.name }
+        handle[destKey] = "UnknownDestination"
+        assertEquals(Destination.Agents, ComputerState(handle).destination)
+
+        restored.clear()
+        val afterClear = ComputerState(handle)
+        assertNull(afterClear.workspaceId)
+        assertNull(afterClear.phoneWorkspaceId)
+        assertNull(afterClear.focusedPaneId)
+        assertEquals(Destination.Agents, afterClear.destination)
+        assertTrue(afterClear.appBarOpen)
     }
 }
