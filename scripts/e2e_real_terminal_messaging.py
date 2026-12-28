@@ -56,6 +56,11 @@ COLUMNS, ROWS = 120, 40
 SCREEN_BYTES = 262144
 REQUIRED = ("any", "stand-in", "all")
 MESSAGE = "rig message"
+DRAFT = "words nobody sent"
+# How long a draft must hold a message back: the engine looks at the line two seconds after a key.
+DRAFT_SECONDS = 6
+# The key that empties the input line of the harnesses (Control-U).
+DELETE_LINE = "\x15"
 # The variables a run keeps: what a pane may see, where the installed programs are, and how the
 # services start.
 KEPT_VARIABLES = (*harnesses.PANE_VARIABLES, "XDG_CACHE_HOME", LAUNCHER_ENV)
@@ -313,8 +318,8 @@ def restart_keeps_the_panes(rig):
 
 
 def stored(rig, sender, pane, ahead, *options):
-    """Sends `MESSAGE` and requires the answer contracts 08 and 29 give for a message that is stored
-    and not typed: its id, and why it waits (`ahead`: behind an earlier one) or is held."""
+    """Sends `MESSAGE` to a harness at work and requires the answer contracts 08 and 29 give: its
+    id, and why it waits (`ahead`: behind an earlier one) or is held."""
     answer = rig.message(sender, pane, *options)
     expected = (("waiting", "behind" if ahead else "busy") if pane.harness.tells_turns
                 else ("held", "unverified"))
@@ -333,25 +338,33 @@ def inbox_holds(rig, pane, ids):
             f"the store does not hold {ids} for {pane.harness.key}: {rows}")
 
 
-def no_message_arrived(rig):
-    """Requires that no pane shows a message and that no prompt a model received holds one."""
-    for pane in rig.panes:
-        require(unspaced(MESSAGE) not in rig.screen(pane),
-                f"a stored message was typed into {pane.harness.key}")
-    seen = [text for script in rig.model.scripts for text in script.received if MESSAGE in text]
-    require(not seen, f"a stored message reached a model: {seen}")
+def arrives(rig, pane, message, taken):
+    """Waits until the harness tells that it took the message, which a model received once by itself:
+    its header, and nothing but the text after it."""
+    def state():
+        return query(rig.services, "SELECT state FROM terminal_messages WHERE 'm:' || message_id=?",
+                     (message,))
+
+    wait(lambda: state() == [("delivered",)],
+         lambda: f"{message} for {pane.harness.key} is {state()}")
+    alone = re.compile(rf"\[[^\n]* · {re.escape(message)}\]\n{re.escape(MESSAGE)}")
+    wait(lambda: any(alone.fullmatch(text.strip()) for text in taken.received),
+         lambda: f"no model received {message} by itself: {taken.received}")
 
 
-def a_message_is_stored_and_not_typed(rig):
+def rests(rig, pane):
+    """Waits until the last turn of the pane's conversation is over."""
+    wait(lambda: said(rig.view(pane)[1])[-1][0] == "turn_end", f"{pane.harness.key} did not rest")
+
+
+def a_message_is_typed_when_the_harness_waits(rig):
     """Another pane finds each harness by name and sends it messages while its turn runs. They are
-    stored, in order and over an engine restart. Nothing types them yet (contract 29, "Built"): the
-    turn ends, the person's next prompt goes alone, and no message shows in the terminal or the
-    conversation or reaches the model. The change that types them changes this acceptance."""
+    stored in order, and typed one for each turn once it ends. A draft in the input line holds a
+    message back, and deleting the draft lets it go. One sent after an engine restart arrives too.
+    A harness whose turns are not told keeps its messages, untyped."""
     sender = rig.sender()
     listed = rig.listed(sender)
-    # A message that goes to a model by itself is kept here; one in front of a prompt, with that.
-    rig.model.script(MESSAGE, "a message reached the model")
-    before = [said(rig.view(pane)[1]) for pane in rig.panes]
+    taken = rig.model.script(MESSAGE, "the message was read")
     running = [rig.prompt(pane) for pane in rig.panes]
     ids = {}
     for pane in rig.panes:
@@ -365,33 +378,40 @@ def a_message_is_stored_and_not_typed(rig):
         require(rig.message(sender, pane, *again) == first, "a repeat did not get its first answer")
         ids[pane.pane_id] = [first["messageId"], second["messageId"]]
         inbox_holds(rig, pane, ids[pane.pane_id])
-    for pane, items, script in zip(rig.panes, before, running, strict=True):
+    for script in running:
         script.release()
-        view_holds(rig, pane, [script], items)
-        following = rig.prompt(pane)
-        following.release()
-        view_holds(rig, pane, [script, following], items)
-    no_message_arrived(rig)
+    typed = [pane for pane in rig.panes if pane.harness.tells_turns]
+    for pane in typed:
+        for message in ids[pane.pane_id]:
+            arrives(rig, pane, message, taken)
+        rests(rig, pane)
+        rig.input(pane.pane_id, DRAFT)
+        rig.shows(pane, DRAFT)
+        held = rig.message(sender, pane)["messageId"]
+        time.sleep(DRAFT_SECONDS)
+        rows = query(rig.services, "SELECT state, attempts FROM terminal_messages"
+                     " WHERE 'm:' || message_id=?", (held,))
+        require(rows == [("queued", 0)], f"a draft did not hold {pane.harness.key}'s message: {rows}")
+        rig.input(pane.pane_id, DELETE_LINE)
+        arrives(rig, pane, held, taken)
+        rests(rig, pane)
     rig.restart_engine()
+    for pane in typed:
+        arrives(rig, pane, rig.message(sender, pane)["messageId"], taken)
     for pane in rig.panes:
-        inbox_holds(rig, pane, ids[pane.pane_id])
-        ids[pane.pane_id].append(stored(rig, sender, pane, True)["messageId"])
-    for pane in rig.panes:
-        # A whole turn, so that what the engine typed after the restart had the time to show.
-        script = rig.prompt(pane)
-        script.release()
-        rig.shows(pane, script.reply)
-        inbox_holds(rig, pane, ids[pane.pane_id])
-    no_message_arrived(rig)
-    rig.results.append({"name": "a_message_is_stored_and_not_typed", "passed": True})
+        if pane not in typed:
+            inbox_holds(rig, pane, ids[pane.pane_id])
+            require(unspaced(MESSAGE) not in rig.screen(pane),
+                    f"a held message was typed into {pane.harness.key}")
+    rig.results.append({"name": "a_message_is_typed_when_the_harness_waits", "passed": True})
 
 
-# In order, on one set of panes. The changes that deliver messages add theirs here.
+# In order, on one set of panes. The changes that deliver more messages add theirs here.
 ACCEPTANCES = (
     panes_report_their_harness,
     turns_run_at_once,
     restart_keeps_the_panes,
-    a_message_is_stored_and_not_typed,
+    a_message_is_typed_when_the_harness_waits,
 )
 
 

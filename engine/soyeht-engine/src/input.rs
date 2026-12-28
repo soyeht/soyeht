@@ -88,7 +88,7 @@ impl Core {
             }
             return Ok(Outcome::Reply(waiting.result.clone()));
         }
-        let target = self.input_target(connection, id)?;
+        let target = self.input_target(Some(connection), id)?;
         let operation = Uuid::new_v4().to_string();
         let input = self.begin_input(
             connection,
@@ -147,10 +147,8 @@ impl Core {
         let turn = self.turn(&[&instance_id]);
         Ok(Input {
             receipt: Receipt {
-                scope,
-                key,
+                client: Some((scope, key, actor)),
                 fingerprint,
-                actor,
                 operation_key,
             },
             instance_id,
@@ -162,7 +160,7 @@ impl Core {
 
     /// The process an input to the pane `id` goes to, and its supervisor: an open terminal pane
     /// that no move holds. Typing ends the size another device holds of the pane.
-    fn input_target(&mut self, connection: &str, id: &str) -> Result<(String, String)> {
+    fn input_target(&mut self, connection: Option<&str>, id: &str) -> Result<(String, String)> {
         let saved = self
             .panes
             .get(id)
@@ -174,7 +172,9 @@ impl Core {
         if saved.pane.mode != soyeht_protocol::PaneMode::Terminal {
             return Err(errors::invalid("Raw input requires a terminal pane"));
         }
-        crate::pane_size::computer_acted(self, connection, id);
+        if let Some(connection) = connection {
+            crate::pane_size::computer_acted(self, connection, id);
+        }
         let instance = saved
             .instance_id
             .ok_or_else(|| errors::pane_busy("Pane is recovering"))?;
@@ -224,7 +224,7 @@ impl Core {
         paste: &str,
         (key, fingerprint): (String, String),
     ) -> Result<Message> {
-        let target = self.input_target(connection, pane_id)?;
+        let target = self.input_target(Some(connection), pane_id)?;
         let operation = format!("{MESSAGE_OPERATION}{}", Uuid::new_v4());
         let bytes = STANDARD.encode(paste);
         self.begin_input(
@@ -235,6 +235,39 @@ impl Core {
             &bytes,
         )
         .map(Message)
+    }
+
+    /// The start of a stored terminal message, checked under this same hold of the lock: `record`
+    /// commits its `typing` state with the new operation key before any byte is written, and the
+    /// message takes its turn on the pane.
+    pub(crate) fn begin_stored_message(
+        &mut self,
+        pane_id: &str,
+        paste: &str,
+        record: impl FnOnce(&mut Core, &str) -> Result<bool>,
+    ) -> Result<Option<Message>> {
+        let (instance_id, _) = self.input_target(None, pane_id)?;
+        let link = self.supervisor()?;
+        let operation_key = format!("{MESSAGE_OPERATION}{}", Uuid::new_v4());
+        if !record(self, &operation_key)? {
+            return Ok(None);
+        }
+        let bytes = STANDARD.encode(paste);
+        let fingerprint = STANDARD.encode(crate::auth::token_hash(paste));
+        crate::rendered_view::input_sent(self, pane_id, &bytes);
+        let carried = self.take_later_for(&instance_id);
+        let turn = self.turn(&[&instance_id]);
+        Ok(Some(Message(Input {
+            receipt: Receipt {
+                client: None,
+                fingerprint,
+                operation_key,
+            },
+            instance_id,
+            link,
+            carried,
+            turn,
+        })))
     }
 }
 
@@ -253,10 +286,9 @@ struct Input {
 
 /// What the outcome of an input is recorded under.
 struct Receipt {
-    scope: String,
-    key: String,
+    /// Client receipt (`scope`, `key`, `actor`); `None` for a stored terminal message.
+    client: Option<(String, String, Value)>,
     fingerprint: String,
-    actor: Value,
     operation_key: String,
 }
 
@@ -266,16 +298,21 @@ impl Receipt {
     /// receipt is committed by the next tick, and the supervisor keeps the operation key until
     /// then.
     fn reply(self, core: &mut Core, result: Value) -> Outcome {
-        core.queue_input_receipt(
-            FinishedInput {
-                scope: self.scope,
-                key: self.key,
-                fingerprint: self.fingerprint,
-                result: result.clone(),
-                actor: self.actor,
-            },
-            self.operation_key,
-        );
+        match self.client {
+            Some((scope, key, actor)) => core.queue_input_receipt(
+                FinishedInput {
+                    scope,
+                    key,
+                    fingerprint: self.fingerprint,
+                    result: result.clone(),
+                    actor,
+                },
+                self.operation_key,
+            ),
+            None => core.send_later(Request::ConfirmInput {
+                operation_key: self.operation_key,
+            }),
+        }
         Outcome::Reply(result)
     }
 }

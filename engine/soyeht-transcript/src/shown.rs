@@ -121,8 +121,9 @@ pub struct ShownPrompt {
     /// What the row of the input line starts with, at the left edge. The answers of a dialog
     /// start with it too in some programs, so the last such row is read.
     pub mark: char,
-    /// The input line is drawn under a rule and over one. A program that draws no rules is known by
-    /// what stands under its line instead: its further rows, which are indented, and its footer.
+    /// The input line is always drawn under a rule and over one. A program that draws no rules, or
+    /// draws them only in later releases, is also known by what stands under a line with no rule
+    /// over it: its further rows, which are indented, and its footer.
     pub ruled: bool,
     /// What the row of the input line reads while it holds nothing, with its placeholder. The
     /// row may also read as the mark alone: the engine takes faint text, a placeholder or a
@@ -167,7 +168,8 @@ impl ShownPrompt {
             return None;
         }
         let at = rows.iter().rposition(|row| row.starts_with(self.mark))?;
-        let end = if self.ruled {
+        let under_a_rule = at > 0 && prompt_rule(&rows[at - 1]);
+        let end = if self.ruled || under_a_rule {
             ruled_around(rows, at)?
         } else {
             over_a_footer(rows, at, breaks)?
@@ -256,11 +258,15 @@ fn bottom(rows: &[String], count: usize) -> Vec<&str> {
 /// Where the input line at `at` ends, when it stands under a rule, with a rule under it and nothing
 /// between the two but the further rows of the same line, which are blank or indented.
 fn ruled_around(rows: &[String], at: usize) -> Option<usize> {
-    // A program may write the name of the session into the rule over its input line.
-    let rule = |row: &str| row.starts_with('─') && row.trim_end().ends_with('─');
     let further = |row: &String| row.trim().is_empty() || row.starts_with("  ");
     let under = at + 1 + rows[at + 1..].iter().position(|row| !further(row))?;
-    (at > 0 && rule(&rows[at - 1]) && rule(&rows[under])).then_some(under)
+    (at > 0 && prompt_rule(&rows[at - 1]) && prompt_rule(&rows[under])).then_some(under)
+}
+
+/// Whether the row is a rule around the input line. A program may write the name of the session into the one over its
+/// input line.
+fn prompt_rule(row: &str) -> bool {
+    row.starts_with('─') && row.trim_end().ends_with('─')
 }
 
 /// Where the input line at `at` ends, when everything under it is blank or indented, and what a

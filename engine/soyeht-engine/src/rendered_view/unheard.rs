@@ -47,10 +47,12 @@ pub(crate) fn found(core: &mut Core, pane_id: &str) {
 }
 
 fn watched(core: &Core, pane_id: &str, now: i64) -> bool {
-    core.rendered_views()
-        .entries
-        .get(pane_id)
-        .is_some_and(|entry| now - entry.last_read_ms < (RENDERED_VIEW_WATCH_SEC as i64) * 1000)
+    say::has_waiting(core, pane_id)
+        || core
+            .rendered_views()
+            .entries
+            .get(pane_id)
+            .is_some_and(|entry| now - entry.last_read_ms < (RENDERED_VIEW_WATCH_SEC as i64) * 1000)
 }
 
 /// Somebody typed into the pane: what its screen showed so far says nothing of what the key did.

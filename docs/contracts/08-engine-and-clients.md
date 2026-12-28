@@ -588,14 +588,14 @@ name or the id may be a terminal's (as fresh as `agent.list`'s, contract 05). Th
 transaction that answers, in the order the engine accepts the messages, whoever sends them, and survives a
 restart; a repeat by the same sender with the same `idempotencyKey` gives the first answer and stores nothing. In
 the answer `promptId` is the stored message, `messageId` differs from that of every stored message (one character
-longer when the short ones are crowded), and none of it is a delivery: `delivery` is `waiting` for a harness Soyeht
-started with hooks that tell its turns, with a `reason` (`behind`, `question`, else `busy`), and `held` for any other,
+longer when the short ones are crowded), and none of it is a delivery: for a harness Soyeht started with hooks that
+tell its turns `delivery` is `typing_now` when it waits and nothing is ahead, else `waiting` with a `reason`
+(`behind`, `question`, else `busy`), and the engine types the message (contract 29); it is `held` for any other,
 whose message is the person's to paste, with a `reason`: `by_hand` for a harness the person started and
 whose state nothing tells now (every one, since what a harness reports is not used for this yet), `unverified` for
 one Soyeht started that nothing tells the turns of, which on Windows is every one. `agent.list` gives the reason of a
-held one too. No part of the engine types an agent's message yet, none offers the paste, so none is answered `typing_now`,
-and a client learns nothing of a message from the snapshot or an event: it expires unread, so the texts of the MCP
-server tell a sender to tell the person itself. A reply (`inReplyTo`) of a harness in a
+held one too. No app offers the paste yet, and a client learns nothing of a message from the snapshot or an event: a
+held one expires unread, so the texts of the MCP server tell its sender to tell the person itself. A reply (`inReplyTo`) of a harness in a
 terminal pane finds the pane that wrote the message by the same rows. The same rate holds
 as for an agent pane (`agentMessagesPerWindow` for each sender and recipient). The words, once reduced, are at
 most one terminal input (`inputChunkBytes`) less the 1024 bytes kept for what the engine types around

@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /work/scratch
+
+
+› rig prompt 1 for codex
+
+
+• rig reply 1 from codex
+
+  Worked for <1s • 1:56 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+› /new  start a new chat during a conversation
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› /new
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  stand-in default · /work/scratch · rig prompt 1 for codex
+

@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /work/scratch
+
+
+› rig prompt 2 for codex
+
+
+• rig reply 2 from codex
+
+  Worked for <1s • 1:56 PM
+
+
+› rig prompt 3 for codex
+
+
+• rig reply 3 from codex
+  └ Tip: Use /theme to choose a syntax highlighting theme.
+
+  Worked for <1s • 1:56 PM
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  stand-in default · /work/scratch · rig prompt 2 for codex
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

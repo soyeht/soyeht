@@ -1,8 +1,9 @@
-//! The messages for the harness of a terminal pane: which pane takes one, and what is stored.
+//! The messages for the harness of a terminal pane: which pane takes one, what is stored, and
+//! when the engine starts typing it.
 //!
 //! A message is stored in the transaction that answers its sender, in the order the engine accepts
-//! them under the Core lock, and it survives a restart. Nothing here types it: it stays
-//! `queued`, and the sender is told that this is not a delivery.
+//! them under the Core lock, and it survives a restart. For a harness Soyeht started whose turns
+//! are told, the engine types it through `rendered_view::say` when the harness waits at its prompt.
 
 use crate::{
     agents::{message_rate, peer},
@@ -73,8 +74,8 @@ fn held_for(started: Option<&str>, reports: bool) -> Option<AgentMessageReason> 
     }
 }
 
-/// What the sender of a new message to `pane` is told of it. Nothing types a message yet, so none
-/// is told `typing_now`: a harness that is not known to wait at its prompt is `busy`.
+/// What the sender of a new message to `pane` is told of it: `typing_now` when the harness waits
+/// at its prompt and nothing is ahead, `held` when the engine cannot type safely, else `waiting`.
 fn arrival(
     core: &Core,
     pane: &Pane,
@@ -83,14 +84,25 @@ fn arrival(
     if let Some(reason) = held(core, pane) {
         return (AgentMessageDelivery::Held, Some(reason));
     }
-    let reason = if ahead {
-        AgentMessageReason::Behind
-    } else if rendered_view::holds_question(core, &pane.pane_id) {
-        AgentMessageReason::Question
-    } else {
-        AgentMessageReason::Busy
-    };
-    (AgentMessageDelivery::Waiting, Some(reason))
+    if ahead {
+        return (
+            AgentMessageDelivery::Waiting,
+            Some(AgentMessageReason::Behind),
+        );
+    }
+    if rendered_view::holds_question(core, &pane.pane_id) {
+        return (
+            AgentMessageDelivery::Waiting,
+            Some(AgentMessageReason::Question),
+        );
+    }
+    if rendered_view::waits_at_prompt(core, &pane.pane_id) {
+        return (AgentMessageDelivery::TypingNow, None);
+    }
+    (
+        AgentMessageDelivery::Waiting,
+        Some(AgentMessageReason::Busy),
+    )
 }
 
 /// Who sent the terminal pane `pane` the message `id`, as its harness may write it, while the
@@ -184,6 +196,7 @@ pub(crate) fn accept(
         )?;
         Ok((result, Vec::new()))
     })?;
+    rendered_view::message_accepted(core, &target.pane_id);
     Ok(stored.result)
 }
 

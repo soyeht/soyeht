@@ -1,0 +1,40 @@
+
+  >_ OpenAI Codex (v0.179.0)
+     /work/scratch
+
+
+› rig prompt 2 for codex
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+• Working (0s • esc to interrupt)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  stand-in default · /work/scratch · rig prompt 2 for codex
+  ← for agents · ? for shortcuts                                                               ⚠ 1 warning · f2 to view

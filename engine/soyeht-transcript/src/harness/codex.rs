@@ -56,9 +56,10 @@ pub(super) const HARNESS: Harness = Harness {
     prompt: Prompt {
         bracketed_paste: true,
         ready_starts: &[],
-        seen_in: "0.169.0",
+        seen_in: "0.179.0",
         shown: Some(&ShownPrompt {
             mark: '›',
+            // 0.169.0 draws none, 0.179.0 does.
             ruled: false,
             empty: "› Ask Codex to do anything",
             dialog: &[
@@ -66,6 +67,7 @@ pub(super) const HARNESS: Harness = Harness {
                 "esc to go back",
                 "esc back",
                 "enter to confirm",
+                "enter confirm",
                 "enter select",
                 "enter continue",
                 "press enter to",

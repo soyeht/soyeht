@@ -12,20 +12,28 @@ record, and the engine typing the phone's message).
 **The gate for typing an agent's message is defined here, in R11 to R13 and section 6, and nowhere else.**
 Contract 28 section 5 keeps the rules of the phone's message and points here for an agent's.
 
-**Built**, of what this contract needs: the engine reads the state a harness reports (contract 05, section 3.1)
-and answers the harness that reports only after an answer (ADR 0211; not on Windows). It reads the version of a
-harness installed with npm (contract 05, "The version") and the rows a pane's screen shows (contract 28, section 7),
-and it follows the record of a harness that keeps it in a server (contract 28, section 3). The supervisor has the
-guarded write (ADR 0205), and a harness that Soyeht starts has the message tools (R9). A sender that the shared
-server of a harness runs is refused (H6, ADR 0223; not on Windows). The needs-you list of the Mac, and of the Windows
-and Linux app, lists a terminal harness by the state it reports (contract 24, section 1.1). The engine stores a
-message for a terminal pane before it answers the sender (R19), in the order of acceptance, with a bound for the pane
-and one for each sender (contract 08), and keeps it across a restart. Nothing types a stored message yet: it stays
-`queued` until it expires.
+**Built**, of what this contract needs: the engine reads the state a harness reports (contract 05, section 3.1) and
+answers the harness that reports only after an answer (ADR 0211; not on Windows). It reads the version of a harness
+installed with npm (contract 05, "The version") and the rows a pane's screen shows (contract 28, section 7), and it
+follows the record of a harness that keeps it in a server (contract 28, section 3). The supervisor has the guarded
+write (ADR 0205), and a harness that Soyeht starts has the message tools (R9). A sender that the shared server of a
+harness runs is refused (H6, ADR 0223; not on Windows). The needs-you list of the Mac, and of the Windows and Linux
+app, lists a terminal harness by the state it reports (contract 24, section 1.1). The engine stores a message for a
+terminal pane before it answers the sender (R19), in the order of acceptance, with a bound for the pane and one for
+each sender (contract 08), and keeps it across a restart. On macOS and Linux it types the message into a harness
+that Soyeht started and whose turns and questions the hooks tell (R11, R12): at once when the harness waits, else at
+the turn's end or when the screen shows the empty prompt again (R16), one message for each turn (R20).
 
-**Not built:** the other states of a stored message (R21, R22), the gate (R11 to R13), the engine typing an
-agent's message in two checked writes (R12; a person's message is typed so by `pane.view.say`, contract 28,
-section 5, not on Windows), the check of H6 on Windows, and the rest of this contract.
+Three points of the built part are simpler than the rules below. A message is `delivered` at the first prompt hook
+after its Enter, without a comparison of the header (R22): any other input before that Enter withholds it. With no
+such hook within 8 seconds it is `unconfirmed`; it is not typed again (R22), and after an engine restart a `typed`
+one is `unconfirmed` too. The engine keeps no bit `drafted` (R13): before each paste it looks whether the input line
+is empty, and never in the 2 seconds after an input. A screen that did not change is looked at again after 30
+seconds (R16).
+
+**Not built:** a harness started by hand (section 6) and one without turn hooks (R17), the hand-over at a turn's end
+(section 7), Paste and Dismiss (R18), the notes to the sender (R24), the retry (R22), typing and the check of H6 on
+Windows, and the rest of this contract.
 
 The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
 Each lands in `contracts/protocol.json` with the code that implements it, additively (ADR 0161;
