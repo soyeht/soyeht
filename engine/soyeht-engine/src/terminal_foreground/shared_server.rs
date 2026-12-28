@@ -4,7 +4,7 @@
 
 use super::{
     harnesses::{KNOWN, Known, command_name, version_after_layout},
-    package::{Packaged, split_at_layout},
+    package::Packaged,
 };
 use crate::agents::user_cli::Version;
 use soyeht_platform::{log, process::inspect::Program};
@@ -25,9 +25,6 @@ pub(super) struct SharedServer {
     pub(super) without: &'static str,
     /// The first release that knows that option; an earlier one refuses to start with it.
     pub(super) without_since: Version,
-    /// Where the harness's own installer keeps its releases, in the form of a layout of the
-    /// table: the folder below it is named after the release.
-    pub(super) releases: &'static str,
 }
 
 /// The shared server that a process was found to be.
@@ -87,7 +84,7 @@ pub(crate) fn without_shared_server(id: &str, program: &Path) -> Option<&'static
     let server = known.shared_server.as_ref()?;
     let Some(release) = program
         .to_str()
-        .and_then(|program| release_of(known, server, program))
+        .and_then(|program| release_of(known, program))
     else {
         log::Line::new("engine.harness_release_unknown")
             .field("harness", id)
@@ -99,16 +96,10 @@ pub(crate) fn without_shared_server(id: &str, program: &Path) -> Option<&'static
 
 /// The release of a harness from where its program is: its path or, for an npm package, its
 /// manifest. Nothing is run.
-fn release_of(known: &'static Known, server: &SharedServer, program: &str) -> Option<Version> {
-    let of_its_own = || {
-        let (_, below) = split_at_layout(program, server.releases)?;
-        let folder = below.split(['/', '\\']).find(|part| !part.is_empty())?;
-        Version::parse(folder)
-    };
+fn release_of(known: &'static Known, program: &str) -> Option<Version> {
     version_after_layout(known, program)
         .as_deref()
         .and_then(Version::parse)
-        .or_else(of_its_own)
         .or_else(|| {
             // No process runs it yet. An npm install starts from the script its command leads to.
             let (pid, is_script) = (0, true);
