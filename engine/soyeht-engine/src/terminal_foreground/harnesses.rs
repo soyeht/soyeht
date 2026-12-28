@@ -96,6 +96,8 @@ pub(super) const KNOWN: [Known; 6] = [
             "node_modules/@openai/codex-linux-arm64",
             "node_modules/@openai/codex-win32-arm64",
             "node_modules/@openai/codex-win32-x64",
+            // Its own installer: a folder for each release, named with the system it is for.
+            ".codex/packages/standalone/releases",
         ],
         reports_as: Some("codex"),
         asks_first: false,
@@ -107,7 +109,6 @@ pub(super) const KNOWN: [Known; 6] = [
             reached_at: &["unix://", "ws://"],
             without: "--no-daemon",
             without_since: Version::new(0, 156, 0),
-            releases: ".codex/packages/standalone/releases",
         }),
     },
     Known {
@@ -383,8 +384,16 @@ pub(super) fn version_after_layout(known: &Known, path: &str) -> Option<String> 
             .enumerate()
             .take(PARTS_AFTER_LAYOUT)
             .find(|(index, part)| is_version(part) && !(cut && index + 1 == parts.len()))
-            .map(|(_, part)| (*part).to_owned())
+            .map(|(_, part)| without_system(part).to_owned())
     })
+}
+
+/// `version` without the system a release's folder names after it (`0.179.0-aarch64-apple-darwin`).
+fn without_system(version: &str) -> &str {
+    ["-aarch64-", "-x86_64-"]
+        .iter()
+        .find_map(|system| version.split_once(system))
+        .map_or(version, |(version, _)| version)
 }
 
 /// A program as the tests of this module and of its users spell one.

@@ -109,5 +109,9 @@ fn the_release_of_an_npm_install_is_the_one_its_manifest_says() {
             expected,
             "{release}"
         );
+        // On Windows npm writes a script beside the packages and not a link into one.
+        let shim = folder.join("lib/codex.cmd");
+        std::fs::write(&shim, "").unwrap();
+        assert_eq!(without_shared_server(CODEX, &shim), expected, "{release}");
     }
 }
