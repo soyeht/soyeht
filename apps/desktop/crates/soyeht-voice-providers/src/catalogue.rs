@@ -372,8 +372,10 @@ impl VoiceCatalogue {
                     Some(voice)
                         if english && provider.voices.iter().any(|known| known.id == voice) =>
                     {
+                        let kokoro = self.kokoro()?;
+                        kokoro.prepare(voice).map_err(Self::model_error)?;
                         Ok(Arc::new(LocalVoice {
-                            kokoro: self.kokoro()?,
+                            kokoro,
                             voice: voice.to_owned(),
                             speed: clamp_speed(speed) as f32,
                         }))

@@ -310,7 +310,13 @@ impl WebSurface {
         if cx.has_active_drag() {
             return;
         }
+        #[cfg(target_os = "linux")]
+        let middle = event.button == MouseButton::Middle && self.pressed.contains(Button::Middle);
         self.release(event);
+        #[cfg(target_os = "linux")]
+        if middle {
+            self.paste_primary(self.on_page(event.position), cx);
+        }
         cx.stop_propagation();
     }
 
@@ -430,6 +436,15 @@ impl WebSurface {
     fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             self.insert_text(&text);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn paste_primary(&mut self, (x, y): (f64, f64), cx: &mut Context<Self>) {
+        if let Some(text) = cx.read_from_primary().and_then(|item| item.text())
+            && !text.is_empty()
+        {
+            self.page.view().paste_primary(x, y, &text);
         }
     }
 
