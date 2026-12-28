@@ -3,7 +3,7 @@
 use super::*;
 use crate::agents::{
     configuration::MODE_CEILING_STOP, continuation::PROMPT_PREFIX, mode_ceiling::Verdict,
-    purpose::Purpose,
+    purpose::Purpose, sign_in,
 };
 
 impl Core {
@@ -380,7 +380,7 @@ fn restore_original_pane(
         }
         Phase::NeedsLogin => {
             saved.pane.state = PaneState::Starting;
-            saved.pane.phrase = "Sign-in required".into();
+            saved.pane.phrase = sign_in::phrase(state).into();
             ("The original agent session requires sign-in.", false)
         }
         _ => {

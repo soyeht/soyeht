@@ -11,9 +11,9 @@
 //!
 //! The install takes minutes on a slow link, so a start that may install never holds one of the
 //! shared background workers or the deadline of a request: it runs on a thread of its own
-//! (`Core::start_process`, `Core::spawn_then_reply`). One install runs at a time, and a failed
-//! one is remembered for a while, so the panes restored after an upgrade do not each retry an
-//! install that cannot work (offline).
+//! (`Core::start_process`, `Core::spawn_then_reply`). One install runs at a time per adapter, and
+//! a failed one is remembered for a while, so the panes restored after an upgrade do not each
+//! retry an install that cannot work (offline).
 //!
 //! Each start checks the installed tree again, cheaply (`place::tree_digest`): the entry script,
 //! the adapter's manifest and npm's own record of the tree, against the digest taken when it was
@@ -40,7 +40,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -99,10 +99,24 @@ pub(crate) const LOCKED: [Locked; 2] = [
 
 /// The failure to install, which repeats with each start.
 static FAILURES: Mutex<Streak> = Mutex::new(Streak::once());
-/// One install at a time: a pane and a harness switch can start the same adapter together.
-static INSTALLING: Mutex<()> = Mutex::new(());
+/// One install lock per adapter folder: starts of the same adapter wait for one install, while
+/// different adapters install at the same time.
+static INSTALLING: Mutex<InstallLocks> = Mutex::new(BTreeMap::new());
+type InstallLocks = BTreeMap<PathBuf, Arc<Mutex<()>>>;
+/// Held for the moment an install touches what the adapters share in `installed/`: the folders
+/// moved aside, which one install sweeps while another may be making its own.
+static PLACEMENT: Mutex<()> = Mutex::new(());
 /// When the install of a folder last failed.
 static FAILED_AT: Mutex<BTreeMap<PathBuf, Instant>> = Mutex::new(BTreeMap::new());
+
+fn folder_lock(folder: &Path) -> Arc<Mutex<()>> {
+    let mut locks = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(
+        locks
+            .entry(folder.to_owned())
+            .or_insert_with(|| Arc::new(Mutex::new(()))),
+    )
+}
 
 impl Locked {
     /// The digest of the lock, which an installed tree carries to show what it was made from.
@@ -284,11 +298,12 @@ fn install(locked: &Locked, profile: &Path, folder: &Path, npm: &Path) -> Result
     let root = folder
         .parent()
         .ok_or_else(|| errors::internal("Adapter folder has no parent"))?;
-    ensure_private_dir(&adapter_directory::path(profile)).map_err(Error::from)?;
-    ensure_private_dir(root).map_err(Error::from)?;
-    // Holding the install lock, nothing of ours is being made: what is left is from an install
-    // that was cut short.
-    place::sweep(root);
+    {
+        let _placing = PLACEMENT.lock().unwrap_or_else(PoisonError::into_inner);
+        ensure_private_dir(&adapter_directory::path(profile)).map_err(Error::from)?;
+        ensure_private_dir(root).map_err(Error::from)?;
+        place::sweep(root, locked.name);
+    }
     let staging = root.join(format!(
         "{}{}-{}",
         place::STAGING,
@@ -296,7 +311,10 @@ fn install(locked: &Locked, profile: &Path, folder: &Path, npm: &Path) -> Result
         uuid::Uuid::new_v4()
     ));
     ensure_private_dir(&staging).map_err(Error::from)?;
-    let result = stage(locked, &staging, npm).and_then(|()| place::replace(&staging, folder, root));
+    let result = stage(locked, &staging, npm).and_then(|()| {
+        let _placing = PLACEMENT.lock().unwrap_or_else(PoisonError::into_inner);
+        place::replace(&staging, folder, root)
+    });
     if result.is_err() {
         place::remove_tree(&staging);
     }
@@ -382,7 +400,8 @@ fn ensure(locked: &Locked, profile: &Path, npm: Option<&Path>) -> Result<PathBuf
     if locked.installed(&folder) {
         return Ok(locked.entry_path(&folder));
     }
-    let _one_at_a_time = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    let lock = folder_lock(&folder);
+    let _one_at_a_time = lock.lock().unwrap_or_else(PoisonError::into_inner);
     if locked.installed(&folder) {
         return Ok(locked.entry_path(&folder));
     }
@@ -433,9 +452,9 @@ fn installed_spawn_inner(profile: &Path, mut config: Spawn, npm: Option<&Path>) 
     Ok(config)
 }
 
-/// Holds the install lock, so a start that must install waits as it does behind a running `npm`.
+/// Holds installs, so a start that must install waits as it does behind a running `npm`.
 #[cfg(test)]
-pub(crate) fn hold_installs_for_test() -> std::sync::MutexGuard<'static, ()> {
+pub(crate) fn hold_installs_for_test() -> std::sync::MutexGuard<'static, InstallLocks> {
     INSTALLING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
