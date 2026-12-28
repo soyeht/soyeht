@@ -11,7 +11,13 @@ use super::harnesses::Known;
 use crate::{core::Core, errors::Result, npm_manifest};
 use soyeht_platform::{fs::canonicalize, process::inspect::MAX_ARGUMENT_BYTES};
 use soyeht_protocol::TerminalHarness;
-use std::{borrow::Cow, collections::BTreeMap, io, path::Path, sync::Arc};
+use std::{
+    borrow::Cow,
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 /// How a layout that is an npm package starts.
 const PACKAGES: &str = "node_modules/";
@@ -76,6 +82,18 @@ fn package_of<'a>(known: &'static Known, path: &'a str) -> Option<(&'a str, &'st
     })
 }
 
+/// A file of the harness's own package when `program` is the script npm writes on Windows in place
+/// of a link: the packages are in the folder it is in.
+fn beside_its_shim(known: &Known, program: &Path) -> Option<PathBuf> {
+    let shim = program.extension()?.eq_ignore_ascii_case("cmd");
+    let folder = shim.then(|| program.parent())??;
+    let layouts = known.layouts.iter();
+    layouts
+        .filter(|layout| layout.starts_with(PACKAGES))
+        .map(|layout| folder.join(layout).join("package.json"))
+        .find(|manifest| manifest.is_file())
+}
+
 /// The ending of the layout of a package made for one system (`-linux-x64`), after the layout of
 /// the harness's own package. The version of such a package ends the same way.
 fn system_ending(known: &Known, layout: &'static str) -> Option<&'static str> {
@@ -123,6 +141,7 @@ impl Packaged {
     fn version(&self) -> io::Result<Option<String>> {
         let file = if self.is_link {
             let led = canonicalize(Path::new(&self.file))?;
+            let led = beside_its_shim(self.known, &led).unwrap_or(led);
             Cow::Owned(led.to_string_lossy().into_owned())
         } else {
             Cow::Borrowed(self.file.as_str())

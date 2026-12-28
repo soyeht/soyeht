@@ -361,6 +361,16 @@ fn a_version_is_read_after_the_install_layout_and_nowhere_else() {
             "C:\\Users\\x\\AppData\\Local\\cursor-agent\\versions\\1.2.3-beta.1\\index.js",
             Some("1.2.3-beta.1"),
         ),
+        (
+            codex,
+            "/h/.codex/packages/standalone/releases/0.179.0-x86_64-unknown-linux-musl/bin/codex",
+            Some("0.179.0"),
+        ),
+        (
+            codex,
+            "/h/.codex/packages/standalone/releases/0.180.0-alpha.2-aarch64-apple-darwin/codex",
+            Some("0.180.0-alpha.2"),
+        ),
         // A node manager's folder is not the harness's version.
         (
             codex,
