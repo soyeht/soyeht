@@ -28,7 +28,11 @@ enum HostPathText {
     func count(_ path: String, in text: String) -> Int {
       text.components(separatedBy: path).count
     }
-    return files().filter { count($0.path, in: new) > count($0.path, in: old) }
+    var seen: Set<String> = []
+    return files().filter {
+      count($0.path, in: new) > count($0.path, in: old)
+        && seen.insert($0.standardizedFileURL.path).inserted
+    }
   }
 }
 

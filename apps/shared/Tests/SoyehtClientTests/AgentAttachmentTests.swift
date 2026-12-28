@@ -209,6 +209,23 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
   #expect(broken.drafts(linkHostFiles: true).first.map { (try? $0.get()) == nil } == true)
 }
 
+@Test func writingPasteUsesAttachmentRuleWhileDropKeepsImageAndNoticesExtras() throws {
+  let png = try picture(width: 20, height: 20, as: .png)
+  let cell = AgentPasteboardContent(image: .init(data: png, type: .png), hasText: true)
+  #expect(!cell.takesWritingImage(isDrop: false))
+  #expect(cell.takesWritingImage(isDrop: true))
+  let shot = AgentPasteboardContent(image: .init(data: png, type: .png))
+  #expect(shot.takesWritingImage(isDrop: false))
+  let one = AgentPasteboardContent(
+    fileURLs: [URL(fileURLWithPath: "/tmp/a.png"), URL(fileURLWithPath: "/tmp/b.txt")],
+    hasText: true)
+  #expect(one.takesWritingImage(isDrop: false))
+  #expect(one.extraWritingImagesNotice == nil)
+  let two = AgentPasteboardContent(
+    fileURLs: [URL(fileURLWithPath: "/tmp/a.png"), URL(fileURLWithPath: "/tmp/b.jpg")])
+  #expect(two.extraWritingImagesNotice == "Only the first of 2 images was inserted.")
+}
+
 @Test func attachmentChipsDescribeKindSizeAndThumbnail() {
   let sent = PromptAttachment(
     kind: .file, name: "report.pdf", mimeType: "application/pdf", bytes: "2048",

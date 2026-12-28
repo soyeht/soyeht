@@ -294,11 +294,12 @@ private struct TranscriptBottomKeeper: ViewModifier {
     }.task(id: deferred) {
       // A pinned transcript that grew under a person's input, without being moved off its end,
       // is taken there once the input is over: no other report may come.
-      do {
-        try await Task.sleep(for: .seconds(TranscriptPersonInput.lingering))
-      } catch { return }
-      guard let latest = memory.latest, !byPhase, !memory.input.isActiveNow, pin.isShort(latest)
-      else { return }
+      repeat {
+        do {
+          try await Task.sleep(for: .seconds(TranscriptPersonInput.lingering))
+        } catch { return }
+      } while byPhase || memory.input.isActiveNow
+      guard let latest = memory.latest, pin.isShort(latest) else { return }
       scrollToEnd(latest)
     }
   }

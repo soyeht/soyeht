@@ -42,6 +42,21 @@ public struct AgentPasteboardContent: Sendable {
     !fileURLs.isEmpty || (image != nil && !hasText)
   }
 
+  /// Whether a paste or a drop on a writing document takes an image from this pasteboard.
+  /// A paste keeps `offersAttachments` so text carrying a picture of itself pastes as text;
+  /// a drop keeps an image dragged from a browser with its address as text.
+  public func takesWritingImage(isDrop: Bool) -> Bool {
+    isDrop || offersAttachments
+  }
+
+  /// Notice when several image files were pasted or dropped and only the first is inserted.
+  public var extraWritingImagesNotice: String? {
+    let count = fileURLs.count {
+      UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true
+    }
+    return count > 1 ? "Only the first of \(count) images was inserted." : nil
+  }
+
   /// The drafts this paste adds, with a rejection for each item that cannot be read.
   public func drafts(linkHostFiles: Bool) -> [AgentAttachmentResult] {
     guard offersAttachments else { return [] }
