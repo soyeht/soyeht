@@ -8,7 +8,7 @@ use crate::{
 };
 use gpui::{AppContext, Context, Entity, Focusable};
 use soyeht_client::{Command, Event, web_host::PersonInput};
-use soyeht_protocol::{Pane, PaneMode, WebNavigationAction};
+use soyeht_protocol::{EventName, Pane, PaneMode, WebNavigationAction};
 use std::sync::Arc;
 
 impl Workbench {
@@ -49,11 +49,23 @@ impl Workbench {
         }
     }
 
-    /// Whether the events say a pane may have come or gone: everything but terminal output does.
+    /// Whether the events can add, remove or change a web pane, or say that an agent drives one.
     pub(super) fn may_change_web_panes(events: &[Event]) -> bool {
-        events
-            .iter()
-            .any(|event| !matches!(event, Event::Terminal(_)))
+        events.iter().any(|event| {
+            matches!(
+                event,
+                Event::Connected(_)
+                    | Event::Notification {
+                        name: EventName::PaneCreated
+                            | EventName::PaneClosed
+                            | EventName::PaneUpdated
+                            | EventName::PaneRenamed
+                            | EventName::WebNavigated
+                            | EventName::WebAgentDriving,
+                        ..
+                    }
+            )
+        })
     }
 
     /// Makes the page of each web pane that has none and drops the pages of closed panes. It runs
@@ -184,6 +196,18 @@ impl Workbench {
         })
     }
 
+    /// Whether `pane_id` is a web pane of this computer that the current view draws.
+    pub(super) fn web_pane_drawn(&self, pane_id: &str) -> bool {
+        if !self.machines.in_view_is_local() {
+            return false;
+        }
+        let Some(pane) = self.state.pane(pane_id) else {
+            return false;
+        };
+        self.state.selected_workspace_id().as_deref() == Some(pane.workspace_id.as_str())
+            && self.destination.shows(&pane.mode)
+    }
+
     /// The page moved, or finished loading: the address shows it, and the engine is told where the
     /// page is once it has loaded.
     pub(crate) fn web_state(&mut self, pane_id: &str, cx: &mut Context<Self>) {
@@ -228,7 +252,9 @@ impl Workbench {
                 }
             }
         }
-        cx.notify();
+        if self.web_pane_drawn(pane_id) {
+            cx.notify();
+        }
     }
 
     /// The pages went on while another machine was in view: their addresses are read again.
@@ -482,5 +508,52 @@ mod tests {
                 );
             });
         }
+    }
+
+    #[test]
+    fn may_change_web_panes_ignores_unrelated_events_and_catches_web_changes() {
+        let note = |name| Event::Notification {
+            name,
+            params: serde_json::json!({}),
+        };
+        use soyeht_protocol::EventName as E;
+        for ev in [
+            note(E::PaneUpdate),
+            note(E::UsageChanged),
+            note(E::TaskCreated),
+            Event::Usage(Vec::new()),
+        ] {
+            assert!(!Workbench::may_change_web_panes(&[ev]));
+        }
+        for ev in [
+            Event::Connected(soyeht_client::Snapshot::default()),
+            note(E::PaneCreated),
+            note(E::PaneClosed),
+            note(E::WebNavigated),
+            note(E::WebAgentDriving),
+        ] {
+            assert!(Workbench::may_change_web_panes(&[ev]));
+        }
+    }
+
+    #[gpui::test]
+    fn web_pane_drawn_is_true_only_when_local_selected_and_shown(cx: &mut TestAppContext) {
+        testing::window(cx, false).update(cx, |this, cx| {
+            let mut shot = testing::snapshot("web");
+            let mut other_ws = shot.workspaces[0].clone();
+            other_ws.workspace_id = "other".into();
+            let mut other_pane = shot.panes[0].clone();
+            (other_pane.pane_id, other_pane.workspace_id) = ("o".into(), "other".into());
+            shot.workspaces.push(other_ws);
+            shot.panes.push(other_pane);
+            testing::tell(this, vec![Event::Connected(shot)], cx);
+            assert!(this.web_pane_drawn("t") && !this.web_pane_drawn("o"));
+            this.destination = crate::destination::Destination::Tasks;
+            assert!(!this.web_pane_drawn("t"));
+        });
+        testing::window(cx, true).update(cx, |this, cx| {
+            testing::tell(this, vec![Event::Connected(testing::snapshot("web"))], cx);
+            assert!(!this.web_pane_drawn("t"));
+        });
     }
 }

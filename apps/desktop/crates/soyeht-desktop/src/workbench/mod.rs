@@ -189,7 +189,7 @@ impl Workbench {
                         cx.notify();
                     }
                     // Only the clock of a pane on screen ticks: a repaint is the whole window.
-                    if this.state.shown_turn_running() {
+                    if this.turn_clock_ticks() {
                         cx.notify();
                     }
                     // A message between agents leaves the headers at the beat after it ends.
@@ -277,6 +277,11 @@ impl Workbench {
         crate::avatar_actions::wake_of(self.avatar_looks.clone())
     }
 
+    /// Whether an agent pane's running-turn clock is on screen and needs the 1 s repaint.
+    pub(crate) fn turn_clock_ticks(&self) -> bool {
+        self.destination.shows(&soyeht_protocol::PaneMode::Agent) && self.state.shown_turn_running()
+    }
+
     pub fn screen(&self, pane_id: &str) -> Option<&TerminalScreen> {
         self.state.screen(pane_id)
     }
@@ -331,7 +336,9 @@ impl Workbench {
             {
                 self.panes.face_changed(&report.avatar_id);
             }
-            repaint |= self.state.changes_view(&event);
+            // The open needs-you picker has a line of what each agent said, on screen or not.
+            let told_by_inbox = self.inbox.is_some() && !matches!(event, Event::Terminal(_));
+            repaint |= told_by_inbox || self.state.changes_view(&event);
             let of_an_editor = matches!(event, Event::Editor(_));
             let effects = self.state.apply(event);
             if of_an_editor {
@@ -341,7 +348,7 @@ impl Workbench {
             self.run_effects(effects);
         }
         if self.state.selected_workspace_id() != previous_workspace {
-            self.tasks_ui.workspace_changed();
+            self.tasks_ui.workspace_changed(cx);
         }
         self.sync_comment_drafts(cx);
         self.state.draw_one_overdue_history();
@@ -394,3 +401,6 @@ impl Workbench {
         }
     }
 }
+
+#[cfg(test)]
+mod repaint_tests;
