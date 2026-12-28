@@ -130,7 +130,7 @@ impl Workbench {
             .state
             .web_permission(&pane_id)
             .cloned()
-            .map(|request| super::permission::card(&pane_id, &request, palette, cx));
+            .map(|request| super::permission::card(self, &request, cx));
         // A page with nothing to show is not drawn: the web view's blank sheet is white, and the
         // pane says what to do instead, in the palette.
         column()

@@ -5,7 +5,7 @@
 use crate::{
     composer_field::{ComposerEvent, ComposerField, new_form_field},
     views::selectable::selected_text,
-    workbench::Workbench,
+    workbench::{Workbench, approval::Approval},
 };
 use gpui::{ClipboardItem, Context, Entity};
 use soyeht_client::{
@@ -16,6 +16,8 @@ use soyeht_client::{
     race,
 };
 use std::time::Instant;
+
+type Cx<'a, 'b> = &'a mut Context<'b, Workbench>;
 
 impl Workbench {
     /// Puts the text selected in a transcript on the clipboard. False when nothing is selected.
@@ -211,23 +213,43 @@ impl Workbench {
     }
 
     /// Answers the agent's question with what the person typed, or declines it.
-    pub(crate) fn answer_elicitation(
-        &mut self,
-        pane_id: &str,
-        request_id: &str,
-        submit: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let typed = submit.then(|| {
+    pub(crate) fn answer_elicitation(&mut self, pane: &str, req: &str, ok: bool, cx: Cx<'_, '_>) {
+        let open = self
+            .state
+            .agent(pane)
+            .and_then(|view| view.cards.elicitation.as_ref())
+            .is_some_and(|open| open.request_id == req);
+        if !open {
+            return;
+        }
+        let typed = ok.then(|| {
             self.panes
-                .get(pane_id)
+                .get(pane)
                 .into_iter()
                 .flat_map(|ui| ui.form_fields.iter())
-                .filter(|((request, _), _)| request == request_id)
+                .filter(|((request, _), _)| request == req)
                 .map(|((_, key), field)| (key.clone(), field.read(cx).draft().text().to_owned()))
                 .collect::<Vec<_>>()
         });
-        self.send(elicitation::response(pane_id, request_id, typed));
+        // Declining waits too: the second click would decline the next question.
+        let answer = elicitation::response(pane, req, typed);
+        self.send_answer(Approval::Elicitation(req.to_owned()), answer, cx);
+    }
+
+    /// A card of a pane was drawn. Behind a sheet nobody sees it: its time starts when the sheet
+    /// goes, so the second click on the sheet's close button does not fall on the card.
+    pub(crate) fn pane_card_shown(&mut self, card: Approval, cx: Cx<'_, '_>) {
+        if !self.sheet_is_modal() {
+            self.approvals.shown(card, cx.background_executor().now());
+        }
+    }
+
+    /// Sends the one answer of a card, unless the card has just appeared or was answered already.
+    pub(crate) fn send_answer(&mut self, card: Approval, answer: Command, cx: Cx<'_, '_>) {
+        let now = cx.background_executor().now();
+        if self.approvals.may_answer(&card, now) && self.send(answer) {
+            self.approvals.mark_answered(&card);
+        }
         cx.notify();
     }
 
@@ -328,12 +350,21 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(crate) fn answer_permission(&mut self, pane_id: &str, request_id: &str, option_id: &str) {
-        self.send(Command::AnswerPermission {
-            pane_id: pane_id.to_owned(),
-            request_id: request_id.to_owned(),
-            option_id: option_id.to_owned(),
-        });
+    pub(crate) fn answer_permission(&mut self, pane: &str, req: &str, opt: &str, cx: Cx<'_, '_>) {
+        let open = self
+            .state
+            .agent(pane)
+            .and_then(|view| view.permission.as_ref())
+            .or_else(|| self.state.web_permission(pane))
+            .is_some_and(|open| open.request_id == req);
+        if open {
+            let answer = Command::AnswerPermission {
+                pane_id: pane.to_owned(),
+                request_id: req.to_owned(),
+                option_id: opt.to_owned(),
+            };
+            self.send_answer(Approval::Permission(req.to_owned()), answer, cx);
+        }
     }
 }
 

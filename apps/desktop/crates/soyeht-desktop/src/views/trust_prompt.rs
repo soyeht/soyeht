@@ -5,10 +5,13 @@
 //! is the client state's (`State::trust_prompt`).
 
 use super::{prelude::*, sheet};
-use crate::theme::{Palette, desktop, pane_interior, sheet as sheet_tokens, type_scale};
+use crate::{
+    theme::{desktop, pane_interior, sheet as sheet_tokens, type_scale},
+    workbench::approval::Approval,
+};
 use soyeht_client::Command;
 use soyeht_protocol::{
-    ProjectTrustChoice,
+    ProjectTrustChoice as Trust,
     client_policy::{
         PROJECT_TRUST_RESTRICT, PROJECT_TRUST_SUMMARY, PROJECT_TRUST_TITLE, PROJECT_TRUST_TRUST,
     },
@@ -24,37 +27,27 @@ pub(crate) fn sheet_extent(window: (f32, f32)) -> (f32, f32) {
 impl Workbench {
     /// The sheet while the person has to decide about the workspace in front, drawn over the
     /// whole window.
-    pub(super) fn trust_prompt_sheet(
-        &self,
-        cx: &mut Context<Self>,
-        palette: &'static Palette,
-    ) -> Option<AnyElement> {
-        let workspace = self.state.trust_prompt()?;
+    pub(super) fn trust_prompt_sheet(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (workspace_id, path) = {
+            let workspace = self.state.trust_prompt()?;
+            (workspace.workspace_id.clone(), workspace.path.clone())
+        };
+        let palette = self.theme.palette();
+        self.approvals.shown(
+            Approval::Trust(workspace_id.clone()),
+            cx.background_executor().now(),
+        );
         let (width, height) = sheet_extent((self.window.width, self.window.height));
         let header = sheet::header(
             palette,
             PROJECT_TRUST_TITLE,
-            workspace.path.clone(),
+            path,
             close_button("trust-prompt-close", palette)
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.defer_trust_prompt(cx))),
         );
         let buttons = sheet::footer()
-            .child(choice_button(
-                palette,
-                "trust-prompt-trust",
-                PROJECT_TRUST_TRUST,
-                false,
-                cx,
-                |this, cx| this.answer_trust_prompt(ProjectTrustChoice::Trusted, cx),
-            ))
-            .child(choice_button(
-                palette,
-                "trust-prompt-restrict",
-                PROJECT_TRUST_RESTRICT,
-                true,
-                cx,
-                |this, cx| this.answer_trust_prompt(ProjectTrustChoice::Restricted, cx),
-            ));
+            .child(self.trust_choice(&workspace_id, Trust::Trusted, cx))
+            .child(self.trust_choice(&workspace_id, Trust::Restricted, cx));
         let card = sheet::panel(palette, "trust-prompt", (width, height))
             .child(header)
             .child(
@@ -72,20 +65,39 @@ impl Workbench {
         )
     }
 
-    /// The person answered: the engine is asked, and the sheet goes when its answer comes.
-    fn answer_trust_prompt(&mut self, trust: ProjectTrustChoice, cx: &mut Context<Self>) {
-        let Some(workspace_id) = self
+    /// An answer of the sheet: the default one filled, the other raised, keyed to the workspace.
+    fn trust_choice(&self, ws: &str, trust: Trust, cx: &mut Context<Self>) -> AnyElement {
+        let palette = self.theme.palette();
+        let (kind, text, default) = match trust {
+            Trust::Trusted => ("trust-prompt-trust", PROJECT_TRUST_TRUST, false),
+            Trust::Restricted => ("trust-prompt-restrict", PROJECT_TRUST_RESTRICT, true),
+        };
+        let workspace_id = ws.to_owned();
+        sheet::button(palette, id(kind, ws), default)
+            .cursor_pointer()
+            .active(|style| style.opacity(pane_interior::PRESSED_OPACITY))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.answer_trust_prompt(&workspace_id, trust.clone(), cx);
+            }))
+            .child(text)
+            .into_any_element()
+    }
+
+    /// The person answered for `id`: ignored if the sheet now asks about another workspace or has
+    /// not armed yet.
+    pub(crate) fn answer_trust_prompt(&mut self, id: &str, trust: Trust, cx: &mut Context<Self>) {
+        let asked = self
             .state
             .trust_prompt()
-            .map(|workspace| workspace.workspace_id.clone())
-        else {
-            return;
-        };
-        self.send(Command::SetProjectTrust {
-            workspace_id,
-            trust,
-        });
-        cx.notify();
+            .is_some_and(|workspace| workspace.workspace_id == id);
+        if asked {
+            let workspace_id = id.to_owned();
+            let answer = Command::SetProjectTrust {
+                workspace_id,
+                trust,
+            };
+            self.send_answer(Approval::Trust(id.to_owned()), answer, cx);
+        }
     }
 
     /// The person asked, from the marker beside the tabs, to be asked again.
@@ -99,23 +111,6 @@ impl Workbench {
         self.state.defer_trust_prompt();
         cx.notify();
     }
-}
-
-/// An answer of the sheet: the default one filled, the other raised.
-fn choice_button(
-    palette: &'static Palette,
-    key: &'static str,
-    text: &'static str,
-    default: bool,
-    cx: &mut Context<Workbench>,
-    act: fn(&mut Workbench, &mut Context<Workbench>),
-) -> AnyElement {
-    sheet::button(palette, key.into(), default)
-        .cursor_pointer()
-        .active(|style| style.opacity(pane_interior::PRESSED_OPACITY))
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| act(this, cx)))
-        .child(text)
-        .into_any_element()
 }
 
 #[cfg(test)]

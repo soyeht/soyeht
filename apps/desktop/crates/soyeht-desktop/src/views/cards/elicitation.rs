@@ -4,6 +4,7 @@ use super::{Role, button, card, heading};
 use crate::{
     theme::{Palette, pane_interior},
     views::prelude::*,
+    workbench::approval::Approval,
 };
 use soyeht_client::cards::elicitation;
 use soyeht_protocol::ElicitationRequest;
@@ -17,6 +18,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let fields = elicitation::fields(&request.schema);
+        self.pane_card_shown(Approval::Elicitation(request.request_id.clone()), cx);
         let rows: Vec<AnyElement> = fields
             .iter()
             .map(|field| {

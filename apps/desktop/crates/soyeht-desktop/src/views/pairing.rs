@@ -18,6 +18,7 @@ use super::{
 use crate::{
     pairing_ui as ui,
     theme::{Palette, desktop, radius, space, type_scale},
+    workbench::approval::Approval,
 };
 use gpui::{Bounds, canvas, fill, point, size};
 use soyeht_client::{
@@ -583,6 +584,10 @@ fn request_card(
         );
         return card.children(note).child(dismiss).into_any_element();
     }
+    wb.approvals.shown(
+        Approval::Pairing(id.clone()),
+        cx.background_executor().now(),
+    );
     let asks_code = offers_code && request.comparison.is_some();
     if request.comparison.is_some() {
         card = card.child(caption(palette).child(copy::COMPARE));

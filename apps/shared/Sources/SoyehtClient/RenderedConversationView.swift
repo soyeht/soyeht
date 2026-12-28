@@ -120,6 +120,7 @@ import SwiftUI
             client.answerRenderedQuestion(paneId, itemId: question.itemId, optionId: optionId)
           }, openTerminal: openTerminal
         )
+        .id(question.itemId)
         .padding(.horizontal, inset).padding(.bottom, PaneInteriorMetrics.rowSpacing)
       }
       .defaultScrollAnchor(.bottom)
@@ -252,20 +253,26 @@ struct RenderedQuestionCard: View {
 
   var body: some View {
     PermissionOptionsCard(
+      requestId: question.itemId,
       title: question.tool.isEmpty ? "Waiting for your answer" : "\(question.tool) asks",
-      options: offered, style: style, choose: choose
-    ) {
-      if !question.line.isEmpty {
-        Text(question.line).font(style.monoFont).foregroundStyle(style.ink)
-          .textSelection(.enabled)
-      }
-      if let status {
-        Text(status).font(style.captionFont).foregroundStyle(style.secondary)
-      }
-      if question.options.isEmpty || answer == .failed {
-        Button("Show terminal", action: openTerminal)
-          .buttonStyle(PanePillButtonStyle(.secondary, style: style))
-      }
-    }
+      options: offered, style: style,
+      // The replica takes no second answer while one is under way, so the card is free at once.
+      choose: { optionId, release in
+        choose(optionId)
+        release()
+      },
+      asked: {
+        if !question.line.isEmpty {
+          Text(question.line).font(style.monoFont).foregroundStyle(style.ink)
+            .textSelection(.enabled)
+        }
+        if let status {
+          Text(status).font(style.captionFont).foregroundStyle(style.secondary)
+        }
+        if question.options.isEmpty || answer == .failed {
+          Button("Show terminal", action: openTerminal)
+            .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+        }
+      })
   }
 }

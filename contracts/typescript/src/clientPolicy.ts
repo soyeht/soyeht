@@ -11,6 +11,7 @@ export const clientPolicy = {
     "applyBudgetMs": 4,
     "diagnosticsMs": 30000,
     "copiedFeedbackMs": 1500,
+    "approvalArmsMs": 500,
     "messageFlowMs": 4000,
     "serviceCommandMs": 60000,
     "bridgeStartMs": 20000,
