@@ -152,7 +152,8 @@ mod tests {
                 platform: true,
                 ..press(key)
             };
-            assert_eq!(edit(&mac, true), Some(wanted), "mac {key}");
+            let on_mac = cfg!(target_os = "macos");
+            assert_eq!(edit(&mac, true), on_mac.then_some(wanted), "mac {key}");
         }
         // Control+Shift+Z is the pane zoom key (ADR 0184), not a redo.
         let zoom = Chord {
