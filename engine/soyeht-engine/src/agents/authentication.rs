@@ -98,7 +98,10 @@ fn verified_terminal_auth(
     state: &State,
     auth_args: Vec<String>,
 ) -> Result<TerminalAuth> {
-    let (current, digest) = prepared.into_parts();
+    let (mut current, digest) = prepared.into_parts();
+    // The digest says whether it is the same program. An earlier version saved the path a link
+    // leads to, not the link's own.
+    current.command.clone_from(&state.launch.command);
     if current != state.launch || digest != state.binary_digest {
         return Err(errors::invalid("Harness changed; restart the agent pane"));
     }
@@ -339,6 +342,7 @@ impl Core {
             Ok(created)
         })?;
         if !mutation.repeated {
+            super::adapter_install::forget_failure(&self.directory, &state.launch);
             self.replace_agent_state(id, state)?;
             errors::invariant(self.panes.get_mut(id), "Agent pane disappeared")?.stored = saved;
             self.panes.insert(

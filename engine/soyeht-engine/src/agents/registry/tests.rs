@@ -22,7 +22,7 @@ impl Fixture {
 
     /// Windows runs a file by its extension, so the fixture is an `.exe` that is never run.
     #[cfg(windows)]
-    fn executable(&self, name: &str) -> PathBuf {
+    pub(in crate::agents) fn executable(&self, name: &str) -> PathBuf {
         let path = self.0.join(format!("{name}.exe"));
         fs::write(&path, b"MZ").unwrap();
         path
@@ -190,7 +190,7 @@ fn custom_entries_are_first_and_cannot_claim_builtin_or_environment_identity() {
 fn executable_resolution_uses_order_and_rejects_relative_paths() {
     let first = Fixture::new();
     let second = Fixture::new();
-    let expected = soyeht_platform::fs::canonicalize(&first.executable("ordered-agent")).unwrap();
+    let expected = first.executable("ordered-agent");
     let _later = second.executable("ordered-agent");
     assert_eq!(
         resolve_executable("ordered-agent", [first.0.clone(), second.0.clone()]),
@@ -199,6 +199,26 @@ fn executable_resolution_uses_order_and_rejects_relative_paths() {
     assert_eq!(
         resolve_executable("nested/agent", [first.0.clone(), second.0.clone()]),
         None
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn multi_call_symlink_keeps_its_entry_name_and_reads_digest_through_it() {
+    let fixture = Fixture::new();
+    let shim = fixture.executable("volta-shim");
+    let link = fixture.0.join("npx");
+    soyeht_platform::fs::symlink(&shim, &link).unwrap();
+    let resolved = resolve_executable("npx", [fixture.0.clone()]).unwrap();
+    assert_eq!(resolved, link);
+    assert!(resolved.is_absolute());
+    assert_eq!(
+        super::super::package_runner::package_runner(resolved.to_str().unwrap()),
+        Some(super::super::package_runner::PackageRunner::Npx)
+    );
+    assert_eq!(
+        executable_digest(&resolved).unwrap(),
+        executable_digest(&shim).unwrap()
     );
 }
 

@@ -493,3 +493,88 @@ mod installing {
         fs::remove_dir_all(profile).unwrap();
     }
 }
+
+#[test]
+fn npm_error_codes_become_clear_messages_without_leaking_npm_text() {
+    let cases = [
+        (
+            "npm error code ENOTFOUND\nnpm error network /secret/path failed",
+            "package registry could not be reached",
+        ),
+        (
+            "npm ERR! code ETIMEDOUT\nnpm ERR! network timeout at /secret/path",
+            "package registry could not be reached",
+        ),
+        (
+            "npm error code SELF_SIGNED_CERT_IN_CHAIN\nnpm error /secret/path",
+            "proxy or TLS certificate was refused",
+        ),
+        (
+            "npm ERR! code ERR_SSL_WRONG_VERSION_NUMBER",
+            "proxy or TLS certificate was refused",
+        ),
+        (
+            "npm error code E407\nnpm error 407 Proxy Authentication Required",
+            "proxy or TLS certificate was refused",
+        ),
+        (
+            "npm error code ENOSPC\nnpm error write /secret/path",
+            "disk is full",
+        ),
+        (
+            "npm error code EINTEGRITY\nnpm error sha512 mismatch /secret/path",
+            "did not match the engine's lock",
+        ),
+        (
+            "npm error code EBADENGINE\nnpm error engine Unsupported engine",
+            "Node.js version is too old",
+        ),
+        (
+            "npm ERR! notsup Unsupported engine for pkg@1.0.0: wanted node >=20",
+            "Node.js version is too old",
+        ),
+        (
+            "npm error code EOTHER\nnpm error something in /secret/path",
+            "could not be installed from the engine's lock",
+        ),
+    ];
+    for (stderr, expected) in cases {
+        let message = install_failure_message(stderr);
+        assert!(message.contains(expected), "{stderr:?} -> {message:?}");
+        assert!(!message.contains("/secret/path"), "{message:?}");
+    }
+}
+
+#[test]
+fn forgetting_a_failure_clears_only_that_adapters_cooldown() {
+    let profile = soyeht_platform::testing::scratch_dir("adapter-forget");
+    let first = &LOCKED[0];
+    let second = &LOCKED[1];
+    remember_failure(&first.folder(&profile), true);
+    remember_failure(&second.folder(&profile), true);
+    let launch = soyeht_protocol::HarnessLaunch {
+        id: "registry.first".into(),
+        name: "First".into(),
+        command: "/opt/bin/npx".into(),
+        args: argv(&["--yes", &pinned(first)]),
+        version: first.version.into(),
+        environment: None,
+    };
+    forget_failure(&profile, &launch);
+    assert!(recent_failure(&first.folder(&profile)).is_none());
+    assert!(recent_failure(&second.folder(&profile)).is_some());
+    remember_failure(&second.folder(&profile), false);
+    fs::remove_dir_all(profile).unwrap();
+}
+
+#[test]
+fn npm_program_finds_executable_on_search_path_or_falls_back_to_default_name() {
+    let fixture = crate::agents::registry::tests::Fixture::new();
+    let expected_default = if cfg!(windows) { "npm.cmd" } else { "npm" };
+    assert_eq!(
+        npm_program_in([fixture.0.clone()]),
+        PathBuf::from(expected_default)
+    );
+    let installed = fixture.executable("npm");
+    assert_eq!(npm_program_in([fixture.0.clone()]), installed);
+}

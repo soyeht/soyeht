@@ -44,8 +44,9 @@ pub(crate) fn spawn(
         return pipe_guard::spawn(config, directory, instance_id);
     }
     let mut command = command(config)?;
-    // No name the engine may set is one of these, so nothing it asked for is replaced.
-    command.envs(session.variables());
+    // A variable the person chose for this program wins over the session's of that name.
+    let session = session.variables();
+    command.envs(session.filter(|(name, _)| !config.env.contains_key(*name)));
     let terminal = pty::spawn(command, config.rows, config.cols)?;
     Ok(Spawned {
         pid: terminal.child.id(),
@@ -125,9 +126,39 @@ pub const CLAUDE_CODE_EXECUTABLE: &str = "CLAUDE_CODE_EXECUTABLE";
 /// value of the name, so the engine cannot pass an arbitrary environment through it.
 pub const CODEX_PROMPT_SUGGESTIONS_OFF: (&str, &str) = ("CODEX_ACP_PROMPT_SUGGESTIONS", "false");
 
+/// Whether `name` is a valid ASCII environment variable name (not starting with a digit).
+fn valid_variable_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|first| first == b'_' || first.is_ascii_alphabetic())
+        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+}
+
+/// Names the supervisor reserves (compared without case) so user or harness variables cannot
+/// replace identity or the supervisor's own special-meaning variables.
+fn is_reserved_variable(name: &str) -> bool {
+    name.as_bytes()
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"SOYEHT_"))
+        || [
+            "HOME",
+            "USER",
+            "LOGNAME",
+            CLAUDE_CODE_EXECUTABLE,
+            CODEX_PROMPT_SUGGESTIONS_OFF.0,
+            PANE_BINDING_ENV,
+            GEMINI_SYSTEM_DEFAULTS_ENV,
+        ]
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+}
+
 /// Whether the engine may set `name` to `value` for a process of `kind`. A terminal is given its
 /// binding (ADR 0165) and Gemini's defaults file; an adapter the program to drive (ADR 0137) and
-/// the fixed pair above; nothing else carries one.
+/// the fixed pair above; both, what the person or a sign-in method chose. The names are kept
+/// apart so that none is replaced by mistake: it is no security boundary, as the engine chooses
+/// the program and its arguments too.
 fn engine_may_set(name: &str, value: &str, kind: &ProcessKind) -> bool {
     matches!(
         name,
@@ -136,6 +167,9 @@ fn engine_may_set(name: &str, value: &str, kind: &ProcessKind) -> bool {
         || ((name, value) == CODEX_PROMPT_SUGGESTIONS_OFF && *kind == ProcessKind::PipesAcp)
         || (name == PANE_BINDING_ENV && *kind == ProcessKind::Pty)
         || (name == GEMINI_SYSTEM_DEFAULTS_ENV && *kind == ProcessKind::Pty)
+        || (matches!(kind, ProcessKind::PipesAcp | ProcessKind::Pty)
+            && valid_variable_name(name)
+            && !is_reserved_variable(name))
 }
 
 /// What a child inherits from the process that starts it: the listed names that are set, with their
@@ -304,11 +338,50 @@ mod tests {
             "LD_PRELOAD",
         ] {
             assert!(matches!(
-                command(&spawn_of(ProcessKind::PipesAcp, name)),
+                command(&spawn_of(ProcessKind::PipesLsp, name)),
                 Err(Error::EnvironmentVariableNotAllowed)
             ));
         }
         assert!(command(&spawn_of(ProcessKind::Pty, "LANG")).is_ok());
+    }
+
+    #[test]
+    fn adapter_and_terminal_admit_chosen_variables_and_refuse_reserved_or_invalid_names() {
+        for kind in [ProcessKind::PipesAcp, ProcessKind::Pty] {
+            for allowed in ["API_BASE_URL", "_PRIVATE_1", "customVar"] {
+                assert!(
+                    command(&spawn_of(kind.clone(), allowed)).is_ok(),
+                    "{allowed}"
+                );
+            }
+            for refused in [
+                "",
+                "1BAD",
+                "BAD-NAME",
+                "BAD=NAME",
+                "HOME",
+                "home",
+                "User",
+                "logname",
+                "SOYEHT_TOKEN",
+                "soyeht_profile",
+                "claude_code_executable",
+                "codex_acp_prompt_suggestions",
+                "gemini_cli_system_defaults_path",
+            ] {
+                assert!(
+                    matches!(
+                        command(&spawn_of(kind.clone(), refused)),
+                        Err(Error::EnvironmentVariableNotAllowed)
+                    ),
+                    "{refused}"
+                );
+            }
+        }
+        assert!(matches!(
+            command(&spawn_of(ProcessKind::PipesLsp, "API_BASE_URL")),
+            Err(Error::EnvironmentVariableNotAllowed)
+        ));
     }
 
     #[cfg(windows)]
