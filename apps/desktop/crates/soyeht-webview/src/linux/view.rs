@@ -2,7 +2,9 @@
 
 use super::{
     Gtk,
-    calls::{Pending, Target, cookies_result, copy_string, refuse_downloads, target},
+    calls::{
+        Pending, Target, cookies_result, copy_string, finish_script, refuse_downloads, target,
+    },
     ffi::{self, Api, GBool, Ptr},
     private_directory,
 };
@@ -21,7 +23,7 @@ use std::{
 };
 
 /// The script world of everything the reader runs. The page has no handle on it.
-const WORLD: &CStr = c"soyeht-read";
+pub(super) const WORLD: &CStr = c"soyeht-read";
 /// Pictures are read at most this often, in milliseconds (about 30 a second).
 const FRAME_INTERVAL_MS: c_uint = 33;
 /// `WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE`.
@@ -751,25 +753,8 @@ unsafe extern "C" fn snapshot_ready(page: Ptr, result: Ptr, data: Ptr) {
 unsafe extern "C" fn script_ready(page: Ptr, result: Ptr, data: Ptr) {
     // SAFETY: `data` is the pending call `run_script` made, which is answered once.
     let pending = unsafe { Pending::<String>::from_raw(data) };
-    let api = pending.api;
-    let mut error: Ptr = ptr::null_mut();
-    // SAFETY: the engine's own call, with the page and result it gave this callback.
-    let text = unsafe {
-        let value = (api.webkit_web_view_evaluate_javascript_finish)(page, result, &raw mut error);
-        let text = if value.is_null() {
-            None
-        } else {
-            let raw = (api.jsc_value_to_string)(value);
-            let text = copy_string(raw);
-            (api.g_free)(raw.cast());
-            (api.g_object_unref)(value);
-            Some(text)
-        };
-        if !error.is_null() {
-            (api.g_error_free)(error);
-        }
-        text
-    };
+    // SAFETY: `page` and `result` are alive for this callback.
+    let text = unsafe { finish_script(pending.api, page, result) };
     pending.finish(text.ok_or(Error::Page("the script did not finish")));
 }
 

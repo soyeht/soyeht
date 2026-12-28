@@ -5,9 +5,16 @@ use crate::resample::Resampler;
 use cpal::{FromSample, Sample};
 use soyeht_voice::SAMPLE_RATE;
 
+/// Above 16-bit dither and quiet idle ADC noise (-80 dBFS), below any live microphone, so an open
+/// unused input does not dilute speech while a live channel latches once and stays counted.
+const SOUND_FLOOR: f32 = 1e-4;
+
 /// The microphone's buffers, as mono samples at 16 kHz.
 pub(crate) struct Capture {
     channels: usize,
+    /// Pre-allocated per-channel latch so the audio callback never allocates or locks.
+    active: Vec<bool>,
+    active_count: usize,
     /// None when the device already runs at 16 kHz.
     resampler: Option<Resampler>,
     mono: Vec<f32>,
@@ -16,8 +23,11 @@ pub(crate) struct Capture {
 impl Capture {
     pub(crate) fn new(channels: u16, rate: u32) -> Self {
         let target = SAMPLE_RATE as u32;
+        let channels = usize::from(channels.max(1));
         Self {
-            channels: usize::from(channels.max(1)),
+            channels,
+            active: vec![false; channels],
+            active_count: 0,
             resampler: (rate != target).then(|| Resampler::new(rate, target)),
             mono: Vec::new(),
         }
@@ -30,9 +40,28 @@ impl Capture {
         f32: FromSample<T>,
     {
         self.mono.clear();
-        for frame in interleaved.chunks_exact(self.channels) {
-            let sum: f32 = frame.iter().map(|sample| sample.to_sample::<f32>()).sum();
-            self.mono.push(sum / self.channels as f32);
+        if self.channels == 1 {
+            self.mono
+                .extend(interleaved.iter().map(|sample| sample.to_sample::<f32>()));
+        } else {
+            for frame in interleaved.chunks_exact(self.channels) {
+                let mut sum = 0.0_f32;
+                for (active, sample) in self.active.iter_mut().zip(frame) {
+                    let value = sample.to_sample::<f32>();
+                    if !*active && value.abs() >= SOUND_FLOOR {
+                        *active = true;
+                        self.active_count += 1;
+                    }
+                    if *active {
+                        sum += value;
+                    }
+                }
+                self.mono.push(if self.active_count == 0 {
+                    0.0
+                } else {
+                    sum / self.active_count as f32
+                });
+            }
         }
         match self.resampler.as_mut() {
             Some(resampler) => resampler.process(&self.mono),
@@ -90,5 +119,18 @@ mod tests {
             count += capture.push(&[0.1_f32; 480]).len();
         }
         assert!((count as i64 - 16_000).abs() < 60, "{count}");
+    }
+
+    #[test]
+    fn multi_channel_capture_averages_only_channels_that_carried_sound() {
+        let mut six = Capture::new(6, 16_000);
+        assert_eq!(six.push(&[0.0, 0.0, 0.6, 0.0, 0.0, 0.0]), [0.6]);
+        // Tiny idle noise on another channel stays ignored; a second live channel latches and stays.
+        assert_eq!(six.push(&[1e-6, 0.0, 0.4, 0.0, 0.0, 0.0]), [0.4]);
+        assert_eq!(six.push(&[0.2, 0.0, 0.6, 0.0, 0.0, 0.0]), [0.4]);
+        assert_eq!(six.push(&[0.0, 0.0, 0.6, 0.0, 0.0, 0.0]), [0.3]);
+        // Stereo with one digitally silent channel keeps the live channel's full level.
+        let mut stereo = Capture::new(2, 16_000);
+        assert_eq!(stereo.push(&[0.5, 0.0, -0.5, 0.0]), [0.5, -0.5]);
     }
 }

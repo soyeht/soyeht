@@ -2,6 +2,7 @@
 
 use super::*;
 use soyeht_protocol::{ErrorKind, PaneState, Role, StateSource};
+use soyeht_ptyd::wire::Instance;
 
 mod at_once;
 mod looks;
@@ -168,6 +169,30 @@ fn a_held_question_makes_the_pane_wait_for_the_person_and_wins_over_what_its_har
     rig.call_as(&hook, "pane.view.ask", settled(CLAUDE))
         .unwrap();
     assert_eq!(shown(&rig), working);
+}
+
+#[test]
+fn a_held_question_still_shows_when_the_engine_finds_the_same_process_again() {
+    let (mut rig, _, _) = asking();
+    let pane = rig.pane.clone();
+    let mut process = Instance {
+        instance_id: rig.core.panes[&pane].stored.instance_id.clone().unwrap(),
+        supervisor_id: "answering".into(),
+        spawn: crate::test_panes::pty_spawn("key"),
+        pid: 7,
+        closed: false,
+        exit_code: None,
+    };
+    let state_after = |rig: &mut Rig, process: &Instance| {
+        rig.core.adopt(&pane, process).unwrap();
+        rig.core.panes[&pane].stored.pane.state.clone()
+    };
+    assert_eq!(state_after(&mut rig, &process), PaneState::WaitingForYou);
+    process.exit_code = Some(0);
+    assert_eq!(state_after(&mut rig, &process), PaneState::Dead);
+    // Another process asked nothing.
+    (process.exit_code, process.instance_id) = (None, "another".into());
+    assert_eq!(state_after(&mut rig, &process), PaneState::Unknown);
 }
 
 #[test]
