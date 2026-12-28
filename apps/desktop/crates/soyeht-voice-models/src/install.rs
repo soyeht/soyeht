@@ -74,6 +74,12 @@ impl VoiceModelStore {
             .all(|(index, file)| has_size(&self.file_path(model, index), file.size))
     }
 
+    /// Whether any file of the model is on disk (whole or left by an unfinished install).
+    pub fn has_files(&self, model: &PinnedModel) -> bool {
+        std::fs::read_dir(self.root.join(model.directory))
+            .is_ok_and(|mut entries| entries.next().is_some())
+    }
+
     /// The store's root: the models folder, which also holds the ONNX Runtime.
     pub(crate) fn root(&self) -> &std::path::Path {
         &self.root
@@ -236,7 +242,39 @@ mod tests {
         assert_eq!(server.requests.borrow().len(), 1);
         store.remove(&model()).unwrap();
         assert!(!store.is_installed(&model()));
+        assert!(!store.has_files(&model()));
         store.remove(&model()).unwrap();
+    }
+
+    #[test]
+    fn a_partial_multi_file_install_reports_files_on_disk_and_resumes_from_them() {
+        let store = VoiceModelStore::new(scratch("partial"));
+        let pair = PinnedModel {
+            files: &[
+                PinnedFile {
+                    name: "a.bin",
+                    url: "https://example.test/a.bin",
+                    size: 3,
+                    sha256: ABC,
+                },
+                PinnedFile {
+                    name: "b.bin",
+                    url: "https://example.test/b.bin",
+                    size: 3,
+                    sha256: ABC,
+                },
+            ],
+            ..model()
+        };
+        assert!(!store.has_files(&pair));
+        let first = store.file_path(&pair, 0);
+        std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+        std::fs::write(&first, b"abc").unwrap();
+        assert!(!store.is_installed(&pair) && store.has_files(&pair));
+        let server = Server::serving(b"abc");
+        store.install_from(&server, &pair, &mut |_| {}).unwrap();
+        assert!(store.is_installed(&pair));
+        assert_eq!(server.requests.borrow().len(), 1);
     }
 
     #[test]
