@@ -196,6 +196,15 @@ impl EditorFile {
         !self.queue.is_empty()
     }
 
+    /// Whether the file has changes not yet saved on disk: dirty, unsent edits, a failed save,
+    /// or refused edits still on screen.
+    pub fn is_unsaved(&self) -> bool {
+        self.doc.dirty
+            || self.has_unsent()
+            || self.save_status.failure().is_some()
+            || !self.takes_keys()
+    }
+
     /// The caret has moved and the view should show it; true once.
     pub fn take_reveal(&mut self) -> bool {
         std::mem::take(&mut self.reveal)

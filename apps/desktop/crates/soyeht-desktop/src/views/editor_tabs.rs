@@ -11,7 +11,7 @@ use crate::{
     theme::{Palette, desktop, editor, space},
 };
 use gpui::MouseButton;
-use soyeht_client::editor::tabs::is_preview;
+use soyeht_client::editor::{EditorFile, tabs::is_preview};
 use soyeht_protocol::{EditorTab, Pane};
 
 /// The name of the file at the end of a path.
@@ -72,10 +72,10 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let file = self.state.editors.file(&tab.file_id).map(|file| &file.doc);
+        let file = self.state.editors.file(&tab.file_id);
         let active = tab.pane_id == shown;
-        let preview = is_preview(tab, file.map(|doc| doc.revision.as_str()));
-        let dirty = file.is_some_and(|doc| doc.dirty);
+        let preview = is_preview(tab, file.map(|file| file.doc.revision.as_str()));
+        let dirty = file.is_some_and(EditorFile::is_unsaved);
         let group = id("editor-tab-group", &tab.pane_id);
         let color = if active {
             palette.accent
@@ -145,6 +145,7 @@ fn close_slot(
             slot.group_hover(group.clone(), |style| style.opacity(0.0))
                 .child(
                     div()
+                        .debug_selector(|| "editor-tab-dirty".to_owned())
                         .size(px(desktop::EDITOR_DIRTY_DOT))
                         .rounded_full()
                         .bg(rgb(palette.warning())),
@@ -170,4 +171,62 @@ fn close_slot(
         .child(dot)
         .child(close)
         .into_any_element()
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use crate::{destination::Destination, workbench::machines::testing};
+    use serde_json::json;
+    use soyeht_client::{Event, Snapshot, editor::EditorEvent};
+    use soyeht_protocol::EditorSaveFailure;
+
+    pub(in crate::views) fn open_editor(
+        cx: &mut gpui::TestAppContext,
+    ) -> gpui::Entity<crate::workbench::Workbench> {
+        let wb = testing::window(cx, false);
+        let doc = json!({
+            "fileId": "f", "paneId": "t", "workspaceId": "w", "path": "a.rs", "language": "rust",
+            "revision": "1", "diskRevision": "1", "lineCount": 1, "byteCount": "1",
+            "dirty": false, "conflicted": false, "watching": true
+        });
+        let page = json!({
+            "file": doc, "source": "buffer", "fromLine": 0, "toLine": 1,
+            "lines": [{"line": 0, "text": "a", "highlights": []}]
+        });
+        wb.update(cx, |this, cx| {
+            let shot = Snapshot {
+                files: vec![testing::typed(doc)],
+                ..testing::snapshot("editor")
+            };
+            let evs = vec![
+                Event::Connected(shot),
+                Event::Editor(EditorEvent::Page(Box::new(testing::typed(page)))),
+            ];
+            testing::tell(this, evs, cx);
+            this.select_destination(Destination::Editor, cx);
+        });
+        wb
+    }
+
+    #[gpui::test]
+    fn tab_shows_unsaved_dot_for_unsent_keys_and_save_failures(cx: &mut gpui::TestAppContext) {
+        for failed in [false, true] {
+            let wb = open_editor(cx);
+            let window = testing::draw(cx, &wb);
+            assert!(window.debug_bounds("editor-tab-dirty").is_none());
+            wb.update(window, |this, cx| {
+                if !failed {
+                    let _ = this.state.editors.insert("t", "x");
+                }
+                let file = this.state.editors.file_of_pane_mut("t").unwrap();
+                if failed {
+                    file.save_status.told(EditorSaveFailure::Missing);
+                }
+                file.doc.dirty = false;
+                cx.notify();
+            });
+            window.run_until_parked();
+            assert!(window.debug_bounds("editor-tab-dirty").is_some());
+        }
+    }
 }

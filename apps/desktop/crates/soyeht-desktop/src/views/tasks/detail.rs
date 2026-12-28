@@ -123,12 +123,17 @@ impl Workbench {
 
     fn task_content(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let detail = self.state.task_detail(&task.workspace_id, &task.task_id);
-        let comments = detail.map_or_else(Vec::new, |detail| detail.comments.clone());
-        let subitems = detail.map_or_else(Vec::new, |detail| detail.subitems.clone());
-        let attempts = detail.map_or_else(Vec::new, |detail| detail.attempts.clone());
-        let timeline = detail.map(tasks::timeline).unwrap_or_default();
         let head = self.task_head(task, palette, cx);
-        let drift = self.drift(task, &comments, palette);
+        let drift = self.drift(
+            task,
+            detail.map(|detail| detail.comments.as_slice()),
+            palette,
+        );
+        let pending = detail.is_none().then(|| {
+            let hint = crate::views::connection_hint(&self.state.connection);
+            let text = hint.unwrap_or("Loading\u{2026}");
+            text_block(text, palette.secondary).debug_selector(|| "task-detail-pending".to_owned())
+        });
         column()
             .gap(px(space::X12))
             .child(head)
@@ -158,8 +163,9 @@ impl Workbench {
                     text_block(blocking.reason.clone(), palette.ink),
                 )
             }))
-            .child(subitems_group(&subitems, palette))
-            .child(attempts_group(&attempts, palette))
+            .children(pending)
+            .children(detail.map(|detail| subitems_group(&detail.subitems, palette)))
+            .children(detail.map(|detail| attempts_group(&detail.attempts, palette)))
             .child(group(
                 palette,
                 "Summary",
@@ -169,7 +175,7 @@ impl Workbench {
                 },
             ))
             .child(group(palette, "Drift review", drift))
-            .child(timeline_group(timeline, palette))
+            .children(detail.map(|detail| timeline_group(tasks::timeline(detail), palette)))
     }
 
     /// The title, the state menu, priority, owner, review badge, dispatch button and runner.
@@ -332,7 +338,12 @@ impl Workbench {
 
     /// What the reviewer found: the contract changes and edits out of scope the task declares,
     /// and the lines of the comments that name a change.
-    fn drift(&self, task: &Task, comments: &[soyeht_protocol::Comment], palette: &Palette) -> Div {
+    fn drift(
+        &self,
+        task: &Task,
+        comments: Option<&[soyeht_protocol::Comment]>,
+        palette: &Palette,
+    ) -> Div {
         let changes = task
             .contract_changes
             .iter()
@@ -345,15 +356,15 @@ impl Workbench {
             .flatten()
             .map(tasks::out_of_scope_edit)
             .collect();
-        let findings = tasks::drift_findings(comments);
-        column()
-            .gap(px(space::X8))
-            .child(declarations(palette, "Contract changes", changes))
-            .child(declarations(palette, "Out-of-scope edits", edits))
-            .children(if findings.is_empty() {
-                vec![text_block("No reviewer findings.", palette.secondary)]
+        let findings = comments.map(|comments| {
+            let lines = tasks::drift_findings(comments);
+            if lines.is_empty() {
+                vec![
+                    text_block("No reviewer findings.", palette.secondary)
+                        .debug_selector(|| "task-reviewer-findings".to_owned()),
+                ]
             } else {
-                findings
+                lines
                     .into_iter()
                     .map(|line| {
                         div()
@@ -362,7 +373,13 @@ impl Workbench {
                             .child(SharedString::from(line))
                     })
                     .collect()
-            })
+            }
+        });
+        column()
+            .gap(px(space::X8))
+            .child(declarations(palette, "Contract changes", changes))
+            .child(declarations(palette, "Out-of-scope edits", edits))
+            .children(findings.into_iter().flatten())
     }
 }
 
@@ -403,6 +420,7 @@ fn subitems_group(subitems: &[Subitem], palette: &Palette) -> Div {
         tasks::subitems_title(subitems),
         column().gap(px(space::X8)).children(lines),
     )
+    .debug_selector(|| "task-subitems".to_owned())
 }
 
 /// The attempts to do the task: who tried, how it went and what they said.

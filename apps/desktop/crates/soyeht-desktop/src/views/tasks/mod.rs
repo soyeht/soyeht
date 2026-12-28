@@ -373,7 +373,7 @@ impl Workbench {
                 div()
                     .font_weight(FontWeight::BOLD)
                     .text_size(px(type_scale::BODY))
-                    .child(SharedString::from(format!("{} need you", items.len()))),
+                    .child(SharedString::from(attention_heading(items.len()))),
             )
             .children(if rows.is_empty() {
                 vec![
@@ -443,5 +443,24 @@ impl Workbench {
             })
             .into_any_element(),
         )
+    }
+}
+
+/// Heading of the attention popover: singular at 1, plural otherwise.
+fn attention_heading(count: usize) -> String {
+    format!(
+        "{count} {} you",
+        crate::views::plural(count, "needs", "need")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::attention_heading;
+
+    #[test]
+    fn attention_heading_uses_singular_verb_at_one() {
+        assert_eq!(attention_heading(1), "1 needs you");
+        assert_eq!(attention_heading(2), "2 need you");
     }
 }

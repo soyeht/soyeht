@@ -95,7 +95,7 @@ private fun WorkspaceList(model: AppModel) {
         val workspaces = model.overview?.workspaces.orEmpty()
         if (workspaces.isEmpty() && model.overview?.link == Link.Connected) {
             Text(
-                "No workspaces. Open a folder on the computer to start here.",
+                Board.NO_WORKSPACES,
                 color = roles.secondary,
                 fontSize = metrics.paneBody.sp,
                 modifier = Modifier.padding(PaneLayout.screenPadding.dp),
@@ -131,7 +131,7 @@ private fun WorkspaceCard(workspace: WorkspaceRow, onClick: () -> Unit) {
             IconView(Icon.Forward, roles.muted, metrics.paneBody)
         }
         Text(
-            listOf("${workspace.panes.size} panes", "$waiting need you".takeIf { waiting > 0 }).filterNotNull().joinToString(" · "),
+            workspaceSummary(workspace.panes.size, waiting),
             color = if (waiting > 0) roles.accent else roles.secondary,
             fontFamily = Faces.mono,
             fontSize = metrics.paneMonoSmall.sp,
@@ -140,6 +140,17 @@ private fun WorkspaceCard(workspace: WorkspaceRow, onClick: () -> Unit) {
             workspace.panes.forEach { StateDot(it.dot) }
         }
     }
+}
+
+/** The one-line count under a workspace's name: panes, and how many wait for the person. */
+internal fun workspaceSummary(panes: Int, waiting: Int): String {
+    val count = if (panes == 1) "1 pane" else "$panes panes"
+    val attention = when {
+        waiting <= 0 -> null
+        waiting == 1 -> "1 needs you"
+        else -> "$waiting need you"
+    }
+    return listOfNotNull(count, attention).joinToString(" · ")
 }
 
 /** One workspace on a phone: the back button, its name and the menu, the pane switch, and one pane at a time. */
@@ -185,7 +196,7 @@ private fun PhoneWorkspace(model: AppModel, workspace: WorkspaceRow) {
         PaneSwitch(model, panes, shown)
         if (shown == null) {
             Box(Modifier.fillMaxSize().padding(PaneLayout.screenPadding.dp), contentAlignment = Alignment.Center) {
-                Text("No open panes. Open a pane on the computer to continue here.", color = roles.secondary, fontSize = metrics.paneBody.sp)
+                Text(Board.NO_OPEN_PANES, color = roles.secondary, fontSize = metrics.paneBody.sp)
             }
         } else {
             key(shown.paneId) {
