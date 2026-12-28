@@ -56,9 +56,9 @@ Per system:
 | Windows 11 | Visual Studio C++ build tools (MSVC and a Windows SDK), Git for Windows, and on ARM64 LLVM. An elevated shell or Developer Mode, because tests check that symbolic links are never followed. | "Running the Windows check" in `docs/platforms.md` |
 | Android (any host) | Android SDK with NDK 27.0.12077973 (`ANDROID_HOME`), JDK 17 and the Rust targets `aarch64-linux-android` and `x86_64-linux-android`. Only for the Kotlin app; its Rust core builds and tests with plain cargo. | `docs/apps-android.md` |
 
-On Windows, `scripts/check_all.sh` needs a bash (Git for Windows or WSL). The maintainers'
-gate does not run on Windows; the engine and desktop checks there are
-`scripts/check_engine_windows.ps1`. Tell us in an issue if a step does not work for you.
+`scripts/check_all.sh` runs on macOS. On Linux and Windows the engine and desktop checks are
+`scripts/check_engine_linux.sh` and `scripts/check_engine_windows.ps1`; tell us in an issue
+if a step does not work for you.
 
 The macOS apps are the only part that needs Xcode, and the only part that needs an Apple
 Development identity (to run them signed). Nothing else does. The Xcode projects hold no
@@ -83,8 +83,14 @@ cargo build --manifest-path engine/Cargo.toml --locked --workspace
 ```
 
 Build the whole workspace, not only `soyeht-engine`: the engine refuses to open an agent
-whose `soyeht-mcp` program is not installed next to it. The desktop client is built on its
-own (`apps/desktop/README.md`):
+whose `soyeht-mcp` program is not installed next to it. The Swift shared-client tests and
+`e2e_editor.py` and `e2e_move.py` also need `soyeht-engine-test`:
+
+```sh
+cargo build --manifest-path engine/Cargo.toml --locked -p soyeht-engine --features test-hooks --bin soyeht-engine-test
+```
+
+The desktop client is built on its own (`apps/desktop/README.md`):
 
 ```sh
 cargo build --manifest-path apps/desktop/Cargo.toml --locked --release -p soyeht-desktop
@@ -201,11 +207,11 @@ you are done: end the two processes (on Windows, `Stop-Process -Name soyeht-engi
 | Android app (needs the SDK) | `bash scripts/check_android.sh`, and `bash scripts/check_android.sh --test` for the app's unit tests |
 | Generated code and generator | `uv run python contracts/generate.py --check` and `uv run python -m unittest discover -s contracts -p 'test_*.py'` |
 | TypeScript package | `cd contracts/typescript && npm ci --ignore-scripts && npm test` |
-| Swift shared client (macOS) | `(cd engine && cargo build --locked --workspace) && swift test --package-path apps/shared` |
+| Swift shared client (macOS; needs the built engine and `soyeht-engine-test`, see "Build") | `swift test --package-path apps/shared` |
 | Swift dictation (macOS) | `swift test --package-path apps/dictation` |
 | Mac and iPhone apps (macOS) | `bash scripts/check_mac.sh`, `bash scripts/check_ios.sh` |
 | Gate scripts | `uv run python -m unittest discover -s scripts -p 'test_check_quality.py'` (one file per run) |
-| End to end (needs the built engine) | `uv run python scripts/e2e.py --report .cache/e2e.json`, and `e2e_agents.py`, `e2e_tasks.py`, `e2e_editor.py`, `e2e_web.py`, `e2e_writing.py`, `e2e_move.py` |
+| End to end (needs the built engine; `e2e_editor.py` and `e2e_move.py` also need `soyeht-engine-test`, see "Build") | `uv run python scripts/e2e.py --report .cache/e2e.json`, and `e2e_agents.py`, `e2e_tasks.py`, `e2e_editor.py`, `e2e_web.py`, `e2e_writing.py`, `e2e_move.py` |
 
 The end-to-end scripts start their own disposable engine; they never touch an installed
 profile. The Linux and Windows engine and desktop checks are
@@ -243,19 +249,24 @@ every failure at once. The steps below are the whole list.
    uv run python scripts/agent_precheck.py --pr-text pr.md
    ```
 
-   Then run the merge gate's fast tier. It runs format, lint, build and tests for the areas
-   your change touches (the desktop's whole `cargo test`, and the end-to-end suites when the
-   change reaches the engine), plus every cheap repository check:
+   Then, on macOS, run the merge gate's fast tier. It runs format, lint, build and tests for
+   the areas your change touches (the desktop's whole `cargo test`, and the end-to-end suites
+   when the change reaches the engine), plus every cheap repository check:
 
    ```sh
    SOYEHT_SKIP_FORBIDDEN_TERMS=1 bash scripts/check_all.sh --tier fast
    ```
 
    `uv run python scripts/gate_plan.py --tier fast` prints what that run would select for your
-   change, and whether a review is required, without running anything. The areas that need
-   Xcode (the Swift packages, the Mac and iOS builds) run only where you touched them and
-   only on macOS. For a change of Swift code the hosted check of the pull request runs the whole Swift
-   tests and builds the apps (`docs/dev-local.md`); to see it before you push, run
+   change, and whether a review is required, without running anything. `scripts/check_all.sh`
+   runs on macOS: its Swift steps are not skipped on other systems, and engine or contract
+   changes select Swift areas that fail without Swift and Xcode. On Linux and Windows, run the
+   engine and desktop check of your system (`bash scripts/check_engine_linux.sh` or
+   `powershell -ExecutionPolicy Bypass -File scripts\check_engine_windows.ps1`), the precheck
+   above, and `cd contracts/typescript && npm ci --ignore-scripts && npm run check && npm test`
+   when you changed `contracts/`; the hosted check of the pull request runs the rest. For a
+   change of Swift code the hosted check of the pull request runs the whole Swift tests and
+   builds the apps (`docs/dev-local.md`); to see it before you push, run
    `bash scripts/check_mac.sh` or `bash scripts/check_ios.sh`.
 5. A number in `scripts/quality_baseline.json` that improved (fewer clones, smaller files,
    fewer swallowed errors) needs no edit: it is lowered after the merge (ADR 0221).

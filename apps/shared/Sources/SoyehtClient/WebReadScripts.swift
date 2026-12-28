@@ -66,6 +66,9 @@
             state.bottomBand = Math.max(state.bottomBand, box.y + box.height - rect.top);
         }
         if (!collect) return JSON.stringify(state);
+        // What one screen gives is bounded here, before it is copied to the app: a page may hold a
+        // text of any size.
+        const textBytes = \#(ProtocolLimits.webReadTextBytes), fieldBytes = \#(ProtocolLimits.webFieldBytes);
         const skipped = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE"]);
         const displays = new Map();
         const pins = new Map();
@@ -94,6 +97,7 @@
         };
         const onScreen = rect => rect.bottom > box.y && rect.top < box.y + box.height &&
           rect.right > box.x && rect.left < box.x + box.width;
+        \#(WebScriptBounds.utf8Prefix)
         const groups = new Map();
         const range = document.createRange();
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -107,23 +111,32 @@
           if (rect.width <= 0 || rect.height <= 0 || isHidden(parent)) continue;
           const block = blockOf(node);
           let group = groups.get(block);
-          if (!group) { group = {parts: [], top: rect.top, hit: false}; groups.set(block, group); }
-          group.parts.push(node.nodeValue);
+          if (!group) { group = {parts: [], room: textBytes, top: rect.top, hit: false}; groups.set(block, group); }
+          group.parts.push(node.nodeValue.slice(0, Math.max(0, group.room)));
+          group.room -= node.nodeValue.length;
           if (onScreen(rect)) group.hit = true;
         }
+        let left = textBytes;
         const scrolled = scroller ? scroller.scrollTop : window.scrollY;
         for (const [block, group] of groups) {
           if (!group.hit) continue;
-          const text = group.parts.join("").replace(/\s+/g, " ").trim();
+          const whole = utf8Prefix(group.parts.join("").replace(/\s+/g, " ").trim(), Infinity);
+          const text = utf8Prefix(whole, left);
+          if (group.room < 0 || text.length < whole.length) state.cut = true;
+          left -= new TextEncoder().encode(text).length + 1;
           if (text) state.blocks.push({y: Math.round(group.top + scrolled), text, pinned: pinned(block)});
         }
+        let anchors = 0;
         for (const anchor of document.querySelectorAll("a[href]")) {
+          if (++anchors > 20000) { state.cut = true; break; }
           if (typeof anchor.href !== "string" || !/^https?:/i.test(anchor.href)) continue;
           const rect = anchor.getBoundingClientRect();
           if (rect.width <= 0 || rect.height <= 0 || !onScreen(rect) || isHidden(anchor)) continue;
           const label = anchor.getAttribute("aria-label") || anchor.innerText || anchor.title ||
             (anchor.querySelector("img[alt]") || {}).alt || "";
-          state.links.push({text: String(label).replace(/\s+/g, " ").trim(), href: anchor.href});
+          if (anchor.href.length > fieldBytes) { state.cut = true; continue; }
+          const words = String(label).slice(0, fieldBytes).replace(/\s+/g, " ").trim();
+          state.links.push({text: utf8Prefix(words, \#(ProtocolLimits.webTokenBytes)), href: anchor.href});
           if (state.links.length >= \#(ProtocolLimits.webReadLinks * 4)) break;
         }
         return JSON.stringify(state);
