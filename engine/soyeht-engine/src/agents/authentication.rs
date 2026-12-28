@@ -98,11 +98,14 @@ fn verified_terminal_auth(
     state: &State,
     auth_args: Vec<String>,
 ) -> Result<TerminalAuth> {
-    let (mut current, digest) = prepared.into_parts();
+    let (current, digest) = prepared.into_parts();
     // The digest says whether it is the same program. An earlier version saved the path a link
     // leads to, not the link's own.
-    current.command.clone_from(&state.launch.command);
-    if current != state.launch || digest != state.binary_digest {
+    let same_command = HarnessLaunch {
+        command: state.launch.command.clone(),
+        ..current.clone()
+    };
+    if same_command != state.launch || digest != state.binary_digest {
         return Err(errors::invalid("Harness changed; restart the agent pane"));
     }
     // The entry's own subcommand (`agy acp --login`) comes from the catalogue, never from the
@@ -114,7 +117,7 @@ fn verified_terminal_auth(
         .chain(auth_args)
         .collect();
     Ok(TerminalAuth {
-        argv: terminal_auth_argv(&state.launch, &entry.launch.command, auth_args)?,
+        argv: terminal_auth_argv(&current, &entry.launch.command, auth_args)?,
         in_engine_folder: package_runner::starts_in_engine_folder(&entry.launch),
     })
 }

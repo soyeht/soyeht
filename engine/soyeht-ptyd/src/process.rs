@@ -126,13 +126,12 @@ pub const CLAUDE_CODE_EXECUTABLE: &str = "CLAUDE_CODE_EXECUTABLE";
 /// value of the name, so the engine cannot pass an arbitrary environment through it.
 pub const CODEX_PROMPT_SUGGESTIONS_OFF: (&str, &str) = ("CODEX_ACP_PROMPT_SUGGESTIONS", "false");
 
-/// Whether `name` is a valid ASCII environment variable name (not starting with a digit).
+/// Whether `name` is made of ASCII letters, digits and underscores, as the engine's catalogue asks.
 fn valid_variable_name(name: &str) -> bool {
-    let mut bytes = name.bytes();
-    bytes
-        .next()
-        .is_some_and(|first| first == b'_' || first.is_ascii_alphabetic())
-        && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte == b'_' || byte.is_ascii_alphanumeric())
 }
 
 /// Names the supervisor reserves (compared without case) so user or harness variables cannot
@@ -142,6 +141,7 @@ fn is_reserved_variable(name: &str) -> bool {
         .get(..7)
         .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"SOYEHT_"))
         || [
+            "PATH",
             "HOME",
             "USER",
             "LOGNAME",
@@ -356,7 +356,7 @@ mod tests {
             }
             for refused in [
                 "",
-                "1BAD",
+                "Path",
                 "BAD-NAME",
                 "BAD=NAME",
                 "HOME",

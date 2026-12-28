@@ -226,7 +226,9 @@ fn npm_program_in(directories: impl IntoIterator<Item = PathBuf>) -> PathBuf {
 }
 
 fn npm_program() -> PathBuf {
-    npm_program_in(super::environment::candidate_directories(&[]))
+    // Absolute entries only, as for every program the engine runs itself.
+    let path = super::environment::launch_search_path();
+    npm_program_in(std::env::split_paths(&path))
 }
 
 /// Turns npm's own error code in `stderr` into a fixed sentence for the person. Never includes

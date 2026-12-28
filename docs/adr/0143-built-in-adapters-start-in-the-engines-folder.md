@@ -236,11 +236,11 @@ person's own default. The pin moved to 2.6.0 (command line 0.166.0). Three thing
   the pane binding for a terminal (ADR 0165).
 
   Changed since: for an adapter process (`PipesAcp`) and a terminal (`Pty`), `soyeht-ptyd` also
-  admits any environment variable name made of ASCII letters, digits and underscores not starting
-  with a digit, except reserved names compared without case (`SOYEHT_*`, `HOME`, `USER`, `LOGNAME`,
-  and the names the supervisor gives a meaning of its own, which stay admitted only as above). A
-  language server (`PipesLsp`) gets nothing new. The rule is not a security boundary: the engine
-  chooses the program and its arguments.
+  admits any environment variable name made of ASCII letters, digits and underscores, except
+  reserved names compared without case (`SOYEHT_*`, `PATH`, `HOME`, `USER`, `LOGNAME`, and the names
+  the supervisor gives a meaning of its own, which stay admitted only as above). A language server
+  (`PipesLsp`) gets nothing new. The rule is not a security boundary: the engine chooses the
+  program and its arguments.
 - **An older supervisor.** One that outlived an update does not know the pair and refuses the spawn
   with `environment variable is not allowed`; the engine then starts the adapter without the fixed variables and without
   the person's CLI (the existing fallback, `engine.agent_cli_refused`), so the pane works and the suggestion
