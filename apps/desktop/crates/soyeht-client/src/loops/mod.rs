@@ -130,9 +130,9 @@ impl Form {
     }
 }
 
-/// Applying a loop that is on needs a prompt to send.
+/// Applying a loop needs a prompt within the limit, and a loop that is on needs text to send.
 pub fn can_apply(enabled: bool, prompt: &str) -> bool {
-    !(enabled && prompt.trim().is_empty())
+    crate::new_agent::prompt_fits(prompt) && !(enabled && prompt.trim().is_empty())
 }
 
 impl State {

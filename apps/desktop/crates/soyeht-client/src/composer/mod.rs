@@ -9,3 +9,6 @@ mod prompt;
 pub use beat::DraftBeat;
 pub use kept::KeptDrafts;
 pub use prompt::{ReturnedPrompt, Submission, can_send, returned_text};
+
+#[cfg(test)]
+mod prompt_limit_tests;

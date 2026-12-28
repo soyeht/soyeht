@@ -439,6 +439,12 @@ pub fn note(palette: &Palette, text: impl Into<SharedString>) -> Div {
         .child(text.into())
 }
 
+/// Why a form cannot send `prompt`, when it is over the engine's limit.
+pub fn prompt_note(palette: &Palette, prompt: &str) -> Option<Div> {
+    let explanation = soyeht_client::new_agent::Blocker::PromptTooLong.explanation();
+    (!soyeht_client::new_agent::prompt_fits(prompt)).then(|| note(palette, explanation))
+}
+
 /// Items in a column, two points apart, as wide as what holds them (a popover's content).
 pub fn stack(items: Vec<AnyElement>) -> Div {
     column().gap(px(space::X2)).children(items)
