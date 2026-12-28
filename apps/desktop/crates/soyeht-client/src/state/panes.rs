@@ -22,6 +22,9 @@ impl State {
         self.avatars.forget(workspace_id);
         self.editors.workspace_closed(workspace_id);
         self.left_panes.remove(workspace_id);
+        self.tasks.retain(|task| task.workspace_id != workspace_id);
+        self.task_details.retain(|(ws, _), _| ws != workspace_id);
+        self.attention.remove(workspace_id);
         if self.selected_workspace.as_deref() == Some(workspace_id) {
             self.selected_workspace = workspaces::selection_after_closing(&order, workspace_id);
             self.focused_pane = None;
@@ -348,5 +351,40 @@ mod tests {
         assert_eq!(state.screen("t1").unwrap().size(), (40, 120));
         assert_eq!(state.fit_terminal("t1", 24, 80), Some((24, 80)));
         assert_eq!(state.screen("t1").unwrap().size(), (24, 80));
+    }
+
+    #[test]
+    fn closing_a_workspace_drops_its_tasks_details_and_attention() {
+        let task = |ws: &str| {
+            json!({"workspaceId": ws, "taskId": "WS-1", "title": "t", "description": "d",
+                "mustNotChange": "m", "state": "todo", "priority": "medium", "dependencies": [],
+                "currentAttempt": 0, "prContract": false, "createdAt": "now", "createdBy": "you",
+                "version": 1, "phrase": ""})
+        };
+        let mut state = State::default();
+        state.apply(Event::Connected(Snapshot {
+            workspaces: vec![workspace("w"), workspace("v")],
+            panes: vec![pane("a", "w", "agent"), pane("b", "v", "agent")],
+            tasks: vec![task("w"), task("v")],
+            attention: vec![
+                json!({"attentionId": "x1", "paneId": "a", "message": "m", "createdAt": "now"}),
+                json!({"attentionId": "x2", "paneId": "b", "message": "m", "createdAt": "now"}),
+            ],
+            ..Snapshot::default()
+        }));
+        for ws in ["w", "v"] {
+            let detail = json!({"task": task(ws), "subitems": [], "comments": [],
+                "attempts": [], "history": []});
+            state.apply(Event::Task(crate::tasks::TaskUpdate::Detail(Box::new(
+                serde_json::from_value(detail).unwrap(),
+            ))));
+        }
+        state.apply(event(
+            EventName::WorkspaceClosed,
+            json!({"eventId": "1", "at": "now", "workspaceId": "w"}),
+        ));
+        assert!(state.tasks_in("w").next().is_none() && state.task_detail("w", "WS-1").is_none());
+        assert!(state.attention_in("w").is_empty() && state.attention_in("v").len() == 1);
+        assert!(state.task("v", "WS-1").is_some() && state.task_detail("v", "WS-1").is_some());
     }
 }

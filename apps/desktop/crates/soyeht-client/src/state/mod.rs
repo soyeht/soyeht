@@ -347,7 +347,8 @@ impl State {
     /// Whether applying `event` can change what the window draws. Terminal output cannot while its
     /// pane is in a workspace that is not the selected one: the replica of its screen keeps up
     /// with the output, and the pane draws that replica when its workspace is selected. Nor can
-    /// the update of a message of an agent in such a workspace.
+    /// the update of a message of an agent that is not shown; the open needs-you picker, which has a
+    /// line of it, is the window's to know.
     pub fn changes_view(&self, event: &Event) -> bool {
         match event {
             Event::Terminal(output) => {
@@ -357,11 +358,15 @@ impl State {
                     .find(|pane| pane.pane_id == output.pane_id())
                     .is_some_and(|pane| selected == Some(pane.workspace_id.as_str()))
             }
-            // The messages of an agent in a workspace that is not shown are read when it is.
+            // The messages of an agent that is not shown are read when it is.
             Event::Notification {
                 name: EventName::PaneUpdate,
                 params,
-            } => self.skipped_text(params).is_none(),
+            } => !params
+                .get("paneId")
+                .and_then(Value::as_str)
+                .and_then(|id| self.agents.get(id))
+                .is_some_and(|view| !view.is_shown()),
             Event::PromptTaken { .. } | Event::RemovalFailed { .. } => false,
             _ => true,
         }

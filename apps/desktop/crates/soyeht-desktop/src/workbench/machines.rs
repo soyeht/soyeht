@@ -403,7 +403,7 @@ fn apply_from(
     let Roster { set, parked, .. } = &mut window.machines;
     if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
         let place = TerminalPlace::new(room, &parked.stage, parked.destination);
-        let shown = !events.iter().all(|e| matches!(e, Event::Terminal(_)));
+        let shown = !events.iter().all(unseen::is_pane_output);
         for event in events {
             if id == &MachineId::local()
                 && let Event::PromptTaken { pane_id, typed, .. } = &event

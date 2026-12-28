@@ -76,9 +76,17 @@ fn the_growing_text_of_an_agent_in_a_workspace_nobody_shows_comes_with_the_reloa
 fn a_finished_message_or_a_tool_call_of_a_hidden_agent_is_still_applied() {
     let mut state = two_workspaces();
     let finished = update("h", 3, "done", true);
-    assert!(state.changes_view(&finished));
+    let call = tool("in_progress");
+    let usage = notification(
+        EventName::PaneUpdate,
+        json!({"eventId": "9", "at": "now", "paneId": "h", "kind": "usage", "generation": 1,
+               "seq": "4", "localId": "u", "usage": {"totalTokens": "10", "contextSize": "100"}}),
+    );
+    assert!(!state.changes_view(&finished));
+    assert!(!state.changes_view(&call));
+    assert!(!state.changes_view(&usage));
     state.apply(finished);
-    state.apply(tool("in_progress"));
+    state.apply(call);
     state.apply(tool("completed"));
     let held = state.agent("h").unwrap().messages();
     assert_eq!(held.len(), 2);
@@ -87,6 +95,30 @@ fn a_finished_message_or_a_tool_call_of_a_hidden_agent_is_still_applied() {
             .any(|message| message.local_id == "row" && message.complete),
         "the call that finished while hidden is not left open"
     );
+}
+
+#[test]
+fn a_hidden_agents_request_state_change_and_rename_still_repaint() {
+    let mut state = two_workspaces();
+    let request = notification(
+        EventName::PanePermissionRequested,
+        json!({"eventId": "1", "at": "now", "paneId": "h", "requestId": "r", "generation": 1,
+               "promptId": "p", "title": "Run", "detail": "", "options": [], "expiresAt": "later"}),
+    );
+    let state_change = notification(
+        EventName::PaneStateChanged,
+        json!({"eventId": "2", "at": "now", "paneId": "h", "state": "working",
+               "confidence": 1.0, "phrase": "", "source": "osc"}),
+    );
+    let renamed = notification(
+        EventName::PaneRenamed,
+        json!({"eventId": "3", "at": "now", "pane": crate::testing::pane_json("h", "other", "agent")}),
+    );
+    assert!(state.changes_view(&request));
+    assert!(state.changes_view(&state_change));
+    assert!(state.changes_view(&renamed));
+    state.follow_agent("h", true);
+    assert!(state.changes_view(&update("h", 5, "followed", true)));
 }
 
 #[test]

@@ -14,7 +14,7 @@ impl Workbench {
         self.hide_start();
         self.state.select_workspace(workspace_id);
         if self.state.selected_workspace_id() != previous {
-            self.tasks_ui.workspace_changed();
+            self.tasks_ui.workspace_changed(cx);
         }
         self.announce_focus();
         self.close_menu(cx);

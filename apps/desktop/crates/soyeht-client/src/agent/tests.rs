@@ -467,3 +467,18 @@ fn the_menu_knows_which_modes_approve_every_action_without_asking() {
     assert_eq!(menu.full_access, ["bypass"]);
     assert!(controls.model.unwrap().full_access.is_empty());
 }
+
+#[test]
+fn folding_an_update_for_the_last_message_replaces_it_in_place() {
+    let mut view = AgentView::default();
+    for i in 0..10 {
+        view.merge(message(&format!("m{i}"), &i.to_string(), "v1"))
+            .unwrap();
+    }
+    let (first_rev, last_rev) = (view.revision_of("m0"), view.revision_of("m9"));
+    view.merge(message("m9", "9", "v2")).unwrap();
+    assert_eq!(view.messages().len(), 10);
+    assert_eq!(view.messages()[9].text, "v2");
+    assert_eq!(view.revision_of("m0"), first_rev);
+    assert_ne!(view.revision_of("m9"), last_rev);
+}

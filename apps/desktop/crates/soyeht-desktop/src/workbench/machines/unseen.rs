@@ -2,7 +2,21 @@
 //! another one.
 
 use crate::layout_edit::TerminalPlace;
-use soyeht_client::{Command, Effect, Engine, Error, State, state::problem::kind};
+use soyeht_client::{Command, Effect, Engine, Error, Event, State, state::problem::kind};
+use soyeht_protocol::EventName;
+
+/// Whether the event is only what a terminal printed or an agent wrote: nothing the list of machines
+/// shows of a machine that is not in view, and by far the most of what it tells.
+pub(super) fn is_pane_output(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Terminal(_)
+            | Event::Notification {
+                name: EventName::PaneUpdate,
+                ..
+            }
+    )
+}
 
 /// Does what the replica of a machine that is not in view asks of its engine. What only the window
 /// in front can do (taking the keyboard) waits until the machine is in view.
@@ -83,5 +97,36 @@ mod tests {
             assert!(here.is_some());
             assert_eq!(there, here);
         });
+    }
+
+    #[gpui::test]
+    fn parked_machine_repaints_only_on_shown_change(cx: &mut gpui::TestAppContext) {
+        let workbench = testing::window(cx, false);
+        let hits = crate::workbench::repaint_tests::repaints(cx, &workbench);
+        let other = cx.read(|cx| workbench.read(cx).machines.rows(None)[1].id.clone());
+        let send = |cx: &mut gpui::TestAppContext, ev| {
+            hits.set(false);
+            workbench.update(cx, |this, cx| {
+                super::super::apply_from(this, &other, vec![ev], cx)
+            });
+            cx.run_until_parked();
+            hits.get()
+        };
+        assert!(send(cx, Event::Connected(testing::snapshot("agent"))));
+        let note = |name, params| Event::Notification { name, params };
+        let upd = note(
+            soyeht_protocol::EventName::PaneUpdate,
+            serde_json::json!({"eventId": "1", "at": "now", "paneId": "t",
+                "kind": "agent_message_chunk", "generation": 1, "seq": "1", "localId": "m1",
+                "text": "hi", "complete": true}),
+        );
+        assert!(!send(cx, upd));
+        let perm = note(
+            soyeht_protocol::EventName::PanePermissionRequested,
+            serde_json::json!({"eventId": "2", "at": "now", "paneId": "t", "requestId": "r",
+                "generation": 1, "promptId": "p", "title": "Run", "detail": "", "options": [],
+                "expiresAt": "later"}),
+        );
+        assert!(send(cx, perm));
     }
 }

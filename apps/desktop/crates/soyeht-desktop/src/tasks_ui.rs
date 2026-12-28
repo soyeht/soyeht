@@ -7,14 +7,14 @@ use crate::{
     destination::Destination,
     workbench::Workbench,
 };
-use gpui::{Context, Entity, Window, actions};
+use gpui::{Context, Entity, Subscription, Window, actions};
 use soyeht_client::{
     Command, Connection, Event,
     commands::NewTask,
     tasks::{self, PRIORITIES, TaskUpdate},
 };
-use soyeht_protocol::{TaskExecutor, TaskPriority, TaskState, client_policy};
-use std::collections::{BTreeSet, HashMap};
+use soyeht_protocol::{EventName, TaskExecutor, TaskPriority, TaskState, client_policy};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 actions!(soyeht, [CreateTask, CreateAndDispatchTask]);
 
@@ -66,6 +66,8 @@ pub(crate) struct CommentDraft {
     sent: String,
     /// The engine accepted `sent`, and the field has not been told yet.
     accepted: bool,
+    /// Dropped with the draft so leaving a task or closing its workspace releases the listener.
+    _subscription: Subscription,
 }
 
 #[derive(Default)]
@@ -109,11 +111,43 @@ impl TasksUi {
 
     /// Closes workspace-scoped detail and popovers when another workspace is selected,
     /// leaving any open new-task form intact.
-    pub(crate) fn workspace_changed(&mut self) {
-        self.selected = None;
-        self.state_menu = false;
+    pub(crate) fn workspace_changed(&mut self, cx: &Context<Workbench>) {
+        self.leave_task(cx);
         self.attention = false;
         self.dispatch_menu = false;
+    }
+
+    /// Leaves the open task detail and drops its comment field when empty and idle.
+    fn leave_task(&mut self, cx: &Context<Workbench>) {
+        if let Some(key) = self.selected.take() {
+            self.drop_idle_comment(&key, cx);
+        }
+        self.state_menu = false;
+    }
+
+    /// Drops `key`'s comment field when nothing is typed in it and no send is in flight.
+    fn drop_idle_comment(&mut self, key: &(String, String), cx: &Context<Workbench>) {
+        let idle = self.comments.get(key).is_some_and(|draft| {
+            draft.sending.is_none()
+                && !draft.accepted
+                && draft.field.read(cx).draft().text().is_empty()
+        });
+        if idle {
+            self.comments.remove(key);
+        }
+    }
+
+    /// Drops every comment draft and open detail belonging to a closed workspace.
+    fn forget_workspace(&mut self, workspace_id: &str) {
+        self.comments.retain(|(ws, _), _| ws != workspace_id);
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|(ws, _)| ws == workspace_id)
+        {
+            self.selected = None;
+            self.state_menu = false;
+        }
     }
 
     /// The comment line of the open detail.
@@ -175,22 +209,57 @@ impl TasksUi {
                 self.moving.remove(&(workspace_id.clone(), task_id.clone()));
                 false
             }
-            Event::Disconnected(_) | Event::Connected(_) => {
-                self.moving.clear();
-                self.dispatching.clear();
-                if let Some(form) = self.form.as_mut() {
-                    let was_submitting = form.submitting.take().is_some();
-                    form.awaiting_error = false;
-                    if was_submitting {
-                        form.error = Some(ANSWER_LOST.to_owned());
-                    }
+            Event::Notification {
+                name: EventName::WorkspaceClosed,
+                params,
+            } => {
+                if let Some(ws) = params
+                    .get("workspaceId")
+                    .and_then(serde_json::Value::as_str)
+                {
+                    self.forget_workspace(ws);
                 }
-                for comment in self.comments.values_mut() {
-                    comment.sending = None;
+                false
+            }
+            Event::Disconnected(_) => {
+                self.reset_in_flight();
+                false
+            }
+            Event::Connected(snapshot) => {
+                self.reset_in_flight();
+                let open: HashSet<&str> = snapshot
+                    .workspaces
+                    .iter()
+                    .map(|w| w.workspace_id.as_str())
+                    .collect();
+                self.comments
+                    .retain(|(ws, _), _| open.contains(ws.as_str()));
+                if self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|(ws, _)| !open.contains(ws.as_str()))
+                {
+                    self.selected = None;
+                    self.state_menu = false;
                 }
                 false
             }
             _ => false,
+        }
+    }
+
+    fn reset_in_flight(&mut self) {
+        self.moving.clear();
+        self.dispatching.clear();
+        if let Some(form) = self.form.as_mut() {
+            let was_submitting = form.submitting.take().is_some();
+            form.awaiting_error = false;
+            if was_submitting {
+                form.error = Some(ANSWER_LOST.to_owned());
+            }
+        }
+        for comment in self.comments.values_mut() {
+            comment.sending = None;
         }
     }
 }
@@ -226,12 +295,12 @@ impl Workbench {
             });
             let key = (workspace_id.to_owned(), task_id.to_owned());
             if self.tasks_ui.selected.as_ref() != Some(&key) {
+                self.tasks_ui.leave_task(cx);
                 if !self.tasks_ui.comments.contains_key(&key) {
                     let draft = self.new_comment_draft(cx);
                     self.tasks_ui.comments.insert(key.clone(), draft);
                 }
                 self.tasks_ui.selected = Some(key);
-                self.tasks_ui.state_menu = false;
             }
             cx.notify();
         }
@@ -241,7 +310,7 @@ impl Workbench {
         let palette = self.theme.palette();
         let field = new_form_field(palette, cx);
         field.update(cx, |field, _| field.style(palette, "Comment\u{2026}"));
-        cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| match event {
+        let subscription = cx.subscribe(&field, |this, _, event: &ComposerEvent, cx| match event {
             ComposerEvent::Submit => this.submit_task_comment(cx),
             ComposerEvent::Dismiss => {
                 if this.tasks_ui.state_menu {
@@ -252,27 +321,37 @@ impl Workbench {
                 }
             }
             ComposerEvent::Attach => {}
-        })
-        .detach();
+        });
         CommentDraft {
             field,
             sending: None,
             sent: String::new(),
             accepted: false,
+            _subscription: subscription,
         }
     }
 
     /// Empties the comment line of a task whose comment the engine accepted, unless the person has
-    /// typed in it since.
+    /// typed in it since, and drops it if the task was already left.
     pub(crate) fn sync_comment_drafts(&mut self, cx: &mut Context<Self>) {
-        for comment in self.tasks_ui.comments.values_mut() {
+        let mut drop_keys = Vec::new();
+        for (key, comment) in &mut self.tasks_ui.comments {
             if std::mem::take(&mut comment.accepted) {
                 comment.field.update(cx, |field, cx| {
                     if field.draft().text().trim() == comment.sent {
                         field.clear(cx);
                     }
                 });
+                if self.tasks_ui.selected.as_ref() != Some(key)
+                    && comment.sending.is_none()
+                    && comment.field.read(cx).draft().text().is_empty()
+                {
+                    drop_keys.push(key.clone());
+                }
             }
+        }
+        for key in drop_keys {
+            self.tasks_ui.comments.remove(&key);
         }
     }
 
@@ -307,8 +386,7 @@ impl Workbench {
     }
 
     pub(crate) fn close_task(&mut self, cx: &mut Context<Self>) {
-        self.tasks_ui.selected = None;
-        self.tasks_ui.state_menu = false;
+        self.tasks_ui.leave_task(cx);
         self.focus_pane_or_window(cx);
         cx.notify();
     }
@@ -431,8 +509,7 @@ impl Workbench {
         };
         self.focus_field_when_drawn(&form.title, cx);
         // The detail would be under the form, with its controls still in reach of the Tab key.
-        self.tasks_ui.selected = None;
-        self.tasks_ui.state_menu = false;
+        self.tasks_ui.leave_task(cx);
         self.tasks_ui.form = Some(form);
         cx.notify();
     }
@@ -608,145 +685,5 @@ impl Workbench {
 
 #[cfg(test)]
 mod screen_tests;
-
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-    use crate::workbench::machines::{self, testing};
-    use gpui::TestAppContext;
-    use serde_json::json;
-    use soyeht_client::machines::MachineId;
-    use soyeht_protocol::Task;
-
-    pub(super) fn sample_task() -> Task {
-        testing::typed(json!({
-            "taskId": "WS-1",
-            "workspaceId": "w",
-            "title": "Fix",
-            "description": "Keep this",
-            "mustNotChange": "Tests",
-            "state": TaskState::InReview,
-            "priority": TaskPriority::Medium,
-            "dependencies": [],
-            "currentAttempt": 0,
-            "prContract": false,
-            "createdAt": "2026-12-25T00:00:00Z",
-            "createdBy": "you", "version": 1, "phrase": "",
-        }))
-    }
-
-    pub(super) fn open_and_fill_task(this: &mut Workbench, cx: &mut Context<Workbench>) {
-        this.open_new_task(cx);
-        let form = this.tasks_ui.form.as_ref().unwrap();
-        let typed = [
-            (form.title.clone(), "Fix"),
-            (form.description.clone(), "Keep this"),
-            (form.must_not_change.clone(), "Tests"),
-        ];
-        for (field, text) in typed {
-            field.update(cx, |field, cx| field.replace(text, cx));
-        }
-    }
-
-    pub(crate) fn assert_ticketed_form(
-        cx: &mut TestAppContext,
-        open_and_fill: impl FnOnce(&mut Workbench, &mut Context<Workbench>),
-        submit: impl Fn(&mut Workbench, &mut Context<Workbench>),
-        submitting: impl Fn(&Workbench) -> Option<Option<u64>>,
-        assert_text: impl Fn(&Workbench, &Context<Workbench>),
-        succeeded: impl Fn(u64) -> Event,
-    ) {
-        testing::window(cx, false).update(cx, |this, cx| {
-            open_and_fill(this, cx);
-            submit(this, cx);
-            let ticket = submitting(this).unwrap().unwrap();
-            let sent = this.sent.len();
-            submit(this, cx);
-            assert_eq!(this.sent.len(), sent);
-
-            testing::tell(
-                this,
-                vec![
-                    Event::OpenFailed { ticket: ticket + 1 },
-                    succeeded(ticket + 1),
-                ],
-                cx,
-            );
-            assert_eq!(submitting(this), Some(Some(ticket)));
-
-            testing::tell(
-                this,
-                vec![
-                    Event::OpenFailed { ticket },
-                    Event::Problem {
-                        cause: "invalid_request".into(),
-                        message: "Refused".into(),
-                    },
-                ],
-                cx,
-            );
-            assert_eq!(submitting(this), Some(None));
-            assert_text(this, cx);
-            assert_eq!(this.state.problem(), Some("Refused"));
-
-            submit(this, cx);
-            let second = submitting(this).unwrap().unwrap();
-            assert_ne!(second, ticket);
-            testing::tell(this, vec![succeeded(second)], cx);
-            assert_eq!(submitting(this), None);
-        });
-    }
-
-    #[gpui::test]
-    fn the_new_task_form_keeps_its_text_after_a_refusal_and_closes_after_task_pane(
-        cx: &mut TestAppContext,
-    ) {
-        let task = sample_task();
-        assert_ticketed_form(
-            cx,
-            open_and_fill_task,
-            |this, cx| this.submit_new_task(false, cx),
-            |this| this.tasks_ui.form.as_ref().map(|form| form.submitting),
-            |this, cx| {
-                let form = this.tasks_ui.form.as_ref().unwrap();
-                assert_eq!(form.title.read(cx).draft().text(), "Fix");
-                assert_eq!(form.description.read(cx).draft().text(), "Keep this");
-                assert_eq!(form.must_not_change.read(cx).draft().text(), "Tests");
-            },
-            move |ticket| Event::TaskPane {
-                task: task.clone(),
-                ticket,
-                pane_id: None,
-            },
-        );
-    }
-
-    #[gpui::test]
-    fn a_parked_machines_new_task_form_is_unlocked_and_closed_by_its_answers(
-        cx: &mut TestAppContext,
-    ) {
-        let task = sample_task();
-        testing::window(cx, false).update(cx, |this, cx| {
-            open_and_fill_task(this, cx);
-            let other = this.machines.rows(None)[1].id.clone();
-            let answers: [&dyn Fn(u64) -> Event; 2] =
-                [&|ticket| Event::OpenFailed { ticket }, &|ticket| {
-                    Event::TaskPane {
-                        task: task.clone(),
-                        ticket,
-                        pane_id: None,
-                    }
-                }];
-            let mut after = Vec::new();
-            for answer in answers {
-                this.submit_new_task(false, cx);
-                let ticket = this.tasks_ui.form.as_ref().unwrap().submitting.unwrap();
-                machines::switch(this, &other, cx);
-                testing::tell_local(this, vec![answer(ticket)], cx);
-                machines::switch(this, &MachineId::local(), cx);
-                after.push(this.tasks_ui.form.as_ref().map(|form| form.submitting));
-            }
-            assert_eq!(after, [Some(None), None], "unlocked, then closed");
-        });
-    }
-}
+pub(crate) mod tests;

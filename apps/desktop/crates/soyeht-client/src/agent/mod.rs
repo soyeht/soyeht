@@ -158,7 +158,7 @@ impl AgentView {
         if let Some(index) = self
             .messages
             .iter()
-            .position(|known| known.local_id == message.local_id)
+            .rposition(|known| known.local_id == message.local_id)
         {
             if !replaces(&message, &self.messages[index]) || self.messages[index] == message {
                 return Ok(());
