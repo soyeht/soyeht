@@ -63,17 +63,15 @@ fn a_failed_check_retries_after_an_hour_and_a_succeeded_one_waits_a_day(cx: &mut
     });
     cx.background_executor.run_until_parked();
     assert_eq!(calls.load(Ordering::Relaxed), 1);
-    cx.background_executor
-        .advance_clock(Duration::from_secs(CHECK_RETRY_SECONDS));
-    cx.background_executor.run_until_parked();
-    assert_eq!(calls.load(Ordering::Relaxed), 2);
-    cx.background_executor
-        .advance_clock(Duration::from_secs(CHECK_RETRY_SECONDS));
-    cx.background_executor.run_until_parked();
-    assert_eq!(calls.load(Ordering::Relaxed), 2);
-    cx.background_executor.advance_clock(Duration::from_secs(
-        CHECK_INTERVAL_SECONDS - CHECK_RETRY_SECONDS,
-    ));
-    cx.background_executor.run_until_parked();
-    assert_eq!(calls.load(Ordering::Relaxed), 3);
+    let rest = CHECK_INTERVAL_SECONDS - CHECK_RETRY_SECONDS;
+    for (seconds, made) in [
+        (CHECK_RETRY_SECONDS, 2),
+        (CHECK_RETRY_SECONDS, 2),
+        (rest, 3),
+    ] {
+        cx.background_executor
+            .advance_clock(Duration::from_secs(seconds));
+        cx.background_executor.run_until_parked();
+        assert_eq!(calls.load(Ordering::Relaxed), made);
+    }
 }
