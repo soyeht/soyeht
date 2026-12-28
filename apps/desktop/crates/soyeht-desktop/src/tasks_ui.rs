@@ -146,15 +146,21 @@ impl TasksUi {
     }
 
     /// Drops every comment draft, open detail and task draft of a workspace that is not `open`.
-    fn keep_workspaces(&mut self, open: impl Fn(&str) -> bool) {
+    /// Returns `true` when an open task detail or visible new-task form was closed.
+    fn keep_workspaces(&mut self, open: impl Fn(&str) -> bool) -> bool {
         self.comments.retain(|(ws, _), _| open(ws));
+        let mut closed = false;
         if self.selected.as_ref().is_some_and(|(ws, _)| !open(ws)) {
             self.selected = None;
             self.state_menu = false;
+            closed = true;
         }
         let of = |form: &NewTaskForm| form.workspace_id.as_deref().is_none_or(&open);
-        self.form = self.form.take().filter(of);
+        if self.form.as_ref().is_some_and(|form| !of(form)) {
+            closed |= self.form.take().is_some_and(|form| form.shown);
+        }
         self.put_away.retain(|_, form| of(form));
+        closed
     }
 
     /// Brings the form of `workspace` in place of another one's, whose text stays with it.
@@ -240,15 +246,10 @@ impl TasksUi {
             Event::Notification {
                 name: EventName::WorkspaceClosed,
                 params,
-            } => {
-                if let Some(ws) = params
-                    .get("workspaceId")
-                    .and_then(serde_json::Value::as_str)
-                {
-                    self.keep_workspaces(|open| open != ws);
-                }
-                false
-            }
+            } => params
+                .get("workspaceId")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|ws| self.keep_workspaces(|open| open != ws)),
             Event::Disconnected(_) => {
                 self.reset_in_flight();
                 false
@@ -260,8 +261,24 @@ impl TasksUi {
                     .iter()
                     .map(|w| w.workspace_id.as_str())
                     .collect();
-                self.keep_workspaces(|ws| open.contains(ws));
-                false
+                let mut closed = self.keep_workspaces(|ws| open.contains(ws));
+                let live: HashSet<(&str, &str)> = snapshot
+                    .tasks
+                    .iter()
+                    .filter_map(|t| {
+                        Some((t.get("workspaceId")?.as_str()?, t.get("taskId")?.as_str()?))
+                    })
+                    .collect();
+                if self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|(ws, id)| !live.contains(&(ws.as_str(), id.as_str())))
+                {
+                    self.selected = None;
+                    self.state_menu = false;
+                    closed = true;
+                }
+                closed
             }
             _ => false,
         }

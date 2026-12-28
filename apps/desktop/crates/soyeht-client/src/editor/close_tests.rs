@@ -544,3 +544,47 @@ fn what_the_person_does_while_a_close_waits_is_as_the_vector_says() {
         }
     }
 }
+
+fn waiting_workspace_close() -> State {
+    let mut state = typed_x();
+    assert!(!closes_workspace(&state.close_workspace_effects("w", &[])));
+    state
+}
+
+#[test]
+fn a_pane_closing_under_a_waiting_workspace_close_calls_it_off_when_text_is_lost() {
+    let mut state = waiting_workspace_close();
+    assert!(matches!(
+        pane_closed(&mut state).as_slice(),
+        [Effect::Lost(_)]
+    ));
+    // An unrelated editor event of another workspace must not fire the cancelled close later.
+    let other = state.apply(Event::Editor(super::EditorEvent::Failed(
+        super::Failure::OpenFailed("other".into()),
+    )));
+    assert!(!closes_workspace(&other), "{other:?}");
+}
+
+#[test]
+fn a_pane_closing_under_a_waiting_workspace_close_finishes_at_once_when_nothing_is_lost() {
+    let mut state = waiting_workspace_close();
+    // The write reached the engine before the pane closed, so nothing is lost when it goes.
+    let mut ev = written("main", "e1", 2, 1);
+    if let Event::Editor(super::EditorEvent::Written { key, .. }) = &mut ev {
+        state
+            .editors
+            .file("main")
+            .unwrap()
+            .on_its_way()
+            .unwrap()
+            .0
+            .clone_into(key);
+    }
+    let Event::Editor(ev) = ev else {
+        panic!("editor event");
+    };
+    let panes = state.panes().to_vec();
+    state.editors.apply(ev, &panes);
+    let effects = pane_closed(&mut state);
+    assert!(closes_workspace(&effects), "{effects:?}");
+}
