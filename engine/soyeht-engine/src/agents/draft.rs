@@ -53,25 +53,25 @@ impl State {
     }
 }
 
-/// When the end of each hold must be seen to, by pane: at its deadline, or later while ending it
-/// fails.
-fn holds(core: &Core) -> impl Iterator<Item = (&String, i64)> {
+/// The panes whose hold must end, with its deadline and the pace of ending it while that fails.
+fn holds(core: &Core) -> impl Iterator<Item = (&String, i64, &super::idle::Retry)> {
     core.agents
         .iter()
         .filter(|(pane, agent)| {
             agent.state.draft_until_ms != 0
                 && core.panes.get(*pane).is_some_and(|p| !p.stored.closed)
         })
-        .map(|(pane, agent)| {
-            let until = agent.state.draft_until_ms;
-            (pane, until.max(agent.idle.draft_end.due_ms()))
-        })
+        .map(|(pane, agent)| (pane, agent.state.draft_until_ms, &agent.idle.draft_end))
 }
 
 /// The tick must run when a hold runs out.
 pub(crate) fn due(core: &Core, next: &mut Next, now_ms: i64) {
-    for (_, until) in holds(core) {
-        next.at_ms(now_ms, until);
+    for (_, until, retry) in holds(core) {
+        if until > now_ms {
+            next.at_ms(now_ms, until);
+        } else {
+            retry.due(next, now_ms);
+        }
     }
 }
 
@@ -79,8 +79,8 @@ pub(crate) fn due(core: &Core, next: &mut Next, now_ms: i64) {
 pub(crate) fn expire(core: &mut Core) -> Result<()> {
     let now = core.now_ms();
     let expired: Vec<String> = holds(core)
-        .filter(|(_, until)| *until <= now)
-        .map(|(pane, _)| pane.clone())
+        .filter(|(_, until, retry)| *until <= now && retry.is_due(now))
+        .map(|(pane, _, _)| pane.clone())
         .collect();
     let mut result = Ok(());
     for pane in expired {

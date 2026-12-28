@@ -94,6 +94,13 @@ impl Workbench {
                 );
             }
         }
+        if picker.excluding.is_none()
+            && all.iter().any(|harness| !harness.available)
+            && let Some(issue) = environment_issue(&self.state, palette)
+        {
+            let issue = issue.px(px(space::X10)).py(px(space::X6));
+            rows.push(issue.into_any_element());
+        }
         rows
     }
 }
@@ -113,8 +120,18 @@ pub(super) fn not_listed(
     }
 }
 
+/// What kept the engine from reading the machine's environment, so that agents may seem missing.
+pub(super) fn environment_issue(state: &soyeht_client::State, palette: &Palette) -> Option<Div> {
+    let text = harness_picker::environment_issue_text(state.harness_environment_issue()?);
+    Some(warning_row(palette).child(div().flex_1().min_w_0().child(text)))
+}
+
 /// The list could not be read: the words and the retry of the Mac.
-fn load_failed(palette: &'static Palette, key: &'static str, cx: &mut Context<Workbench>) -> Div {
+pub(super) fn load_failed(
+    palette: &'static Palette,
+    key: &'static str,
+    cx: &mut Context<Workbench>,
+) -> Div {
     warning_row(palette)
         .child(
             div()

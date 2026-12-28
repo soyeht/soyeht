@@ -35,7 +35,7 @@ impl Workbench {
             SignInState::Waiting { terminal_pane_id } => {
                 Some(self.sign_in_waiting(pane_id, terminal_pane_id.as_deref(), palette, cx))
             }
-            SignInState::Verifying | SignInState::SigningOut => Some(progress(palette)),
+            SignInState::Verifying | SignInState::SigningOut => Some(progress(pane_id, palette)),
             SignInState::Failed { .. } => {
                 let pane_id = pane_id.to_owned();
                 Some(
@@ -115,12 +115,19 @@ impl Workbench {
                 column()
                     .gap(px(pane_interior::TIGHT_SPACING))
                     .child(
-                        button(id("sign-in-method", &method.id), role, "", palette)
-                            .w_full()
-                            .child(label)
-                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        button(
+                            id("sign-in-method", &format!("{pane_id}:{}", method.id)),
+                            role,
+                            "",
+                            palette,
+                        )
+                        .w_full()
+                        .child(label)
+                        .on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
                                 this.start_sign_in(&pane_id, Some(method_id.clone()), cx)
-                            })),
+                            },
+                        )),
                     )
                     .children(
                         method
@@ -144,7 +151,7 @@ impl Workbench {
         let terminal = terminal.map(str::to_owned);
         row()
             .gap(px(pane_interior::STACK_SPACING))
-            .child(progress(palette))
+            .child(progress(pane_id, palette))
             .children(terminal.map(|terminal| {
                 button(
                     id("sign-in-terminal", &show),
@@ -172,7 +179,7 @@ impl Workbench {
 }
 
 /// An indeterminate bar: a segment of ink runs along a well, in palette roles.
-fn progress(palette: &Palette) -> AnyElement {
+fn progress(pane_id: &str, palette: &Palette) -> AnyElement {
     div()
         .relative()
         .flex_1()
@@ -189,7 +196,7 @@ fn progress(palette: &Palette) -> AnyElement {
                 .rounded_full()
                 .bg(rgb(palette.ink))
                 .with_animation(
-                    "sign-in-progress",
+                    id("sign-in-progress", pane_id),
                     Animation::new(Duration::from_secs_f32(desktop::PROGRESS_PERIOD)).repeat(),
                     |segment, delta| {
                         segment.left(relative(
