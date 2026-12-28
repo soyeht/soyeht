@@ -1,5 +1,6 @@
 //! Typing stored terminal messages into a harness started by hand in a shell
-//! (contract 29, H2 to H5 and H10).
+//! (contract 29, H2 to H5 and H10). On Windows no shell is seen to keep a paste, so nothing is typed
+//! there by itself.
 
 use super::prompt::show_screen;
 use super::say_mail::{Mail, drain, draw_newest, stored, typed_now, with_header};
@@ -198,6 +199,7 @@ impl HandScene {
     }
 }
 
+#[cfg(not(windows))]
 #[test]
 fn hand_started_types_when_idle_and_empty_and_working_report_makes_unconfirmed() {
     let mut scene = HandScene::ready(40);
@@ -237,6 +239,7 @@ fn hand_started_types_when_idle_and_empty_and_working_report_makes_unconfirmed()
     assert_eq!(stored(&scene.rig, second_id).state, State::Typed);
 }
 
+#[cfg(not(windows))]
 #[test]
 fn hand_started_does_not_type_while_working_or_blocked() {
     let mut working = HandScene::ready(40);
@@ -289,6 +292,7 @@ fn hand_started_does_not_type_when_another_program_is_in_front_at_read_or_guarde
     assert_eq!(stored(&scene.rig, id2).state, State::Queued);
 }
 
+#[cfg(not(windows))]
 #[test]
 fn hand_started_draft_holds_the_message_until_cleared_and_quiet() {
     let mut scene = HandScene::ready(40);
@@ -315,6 +319,7 @@ fn hand_started_draft_holds_the_message_until_cleared_and_quiet() {
     assert_eq!(stored(&scene.rig, id).state, State::Typed);
 }
 
+#[cfg(not(windows))]
 #[test]
 fn hand_started_withholds_enter_when_front_changes_after_paste() {
     let mut scene = HandScene::ready(40);
@@ -329,6 +334,7 @@ fn hand_started_withholds_enter_when_front_changes_after_paste() {
     assert_eq!(stored(&scene.rig, id).state, State::NeedsYou);
 }
 
+#[cfg(not(windows))]
 #[test]
 fn hand_started_needs_you_without_working_report_then_unconfirmed_on_first_working_report() {
     let mut scene = HandScene::ready(40);
@@ -350,6 +356,7 @@ fn hand_started_needs_you_without_working_report_then_unconfirmed_on_first_worki
     assert_eq!(scene.terminal.typed(), typed_once);
 }
 
+#[cfg(not(windows))]
 #[test]
 fn hand_started_messages_wait_when_harness_leaves_and_type_to_its_next_run() {
     let mut scene = HandScene::ready(40);
@@ -466,6 +473,7 @@ fn the_shell_is_asked_its_version_while_a_message_waits() {
 
 /// The report of a question refuses Paste only with a dialog on the screen, and the first turn
 /// after the paste ends the message.
+#[cfg(not(windows))]
 #[test]
 fn paste_into_a_hand_started_harness_asks_the_screen_and_ends_at_the_next_turn() {
     let mut scene = HandScene::ready(40);
@@ -507,6 +515,58 @@ fn paste_into_a_hand_started_harness_asks_the_screen_and_ends_at_the_next_turn()
     scene.report("state=idle:app=claude-code");
     scene.report("state=working:app=claude-code");
     assert_eq!(stored(&scene.rig, &id).state, State::Unconfirmed);
+}
+
+/// On Windows a harness whose hooks are one command line gets none: what it reports of itself says
+/// when it waits, and no shell is behind it.
+#[cfg(windows)]
+#[test]
+fn a_harness_soyeht_started_with_no_hooks_is_typed_into_by_its_reports() {
+    let codex = "registry.codex-acp";
+    let mut scene = HandScene::new(
+        40,
+        &[FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT],
+        ("cmd.exe", None),
+    );
+    let running = &mut scene.rig.core.panes.get_mut(&scene.rig.pane).unwrap();
+    let harness = running.stored.pane.terminal_harness.as_mut().unwrap();
+    harness.id = codex.into();
+    let (key, generation) = (
+        running.stored.instance_key.clone(),
+        running.stored.pane.generation,
+    );
+    let mut session = TerminalHarnessSession::for_test(&key, generation, SESSION);
+    session.harness = soyeht_pane_state::HarnessIdentity::known(codex, None).unwrap();
+    let pane = scene.rig.pane.clone();
+    scene.rig.core.terminal_harnesses.insert(pane, session);
+    let front = program(40, r"C:\nowhere\codex.exe", &["codex"]);
+    scene.terminal.set_programs(vec![front]);
+    let prompt =
+        include_str!("../../../../soyeht-transcript/tests/fixtures/codex/prompts/start.txt");
+    show_screen(&mut scene.rig, prompt);
+    scene.scan_front();
+
+    // Nothing is known of it until its first report.
+    let held = scene.send("too early", "k-1");
+    assert_eq!(held["delivery"], "held");
+    scene.report("state=working:app=codex");
+    assert_eq!(scene.terminal.typed(), "");
+
+    let seq = b"\x1b]7501;state=idle:app=codex\x1b\\";
+    scene.terminal.printed.lock().unwrap().extend(seq);
+    let pane = scene.rig.pane.clone();
+    scene.rig.core.drain_terminal(&pane).unwrap();
+    let message = with_header(held["messageId"].as_str().unwrap(), "too early");
+    let shown = message.replace('\n', "\n  ");
+    let with_message = prompt.replace("Ask Codex to do anything", &shown);
+    let terminal = scene.terminal.clone();
+    let drawn = std::cell::Cell::new(false);
+    drain(&mut scene.rig, |rig| {
+        if terminal.typed() == pasted(&message) && !drawn.replace(true) {
+            show_screen(rig, &with_message);
+        }
+    });
+    assert_eq!(terminal.typed(), entered(&message));
 }
 
 /// What does not go to the terminal in one write could leave its end to the shell (H9).

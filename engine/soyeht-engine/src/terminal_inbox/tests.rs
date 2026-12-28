@@ -177,11 +177,6 @@ async fn the_sender_is_told_why_a_message_is_held_or_what_it_waits_for() {
     rig.started_by_soyeht(2);
     assert_eq!(listed(&rig), "by_hand");
     rig.started_by_soyeht(1);
-    if cfg!(windows) {
-        // Its hooks speak there, and the header of a message does not reach it as it was typed.
-        assert_eq!(listed(&rig), "unverified");
-        return rig.finish();
-    }
     assert_eq!(listed(&rig), Value::Null);
     let first = rig.message_reviews("hello").unwrap();
     assert_eq!(first.delivery, Some(AgentMessageDelivery::Waiting));

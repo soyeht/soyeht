@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from e2e_platform import process_exists, require, user_cache_directory
+from e2e_platform import executable, process_exists, require, user_cache_directory
 from e2e_real_acp import HARNESSES as ADAPTERS
 from e2e_real_acp import NATIVE_HARNESSES
 
@@ -59,7 +59,8 @@ class Build:
 
 @dataclass(frozen=True)
 class Release:
-    """A pinned release: `url` and `member` hold `{version}`, `{name}` and `{target}`."""
+    """A pinned release: `url` and `member` hold `{version}`, `{name}` and `{target}`. `member` is
+    the program, without the ending Windows gives it."""
 
     version: str
     url: str
@@ -104,7 +105,7 @@ def this_system():
 def program(harness):
     """Where the installed program of `harness` is, or would be."""
     folder = f"{harness.key}-{harness.release.version}"
-    return user_cache_directory() / "soyeht-e2e/harnesses" / folder / "bin" / harness.command
+    return user_cache_directory() / "soyeht-e2e/harnesses" / folder / "bin" / executable(harness.command)
 
 
 def why_not(harness, system=None):
@@ -169,7 +170,7 @@ def install(harness):
     data = fetch(url)
     require(digest(data, build.digest.split("-")[0]) == build.digest,
             f"{url} is not the pinned release")
-    contents = unpack(url, data, release.member.format(**names))
+    contents = unpack(url, data, executable(release.member.format(**names)))
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=target.parent) as folder:
         staged = Path(folder) / target.name
@@ -308,6 +309,10 @@ CLAUDE = Harness(
                                  "h2xl58eqotU8hltbcrQfrhvHkeUa0tfPl0TL4A=="),
             "darwin-arm64": Build("darwin-arm64", "sha512-ssJKq5FuFMEhszkBsV61YFcT0slAqs6cpok9pzAVDIyW4V"
                                   "1lEFy+nnPfIxhXETD2DwMPHw7SexmAIRKNro++yQ=="),
+            "win32-x86_64": Build("win32-x64", "sha512-X+y1l/wcy1xKjwT8hQmXp2zsD4BbX2wOSrJkopQ8Iodc"
+                                  "7mvrf+RNM7Iqhtw5qT8PjMfYfnnmjtfTgyoP35owbw=="),
+            "win32-arm64": Build("win32-arm64", "sha512-ekn2Ni4huU8nalrAu5Zsap6mnvs3G6SQ7CgF69vPWco"
+                                 "uCbkp7vaZvWWIOw07Ik2Qkq6sa6UqPNOSe8pltR026Q=="),
         }))
 CODEX = Harness(
     "codex", ADAPTERS["codex"], "codex", configure=configure_codex, bound=TOLD, tells_turns=True,
@@ -325,6 +330,10 @@ CODEX = Harness(
                                  "9HQc/RAHn7kujvevS5UDQG1d+eBAExAvL9jTzg==", "aarch64-unknown-linux-musl"),
             "darwin-arm64": Build("darwin-arm64", "sha512-JOzMa/uSwC1HH4qnyNtWF9Mr5cwjF1ZEyC+JlahIja13aB"
                                   "w8K1rEKdSJhYSUddG2aprUwlaIPHAtjs8QSQjnMg==", "aarch64-apple-darwin"),
+            "win32-x86_64": Build("win32-x64", "sha512-+5PWoSzczP4pq5IiBTSSyQme0kbpYBRYqKbpZ8lxkH3I"
+                                  "nEa93WlHhYEAJ/yWem1zE2/YboHeF4hgoSC8Aj+mdg==", "x86_64-pc-windows-msvc"),
+            "win32-arm64": Build("win32-arm64", "sha512-qD1noukqopmXQG7PXztLkEGFQGVZGck+AsR5wOgyzHL"
+                                 "3nmSHzTkD58IEh1eFwHCOuj4fYcTdLDno6lqc1d51hQ==", "aarch64-pc-windows-msvc"),
         }))
 OPENCODE = Harness(
     "opencode", NATIVE_HARNESSES["opencode"], "opencode", configure=configure_opencode,
@@ -336,6 +345,10 @@ OPENCODE = Harness(
                                  "sha256-WlKPQsr1dsbN7OahkesnPT21Tv+lUY4EAmhNj4AmrrY="),
             "darwin-arm64": Build("darwin-arm64.zip",
                                   "sha256-JbqZCJefp9dkeSyCWJtLV2irFREVTgMX2YqnfSFs52c="),
+            "win32-x86_64": Build("windows-x64-baseline.zip",
+                                  "sha256-OsyiCK15rdWa7RPQe34I3fJOCtu7f0SpExQI17PKZ80="),
+            "win32-arm64": Build("windows-arm64.zip",
+                                  "sha256-TkJqOdaFFrA2zSi1dMXOXztQhGq0YFIfg/JFj+fyQtg="),
         }))
 CURSOR = Harness(
     "cursor", NATIVE_HARNESSES["cursor"], "cursor-agent", login="a Cursor account")

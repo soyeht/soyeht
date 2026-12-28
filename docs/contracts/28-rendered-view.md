@@ -307,11 +307,11 @@ refuses. `epoch` and `afterSeq` are the cursor of the view the person was lookin
 person's own client and a paired device may call it. An engine that has it offers the capability
 `view-say`.
 
-**Not on Windows.** There `pane.view.say` answers `terminal_only` to every message of a live
-pane. A pseudo console has no foreground group to say who reads it and `cmd.exe` knows no paste
-markers, and the screens the engine looks for were read on Linux and macOS only, so ADR 0165
-(rule 4) is not met there. `reportsQuestions` of the page is false there, so a client of
-`pane.view.say` offers no message.
+**On Windows** only Claude Code has the hooks this asks for (above), so only its view takes a
+message. A harness that Soyeht starts is the pane's own process, with no shell behind it. Its
+prompt was read there, empty and with a paste (contract 29, section 12.1). Its questions were as well:
+on 2026-12-28 (2.1.354, build 26300) a command it asked for was allowed once and refused once
+from the page.
 
 **The premise.** The prompt takes a bracketed paste: the pasted text presses no key, and the Enter
 that follows it submits the message. The harness table says for which harnesses that was seen
@@ -348,7 +348,7 @@ input too. A change of `idle` is announced by `pane.view.changed`.
 
 | Refused with | When | What a client does |
 | --- | --- | --- |
-| `terminal_only` | the engine runs on Windows; `reportsQuestions` or `started` of the page is false; the harness's prompt was not seen to take a paste; or the screen does not show its input prompt (a dialog, a menu, an empty screen, a shape the engine does not know, a pane too large to look at) | says "Type in the terminal" |
+| `terminal_only` | `reportsQuestions` or `started` of the page is false; the harness's prompt was not seen to take a paste; or the screen does not show its input prompt (a dialog, a menu, an empty screen, a shape the engine does not know, a pane too large to look at) | says "Type in the terminal" |
 | `pane_busy` | the screen was not read in time, or changed each time it was read | sends it again; the same key may be used |
 | `harness_busy` | `idle` of the page is false, or the screen says a turn runs | keeps the message in its field and sends it, with a new key, when a page says `idle` (above) |
 | `input_left` | a message the engine pasted and did not submit may still be in the input line (below) | says that it is there, not sent, and what to do: open the terminal and press Enter to send it, or erase it |
@@ -416,8 +416,8 @@ input too. A change of `idle` is announced by `pane.view.changed`.
   types a key to clear it. The record is in memory, with the rest of what the engine was told.
 - **`reportsQuestions`** (of the page): Soyeht started the harness in the pane, so with its hooks,
   and every release of it that the view shows tells its dialog (`renderedDialogHarnesses`,
-  section 7). A harness a person started and wired by hand may tell its session and no dialog. It is never true on
-  Windows, where the engine types nothing.
+  section 7). A harness a person started and wired by hand may tell its session and no dialog. On Windows it is true for
+  Claude Code only, the one that gets its hooks there.
 - **`started`**: the harness is past the screens that ask to trust the folder, to approve something
   or to sign in, which no hook reports. A harness whose start hook was not seen to run after them
   (Codex, whose hook also runs only with the first prompt) has its first message typed in the

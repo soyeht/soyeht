@@ -353,10 +353,7 @@ pub(super) fn status(core: &Core, connection: &str, params: &Value) -> Result<Va
         .panes
         .get(pane_id)
         .filter(|pane| !pane.stored.closed)
-        .is_some_and(|pane| {
-            terminal_harness::started(core, &pane.stored.pane)
-                .is_some_and(terminal_harness::tells_turns)
-        });
+        .is_some_and(|pane| terminal_harness::told_by_hooks(core, &pane.stored.pane));
     model::to_value(&AgentMessageStatusResult {
         message_id: peer::message_label(&stored.accepted.message_id),
         prompt_id: stored.accepted.id,
