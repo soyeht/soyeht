@@ -1,14 +1,16 @@
 # Android app in the Dev profile
 
-The Android app is a companion of the engine on the person's Mac, Windows or Linux computer, as the
-iPhone app is (`docs/apps-iphone.md`, ADR 0134). Jetpack Compose draws; a Rust core (`apps/android/core`,
+The Android app is a companion of the engine on the person's Mac or Linux computer, as the
+iPhone app is (`docs/apps-iphone.md`, ADR 0134); pairing with a Windows computer is not supported
+yet. Jetpack Compose draws; a Rust core (`apps/android/core`,
 exposed through UniFFI) pairs the phone, connects as a device and keeps the replica the desktop client
 keeps. The application id of the Dev profile is `com.soyeht.next.dev.android`.
 
 ## What it does
 
 - **Pairs by link or by camera.** On the computer choose the pairing window; scan its QR code (the
-  camera permission is asked for when you tap Scan, and ZXing reads the code on the phone, ADR 0138),
+  camera permission is asked for when you tap "Scan QR code", or "Pair another" in Settings, and
+  ZXing reads the code on the phone, ADR 0138),
   paste the link (`soyeht-next://pair?...`) into the app, or open it on the phone. All three go through
   the core's one parser; a code that is not a pairing link is refused in words and the camera keeps looking. A phone that is
   already paired scans from "Pair another" in Settings; the new computer replaces the old
@@ -22,11 +24,12 @@ keeps. The application id of the Dev profile is `com.soyeht.next.dev.android`.
   rail picks what to see (agents, editor, web, terminals) and holds a usage ring for each provider the engine meters
   and the settings; the panes sit side by side on a landscape screen and stacked on a portrait one, and become tabs
   when they do not fit at a readable size (340 x 360 dp). A narrow screen (a phone) shows the list of workspaces and,
-  inside one, a segmented switch and one pane at a time. A pane is a raised shell, the only raised surface, holding
-  its header (state dot, name, what it runs, the state in words) over a flat interior; the tabs and the top bar's
-  buttons are raised too. Colors, radii, spacing, type sizes and the shadows of the raised surfaces are the tokens of
+  inside one, a segmented switch and one pane at a time. The chrome is flat: only the pane shells
+  and the active item of the app rail are raised. A pane holds its header (state dot, name, what it
+  runs, the state in words) over a flat interior, and the tabs and top bar's buttons are flat.
+  Colors, radii, spacing, type sizes and the shadows of the raised surfaces are the tokens of
   `contracts/design-tokens.json`; the fonts (Nunito, Inter, JetBrains Mono) are the files the Mac ships, copied into
-  the app's resources at build time, and so are the four providers' logos (the shared package's `ProviderIcons.xcassets`, tinted in a palette color as `ProviderGlyph` does). A logo is in each ring of the rail and leads the harness word of the composer's line, by the core's mapping of a harness to its provider; in the e-ink mode they stay, as content.
+  the app's resources at build time, and so are the five providers' logos (the shared package's `ProviderIcons.xcassets`, tinted in a palette color as `ProviderGlyph` does). A logo is in each ring of the rail and leads the harness word of the composer's line, by the core's mapping of a harness to its provider; in the e-ink mode they stay, as content.
 - **Terminal pane.** The screen is the computer's, drawn from the desktop client's screen model: what
   the computer shows is what the phone shows. The phone never resizes the pane (ADR 0013); a pane wider
   than the phone scrolls sideways. Dragging down from the top scrolls back into the terminal's history
@@ -49,9 +52,11 @@ keeps. The application id of the Dev profile is `com.soyeht.next.dev.android`.
   (the library's start-up provider and WorkManager's are removed from the manifest, and the pen works as a
   finger); turning it on starts ML Kit and then Install downloads a language model that follows the system language
   (nothing is downloaded before Install; Remove deletes it). Turning it on makes ML Kit send diagnostics and usage
-  metrics to Google (the data Google's disclosure lists: device, system and app version, API configuration, sizes,
-  latency, events, errors, languages and per-installation identifiers), and the model download shows the device's IP
-  address to Google; the content of what is written is not in that data. The Settings row and `PRIVACY.md` say so. The
+  metrics to Google (device maker, model, system version, hardware accelerators, app name and version,
+  settings, input and output sizes, speed, events, errors, language and per-installation identifiers)
+  and may contact Google's servers from time to time for fixes and model updates; installing the model
+  also shows the device's IP address to Google. Google says what you write is processed on the device
+  and not sent to Google's servers. The Settings row and `PRIVACY.md` say so. The
   ML Kit libraries are proprietary Google binaries that the owner accepted on 2026-11-08 (one accepted
   exception per library in `scripts/third_party/policy.json`); the APK contains them, and ADR 0157 lists what they
   leave in the manifest.

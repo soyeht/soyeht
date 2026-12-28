@@ -61,8 +61,9 @@ wire methods `harness.custom.create`, `harness.custom.update`, `harness.custom.r
 - At most 64 arguments of 4096 bytes, at most 32 environment variables, and no `PATH`, `HOME`,
   `USER`, `LOGNAME` or `SOYEHT_*` key (the harness keeps the person's real environment so its
   own credentials stay visible). At most 64 entries, and the file is at most 1 MiB.
-- An entry used by a live or restorable pane cannot be edited or removed; close the panes
-  first.
+- An entry used by a live or restorable pane, targeted by an in-progress harness switch, or
+  bound to a workspace's avatar cannot be edited or removed; close those panes and remove the
+  avatar binding first.
 - A custom entry carries no install command and no secret. It counts as installed when its
   command resolves to a regular executable file.
 

@@ -2,7 +2,8 @@
 
 Install the engine and ptyd following `dev-local.md`. The app exclusively uses
 the socket at `~/Library/Application Support/Soyeht.next/dev/engine.sock` (the production app, whose bundle identifier is `com.soyeht.next.mac`, uses `~/Library/Application Support/Soyeht.next/engine.sock`).
-Closing the window does not close the shell. Closing a pane requires confirmation.
+Closing the window does not close the shell. Closing a pane asks for confirmation when it runs a
+process or holds unsaved changes; a saved document closes without asking.
 
 Unsigned build, also used in CI:
 

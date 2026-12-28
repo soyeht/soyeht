@@ -52,7 +52,12 @@ parts are security-sensitive, and a problem in any of them is in scope:
   (`docs/contracts/11-browser.md`).
 - **Agent launch and consent.** Which command a harness may start (custom harnesses are a
   local file the remote side cannot supply), the permission requests an agent raises and who
-  may answer them, and the consent-changing methods that only a signed local UI may call.
+  may answer them, and the consent-changing methods. On macOS, only the signed local Soyeht
+  app may call them. On Linux and Windows, the engine cannot attest the local app, so any
+  program of the same user may set project folder trust; on Linux, a local connection of the
+  same user may start a pairing or revoke a device and approving a pairing requires the
+  six-digit code shown on the new device; on Windows, pairing and device revocation are
+  refused.
 - **The process supervisor** (`soyeht-ptyd`), push notifications, and the skills and MCP
   server that agents are given.
 

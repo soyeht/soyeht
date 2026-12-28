@@ -33,9 +33,10 @@ cd soyeht-server-<version>-linux-<arch>
 
 `install.sh` does four things, all inside your home folder:
 
-1. copies the programs to `~/.local/lib/soyeht-next` (`--prefix DIR` puts them in
-   `DIR/lib/soyeht-next`) and links `soyeht` in `~/.local/bin`, where a client looks for it when your
-   login shell has not put that folder on the `PATH`;
+1. copies the programs to `~/.local/lib/soyeht-next` and links `soyeht` in `~/.local/bin`, where a
+   client looks for it when your login shell has not put that folder on the `PATH` (`--prefix DIR`
+   puts them in `DIR/lib/soyeht-next` and links `soyeht` in `DIR/bin`, so link it into
+   `~/.local/bin` or add `DIR/bin` to your login `PATH`);
 2. runs the programs once, so a build that cannot start on this machine is reported now;
 3. registers the engine and the supervisor to start at login and starts them
    (`soyeht service install`; `--no-service` skips this and leaves the registration to you);
@@ -84,19 +85,19 @@ greeting:
 | --- | --- | --- |
 | 127 or 126 | `soyeht` is not installed for this account, or not on a path a login finds | run `install.sh` as this account; its link in `~/.local/bin` is where the client looks |
 | 5 | the engine and the supervisor are not registered at login | `soyeht service install` on the server, or run `install.sh` without `--no-service` |
-| 6 or 3 | the service manager refused, or the engine did not answer in time | `soyeht service status` on the server, and its log under the data directory |
+| 6 | the service manager refused, or the engine did not answer in time | `soyeht service status` on the server, and its log under the data directory |
 | 4 | the engine's socket was bound by another account | use the account that installed it |
 | 255 | `ssh` itself failed: the host, the key, or the host key | the message `ssh` printed; accept the host key once by hand |
 
-A client adds the server by that same `ssh` target. The clients that list machines beside the local
-workspaces are slices F3 to F5 of the contract; until a build of yours has one, the check above is
-the route's whole proof.
+To add the server, open the list of machines at the top of the window on the Mac and choose
+"Add machine…", or choose "Add a machine…" in the "+" menu on Windows and Linux, then enter that
+same `ssh` target (`user@host`, with `:port` when the port is not 22).
 
 ## Remove it
 
 ```sh
 ~/.local/lib/soyeht-next/uninstall.sh                  # keeps your data
-~/.local/lib/soyeht-next/uninstall.sh --delete-data    # deletes it too, after you type "prod"
+~/.local/lib/soyeht-next/uninstall.sh --delete-data    # deletes your data too (keeping project folders unless you also pass --delete-projects), after you type "prod"
 ```
 
 The script stops and unregisters the engine and the supervisor (`soyeht uninstall`, which ends the
