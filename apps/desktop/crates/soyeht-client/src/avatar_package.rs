@@ -39,9 +39,11 @@ pub enum Kept {
     Already,
 }
 
-/// A fetch, an install, a removal and a prune take turns, whichever avatar they are for: one package
-/// is fetched at a time (the engine's queue holds a few requests' answers, not a flood of them),
-/// and a folder is never removed while it is being written.
+/// One package is fetched at a time, whichever avatar it is for: the engine's queue holds a few
+/// requests' answers, not a flood of them.
+static FETCH: Mutex<()> = Mutex::new(());
+/// An install, a removal and a prune take turns, so a folder is never removed while it is being
+/// written. None of them waits for a download.
 static TURN: Mutex<()> = Mutex::new(());
 
 fn in_turn() -> MutexGuard<'static, ()> {
@@ -170,19 +172,31 @@ impl Packages {
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(|error| Error::Invalid(error.kind()))?;
         check_listing(hash, &entries).map_err(|error| Error::Invalid(error.kind()))?;
-        let _turn = in_turn();
-        if self.kept_hash(&avatar.avatar_id).as_deref() == Some(hash)
-            && files_present(&folder, &entries)
-        {
+        self.fetch_checked(&avatar.avatar_id, &folder, hash, &entries, reader)
+    }
+
+    fn fetch_checked(
+        &self,
+        avatar_id: &str,
+        folder: &Path,
+        hash: &str,
+        entries: &[Entry],
+        reader: &dyn PackageReader,
+    ) -> Result<Kept> {
+        let already =
+            || self.kept_hash(avatar_id).as_deref() == Some(hash) && files_present(folder, entries);
+        let _fetch = FETCH.lock().unwrap_or_else(PoisonError::into_inner);
+        if already() {
             return Ok(Kept::Already);
         }
         let mut files = Vec::with_capacity(entries.len());
-        for entry in &entries {
-            let data = read_file(reader, &avatar.avatar_id, hash, entry)?;
+        for entry in entries {
+            let data = read_file(reader, avatar_id, hash, entry)?;
             check_file(entry, &data).map_err(|error| Error::Invalid(error.kind()))?;
             files.push((entry.path.as_str(), data));
         }
-        self.install(&avatar.avatar_id, hash, &files)?;
+        let _turn = in_turn();
+        self.install(avatar_id, hash, &files)?;
         Ok(Kept::Newly)
     }
 
@@ -323,3 +337,90 @@ fn remove_folder(folder: &Path) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod concurrency_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    use std::{sync::mpsc, time::Duration};
+
+    struct BlockingReader {
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+        data: Vec<u8>,
+    }
+
+    impl PackageReader for BlockingReader {
+        fn read(
+            &self,
+            _avatar_id: &str,
+            _package_hash: &str,
+            _path: &str,
+            _offset: u64,
+            _length: usize,
+        ) -> Result<Chunk> {
+            // ignored: the test may already have moved on.
+            let _ = self.entered.send(());
+            // ignored: unblocks when the test releases or drops the sender.
+            let _ = self
+                .release
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv();
+            Ok(Chunk {
+                size: self.data.len() as u64,
+                data: self.data.clone(),
+            })
+        }
+    }
+
+    #[test]
+    fn a_slow_download_does_not_block_forgetting_another_avatar() {
+        let root = std::env::temp_dir().join(format!("soyeht-turn-{}", uuid::Uuid::new_v4()));
+        let other = root.join("other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join(DOCUMENT), b"{}").unwrap();
+        let data = b"{\"version\":1}".to_vec();
+        let hash: String = Sha256::digest(&data)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let entry = Entry::from_wire(DOCUMENT, &data.len().to_string(), &hash).unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let reader = BlockingReader {
+            entered: entered_tx,
+            release: Mutex::new(release_rx),
+            data,
+        };
+        let packages = Packages::new(root.clone());
+        let folder = packages.folder("slow").unwrap();
+        let (done_tx, done_rx) = mpsc::channel();
+        let (forgot_in_time, fetched) = std::thread::scope(|scope| {
+            let fetch =
+                scope.spawn(|| packages.fetch_checked("slow", &folder, &hash, &[entry], &reader));
+            entered_rx.recv_timeout(Duration::from_secs(30)).unwrap();
+            let forget = scope.spawn(|| {
+                packages.forget("other");
+                // ignored: the receiver may have timed out.
+                let _ = done_tx.send(());
+            });
+            let forgot_in_time = done_rx.recv_timeout(Duration::from_secs(30)).is_ok();
+            // ignored: the reader may already have finished.
+            let _ = release_tx.send(());
+            forget.join().unwrap();
+            let fetched = fetch.join().unwrap();
+            (forgot_in_time, fetched)
+        });
+        let kept = packages.kept_hash("slow");
+        let other_exists = other.exists();
+        remove_folder(&root);
+        assert!(
+            forgot_in_time,
+            "forget blocked while another avatar was downloading"
+        );
+        assert!(!other_exists);
+        assert_eq!(fetched.unwrap(), Kept::Newly);
+        assert_eq!(kept.as_deref(), Some(hash.as_str()));
+    }
+}

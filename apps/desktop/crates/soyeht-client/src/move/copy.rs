@@ -26,6 +26,8 @@ use std::{
 const PART_MIME: &str = "application/octet-stream";
 /// A part that failed is asked for again after this.
 const PART_PAUSE: Duration = Duration::from_millis(client_policy::MOVE_PART_PAUSE_MS);
+/// A part that met a lost connection waits at least a reconnect delay before trying again.
+const RECONNECT_PAUSE: Duration = Duration::from_millis(client_policy::RECONNECT_DELAY_MS);
 /// How often the whole of an artifact is sent again after the target found it wrong.
 const ARTIFACT_ROUNDS: u32 = 2;
 
@@ -207,10 +209,18 @@ impl Call<'_, '_> {
                 // A part that did not come across whole, or a connection that dropped, is asked
                 // for again.
                 Err(failed) if is_retryable(&failed.error) => {
-                    if is_lost(&failed.error) {
+                    let pause = if is_lost(&failed.error) {
                         self.note_failure(failed.end);
+                        let factor = 1u32
+                            .checked_shl(u32::try_from(attempt).unwrap_or(u32::MAX))
+                            .unwrap_or(u32::MAX);
+                        RECONNECT_PAUSE.saturating_mul(factor)
+                    } else {
+                        PART_PAUSE
+                    };
+                    if attempt < client_policy::MOVE_PART_RETRIES {
+                        self.time.pause(pause);
                     }
-                    self.time.pause(PART_PAUSE);
                 }
                 Err(failed) => return Err(Failure::Halt(Halt::Failed(failed.error))),
             }

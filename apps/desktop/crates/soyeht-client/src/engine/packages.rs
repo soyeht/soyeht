@@ -39,9 +39,9 @@ fn refuse(command: &Command, events: &EventSink) -> bool {
 }
 
 /// Carries out `command` when it is about avatar packages, and says whether the application is
-/// still there to be told; none for any other command. The packages take turns on a lock that a
-/// fetch holds for the whole download, so none of their commands runs on the thread that carries
-/// the person's typing: each has one of its own.
+/// still there to be told; none for any other command. A fetch may wait for the download of
+/// another package, so none of these runs on the thread that carries the person's typing: each has
+/// one of its own.
 pub(super) fn run(shared: &Shared, command: &Command, events: &EventSink) -> Option<bool> {
     let is_package = matches!(
         command,

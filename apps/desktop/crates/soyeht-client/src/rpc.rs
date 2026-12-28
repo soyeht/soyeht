@@ -176,7 +176,9 @@ impl Write for MonitoredWriter {
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.inner.flush()
+        self.inner.flush()?;
+        self.watch.progress();
+        Ok(())
     }
 }
 
@@ -394,7 +396,10 @@ impl Rpc {
         let _guard = self.watch.begin();
         frames
             .iter()
-            .try_for_each(|frame| frame.write_to(&mut *writer))
+            .try_for_each(|frame| {
+                frame.write_to(&mut *writer)?;
+                Ok(writer.flush()?)
+            })
             .and_then(|()| json.write_to(&mut *writer))
             .and_then(|()| Ok(writer.flush()?))
             .map_err(|error| match error {
@@ -608,10 +613,14 @@ mod tests {
         assert!(rpc.is_lost());
     }
 
-    /// A slow writer that pauses per piece, taking longer in total than the stall timeout.
+    /// A writer that pauses per piece or, like a framed socket, per flush, and takes longer in
+    /// total than the stall timeout.
+    #[derive(Default)]
     struct SlowWriter {
         pause: Duration,
         pieces: Arc<std::sync::atomic::AtomicUsize>,
+        flush_pause: Duration,
+        flushes: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl Write for SlowWriter {
@@ -622,8 +631,15 @@ mod tests {
         }
 
         fn flush(&mut self) -> std::io::Result<()> {
+            std::thread::sleep(self.flush_pause);
+            self.flushes.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }
+    }
+
+    fn slow_rpc(writer: SlowWriter, stalled_after_ms: u64) -> Rpc {
+        let stalled_after = Duration::from_millis(stalled_after_ms);
+        Rpc::with_write_timeout(Box::new(writer), Arc::new(|| {}), 1, stalled_after)
     }
 
     #[test]
@@ -632,13 +648,9 @@ mod tests {
         let writer = SlowWriter {
             pause: Duration::from_millis(80),
             pieces: Arc::clone(&pieces),
+            ..Default::default()
         };
-        let rpc = Rpc::with_write_timeout(
-            Box::new(writer),
-            Arc::new(|| {}),
-            1,
-            Duration::from_millis(600),
-        );
+        let rpc = slow_rpc(writer, 600);
         let blob = upload(8 * WRITE_PIECE_BYTES);
         let frames = attachment_frames(&blob.reference, &blob.bytes).unwrap();
         rpc.write(&frames, &json!({})).unwrap();
@@ -647,11 +659,28 @@ mod tests {
     }
 
     #[test]
+    fn a_slow_flush_that_keeps_moving_frame_by_frame_is_not_ended() {
+        let flushes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let writer = SlowWriter {
+            flush_pause: Duration::from_millis(200),
+            flushes: Arc::clone(&flushes),
+            ..Default::default()
+        };
+        let rpc = slow_rpc(writer, 700);
+        let blob = upload(3 * limits::ATTACHMENT_PAYLOAD_BYTES + 1);
+        let frames = attachment_frames(&blob.reference, &blob.bytes).unwrap();
+        assert!(frames.len() >= 4);
+        rpc.write(&frames, &json!({})).unwrap();
+        assert!(!rpc.is_lost());
+        assert!(flushes.load(Ordering::Relaxed) > frames.len());
+    }
+
+    #[test]
     fn a_request_that_is_too_large_leaves_nothing_on_the_connection() {
         let pieces = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let writer = SlowWriter {
-            pause: Duration::ZERO,
             pieces: Arc::clone(&pieces),
+            ..Default::default()
         };
         let rpc = Rpc::new(Box::new(writer), Arc::new(|| {}), 1);
         let blob = upload(8);
