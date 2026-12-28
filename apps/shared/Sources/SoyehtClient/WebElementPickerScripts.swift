@@ -31,7 +31,8 @@ public enum WebElementPickerScripts {
     let element = null;
     try { element = document.querySelector(selector); } catch (_) { return null; }
     if (!element) return null;
-    const cut = (value, bytes) => String(value).slice(0, Math.floor(bytes / 4));
+    \#(WebScriptBounds.utf8Prefix)
+    const cut = utf8Prefix;
     const component = () => {
       const keys = Object.getOwnPropertyNames(element);
       const fiberKey = keys.find(key => key.startsWith("__reactFiber$"));
@@ -80,17 +81,8 @@ public enum WebElementPickerScripts {
     let oldOutline = "";
     let oldOffset = "";
     let hadStyle = false;
-    const bytes = (value, limit) => {
-      const encoder = new TextEncoder();
-      if (encoder.encode(value).byteLength <= limit) return value;
-      let low = 0, high = value.length;
-      while (low < high) {
-        const mid = Math.ceil((low + high) / 2);
-        if (encoder.encode(value.slice(0, mid)).byteLength <= limit) low = mid;
-        else high = mid - 1;
-      }
-      return value.slice(0, low);
-    };
+    \#(WebScriptBounds.utf8Prefix)
+    const bytes = utf8Prefix;
     const escape = value => CSS.escape(String(value));
     const unique = selector => {
       try { return document.querySelectorAll(selector).length === 1; }

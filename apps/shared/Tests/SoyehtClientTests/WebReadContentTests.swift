@@ -267,3 +267,19 @@ private func decoded<T: Decodable>(_ type: T.Type, _ object: Any) throws -> T {
     #expect(Double(wide * high) <= budget)
   }
 }
+
+@Test func utf8PrefixAndReadAssemblyCutMultibyteFieldsWithinByteLimits() throws {
+  #expect("a😀b".utf8Prefix(4) == "a")
+  #expect("a😀b".utf8Prefix(5) == "a😀")
+  #expect("éé".utf8Prefix(3) == "é")
+  let image = AttachmentRef(
+    attachmentId: "00112233-4455-4677-8899-aabbccddeeff", mimeType: "image/png",
+    name: "screenshot.png", bytes: "9")
+  let value = try WebReadAssembly.value(
+    text: "ok", links: [], screens: 1, endOfPage: true, truncated: false, generation: 1,
+    title: String(repeating: "漢", count: ProtocolLimits.webTitleBytes),
+    url: "https://e.test/" + String(repeating: "é", count: ProtocolLimits.webFieldBytes),
+    image: image)
+  #expect(value["title"].string?.utf8.count ?? .max <= ProtocolLimits.webTitleBytes)
+  #expect(value["url"].string?.utf8.count ?? .max <= ProtocolLimits.webFieldBytes)
+}
