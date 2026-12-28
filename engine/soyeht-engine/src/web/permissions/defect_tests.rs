@@ -422,3 +422,50 @@ async fn a_pane_that_does_not_go_where_it_was_sent_is_where_the_host_last_said()
     assert_eq!(drive.core.current_web_url(&pane).as_deref(), here);
     crate::test_paths::remove_after(drive.core, root);
 }
+
+#[tokio::test]
+async fn closing_web_pane_while_in_use_fails_waiters_clears_driving_and_ends_permissions() {
+    let (mut drive, root) = drive().await;
+    let (host, pane) = (drive.host.clone(), drive.pane.clone());
+    drive.core.clients.get_mut(&host).unwrap().events = true;
+    // Start a driving command in flight and a permission-gated evaluate.
+    let _cmd = drive.scroll().await;
+    let driving_on = next_json(&mut drive.host_rx).await;
+    assert_eq!(driving_on["method"], event::WEB_AGENT_DRIVING);
+    assert_eq!(driving_on["params"]["on"], true);
+    let eval = json!({"paneId": pane, "js": "1+1", "idempotencyKey": "eval-on-close"});
+    queued(
+        &mut drive.core,
+        &drive.caller,
+        request(90, method::WEB_EVALUATE, eval),
+    );
+    assert_eq!(drive.core.store.open_web_permissions().unwrap().len(), 1);
+    // Close the web pane while both waiters are live.
+    reply(
+        &mut drive.core,
+        &host,
+        request(
+            91,
+            method::PANE_CLOSE,
+            json!({"paneId": pane, "idempotencyKey": "close-web"}),
+        ),
+    );
+    assert!(drive.core.web_waiters.is_empty());
+    assert!(drive.core.store.open_web_permissions().unwrap().is_empty());
+    let first = next_json(&mut drive.caller_rx).await;
+    let second = next_json(&mut drive.caller_rx).await;
+    assert!(first.get("error").is_some() && second.get("error").is_some());
+    let mut saw_driving_off = false;
+    while let Ok(Ok(Some(frame))) =
+        tokio::time::timeout(std::time::Duration::from_millis(50), drive.host_rx.next()).await
+    {
+        if let soyeht_protocol::frame::Frame::Json(text) = frame.frame {
+            let msg: Value = serde_json::from_slice(&text).unwrap();
+            if msg["method"] == event::WEB_AGENT_DRIVING && msg["params"]["on"] == false {
+                saw_driving_off = true;
+            }
+        }
+    }
+    assert!(saw_driving_off, "closing pane must clear agent driving");
+    crate::test_paths::remove_after(drive.core, root);
+}

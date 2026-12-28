@@ -637,6 +637,11 @@ impl Core {
     /// that cannot be ended is logged, and does not keep the engine from starting. An empty pane
     /// stays, because a person may have opened it.
     pub(crate) fn expire_orphaned_web_permissions(&mut self) {
+        self.end_open_web_permissions(None);
+    }
+
+    /// Ends the open questions of one pane, which closed, or of all of them.
+    pub(super) fn end_open_web_permissions(&mut self, pane_id: Option<&str>) {
         let open = match StorePort::open_web_permissions(&self.store).map_err(errors::storage) {
             Ok(open) => open,
             Err(error) => {
@@ -645,6 +650,9 @@ impl Core {
             }
         };
         for request in open {
+            if pane_id.is_some_and(|pane| pane != request.pane_id) {
+                continue;
+            }
             if let Err(error) = self.expire_web_permission(request) {
                 log::failure("engine.web_question_not_ended", &error);
             }
@@ -677,15 +685,18 @@ impl Core {
             "web.permission.expire",
             |change| {
                 change.answer_web_permission(&request_id, &result)?;
-                write_pane(change, &saved)?;
+                if !saved.closed {
+                    write_pane(change, &saved)?;
+                }
                 Ok((json!({}), events))
             },
         )
         .map_err(errors::storage)?;
-        self.panes
-            .get_mut(&request.pane_id)
-            .ok_or_else(|| errors::internal("Web pane disappeared"))?
-            .stored = saved;
+        if let Some(running) = self.panes.get_mut(&request.pane_id)
+            && !running.stored.closed
+        {
+            running.stored = saved;
+        }
         self.publish(&mutation.events)?;
         self.resume_web_permission(&request, false)
     }

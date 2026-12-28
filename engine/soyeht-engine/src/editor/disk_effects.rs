@@ -71,6 +71,8 @@ pub(super) struct Snapshot {
     basis: Basis,
     /// Who wrote the draft a save carries.
     author: Option<FileAuthor>,
+    /// The folder of the workspace, which may be closed, and so gone from the store, by then.
+    workspace_root: PathBuf,
 }
 
 /// The inputs of one disk job, copied under the lock. It reaches the disk and nothing else.
@@ -103,6 +105,12 @@ impl DiskJob {
             Effect::Watch => None,
         };
         let known = file.conflict_text.as_ref().unwrap_or(&file.disk_text);
+        let snapshot = Snapshot {
+            revision: file.revision,
+            basis: Basis::of(file),
+            author: file.draft_author.clone(),
+            workspace_root: workspace_root.clone(),
+        };
         let job = Self {
             files,
             workspace_root,
@@ -110,11 +118,6 @@ impl DiskJob {
             known: known.clone(),
             draft,
             recreate,
-        };
-        let snapshot = Snapshot {
-            revision: file.revision,
-            basis: Basis::of(file),
-            author: file.draft_author.clone(),
         };
         Some((job, snapshot))
     }
@@ -382,7 +385,8 @@ impl Core {
             result.and_then(|result| self.apply_disk_result(file_id, snapshot, result, now));
         if !self.editor.is_open(file_id) {
             // The tab closed while the job ran: whatever it found, finish the file from its row.
-            outcome = outcome.and(self.finish_closed_file(file_id));
+            outcome =
+                outcome.and(self.finish_closed_file(file_id, snapshot.workspace_root.clone()));
         }
         self.settle_disk_job(file_id, effect, outcome);
     }
@@ -470,14 +474,13 @@ impl Core {
     /// A tab that closed while its job ran could not save the text typed after the job began.
     /// Now that the job is applied, save what is left in a job of its own, as closing a tab
     /// promises, and apply it like any other result.
-    fn finish_closed_file(&mut self, file_id: &str) -> Result<()> {
+    fn finish_closed_file(&mut self, file_id: &str, root: PathBuf) -> Result<()> {
         let Some(file) = self.store.editor_file(file_id).map_err(errors::storage)? else {
             return Ok(());
         };
         if self.hooks.pause_editor_autosave() {
             return Ok(());
         }
-        let root = self.workspace_root(&file.workspace_id)?;
         let Some((job, snapshot)) = self.disk_job_for(root, &file, Effect::Save, false)? else {
             return Ok(());
         };
