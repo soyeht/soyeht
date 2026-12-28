@@ -178,6 +178,7 @@ pub(crate) fn ask(core: &mut Core, connection: &str, params: &Value) -> Result<V
                 .prompts
                 .insert(pane_id.clone(), prompt);
             crate::terminal_status::question_changed(core, &pane_id);
+            crate::terminal_inbox::reason_changed(core, &pane_id);
             show(core, &pane_id);
             tell(core, &pane_id, None)?;
         }
@@ -263,6 +264,7 @@ pub(super) fn settle(core: &mut Core, pane_id: &str) -> Result<()> {
         return Ok(());
     };
     crate::terminal_status::question_changed(core, pane_id);
+    crate::terminal_inbox::reason_changed(core, pane_id);
     let before = super::seen(core, pane_id);
     if let Some(entry) = core.rendered_views_mut().entries.get_mut(pane_id) {
         close(entry, &prompt);

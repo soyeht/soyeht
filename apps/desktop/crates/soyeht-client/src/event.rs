@@ -104,6 +104,12 @@ pub enum Event {
         cause: String,
         reason: String,
     },
+    /// The Paste or Dismiss that `ticket` names ended, with what to say when it failed.
+    TerminalMessageCall {
+        pane_id: String,
+        ticket: u64,
+        failure: Option<String>,
+    },
     /// The engine did not store the arrangement of a workspace (`Command::SetLayout`).
     LayoutRejected { workspace_id: String },
     /// The usage of every provider.

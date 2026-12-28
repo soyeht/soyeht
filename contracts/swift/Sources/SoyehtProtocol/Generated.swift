@@ -480,7 +480,8 @@ public struct Pane: Codable, Sendable {
     public var `move`: PaneMove?
     public var `arrival`: PaneArrival?
     public var `sizedBy`: PaneSizedBy?
-    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `arrival`: PaneArrival? = nil, `sizedBy`: PaneSizedBy? = nil) {
+    public var `terminalMessages`: [TerminalMessageItem]?
+    public init(`paneId`: Id, `workspaceId`: Id, `name`: String, `cwd`: String, `mode`: PaneMode, `state`: PaneState, `source`: StateSource, `confidence`: Double, `phrase`: String, `generation`: UInt32, `cols`: UInt32, `rows`: UInt32, `record`: Bool, `experimentCapture`: PaneExperimentCapture? = nil, `pid`: UInt32? = nil, `exitCode`: Int64? = nil, `streamId`: Id? = nil, `agent`: AgentSession? = nil, `url`: String? = nil, `title`: String? = nil, `viewport`: WebViewport? = nil, `projectPath`: String? = nil, `incognito`: Bool? = nil, `webSession`: WebSessionState? = nil, `writingKind`: WritingKind? = nil, `writingSection`: WritingSection? = nil, `terminalHarness`: TerminalHarness? = nil, `move`: PaneMove? = nil, `arrival`: PaneArrival? = nil, `sizedBy`: PaneSizedBy? = nil, `terminalMessages`: [TerminalMessageItem]? = nil) {
         self.`paneId` = `paneId`
         self.`workspaceId` = `workspaceId`
         self.`name` = `name`
@@ -511,6 +512,7 @@ public struct Pane: Codable, Sendable {
         self.`move` = `move`
         self.`arrival` = `arrival`
         self.`sizedBy` = `sizedBy`
+        self.`terminalMessages` = `terminalMessages`
     }
 }
 
@@ -2872,6 +2874,167 @@ public enum AgentMessageReason: RawRepresentable, Codable, Hashable, Sendable, C
     public func encode(to encoder: any Encoder) throws {
         var container = encoder.singleValueContainer()
         try container.encode(rawValue)
+    }
+}
+
+public enum TerminalMessageState: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+    case `queued`
+    case `typing`
+    case `typed`
+    case `pasted`
+    case `delivered`
+    case `unconfirmed`
+    case `needs_you`
+    case `dismissed`
+    case `expired`
+    case `closed`
+    /// A value a later engine sends: shown as it comes, never an error.
+    case unknown(String)
+    public static let allCases: [TerminalMessageState] = [.`queued`, .`typing`, .`typed`, .`pasted`, .`delivered`, .`unconfirmed`, .`needs_you`, .`dismissed`, .`expired`, .`closed`]
+    /// Never fails: a value this build does not know is `unknown`.
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "queued": self = .`queued`
+        case "typing": self = .`typing`
+        case "typed": self = .`typed`
+        case "pasted": self = .`pasted`
+        case "delivered": self = .`delivered`
+        case "unconfirmed": self = .`unconfirmed`
+        case "needs_you": self = .`needs_you`
+        case "dismissed": self = .`dismissed`
+        case "expired": self = .`expired`
+        case "closed": self = .`closed`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`queued`: "queued"
+        case .`typing`: "typing"
+        case .`typed`: "typed"
+        case .`pasted`: "pasted"
+        case .`delivered`: "delivered"
+        case .`unconfirmed`: "unconfirmed"
+        case .`needs_you`: "needs_you"
+        case .`dismissed`: "dismissed"
+        case .`expired`: "expired"
+        case .`closed`: "closed"
+        case .unknown(let value): value
+        }
+    }
+    public init(from decoder: any Decoder) throws {
+        let text = try decoder.singleValueContainer().decode(String.self)
+        self = TerminalMessageState(rawValue: text) ?? .unknown(text)
+    }
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+}
+
+public struct TerminalMessageItem: Codable, Sendable {
+    public var `messageId`: String
+    public var `promptId`: Id
+    public var `source`: AgentMessageSource
+    public var `state`: TerminalMessageState
+    public var `reason`: AgentMessageReason?
+    public var `preview`: String
+    public var `acceptedAt`: String
+    public var `attempts`: UInt32
+    public init(`messageId`: String, `promptId`: Id, `source`: AgentMessageSource, `state`: TerminalMessageState, `reason`: AgentMessageReason? = nil, `preview`: String, `acceptedAt`: String, `attempts`: UInt32) {
+        self.`messageId` = `messageId`
+        self.`promptId` = `promptId`
+        self.`source` = `source`
+        self.`state` = `state`
+        self.`reason` = `reason`
+        self.`preview` = `preview`
+        self.`acceptedAt` = `acceptedAt`
+        self.`attempts` = `attempts`
+    }
+}
+
+public struct PaneMessageEvent: Codable, Sendable {
+    public var `paneId`: Id
+    public var `message`: TerminalMessageItem
+    public init(`paneId`: Id, `message`: TerminalMessageItem) {
+        self.`paneId` = `paneId`
+        self.`message` = `message`
+    }
+}
+
+public struct AgentMessageStatusParams: Codable, Sendable {
+    public var `messageId`: String
+    public init(`messageId`: String) {
+        self.`messageId` = `messageId`
+    }
+}
+
+public struct AgentMessageStatusResult: Codable, Sendable {
+    public var `messageId`: String
+    public var `promptId`: Id
+    public var `recipient`: AgentMessageSource
+    public var `state`: TerminalMessageState
+    public var `delivery`: AgentMessageDelivery?
+    public var `reason`: AgentMessageReason?
+    public var `attempts`: UInt32
+    public var `acceptedAt`: String
+    public var `changedAt`: String
+    public var `confirmable`: Bool
+    public init(`messageId`: String, `promptId`: Id, `recipient`: AgentMessageSource, `state`: TerminalMessageState, `delivery`: AgentMessageDelivery? = nil, `reason`: AgentMessageReason? = nil, `attempts`: UInt32, `acceptedAt`: String, `changedAt`: String, `confirmable`: Bool) {
+        self.`messageId` = `messageId`
+        self.`promptId` = `promptId`
+        self.`recipient` = `recipient`
+        self.`state` = `state`
+        self.`delivery` = `delivery`
+        self.`reason` = `reason`
+        self.`attempts` = `attempts`
+        self.`acceptedAt` = `acceptedAt`
+        self.`changedAt` = `changedAt`
+        self.`confirmable` = `confirmable`
+    }
+}
+
+public struct PaneMessagePasteParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `messageId`: String
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `messageId`: String, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`messageId` = `messageId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneMessagePasteResult: Codable, Sendable {
+    public var `messageId`: String
+    public var `state`: TerminalMessageState
+    public var `acceptedBytes`: UInt32
+    public var `complete`: Bool
+    public init(`messageId`: String, `state`: TerminalMessageState, `acceptedBytes`: UInt32, `complete`: Bool) {
+        self.`messageId` = `messageId`
+        self.`state` = `state`
+        self.`acceptedBytes` = `acceptedBytes`
+        self.`complete` = `complete`
+    }
+}
+
+public struct PaneMessageDismissParams: Codable, Sendable {
+    public var `paneId`: Id
+    public var `messageId`: String?
+    public var `sourcePaneId`: Id?
+    public var `idempotencyKey`: Id
+    public init(`paneId`: Id, `messageId`: String? = nil, `sourcePaneId`: Id? = nil, `idempotencyKey`: Id) {
+        self.`paneId` = `paneId`
+        self.`messageId` = `messageId`
+        self.`sourcePaneId` = `sourcePaneId`
+        self.`idempotencyKey` = `idempotencyKey`
+    }
+}
+
+public struct PaneMessageDismissResult: Codable, Sendable {
+    public var `messageIds`: [String]
+    public init(`messageIds`: [String]) {
+        self.`messageIds` = `messageIds`
     }
 }
 
@@ -7354,6 +7517,7 @@ public enum EngineCapability: String, Codable, Sendable, CaseIterable {
     case `view_say` = "view-say"
     case `conflict_choice` = "conflict-choice"
     case `folder_list` = "folder-list"
+    case `terminal_messages` = "terminal-messages"
 }
 
 public enum WebInteractionMode: String, Codable, Sendable, CaseIterable {
@@ -10248,6 +10412,9 @@ public enum RequestMethod: String, Codable, Sendable, CaseIterable {
     case paneViewBind = "pane.view.bind"
     case paneViewAsk = "pane.view.ask"
     case paneViewAnswer = "pane.view.answer"
+    case agentMessageStatus = "agent.message.status"
+    case paneMessagePaste = "pane.message.paste"
+    case paneMessageDismiss = "pane.message.dismiss"
     case paneViewSay = "pane.view.say"
     case agentList = "agent.list"
     case agentMessage = "agent.message"
@@ -10443,6 +10610,7 @@ public enum EventName: String, Codable, Sendable, CaseIterable {
     case paneNeedsLogin = "pane.needs_login"
     case paneAuthFinished = "pane.auth_finished"
     case paneUpdate = "pane.update"
+    case paneMessage = "pane.message"
     case paneViewChanged = "pane.view.changed"
     case paneCommandsChanged = "pane.commands_changed"
     case skillsChanged = "skills.changed"
@@ -10542,6 +10710,7 @@ public let eventRegistry: [EventName: EventDescriptor] = [
     .paneNeedsLogin: EventDescriptor(paramsType: "PaneNeedsLoginEvent", durable: true),
     .paneAuthFinished: EventDescriptor(paramsType: "PaneAuthFinishedEvent", durable: true),
     .paneUpdate: EventDescriptor(paramsType: "PaneUpdateEvent", durable: true),
+    .paneMessage: EventDescriptor(paramsType: "PaneMessageEvent", durable: false),
     .paneViewChanged: EventDescriptor(paramsType: "PaneViewChangedEvent", durable: false),
     .paneCommandsChanged: EventDescriptor(paramsType: "PaneCommandsChangedEvent", durable: true),
     .skillsChanged: EventDescriptor(paramsType: "SkillsChangedEvent", durable: false),

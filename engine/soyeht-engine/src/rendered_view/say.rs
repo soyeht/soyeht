@@ -24,6 +24,7 @@ use crate::pane_binding::require_current;
 use crate::{
     core::Core,
     dispatch::Outcome,
+    input::Reached,
     model,
     model::TerminalInstance,
     offload::Offload,
@@ -114,6 +115,7 @@ fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut S
             "engine.view_idle_tell_failed",
             super::tell(core, &terminal.pane_id, None),
         );
+        crate::terminal_inbox::reason_changed(core, &terminal.pane_id);
     }
 }
 
@@ -612,6 +614,7 @@ fn paste(
         RENDERED_INPUT_SUBMIT,
         pauses,
         move |core, reached| {
+            let reached = reached != Reached::Nothing;
             set_left(core, &pane_id, reached);
             // Nothing reached the terminal: the screen is what it was.
             let same = current(core, &pane_id).filter(|screen| Some(screen.changes) == screen_seen);

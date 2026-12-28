@@ -594,8 +594,10 @@ tell its turns `delivery` is `typing_now` when it waits and nothing is ahead, el
 whose message is the person's to paste, with a `reason`: `by_hand` for a harness the person started and
 whose state nothing tells now (every one, since what a harness reports is not used for this yet), `unverified` for
 one Soyeht started that nothing tells the turns of, which on Windows is every one. `agent.list` gives the reason of a
-held one too. No app offers the paste yet, and a client learns nothing of a message from the snapshot or an event: a
-held one expires unread, so the texts of the MCP server tell its sender to tell the person itself. A reply (`inReplyTo`) of a harness in a
+held one too. The engine offers `terminal-messages`: `Pane.terminalMessages` in `state.snapshot` carries the open and
+pasted messages (never `pane.updated`), the transient `pane.message` event announces every change of state,
+`pane.message.paste` and `pane.message.dismiss` let the person or a paired device paste (without Enter) or dismiss,
+and `agent.message.status` tells the sender or the person what became of a message. A reply (`inReplyTo`) of a harness in a
 terminal pane finds the pane that wrote the message by the same rows. The same rate holds
 as for an agent pane (`agentMessagesPerWindow` for each sender and recipient). The words, once reduced, are at
 most one terminal input (`inputChunkBytes`) less the 1024 bytes kept for what the engine types around

@@ -50,6 +50,20 @@ pub enum Command {
     ReleaseSize {
         pane_id: String,
     },
+    /// Paste a waiting agent message into a terminal pane's input line (`pane.message.paste`).
+    PasteTerminalMessage {
+        pane_id: String,
+        message_id: String,
+        ticket: u64,
+    },
+    /// Dismiss one message or all messages from a sender on a terminal pane
+    /// (`pane.message.dismiss`).
+    DismissTerminalMessage {
+        pane_id: String,
+        message_id: Option<String>,
+        source_pane_id: Option<String>,
+        ticket: u64,
+    },
     Subscribe {
         pane_id: String,
     },
@@ -511,8 +525,26 @@ impl Command {
                 pane_id: pane_id.clone(),
                 url: url.clone(),
             }),
-            _ => None,
+            _ => self.terminal_message_call(Some(error.to_string())),
         }
+    }
+
+    /// How the Paste or Dismiss of a terminal message ended; none for any other command.
+    fn terminal_message_call(&self, failure: Option<String>) -> Option<Event> {
+        let (Self::PasteTerminalMessage {
+            pane_id, ticket, ..
+        }
+        | Self::DismissTerminalMessage {
+            pane_id, ticket, ..
+        }) = self
+        else {
+            return None;
+        };
+        Some(Event::TerminalMessageCall {
+            pane_id: pane_id.clone(),
+            ticket: *ticket,
+            failure,
+        })
     }
 
     /// Whether `error` is shown where it happened, so that the problem banner shows nothing of
@@ -523,6 +555,8 @@ impl Command {
             self,
             Self::SetLayout { .. }
                 | Self::SwitchHarness { .. }
+                | Self::PasteTerminalMessage { .. }
+                | Self::DismissTerminalMessage { .. }
                 | Self::SetProjectTrust { .. }
                 | Self::ListFolder { .. }
                 | Self::Pairing(_)

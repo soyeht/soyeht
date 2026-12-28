@@ -29,23 +29,28 @@ holds, with guarded writes (ADR 0205), the second foreground and screen check be
 longer text is refused with the limit in words before it is stored), and queued messages kept across
 exits for a later run of the same harness (Claude Code and Codex have prompt shapes and bracketed-paste proof;
 OpenCode stays held for lack of both).
+The engine offers the capability `terminal-messages`: the snapshot's `Pane.terminalMessages` carries the open and the
+pasted messages, `pane.message` tells every change, the person pastes or dismisses with `pane.message.paste` and
+`pane.message.dismiss` (R18, W4), `agent.message.status` (`message_status` in `soyeht-mcp`, `soyeht message status ID`)
+says what became of a message (W2), and a sender gets a note at `needs_you`, `expired`, `dismissed` and `closed`, and
+when the message is still `queued` after `terminalEscalateSec` (R24). The Mac app and the Windows and Linux app show
+the strip (R25).
 
 Three points of the built part are simpler than the rules below. A message is `delivered` at the first prompt hook
-after its Enter, without a comparison of the header (R22): any other input before that Enter withholds it. With no
-such hook within 8 seconds it is `unconfirmed`; it is not typed again (R22), and after an engine restart a `typed`
-one is `unconfirmed` too. The engine keeps no bit `drafted` (R13): before each paste it looks whether the input line
-is empty, and never in the 2 seconds after an input. A screen that did not change is looked at again after 30
-seconds (R16).
+after its Enter (or after `pane.message.paste` for a harness Soyeht started), without a comparison of the header
+(R22): any other input before that Enter withholds it. With no such hook within 8 seconds it is `unconfirmed`; it is
+not typed again (R22), and after an engine restart a `typed` one is `unconfirmed` too. The engine keeps no bit
+`drafted` (R13): before each paste it looks whether the input line is empty, and never in the 2 seconds after an
+input. A screen that did not change is looked at again after 30 seconds (R16).
 
 Two points of a harness started by hand are looser than its rules. No list of releases is kept (R15): a release
 that draws its input line in another way matches nothing, so its message waits. A shell started inside the pane's
 shell is not seen (H10): between it and the paste stands only the guarded write, which a harness that ends in that
 moment still passes.
 
-**Not built:** the hand-started reply line (H6), OpenCode's prompt shape and
-bracketed-paste proof, a Soyeht-started harness without turn hooks (R17), the hand-over at a turn's end (section 7),
-Paste and Dismiss (R18), the notes to the sender (R24), the retry (R22), typing and the check of H6 on Windows, and
-the rest of this contract.
+**Not built:** the hand-started reply line (H6), OpenCode's prompt shape and bracketed-paste proof, a Soyeht-started
+harness without turn hooks (R17), the hand-over at a turn's end (section 7), the retry (R22), typing and the check of
+H6 on Windows, and the rest of this contract.
 
 The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
 Each lands in `contracts/protocol.json` with the code that implements it, additively (ADR 0161;
@@ -310,7 +315,7 @@ never `delivered`. In the measurement each program reported `working` within 0.3
   `working` report after that, with no input in between, makes it `unconfirmed`. The note to the sender (R24) says
   that it **may not have been** delivered;
 - it is never typed again by itself. A repeat needs proof that the first did not land (R22), and there is none;
-- a message the person pasted ends `unconfirmed` too, at the first `working` report after it, so the strip goes.
+- a message the person pasted ends `unconfirmed` too, when the next turn begins after it, so the strip goes.
 
 The status says `confirmable: false` for all of them.
 
@@ -340,7 +345,7 @@ it expires, and it is never shown as held for Paste, which would answer `termina
 only Dismiss. A **new** message to such a pane is `not_found` (R4). The other values keep the meanings they have.
 
 **Paste is not refused by a `blocked` report alone**, which any program can print: the engine then looks, and
-refuses Paste (`harness_busy`) when the screen shows a dialog the table knows.
+refuses Paste (`harness_busy`) when the screen shows a dialog the table knows, or cannot be read.
 
 **A harness started through the person's own shell script gets no messages**, even while it runs: the engine sees the
 script's shell and not the harness (contract 05, section 3.1; Linux only, 6 of 6). The pane is then no recipient: it
@@ -510,13 +515,12 @@ screen witness on the existing tick, at most one look a tick, while a message wa
   be in the input line); → `closed`.
 - `handed` → `delivered`; → `queued` when no sign came (T3); → `needs_you` when the attempts ran
   out; → `closed`.
-- `needs_you` → `delivered` (the header is reported later), `unconfirmed` (H4), `pasted`, `dismissed`, `expired`,
-  `closed`.
+- `needs_you` → `delivered` (the header is reported later), `unconfirmed` (H4), `dismissed`, `expired`, `closed`.
 - `pasted` → `delivered`, `unconfirmed` (a harness started by hand, H4), `dismissed`, `expired`, `closed`.
 - `delivered`, `unconfirmed`, `expired`, `dismissed` and `closed` are final. A later report of the
   header still makes `unconfirmed` and `expired` `delivered` while the row is kept.
-- Paste is taken in `queued` (not while no harness is in front, H5) and `needs_you`; Dismiss in `queued`,
-  `needs_you` and `pasted`; elsewhere `stale_reference`.
+- Paste is taken in `queued` (not while no harness is in front, H5), and one of a message already `pasted` is
+  answered so and writes nothing; Dismiss in `queued`, `needs_you` and `pasted`; elsewhere `stale_reference`.
 - Only `typing`, `typed` and `handed` hold the queue. A `handed` message resolves within
   `terminalConfirmMs`, so expiry is applied to it only once it is `queued` again, and it sends no
   note.

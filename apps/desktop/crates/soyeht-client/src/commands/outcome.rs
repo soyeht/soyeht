@@ -126,7 +126,7 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
             ticket: *ticket,
             pane_id: serde_json::from_value::<PaneCreateResult>(result)?.pane_id,
         }),
-        _ => None,
+        _ => command.terminal_message_call(None),
     })
 }
 

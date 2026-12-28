@@ -24,6 +24,8 @@ export const limits = {
   "agentMessageBytes": 60000,
   "terminalMessagesPending": 50,
   "terminalMessagesPerSender": 10,
+  "terminalMessagePreviewChars": 160,
+  "terminalEscalateSec": 60,
   "terminalMessageTtlSec": 86400,
   "agentNameChars": 40,
   "transcriptPageMessages": 200,

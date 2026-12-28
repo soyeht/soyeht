@@ -478,6 +478,13 @@
         },
         "sizedBy": {
           "$ref": "#/$defs/PaneSizedBy"
+        },
+        "terminalMessages": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TerminalMessageItem"
+          },
+          "description": "The messages to this terminal pane that have not ended, at most `terminalMessagesPending` (contract 29, W3), the `pasted` ones last, each oldest first; absent when there is none. The snapshot has them; an update of the pane does not carry them, and `pane.message` tells each change."
         }
       },
       "required": [
@@ -3808,6 +3815,247 @@
         "no_paste"
       ],
       "description": "Why a message to a terminal pane could not be typed now. It waits: `busy` (a turn runs, or the harness is not known to wait at its prompt), `draft` (something may be in the input line), `question` (a dialog waits for the person), `starting` (the harness is not past its start), `behind` (an earlier message is ahead), `not_running` (the harness left the pane, and the message waits for a later run of it there; a new message to such a pane is refused), `turn_end` (only the end of the next turn can take it). It is held: `by_hand` (nothing tells Soyeht the state of a harness the person started, or the supervisor cannot guard what is typed into its shell), `unverified` (nothing tells Soyeht when this harness waits, for its release or on this system), `no_paste` (its prompt was not seen to take a paste)."
+    },
+    "TerminalMessageState": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "typing",
+        "typed",
+        "pasted",
+        "delivered",
+        "unconfirmed",
+        "needs_you",
+        "dismissed",
+        "expired",
+        "closed"
+      ],
+      "description": "Where a message to a terminal pane stands (contract 29, R21). Open: `queued` (stored, not typed), `typing`, `typed` (its Enter was written), `pasted` (the person pasted it and nothing told yet that it was sent), `needs_you` (it was typed, its Enter was withheld or nothing tells that it was taken, and the text may be in the input line). Ended: `delivered`, `unconfirmed` (sent, and nothing proves that it was read), `dismissed`, `expired`, `closed` (the pane closed or its process ended)."
+    },
+    "TerminalMessageItem": {
+      "description": "A message to a terminal pane as a client shows it (contract 29, W3). `preview` is the first `terminalMessagePreviewChars` characters of its text. `reason` is there for a `queued` one only. A client offers Paste for a `queued` item whose `reason` is not `not_running`, and Dismiss for a `queued`, `pasted` or `needs_you` one.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "promptId": {
+          "$ref": "#/$defs/Id"
+        },
+        "source": {
+          "$ref": "#/$defs/AgentMessageSource"
+        },
+        "state": {
+          "$ref": "#/$defs/TerminalMessageState"
+        },
+        "reason": {
+          "$ref": "#/$defs/AgentMessageReason"
+        },
+        "preview": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "acceptedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        }
+      },
+      "required": [
+        "messageId",
+        "promptId",
+        "source",
+        "state",
+        "preview",
+        "acceptedAt",
+        "attempts"
+      ],
+      "additionalProperties": true
+    },
+    "PaneMessageEvent": {
+      "description": "A message to a terminal pane was accepted or changed its state (contract 29, W3). Not stored: a client that connects reads `terminalMessages` of the pane in the snapshot. After an item whose state has ended the client drops it.",
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "message": {
+          "$ref": "#/$defs/TerminalMessageItem"
+        }
+      },
+      "required": [
+        "paneId",
+        "message"
+      ],
+      "additionalProperties": true
+    },
+    "AgentMessageStatusParams": {
+      "description": "What became of a message to a terminal pane (contract 29, W2). `messageId` is taken with or without its `m:`. The pane that sent it may ask, and the person; for anyone else, and for a message that is gone, it is `not_found`.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        }
+      },
+      "required": [
+        "messageId"
+      ],
+      "additionalProperties": true
+    },
+    "AgentMessageStatusResult": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "promptId": {
+          "$ref": "#/$defs/Id"
+        },
+        "recipient": {
+          "$ref": "#/$defs/AgentMessageSource"
+        },
+        "state": {
+          "$ref": "#/$defs/TerminalMessageState"
+        },
+        "delivery": {
+          "$ref": "#/$defs/AgentMessageDelivery"
+        },
+        "reason": {
+          "$ref": "#/$defs/AgentMessageReason"
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 4294967295
+        },
+        "acceptedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "changedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "confirmable": {
+          "type": "boolean",
+          "description": "Whether the harness tells which prompt it took. When false the message never becomes `delivered`: `unconfirmed` is the best that can be known."
+        }
+      },
+      "required": [
+        "messageId",
+        "promptId",
+        "recipient",
+        "state",
+        "attempts",
+        "acceptedAt",
+        "changedAt",
+        "confirmable"
+      ],
+      "additionalProperties": true
+    },
+    "PaneMessagePasteParams": {
+      "description": "The person puts a `queued` message into the input line of the harness themselves (contract 29, W4). The engine pastes it and writes no Enter. Refused with `harness_busy` while a question is held, `terminal_only` when the program in front is not a harness, and `stale_reference` for a message that is neither `queued` nor `pasted`; a message already `pasted` is answered so and not written again. Only a human client and a paired device may call it, never an agent.",
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId",
+        "messageId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "PaneMessagePasteResult": {
+      "description": "`complete` false is a part of the message in the input line, and its state is `needs_you`; with `acceptedBytes` 0 nothing went in and it is still `queued`.",
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "state": {
+          "$ref": "#/$defs/TerminalMessageState"
+        },
+        "acceptedBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16384
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "messageId",
+        "state",
+        "acceptedBytes",
+        "complete"
+      ],
+      "additionalProperties": true
+    },
+    "PaneMessageDismissParams": {
+      "description": "The person drops a message to a terminal pane, or with `sourcePaneId` every one from that sender; exactly one of the two is given. It takes nothing out of the input line. `stale_reference` for a message in a state that Dismiss does not take. Only a human client and a paired device may call it, never an agent.",
+      "type": "object",
+      "properties": {
+        "paneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "messageId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16
+        },
+        "sourcePaneId": {
+          "$ref": "#/$defs/Id"
+        },
+        "idempotencyKey": {
+          "$ref": "#/$defs/Id"
+        }
+      },
+      "required": [
+        "paneId",
+        "idempotencyKey"
+      ],
+      "additionalProperties": true
+    },
+    "PaneMessageDismissResult": {
+      "type": "object",
+      "properties": {
+        "messageIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 16
+          }
+        }
+      },
+      "required": [
+        "messageIds"
+      ],
+      "additionalProperties": true
     },
     "AgentProblemKind": {
       "type": "string",
@@ -11639,7 +11887,7 @@
     },
     "EngineCapability": {
       "type": "string",
-      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it. `view-say` is offered by an engine that types a person's message into a terminal pane itself (`pane.view.say`, contract 28). `conflict-choice` is offered by an engine that takes `keep` in `file.save` (contract 09, item 15): an older one ignores the field and saves nothing. `folder-list` is offered by every engine that answers `folder.list`: a client draws its own folder picker for another machine only when that engine offers it (contract 22, section 7).",
+      "description": "A capability the engine offers, in the `capabilities` of `welcome` and of the snapshot. `push` is offered only while the engine can send alerts to a paired phone (contract 08 section 2.3); a client that would ask for notification permission for push asks only when it is offered. `ink-recognition` is offered only where the system has a handwriting recognizer (ADR 0158). `pairing-code` is offered only by an engine whose person approves a pairing by typing the code the new device shows (ADR 0164): a client sends `approvalCode` in `device.pair.decide` only when it is offered. `avatars` is offered by every engine that has the avatar library (ADR 0166, contract 19): a client shows the avatar screens only when it is offered. `session-move` is offered by an engine that can be the source or the target of a move (contract 26): a client offers \"Move to...\" for a pair of machines only when both list it. `view-say` is offered by an engine that types a person's message into a terminal pane itself (`pane.view.say`, contract 28). `conflict-choice` is offered by an engine that takes `keep` in `file.save` (contract 09, item 15): an older one ignores the field and saves nothing. `folder-list` is offered by every engine that answers `folder.list`: a client draws its own folder picker for another machine only when that engine offers it (contract 22, section 7). `terminal-messages` is offered by an engine that tells the messages of a terminal pane (`terminalMessages`, `pane.message`) and takes `pane.message.paste` and `pane.message.dismiss` (contract 29).",
       "enum": [
         "terminal",
         "workspaces",
@@ -11656,7 +11904,8 @@
         "session-move",
         "view-say",
         "conflict-choice",
-        "folder-list"
+        "folder-list",
+        "terminal-messages"
       ]
     },
     "WebInteractionMode": {
@@ -16548,6 +16797,7 @@
     "SnapshotSection",
     "SubagentStatus",
     "TaskReviewState",
+    "TerminalMessageState",
     "ToolStatus",
     "TranscriptKind",
     "TurnStopReason",
@@ -16582,6 +16832,7 @@
     "ref",
     "requestId",
     "sceneId",
+    "sourcePaneId",
     "subitemId",
     "taskId",
     "variantId",
@@ -16991,6 +17242,33 @@
       },
       "result": {
         "$ref": "#/$defs/PaneInputResult"
+      },
+      "mutation": true
+    },
+    "agent.message.status": {
+      "params": {
+        "$ref": "#/$defs/AgentMessageStatusParams"
+      },
+      "result": {
+        "$ref": "#/$defs/AgentMessageStatusResult"
+      },
+      "mutation": false
+    },
+    "pane.message.paste": {
+      "params": {
+        "$ref": "#/$defs/PaneMessagePasteParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PaneMessagePasteResult"
+      },
+      "mutation": true
+    },
+    "pane.message.dismiss": {
+      "params": {
+        "$ref": "#/$defs/PaneMessageDismissParams"
+      },
+      "result": {
+        "$ref": "#/$defs/PaneMessageDismissResult"
       },
       "mutation": true
     },
@@ -18588,6 +18866,12 @@
       },
       "durable": true
     },
+    "pane.message": {
+      "params": {
+        "$ref": "#/$defs/PaneMessageEvent"
+      },
+      "durable": false
+    },
     "pane.view.changed": {
       "params": {
         "$ref": "#/$defs/PaneViewChangedEvent"
@@ -18879,6 +19163,8 @@
     "pairingWindowSeconds": "How long a pairing code stays valid, and the longest a device waits for the person to allow access.",
     "terminalMessagesPending": "The most messages one terminal pane has open, from every sender together. `agent.message` beyond it is `pane_busy` with the count.",
     "terminalMessagesPerSender": "The most of those messages that one sender has. The next is `pane_busy` too, so one sender cannot fill the queue for the others.",
+    "terminalMessagePreviewChars": "How many characters of a message to a terminal pane a client is shown (`preview`).",
+    "terminalEscalateSec": "How long a message to a terminal pane waits before its sender is told once that it still does, in seconds.",
     "terminalMessageTtlSec": "How long a message waits for a terminal pane before the engine gives up on it (`expired`), in seconds. A message that ended is kept as long again.",
     "agentNameChars": "The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.",
     "deviceNameBytes": "The longest name (in UTF-8 bytes) a device gives itself when it pairs. The engine shows it to the person who allows access.",
@@ -18984,6 +19270,8 @@
     "agentMessageBytes": 60000,
     "terminalMessagesPending": 50,
     "terminalMessagesPerSender": 10,
+    "terminalMessagePreviewChars": 160,
+    "terminalEscalateSec": 60,
     "terminalMessageTtlSec": 86400,
     "agentNameChars": 40,
     "transcriptPageMessages": 200,

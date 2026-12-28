@@ -238,7 +238,10 @@ impl Rig {
     }
 
     /// Writes `change` to the store alone.
-    fn seed(&mut self, change: impl FnOnce(&Change<'_>) -> soyeht_store::database::Result<()>) {
+    pub(super) fn seed(
+        &mut self,
+        change: impl FnOnce(&Change<'_>) -> soyeht_store::database::Result<()>,
+    ) {
         let seeded = self.core.store.mutate("test", "seed", "seed", |tx| {
             change(tx)?;
             Ok((json!({}), vec![]))

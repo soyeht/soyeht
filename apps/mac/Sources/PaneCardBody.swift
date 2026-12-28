@@ -96,6 +96,11 @@ struct PaneCardBody: View {
       }
       MacTerminal(client: client, paneId: pane.paneId, isShown: isVisible)
         .modifier(PaneShownReport(client: client, paneId: pane.paneId, isVisible: isVisible))
+        .overlay(alignment: .top) {
+          if let strip = client.terminalMessageStrip(for: pane) {
+            TerminalMessageStripView(client: client, strip: strip)
+          }
+        }
       if let gap = client.gapText(for: pane.paneId) {
         Label(gap, systemImage: TerminalStatePresentation.recordedGap.systemImage)
           .font(MacTheme.ui(MacTheme.TypeScale.control))
@@ -129,5 +134,87 @@ struct PaneCardBody: View {
     case .neutral: MacTheme.face
     case .warning: MacTheme.well
     }
+  }
+}
+
+/// Flat strip at the top of a terminal pane showing messages from other agents (contract 29, R25).
+private struct TerminalMessageStripView: View {
+  @Bindable var client: EngineClient
+  let strip: TerminalMessageStrip
+
+  private var actionsDisabled: Bool { !client.connected || strip.busy }
+
+  var body: some View {
+    HStack(alignment: .center, spacing: MacTheme.Space.x8) {
+      VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
+        HStack(spacing: MacTheme.Space.x6) {
+          Text(verbatim: strip.headline)
+            .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
+            .foregroundStyle(MacTheme.ink)
+            .lineLimit(1).truncationMode(.tail)
+          if let more = strip.moreText {
+            Text(verbatim: more)
+              .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .medium))
+              .foregroundStyle(MacTheme.secondary)
+              .lineLimit(1).fixedSize()
+          }
+        }
+        Text(verbatim: strip.reasonText)
+          .font(MacTheme.ui(MacTheme.TypeScale.small))
+          .foregroundStyle(strip.needsYou ? MacTheme.accent : MacTheme.secondary)
+          .lineLimit(2)
+        if let dismissAll = strip.dismissAllTitle {
+          Button(dismissAll) {
+            client.dismissAllTerminalMessages(
+              paneId: strip.paneId, sourcePaneId: strip.sourcePaneId)
+          }
+          .buttonStyle(.plain)
+          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .medium))
+          .foregroundStyle(MacTheme.secondary)
+          .lineLimit(1).truncationMode(.tail)
+          .disabled(actionsDisabled)
+          .accessibilityLabel(dismissAll)
+          .accessibilityIdentifier("terminal-message-dismiss-all-\(strip.paneId)")
+        }
+        if let failure = strip.failure {
+          Text(verbatim: failure)
+            .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .medium))
+            .foregroundStyle(MacTheme.danger)
+            .lineLimit(2)
+            .accessibilityIdentifier("terminal-message-failure-\(strip.paneId)")
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      if strip.canPaste || strip.canDismiss {
+        HStack(spacing: MacTheme.Space.x6) {
+          if strip.canPaste {
+            Button("Paste") {
+              client.pasteTerminalMessage(paneId: strip.paneId, messageId: strip.messageId)
+            }
+            .buttonStyle(.panePrimary)
+            .disabled(actionsDisabled)
+            .accessibilityLabel("Paste message from \(strip.senderName)")
+            .accessibilityIdentifier("terminal-message-paste-\(strip.paneId)")
+          }
+          if strip.canDismiss {
+            Button("Dismiss") {
+              client.dismissTerminalMessage(paneId: strip.paneId, messageId: strip.messageId)
+            }
+            .buttonStyle(.paneSecondary)
+            .disabled(actionsDisabled)
+            .accessibilityLabel("Dismiss message from \(strip.senderName)")
+            .accessibilityIdentifier("terminal-message-dismiss-\(strip.paneId)")
+          }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(1)
+      }
+    }
+    .padding(.horizontal, MacTheme.Space.x10)
+    .padding(.vertical, MacTheme.Space.x6)
+    .background(MacTheme.well)
+    .paneInteriorSeparator(MacTheme.border)
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("terminal-message-strip-\(strip.paneId)")
   }
 }

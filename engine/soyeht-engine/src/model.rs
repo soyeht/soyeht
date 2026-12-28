@@ -192,6 +192,7 @@ pub(crate) fn new_pane(
         writing_kind: None,
         writing_section: None,
         terminal_harness: None,
+        terminal_messages: None,
         r#move: None,
         arrival: None,
         sized_by: None,

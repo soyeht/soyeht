@@ -34,7 +34,7 @@ use crate::{
     offload::Offload,
     rendered_view,
     supervisor_handle::Supervisor,
-    terminal_status,
+    terminal_inbox, terminal_status,
     tick_due::{Next, within_ms},
 };
 use package::{Packaged, Process, Versions};
@@ -555,6 +555,7 @@ impl Core {
                 // A waiting message asks for the harness, its report and its shell: all are known.
                 if probed || terminal_status::live_report(self, &pane_id) != before {
                     rendered_view::inbox::reported(self, &pane_id);
+                    terminal_inbox::reason_changed(self, &pane_id);
                 }
             }
         }
@@ -568,7 +569,9 @@ impl Core {
             return Ok(());
         }
         saved.pane.terminal_harness = harness;
-        self.save_pane(id, saved, "terminal-harness", Vec::new())
+        self.save_pane(id, saved, "terminal-harness", Vec::new())?;
+        terminal_inbox::reason_changed(self, id);
+        Ok(())
     }
 
     /// A scan of every terminal pane, or `None` when there is nothing to ask or the question

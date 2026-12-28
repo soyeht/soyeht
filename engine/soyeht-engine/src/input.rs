@@ -373,20 +373,38 @@ fn settle(
 /// A message of `pane.view.say` whose intent is recorded.
 pub(crate) struct Message(Input);
 
+/// How much of a paste may have reached the terminal; `Part` too when that is not known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reached {
+    Nothing,
+    Part,
+    Whole,
+}
+
+impl Reached {
+    fn of(taken: usize, whole: usize) -> Self {
+        match taken {
+            0 => Self::Nothing,
+            taken if taken < whole => Self::Part,
+            _ => Self::Whole,
+        }
+    }
+}
+
 /// What a test runs off the lock just before and just after the paste of a message.
 pub(crate) type Pauses = [Box<dyn FnOnce() + Send>; 2];
 
 impl Message {
     /// Writes `paste`, whole, and hands the message to `check`, which has its Enter written, in a
-    /// second write of the same turn, or withholds it. `reached` is told first whether any byte of
-    /// the paste may have reached the terminal. The result is `{acceptedBytes, complete}`, with
+    /// second write of the same turn, or withholds it. `reached` is told first how much of the
+    /// paste may have reached the terminal. The result is `{acceptedBytes, complete}`, with
     /// `refused` when the Enter was withheld.
     pub(crate) fn type_then_check(
         self,
         paste: Vec<u8>,
         submit: &'static str,
         [before, after]: Pauses,
-        reached: impl FnOnce(&mut Core, bool) -> Result<()> + Send + 'static,
+        reached: impl FnOnce(&mut Core, Reached) -> Result<()> + Send + 'static,
         check: impl FnOnce(&mut Core, Pasted) -> Result<Outcome> + Send + 'static,
     ) -> Outcome {
         let Input {
@@ -423,7 +441,14 @@ impl Message {
                     Err(error) => {
                         // Sends the work had not taken are never made: nothing was written.
                         let none = core.requeue_later(&carried);
-                        reached(core, !none)?;
+                        reached(
+                            core,
+                            if none {
+                                Reached::Nothing
+                            } else {
+                                Reached::Part
+                            },
+                        )?;
                         return Err(error);
                     }
                 };
@@ -431,11 +456,19 @@ impl Message {
                     Ok(pasted) => pasted,
                     Err(error) => {
                         // A write the supervisor refused, none taken before it, wrote nothing.
-                        reached(core, taken > 0 || !refused(&error))?;
+                        let nothing = taken == 0 && refused(&error);
+                        reached(
+                            core,
+                            if nothing {
+                                Reached::Nothing
+                            } else {
+                                Reached::Part
+                            },
+                        )?;
                         return Err(error);
                     }
                 };
-                reached(core, pasted > 0)?;
+                reached(core, Reached::of(pasted, write.message.len()))?;
                 // A part of a message gets no Enter, whatever else is true.
                 if pasted < write.message.len() {
                     return Ok(receipt.reply(core, said(pasted, false, None)?));
@@ -475,6 +508,12 @@ impl Pasted {
             self.receipt,
             sent,
         ))
+    }
+
+    /// Ends the message as it was asked for: with no Enter.
+    pub(crate) fn leave(self, core: &mut Core) -> Result<Outcome> {
+        let result = said(self.write.message.len(), true, None)?;
+        Ok(self.receipt.reply(core, result))
     }
 
     /// Ends the message with no Enter, and says `why`.

@@ -77,6 +77,7 @@ mod switch_popover;
 mod tasks;
 mod terminal_harness;
 mod terminal_menu;
+mod terminal_messages;
 mod theme_swatch;
 mod tiles;
 mod trust_prompt;

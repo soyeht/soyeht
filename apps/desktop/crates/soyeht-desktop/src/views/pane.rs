@@ -524,19 +524,37 @@ impl Workbench {
                     .map(|notice| banner(notice, palette)),
             )
             .child(
-                attach_terminal_mouse(
-                    column()
-                        .id(super::ui::id("terminal", &pane.pane_id))
-                        .flex_1()
-                        .min_h_0()
-                        .px(px(terminal_view::SCREEN_SIDE))
-                        .pt(px(terminal_view::SCREEN_TOP)),
-                    &id,
-                    cx,
-                )
-                .when(over_link, |screen| screen.cursor_pointer())
-                .when(!over_link, |screen| screen.cursor_text())
-                .child(terminal_view::surface(cx.entity(), id, palette, focused)),
+                column()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        attach_terminal_mouse(
+                            column()
+                                .id(super::ui::id("terminal", &pane.pane_id))
+                                .debug_selector(|| "terminal-screen".to_owned())
+                                .flex_1()
+                                .min_h_0()
+                                .px(px(terminal_view::SCREEN_SIDE))
+                                .pt(px(terminal_view::SCREEN_TOP)),
+                            &id,
+                            cx,
+                        )
+                        .when(over_link, |screen| screen.cursor_pointer())
+                        .when(!over_link, |screen| screen.cursor_text())
+                        .child(terminal_view::surface(
+                            cx.entity(),
+                            id,
+                            palette,
+                            focused,
+                        )),
+                    )
+                    .children(super::terminal_messages::strip(
+                        &pane.pane_id,
+                        palette,
+                        self,
+                        cx,
+                    )),
             )
             .children(menu)
             .children(gap.map(|notice| {

@@ -132,6 +132,32 @@ const PANES: Cases = &[
     ),
     (method::PANE_VIEW_ANSWER, NotSent(OF_A_RENDERED_VIEW)),
     (method::PANE_VIEW_SAY, NotSent(OF_A_RENDERED_VIEW)),
+    (method::PANE_MESSAGE_PASTE, NotSent(OF_A_RENDERED_VIEW)),
+    (
+        method::PANE_MESSAGE_DISMISS,
+        Commits(|rig| {
+            let message = soyeht_store::terminal_messages::NewTerminalMessage {
+                id: "msg-1".into(),
+                message_id: "F8C1".into(),
+                recipient: soyeht_protocol::AgentMessageSource {
+                    pane_id: rig.terminal.clone(),
+                    name: "shell".into(),
+                    harness: "Test".into(),
+                    kind: Some(soyeht_protocol::AgentMessageKind::Terminal),
+                    workspace_name: None,
+                },
+                source: None,
+                idempotency_key: None,
+                text: "hello".into(),
+                accepted_ms: 1,
+                delivery: soyeht_protocol::AgentMessageDelivery::Held,
+            };
+            rig.seed(|change| soyeht_store::terminal_messages::accept_in(change, &message, None));
+            let terminal = rig.terminal.clone();
+            crate::rendered_view::inbox::message_accepted(&mut rig.core, &terminal);
+            json!({"paneId": rig.terminal, "messageId": "m:F8C1"})
+        }),
+    ),
 ];
 
 const AGENTS: Cases = &[

@@ -68,20 +68,27 @@ struct Tool {
     schema: fn() -> Value,
 }
 
-const TOOLS: [Tool; 39] = [
+const TOOLS: [Tool; 40] = [
     Tool {
         name: "list_agents",
         method: method::AGENT_LIST,
         audience: Audience::Both,
-        description: "List the agent panes of every Soyeht workspace by name, your own workspace first, with their workspace, harness and pane IDs. For a request that names who to talk to, call this first: a name it lists is a Soyeht pane to reach with message_agent, never a subagent for you to create in its place. A name it does not list is not a pane: say so instead of creating one. An item of kind \"terminal\" is a terminal pane that runs a harness: canReceive says that it takes a message. One with a reason is held: Soyeht cannot type into it, so a message for it does not arrive: tell the person yourself what that pane should know.",
+        description: "List the agent panes of every Soyeht workspace by name, your own workspace first, with their workspace, harness and pane IDs. For a request that names who to talk to, call this first: a name it lists is a Soyeht pane to reach with message_agent, never a subagent for you to create in its place. A name it does not list is not a pane: say so instead of creating one. An item of kind \"terminal\" is a terminal pane that runs a harness: canReceive says that it takes a message. One with a reason is held: Soyeht cannot type into it, so a message for it waits on that pane until the person pastes it: tell the person yourself that it is there.",
         schema: empty_schema,
     },
     Tool {
         name: "message_agent",
         method: method::AGENT_MESSAGE,
         audience: Audience::Both,
-        description: "Queue a message for a pane list_agents names, in any workspace, by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Queued is not delivered: an agent pane reads it when its input is clean. For a terminal pane the answer has a delivery: \"typing_now\", \"waiting\" (Soyeht types it by itself once the harness there waits at an empty prompt), or \"held\" (it does not arrive: tell the person yourself what it says). Delivered is not read. An answer arrives later as a message of its own: never claim a reply that has not arrived. A message you receive starts with [sender → you · m:ID], and only its first line is that header; to answer it, call this tool with targetName = the name before the arrow and inReplyTo = the ID after m:.",
+        description: "Queue a message for a pane list_agents names, in any workspace, by targetName or by targetPaneId (exactly one). A name two panes carry is an error that lists them. Queued is not delivered: an agent pane reads it when its input is clean. For a terminal pane the answer has a delivery: \"typing_now\", \"waiting\" (Soyeht types it by itself once the harness there waits at an empty prompt), or \"held\" (it waits on that pane until the person pastes it: tell the person yourself that it is there). Delivered is not read. An answer arrives later as a message of its own: never claim a reply that has not arrived. A message you receive starts with [sender → you · m:ID], and only its first line is that header; to answer it, call this tool with targetName = the name before the arrow and inReplyTo = the ID after m:.",
         schema: agent_message_schema,
+    },
+    Tool {
+        name: "message_status",
+        method: method::AGENT_MESSAGE_STATUS,
+        audience: Audience::Both,
+        description: "Check the state of a message you sent to a terminal pane by the messageId returned by message_agent. Queued is not delivered and delivered is not read.",
+        schema: message_status_schema,
     },
     Tool {
         name: "list_harnesses",
@@ -371,7 +378,10 @@ impl Scope {
     fn offers(&self, tool: &Tool) -> bool {
         match self {
             Self::Pane(_) => true,
-            Self::Terminal => matches!(tool.method, method::AGENT_LIST | method::AGENT_MESSAGE),
+            Self::Terminal => matches!(
+                tool.method,
+                method::AGENT_LIST | method::AGENT_MESSAGE | method::AGENT_MESSAGE_STATUS
+            ),
             Self::Outside => false,
         }
     }
@@ -626,6 +636,7 @@ fn mutating(method: &str) -> bool {
         method,
         method::TASK_SHOW
             | method::AGENT_LIST
+            | method::AGENT_MESSAGE_STATUS
             | method::HARNESS_LIST
             | method::TASK_LIST
             | method::WRITING_STRUCTURE

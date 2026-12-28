@@ -200,17 +200,10 @@ pub fn has_message_id(store: &Store, message_id: &str) -> Result<bool> {
         .exists([message_id])?)
 }
 
-/// The first message that `filter`, the end of a query, selects.
-fn first(store: &Store, filter: &str, values: impl Params) -> Result<Option<TerminalMessage>> {
-    let mut statement = store.connection().prepare_cached(&format!(
-        "SELECT id,message_id,recipient,source,idempotency_key,text,accepted_ms,delivery,state,reason,changed_ms,attempts,input_key FROM terminal_messages WHERE {filter} LIMIT 1"
-    ))?;
-    let mut rows = statement.query(values)?;
-    let Some(row) = rows.next()? else {
-        return Ok(None);
-    };
+/// Reads one row from a full-column `terminal_messages` query.
+fn decode_row(row: &rusqlite::Row<'_>) -> Result<TerminalMessage> {
     let source: Option<String> = row.get(3)?;
-    Ok(Some(TerminalMessage {
+    Ok(TerminalMessage {
         accepted: NewTerminalMessage {
             id: row.get(0)?,
             message_id: row.get(1)?,
@@ -229,7 +222,38 @@ fn first(store: &Store, filter: &str, values: impl Params) -> Result<Option<Term
         changed_ms: row.get(10)?,
         attempts: row.get(11)?,
         input_key: row.get(12)?,
-    }))
+    })
+}
+
+/// Every message that `filter`, the end of a query, selects.
+fn select(store: &Store, filter: &str, values: impl Params) -> Result<Vec<TerminalMessage>> {
+    let mut statement = store.connection().prepare_cached(&format!(
+        "SELECT id,message_id,recipient,source,idempotency_key,text,accepted_ms,delivery,state,\
+         reason,changed_ms,attempts,input_key FROM terminal_messages WHERE {filter}"
+    ))?;
+    let mut rows = statement.query(values)?;
+    let mut messages = Vec::new();
+    while let Some(row) = rows.next()? {
+        messages.push(decode_row(row)?);
+    }
+    Ok(messages)
+}
+
+/// The first message that `filter`, the end of a query, selects.
+fn first(store: &Store, filter: &str, values: impl Params) -> Result<Option<TerminalMessage>> {
+    Ok(select(store, &format!("{filter} LIMIT 1"), values)?
+        .into_iter()
+        .next())
+}
+
+/// The message with prompt id `id`, in any state.
+pub fn by_id(store: &Store, id: &str) -> Result<Option<TerminalMessage>> {
+    first(store, "id=?1", [id])
+}
+
+/// The message with short id `message_id`, of any pane and in any state.
+pub fn by_message_id(store: &Store, message_id: &str) -> Result<Option<TerminalMessage>> {
+    first(store, "message_id=?1", [message_id])
 }
 
 /// The message `pane` was sent under the short id `message_id`, in any state.
@@ -249,6 +273,92 @@ pub fn sent(store: &Store, pane: &str, idempotency_key: &str) -> Result<Option<T
 /// The message of `pane` to type next: the one accepted first of those still `queued`.
 pub fn oldest_queued(store: &Store, pane: &str) -> Result<Option<TerminalMessage>> {
     first(store, "pane_id=?1 AND state='queued' ORDER BY seq", [pane])
+}
+
+/// The oldest `pasted` message of `pane`.
+pub fn oldest_pasted(store: &Store, pane: &str) -> Result<Option<TerminalMessage>> {
+    first(store, "pane_id=?1 AND state='pasted' ORDER BY seq", [pane])
+}
+
+/// Every non-final message of every pane: open ones before `pasted`, each oldest first.
+pub fn non_final(store: &Store) -> Result<Vec<TerminalMessage>> {
+    select(
+        store,
+        &format!("state NOT IN {FINAL} ORDER BY CASE WHEN state='pasted' THEN 1 ELSE 0 END, seq"),
+        [],
+    )
+}
+
+/// Whether `pane` has any non-final message left.
+pub fn has_non_final(store: &Store, pane: &str) -> Result<bool> {
+    Ok(store
+        .connection()
+        .prepare_cached(&format!(
+            "SELECT 1 FROM terminal_messages WHERE pane_id=?1 AND state NOT IN {FINAL} LIMIT 1"
+        ))?
+        .exists([pane])?)
+}
+
+/// Every message in `state` that came from a pane (not a note), as `(id, accepted_ms)`.
+pub fn with_source(store: &Store, state: TerminalMessageState) -> Result<Vec<(String, i64)>> {
+    let rows = store
+        .connection()
+        .prepare_cached(
+            "SELECT id, accepted_ms FROM terminal_messages \
+             WHERE state=?1 AND source_pane_id IS NOT NULL ORDER BY seq",
+        )?
+        .query_map([state.as_str()], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(rows)
+}
+
+/// Dismisses one message in `queued`, `pasted` or `needs_you`.
+pub fn dismiss_one_in(change: &Change<'_>, id: &str, at_ms: i64) -> Result<bool> {
+    let changed = change.connection().execute(
+        "UPDATE terminal_messages SET state='dismissed', changed_ms=?2, reason=NULL \
+         WHERE id=?1 AND state IN ('queued','pasted','needs_you')",
+        params![id, at_ms],
+    )?;
+    Ok(changed > 0)
+}
+
+/// When the oldest message that can still expire was accepted, one being typed included.
+pub fn next_to_expire(store: &Store) -> Result<Option<i64>> {
+    let mut read = store.connection().prepare_cached(
+        "SELECT MIN(accepted_ms) FROM terminal_messages \
+         WHERE state IN ('queued','typing','typed','pasted','needs_you')",
+    )?;
+    Ok(read.query_row([], |row| row.get(0))?)
+}
+
+/// Dismisses every message of `pane` from `source_pane` (none for the engine's own notes) in
+/// `queued`, `pasted` or `needs_you`, oldest first, and answers their `(id, message_id)` pairs.
+pub fn dismiss_sender_in(
+    change: &Change<'_>,
+    pane: &str,
+    source_pane: Option<&str>,
+    at_ms: i64,
+) -> Result<Vec<(String, String)>> {
+    let ids = change
+        .connection()
+        .prepare_cached(
+            "SELECT id, message_id FROM terminal_messages \
+             WHERE pane_id=?1 AND source_pane_id IS ?2 \
+             AND state IN ('queued','pasted','needs_you') ORDER BY seq",
+        )?
+        .query_map(params![pane, source_pane], |row| {
+            Ok((row.get(0)?, row.get(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+    if !ids.is_empty() {
+        change.connection().execute(
+            "UPDATE terminal_messages SET state='dismissed', changed_ms=?3, reason=NULL \
+             WHERE pane_id=?1 AND source_pane_id IS ?2 \
+             AND state IN ('queued','pasted','needs_you')",
+            params![pane, source_pane, at_ms],
+        )?;
+    }
+    Ok(ids)
 }
 
 /// A step of a message from one state to another.
@@ -283,8 +393,13 @@ pub fn set_state_in(change: &Change<'_>, id: &str, step: &StateChange<'_>) -> Re
 
 /// Reconciles messages left in flight when the engine stopped: a message that was being typed may
 /// have left text in the input line (`needs_you`), and one whose Enter was written can no longer
-/// be confirmed by a hook (`unconfirmed`).
-pub fn recover_on_restart_in(change: &Change<'_>, now_ms: i64) -> Result<()> {
+/// be confirmed by a hook (`unconfirmed`). Answers the prompt ids of those that became `needs_you`.
+pub fn recover_on_restart_in(change: &Change<'_>, now_ms: i64) -> Result<Vec<String>> {
+    let needs_you = change
+        .connection()
+        .prepare_cached("SELECT id FROM terminal_messages WHERE state='typing' ORDER BY seq")?
+        .query_map([], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
     change.connection().execute(
         "UPDATE terminal_messages SET state='needs_you', changed_ms=?1, reason=NULL \
          WHERE state='typing'",
@@ -295,7 +410,7 @@ pub fn recover_on_restart_in(change: &Change<'_>, now_ms: i64) -> Result<()> {
          WHERE state='typed'",
         [now_ms],
     )?;
-    Ok(())
+    Ok(needs_you)
 }
 
 /// The panes with a message that has not ended, and whether one of them is `queued`.
@@ -311,24 +426,32 @@ pub fn open_panes(store: &Store) -> Result<Vec<(String, bool)>> {
     Ok(panes)
 }
 
-/// Ends every non-final message of `pane` as `closed` when the pane closes or its process ends.
-pub fn close_pane_in(change: &Change<'_>, pane: &str, now_ms: i64) -> Result<usize> {
-    Ok(change.connection().execute(
-        &format!(
-            "UPDATE terminal_messages SET state='closed', changed_ms=?2, reason=NULL \
-             WHERE pane_id=?1 AND state NOT IN {FINAL}"
-        ),
-        params![pane, now_ms],
-    )?)
+/// Ends every non-final message of `pane` as `closed` when the pane closes or its process ends,
+/// and answers their prompt ids, oldest first.
+pub fn close_pane_in(change: &Change<'_>, pane: &str, now_ms: i64) -> Result<Vec<String>> {
+    let ids = change
+        .connection()
+        .prepare_cached(&format!(
+            "SELECT id FROM terminal_messages WHERE pane_id=?1 AND state NOT IN {FINAL} ORDER BY seq"
+        ))?
+        .query_map([pane], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    if !ids.is_empty() {
+        change.connection().execute(
+            &format!(
+                "UPDATE terminal_messages SET state='closed', changed_ms=?2, reason=NULL \
+                 WHERE pane_id=?1 AND state NOT IN {FINAL}"
+            ),
+            params![pane, now_ms],
+        )?;
+    }
+    Ok(ids)
 }
 
 /// Gives up, at `now_ms`, on every message of any pane that can expire and was accepted at
 /// `through_ms` or before, and answers their ids, oldest first.
 pub fn expire_in(change: &Change<'_>, through_ms: i64, now_ms: i64) -> Result<Vec<String>> {
-    expire(change.connection(), through_ms, now_ms)
-}
-
-fn expire(connection: &Connection, through_ms: i64, now_ms: i64) -> Result<Vec<String>> {
+    let connection = change.connection();
     let expired = connection
         .prepare_cached(&format!(
             "SELECT id FROM terminal_messages WHERE state IN {EXPIRES} AND accepted_ms<=?1 ORDER BY seq"
@@ -346,11 +469,10 @@ fn expire(connection: &Connection, through_ms: i64, now_ms: i64) -> Result<Vec<S
     Ok(expired)
 }
 
-/// Gives up on the messages that waited their time, whether or not anyone sends again, and removes
-/// those that ended so long ago that nobody asks for them.
+/// Removes the messages that ended so long ago that nobody asks for them. One that only waited is
+/// the engine's to expire, which tells the apps and the sender ([`expire_in`]).
 pub(crate) fn prune(connection: &Connection, now_ms: i64) -> Result<()> {
     let through_ms = now_ms.saturating_sub(KEPT_MS);
-    expire(connection, through_ms, now_ms)?;
     connection.execute(
         &format!("DELETE FROM terminal_messages WHERE state IN {FINAL} AND changed_ms<?1"),
         [through_ms],
@@ -554,7 +676,7 @@ mod tests {
     }
 
     #[test]
-    fn pruning_expires_a_message_that_waited_its_time_and_keeps_its_row_as_long_again() {
+    fn a_message_that_waited_its_time_expires_and_its_row_is_kept_as_long_again() {
         let (mut store, path) = store();
         let now = chrono::Utc::now().timestamp_millis();
         accept(
@@ -565,8 +687,13 @@ mod tests {
                 message("young", "shell", "plans", now - KEPT_MS + 60_000),
             ],
         );
-        // Nobody sends again. One that waited is not removed at once, however old: it ends now.
+        // One that waited is not removed at once, however old: it ends now.
         store.prune().unwrap();
+        assert_eq!(next_to_expire(&store).unwrap(), Some(now - 3 * KEPT_MS));
+        let through = now - KEPT_MS;
+        let expired = change(&mut store, |change| expire_in(change, through, now)).unwrap();
+        assert_eq!(expired, ["old", "limit"]);
+        assert_eq!(next_to_expire(&store).unwrap(), Some(through + 60_000));
         store.prune().unwrap();
         for (pane, id) in [("shell", "OLD"), ("elsewhere", "LIMIT")] {
             let ended = received(&store, pane, id).unwrap().unwrap();

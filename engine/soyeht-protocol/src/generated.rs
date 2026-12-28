@@ -406,6 +406,8 @@ pub struct Pane {
     pub arrival: Option<PaneArrival>,
     #[serde(rename = "sizedBy", skip_serializing_if = "Option::is_none")]
     pub sized_by: Option<PaneSizedBy>,
+    #[serde(rename = "terminalMessages", skip_serializing_if = "Option::is_none")]
+    pub terminal_messages: Option<Vec<TerminalMessageItem>>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Device {
@@ -2138,6 +2140,123 @@ pub enum AgentMessageReason {
     #[cfg(feature = "open-enums")]
     #[serde(other, skip_serializing)]
     Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum TerminalMessageState {
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "typing")]
+    Typing,
+    #[serde(rename = "typed")]
+    Typed,
+    #[serde(rename = "pasted")]
+    Pasted,
+    #[serde(rename = "delivered")]
+    Delivered,
+    #[serde(rename = "unconfirmed")]
+    Unconfirmed,
+    #[serde(rename = "needs_you")]
+    NeedsYou,
+    #[serde(rename = "dismissed")]
+    Dismissed,
+    #[serde(rename = "expired")]
+    Expired,
+    #[serde(rename = "closed")]
+    Closed,
+    /// A value this build does not know (ADR 0161).
+    #[cfg(feature = "open-enums")]
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TerminalMessageItem {
+    #[serde(rename = "messageId")]
+    pub message_id: String,
+    #[serde(rename = "promptId")]
+    pub prompt_id: Id,
+    #[serde(rename = "source")]
+    pub source: AgentMessageSource,
+    #[serde(rename = "state")]
+    pub state: TerminalMessageState,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AgentMessageReason>,
+    #[serde(rename = "preview")]
+    pub preview: String,
+    #[serde(rename = "acceptedAt")]
+    pub accepted_at: String,
+    #[serde(rename = "attempts")]
+    pub attempts: u32,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneMessageEvent {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "message")]
+    pub message: TerminalMessageItem,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentMessageStatusParams {
+    #[serde(rename = "messageId")]
+    pub message_id: String,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AgentMessageStatusResult {
+    #[serde(rename = "messageId")]
+    pub message_id: String,
+    #[serde(rename = "promptId")]
+    pub prompt_id: Id,
+    #[serde(rename = "recipient")]
+    pub recipient: AgentMessageSource,
+    #[serde(rename = "state")]
+    pub state: TerminalMessageState,
+    #[serde(rename = "delivery", skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<AgentMessageDelivery>,
+    #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
+    pub reason: Option<AgentMessageReason>,
+    #[serde(rename = "attempts")]
+    pub attempts: u32,
+    #[serde(rename = "acceptedAt")]
+    pub accepted_at: String,
+    #[serde(rename = "changedAt")]
+    pub changed_at: String,
+    #[serde(rename = "confirmable")]
+    pub confirmable: bool,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneMessagePasteParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "messageId")]
+    pub message_id: String,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneMessagePasteResult {
+    #[serde(rename = "messageId")]
+    pub message_id: String,
+    #[serde(rename = "state")]
+    pub state: TerminalMessageState,
+    #[serde(rename = "acceptedBytes")]
+    pub accepted_bytes: u32,
+    #[serde(rename = "complete")]
+    pub complete: bool,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneMessageDismissParams {
+    #[serde(rename = "paneId")]
+    pub pane_id: Id,
+    #[serde(rename = "messageId", skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(rename = "sourcePaneId", skip_serializing_if = "Option::is_none")]
+    pub source_pane_id: Option<Id>,
+    #[serde(rename = "idempotencyKey")]
+    pub idempotency_key: Id,
+}
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PaneMessageDismissResult {
+    #[serde(rename = "messageIds")]
+    pub message_ids: Vec<String>,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AgentProblemKind {
@@ -5983,6 +6102,8 @@ pub enum EngineCapability {
     ConflictChoice,
     #[serde(rename = "folder-list")]
     FolderList,
+    #[serde(rename = "terminal-messages")]
+    TerminalMessages,
 }
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum WebInteractionMode {
@@ -8383,6 +8504,12 @@ pub enum Request {
     PaneViewAsk(PaneViewAskParams),
     #[serde(rename = "pane.view.answer")]
     PaneViewAnswer(PaneViewAnswerParams),
+    #[serde(rename = "agent.message.status")]
+    AgentMessageStatus(AgentMessageStatusParams),
+    #[serde(rename = "pane.message.paste")]
+    PaneMessagePaste(PaneMessagePasteParams),
+    #[serde(rename = "pane.message.dismiss")]
+    PaneMessageDismiss(PaneMessageDismissParams),
     #[serde(rename = "pane.view.say")]
     PaneViewSay(PaneViewSayParams),
     #[serde(rename = "agent.list")]
@@ -8885,6 +9012,24 @@ pub const METHODS: &[(&str, &str, &str, bool)] = &[
         "pane.view.answer",
         "PaneViewAnswerParams",
         "PaneInputResult",
+        true,
+    ),
+    (
+        "agent.message.status",
+        "AgentMessageStatusParams",
+        "AgentMessageStatusResult",
+        false,
+    ),
+    (
+        "pane.message.paste",
+        "PaneMessagePasteParams",
+        "PaneMessagePasteResult",
+        true,
+    ),
+    (
+        "pane.message.dismiss",
+        "PaneMessageDismissParams",
+        "PaneMessageDismissResult",
         true,
     ),
     (
@@ -9526,6 +9671,8 @@ pub const PANE_ROUTE_METHODS: &[(&str, &str)] = &[
     ("pane.prompt", "paneId"),
     ("pane.view.read", "paneId"),
     ("pane.view.answer", "paneId"),
+    ("pane.message.paste", "paneId"),
+    ("pane.message.dismiss", "paneId"),
     ("pane.view.say", "paneId"),
     ("agent.message", "targetPaneId"),
     ("pane.queue.list", "paneId"),
@@ -9672,6 +9819,8 @@ pub enum EventName {
     PaneAuthFinished,
     #[serde(rename = "pane.update")]
     PaneUpdate,
+    #[serde(rename = "pane.message")]
+    PaneMessage,
     #[serde(rename = "pane.view.changed")]
     PaneViewChanged,
     #[serde(rename = "pane.commands_changed")]
@@ -9804,6 +9953,7 @@ impl EventName {
             Self::PaneNeedsLogin => "pane.needs_login",
             Self::PaneAuthFinished => "pane.auth_finished",
             Self::PaneUpdate => "pane.update",
+            Self::PaneMessage => "pane.message",
             Self::PaneViewChanged => "pane.view.changed",
             Self::PaneCommandsChanged => "pane.commands_changed",
             Self::SkillsChanged => "skills.changed",
@@ -10084,6 +10234,11 @@ pub const EVENTS: &[EventDescriptor] = &[
         name: EventName::PaneUpdate,
         params_type: "PaneUpdateEvent",
         durable: true,
+    },
+    EventDescriptor {
+        name: EventName::PaneMessage,
+        params_type: "PaneMessageEvent",
+        durable: false,
     },
     EventDescriptor {
         name: EventName::PaneViewChanged,
@@ -10760,6 +10915,9 @@ pub struct PaneAuthFinishedDraft {
 impl EventParams for PaneAuthFinishedDraft {
     const NAME: EventName = EventName::PaneAuthFinished;
 }
+impl EventParams for PaneMessageEvent {
+    const NAME: EventName = EventName::PaneMessage;
+}
 impl EventParams for PaneViewChangedEvent {
     const NAME: EventName = EventName::PaneViewChanged;
 }
@@ -11217,6 +11375,9 @@ pub mod method {
     pub const PANE_VIEW_BIND: &str = "pane.view.bind";
     pub const PANE_VIEW_ASK: &str = "pane.view.ask";
     pub const PANE_VIEW_ANSWER: &str = "pane.view.answer";
+    pub const AGENT_MESSAGE_STATUS: &str = "agent.message.status";
+    pub const PANE_MESSAGE_PASTE: &str = "pane.message.paste";
+    pub const PANE_MESSAGE_DISMISS: &str = "pane.message.dismiss";
     pub const PANE_VIEW_SAY: &str = "pane.view.say";
     pub const AGENT_LIST: &str = "agent.list";
     pub const AGENT_MESSAGE: &str = "agent.message";
@@ -11467,6 +11628,7 @@ pub mod event {
     pub const PANE_NEEDS_LOGIN: &str = "pane.needs_login";
     pub const PANE_AUTH_FINISHED: &str = "pane.auth_finished";
     pub const PANE_UPDATE: &str = "pane.update";
+    pub const PANE_MESSAGE: &str = "pane.message";
     pub const PANE_VIEW_CHANGED: &str = "pane.view.changed";
     pub const PANE_COMMANDS_CHANGED: &str = "pane.commands_changed";
     pub const SKILLS_CHANGED: &str = "skills.changed";

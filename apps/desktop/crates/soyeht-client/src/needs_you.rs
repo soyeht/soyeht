@@ -60,11 +60,12 @@ fn is_listed(pane: &Pane) -> bool {
     match pane.mode {
         PaneMode::Agent => true,
         PaneMode::Terminal => {
-            pane.terminal_harness.is_some()
+            (pane.terminal_harness.is_some()
                 && matches!(
                     pane.state,
                     PaneState::WaitingForYou | PaneState::Working | PaneState::Idle
-                )
+                ))
+                || crate::terminal_messages::pane_needs_you(pane)
         }
         PaneMode::Editor | PaneMode::Web | PaneMode::Writing => false,
     }
@@ -219,8 +220,9 @@ impl Held<'_> {
             return None;
         }
         let view = self.agents.get(&pane.pane_id);
-        let asked =
-            view.is_some_and(|view| view.permission.is_some() || view.cards.elicitation.is_some());
+        let asked = view
+            .is_some_and(|view| view.permission.is_some() || view.cards.elicitation.is_some())
+            || crate::terminal_messages::pane_needs_you(pane);
         let unseen = self.unseen.get(&pane.pane_id).copied();
         Some(state_of(pane.state.clone(), asked, unseen))
     }
@@ -238,18 +240,21 @@ pub(crate) fn rows(workspaces: &[Workspace], panes: &[Pane], held: Held) -> Vec<
         })
         .map(|(workspace, pane, state)| {
             let view = held.agents.get(&pane.pane_id);
+            let terminal_title = crate::terminal_messages::needs_you_summary(pane);
             let source = LineSource {
-                request_title: view.and_then(|view| {
-                    view.permission
-                        .as_ref()
-                        .map(|request| request.title.as_str())
-                        .or_else(|| {
-                            view.cards
-                                .elicitation
-                                .as_ref()
-                                .map(|ask| ask.title.as_str())
-                        })
-                }),
+                request_title: view
+                    .and_then(|view| {
+                        view.permission
+                            .as_ref()
+                            .map(|request| request.title.as_str())
+                            .or_else(|| {
+                                view.cards
+                                    .elicitation
+                                    .as_ref()
+                                    .map(|ask| ask.title.as_str())
+                            })
+                    })
+                    .or(terminal_title.as_deref()),
                 phrase: &pane.phrase,
                 messages: view.map_or(&[], AgentView::messages),
             };

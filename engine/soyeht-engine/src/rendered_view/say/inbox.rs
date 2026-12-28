@@ -26,8 +26,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 pub(super) mod by_hand;
+mod paste;
 
-pub(crate) use by_hand::reported;
+pub(crate) use {by_hand::reported, paste::paste};
 
 /// How long a pane with a waiting message must receive no input before the engine looks for an
 /// empty prompt (contract 29, R16).
@@ -62,6 +63,8 @@ pub(in crate::rendered_view) struct Inbox {
     /// Hand-started `needs_you` messages that a first `working` report with no input between
     /// still turns into `unconfirmed` (H4).
     late_confirm: BTreeMap<String, LateConfirm>,
+    /// The panes whose hand-started harness reported `working` and has not rested since.
+    in_turn: BTreeSet<String>,
     /// Distinguishes consecutive background steps of the same pane's typing run.
     step: u64,
 }
@@ -127,19 +130,23 @@ fn commit_state(core: &mut Core, id: &str, step: &StateChange<'_>) -> Result<boo
         },
     )
     .map_err(errors::storage)?;
+    if changed {
+        terminal_inbox::on_state_changed(core, id);
+    }
     Ok(changed)
 }
 
 /// Reconciles messages left in flight across an engine restart and loads waiting panes once.
 pub(crate) fn reconcile_on_restart(core: &mut Core) {
     let now = core.now_ms();
+    let mut needs_you = Vec::new();
     let recovered = StorePort::mutate(
         &mut core.store,
         "engine",
         &Uuid::new_v4().to_string(),
         "terminal_message.restart",
         |change| {
-            terminal_messages::recover_on_restart_in(change, now)?;
+            needs_you = terminal_messages::recover_on_restart_in(change, now)?;
             Ok((json!({}), Vec::new()))
         },
     )
@@ -148,6 +155,7 @@ pub(crate) fn reconcile_on_restart(core: &mut Core) {
         "engine.terminal_message_restart_failed",
         recovered.map(drop),
     );
+    terminal_inbox::on_restart(core, &needs_you);
     let panes = match terminal_messages::open_panes(&core.store).map_err(errors::storage) {
         Ok(panes) => panes,
         Err(error) => {
@@ -185,6 +193,24 @@ pub(crate) fn has_waiting(core: &Core, pane_id: &str) -> bool {
     core.rendered_views().inbox.waiting.contains(pane_id)
 }
 
+/// Whether any pane has an open or pasted message.
+pub(crate) fn has_open(core: &Core) -> bool {
+    !core.rendered_views().inbox.open.is_empty()
+}
+
+/// Whether a message is being typed into `pane_id`, or its confirmation is waited for.
+pub(crate) fn is_in_flight(core: &Core, pane_id: &str) -> bool {
+    let inbox = &core.rendered_views().inbox;
+    inbox.typing.contains_key(pane_id) || inbox.typed.contains_key(pane_id)
+}
+
+/// Forgets `pane_id`, whose last message has ended.
+pub(crate) fn drop_open(core: &mut Core, pane_id: &str) {
+    let inbox = &mut core.rendered_views_mut().inbox;
+    inbox.open.remove(pane_id);
+    inbox.waiting.remove(pane_id);
+}
+
 /// Notes non-passive input on `pane_id`: resets quiet look, cancels late confirmation, and
 /// informs `terminal_status`.
 pub(super) fn note_input(core: &mut Core, pane_id: &str) {
@@ -195,7 +221,9 @@ pub(super) fn note_input(core: &mut Core, pane_id: &str) {
     inbox.last_input_ms.insert(pane_id.to_owned(), now);
     let count = inbox.inputs.entry(pane_id.to_owned()).or_default();
     *count = count.wrapping_add(1);
-    terminal_status::note_input(core, pane_id);
+    if terminal_status::note_input(core, pane_id) {
+        terminal_inbox::reason_changed(core, pane_id);
+    }
 }
 
 /// Ends every non-final message of `pane_id` as `closed` and drops its in-memory tracking.
@@ -210,19 +238,22 @@ pub(in crate::rendered_view) fn close_pane(core: &mut Core, pane_id: &str) {
     inbox.inputs.remove(pane_id);
     inbox.entered_report_at.remove(pane_id);
     inbox.late_confirm.remove(pane_id);
+    inbox.in_turn.remove(pane_id);
     let now = core.now_ms();
+    let mut closed_ids = Vec::new();
     let closed = StorePort::mutate(
         &mut core.store,
         "engine",
         &Uuid::new_v4().to_string(),
         "terminal_message.close",
         |change| {
-            terminal_messages::close_pane_in(change, pane_id, now)?;
+            closed_ids = terminal_messages::close_pane_in(change, pane_id, now)?;
             Ok((json!({}), Vec::new()))
         },
     )
     .map_err(errors::storage);
     errors::log_if_failed("engine.terminal_message_close_failed", closed.map(drop));
+    terminal_inbox::on_ended(core, &closed_ids);
 }
 
 /// Closes messages of panes whose process ended or was replaced.
@@ -246,7 +277,7 @@ fn is_soyeht_started(core: &Core, pane_id: &str) -> bool {
         .is_some_and(|running| terminal_harness::started(core, &running.stored.pane).is_some())
 }
 
-fn message_text(oldest: &TerminalMessage) -> String {
+pub(crate) fn message_text(oldest: &TerminalMessage) -> String {
     let sender = oldest
         .accepted
         .source
@@ -260,7 +291,7 @@ fn message_text(oldest: &TerminalMessage) -> String {
 }
 
 /// Starts typing the oldest queued message of `pane_id` when the gate holds and none is in flight.
-pub(super) fn try_type(core: &mut Core, pane_id: &str) {
+pub(crate) fn try_type(core: &mut Core, pane_id: &str) {
     if !types_messages(cfg!(windows)) || !eligible_pane(core, pane_id) {
         return;
     }
@@ -398,13 +429,8 @@ fn run_of<'a>(core: &'a mut Core, pane_id: &str, id: &str) -> Option<&'a mut Run
     runs.get_mut(pane_id).filter(|run| run.id == id)
 }
 
-/// Commits `queued -> typing` with `input_key` before any byte is written to the terminal.
-pub(super) fn mark_typing(
-    core: &mut Core,
-    pane_id: &str,
-    id: &str,
-    input_key: &str,
-) -> Result<bool> {
+/// Commits `queued -> typing` with the key of the terminal input that types the message.
+fn commit_typing(core: &mut Core, id: &str, input_key: &str) -> Result<bool> {
     let step = StateChange {
         from: State::Queued,
         to: State::Typing,
@@ -412,7 +438,17 @@ pub(super) fn mark_typing(
         reason: None,
         input_key: Some(input_key),
     };
-    let changed = commit_state(core, id, &step)?;
+    commit_state(core, id, &step)
+}
+
+/// Commits `queued -> typing` with `input_key` before any byte is written to the terminal.
+pub(super) fn mark_typing(
+    core: &mut Core,
+    pane_id: &str,
+    id: &str,
+    input_key: &str,
+) -> Result<bool> {
+    let changed = commit_typing(core, id, input_key)?;
     if changed {
         if let Some(run) = run_of(core, pane_id, id) {
             run.typing = true;
@@ -485,14 +521,25 @@ pub(super) fn mark_typed(core: &mut Core, pane_id: &str, id: &str) {
 /// Confirms a `typed` message of `terminal` as `delivered` when the next prompt hook arrives.
 pub(super) fn prompt_sent(core: &mut Core, terminal: &TerminalInstance) {
     let inbox = &mut core.rendered_views_mut().inbox;
-    if let Some(run) = inbox.typing.get_mut(&terminal.pane_id) {
-        run.confirmed |= run.by_hand_pid.is_none() && run.terminal == *terminal;
+    if let Some(run) = inbox.typing.get_mut(&terminal.pane_id)
+        && run.by_hand_pid.is_none()
+        && run.terminal == *terminal
+    {
+        run.confirmed = true;
+        return;
     }
     let matches = inbox
         .typed
         .get(&terminal.pane_id)
         .is_some_and(|t| matches!(t.confirm, Confirm::Hook) && t.terminal == *terminal);
-    if matches && let Some(typed) = inbox.typed.remove(&terminal.pane_id) {
+    if !matches {
+        paste::sent(core, terminal);
+    } else if let Some(typed) = core
+        .rendered_views_mut()
+        .inbox
+        .typed
+        .remove(&terminal.pane_id)
+    {
         record(core, &typed.id, State::Typed, State::Delivered);
     }
 }

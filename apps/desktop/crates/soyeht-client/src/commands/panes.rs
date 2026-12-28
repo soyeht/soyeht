@@ -3,10 +3,11 @@
 use super::{Command, key};
 use soyeht_protocol::{
     AvatarListParams, ConfigValue, PaneCancelParams, PaneCloseParams, PaneCommandsListParams,
-    PaneConfigSetParams, PaneCreateParams, PaneFocusParams, PaneHarnessSwitchParams, PaneMode,
-    PanePermissionAnswerParams, PanePromptParams, PaneRenameParams, PaneResizeParams,
-    PaneSizeReleaseParams, PaneStreamSubscribeParams, PaneTranscriptParams, PromptOrigin,
-    ReplayFrom, Request, TailSelector, UsageListParams, client_policy,
+    PaneConfigSetParams, PaneCreateParams, PaneFocusParams, PaneHarnessSwitchParams,
+    PaneMessageDismissParams, PaneMessagePasteParams, PaneMode, PanePermissionAnswerParams,
+    PanePromptParams, PaneRenameParams, PaneResizeParams, PaneSizeReleaseParams,
+    PaneStreamSubscribeParams, PaneTranscriptParams, PromptOrigin, ReplayFrom, Request,
+    TailSelector, UsageListParams, client_policy,
 };
 
 /// The request a command of a pane needs, or `None` when it is not one of these.
@@ -24,6 +25,26 @@ pub(super) fn request(command: &Command) -> Option<Request> {
         }),
         Command::ReleaseSize { pane_id } => Request::PaneSizeRelease(PaneSizeReleaseParams {
             pane_id: pane_id.clone(),
+            idempotency_key: key(),
+        }),
+        Command::PasteTerminalMessage {
+            pane_id,
+            message_id,
+            ..
+        } => Request::PaneMessagePaste(PaneMessagePasteParams {
+            pane_id: pane_id.clone(),
+            message_id: message_id.clone(),
+            idempotency_key: key(),
+        }),
+        Command::DismissTerminalMessage {
+            pane_id,
+            message_id,
+            source_pane_id,
+            ..
+        } => Request::PaneMessageDismiss(PaneMessageDismissParams {
+            pane_id: pane_id.clone(),
+            message_id: message_id.clone(),
+            source_pane_id: source_pane_id.clone(),
             idempotency_key: key(),
         }),
         Command::Subscribe { pane_id } => Request::PaneStreamSubscribe(PaneStreamSubscribeParams {

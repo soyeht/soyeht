@@ -711,6 +711,7 @@ impl Core {
         self.isolated("skills", Self::advance_skills);
         self.isolated("local_servers", Self::advance_local_servers);
         self.isolated("input_receipts", Self::flush_input_receipts);
+        self.isolated("terminal_messages", crate::terminal_inbox::advance);
         self.isolated("web_commands", Self::advance_web_commands);
         self.isolated("project_pages", Self::reload_project_pages);
         if self.ensure_supervisor() == crate::supervisor_link::Link::Down {

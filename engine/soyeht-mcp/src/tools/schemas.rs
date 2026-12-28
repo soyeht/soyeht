@@ -89,6 +89,19 @@ fn executor_schema() -> Value {
     object(fields(&entries), &["workspaceDefault"])
 }
 
+pub(super) fn message_status_schema() -> Value {
+    object(
+        fields(&[(
+            "messageId",
+            described(
+                json!({"type":"string","minLength":1,"maxLength":16}),
+                "The ID of the message (m:XXXX or XXXX) returned by message_agent.",
+            ),
+        )]),
+        &["messageId"],
+    )
+}
+
 pub(super) fn agent_message_schema() -> Value {
     object(
         fields(&[

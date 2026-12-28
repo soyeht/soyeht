@@ -30,6 +30,10 @@ public enum ProtocolLimits {
     public static let terminalMessagesPending = 50
     /// The most of those messages that one sender has. The next is `pane_busy` too, so one sender cannot fill the queue for the others.
     public static let terminalMessagesPerSender = 10
+    /// How many characters of a message to a terminal pane a client is shown (`preview`).
+    public static let terminalMessagePreviewChars = 160
+    /// How long a message to a terminal pane waits before its sender is told once that it still does, in seconds.
+    public static let terminalEscalateSec = 60
     /// How long a message waits for a terminal pane before the engine gives up on it (`expired`), in seconds. A message that ended is kept as long again.
     public static let terminalMessageTtlSec = 86400
     /// The longest name (in characters) the engine puts in the header of a message between agents, and the longest it compares when a message names its recipient. A longer name is cut.

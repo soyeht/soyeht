@@ -5,9 +5,16 @@
 //! them under the Core lock, and it survives a restart. For a harness Soyeht started whose turns
 //! are told, the engine types it through `rendered_view::say` when the harness waits at its prompt.
 
+mod messages;
+mod notes;
+
+pub(crate) use messages::{on_ended, on_restart, on_state_changed, reason_changed, snapshot_panes};
+pub(crate) use notes::{Notes, advance, dues};
+
 use crate::{
     agents::{message_rate, peer},
     core::Core,
+    dispatch::Outcome,
     errors::{self, Result},
     model, rendered_view,
     terminal_foreground::{self, System},
@@ -18,7 +25,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{
     AgentMessageDelivery, AgentMessageParams, AgentMessageReason, AgentMessageResult,
-    AgentMessageSource, Pane, PaneMode, client_policy, limits, rendered_input,
+    AgentMessageSource, Pane, PaneMode, client_policy, limits, method, rendered_input,
 };
 use soyeht_store::{agents, terminal_messages};
 
@@ -44,6 +51,26 @@ pub(crate) const HAND_STARTED_PASTE_BYTES: usize = 1022;
 
 /// How long a message waits, in milliseconds.
 const TTL_MS: i64 = limits::TERMINAL_MESSAGE_TTL_SEC as i64 * 1000;
+
+/// Whether `method` pastes, dismisses or tells of a message stored for a terminal pane.
+pub(crate) fn handles(method: &str) -> bool {
+    matches!(
+        method,
+        method::PANE_MESSAGE_PASTE | method::PANE_MESSAGE_DISMISS | method::AGENT_MESSAGE_STATUS
+    )
+}
+
+/// Answers a request that [`handles`] names.
+pub(crate) fn request(core: &mut Core, asked: (&str, &str, &Value)) -> Result<Outcome> {
+    let (connection, method, params) = asked;
+    match method {
+        method::PANE_MESSAGE_PASTE => rendered_view::inbox::paste(core, connection, params),
+        method::PANE_MESSAGE_DISMISS => {
+            messages::dismiss(core, connection, params).map(Outcome::Reply)
+        }
+        _ => messages::status(core, connection, params).map(Outcome::Reply),
+    }
+}
 
 /// Whether `pane` is a terminal pane whose foreground program is a harness that takes messages:
 /// each one the engine knows but Gemini CLI (contract 29, section 2).
@@ -246,8 +273,9 @@ pub(crate) fn accept(
         delivery,
     };
     let result = answer(&message, reason.clone())?;
+    let mut expired = Vec::new();
     let stored = core.mutate(connection, method, params, |change| {
-        terminal_messages::expire_in(change, expired_ms, window.now_ms)?;
+        expired = terminal_messages::expire_in(change, expired_ms, window.now_ms)?;
         terminal_messages::accept_in(change, &message, reason.as_ref())?;
         agents::record_message(
             change,
@@ -258,6 +286,10 @@ pub(crate) fn accept(
         )?;
         Ok((result, Vec::new()))
     })?;
+    messages::on_ended(core, &expired);
+    if !stored.repeated {
+        messages::on_accepted(core, &message.id);
+    }
     rendered_view::inbox::message_accepted(core, &target.pane_id);
     Ok(stored.result)
 }
@@ -308,5 +340,7 @@ fn answer(
     })
 }
 
+#[cfg(test)]
+mod messages_tests;
 #[cfg(test)]
 mod tests;

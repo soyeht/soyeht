@@ -5,10 +5,10 @@ use super::*;
 use crate::{
     outbox,
     terminal_harness::TerminalHarnessSession,
-    test_panes::{core_with_workspace, insert_agent_pane, insert_terminal_pane},
+    test_panes::{as_agent, core_with_workspace, insert_agent_pane, insert_terminal_pane},
 };
 use serde_json::json;
-use soyeht_protocol::{Actor, ErrorKind, Role, TerminalHarness, method};
+use soyeht_protocol::{ErrorKind, TerminalHarness, method};
 use soyeht_store::terminal_messages::TerminalMessageState;
 
 const WORKSPACE: &str = "workspace-1";
@@ -40,16 +40,7 @@ impl Rig {
         insert_agent_pane(&mut self.core, &self.directory, id, WORKSPACE);
         let (sender, receiver) = outbox::channel();
         self._outboxes.push(receiver);
-        let connection = self.core.connect(true, false, sender).unwrap();
-        let client = self.core.clients.get_mut(&connection).unwrap();
-        client.scope = format!("agent:{id}");
-        client.actor = Some(Actor {
-            role: Role::Agent,
-            client: "test".into(),
-            device_id: None,
-            pane_id: Some(id.into()),
-        });
-        connection
+        as_agent(&mut self.core, id, sender)
     }
 
     /// The terminal pane `NAME-pane`, named `NAME`.

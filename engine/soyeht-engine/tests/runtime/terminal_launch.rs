@@ -109,7 +109,10 @@ fn assert_offers_the_pane_tools(command: &str, args: &[String], binding: &str) {
             ),
         ],
     );
-    assert_eq!(tool_names(&replies[1]), ["list_agents", "message_agent"]);
+    assert_eq!(
+        tool_names(&replies[1]),
+        ["list_agents", "message_agent", "message_status"]
+    );
     assert_eq!(replies[2]["result"]["isError"], false, "{}", replies[2]);
 }
 
