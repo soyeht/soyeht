@@ -159,6 +159,14 @@ fn failed_switch(state: &State, pane_id: &str) -> Option<String> {
     })
 }
 
+/// Neither hides the other: which of the two is the newer is not known.
+fn notice(switch: Option<String>, session: Option<String>) -> Option<String> {
+    match (switch, session) {
+        (Some(switch), Some(session)) => Some(format!("{switch}\n{session}")),
+        (switch, session) => switch.or(session),
+    }
+}
+
 /// `answered` holds the questions whose answer is on its way.
 pub(crate) fn conversation(
     state: &State,
@@ -188,10 +196,7 @@ pub(crate) fn conversation(
             answered: answered.contains(&request.request_id),
             approval_arms_millis: client_policy::APPROVAL_ARMS_MS,
         }),
-        notice: view
-            .notice
-            .clone()
-            .or_else(|| failed_switch(state, pane_id)),
+        notice: notice(failed_switch(state, pane_id), view.notice.clone()),
         working: view.turn.elapsed(std::time::Instant::now()).is_some(),
     })
 }
@@ -244,5 +249,58 @@ mod tests {
         ] {
             assert_eq!(option_kind(&wire), kind);
         }
+    }
+
+    #[test]
+    fn a_failed_switch_and_the_notice_of_the_session_are_both_said() {
+        use serde_json::json;
+        use soyeht_client::{Event, Snapshot};
+        use soyeht_protocol::EventName;
+
+        let mut state = State::default();
+        let pane = json!({
+            "paneId": "p", "workspaceId": "w", "name": "Agent", "cwd": "/work", "mode": "agent",
+            "state": "idle", "source": "none", "confidence": 0.0, "phrase": "",
+            "generation": 1, "cols": 80, "rows": 24, "record": false,
+            "agent": {
+                "harness": "registry.a", "version": "1", "fingerprint": "f", "options": [],
+                "authMethods": [], "queue": [], "draft": false, "role": "worker", "sessionId": "s"
+            }
+        });
+        state.apply(Event::Connected(Snapshot {
+            panes: vec![serde_json::from_value(pane).unwrap()],
+            ..Snapshot::default()
+        }));
+        state.apply(Event::Notification {
+            name: EventName::PaneConfigFailed,
+            params: json!({
+                "eventId": "0", "at": "2026-10-01T00:00:00Z", "paneId": "p",
+                "operationId": "o", "configId": "model", "value": "m", "reason": "older"
+            }),
+        });
+        let params = json!({
+            "eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "p",
+            "fromHarness": "registry.a", "toHarness": "registry.b",
+            "reason": "no", "restored": true
+        });
+        state.apply(Event::Notification {
+            name: EventName::PaneHarnessSwitchStarted,
+            params: params.clone(),
+        });
+        state.apply(Event::Notification {
+            name: EventName::PaneHarnessSwitchFailed,
+            params,
+        });
+        let after = conversation(&state, &HashSet::new(), "p").unwrap();
+        assert_eq!(
+            after.notice.as_deref(),
+            Some(
+                format!(
+                    "{} no\nolder",
+                    client_policy::HARNESS_SWITCH_FAILED_RESTORED
+                )
+                .as_str()
+            )
+        );
     }
 }

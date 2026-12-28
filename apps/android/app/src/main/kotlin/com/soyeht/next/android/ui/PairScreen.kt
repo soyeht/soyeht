@@ -30,7 +30,9 @@ fun PairScreen(model: AppModel) {
     var link by remember { mutableStateOf("") }
     val startScan = rememberStartScan(model)
     val hasCamera = rememberHasCamera()
-    val paste = rememberPasteLink { pasted -> link = pasted }
+    val paste = rememberPasteLink { pasted ->
+        if (pasted.isEmpty()) model.offer(pasted) else link = pasted
+    }
     Column(Modifier.fillMaxSize().padding(PaneLayout.screenPadding.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             SquareButton(Icon.Settings, model::openSettings, "Settings")

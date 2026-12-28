@@ -161,9 +161,16 @@ private fun HarnessMenu(model: AppModel, paneId: String, controls: ComposerContr
         onClose = model::closeHarnessMenu,
         logo = controls.harness.icon,
         content = { close ->
-            if (choices == null || (choices.sections.isEmpty() && choices.more.isEmpty())) {
+            val empty = choices == null || (choices.sections.isEmpty() && choices.more.isEmpty())
+            val notice = when {
+                choices?.problem != null -> choices.problem
+                empty && choices?.loaded == true -> choices.noneText
+                empty -> choices?.loadingText.orEmpty()
+                else -> null
+            }
+            if (notice != null) {
                 Text(
-                    if (choices?.loaded == true) choices.noneText else choices?.loadingText.orEmpty(),
+                    notice,
                     color = roles.secondary,
                     fontSize = metrics.paneCaption.sp,
                     modifier = Modifier.padding(PaneInterior.cardPadding.dp),
