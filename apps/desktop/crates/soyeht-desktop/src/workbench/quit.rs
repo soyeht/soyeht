@@ -102,18 +102,22 @@ pub(crate) fn before(
     workbench: &mut Workbench,
     cx: &mut Context<Workbench>,
     begin: impl FnOnce(&mut Workbench, &mut Context<Workbench>) + 'static,
-) {
-    if workbench.quit.rule == Quit::Open {
-        workbench.quit.then = Some(Box::new(begin));
-        workbench.commit_preedit(cx);
-        decide(workbench, cx);
+) -> bool {
+    if workbench.quit.rule != Quit::Open {
+        return false;
     }
+    workbench.quit.then = Some(Box::new(begin));
+    workbench.commit_preedit(cx);
+    decide(workbench, cx);
+    true
 }
 
 /// What was to end the app did not begin after all: the yes is withdrawn.
 pub(crate) fn stays(workbench: &mut Workbench) {
+    workbench.quit.wait = None;
     workbench.quit.rule = Quit::Open;
     workbench.quit.then = None;
+    workbench.uninstall.stop_waiting();
     unsent::end_quit(workbench);
 }
 

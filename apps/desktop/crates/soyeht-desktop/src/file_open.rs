@@ -122,7 +122,10 @@ impl Files {
     pub fn open(&self, reference: &Reference) {
         let workspace_id = self.workspace_id.clone();
         self.check(reference, move |this, probed, cx| {
-            if let Some(opening) = probed.opening {
+            // Another workspace is in view: do not pull the person back.
+            if this.state.selected_workspace_id().as_deref() == Some(workspace_id.as_str())
+                && let Some(opening) = probed.opening
+            {
                 this.open_reference(&workspace_id, opening, cx);
             }
         });
@@ -358,3 +361,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod workspace_tests;

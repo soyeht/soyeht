@@ -8,7 +8,7 @@ use crate::{
     theme::Palette,
     workbench::{Workbench, approval::Approval},
 };
-use gpui::{App, ClipboardItem, Context, Entity, FocusHandle, Focusable};
+use gpui::{App, ClipboardItem, Context, Entity, FocusHandle, Focusable, Task};
 use soyeht_client::{Effect, State, pairing::Rejected, timestamp};
 use soyeht_protocol::client_policy::COPIED_FEEDBACK_MS;
 use std::{collections::HashMap, time::Duration};
@@ -20,8 +20,8 @@ const COPIED_FOR: Duration = Duration::from_millis(COPIED_FEEDBACK_MS);
 pub(crate) struct PairingUi {
     /// The field of each request that is asked a code, made when the request first shows.
     codes: HashMap<String, Entity<ComposerField>>,
-    /// The link was copied a moment ago.
-    link_copied: bool,
+    /// Timer holding the "Copied" mark; replacing or clearing it cancels the earlier timer.
+    link_copied: Option<Task<()>>,
     /// Whether the sheet was open at the last check, to restore focus when an event closes it.
     was_shown: bool,
 }
@@ -29,7 +29,7 @@ pub(crate) struct PairingUi {
 impl PairingUi {
     /// The link was copied a moment ago, and the button says so.
     pub(crate) fn link_copied(&self) -> bool {
-        self.link_copied
+        self.link_copied.is_some()
     }
 
     /// The field the code of `request_id` is typed in.
@@ -87,16 +87,15 @@ impl PairingUi {
     /// Puts the link of the window on the clipboard and shows "Copied" for a moment.
     fn copy_link(&mut self, link: String, cx: &mut Context<Workbench>) {
         cx.write_to_clipboard(ClipboardItem::new_string(link));
-        self.link_copied = true;
-        cx.spawn(async move |this, cx| {
+        // Replacing the task cancels any earlier timer so it cannot clear the newer mark.
+        self.link_copied = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(COPIED_FOR).await;
-            // Once the window is gone nobody waits for the mark to go.
-            this.update(cx, |this, cx| {
-                this.pairing_ui.link_copied = false;
+            // ignored: once the window is gone nobody waits for the mark to go.
+            let _ = this.update(cx, |this, cx| {
+                this.pairing_ui.link_copied = None;
                 cx.notify();
-            })
-        })
-        .detach();
+            });
+        }));
     }
 }
 
@@ -167,7 +166,7 @@ pub(crate) fn confirm_tailnet(this: &mut Workbench, cx: &mut Context<Workbench>)
 pub(crate) fn close(this: &mut Workbench, cx: &mut Context<Workbench>) {
     act(this, cx, |ui, state, _| {
         state.pairing.close();
-        ui.link_copied = false;
+        ui.link_copied = None;
         ui.was_shown = false;
         Vec::new()
     });
@@ -247,6 +246,9 @@ pub(crate) fn settle(this: &mut Workbench, cx: &mut Context<Workbench>) {
     this.pairing_ui.codes.retain(|id, _| live(id));
     let shown = this.state.pairing.shown();
     let closed = std::mem::replace(&mut this.pairing_ui.was_shown, shown) && !shown;
+    if closed {
+        this.pairing_ui.link_copied = None;
+    }
     if closed || (shown && this.pairing_ui.codes.len() < before) {
         this.focus_pane_or_window(cx);
     }
@@ -323,3 +325,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod copy_tests;

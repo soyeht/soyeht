@@ -57,16 +57,20 @@ pub(super) fn question<V: 'static>(
     if !state.shown() {
         return None;
     }
-    let working = state.working();
+    let busy = state.busy();
     let press =
         |act_of: Act| cx.listener(move |this: &mut V, _: &ClickEvent, _, cx| act(this, act_of, cx));
-    let answer = |key: &'static str, label: &'static str, role| {
+    let answer = |key: &'static str, label: &'static str, role, delete_data| {
         sheet::role_button(palette, key.into(), role)
             .debug_selector(move || key.into())
-            .when(working, |button| {
+            .when(busy, |button| {
                 button.opacity(pane_interior::DISABLED_OPACITY)
             })
-            .active(|style| style.opacity(pane_interior::PRESSED_OPACITY))
+            .when(!busy, |button| {
+                button
+                    .active(|style| style.opacity(pane_interior::PRESSED_OPACITY))
+                    .on_click(press(Act::Answer { delete_data }))
+            })
             .child(label)
     };
     let close = close_button("uninstall-close", palette).on_click(press(Act::Cancel));
@@ -91,8 +95,8 @@ pub(super) fn question<V: 'static>(
             .child(sentence(UNINSTALL_KEEP_SUMMARY, palette.secondary))
             .child(sentence(UNINSTALL_DELETE_SUMMARY, palette.secondary));
         if let Some(projects) = state.projects() {
-            let choice =
-                choice(palette, state.deletes_projects()).on_click(press(Act::ToggleProjects));
+            let choice = choice(palette, state.deletes_projects(), busy)
+                .when(!busy, |row| row.on_click(press(Act::ToggleProjects)));
             card = card
                 .children(projects_lines(palette, projects))
                 .child(choice);
@@ -106,14 +110,18 @@ pub(super) fn question<V: 'static>(
                 .map(|note| sentence(note, palette.secondary)),
         );
         footer = footer
-            .child(
-                answer("uninstall-delete", UNINSTALL_DELETE, Role::Destructive)
-                    .on_click(press(Act::Answer { delete_data: true })),
-            )
-            .child(
-                answer("uninstall-keep", UNINSTALL_KEEP, Role::Primary)
-                    .on_click(press(Act::Answer { delete_data: false })),
-            );
+            .child(answer(
+                "uninstall-delete",
+                UNINSTALL_DELETE,
+                Role::Destructive,
+                true,
+            ))
+            .child(answer(
+                "uninstall-keep",
+                UNINSTALL_KEEP,
+                Role::Primary,
+                false,
+            ));
     }
     let message = state.message().map(|(text, problem)| {
         sentence(
@@ -147,7 +155,7 @@ fn projects_lines(palette: &Palette, projects: &Projects) -> [Div; 3] {
 }
 
 /// The box that takes the project folders with the data, unticked until the person ticks it.
-fn choice(palette: &'static Palette, ticked: bool) -> gpui::Stateful<Div> {
+fn choice(palette: &'static Palette, ticked: bool, disabled: bool) -> gpui::Stateful<Div> {
     let mark = row()
         .flex_none()
         .justify_center()
@@ -162,8 +170,8 @@ fn choice(palette: &'static Palette, ticked: bool) -> gpui::Stateful<Div> {
         .id("uninstall-projects")
         .debug_selector(|| "uninstall-projects".into())
         .gap(px(space::X10))
-        .cursor_pointer()
-        .own_press()
+        .when(disabled, |row| row.opacity(pane_interior::DISABLED_OPACITY))
+        .when(!disabled, |row| row.cursor_pointer().own_press())
         .child(mark)
         .child(sentence(UNINSTALL_DELETE_PROJECTS, palette.ink))
 }

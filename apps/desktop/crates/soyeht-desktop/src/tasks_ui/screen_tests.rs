@@ -39,6 +39,56 @@ fn last_comment(this: &Workbench) -> u64 {
 }
 
 #[gpui::test]
+fn late_answer_keeps_focus_and_submitting_form_survives_switch(cx: &mut TestAppContext) {
+    testing::window(cx, false).update(cx, |this, cx| {
+        setup(this, cx);
+        this.open_tasks(cx);
+        open_and_fill_task(this, cx);
+        this.submit_new_task(false, cx);
+        let t1 = this.tasks_ui.form.as_ref().unwrap().submitting.unwrap();
+        this.select_workspace("b", cx);
+        this.open_new_task(cx);
+        testing::tell(
+            this,
+            vec![
+                Event::OpenFailed { ticket: t1 },
+                Event::Problem {
+                    cause: "bad".into(),
+                    message: "Denied".into(),
+                },
+            ],
+            cx,
+        );
+        this.select_workspace("a", cx);
+        this.open_new_task(cx);
+        let form = this.tasks_ui.form.as_ref().unwrap();
+        assert_eq!(
+            (
+                form.submitting,
+                form.error.as_deref(),
+                form.title.read(cx).draft().text()
+            ),
+            (None, Some("Denied"), "Fix")
+        );
+        this.submit_new_task(false, cx);
+        let t2 = this.tasks_ui.form.as_ref().unwrap().submitting.unwrap();
+        this.select_destination(Destination::Editor, cx);
+        let handle = cx.focus_handle();
+        this.field_request = Some(handle.clone());
+        testing::tell(
+            this,
+            vec![Event::TaskPane {
+                task: sample_task(),
+                ticket: t2,
+                pane_id: None,
+            }],
+            cx,
+        );
+        assert!(this.tasks_ui.form.is_none() && this.field_request == Some(handle));
+    });
+}
+
+#[gpui::test]
 fn task_form_workspace_verify_comment_and_in_flight_guards(cx: &mut TestAppContext) {
     testing::window(cx, false).update(cx, |this, cx| {
         setup(this, cx);
