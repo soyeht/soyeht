@@ -187,6 +187,7 @@ MACOS_ENGINE = (
     "engine/soyeht-engine/src/network/unix.rs",
     "engine/soyeht-engine/src/pairing",
     "engine/soyeht-engine/src/readiness.rs",
+    "engine/soyeht-engine/src/terminal_foreground/harnesses.rs",
     "engine/soyeht-engine/src/terminal_harness/launch.rs",
     "engine/soyeht-engine/src/ui_attestation.rs",
     "engine/soyeht-engine/src/usage/",

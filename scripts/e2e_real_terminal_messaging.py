@@ -145,6 +145,19 @@ class Rig:
         self.panes.append(pane)
         return pane
 
+    def type_harness(self, pane):
+        """Starts the harness of `pane` again in a shell of its own, by hand, as a person does."""
+        workspace = self.client.pane(pane.pane_id)["workspaceId"]
+        pane_id = self.client.mutate(
+            "pane.create", workspaceId=workspace, mode="terminal", name=f"Hand {pane.harness.key}",
+            cols=COLUMNS, rows=ROWS)["paneId"]
+        wait_pane(self.client, pane_id)
+        command = [str(harnesses.program(pane.harness)), *pane.harness.by_hand]
+        self.input(pane_id, f"{shlex.join(command)}\n")
+        started = Pane(pane.harness, pane_id, self.client.pane(pane_id)["name"])
+        self.settle(started)
+        return started
+
     def settle(self, pane):
         """Answers what the harness asks at its first start in this home, until it takes a prompt."""
         asked = list(pane.harness.opening)
@@ -155,7 +168,8 @@ class Rig:
                 self.input(pane.pane_id, asked.pop(0)[1])
             return unspaced(pane.harness.ready) in screen
 
-        wait(ready, f"{pane.harness.key} did not get to its prompt", START_SECONDS)
+        wait(ready, lambda: f"{pane.harness.key} did not get to its prompt: {self.screen(pane)[-600:]}",
+             START_SECONDS)
 
     def screen(self, pane):
         return drawn(self.client.replay(pane.pane_id, keep=SCREEN_BYTES)[1])
@@ -338,23 +352,41 @@ def inbox_holds(rig, pane, ids):
             f"the store does not hold {ids} for {pane.harness.key}: {rows}")
 
 
-def arrives(rig, pane, message, taken):
+# What a harness itself puts before the first prompt of a session.
+OWN_NOTE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+
+
+def arrives(rig, pane, message, taken, told="delivered"):
     """Waits until the harness tells that it took the message, which a model received once by itself:
-    its header, and nothing but the text after it."""
+    its header, and nothing but the text after it. `told` is the state that leaves the message in."""
     def state():
         return query(rig.services, "SELECT state FROM terminal_messages WHERE 'm:' || message_id=?",
                      (message,))
 
-    wait(lambda: state() == [("delivered",)],
+    wait(lambda: state() == [(told,)],
          lambda: f"{message} for {pane.harness.key} is {state()}")
     alone = re.compile(rf"\[[^\n]* · {re.escape(message)}\]\n{re.escape(MESSAGE)}")
-    wait(lambda: any(alone.fullmatch(text.strip()) for text in taken.received),
+    wait(lambda: any(alone.fullmatch(OWN_NOTE.sub("", text).strip()) for text in taken.received),
          lambda: f"no model received {message} by itself: {taken.received}")
 
 
 def rests(rig, pane):
     """Waits until the last turn of the pane's conversation is over."""
     wait(lambda: said(rig.view(pane)[1])[-1][0] == "turn_end", f"{pane.harness.key} did not rest")
+
+
+def held_by_a_draft(rig, sender, pane):
+    """Sends a message to a harness with a draft in its input line, requires that it is not typed,
+    and deletes the draft. Answers the message."""
+    rig.input(pane.pane_id, DRAFT)
+    rig.shows(pane, DRAFT)
+    held = rig.message(sender, pane)["messageId"]
+    time.sleep(DRAFT_SECONDS)
+    rows = query(rig.services, "SELECT state, attempts FROM terminal_messages"
+                 " WHERE 'm:' || message_id=?", (held,))
+    require(rows == [("queued", 0)], f"a draft did not hold {pane.harness.key}'s message: {rows}")
+    rig.input(pane.pane_id, DELETE_LINE)
+    return held
 
 
 def a_message_is_typed_when_the_harness_waits(rig):
@@ -385,15 +417,7 @@ def a_message_is_typed_when_the_harness_waits(rig):
         for message in ids[pane.pane_id]:
             arrives(rig, pane, message, taken)
         rests(rig, pane)
-        rig.input(pane.pane_id, DRAFT)
-        rig.shows(pane, DRAFT)
-        held = rig.message(sender, pane)["messageId"]
-        time.sleep(DRAFT_SECONDS)
-        rows = query(rig.services, "SELECT state, attempts FROM terminal_messages"
-                     " WHERE 'm:' || message_id=?", (held,))
-        require(rows == [("queued", 0)], f"a draft did not hold {pane.harness.key}'s message: {rows}")
-        rig.input(pane.pane_id, DELETE_LINE)
-        arrives(rig, pane, held, taken)
+        arrives(rig, pane, held_by_a_draft(rig, sender, pane), taken)
         rests(rig, pane)
     rig.restart_engine()
     for pane in typed:
@@ -406,12 +430,31 @@ def a_message_is_typed_when_the_harness_waits(rig):
     rig.results.append({"name": "a_message_is_typed_when_the_harness_waits", "passed": True})
 
 
+def a_message_is_typed_into_a_harness_started_by_hand(rig):
+    """A harness typed at a shell gets its messages too, and a draft in its line holds them back. It
+    has no hook to tell that it took one: that it began to work is all there is to know."""
+    sender = rig.sender()
+    taken = rig.model.script(MESSAGE, "the message was read")
+    for pane in [rig.type_harness(pane) for pane in rig.panes if pane.harness.tells_turns]:
+        def listed(pane=pane):
+            item = rig.listed(sender).get(pane.pane_id, {})
+            return item.get("canReceive"), item.get("reason")
+
+        wait(lambda: listed() == (True, None),
+             lambda: f"{pane.harness.key}, started by hand, is listed as {listed()}")
+        arrives(rig, pane, rig.message(sender, pane)["messageId"], taken, "unconfirmed")
+        arrives(rig, pane, held_by_a_draft(rig, sender, pane), taken, "unconfirmed")
+    rig.results.append(
+        {"name": "a_message_is_typed_into_a_harness_started_by_hand", "passed": True})
+
+
 # In order, on one set of panes. The changes that deliver more messages add theirs here.
 ACCEPTANCES = (
     panes_report_their_harness,
     turns_run_at_once,
     restart_keeps_the_panes,
     a_message_is_typed_when_the_harness_waits,
+    a_message_is_typed_into_a_harness_started_by_hand,
 )
 
 

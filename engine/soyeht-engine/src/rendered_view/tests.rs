@@ -22,7 +22,10 @@ mod prompt;
 #[cfg(not(windows))]
 mod say;
 #[cfg(not(windows))]
+mod say_by_hand;
+#[cfg(not(windows))]
 mod say_inbox;
+mod say_mail;
 #[cfg(not(windows))]
 mod say_restart;
 #[cfg(not(windows))]

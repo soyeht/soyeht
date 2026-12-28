@@ -258,11 +258,10 @@ mod tests {
             testing::{EmptyPortScan, FixedClock},
         },
     };
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
     use serde_json::json;
     use soyeht_pane_state::RecordedRow;
     use soyeht_protocol::PaneExperimentCapture;
-    use soyeht_ptyd::wire::{Output, Request, Response};
+    use soyeht_ptyd::wire::{Request, Response};
     use std::{
         fs,
         path::Path,
@@ -508,15 +507,7 @@ mod tests {
             };
             self.drains.lock().unwrap().push(from_seq);
             let bytes = if from_seq == 0 { TEXT } else { b"" };
-            let next_seq = from_seq + bytes.len() as u64;
-            Ok(Response::Output(Output {
-                from_seq,
-                next_seq,
-                end_seq: next_seq,
-                bytes: STANDARD.encode(bytes),
-                gap: None,
-                exited: false,
-            }))
+            Ok(crate::test_panes::read_of(from_seq, bytes))
         }
 
         fn supervisor_id(&self) -> &str {

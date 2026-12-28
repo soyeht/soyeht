@@ -174,9 +174,6 @@ async fn a_message_by_name_or_id_is_stored_reduced_with_its_sender_and_is_not_a_
 
 #[tokio::test]
 async fn the_sender_is_told_why_a_message_is_held_or_what_it_waits_for() {
-    // One the person started is held only while nothing tells its state.
-    assert_eq!(held_for(None, false), Some(AgentMessageReason::ByHand));
-    assert_eq!(held_for(None, true), None);
     let mut rig = Rig::new();
     let listed = |rig: &Rig| {
         let sender = rig.core.panes["sender"].stored.pane.clone();
@@ -202,8 +199,7 @@ async fn the_sender_is_told_why_a_message_is_held_or_what_it_waits_for() {
     assert_eq!(second.delivery, Some(AgentMessageDelivery::Waiting));
     assert_eq!(second.reason, Some(AgentMessageReason::Behind));
     // One Soyeht starts with no hook that tells its turns.
-    let untold = held_for(Some("registry.opencode"), false);
-    assert_eq!(untold, Some(AgentMessageReason::Unverified));
+    assert!(!terminal_harness::tells_turns("registry.opencode"));
     rig.finish();
 }
 
@@ -383,6 +379,7 @@ async fn a_shell_a_web_page_and_a_harness_that_takes_none_are_refused_with_the_r
 #[tokio::test]
 async fn the_longest_message_fits_one_terminal_input_and_a_longer_one_is_refused_with_the_limit() {
     let mut rig = Rig::new();
+    rig.started_by_soyeht(1);
     let (kind, words) = rig.refusal(
         json!({"targetName":"Reviews"}),
         &"é".repeat(TEXT_BYTES / 2 + 1),

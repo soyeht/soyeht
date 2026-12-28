@@ -35,6 +35,7 @@ use crate::{
     tick_due::{Next, within_ms},
 };
 use answer::Question;
+pub(crate) use reports::LiveReport;
 use reports::{Report, Reports, Shown, State};
 use soyeht_protocol::{Pane, PaneMode, PaneState, StateSource};
 use soyeht_ptyd::wire::Output;
@@ -55,6 +56,16 @@ enum CatchUp {
     Everything,
     /// The output before this sequence of the process is old.
     Before(u64),
+}
+
+/// Snapshot of the live report for the harness currently in front of a pane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Reported {
+    pub(crate) pid: u32,
+    pub(crate) through_shell: bool,
+    pub(crate) state: LiveReport,
+    /// Monotonic counter of the deciding report.
+    pub(crate) at: u64,
 }
 
 /// What is held of one pane.
@@ -81,6 +92,10 @@ struct Tracker {
     /// When the clients were last told a change, and whether they are owed one.
     told_ms: Option<i64>,
     owed: bool,
+    /// Counts live reports other than `idle`/`done` and foreground changes (contract 29, H3).
+    non_idle_changes: u64,
+    /// Whether non-passive input reached the pane since the newest `idle`/`done` report (H5).
+    input_since_idle: bool,
 }
 
 impl Tracker {
@@ -98,6 +113,18 @@ impl Tracker {
             questions: answer::Questions::default(),
             told_ms: None,
             owed: false,
+            non_idle_changes: 0,
+            input_since_idle: false,
+        }
+    }
+
+    fn note_live_report(&mut self, report: &Report) {
+        if matches!(report.state, State::Idle | State::Done) {
+            if report.id.is_empty() {
+                self.input_since_idle = false;
+            }
+        } else {
+            self.non_idle_changes = self.non_idle_changes.wrapping_add(1);
         }
     }
 
@@ -123,6 +150,7 @@ impl Tracker {
             return;
         }
         if self.is_from_front(&report) {
+            self.note_live_report(&report);
             self.live.hold(report.clone());
             if report.id.is_empty() && report.state != State::Clear {
                 self.root_told.get_or_insert(report.at);
@@ -139,9 +167,12 @@ impl Tracker {
             let root = self.root_told.filter(|_| again);
             self.front = front;
             self.live.clear();
+            self.non_idle_changes = self.non_idle_changes.wrapping_add(1);
+            self.input_since_idle = false;
             for report in self.waiting.clone().iter() {
                 let is_of_before = !report.id.is_empty() && root.is_some_and(|at| report.at < at);
                 if self.is_from_front(report) && !is_of_before {
+                    self.note_live_report(report);
                     self.live.hold(report.clone());
                 }
             }
@@ -378,7 +409,9 @@ pub(crate) fn take_reports(
     if found.news.is_empty() {
         return Ok(());
     }
-    show_status(core, id)
+    show_status(core, id)?;
+    crate::rendered_view::reported(core, id);
+    Ok(())
 }
 
 /// Takes in what the read of the foreground numbered `read` found in the pane. `false` when a
@@ -390,13 +423,68 @@ pub(crate) fn take_front(
     read: u64,
     front: Option<Front>,
 ) -> Result<bool> {
+    let before = live_report(core, id);
     let tracker = core.terminal_status_mut().tracker(id, instance_id);
     if read < tracker.read {
         return Ok(false);
     }
     tracker.read_front(read, front);
     show_status(core, id)?;
+    let after = live_report(core, id);
+    if after != before {
+        crate::rendered_view::reported(core, id);
+    }
     Ok(true)
+}
+
+/// The live report of the harness currently in front of `pane_id`, if any.
+pub(crate) fn live_report(core: &Core, pane_id: &str) -> Option<Reported> {
+    let stored = &core.panes.get(pane_id)?.stored;
+    if !is_open(stored) {
+        return None;
+    }
+    let instance_id = stored.instance_id.as_deref()?;
+    let tracker = core
+        .terminal_status()
+        .trackers
+        .get(pane_id)
+        .filter(|tracker| tracker.instance_id == instance_id)?;
+    let front = tracker.front?;
+    let (state, at) = tracker.live.live_state()?;
+    Some(Reported {
+        pid: front.pid,
+        through_shell: front.through_shell,
+        state,
+        at,
+    })
+}
+
+/// Monotonic count of non-idle reports and foreground changes for `pane_id`.
+pub(crate) fn non_idle_changes(core: &Core, pane_id: &str) -> u64 {
+    core.terminal_status()
+        .trackers
+        .get(pane_id)
+        .map_or(0, |tracker| tracker.non_idle_changes)
+}
+
+/// Current monotonic counter of reports and foreground reads.
+pub(crate) fn current_count(core: &Core) -> u64 {
+    core.terminal_status().count
+}
+
+/// Whether non-passive input reached `pane_id` since its newest `idle`/`done` report.
+pub(crate) fn input_since_report(core: &Core, pane_id: &str) -> bool {
+    core.terminal_status()
+        .trackers
+        .get(pane_id)
+        .is_some_and(|tracker| tracker.input_since_idle)
+}
+
+/// Notes that non-passive input reached `pane_id`.
+pub(crate) fn note_input(core: &mut Core, pane_id: &str) {
+    if let Some(tracker) = core.terminal_status_mut().trackers.get_mut(pane_id) {
+        tracker.input_since_idle = true;
+    }
 }
 
 /// Makes the pane show what is known of its harness now: the question a hook told, else what

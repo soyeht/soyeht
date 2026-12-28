@@ -25,6 +25,7 @@ pub(crate) fn report_working(core: &mut Core, pane: &str) {
         pid: 40,
         reports_as: Some("codex"),
         asks_first: false,
+        through_shell: false,
     };
     let read = core.terminal_status_mut().number_read();
     take_front(core, pane, &instance, read, Some(front)).unwrap();
@@ -279,6 +280,7 @@ fn a_read_that_started_before_a_report_or_before_a_later_read_does_not_end_it() 
             pid,
             reports_as: Some("codex"),
             asks_first: false,
+            through_shell: false,
         })
     };
     let (pane, instance) = (scene.pane.clone(), scene.instance.clone());

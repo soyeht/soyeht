@@ -22,6 +22,9 @@
 mod harnesses;
 mod package;
 mod shared_server;
+mod shell;
+
+pub(crate) use harnesses::System;
 
 use crate::{
     core::Core,
@@ -63,6 +66,8 @@ pub(crate) struct Service {
     last: String,
     /// The versions that manifests said, by process.
     versions: Versions,
+    /// The shell behind each terminal pane and its probed version (contract 29, H10).
+    shells: shell::Shells,
 }
 
 impl Service {
@@ -75,6 +80,7 @@ impl Service {
     pub(crate) fn forget(&mut self, id: &str) {
         self.printed.remove(id);
         self.versions.forget(id);
+        self.shells.forget(id);
     }
 }
 
@@ -92,6 +98,8 @@ pub(crate) struct Scan {
     whole: bool,
     supervisor: Supervisor,
     targets: Vec<Target>,
+    /// Candidate shells (`(path, name)`) to probe off the Core lock during this scan.
+    shells_to_probe: Vec<(String, String)>,
 }
 
 /// The process of a known harness that has the foreground of a terminal.
@@ -102,6 +110,51 @@ pub(crate) struct Front {
     pub(crate) reports_as: Option<&'static str>,
     /// Whether it reports only when the terminal answers its question first (ADR 0211).
     pub(crate) asks_first: bool,
+    /// Whether a shell or launcher in the foreground group sits above this harness.
+    pub(crate) through_shell: bool,
+}
+
+/// Whether typing into a hand-started `harness_id` is enabled on `system`.
+pub(crate) fn hand_started_enabled(harness_id: &str, system: System) -> bool {
+    harnesses::hand_started_enabled(harness_id, system)
+}
+
+/// Records the shell process Soyeht started for `pane_id`.
+pub(crate) fn note_shell(core: &mut Core, pane_id: &str, instance_id: &str, argv0: Option<&str>) {
+    core.foreground_mut()
+        .shells
+        .note(pane_id, instance_id, argv0);
+}
+
+/// Whether `pane_id` runs a shell listed in H10 with a verified version.
+pub(crate) fn shell_verified(core: &Core, pane_id: &str) -> bool {
+    let Some(instance_id) = core
+        .panes
+        .get(pane_id)
+        .and_then(|running| running.stored.instance_id.as_deref())
+    else {
+        return false;
+    };
+    core.foreground().shells.is_verified(pane_id, instance_id)
+}
+
+/// Attaches any unprobed candidate shells of `scan`'s targets so they are probed off the lock.
+pub(crate) fn attach_shell_probes(core: &Core, scan: &mut Scan) {
+    let ids = scan.targets.iter().map(|target| target.pane_id.as_str());
+    scan.shells_to_probe = core.foreground().shells.unprobed_for(ids);
+}
+
+#[cfg(test)]
+pub(crate) fn set_shell_for_test(
+    core: &mut Core,
+    pane_id: &str,
+    path: &str,
+    version: Option<(u32, u32)>,
+) {
+    let instance_id = core.panes[pane_id].stored.instance_id.clone().unwrap();
+    core.foreground_mut()
+        .shells
+        .set_for_test(pane_id, &instance_id, path, version);
 }
 
 /// Whether `app` is the name a known harness gives itself in the reports of its state.
@@ -129,6 +182,8 @@ pub(crate) struct Scanned {
     retry: Vec<String>,
     /// The last pane the supervisor answered for, so rotation moves past a pane that filled room.
     last_answered: Option<String>,
+    /// Shell versions probed off the Core lock during this scan.
+    probed_shells: Vec<(String, Option<(u32, u32)>)>,
 }
 
 impl Scanned {
@@ -142,6 +197,11 @@ impl Scanned {
 }
 
 impl Scan {
+    /// The supervisor link this scan calls on.
+    pub(crate) fn supervisor(&self) -> Supervisor {
+        self.supervisor.clone()
+    }
+
     /// Asks the supervisor and matches the programs it reports. It runs with no lock. A pane the
     /// supervisor does not answer for keeps what it had: the supervisor could not read it, which
     /// does not say the harness left. It waits for the supervisor alone: a version that only a
@@ -198,12 +258,14 @@ impl Scan {
             });
         }
         let last_answered = last_answered_idx.map(|idx| self.targets[idx].pane_id.clone());
+        let probed_shells = shell::probe(&self.shells_to_probe);
         Ok(Scanned {
             number: self.number,
             whole: self.whole,
             found,
             retry,
             last_answered,
+            probed_shells,
         })
     }
 }
@@ -237,6 +299,7 @@ fn harness_of(
         pid: matched.program.pid,
         reports_as: matched.known.reports_as,
         asks_first: matched.known.asks_first,
+        through_shell: matched.through_shell,
     };
     let packaged = harness.version.is_none().then(|| matched.packaged());
     Some(((harness, front), packaged.flatten()))
@@ -337,6 +400,7 @@ impl Core {
             whole,
             supervisor,
             targets,
+            shells_to_probe: Vec::new(),
         }))
     }
 
@@ -433,6 +497,7 @@ impl Core {
             found,
             retry,
             last_answered,
+            probed_shells,
         } = match self.settle_if_current(used, scanned) {
             Ok(Some(scanned)) => scanned,
             other => {
@@ -440,6 +505,9 @@ impl Core {
                 return other.map(|_| ());
             }
         };
+        if !probed_shells.is_empty() {
+            self.foreground_mut().shells.record_probed(probed_shells);
+        }
         if !retry.is_empty() {
             self.remark(&retry);
             if let Some(last) = last_answered {
@@ -537,9 +605,10 @@ impl Core {
         } else {
             self.scan_of_every_terminal()
         };
-        let Some(scan) = scan else {
+        let Some(mut scan) = scan else {
             return answer(self);
         };
+        attach_shell_probes(self, &mut scan);
         let used = scan.supervisor.clone();
         let ids: Vec<String> = scan
             .targets

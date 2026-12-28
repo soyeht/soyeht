@@ -323,11 +323,17 @@ impl SupervisorPort for Featured {
 
 /// The answer of a supervisor whose process has produced no output since `from_seq`.
 pub(crate) fn quiet_read(from_seq: u64) -> Response {
+    read_of(from_seq, &[])
+}
+
+/// The answer of a supervisor whose process printed `bytes` since `from_seq`, and nothing more.
+pub(crate) fn read_of(from_seq: u64, bytes: &[u8]) -> Response {
+    let next_seq = from_seq + bytes.len() as u64;
     Response::Output(soyeht_ptyd::wire::Output {
         from_seq,
-        next_seq: from_seq,
-        end_seq: from_seq,
-        bytes: String::new(),
+        next_seq,
+        end_seq: next_seq,
+        bytes: STANDARD.encode(bytes),
         gap: None,
         exited: false,
     })
