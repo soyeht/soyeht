@@ -6,6 +6,11 @@
 use crate::harness_picker;
 use soyeht_protocol::{HarnessInfo, limits::PROMPT_BYTES};
 
+/// Whether `text` fits in the engine's prompt byte limit.
+pub fn prompt_fits(text: &str) -> bool {
+    text.len() <= PROMPT_BYTES
+}
+
 /// Why "Start" is off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Blocker {
@@ -58,7 +63,7 @@ impl NewAgent {
         if !ready {
             return Some(Blocker::AgentUnavailable);
         }
-        (self.first_prompt().len() > PROMPT_BYTES).then_some(Blocker::PromptTooLong)
+        (!prompt_fits(self.first_prompt())).then_some(Blocker::PromptTooLong)
     }
 
     /// Keeps the chosen agent while it is available; otherwise takes the preferred one or the one

@@ -71,12 +71,12 @@ impl Accumulator {
             self.truncated = true;
             return None;
         }
-        let mut text = link.text.clone();
-        while text.len() > limits::WEB_TOKEN_BYTES {
-            text.pop();
+        let text = super::clip(&link.text, limits::WEB_TOKEN_BYTES);
+        if text.len() < link.text.len() {
+            self.truncated = true;
         }
         Some(WebReadLink {
-            text,
+            text: text.to_owned(),
             href: link.href.clone(),
         })
     }
@@ -106,6 +106,9 @@ impl Accumulator {
         (self.lines.join("\n"), self.links, self.truncated)
     }
 }
+
+#[cfg(test)]
+mod clip_tests;
 
 #[cfg(test)]
 mod tests {

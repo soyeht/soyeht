@@ -13,7 +13,7 @@ use crate::{
     },
     writing::{Command as WritingCommand, document},
 };
-use soyeht_protocol::{TextEdit, TextRange, WritingFormatKind, limits::EDITOR_EDIT_BYTES};
+use soyeht_protocol::{TextEdit, TextRange, WritingFormatKind};
 
 impl EditorFile {
     /// Why a text that is not the whole document cannot be edited as a string.
@@ -97,7 +97,7 @@ impl EditorFile {
         } else {
             change.text
         };
-        if text.len() > EDITOR_EDIT_BYTES {
+        if !crate::editor::edit_fits(&text) {
             return Err(Self::TOO_LARGE);
         }
         let caret = document::position_of(after, 0, selection.1);

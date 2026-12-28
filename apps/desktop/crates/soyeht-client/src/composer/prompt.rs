@@ -67,6 +67,13 @@ impl State {
             return Submission::Blank;
         }
         let text = self.slash_catalog(pane_id).prompt(text);
+        if !crate::new_agent::prompt_fits(&text) {
+            self.report(
+                "prompt_too_long",
+                crate::new_agent::Blocker::PromptTooLong.explanation(),
+            );
+            return Submission::Refused;
+        }
         // The engine takes no message during a switch: what is typed stays in the composer.
         if self.is_switching(pane_id) {
             return Submission::Refused;

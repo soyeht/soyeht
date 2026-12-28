@@ -51,6 +51,19 @@ pub(crate) fn at_least(a: &str, b: &str) -> bool {
     }
 }
 
+/// Whether one edit of `text` fits the engine's encoded edit limit.
+/// Short texts cannot exceed it even if every byte escapes, so normal typing avoids encoding.
+pub(crate) fn edit_fits(text: &str) -> bool {
+    if text.len() <= EDITOR_EDIT_BYTES / 6 {
+        return true;
+    }
+    if text.len() > EDITOR_EDIT_BYTES {
+        return false;
+    }
+    serde_json::to_vec(text)
+        .is_ok_and(|encoded| encoded.len().saturating_sub(2) <= EDITOR_EDIT_BYTES)
+}
+
 #[derive(Default)]
 pub struct Editors {
     files: HashMap<String, EditorFile>,
@@ -617,7 +630,7 @@ impl Editors {
             .replace("\r\n", "\n")
             .replace('\r', "\n")
             .replace(page::LF, ending);
-        if text.len() > EDITOR_EDIT_BYTES {
+        if !edit_fits(&text) {
             return Err("The text is too large to paste into the editor.");
         }
         Ok(self.act(pane_id, Action::Paste(text)))
@@ -688,6 +701,8 @@ mod compare_tests;
 mod conflict_tests;
 #[cfg(test)]
 mod delivery_tests;
+#[cfg(test)]
+mod edit_limit_tests;
 #[cfg(test)]
 mod find_tests;
 #[cfg(test)]
