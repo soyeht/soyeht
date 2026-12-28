@@ -8,6 +8,7 @@ struct HarnessLoadStateRow: View {
   enum State: Equatable {
     case loading(String)
     case failed(String)
+    case empty(String)
   }
 
   /// Where the row sits: the Preferences list is raised, a picker's interior is flat.
@@ -49,7 +50,7 @@ struct HarnessLoadStateRow: View {
 
   private var message: String {
     switch state {
-    case .loading(let text), .failed(let text): text
+    case .loading(let text), .failed(let text), .empty(let text): text
     }
   }
 
@@ -84,8 +85,10 @@ struct HarnessListLoadRows: View {
 
   private var listState: HarnessLoadStateRow.State {
     if !client.connected { return .loading("Waiting for the engine…") }
+    if client.harnessesLoading { return .loading("Loading harnesses…") }
     if client.harnessListStalled { return .failed(BackgroundLoad.harnesses.failureText) }
-    return .loading("Loading harnesses…")
+    return .empty(
+      "\(ClientPolicy.harnessesNoneAvailable). \(ClientPolicy.harnessesNoneAvailableHint)")
   }
 
   @ViewBuilder private func failureRow(
