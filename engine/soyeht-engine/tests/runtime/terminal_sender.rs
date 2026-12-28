@@ -567,14 +567,12 @@ fn soyeht_mcp_in_a_terminal_pane_offers_two_tools_and_outside_one_it_offers_none
         ],
     );
     assert_eq!(tool_names(&replies[1]), ["list_agents", "message_agent"]);
-    // Nothing is typed into a terminal pane yet, so the tool does not promise an answer.
+    // The answer is typed into the sender's own pane, and the tool says to wait for it.
     let description = replies[1]["result"]["tools"][1]["description"]
         .as_str()
         .unwrap();
-    assert!(
-        description.contains("no answer will arrive"),
-        "{description}"
-    );
+    let promise = "An answer arrives later as a message of its own";
+    assert!(description.contains(promise), "{description}");
     assert_eq!(
         replies[2]["result"]["structuredContent"]["items"]
             .as_array()
