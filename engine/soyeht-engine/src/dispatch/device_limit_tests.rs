@@ -83,6 +83,7 @@ fn expect_offloaded_invalid(core: &mut Core, local: &str, request: Value) {
         panic!("expected invalid params from missing directory");
     };
     assert_eq!(errors::kind(&error), ErrorKind::InvalidParams);
+    assert!(error.to_string().contains("not there any more"), "{error}");
 }
 
 #[test]

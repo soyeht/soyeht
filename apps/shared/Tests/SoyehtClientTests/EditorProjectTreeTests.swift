@@ -17,7 +17,7 @@ private func listing(_ path: String, _ entries: [(String, Bool)], ignored: Set<S
 }
 
 /// root: src/ (lib.rs, ui/ (view.swift)), README.md
-private func loadedTree() -> EditorProjectTree {
+func loadedTree() -> EditorProjectTree {
   var tree = EditorProjectTree()
   tree.apply(listing("", [("src", true), ("README.md", false)]))
   tree.expand("src")

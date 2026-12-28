@@ -121,6 +121,11 @@ public struct EditorProjectTree: Equatable, Sendable {
   public mutating func setShowIgnored(_ show: Bool) {
     guard show != showIgnored else { return }
     showIgnored = show
+    forgetListings()
+  }
+
+  /// Every folder has to be listed again; the ones that are open stay open.
+  mutating func forgetListings() {
     children = [:]
     truncated = []
   }

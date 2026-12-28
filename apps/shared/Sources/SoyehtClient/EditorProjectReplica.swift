@@ -44,10 +44,7 @@ extension EngineClient {
           }
           return
         }
-        // A folder that disappeared before it was listed simply closes.
-        var tree = projectTree(workspaceId)
-        tree.collapse(directory)
-        editorWorkspace.trees[workspaceId] = tree
+        closeUnreadDirectory(workspaceId, path: directory, error)
       }
     }
     do {
@@ -71,11 +68,28 @@ extension EngineClient {
       do {
         try await loadProjectDirectory(workspaceId, path: path)
       } catch {
-        // A folder that vanished is dropped by its parent's next listing.
         if projectTree(workspaceId).watchedDirectories.contains(path) {
-          editorWorkspace.trees[workspaceId]?.collapse(path)
+          closeUnreadDirectory(workspaceId, path: path, error)
         }
       }
+    }
+  }
+
+  /// Takes what could not be listed out of the panel. A folder that vanished simply closes, as its
+  /// parent's next listing drops it; one the engine cannot read closes and says why. With the
+  /// workspace's own folder gone nothing of it is shown, and its next listing starts afresh.
+  func closeUnreadDirectory(_ workspaceId: String, path: String, _ error: Error) {
+    guard path != EditorProjectTree.root else {
+      if noteMissingWorkspaceFolder(error, workspaceId: workspaceId) {
+        editorWorkspace.trees[workspaceId]?.forgetListings()
+      }
+      return
+    }
+    editorWorkspace.trees[workspaceId]?.collapse(path)
+    if case ClientFailure.remote(let kind, _, _) = error, kind != ErrorKind.not_found.rawValue,
+      kind != ErrorKind.workspace_folder_missing.rawValue
+    {
+      tell(error)
     }
   }
 

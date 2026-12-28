@@ -4,12 +4,11 @@ use crate::{
     dispatch::Outcome,
     errors::{self, Result},
     model,
-    panes::create_offload::FOLDER_LIMIT,
+    panes::{create_offload::FOLDER_LIMIT, folder_is_there},
     ports::StorePort,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{Workspace, WorkspacePaneLayoutEnvelope, event, method};
-use std::path::Path;
 use uuid::Uuid;
 
 pub fn handles(method: &str) -> bool {
@@ -111,14 +110,7 @@ impl Core {
             connection,
             (method::WORKSPACE_CREATE, params),
             FOLDER_LIMIT,
-            move |_| {
-                if Path::new(&path).is_absolute() && Path::new(&path).is_dir() {
-                    return Ok(());
-                }
-                Err(errors::invalid(
-                    "Workspace path must be an existing absolute directory",
-                ))
-            },
+            move |_| folder_is_there(&path),
             |core, connection, params, ()| {
                 core.finish_workspace_create(connection, params)
                     .map(Outcome::Reply)
