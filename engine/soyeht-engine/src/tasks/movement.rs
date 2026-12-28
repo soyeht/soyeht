@@ -83,7 +83,7 @@ impl Core {
                 return Err(error);
             }
         };
-        let refused_attention = self.refused_move_attention(&current)?;
+        let cleared_attention = self.cleared_move_attention(&current, &updated)?;
         let attempt = self.closed_attempt_for_move(&current, &updated, &reason)?;
         let change = TaskHumanMove {
             expected_version: current.version,
@@ -94,9 +94,23 @@ impl Core {
         if let Some(pane) = current.owner_pane_id.as_deref()
             && change.task.owner_pane_id.is_none()
         {
-            return self.move_owned_task(connection, raw, pane, change, refused_attention);
+            return self.move_owned_task(connection, raw, pane, change, cleared_attention);
         }
-        self.persist_human_move(connection, raw, change, refused_attention)
+        self.persist_human_move(connection, raw, change, cleared_attention)
+    }
+
+    fn cleared_move_attention(&self, current: &Task, updated: &Task) -> Result<Vec<AttentionItem>> {
+        let refused = format!("task:{}:move-refused", current.task_id);
+        let clear_blocking = updated.blocking.is_none() || updated.owner_pane_id.is_none();
+        let blocking = clear_blocking.then(|| super::blocking::attention_id(&current.task_id));
+        Ok(agents::attention(&self.store, &current.workspace_id)
+            .map_err(errors::storage)?
+            .into_iter()
+            .filter(|item| {
+                item.attention_id == refused
+                    || blocking.as_deref() == Some(item.attention_id.as_str())
+            })
+            .collect())
     }
 
     fn refused_move_attention(&self, task: &Task) -> Result<Option<AttentionItem>> {
@@ -168,7 +182,7 @@ impl Core {
         raw: &Value,
         pane: &str,
         movement: TaskHumanMove,
-        refused_attention: Option<AttentionItem>,
+        cleared_attention: Vec<AttentionItem>,
     ) -> Result<Value> {
         let mut state = self.agent_state(pane)?;
         let mut saved = self.pane(pane)?.stored.clone();
@@ -178,7 +192,7 @@ impl Core {
             task_human_move: Some(movement),
             ..Changes::default()
         };
-        if let Some(item) = refused_attention {
+        for item in cleared_attention {
             changes.remove_attention.push(item.attention_id);
         }
         // Before the running turn is cancelled, which holds what then waits.
@@ -217,14 +231,16 @@ impl Core {
         connection: &str,
         raw: &Value,
         movement: TaskHumanMove,
-        refused_attention: Option<AttentionItem>,
+        cleared_attention: Vec<AttentionItem>,
     ) -> Result<Value> {
         let result = json!({"task":movement.task});
         let mutation = self.mutate(connection, method::TASK_MOVE, raw, move |change| {
             movement.persist(change)?;
             let mut emitted = movement.events();
-            if let Some(item) = &refused_attention {
-                change.remove_attention(&item.pane_id, &item.attention_id)?;
+            if !cleared_attention.is_empty() {
+                for item in &cleared_attention {
+                    change.remove_attention(&item.pane_id, &item.attention_id)?;
+                }
                 let items = agents::attention_in_change(change, &movement.task.workspace_id)?;
                 emitted.push(crate::model::attention_changed(
                     &movement.task.workspace_id,
@@ -252,5 +268,64 @@ mod tests {
             closing_result(&TaskState::Completed),
             AttemptResult::Completed
         );
+    }
+
+    #[test]
+    fn moving_blocked_task_clears_in_use_blocking_attention_on_both_paths() {
+        let (mut core, directory) = crate::test_panes::core_with_workspace("workspace-1");
+        crate::test_panes::insert_agent_pane(&mut core, &directory, "pane-1", "workspace-1");
+        let (conn, _rx) = crate::test_panes::human_client(&mut core);
+        core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
+        let blocking: soyeht_protocol::Blocking =
+            serde_json::from_value(json!({"kind":"missing_information","reason":"need input"}))
+                .unwrap();
+        StorePort::mutate(&mut core.store, "test", "seed", "seed", |tx| {
+            for (id, owner) in [("A-1", Some("pane-1")), ("A-2", None)] {
+                let mut task = crate::tasks::task_fixture(TaskState::InProgress);
+                task.workspace_id = "workspace-1".into();
+                task.task_id = id.into();
+                task.owner_pane_id = owner.map(str::to_owned);
+                task.blocking = Some(blocking.clone());
+                tx.insert_task(&task)?;
+                if owner.is_some() {
+                    let mut attempt = crate::tasks::rules::tests::attempt_fixture(&task);
+                    attempt.n = task.current_attempt;
+                    attempt.pane_id = "pane-1".into();
+                    tx.insert_attempt("workspace-1", id, &attempt)?;
+                }
+                let item = crate::tasks::blocking::attention(
+                    &task,
+                    "pane-1",
+                    "2026-01-01T00:00:00Z".into(),
+                );
+                agents::save_attention(tx, "workspace-1", &item)?;
+            }
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+        for (id, target, key) in [("A-1", "todo", "m1"), ("A-2", "cancelled", "m2")] {
+            let before = core.store.replay(0).unwrap().0;
+            let raw = json!({
+                "workspaceId":"workspace-1","taskId":id,"state":target,"reason":"moving",
+                "idempotencyKey":key
+            });
+            let params: TaskMoveParams = serde_json::from_value(raw.clone()).unwrap();
+            core.task_move(&conn, &raw, params).unwrap();
+            let changed = core
+                .store
+                .replay(before)
+                .unwrap()
+                .1
+                .into_iter()
+                .filter(|e| e.method == soyeht_protocol::event::ATTENTION_CHANGED)
+                .count();
+            assert_eq!(changed, 1, "expected one attention_changed for {id}");
+        }
+        assert!(
+            agents::attention(&core.store, "workspace-1")
+                .unwrap()
+                .is_empty()
+        );
+        crate::test_paths::remove_after(core, directory);
     }
 }

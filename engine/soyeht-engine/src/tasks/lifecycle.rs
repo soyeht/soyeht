@@ -313,7 +313,7 @@ impl Core {
             change.replace_task(&updated, expected)?;
             change.clear_task_retry(&workspace, &task_id)?;
             if let Some(pane) = &owner {
-                change.remove_attention(pane, &format!("task:{task_id}:blocking"))?;
+                change.remove_attention(pane, &super::blocking::attention_id(&task_id))?;
             }
             let mut emitted = vec![
                 events::unblocked(&updated, &reason),

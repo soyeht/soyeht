@@ -30,9 +30,8 @@ public final class PairingSession {
 
   public func pair(_ text: String, deviceName: String) async throws -> DeviceCredential {
     let link = try PairingLink(text)
-    guard !deviceName.isEmpty, deviceName.utf8.count <= ProtocolLimits.deviceNameBytes else {
-      throw ClientFailure.invalidFrame
-    }
+    let deviceName = deviceName.utf8Prefix(ProtocolLimits.deviceNameBytes)
+    guard !deviceName.isEmpty else { throw ClientFailure.invalidFrame }
     let identity = PairingIdentity()
     fingerprint = identity.fingerprint
     // A link of an engine that takes the window's id gets the id and never the code.

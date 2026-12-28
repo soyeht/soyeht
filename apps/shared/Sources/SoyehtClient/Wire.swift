@@ -14,6 +14,8 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
   /// The client's own line of requests waiting for the engine is full (`ClientPolicy.capsRequestsQueued`):
   /// the request was never sent.
   case requestLineFull(String)
+  /// Outgoing data exceeds a protocol limit and was not sent; the message says what to shorten.
+  case outgoingLimit(String)
   case editorCommand(String)
   case webHost(ErrorKind, String)
   case remote(String, String, retryAfterSec: UInt32? = nil)
@@ -59,6 +61,7 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     case .unsupportedProtocolVersion: ClientPolicy.updateSoyeht
     case .requestLineFull:
       "Too many requests are waiting for the engine. Try again in a moment."
+    case .outgoingLimit(let message): message
     case .editorCommand(let message): message
     case .webHost(_, let message): message
     case .remote(_, let message, _): message
@@ -68,6 +71,10 @@ public enum ClientFailure: Error, LocalizedError, Sendable {
     case .engine(.sameEngine): ClientPolicy.machineSameEngine
     }
   }
+
+  static let tooLargeToSend = "This is too large to send."
+  static let tooManyFiles =
+    "At most \(ProtocolLimits.promptAttachments) files and page elements can be sent at once."
 }
 
 extension JsonValue {
@@ -468,13 +475,20 @@ struct WirePayload {
   let attachments: [WebHostAttachment]
 
   func frames(maxAttachments: Int = ProtocolLimits.promptAttachments) throws -> [Frame] {
-    guard attachments.count <= maxAttachments else { throw ClientFailure.invalidFrame }
+    guard attachments.count <= maxAttachments else {
+      throw ClientFailure.outgoingLimit(
+        maxAttachments == ProtocolLimits.promptAttachments
+          ? ClientFailure.tooManyFiles : ClientFailure.tooLargeToSend)
+    }
     var frames: [Frame] = []
+    let maxAttachmentBytes = max(
+      ProtocolLimits.promptAttachmentBytes, ProtocolLimits.webScreenshotBytes)
     for attachment in attachments {
+      guard attachment.bytes.count <= maxAttachmentBytes else {
+        throw ClientFailure.outgoingLimit(ClientFailure.tooLargeToSend)
+      }
       guard !attachment.bytes.isEmpty,
         attachment.reference.bytes == String(attachment.bytes.count),
-        attachment.bytes.count
-          <= max(ProtocolLimits.promptAttachmentBytes, ProtocolLimits.webScreenshotBytes),
         let uuid = UUID(uuidString: attachment.reference.attachmentId),
         uuid.uuidString.lowercased() == attachment.reference.attachmentId
       else { throw ClientFailure.invalidFrame }
@@ -490,9 +504,29 @@ struct WirePayload {
       } while offset < attachment.bytes.count
     }
     let json = try JSONEncoder().encode(message)
-    guard json.count <= ProtocolLimits.jsonBytes else { throw ClientFailure.invalidFrame }
+    guard json.count <= ProtocolLimits.jsonBytes else {
+      throw ClientFailure.outgoingLimit(ClientFailure.tooLargeToSend)
+    }
     frames.append(Frame(kind: FrameKind.json, payload: json))
     return frames
+  }
+}
+
+extension String {
+  /// The longest prefix of whole characters whose UTF-8 encoding is at most `maxBytes` bytes.
+  public func utf8Prefix(_ maxBytes: Int) -> String {
+    guard maxBytes > 0 else { return "" }
+    guard utf8.count > maxBytes else { return self }
+    var end = startIndex
+    var used = 0
+    while end < endIndex {
+      let next = index(after: end)
+      let size = utf8.distance(from: end, to: next)
+      if used + size > maxBytes { break }
+      used += size
+      end = next
+    }
+    return String(self[..<end])
   }
 }
 

@@ -34,16 +34,25 @@ public struct EditorEditRefusal: Equatable, Sendable {
     self.offersDiscard = offersDiscard
   }
 
-  /// Nil when `error` is not an answer of the engine: a connection that ends and an answer that
-  /// does not come refuse nothing.
+  /// Nil when `error` is neither an engine refusal nor a local size limit: a lost connection or
+  /// unanswered request refuses nothing.
   init?(_ error: any Error) {
-    guard case ClientFailure.remote(let name, let words, _) = error else { return nil }
-    let kind = ErrorKind(rawValue: name)
-    offersRetry = kind != .stale_version && kind != .not_found
-    offersDiscard = true
-    reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
-    let advice = offersRetry ? ClientPolicy.editorEditsPausedRetry : ClientPolicy.editorEditsPaused
-    text = Self.paused(reason, advice)
+    switch error {
+    case ClientFailure.remote(let name, let words, _):
+      let kind = ErrorKind(rawValue: name)
+      offersRetry = kind != .stale_version && kind != .not_found
+      offersDiscard = true
+      reason = kind == .stale_version ? ClientPolicy.editorEditsStale : words
+      let advice =
+        offersRetry ? ClientPolicy.editorEditsPausedRetry : ClientPolicy.editorEditsPaused
+      text = Self.paused(reason, advice)
+    case ClientFailure.outgoingLimit(let words):
+      offersRetry = false
+      offersDiscard = true
+      reason = words
+      text = Self.paused(words, ClientPolicy.editorEditsPaused)
+    default: return nil
+    }
   }
 }
 
@@ -325,6 +334,12 @@ extension EngineClient {
     fileId: String, baseRevision: String, edits: [TextEdit], key: String
   ) async throws -> FileWriteResult {
     guard let actor = connectionActor else { throw ClientFailure.disconnected }
+    // Check UTF-8 bytes of inserted text before encoding so oversized pastes pause with Discard
+    // instead of failing frame limits, without encoding normal keystrokes twice.
+    let editBytes = edits.reduce(0) { $0 + $1.text.utf8.count }
+    guard editBytes <= ProtocolLimits.editorEditBytes else {
+      throw ClientFailure.outgoingLimit(ClientFailure.tooLargeToSend)
+    }
     return try await request(
       .fileWrite,
       .encoded(

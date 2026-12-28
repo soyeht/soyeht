@@ -14,15 +14,22 @@ use self::{
     rules::{Pane, Rect},
 };
 use crate::{app::Setup, assets::Assets, fonts, workbench::Workbench};
-use gpui::{Context, HeadlessAppContext, Pixels, Size, Window, WindowHandle, px, size};
+use gpui::{
+    Context, HeadlessAppContext, Pixels, PlatformTextSystem, Size, Window, WindowHandle, px, size,
+};
 use soyeht_protocol::{WorkspacePaneLayoutAxis as Axis, WorkspacePaneLayoutNode as Node};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// The device pixels to a point of the headless window (GPUI's test window uses two).
 const SCALE: f32 = 2.0;
 
 /// The most frames drawn while the layout settles (a list measures its rows a few at a time).
 const SETTLE: usize = 12;
+
+/// The text system of every window of the audit. A platform keeps a thread and open files until
+/// the process ends, and one per window reached the limit of open files of a Linux process.
+static TEXT: LazyLock<Arc<dyn PlatformTextSystem>> =
+    LazyLock::new(|| gpui_platform::current_platform(true).text_system());
 
 /// One window of the audit, drawn headless.
 struct Render {
@@ -34,14 +41,11 @@ struct Render {
 impl Render {
     /// A window of `width` by `height` points on what `setup` says.
     fn open(setup: Setup, (width, height): (f32, f32)) -> Result<Render, String> {
-        let platform = gpui_platform::current_platform(true);
-        let reader = Reader::new(platform.text_system(), SCALE);
+        let reader = Reader::new(TEXT.clone(), SCALE);
         let for_window = reader.another();
-        let mut cx = HeadlessAppContext::with_platform(
-            platform.text_system(),
-            Arc::new(Assets),
-            move || Some(Box::new(for_window.another())),
-        );
+        let mut cx = HeadlessAppContext::with_platform(TEXT.clone(), Arc::new(Assets), move || {
+            Some(Box::new(for_window.another()))
+        });
         cx.update(|app| {
             fonts::register(app);
             crate::app::bind_keys(app);

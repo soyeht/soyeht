@@ -121,7 +121,8 @@ extension AvatarPaneHost {
   @ObservationIgnored private var loop: VoiceLoopController?
   @ObservationIgnored private var mode = AvatarPaneMode.off
   @ObservationIgnored private var voiceSettings: AvatarVoiceSettings?
-  @ObservationIgnored private var stageShown = false
+  /// The views that show the stage: when a pane moves, the new view arrives before the old leaves.
+  @ObservationIgnored private var stageViewers: Set<UUID> = []
   @ObservationIgnored private var closed = false
   /// The read epoch the last look saw, none before the first look.
   @ObservationIgnored private var epoch: AvatarReadEpoch?
@@ -227,11 +228,13 @@ extension AvatarPaneHost {
     (voiceNotice, conversationNotice) = (nil, nil)
   }
 
+  /// The viewer of a client that shows the stage in one place.
+  public static let onlyViewer = UUID()
+
   /// The stage is shown or not: a stage that is not shown does not read the replies aloud.
-  public func setStageShown(_ shown: Bool) {
-    guard stageShown != shown else { return }
-    stageShown = shown
-    reconcile()
+  public func setStageShown(_ shown: Bool, viewer: UUID = onlyViewer) {
+    let changed = shown ? stageViewers.insert(viewer).inserted : stageViewers.remove(viewer) != nil
+    if changed { reconcile() }
   }
 
   /// The person pressed the key or clicked to stop the avatar.
@@ -259,7 +262,7 @@ extension AvatarPaneHost {
       closed
       ? AvatarPaneMode.off
       : AvatarPaneRule.mode(
-        voiceOn: voiceOn, speakReplies: speakReplies, stageShown: stageShown)
+        voiceOn: voiceOn, speakReplies: speakReplies, stageShown: !stageViewers.isEmpty)
     guard wanted != mode else { return }
     loop?.stop()
     mode = wanted

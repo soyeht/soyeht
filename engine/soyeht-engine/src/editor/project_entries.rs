@@ -283,20 +283,16 @@ impl Core {
             Ok((result, events))
         })?;
         if !mutation.repeated {
-            let mut changed_language = Vec::new();
-            for file in files {
-                if self
-                    .editor
-                    .stored(&file.file_id)
-                    .is_ok_and(|before| before.language != file.language)
-                {
-                    changed_language.push(file.file_id.clone());
-                }
-                self.track_language_file(&file);
-                self.editor.replace(file, now);
+            let mut moved_ids = Vec::with_capacity(files.len());
+            for file in &files {
+                moved_ids.push(file.file_id.clone());
+                self.editor.replace(file.clone(), now);
             }
-            // The server of the old language has lost these files.
-            crate::languages::parking::files_left(self, &changed_language);
+            // Close old URIs and fail requests waiting on the old path before opening the new ones.
+            crate::languages::parking::files_left(self, &moved_ids);
+            for file in &files {
+                self.track_language_file(file);
+            }
             for pane in panes {
                 if let Some(running) = self.panes.get_mut(&pane.pane.pane_id) {
                     running.stored = pane;
@@ -356,6 +352,15 @@ impl Core {
             let mutation = deletion.caller.mutate(self, |_| Ok((result, Vec::new())))?;
             return Ok(mutation.result);
         }
+        let mut workspace = match model::workspace(&self.store, workspace_id) {
+            Ok(workspace) => workspace,
+            // The workspace closed while the delete ran; record the result and receipt only.
+            Err(errors::Error::NotFound(_)) => {
+                let mutation = deletion.caller.mutate(self, |_| Ok((result, Vec::new())))?;
+                return Ok(mutation.result);
+            }
+            Err(error) => return Err(error),
+        };
         let mut open = self.live_files_under(workspace_id, &deletion.path)?;
         open.retain(|file| {
             let drafted = self
@@ -364,17 +369,23 @@ impl Core {
                 .is_ok_and(|current| current.draft_text.is_some());
             !drafted && self.refuse_open_writing(std::slice::from_ref(file)).is_ok()
         });
-        let mut workspace = model::workspace(&self.store, workspace_id)?;
+        let closing_ids: Vec<&str> = open
+            .iter()
+            .filter_map(|file| file.pane_id.as_deref())
+            .filter(|pane_id| self.panes.get(*pane_id).is_some_and(|p| !p.stored.closed))
+            .collect();
+        let other_editors = self.remaining_editor_panes(workspace_id, &closing_ids);
         let mut layout_changed = false;
         let mut closing = Vec::new();
         let mut events = Vec::new();
-        for pane_id in open.iter().filter_map(|file| file.pane_id.as_deref()) {
+        for pane_id in closing_ids {
             let Some(running) = self.panes.get(pane_id).filter(|pane| !pane.stored.closed) else {
                 continue;
             };
             let mut saved = running.stored.clone();
             saved.closed = true;
-            if let Some(layout) = crate::workspace_layout::removing_pane(&workspace.layout, pane_id)
+            if let Some(layout) =
+                crate::workspace_layout::closing_pane(&workspace.layout, pane_id, &other_editors)
             {
                 workspace.layout = layout;
                 layout_changed = true;

@@ -61,6 +61,18 @@ impl State {
         self.avatar_sheet = None;
     }
 
+    /// Closes the avatar screen when its workspace is no longer open.
+    pub(super) fn close_avatar_settings_if_missing(&mut self) {
+        if self.avatar_sheet.as_ref().is_some_and(|sheet| {
+            !self
+                .workspaces
+                .iter()
+                .any(|w| w.workspace_id == sheet.workspace_id)
+        }) {
+            self.avatar_sheet = None;
+        }
+    }
+
     /// Changes the screen's draft: `edit` gets the sheet and what it decides from.
     pub fn edit_avatar_settings(
         &mut self,

@@ -35,10 +35,6 @@ fn clear_companions(node: &mut WorkspacePaneLayoutNode) {
     }
 }
 
-pub fn removing_pane(layout: &Value, pane_id: &str) -> Option<Value> {
-    closing_pane(layout, pane_id, &[])
-}
-
 /// Updates `layout` when `pane_id` closes. When `pane_id` stands for the editor area and another
 /// editor tab remains open, swaps in that tab so the area keeps its position and weight.
 pub fn closing_pane(layout: &Value, pane_id: &str, other_editors: &[&str]) -> Option<Value> {
@@ -606,14 +602,14 @@ mod tests {
         });
 
         assert_eq!(
-            removing_pane(&layout, "closed"),
+            closing_pane(&layout, "closed", &[]),
             Some(json!({
                 "version":2,
                 "mode":"custom",
                 "tree":{"paneId":"open","kind":"terminal"}
             }))
         );
-        assert_eq!(removing_pane(&layout, "absent"), None);
+        assert_eq!(closing_pane(&layout, "absent", &[]), None);
     }
 
     #[test]
@@ -632,13 +628,13 @@ mod tests {
             }
         });
 
-        let without_other = removing_pane(&layout, "other").unwrap();
+        let without_other = closing_pane(&layout, "other", &[]).unwrap();
         assert_eq!(
             without_other["tree"]["companion"],
             json!({"writingPaneId":"writing","agentPaneId":"agent"})
         );
 
-        let without_agent = removing_pane(&layout, "agent").unwrap();
+        let without_agent = closing_pane(&layout, "agent", &[]).unwrap();
         assert!(without_agent["tree"].get("companion").is_none());
     }
 }

@@ -175,6 +175,66 @@ fn what_an_edit_makes_a_stopped_server_forget_is_stored_and_once() {
     assert!(stored(&core).get(&key).unwrap().diagnostics.is_empty());
 }
 
+#[tokio::test]
+async fn renaming_same_language_file_while_in_use_closes_old_lsp_document_and_fails_waiters() {
+    let mut fixture =
+        crate::editor::test_fixture::EditorFixture::new(&[("main.rs", "fn main() {}\n")]).await;
+    let file_id = fixture.open("main.rs", false)["file"]["fileId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let root = crate::project_trust::root_of(&fixture.project().to_string_lossy());
+    let mut server = Server::new(&fixture.workspace_id, &root, EditorLanguage::Rust)
+        .unwrap()
+        .with_trust(false);
+    let (old_uri, new_uri) = (
+        file_uri(Path::new(&root), "main.rs").unwrap(),
+        file_uri(Path::new(&root), "moved.rs").unwrap(),
+    );
+    server.state = LspState::Ready;
+    server.instance_id = Some("lsp-1".into());
+    server.documents.insert(
+        old_uri.clone(),
+        crate::languages::state::OpenDocument {
+            file_id: file_id.clone(),
+            revision: 1,
+            generation: server.generation,
+        },
+    );
+    server.requests.insert(
+        "ctx-1".into(),
+        crate::languages::state::Query {
+            kind: soyeht_lsp::RequestKind::Symbols,
+            file_id,
+            revision: 1,
+            uri: old_uri.clone(),
+            position: None,
+            mutation: None,
+        },
+    );
+    let key_id = fixture.core.languages.insert(server).unwrap();
+    let waiter = crate::model::Waiter {
+        connection: fixture.connection.clone(),
+        request_id: json!(501),
+        method: "file.symbols".into(),
+    };
+    fixture
+        .core
+        .language_waiters
+        .insert("ctx-1".into(), vec![waiter]);
+    let ws = fixture.workspace_id.clone();
+    let params = json!({"workspaceId":ws,"from":"main.rs","to":"moved.rs","idempotencyKey":"r1"});
+    fixture.call("project.entry.rename", params);
+    let server = fixture.core.languages.get(&key_id).unwrap();
+    assert!(!server.documents.contains_key(&old_uri) && server.documents.contains_key(&new_uri));
+    assert!(server.requests.is_empty() && fixture.core.language_waiters.is_empty());
+    assert!(
+        waiting(&fixture.core, &key_id)
+            .iter()
+            .any(|(m, d, _)| m == "didClose" && d == "main.rs")
+    );
+}
+
 #[test]
 fn writes_past_the_limit_with_no_link_are_dropped_and_the_next_link_starts_the_server_again() {
     let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
