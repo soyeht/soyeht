@@ -92,21 +92,10 @@ fn names(service: &Service<FakeEngine>) -> Vec<String> {
 fn a_terminal_pane_can_look_up_and_message_agents_and_nothing_else() {
     let mut service = Service::terminal(agent_engine());
     assert_eq!(names(&service), ["list_agents", "message_agent"]);
-    // The pane cannot receive yet: the tool does not promise an answer, and the pane's own
-    // description (below) does.
+    // A held message does not arrive, so whoever sends one is told to say it itself.
     let listed = service.list();
-    let description = listed["tools"][1]["description"].as_str().unwrap();
-    assert!(
-        description.contains("no answer will arrive"),
-        "{description}"
-    );
-    let pane = Service::new(agent_engine(), context(false)).list();
-    let pane_description = pane["tools"][1]["description"].as_str().unwrap();
-    assert!(!pane_description.contains("no answer will arrive"));
-    // Nothing types a message into a terminal yet, so whoever sends one is told to say it itself.
-    let looked_up = pane["tools"][0]["description"].as_str().unwrap();
-    let instructions = crate::server::terminal_instructions();
-    for text in [description, pane_description, looked_up, &instructions] {
+    for tool in [&listed["tools"][0], &listed["tools"][1]] {
+        let text = tool["description"].as_str().unwrap();
         assert!(text.contains("tell the person yourself"), "{text}");
     }
 
