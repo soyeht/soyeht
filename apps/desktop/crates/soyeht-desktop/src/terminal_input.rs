@@ -212,8 +212,10 @@ impl Workbench {
         {
             return;
         }
-        if event.pressed_button != Some(MouseButton::Left) {
-            return self.end_terminal_selection(pane_id, cx);
+        match event.pressed_button {
+            Some(MouseButton::Left) => {}
+            Some(_) => return,
+            None => return self.end_terminal_selection(pane_id, cx),
         }
         let Some(at) = self.terminal_cell(pane_id, event.position) else {
             return;
@@ -243,7 +245,7 @@ impl Workbench {
         }
     }
 
-    fn end_terminal_selection(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+    pub(crate) fn end_terminal_selection(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         if self
             .panes
             .get(pane_id)
@@ -379,27 +381,17 @@ impl Workbench {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(pane_id) = self.focused_editor() {
-            self.editor_action(&pane_id, EditorAction::Copy, cx);
+        let Some(pane) = self.stage_focused_pane() else {
+            cx.propagate();
             return;
-        }
-        if self
-            .state
-            .focused_pane()
-            .is_some_and(|pane| pane.mode == PaneMode::Agent)
-            && self.copy_transcript(cx)
-        {
-            return;
-        }
-        let terminal = self
-            .state
-            .focused_pane()
-            .filter(|pane| pane.mode == PaneMode::Terminal)
-            .map(|pane| pane.pane_id.clone());
-        match terminal {
-            Some(pane_id) => self.copy_terminal(&pane_id, cx),
+        };
+        let (mode, pane_id) = (pane.mode.clone(), pane.pane_id.clone());
+        match mode {
+            PaneMode::Editor => self.editor_action(&pane_id, EditorAction::Copy, cx),
+            PaneMode::Agent if self.copy_transcript(cx) => {}
+            PaneMode::Terminal => self.copy_terminal(&pane_id, cx),
             // Another kind of pane keeps the key for its own copy.
-            None => cx.propagate(),
+            _ => cx.propagate(),
         }
     }
 

@@ -42,6 +42,8 @@ pub enum ProseEvent {
     Keep,
     /// The keys that give up what the engine refused were pressed while the text takes no edit.
     Discard,
+    /// A file from this computer was pasted into a remote document (contract 22, section 7).
+    FileRefused,
 }
 
 impl EventEmitter<ProseEvent> for ComposerField {}
@@ -90,6 +92,8 @@ pub(super) struct Prose {
     drawn: Option<(u64, Looks)>,
     /// The text is the page of a screenplay: the style of each of its lines.
     page: Option<Vec<LineStyle>>,
+    /// The document lives on another machine, so local file paths must not be pasted into it.
+    remote: bool,
 }
 
 /// Where the pane around a field of prose scrolls to, to show the caret.
@@ -135,9 +139,34 @@ impl ComposerField {
                 reveal: false,
                 drawn: None,
                 page: None,
+                remote: false,
             }),
             ..Self::new(palette, cx)
         }
+    }
+
+    /// Marks this prose field as editing a document on another machine.
+    pub fn set_remote(&mut self, remote: bool) {
+        if let Some(prose) = &mut self.prose {
+            prose.remote = remote;
+        }
+    }
+
+    /// Refuses files from this computer pasted into a remote document (contract 22, section 7).
+    pub(super) fn refuse_pasted_files(
+        &self,
+        item: &gpui::ClipboardItem,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let has_files = item
+            .entries()
+            .iter()
+            .any(|entry| matches!(entry, gpui::ClipboardEntry::ExternalPaths(_)));
+        if has_files && self.prose.as_ref().is_some_and(|prose| prose.remote) {
+            cx.emit(ProseEvent::FileRefused);
+            return true;
+        }
+        false
     }
 
     /// A field for the page of a screenplay: prose with no Markdown looks, whose lines are drawn
@@ -345,5 +374,83 @@ mod tests {
         for keys in ["shift-enter", "shift-tab", "ctrl-enter", "alt-tab", "a"] {
             assert_eq!(pressed(keys), None, "{keys}");
         }
+    }
+
+    #[gpui::test]
+    fn pasting_files_attaches_only_when_allowed_and_refuses_remote_prose(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::composer_field::{ComposerEvent, new_field};
+        use gpui::{AppContext, ClipboardEntry, ClipboardItem, ExternalPaths};
+        use std::{cell::Cell, path::PathBuf, rc::Rc};
+
+        let palette = crate::theme::ThemeName::DEFAULT.palette();
+        let file = ClipboardEntry::ExternalPaths(ExternalPaths(
+            [PathBuf::from("/local/note.txt")].into_iter().collect(),
+        ));
+        let text = ClipboardItem::new_string("note.txt".into())
+            .entries
+            .pop()
+            .unwrap();
+        let item = ClipboardItem {
+            entries: vec![file, text],
+        };
+
+        let plain = cx.update(|cx| new_field(palette, cx));
+        let (attached, refused) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(false)));
+        let (a_flag, r_flag) = (Rc::clone(&attached), Rc::clone(&refused));
+        let remote = cx.new(|cx| {
+            let mut field =
+                ComposerField::prose(palette, |_, _| Vec::new(), ScrollHandle::new(), cx);
+            field.set_remote(true);
+            field
+        });
+        cx.update(|cx| {
+            cx.subscribe(&plain, move |_, e: &ComposerEvent, _| {
+                if *e == ComposerEvent::Attach {
+                    a_flag.set(true);
+                }
+            })
+            .detach();
+            cx.subscribe(&remote, move |_, e: &ProseEvent, _| {
+                if *e == ProseEvent::FileRefused {
+                    r_flag.set(true);
+                }
+            })
+            .detach();
+            cx.write_to_clipboard(item);
+        });
+        plain.update(cx, |field, cx| field.paste(cx));
+        cx.read(|cx| assert_eq!(plain.read(cx).draft().text(), "note.txt"));
+        assert!(!attached.get());
+
+        plain.update(cx, |field, cx| {
+            field.clear(cx);
+            field.allow_attachments();
+            field.paste(cx);
+        });
+        assert!(attached.get() && cx.read(|cx| plain.read(cx).draft().text().is_empty()));
+
+        remote.update(cx, |field, cx| field.paste(cx));
+        assert!(refused.get() && cx.read(|cx| remote.read(cx).draft().text().is_empty()));
+    }
+
+    #[gpui::test]
+    fn cutting_in_a_secret_field_keeps_the_text_and_clipboard(cx: &mut gpui::TestAppContext) {
+        let palette = crate::theme::ThemeName::DEFAULT.palette();
+        let field = cx.update(|cx| crate::composer_field::new_secret_field(palette, cx));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".into()));
+        field.update(cx, |field, cx| {
+            field.insert("token", cx);
+            field.draft.select_all();
+            field.cut(cx);
+        });
+        cx.read(|cx| {
+            assert_eq!(field.read(cx).draft().text(), "token");
+            assert_eq!(
+                cx.read_from_clipboard().and_then(|c| c.text()).as_deref(),
+                Some("keep")
+            );
+        });
     }
 }
