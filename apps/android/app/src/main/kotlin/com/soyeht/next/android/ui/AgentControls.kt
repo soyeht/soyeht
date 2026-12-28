@@ -101,7 +101,7 @@ private fun MenuText(
         Row(
             Modifier
                 .defaultMinSize(minHeight = metrics.controlHeight.dp)
-                .clickable(onClickLabel = label) { if (enabled) { onOpen(); open = true } },
+                .clickable(enabled = enabled, onClickLabel = label) { onOpen(); open = true },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(com.soyeht.next.android.theme.Composer.chipSpacing.dp),
         ) {

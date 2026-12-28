@@ -35,6 +35,8 @@ sealed interface ModelState {
 
     data object Downloading : ModelState
 
+    data object Removing : ModelState
+
     data object Installed : ModelState
 
     /** The last [step] failed; what failed is logged by its kind, never its message. */
@@ -200,8 +202,8 @@ class Handwriting(
 
     /** The person removed the model: the recognizer is closed and the files go. */
     fun remove() {
-        if (!active) return
-        state = ModelState.Checking
+        if (!active || state == ModelState.Removing) return
+        state = ModelState.Removing
         launchStep(Step.Remove) { engine, wanted ->
             closeReader()
             engine.delete(wanted)
