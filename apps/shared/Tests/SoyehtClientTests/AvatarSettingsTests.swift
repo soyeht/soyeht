@@ -515,3 +515,25 @@ private func binding(
   try await client.avatars.delete("a1", through: client)
   #expect(client.avatars.avatars.map(\.avatarId) == ["a2"])
 }
+
+@MainActor @Test func avatarNameAndPersonaLimitsCountAndCutUnicodeScalars() async {
+  let bench = Bench(bound: binding())
+  let pair = "e\u{0301}"
+  let overName = String(repeating: pair, count: ProtocolLimits.avatarNameChars / 2 + 1)
+  #expect(overName.count <= ProtocolLimits.avatarNameChars)
+  bench.model.name = overName
+  #expect(bench.model.blocker == .nameTooLong)
+
+  let overPersona = String(repeating: pair, count: ProtocolLimits.avatarPersonaChars / 2 + 1)
+  #expect(overPersona.count <= ProtocolLimits.avatarPersonaChars)
+  bench.model.name = "Maya"
+  bench.model.persona = overPersona
+  #expect(bench.model.blocker == .personaTooLong)
+
+  await bench.model.intake.choose(
+    data: encodedImage(width: 40, height: 40), suggestedName: overName)
+  #expect(bench.model.intake.name.unicodeScalars.count == ProtocolLimits.avatarNameChars)
+  #expect(bench.model.intake.blocker == nil)
+  bench.model.intake.name = overName
+  #expect(bench.model.intake.blocker != nil)
+}

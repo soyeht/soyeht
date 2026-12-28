@@ -1,4 +1,5 @@
 #if os(macOS)
+  import SoyehtProtocol
   import Testing
 
   @testable import SoyehtClient
@@ -13,5 +14,18 @@
     let wire = try await server.openedWire()
     defer { wire.close() }
     try await expectTheCloseReason(of: wire, whileItReads: whileItReads)
+  }
+
+  @Test func outgoingFrameOverLimitThrowsOutgoingLimitWithoutRetry() {
+    let big = String(repeating: "x", count: ProtocolLimits.jsonBytes)
+    let payload = WirePayload(message: .object(["text": .string(big)]), attachments: [])
+    #expect {
+      try payload.frames()
+    } throws: { error in
+      guard case ClientFailure.outgoingLimit(let message) = error else { return false }
+      return message == "This is too large to send."
+    }
+    let failure = ClientFailure.outgoingLimit("Too big")
+    #expect(!failure.canRetry && !failure.isTransient)
   }
 #endif

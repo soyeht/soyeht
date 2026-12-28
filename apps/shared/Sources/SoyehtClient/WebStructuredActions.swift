@@ -121,9 +121,9 @@
     ) -> JsonValue {
       .object([
         "navigationGeneration": .string(String(generation)),
-        "title": .string(String((webView.title ?? "").prefix(ProtocolLimits.webTitleBytes))),
+        "title": .string((webView.title ?? "").utf8Prefix(ProtocolLimits.webTitleBytes)),
         "url": .string(
-          String((webView.url?.absoluteString ?? "").prefix(ProtocolLimits.webFieldBytes))),
+          (webView.url?.absoluteString ?? "").utf8Prefix(ProtocolLimits.webFieldBytes)),
         "nodes": .array(nodes), "truncated": .bool(truncated),
       ])
     }
@@ -175,6 +175,7 @@
       """#
 
     fileprivate static let snapshotScript = #"""
+      \#(WebScriptBounds.utf8Prefix)
       const visible = element => {
         const style = getComputedStyle(element);
         const rect = element.getBoundingClientRect();
@@ -185,14 +186,14 @@
         SELECT:"combobox", TEXTAREA:"textbox", SUMMARY:"button", H1:"heading", H2:"heading",
         H3:"heading", H4:"heading", H5:"heading", H6:"heading", LABEL:"label"
       }[element.tagName] || element.tagName.toLowerCase());
-      const textOf = (element, limit) => String(element.getAttribute("aria-label") ||
-        element.alt || element.title || element.placeholder || element.innerText || "").trim().slice(0, limit);
-      const stateOf = element => [
+      const textOf = (element, limit) => utf8Prefix(String(element.getAttribute("aria-label") ||
+        element.alt || element.title || element.placeholder || element.innerText || "").trim(), limit);
+      const stateOf = element => utf8Prefix([
         element.disabled ? "disabled" : "",
         element.checked === true ? "checked" : "",
         element.selected === true ? "selected" : "",
         element.getAttribute("aria-expanded") ? `expanded=${element.getAttribute("aria-expanded")}` : ""
-      ].filter(Boolean).join(" ").slice(0, \#(ProtocolLimits.webLabelBytes));
+      ].filter(Boolean).join(" "), \#(ProtocolLimits.webLabelBytes));
       const candidates = Array.from(document.querySelectorAll(
         "a,button,input,select,textarea,summary,[role],[aria-label],h1,h2,h3,h4,h5,h6,label"));
       const eligible = candidates.filter(element => visible(element) && (textOf(element, \#(ProtocolLimits.webLabelBytes)) ||
@@ -208,8 +209,8 @@
         let parent = element.parentElement;
         while (parent && !refs.has(parent)) parent = parent.parentElement;
         const rect = element.getBoundingClientRect();
-        const value = "value" in element ? String(element.value).slice(0, \#(ProtocolLimits.webFieldBytes)) : null;
-        return {ref, role:roleOf(element).slice(0,\#(ProtocolLimits.webTokenBytes)), name:textOf(element,\#(ProtocolLimits.webLabelBytes)),
+        const value = "value" in element ? utf8Prefix(element.value, \#(ProtocolLimits.webFieldBytes)) : null;
+        return {ref, role:utf8Prefix(roleOf(element),\#(ProtocolLimits.webTokenBytes)), name:textOf(element,\#(ProtocolLimits.webLabelBytes)),
           state:stateOf(element), value,
           rect:{x:Math.max(-2147483648,Math.min(2147483647,Math.round(rect.x))),
             y:Math.max(-2147483648,Math.min(2147483647,Math.round(rect.y))),

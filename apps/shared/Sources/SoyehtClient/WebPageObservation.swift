@@ -222,8 +222,8 @@
           try { webkit.messageHandlers[__HANDLER__].postMessage(JSON.stringify(value)); } catch (_) {}
         };
         const at = () => new Date().toISOString();
-        const bounded = (value, limit) => new TextDecoder().decode(
-          new TextEncoder().encode(String(value)).slice(0, limit));
+        \#(WebScriptBounds.utf8Prefix)
+        const bounded = utf8Prefix;
         const text = value => {
           try {
             if (typeof value === "string") return bounded(value, 2048);

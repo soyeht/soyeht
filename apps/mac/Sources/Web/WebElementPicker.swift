@@ -40,8 +40,8 @@ private struct PickedMetadata: Decodable {
     else { return nil }
     return WebElementSelection(
       package: WebElementPackage(
-        url: String(url.prefix(ProtocolLimits.webFieldBytes)),
-        title: String((webView.title ?? "").prefix(ProtocolLimits.webTitleBytes)),
+        url: url.utf8Prefix(ProtocolLimits.webFieldBytes),
+        title: (webView.title ?? "").utf8Prefix(ProtocolLimits.webTitleBytes),
         elements: elements),
       images: images)
   }

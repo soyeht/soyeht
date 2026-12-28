@@ -215,6 +215,16 @@ struct EditorNavigationPalette: View {
     return EditorCommand.allCases.filter { fuzzyContains($0.title + " " + $0.hint, query) }
   }
 
+  /// Lists `found`, and says so when the engine or this list left some out.
+  private func show(_ found: [[FileSearchMatch]]) {
+    let limit = ProtocolLimits.editorSearchResults
+    let all = found.flatMap { $0 }
+    matches = Array(all.prefix(limit))
+    if all.count > limit || found.contains(where: { $0.count >= limit }) {
+      status = "Showing the first \(limit) matches."
+    }
+  }
+
   private func updateResults() async {
     matches = []
     symbols = []
@@ -225,13 +235,12 @@ struct EditorNavigationPalette: View {
       guard !Task.isCancelled else { return }
       switch activeMode {
       case .files:
-        matches = try await search(workspaceId, scope: .path)
+        show([try await search(workspaceId, scope: .path)])
       case .project:
-        matches = try await search(workspaceId, scope: .content)
+        show([try await search(workspaceId, scope: .content)])
       case .everywhere:
-        let pathMatches = try await search(workspaceId, scope: .path)
-        let contentMatches = try await search(workspaceId, scope: .content)
-        matches = Array((pathMatches + contentMatches).prefix(ProtocolLimits.editorSearchResults))
+        let paths = try await search(workspaceId, scope: .path)
+        show([paths, try await search(workspaceId, scope: .content)])
         // File matches stay listed; a symbol failure shows in the status line.
         symbols = try await matchingSymbols()
       case .commands, .line: return

@@ -1,4 +1,5 @@
 import SoyehtProtocol
+import SoyehtWatchRelay
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -271,7 +272,7 @@ struct AvatarPersonaSection: View {
         .accessibilityLabel("Persona")
         .accessibilityIdentifier("avatar-persona")
       HStack {
-        Text("\(model.persona.count) of \(ProtocolLimits.avatarPersonaChars)")
+        Text("\(WatchText.length(model.persona)) of \(ProtocolLimits.avatarPersonaChars)")
           .font(style.captionFont).foregroundStyle(style.secondary)
         Spacer()
         if !model.personaIsSuggestion {
