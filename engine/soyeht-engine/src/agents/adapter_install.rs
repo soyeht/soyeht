@@ -52,7 +52,7 @@ const INSTALLED: &str = "installed";
 /// tree as it was installed (`place::tree_digest`).
 const MARKER: &str = ".soyeht-lock";
 /// `npm ci` fetches the whole tree.
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(300);
+const INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const INSTALL_OUTPUT_BYTES: usize = 64 * 1024;
 /// How long after a failed install the next start of the same adapter fails at once instead of
 /// running `npm ci` again.
@@ -259,7 +259,7 @@ fn install_failure_message(stderr: &str) -> &'static str {
         };
         return match code {
             "ENOTFOUND" | "EAI_AGAIN" | "ECONNREFUSED" | "ECONNRESET" | "ETIMEDOUT"
-            | "ENETUNREACH" => {
+            | "ENETUNREACH" | "EJSONPARSE" | "Z_DATA_ERROR" | "FETCH_ERROR" => {
                 "The adapter's packages could not be installed because the package registry \
                  could not be reached. Check your network connection and try again."
             }
@@ -336,7 +336,7 @@ fn stage(locked: &Locked, staging: &Path, npm: &Path) -> Result<()> {
         .current_dir(staging)
         .env("PATH", super::environment::launch_search_path());
     let output = soyeht_process::run(command, Limits::new(INSTALL_TIMEOUT, INSTALL_OUTPUT_BYTES))
-        .map_err(|error| errors::harness_unavailable(error.to_string()))?;
+        .map_err(run_error)?;
     if !output.success() {
         return Err(errors::harness_unavailable(install_failure_message(
             &output.stderr_text(),
@@ -360,6 +360,19 @@ fn stage(locked: &Locked, staging: &Path, npm: &Path) -> Result<()> {
     let tree = place::tree_digest(locked, staging)?;
     fs::write(staging.join(MARKER), format!("{}\n{tree}", locked.digest()))?;
     Ok(())
+}
+
+/// Turns a runner error from `npm ci` into a harness-unavailable error, with a plain sentence
+/// for a timeout.
+fn run_error(error: soyeht_process::Error) -> Error {
+    if error.timed_out() {
+        errors::harness_unavailable(
+            "The adapter's packages could not be installed because the download took too long. \
+             Check your network connection and try again.",
+        )
+    } else {
+        errors::harness_unavailable(error.to_string())
+    }
 }
 
 /// The error of an install that failed less than [`FAILED_INSTALL_COOLDOWN`] ago.

@@ -125,7 +125,8 @@ These are **owner decisions**, taken here as the defaults and open to change:
 
 ### When it runs, and the setting
 
-At start, and then each day (`check.intervalSeconds`) while the app runs. The choice "Check for
+At start, and then each day (`check.intervalSeconds`) while the app runs, or an hour
+(`check.retrySeconds`) after a check that failed. The choice "Check for
 updates automatically" is on by default and is kept **per device** (the desktop's local
 preferences file, the Mac's user defaults), not in the engine's settings: it is about this
 application, it must work when the engine does not, and the engine's settings exist for what

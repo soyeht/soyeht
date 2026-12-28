@@ -48,6 +48,8 @@ public enum UpdatePolicy {
   public static let urlPrefixes: [String] = ["https://github.com/soyeht/soyeht/releases/"]
   /// How often a running client asks again.
   public static let checkIntervalSeconds = 86400
+  /// How long it waits after a check that failed.
+  public static let checkRetrySeconds = 3600
   /// How long a fetch of the manifest may take.
   public static let checkTimeoutSeconds = 20
   /// How long a connection may take to open.

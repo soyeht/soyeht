@@ -76,8 +76,8 @@ enum PinnedDownload {
 
     var filesAtFault: Bool {
       switch self {
-      case .missing, .mismatch: true
-      case .status: false
+      case .missing: true
+      case .status, .mismatch: false
       }
     }
 
@@ -131,7 +131,9 @@ enum PinnedDownload {
       let address = URL(
         string: "https://huggingface.co/\(model.repository)/resolve/\(model.revision)/\(file.path)")
     else { throw Failure.missing(file.path) }
-    let (temporary, response) = try await URLSession.shared.download(from: address)
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.finishTasksAndInvalidate() }
+    let (temporary, response) = try await session.download(from: address)
     defer {
       // The download's own temporary file: the system sweeps it if it stays.
       _ = ClientDiagnostics.attempt("model_temporary_file_remove_failed", key: "model") {

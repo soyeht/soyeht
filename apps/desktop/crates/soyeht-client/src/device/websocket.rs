@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tungstenite::{Message, protocol::WebSocketConfig};
 
@@ -27,7 +27,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Connects and opens the WebSocket.
 pub(crate) fn connect(address: SocketAddr) -> Result<Link> {
-    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)?;
+    connect_with(address, CONNECT_TIMEOUT)
+}
+
+fn connect_with(address: SocketAddr, timeout: Duration) -> Result<Link> {
+    let deadline = Instant::now() + timeout;
+    let stream = TcpStream::connect_timeout(&address, timeout)?;
     stream.set_nodelay(true)?;
     let shutdown = stream.try_clone()?;
     let largest = (limits::ATTACHMENT_HEADER_BYTES + limits::ATTACHMENT_PAYLOAD_BYTES + 5)
@@ -35,10 +40,16 @@ pub(crate) fn connect(address: SocketAddr) -> Result<Link> {
     let config = WebSocketConfig::default()
         .max_message_size(Some(largest))
         .max_frame_size(Some(largest));
+    let bounded = Bounded {
+        stream,
+        deadline: Some(deadline),
+    };
     let (mut socket, _) =
-        tungstenite::client::client_with_config(format!("ws://{address}/"), stream, Some(config))
+        tungstenite::client::client_with_config(format!("ws://{address}/"), bounded, Some(config))
             .map_err(|_| Error::Disconnected)?;
-    socket.get_ref().set_read_timeout(Some(POLL))?;
+    socket.get_mut().deadline = None;
+    socket.get_ref().stream.set_read_timeout(Some(POLL))?;
+    socket.get_ref().stream.set_write_timeout(None)?;
     let (incoming, inbox) = mpsc::channel::<Vec<u8>>();
     let (outgoing, outbox) = mpsc::channel::<Message>();
     let closed = Arc::new(AtomicBool::new(false));
@@ -96,6 +107,51 @@ pub(crate) fn connect(address: SocketAddr) -> Result<Link> {
             shutdown.end();
         }),
     })
+}
+
+/// Bounds every read and write of the opening to one shared deadline; once cleared, it passes
+/// straight through to the socket.
+struct Bounded {
+    stream: TcpStream,
+    deadline: Option<Instant>,
+}
+
+impl Bounded {
+    fn limit(&self) -> io::Result<Option<Duration>> {
+        let Some(deadline) = self.deadline else {
+            return Ok(None);
+        };
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .map(Some)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
+    }
+}
+
+impl Read for Bounded {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if let Some(left) = self.limit()? {
+            self.stream.set_read_timeout(Some(left))?;
+        }
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Bounded {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        if let Some(left) = self.limit()? {
+            self.stream.set_write_timeout(Some(left))?;
+        }
+        self.stream.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(left) = self.limit()? {
+            self.stream.set_write_timeout(Some(left))?;
+        }
+        self.stream.flush()
+    }
 }
 
 /// The frames the engine sent, as the bytes of the local framing.
@@ -229,5 +285,27 @@ mod tests {
         (link.close)();
         assert_eq!(Frame::read_from(&mut link.reader).unwrap(), None);
         server.join().unwrap();
+    }
+
+    #[test]
+    fn the_opening_ends_at_the_deadline_even_when_bytes_trickle_in() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let done = Arc::new(AtomicBool::new(false));
+        let stop = Arc::clone(&done);
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.write_all(b"HTTP/1.1 101 ");
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(15));
+                if stream.write_all(b"a").is_err() {
+                    break;
+                }
+            }
+        });
+        let result = connect_with(address, Duration::from_millis(80));
+        done.store(true, Ordering::Relaxed);
+        server.join().unwrap();
+        assert!(matches!(result, Err(Error::Disconnected)));
     }
 }

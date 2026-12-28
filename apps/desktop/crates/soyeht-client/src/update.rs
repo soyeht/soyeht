@@ -176,6 +176,11 @@ impl Updates {
         &self.status
     }
 
+    /// Whether the most recent finished check ended in a failure, even while an offer is kept.
+    pub fn last_failed(&self) -> bool {
+        self.logged.is_some()
+    }
+
     /// The newer version on offer, if the check is on and the last one found it.
     pub fn offer(&self) -> Option<&Offer> {
         match &self.status {
@@ -230,7 +235,9 @@ impl Updates {
             return false;
         }
         self.in_flight = true;
-        self.status = Status::Checking;
+        if !matches!(self.status, Status::Available(_)) {
+            self.status = Status::Checking;
+        }
         true
     }
 
@@ -255,7 +262,9 @@ impl Updates {
                     log::event(name, &fields);
                 }
                 self.logged = Some(failure);
-                self.status = Status::Failed(failure);
+                if !matches!(self.status, Status::Available(_)) {
+                    self.status = Status::Failed(failure);
+                }
             }
         }
     }
@@ -529,9 +538,17 @@ mod tests {
         let mut updates = Updates::new(true, 0);
         updates.finish(Ok(checked(Outcome::Available(offer.clone()), 1)));
         assert_eq!(updates.offer(), Some(&offer));
+        assert!(!updates.last_failed());
+        assert!(updates.begin());
+        assert_eq!(updates.offer(), Some(&offer));
         updates.finish(Err(Failure::Unreachable));
+        assert_eq!(updates.offer(), Some(&offer));
+        assert!(updates.last_failed());
+        assert!(updates.begin());
+        updates.finish(Ok(checked(Outcome::UpToDate, 2)));
         assert_eq!(updates.offer(), None);
-        updates.finish(Ok(checked(Outcome::Available(offer.clone()), 1)));
+        assert!(!updates.last_failed());
+        updates.finish(Ok(checked(Outcome::Available(offer.clone()), 2)));
         updates.set_enabled(false);
         assert_eq!(updates.offer(), None);
     }

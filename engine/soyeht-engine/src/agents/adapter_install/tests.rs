@@ -553,6 +553,18 @@ fn npm_error_codes_become_clear_messages_without_leaking_npm_text() {
             "package registry could not be reached",
         ),
         (
+            "npm error code EJSONPARSE\nnpm error JSON.parse /secret/path",
+            "package registry could not be reached",
+        ),
+        (
+            "npm error code Z_DATA_ERROR\nnpm error incorrect header check /secret/path",
+            "package registry could not be reached",
+        ),
+        (
+            "npm error code FETCH_ERROR\nnpm error request to /secret/path failed",
+            "package registry could not be reached",
+        ),
+        (
             "npm error code SELF_SIGNED_CERT_IN_CHAIN\nnpm error /secret/path",
             "proxy or TLS certificate was refused",
         ),
@@ -590,6 +602,35 @@ fn npm_error_codes_become_clear_messages_without_leaking_npm_text() {
         assert!(message.contains(expected), "{stderr:?} -> {message:?}");
         assert!(!message.contains("/secret/path"), "{message:?}");
     }
+}
+
+#[test]
+fn install_timeout_is_half_an_hour_and_reports_a_plain_sentence() {
+    assert_eq!(INSTALL_TIMEOUT, Duration::from_secs(30 * 60));
+    let timed_out = run_error(soyeht_process::Error::TimedOut {
+        program: "npm".into(),
+        after: INSTALL_TIMEOUT,
+    });
+    assert!(
+        matches!(
+            timed_out,
+            Error::HarnessUnavailable(ref message)
+                if message
+                    == "The adapter's packages could not be installed because the download \
+                        took too long. Check your network connection and try again."
+        ),
+        "{timed_out:?}"
+    );
+    let other = run_error(soyeht_process::Error::OutputTooLarge {
+        program: "npm".into(),
+    });
+    assert!(
+        matches!(
+            other,
+            Error::HarnessUnavailable(ref message) if message.contains("byte budget")
+        ),
+        "{other:?}"
+    );
 }
 
 #[test]

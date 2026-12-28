@@ -18,6 +18,8 @@ use std::{
 };
 
 const POLL: Duration = Duration::from_secs(2);
+/// Consecutive unreachable or timed-out polls before giving up on a job.
+const MAX_POLL_FAILURES: u32 = 5;
 /// The longest one request of the exchange may take.
 const STEP: Duration = Duration::from_secs(60);
 const CLIENT: &str = "soyeht-avatar";
@@ -112,23 +114,10 @@ impl Server<'_> {
 
     /// Waits for the job and returns the saved picture's `(filename, subfolder, type)`.
     fn wait(&self, job: &str, output: &str, deadline: Instant) -> Result<[String; 3]> {
-        loop {
+        wait_with(job, output, deadline, POLL, |step| {
             let request = self.request(&["history", job], &[])?;
-            let history = exchange::send_json(request, self.key, Self::step(deadline)?)?;
-            if let Some(entry) = history.get(job) {
-                let status = entry.pointer("/status/status_str").and_then(Value::as_str);
-                if status == Some("error") {
-                    return Err(Error::JobFailed);
-                }
-                if entry.pointer("/status/completed") == Some(&Value::Bool(true)) {
-                    return saved(entry, output);
-                }
-            }
-            if Instant::now() + POLL >= deadline {
-                return Err(Error::TimedOut);
-            }
-            std::thread::sleep(POLL);
-        }
+            exchange::send_json(request, self.key, step)
+        })
     }
 
     fn view(&self, file: &[String; 3], deadline: Instant) -> Result<Vec<u8>> {
@@ -158,4 +147,110 @@ fn saved(entry: &Value, output: &str) -> Result<[String; 3]> {
 /// The string at `key` of a JSON object.
 fn text(object: &Value, key: &str) -> Option<String> {
     object.get(key).and_then(Value::as_str).map(str::to_owned)
+}
+
+fn wait_with(
+    job: &str,
+    output: &str,
+    deadline: Instant,
+    poll_interval: Duration,
+    mut poll: impl FnMut(Duration) -> Result<Value>,
+) -> Result<[String; 3]> {
+    let mut failures = 0;
+    loop {
+        match poll(Server::step(deadline)?) {
+            Ok(history) => {
+                failures = 0;
+                if let Some(entry) = history.get(job) {
+                    let status = entry.pointer("/status/status_str").and_then(Value::as_str);
+                    if status == Some("error") {
+                        return Err(Error::JobFailed);
+                    }
+                    if entry.pointer("/status/completed") == Some(&Value::Bool(true)) {
+                        return saved(entry, output);
+                    }
+                }
+            }
+            Err(error @ (Error::Unreachable | Error::TimedOut)) => {
+                failures += 1;
+                if failures >= MAX_POLL_FAILURES {
+                    return Err(error);
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        if Instant::now() + poll_interval >= deadline {
+            return Err(Error::TimedOut);
+        }
+        std::thread::sleep(poll_interval);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+
+    fn completed(job: &str, output: &str) -> Value {
+        json!({
+            job: {
+                "status": { "completed": true },
+                "outputs": { output: { "images": [{ "filename": "out.png" }] } }
+            }
+        })
+    }
+
+    #[test]
+    fn wait_retries_transient_poll_errors_and_gives_up_after_five_in_a_row() {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        // Four unreachable polls, a normal pending poll (resets streak), four timeouts, then done.
+        let mut answers = VecDeque::from([
+            Err(Error::Unreachable),
+            Err(Error::Unreachable),
+            Err(Error::Unreachable),
+            Err(Error::Unreachable),
+            Ok(json!({})),
+            Err(Error::TimedOut),
+            Err(Error::TimedOut),
+            Err(Error::TimedOut),
+            Err(Error::TimedOut),
+            Ok(completed("j1", "9")),
+        ]);
+        let file = wait_with("j1", "9", deadline, Duration::ZERO, |_| {
+            answers.pop_front().unwrap()
+        })
+        .unwrap();
+        assert_eq!(file, ["out.png", "", "output"]);
+        assert!(answers.is_empty());
+
+        // Five unreachable polls in a row end with Unreachable without a sixth poll.
+        let mut calls = 0;
+        let err = wait_with("j1", "9", deadline, Duration::ZERO, |_| {
+            calls += 1;
+            Err(Error::Unreachable)
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Unreachable));
+        assert_eq!(calls, 5);
+
+        // Five timed-out polls in a row end with TimedOut.
+        let mut calls = 0;
+        let err = wait_with("j1", "9", deadline, Duration::ZERO, |_| {
+            calls += 1;
+            Err(Error::TimedOut)
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::TimedOut));
+        assert_eq!(calls, 5);
+
+        // Any other error ends the wait on the first poll.
+        let mut calls = 0;
+        let err = wait_with("j1", "9", deadline, Duration::ZERO, |_| {
+            calls += 1;
+            Err(Error::Unauthorized)
+        })
+        .unwrap_err();
+        assert!(matches!(err, Error::Unauthorized));
+        assert_eq!(calls, 1);
+    }
 }
