@@ -456,7 +456,7 @@ fn markdown_body(
     let opens = markdown.browser.as_ref().map_or(Opens::Nothing, |browser| {
         Opens::Links(browser, markdown.files.as_ref())
     });
-    let reply = super::markdown::reply(&shown.blocks, &owner, palette, ink, opens);
+    let reply = super::markdown::reply(&shown.blocks, Some(&shown), &owner, palette, ink, opens);
     if !shown.more {
         return reply;
     }

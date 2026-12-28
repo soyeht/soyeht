@@ -62,6 +62,9 @@ pub struct Shown {
     pub more: bool,
     /// The shown part is the end of a reply that is still arriving ([`shown_tail`]).
     pub tail: bool,
+    /// A code block shortened by paging or tailing: its index among `blocks`'s code blocks and
+    /// its whole text, shared so "Copy code" copies the entire block without per-frame copies.
+    cut_code: Option<(usize, Arc<str>)>,
 }
 
 impl Shown {
@@ -69,6 +72,27 @@ impl Shown {
     pub fn weight(&self) -> usize {
         weight_of(&self.blocks) + usize::from(self.more)
     }
+
+    /// The whole text of the `index`th code block in `blocks`, when paging or tailing cut it.
+    pub fn full_code(&self, index: usize) -> Option<&Arc<str>> {
+        self.cut_code
+            .as_ref()
+            .filter(|(at, _)| *at == index)
+            .map(|(_, text)| text)
+    }
+}
+
+/// How many code blocks appear in `blocks`, in pre-order (matching `views::markdown`).
+fn code_count(blocks: &[Block]) -> usize {
+    blocks
+        .iter()
+        .map(|block| match block {
+            Block::Code { .. } => 1,
+            Block::Quote(inner) => code_count(inner),
+            Block::List { items, .. } => items.iter().map(|item| code_count(item)).sum(),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// The first `pages` pages of `blocks` (at least one). A reply that fits is returned as it is.
@@ -79,12 +103,18 @@ pub fn shown(blocks: &Arc<[Block]>, pages: usize) -> Shown {
             blocks: Arc::clone(blocks),
             more: false,
             tail: false,
+            cut_code: None,
         };
     }
+    let mut full = None;
+    let kept = cut(blocks, limit, &mut full);
+    // `cut` stops at the block it shortens, so a cut code block is always the last one kept.
+    let cut_code = full.map(|text| (code_count(&kept).saturating_sub(1), text));
     Shown {
-        blocks: cut(blocks, limit).into(),
+        blocks: kept.into(),
         more: true,
         tail: false,
+        cut_code,
     }
 }
 
@@ -97,16 +127,21 @@ pub fn shown_tail(blocks: &Arc<[Block]>, pages: usize) -> Shown {
     if total <= limit {
         return shown(blocks, pages);
     }
+    let mut full = None;
+    let kept = skip(blocks, total - limit, &mut full);
+    // `skip` shortens only the first kept block, so a cut code block is always code index 0.
+    let cut_code = full.map(|text| (0, text));
     Shown {
-        blocks: skip(blocks, total - limit).into(),
+        blocks: kept.into(),
         more: true,
         tail: true,
+        cut_code,
     }
 }
 
 /// The blocks after the first `drop` of weight; the block that holds the end of the drop is cut
 /// where it can be.
-fn skip(blocks: &[Block], mut drop: usize) -> Vec<Block> {
+fn skip(blocks: &[Block], mut drop: usize, full: &mut Option<Arc<str>>) -> Vec<Block> {
     let mut kept = Vec::new();
     for block in blocks {
         let weight = weight(block);
@@ -115,14 +150,14 @@ fn skip(blocks: &[Block], mut drop: usize) -> Vec<Block> {
         } else if drop == 0 {
             kept.push(block.clone());
         } else {
-            kept.extend(skip_block(block, drop));
+            kept.extend(skip_block(block, drop, full));
             drop = 0;
         }
     }
     kept
 }
 
-fn skip_block(block: &Block, drop: usize) -> Option<Block> {
+fn skip_block(block: &Block, drop: usize, full: &mut Option<Arc<str>>) -> Option<Block> {
     match block {
         Block::Paragraph(runs) => Some(Block::Paragraph(skip_runs(runs, drop))),
         Block::Heading { level, runs } => Some(Block::Heading {
@@ -134,13 +169,10 @@ fn skip_block(block: &Block, drop: usize) -> Option<Block> {
             let rest = &text[start..];
             // Start at the beginning of a line when there is one in reach.
             let rest = rest.find('\n').map_or(rest, |line| &rest[line + 1..]);
-            Some(Block::Code {
-                language: language.clone(),
-                text: rest.to_owned(),
-            })
+            Some(part_of_code(language, text, rest.to_owned(), full))
         }
         Block::Quote(blocks) => {
-            let kept = skip(blocks, drop);
+            let kept = skip(blocks, drop, full);
             (!kept.is_empty()).then_some(Block::Quote(kept))
         }
         Block::List { start, items } => {
@@ -153,7 +185,7 @@ fn skip_block(block: &Block, drop: usize) -> Option<Block> {
                 } else if drop == 0 {
                     kept.push(item.clone());
                 } else {
-                    let rest = skip(item, drop);
+                    let rest = skip(item, drop, full);
                     if !rest.is_empty() {
                         kept.push(rest);
                     }
@@ -203,9 +235,25 @@ fn skip_runs(runs: &[Run], drop: usize) -> Vec<Run> {
     kept
 }
 
+/// The code block that shows `part` of `text`; the whole text is kept in `full` when it is cut.
+fn part_of_code(
+    language: &Option<String>,
+    text: &str,
+    part: String,
+    full: &mut Option<Arc<str>>,
+) -> Block {
+    if part.len() < text.len() {
+        *full = Some(Arc::from(text));
+    }
+    Block::Code {
+        language: language.clone(),
+        text: part,
+    }
+}
+
 /// The blocks, up to `limit` in weight; the block that crosses the limit is cut where it can be
 /// (a list between items, a table between rows, text and code at a character).
-fn cut(blocks: &[Block], limit: usize) -> Vec<Block> {
+fn cut(blocks: &[Block], limit: usize, full: &mut Option<Arc<str>>) -> Vec<Block> {
     let mut kept = Vec::new();
     let mut used = 0;
     for block in blocks {
@@ -214,14 +262,14 @@ fn cut(blocks: &[Block], limit: usize) -> Vec<Block> {
             kept.push(block.clone());
             used += weight;
         } else {
-            kept.extend(cut_block(block, limit - used));
+            kept.extend(cut_block(block, limit - used, full));
             break;
         }
     }
     kept
 }
 
-fn cut_block(block: &Block, room: usize) -> Option<Block> {
+fn cut_block(block: &Block, room: usize, full: &mut Option<Arc<str>>) -> Option<Block> {
     if room == 0 {
         return None;
     }
@@ -231,12 +279,12 @@ fn cut_block(block: &Block, room: usize) -> Option<Block> {
             level: *level,
             runs: cut_runs(runs, room),
         }),
-        Block::Code { language, text } => Some(Block::Code {
-            language: language.clone(),
-            text: cut_code(text, bytes_in(room)),
-        }),
+        Block::Code { language, text } => {
+            let part = cut_code(text, bytes_in(room));
+            Some(part_of_code(language, text, part, full))
+        }
         Block::Quote(blocks) => {
-            let kept = cut(blocks, room);
+            let kept = cut(blocks, room, full);
             (!kept.is_empty()).then_some(Block::Quote(kept))
         }
         Block::List { start, items } => {
@@ -248,7 +296,7 @@ fn cut_block(block: &Block, room: usize) -> Option<Block> {
                     kept.push(item.clone());
                     used += weight;
                 } else {
-                    let rest = cut(item, room - used);
+                    let rest = cut(item, room - used, full);
                     if !rest.is_empty() {
                         kept.push(rest);
                     }

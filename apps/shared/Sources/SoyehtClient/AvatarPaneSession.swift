@@ -374,8 +374,6 @@ extension AvatarPaneHost {
     }
     failedRead = nil
     readTries = 0
-    // A turn that began just now may not have been looked at yet.
-    noteTurn(host.activePrompt(of: paneId))
     let messages = host.transcript(of: paneId)
     if !caughtUp {
       let started = voiceStart?.started ?? []

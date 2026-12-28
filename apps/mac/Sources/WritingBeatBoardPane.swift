@@ -122,32 +122,28 @@ struct WritingBeatBoardPane: View {
   }
 
   private func beatCard(_ beat: BeatCard) -> some View {
-    Button {
-      editor = BeatDraft(beat)
-    } label: {
-      VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
-        HStack(spacing: MacTheme.Space.x7) {
-          Circle().fill(beat.category.tint).frame(width: 8, height: 8)
-          Text(beat.category.label.uppercased())
-            .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
-            .foregroundStyle(MacTheme.secondary).tracking(0.7)
-          Spacer()
-        }
-        Text(beat.title)
-          .font(MacTheme.ui(MacTheme.TypeScale.subheading, weight: .bold))
-          .foregroundStyle(MacTheme.ink).lineLimit(2)
-        Text(beat.body.isEmpty ? "Add a note to this idea." : beat.body)
-          .font(MacTheme.ui(MacTheme.TypeScale.caption))
-          .foregroundStyle(beat.body.isEmpty ? MacTheme.muted : MacTheme.secondary)
-          .lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
-        Spacer(minLength: 0)
-        scenePill(beat.sceneId)
+    VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
+      HStack(spacing: MacTheme.Space.x7) {
+        Circle().fill(beat.category.tint).frame(width: 8, height: 8)
+        Text(beat.category.label.uppercased())
+          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .bold))
+          .foregroundStyle(MacTheme.secondary).tracking(0.7)
+        Spacer()
       }
-      .padding(MacTheme.Space.x14)
-      .frame(maxWidth: .infinity, minHeight: 172, alignment: .topLeading)
-      .paneCard()
+      Text(beat.title)
+        .font(MacTheme.ui(MacTheme.TypeScale.subheading, weight: .bold))
+        .foregroundStyle(MacTheme.ink).lineLimit(2)
+      Text(beat.body.isEmpty ? "Add a note to this idea." : beat.body)
+        .font(MacTheme.ui(MacTheme.TypeScale.caption))
+        .foregroundStyle(beat.body.isEmpty ? MacTheme.muted : MacTheme.secondary)
+        .lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+      Spacer(minLength: 0)
+      scenePill(beat.sceneId)
     }
-    .buttonStyle(.plain)
+    .padding(MacTheme.Space.x14)
+    .frame(maxWidth: .infinity, minHeight: 172, alignment: .topLeading)
+    .paneCard()
+    .draggableCardAction { editor = BeatDraft(beat) }
     .draggable(beat.beatId)
     .dropDestination(for: String.self) { ids, _ in reorder(ids.first, before: beat) }
     .contextMenu {

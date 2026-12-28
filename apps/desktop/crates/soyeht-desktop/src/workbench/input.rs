@@ -18,23 +18,31 @@ use soyeht_client::{
 use soyeht_protocol::PaneMode;
 
 impl Workbench {
+    /// The focused pane, when the place shown is its own.
+    pub(crate) fn focused_pane_shown(&self) -> Option<&soyeht_protocol::Pane> {
+        let pane = self.state.focused_pane()?;
+        self.destination.shows(&pane.mode).then_some(pane)
+    }
+
+    /// The focused pane when it is on the stage with no sheet, menu or start form over it.
+    pub(crate) fn stage_focused_pane(&self) -> Option<&soyeht_protocol::Pane> {
+        let covered = self.sheet_is_modal() || self.menus.any_open() || self.start_shown();
+        self.focused_pane_shown().filter(|_| !covered)
+    }
+
     pub(crate) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         // A sheet has the keyboard: nothing is pasted into a pane under it. The field of the
         // pairing sheet takes its own paste before this action is reached, so this is the paste of
         // a key or a menu item with no field in front.
-        if self.sheet_is_modal() || self.menus.any_open() {
+        let Some(pane) = self.stage_focused_pane() else {
             return;
-        }
+        };
+        let (mode, pane_id) = (pane.mode.clone(), pane.pane_id.clone());
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
-        if let Some(pane) = self.state.focused_pane()
-            && self.destination.shows(&pane.mode)
-            && !self.start_shown()
-            && matches!(pane.mode, PaneMode::Agent | PaneMode::Editor)
-        {
-            let pane_id = pane.pane_id.clone();
-            if pane.mode == PaneMode::Agent {
+        if matches!(mode, PaneMode::Agent | PaneMode::Editor) {
+            if mode == PaneMode::Agent {
                 self.paste_into_composer(&pane_id, &item, cx);
             } else if let Some(text) = item.text() {
                 self.editor_paste(&pane_id, &text, cx);
@@ -142,8 +150,7 @@ impl Workbench {
         // A copy with an agent pane in front takes what is selected in its transcript, when the
         // composer had no selection of its own; in a terminal the key is the program's.
         if self
-            .state
-            .focused_pane()
+            .stage_focused_pane()
             .is_some_and(|pane| pane.mode == PaneMode::Agent)
         {
             if edit_of(keystroke) == Some(Edit::Copy) && self.copy_transcript(cx) {
@@ -462,6 +469,59 @@ mod tests {
             assert_eq!(this.keys_target(window, cx), None);
             this.paste(&Paste, window, cx);
             assert_eq!(this.sent.len(), before);
+        });
+    }
+
+    #[gpui::test]
+    fn the_find_bar_pastes_a_line_and_deletes_whole_characters(cx: &mut gpui::TestAppContext) {
+        use soyeht_client::editor::keys::Action;
+
+        let workbench = crate::workbench::machines::testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            this.open_find("t");
+            this.editor_paste("t", "\n  \nneedle\nsecond", cx);
+            assert_eq!(this.panes.of("t").editor.find.query, "needle");
+            for (query, left) in [("ae\u{0301}", "a"), ("x\u{1f44d}\u{1f3fd}", "x")] {
+                this.panes.of("t").editor.find.query = query.into();
+                this.find_key("t", Action::Backspace, false, cx);
+                assert_eq!(this.panes.of("t").editor.find.query, left);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn copy_ignores_a_hidden_or_covered_pane(cx: &mut gpui::TestAppContext) {
+        use crate::{open_menu::Menu, workbench::CopySelection, workbench::machines::testing};
+
+        let out = soyeht_client::streams::StreamOutput::Bytes {
+            pane_id: "t".into(),
+            bytes: b"hidden".to_vec(),
+        };
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            this.apply(vec![soyeht_client::Event::Terminal(out)], cx);
+            this.state.focus_pane("t");
+        });
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep".into()));
+        let window = testing::draw(cx, &workbench);
+        let copied = |this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
+            this.copy_selection(&CopySelection, window, cx);
+            cx.read_from_clipboard().and_then(|item| item.text())
+        };
+        workbench.update_in(window, |this, window, cx| {
+            let screen = this.state.screen_mut("t").unwrap();
+            screen.begin_selection(0, 0, 1);
+            screen.extend_selection(0, 5);
+            this.select_destination(Destination::Tasks, cx);
+            assert_eq!(copied(this, window, cx).as_deref(), Some("keep"));
+            this.select_destination(Destination::Agents, cx);
+            this.open_start(cx);
+            assert_eq!(copied(this, window, cx).as_deref(), Some("keep"));
+            this.hide_start();
+            this.toggle_menu(Menu::NewPane, cx);
+            assert_eq!(copied(this, window, cx).as_deref(), Some("keep"));
+            this.close_menu(cx);
+            assert_eq!(copied(this, window, cx).as_deref(), Some("hidden"));
         });
     }
 }

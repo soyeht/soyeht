@@ -489,6 +489,7 @@ struct Entry {
     streaming: bool,
     dialect: Option<Dialect>,
     blocks: Arc<[Block]>,
+    shown: Option<(usize, Shown)>,
 }
 
 impl Cache {
@@ -526,9 +527,38 @@ impl Cache {
                 streaming,
                 dialect,
                 blocks: Arc::clone(&blocks),
+                shown: None,
             },
         );
         blocks
+    }
+
+    /// The shown pages of `owner`, cached so repaints share cut blocks and full code text.
+    pub fn shown(
+        &mut self,
+        owner: &str,
+        text: &str,
+        streaming: bool,
+        dialect: Option<Dialect>,
+        pages: usize,
+    ) -> Shown {
+        let blocks = self.blocks(owner, text, streaming, dialect);
+        if let Some(entry) = self.entries.get(owner)
+            && let Some((cached, shown)) = &entry.shown
+            && *cached == pages
+        {
+            return shown.clone();
+        }
+        let result = if streaming {
+            shown_tail(&blocks, pages)
+        } else {
+            shown(&blocks, pages)
+        };
+        if let Some(mut entry) = self.entries.remove(owner) {
+            entry.shown = Some((pages, result.clone()));
+            self.entries.insert(owner.to_owned(), entry);
+        }
+        result
     }
 }
 

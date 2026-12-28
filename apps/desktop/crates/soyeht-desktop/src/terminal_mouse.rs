@@ -139,13 +139,17 @@ pub(crate) fn press(wb: &mut Workbench, id: &str, event: &MouseDownEvent, cx: &m
 }
 
 /// Whether a press is under way that this one must not disturb. A second press of the button the
-/// program was told of says that its release was lost (another window took it, the pane was
-/// hidden): the program gets that release now, and the new press goes on.
+/// program was told of, or of the left button during a selection drag, says that its release was
+/// lost (another window took it, the pane was hidden): the old drag ends now and the press goes on.
 pub(crate) fn held(wb: &mut Workbench, id: &str, event: &MouseDownEvent, cx: &mut Cx) -> bool {
     if let Some(drag) = under_way(wb, id)
         && gpui_button(drag.button()) == Some(event.button)
     {
         end(wb, id, drag, (event.position, &event.modifiers), cx);
+    }
+    if event.button == MouseButton::Left && wb.panes.get(id).is_some_and(|ui| ui.terminal.dragging)
+    {
+        wb.end_terminal_selection(id, cx);
     }
     wb.terminal_dragging(id)
 }
@@ -580,6 +584,30 @@ mod tests {
             );
             this.terminal_hover("t", (cell_pos(0, 2), &link_mods), cx);
             assert!(this.hovered_link("t").is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn a_lost_selection_release_ends_on_motion_or_new_left_press(cx: &mut TestAppContext) {
+        let none = Modifiers::default();
+        let workbench = terminal(cx, "hello world");
+        workbench.update(cx, |this, cx| {
+            this.terminal_mouse_down("t", &down(MouseButton::Left, (0, 0), none), cx);
+            assert!(this.panes.of("t").terminal.dragging);
+            let idle = MouseMoveEvent {
+                position: cell_pos(0, 2),
+                pressed_button: None,
+                modifiers: none,
+            };
+            this.terminal_drag("t", &idle, cx);
+            assert!(!this.panes.of("t").terminal.dragging);
+
+            this.terminal_mouse_down("t", &down(MouseButton::Left, (0, 0), none), cx);
+            assert!(this.panes.of("t").terminal.dragging);
+            this.terminal_mouse_down("t", &down(MouseButton::Left, (0, 6), none), cx);
+            this.terminal_drag("t", &drag_move(MouseButton::Left, (0, 10), none), cx);
+            this.terminal_release("t", &up(MouseButton::Left, (0, 10), none), cx);
+            assert_eq!(this.terminal_selection("t").as_deref(), Some("world"));
         });
     }
 }
