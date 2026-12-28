@@ -683,8 +683,7 @@ mod tests {
     async fn engine_starts_when_profile_port_is_taken_and_explicit_listen_fails() {
         let occupied = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let taken = occupied.local_addr().unwrap();
-        let explicit_dir =
-            std::env::temp_dir().join(format!("soyeht-listen-taken-{}", uuid::Uuid::new_v4()));
+        let explicit_dir = future_version_tests::socket_directory();
         std::fs::create_dir_all(&explicit_dir).unwrap();
         let refused = run(test_config(explicit_dir.clone(), taken, None))
             .await
@@ -694,8 +693,7 @@ mod tests {
             Error::Io(error) if error.kind() == std::io::ErrorKind::AddrInUse
         ));
 
-        let profile_dir =
-            std::env::temp_dir().join(format!("soyeht-profile-taken-{}", uuid::Uuid::new_v4()));
+        let profile_dir = future_version_tests::socket_directory();
         std::fs::create_dir_all(&profile_dir).unwrap();
         let server = tokio::spawn(run(test_config(
             profile_dir.clone(),

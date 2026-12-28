@@ -3,6 +3,12 @@ use soyeht_platform::fs::{file_is_owner_only, lock_singleton};
 use soyeht_store::{database::Store, test_support::DatabaseProbe};
 use std::time::Duration;
 
+/// A new folder for an engine that listens. Its name is short: a socket path holds 104 bytes on
+/// macOS, whose temporary folder alone takes 49.
+pub(super) fn socket_directory() -> PathBuf {
+    std::env::temp_dir().join(format!("sn-{}", uuid::Uuid::new_v4().simple()))
+}
+
 fn config_for(directory: PathBuf) -> Config {
     Config {
         directory,
@@ -16,8 +22,7 @@ fn config_for(directory: PathBuf) -> Config {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn future_version_writes_note_under_engine_lock_and_open_removes_it() {
-    let directory =
-        std::env::temp_dir().join(format!("soyeht-future-version-{}", uuid::Uuid::new_v4()));
+    let directory = socket_directory();
     drop(Store::open(&directory).unwrap());
     let probe = DatabaseProbe::open(&directory).unwrap();
     let future = probe.raise_schema().unwrap();
