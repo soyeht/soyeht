@@ -59,10 +59,10 @@ than that leaves its input line out of the look. A program draws all of its scre
 waiting message does not find the input line at rest in such output, the engine gives the terminal one row less and, 100 ms later, its
 row back, at most once for each 256 KiB. The pane's size does not change, and no client is told.
 
-A message for OpenCode and Antigravity, which have no message tools, carries the line that says how to answer (R6, H6),
-on macOS and Linux, whoever started them.
+A message for a harness with no message tools carries the line that says how to answer (R6, H6), on macOS and Linux:
+OpenCode and Antigravity, whoever started them, and Claude Code started by hand.
 
-**Not built:** the reply line for Claude Code started by hand (H6), the other Soyeht-started harnesses without turn hooks (R17), the
+**Not built:** the other Soyeht-started harnesses without turn hooks (R17), the
 hand-over at a turn's end (section 7), the retry (R22), typing into a harness started by hand and the check of H6 on
 Windows, and the rest of this contract.
 
@@ -372,10 +372,12 @@ and the harness's name is recognised as usual (6 of 6).
 **H6. How it sends.** It has no message tools. The reply line under the header of a message it receives tells
 it how (R6). It runs that with its own shell tool, under its own approval prompt. Seen on 2026-12-29: OpenCode 2.2.5
 on Linux with a stand-in model, opened by Soyeht and started by hand beside it, each answer under its own pane's
-name; and Antigravity 1.6.5 on macOS with a signed-in session, opened by Soyeht. Antigravity's sandbox refuses the engine's
-socket, so it asks the person to run the command outside of it, once for each command unless they allow more. The
-same two programs are given the line on the other of the two systems before a run there. Claude Code started by hand
-was not tried, and Codex is not told (below). It needs all of these:
+name; Claude Code 2.1.354 on Linux with a stand-in model, started by hand, once the person said yes to the command; and
+Antigravity 1.6.5 on macOS with a signed-in session, opened by Soyeht, whose answer reached a second one started by
+hand. Antigravity's sandbox refuses the engine's socket, so it asks the person to run the command outside of it, once
+for each command unless they allow more. The three programs are given the line on the other of the two systems before a
+run there, and no run has shown that the model of Claude Code or OpenCode chooses to follow it. Codex is not told
+(below). It needs all of these:
 
 - **the pane binding in the command's environment.** The engine gives it to every terminal pane, and the shell tool of
   Claude Code, Codex and OpenCode was seen to pass it on (macOS, Claude Code 2.1.325, Codex 0.169.0, OpenCode

@@ -358,7 +358,13 @@ fn paste_writes_bracketed_without_enter_refuses_question_and_forbids_agent() {
 
     // Whole paste writes bracketed text with no Enter and repeats idempotently.
     let res = rig.paste(&id, "p-1").unwrap();
-    let expected = format!("\u{1b}[200~[sender → Reviews · {id}]\ncheck this\u{1b}[201~");
+    let label = id.strip_prefix("m:").unwrap();
+    let sent = terminal_messages::by_message_id(&rig.core.store, label);
+    let text = super::typed_text(&rig.core, &sent.unwrap().unwrap());
+    assert!(
+        text.starts_with(&format!("[sender → Reviews · {id}]\n")) && text.ends_with("check this")
+    );
+    let expected = format!("\u{1b}[200~{text}\u{1b}[201~");
     assert_eq!(
         String::from_utf8(written.lock().unwrap().clone()).unwrap(),
         expected

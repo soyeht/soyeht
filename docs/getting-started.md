@@ -112,7 +112,7 @@ change". The message arrives in the other pane with a first line that names the 
 
 | Harness in a terminal pane | Opened from Soyeht's form | Started by typing its name in a shell |
 | --- | --- | --- |
-| Claude Code | Receives and sends | Receives on macOS and Linux |
+| Claude Code | Receives and sends | Receives and answers on macOS and Linux |
 | Codex | Receives and sends | Receives on macOS and Linux |
 | OpenCode | Receives, and answers on macOS and Linux | Receives and answers on macOS and Linux |
 | Antigravity | Receives and answers on macOS and Linux | Receives and answers on macOS and Linux |

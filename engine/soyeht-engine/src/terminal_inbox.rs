@@ -322,8 +322,9 @@ pub(crate) fn typed_text(core: &Core, message: &terminal_messages::TerminalMessa
 /// The line under the header that tells a harness with no message tools how to answer the message
 /// `id`, or nothing: one that has them is told by them, and another was not seen to do it.
 fn answer_line(core: &Core, pane: &Pane, id: &str) -> String {
+    let by_hand = terminal_harness::started(core, pane).is_none();
     let harness = pane.terminal_harness.as_ref();
-    if !harness.is_some_and(|harness| terminal_harness::answers_by_command(&harness.id)) {
+    if !harness.is_some_and(|harness| terminal_harness::answers_by_command(&harness.id, by_hand)) {
         return String::new();
     }
     match hooks::answer_line(&core.directory, &peer::message_label(id)) {
