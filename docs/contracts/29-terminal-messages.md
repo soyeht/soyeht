@@ -27,8 +27,8 @@ Linux it also types into a harness started by hand in a verified shell (`zsh` 5.
 holds, with guarded writes (ADR 0205), the second foreground and screen check before Enter (H3), confirmation by a
 `working` report to `unconfirmed` or `needs_you` (H4), the sender reasons of H5, the limit of one write (H9: a
 longer text is refused with the limit in words before it is stored), and queued messages kept across
-exits for a later run of the same harness (Claude Code, Codex and OpenCode have prompt shapes and bracketed-paste
-proof).
+exits for a later run of the same harness (Claude Code, Codex, OpenCode and Antigravity have prompt shapes and
+bracketed-paste proof).
 The engine offers the capability `terminal-messages`: the snapshot's `Pane.terminalMessages` carries the open and the
 pasted messages, `pane.message` tells every change, the person pastes or dismisses with `pane.message.paste` and
 `pane.message.dismiss` (R18, W4), `agent.message.status` (`message_status` in `soyeht-mcp`, `soyeht message status ID`)
@@ -131,7 +131,7 @@ reply line, the body, the paste markers and the Enter fit `inputChunkBytes` of `
 counted in UTF-8 bytes of the reduced text. A longer one is `invalid_params` with the limit in words
 and nothing is stored; an agent told that writes a file and sends its path. The check counts the
 longest header the message can get (R22), so an accepted message always fits. This cap is a
-choice of the project (section 17). A harness started by hand has a smaller one (H9).
+choice of the project (section 17). A harness known only by its reports has a smaller one (H9).
 
 **R8. Bound.** The inbox holds at most `terminalMessagesPending` (50) open messages for one
 recipient, of which one sender holds at most `terminalMessagesPerSender` (10). **Open** is
@@ -670,7 +670,7 @@ H10. The rows on `PATH` wait for the engine to put `soyeht` there (H6).
 | Codex, Windows | its reports: **seen** through the console, byte for byte | held | as on Linux | point 5 of W below |
 | OpenCode, Windows | **not run**; depends only on the reports passing through the console | held | as Claude Code, Windows | W below |
 | Antigravity, macOS | its reports, once answered (ADR 0211): **seen** (1.6.4) | typed (H2) | not seen | nothing: at rest, with a draft and during a turn it was typed as the rules say (2026-12-28, a signed-in session) |
-| Antigravity, Linux | the same reports, **not run** there | typed (H2) | not seen | nothing |
+| Antigravity, Linux | the same reports, **not run** there | typed (H2), before a run there: the program and its screens are the same, and without its reports it is held | not seen | nothing |
 | Antigravity, Windows | nothing: it asks, and the engine does not answer there | held, `by_hand` | not seen | as Claude Code, Windows |
 | Cursor Agent, every system | nobody has seen it report | held, `by_hand` | not proven | a signed-in session shows whether it reports |
 

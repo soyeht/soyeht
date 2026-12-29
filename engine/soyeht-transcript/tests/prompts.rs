@@ -97,8 +97,10 @@ fn every_screen_of_a_prompt_is_read_as_what_it_shows() {
         ("draft-36-columns", Takes),
         ("file-menu", Refused),
         ("help", Refused),
+        ("help-36-columns", Refused),
         ("interrupted", Rests),
         ("model-menu", Refused),
+        ("model-menu-36-columns", Refused),
         ("pasted", Takes),
         ("pasted-long", Takes),
         ("permission", Refused),
@@ -107,6 +109,7 @@ fn every_screen_of_a_prompt_is_read_as_what_it_shows() {
         ("question", Refused),
         ("shell-mode", Refused),
         ("slash-menu", Refused),
+        ("slash-menu-36-columns", Refused),
         ("start", Takes),
         ("start-36-columns", Takes),
         ("trust", Refused),
@@ -179,6 +182,22 @@ fn a_pasted_message_that_starts_with_a_number_is_still_in_the_line() {
         // choice a dialog highlights.
         assert!(!prompt(slug).holds(&rows, "yes"), "{slug}");
         assert!(!prompt(slug).takes(&rows), "{slug}");
+    }
+}
+
+/// What the message itself says is not what the program says of its turn.
+#[test]
+fn a_pasted_message_that_names_the_words_of_a_turn_runs_none() {
+    for (slug, screen) in [("claude", "start"), ("agy", "after-turn")] {
+        let prompt = prompt(slug);
+        let mut rows = screens(slug, "prompts").remove(screen).unwrap();
+        let at = rows.iter().rposition(|row| row.starts_with(prompt.mark));
+        let at = at.unwrap();
+        rows[at] = format!("{} say what this means:", prompt.mark);
+        rows.insert(at + 1, format!("  \"{}\"", prompt.working[0]));
+        assert!(!prompt.works(&rows), "{slug}");
+        rows.push(prompt.working[0].to_owned());
+        assert!(prompt.works(&rows), "{slug}");
     }
 }
 

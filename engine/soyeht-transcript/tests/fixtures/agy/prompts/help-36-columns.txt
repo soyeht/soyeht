@@ -1,0 +1,40 @@
+
+
+
+
+
+
+  Antigravity CLI 1.6.4
+  person@example.test (Google AI Ult
+  Gemini Neon (High)
+  /work
+
+────────────────────────────────────
+>
+────────────────────────────────────
+ general    commands    shortcuts
+Antigravity CLI understands your
+codebase, makes edits with your
+permission,
+and executes commands — right from
+your terminal.
+
+Version 1.6.4
+person@example.test (Google AI
+Ultra)
+Workspace:      /work
+Project Config:
+~/.gemini/config/projects/default-
+cli-project.json
+Log File:
+~/.gemini/antigravity-cli/log/cli-
+20261228_230249.log
+
+Quick Reference
+  /  Type / to see available
+commands
+
+Keyboard: ↑/↓ Navigate
+  ←/→ Switch View  esc Close
+
+           auto · Gemini Neon · high

@@ -553,6 +553,10 @@ fn a_harness_soyeht_started_with_no_hooks_is_typed_into_by_its_reports() {
     show_screen(&mut scene.rig, prompt);
     scene.scan_front();
 
+    // What one write does not hold is refused at once, and never waits for ever.
+    let long = "x".repeat(terminal_inbox::HAND_STARTED_PASTE_BYTES);
+    scene.try_send(&long, "long").unwrap_err();
+
     // Nothing is known of it until its first report.
     let held = scene.send("too early", "k-1");
     assert_eq!(held["delivery"], "held");

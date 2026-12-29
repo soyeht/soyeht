@@ -39,6 +39,7 @@ pub(super) const HARNESS: Harness = Harness {
             ruled: true,
             empty: ">",
             grey: true,
+            footer: 6,
             // The lists over the line, its dialogs and its questions all say it.
             dialog: &["↑/↓ navigate"],
             working: &["esc to cancel"],

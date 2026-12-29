@@ -267,7 +267,7 @@ pub(crate) fn accept(
         terminal_messages::has_message_id(&core.store, id).map_err(errors::storage)
     })?;
     let (from, to) = (core.peer_source(sender)?, core.peer_source(target)?);
-    if terminal_harness::started(core, target).is_none() {
+    if !terminal_harness::started(core, target).is_some_and(terminal_harness::tells_turns) {
         admit_by_hand(&peer::header(&from.name, &to.name, &message_id), &text)?;
     }
     let message = terminal_messages::NewTerminalMessage {
@@ -302,7 +302,8 @@ pub(crate) fn accept(
     Ok(stored.result)
 }
 
-/// Refuses a text whose paste is longer than what is typed into a harness the person started.
+/// Refuses a text whose paste is longer than what is typed into a harness that is known only by its
+/// reports: one the person started, or one Soyeht started with no hooks.
 fn admit_by_hand(header: &str, text: &str) -> Result<()> {
     let marks = rendered_input::paste("x").map_or(0, |paste| paste.len() - 1);
     let most = HAND_STARTED_PASTE_BYTES.saturating_sub(marks + header.len());
@@ -310,8 +311,8 @@ fn admit_by_hand(header: &str, text: &str) -> Result<()> {
         return Ok(());
     }
     Err(errors::invalid(format!(
-        "A message to a harness that a person started in a terminal is at most {most} bytes and \
-         this one is {}: write it to a file and send the path",
+        "A message to this harness is at most {most} bytes and this one is {}: write it to a file \
+         and send the path",
         text.len()
     )))
 }

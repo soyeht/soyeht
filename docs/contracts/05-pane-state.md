@@ -76,7 +76,7 @@ not repeat the numbers. Of a report the engine keeps the state, its `kind`, its 
 shown, stored, sent or logged.
 
 **Whose report it is.** The table that knows the harnesses holds the `app` name each one reports (`claude-code`,
-`codex`, `opencode`). A report counts only when that harness is the foreground program of the terminal. The engine
+`codex`, `opencode`, `antigravity`). A report counts only when that harness is the foreground program of the terminal. The engine
 then ties the report to that process, by its pid. A report whose `app` names another program than the one that
 read shows is dropped, and so is a root report with none; one with an `id` and no `app` takes that of the nearest
 part above it (`a/b`, then `a`, then the root), as the protocol says. (`clear` carries no `app` and applies to
