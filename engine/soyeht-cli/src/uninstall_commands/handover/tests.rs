@@ -239,5 +239,7 @@ fn with_a_window_open_the_terminal_is_not_said_to_close_shortly() {
     let waits = announcement(true, log);
     assert!(waits.contains("Close the Soyeht window") && waits.contains("5 minutes"));
     assert!(!waits.contains("in a few seconds"), "{waits}");
+    // A server with no desktop shows no message: the log is where the result is.
+    assert!(waits.contains("Where none can be shown") && waits.ends_with("/state/prod-4.log"));
     assert!(announcement(false, log).contains("close in a few seconds"));
 }
