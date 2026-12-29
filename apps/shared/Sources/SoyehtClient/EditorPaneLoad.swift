@@ -356,7 +356,12 @@ extension EngineClient {
         throw ClientFailure.editorCommand(ClientPolicy.editorConflictNotTaken)
       }
       // The text of the file may be another one than the page on screen shows.
-      do { try await readAfterConflict(fileId) } catch { problem = error.localizedDescription }
+      do {
+        try await readAfterConflict(fileId)
+      } catch {
+        problem = error.localizedDescription
+        scheduleEditorReload(fileId)
+      }
     } catch {
       guard error.isStaleVersion else { throw error }
       try await readAfterConflict(fileId)

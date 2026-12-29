@@ -85,3 +85,23 @@ private func text(key: String) -> String? {
     .fileSaveFailed, .encoded(FileSaveFailedEvent(fileId: "other", reason: .full)))
   #expect(client.editorFiles.isEmpty)
 }
+
+@MainActor @Test func resumingWritesReloadsADirtyFileToLearnOfASaveFailure() async throws {
+  let client = EngineClient(socket: "/tmp/editor-save-status-resume.sock")
+  client.connected = true
+  client.requestStub = { method, _ in
+    guard method == .fileRead else { throw ClientFailure.invalidFrame }
+    return try .encoded(page(dirty: true, failure: .denied))
+  }
+  client.editorFiles["file-1"] = EditorFileView(
+    file: document(dirty: true), viewport: page(dirty: true))
+
+  client.resumeEditorWrites()
+  let reload = try #require(client.editorRefreshTasks["file-1"])
+  await reload.value
+
+  let view = try #require(client.editorFiles["file-1"])
+  #expect(view.saveStatus.failure == .denied)
+  #expect(view.saveStatus.text == ClientPolicy.editorSaveDenied)
+  #expect(view.headerStatus == .notSaved)
+}

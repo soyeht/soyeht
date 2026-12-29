@@ -362,3 +362,30 @@ func aPreviewClosesNoTabWithTextTheEngineDoesNotHave(refused: Bool) async throws
   #expect(queue.halt == .refused && !queue.retryWaits)
   #expect(engine.pauseText == EditorEditRefusal.paused(ClientFailure.tooLargeToSend))
 }
+
+@MainActor @Test func deletingAnEntrySettlesUnsentEditsAtOrBelowItsPath() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  await engine.typeWithAnUnreadableAnswer()
+  let client = engine.client
+
+  for (path, permanent) in [("src", false), ("src/a.txt", true)] {
+    await #expect {
+      _ = try await client.deleteProjectEntry(
+        workspaceId: "workspace-1", path: path, permanent: permanent)
+    } throws: {
+      $0.localizedDescription == "a.txt: \(ClientPolicy.editorEditsCloseAgain)"
+    }
+  }
+  #expect(engine.commands.isEmpty)
+
+  // A path that only shares a text prefix does not match "src/a.txt".
+  _ = try? await client.deleteProjectEntry(workspaceId: "workspace-1", path: "sr")
+  #expect(engine.commands.map(\.method) == [.projectEntryDelete])
+
+  engine.unreadableAnswer = nil
+  _ = try? await client.deleteProjectEntry(workspaceId: "workspace-1", path: "src")
+  #expect(engine.lines == ["one!"])
+  #expect(!client.hasUnacknowledgedEdits("file-1"))
+  #expect(engine.commands.map(\.method) == [.projectEntryDelete, .projectEntryDelete])
+}

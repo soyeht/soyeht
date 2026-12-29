@@ -130,6 +130,13 @@ extension EngineClient {
     workspaceId: String, path: String, permanent: Bool = false
   ) async throws -> ProjectDeleteOutcome {
     try await requireEngineAnswer()
+    let target = path.split(separator: "/")
+    let affected = editorFiles.values.map(\.file).filter {
+      $0.workspaceId == workspaceId && $0.path.split(separator: "/").starts(with: target)
+    }
+    for file in affected {
+      try await settleEditorWritesBeforeClosing(file.fileId, answered: nil)
+    }
     let result = try await sendEditorCommand(
       .projectEntryDelete,
       ProjectEntryDeleteParams(
