@@ -206,7 +206,9 @@ struct SoyehtMacApp: App {
   private func workspaceViewCommand(
     _ title: String, destination: WorkspaceDestination, key: KeyEquivalent
   ) -> some View {
-    WindowCommandItem(paneMenu, title, .changesWindow, .init(key, modifiers: .command)) {
+    WindowCommandItem(
+      paneMenu, title, .showsDestination(destination), .init(key, modifiers: .command)
+    ) {
       NotificationCenter.default.post(name: .selectSoyehtWorkspaceView, object: destination)
     }
   }

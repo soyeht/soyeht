@@ -320,3 +320,25 @@ private typealias Fixture = RenderedViewFixture
   #expect(view.items.isEmpty && view.status == .loading)
   #expect(try #require(replica.nextRead(of: "p")).afterSeq == nil)
 }
+
+@MainActor @Test func resetKeepsRefusedMessagesAndGivesUpWaitingOnes() throws {
+  let replica = RenderedViewReplica(beatInterval: .seconds(60))
+  let owner = RenderedViewOwner()
+  for paneId in ["r", "w", "s"] {
+    #expect(replica.attach(owner, paneId: paneId))
+    _ = try replica.apply(Fixture.page(paneId, items: [Fixture.item("a", seq: 1)]))
+  }
+  #expect(replica.beginMessage("r", text: "refused"))
+  replica.finishMessage("r", .refused(.stale))
+  #expect(replica.beginMessage("w", text: "waiting"))
+  replica.finishMessage("w", .waiting)
+  #expect(replica.beginMessage("s", text: "sending"))
+
+  replica.reset()
+
+  #expect(replica.message(of: "r")?.state == .refused(.stale))
+  #expect(replica.message(of: "w")?.state == .refused(.givenUp))
+  #expect(replica.message(of: "s")?.state == .sending)
+  replica.finishMessage("s", .waiting)
+  #expect(replica.message(of: "s")?.state == .refused(.givenUp))
+}

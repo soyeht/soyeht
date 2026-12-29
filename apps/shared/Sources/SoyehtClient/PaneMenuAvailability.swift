@@ -20,6 +20,8 @@ public struct PaneWindowFacts: Equatable, Sendable {
   public var hasPanes = false
   /// The pane the person works in, when it is one of the workspace shown.
   public var selectedPaneId: String?
+  /// Destinations the engine in view does not offer.
+  public var unavailableDestinations: Set<WorkspaceDestination> = []
 
   public init(destination: WorkspaceDestination) { self.destination = destination }
 
@@ -193,6 +195,8 @@ public final class PaneMenuAvailability {
     switch command {
     case .showsOverlay(let wanted): !underSheet && (overlay ?? wanted) == wanted
     case .showsSheet, .changesWindow: !windowCovered
+    case .showsDestination(let destination):
+      !windowCovered && window.facts?.unavailableDestinations.contains(destination) != true
     }
   }
 

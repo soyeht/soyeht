@@ -190,6 +190,18 @@ extension EngineClient {
     }
   }
 
+  public func unblockTask(_ task: TaskRecord) {
+    change(TaskKey(task), \.tasksInFlight) {
+      let result = try await self.mutation(
+        .taskUnblock,
+        TaskUnblockParams(
+          workspaceId: task.workspaceId, taskId: task.taskId, idempotencyKey: UUID().uuidString)
+      ).decoded(TaskUnblockResult.self)
+      self.upsertTask(result.task)
+      try await self.loadTask(workspaceId: task.workspaceId, taskId: task.taskId)
+    }
+  }
+
   public func dispatchTask(_ task: TaskRecord) {
     let asked = shownWorkspaceId
     change(TaskKey(task), \.tasksInFlight) {

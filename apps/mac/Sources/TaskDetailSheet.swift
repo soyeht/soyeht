@@ -78,8 +78,13 @@ struct TaskDetailSheet: View {
       protectedBoundary(task.mustNotChange)
       if let verify = task.howToVerify { DetailSection(title: "How to verify", text: verify) }
       if let blocking = task.blocking {
-        DetailSection(
-          title: "Blocking · \(blocking.kind.title)", text: blocking.reason)
+        DetailGroup(title: "Blocking · \(blocking.kind.title)") {
+          Text(blocking.reason).font(MacTheme.ui(MacTheme.TypeScale.control))
+            .textSelection(.enabled)
+          Button("Unblock") { client.unblockTask(task) }
+            .buttonStyle(.floatingSecondary)
+            .disabled(!client.connected || client.isTaskInFlight(task))
+        }
       }
       if let detail {
         subitems(detail.subitems)

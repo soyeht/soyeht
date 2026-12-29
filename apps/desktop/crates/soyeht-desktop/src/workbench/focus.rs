@@ -37,10 +37,17 @@ impl Workbench {
         self.state.focused_pane().map(|pane| pane.pane_id.clone())
     }
 
-    /// Whether the pane keys act: the agents' place, which shows every pane, with no sheet over
-    /// it. Elsewhere a key that closed or split a pane would act on one that is not on screen.
+    /// Whether the pane keys act: the agents' place, which shows every pane, with nothing over it
+    /// and no name being edited. Elsewhere a key that closed or split a pane would act on one that
+    /// is not on screen, or steal a key from the field.
     pub(crate) fn pane_keys_enabled(&self) -> bool {
-        !self.sheet_is_modal() && self.arrangement_editable()
+        !self.stage_covered() && self.rename.is_none() && self.arrangement_editable()
+    }
+
+    /// Whether "New Pane" acts: wherever the "+" button of the top bar does, with no modal sheet
+    /// over the window.
+    pub(crate) fn new_pane_enabled(&self) -> bool {
+        self.state.connection == soyeht_client::Connection::Connected && !self.sheet_is_modal()
     }
 
     /// Runs `act` on the focused pane, when the pane keys act.
@@ -132,7 +139,7 @@ impl Workbench {
     }
 
     pub(super) fn open_new_pane_menu(&mut self, cx: &mut Context<Self>) {
-        if !self.sheet_is_modal() {
+        if self.new_pane_enabled() {
             self.toggle_menu(crate::open_menu::Menu::NewPane, cx);
         }
     }

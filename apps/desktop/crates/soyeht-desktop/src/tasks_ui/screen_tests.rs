@@ -29,6 +29,17 @@ fn setup(this: &mut Workbench, cx: &mut Context<Workbench>) {
     );
 }
 
+/// The window with the detail of the task open.
+fn detail_window(cx: &mut TestAppContext) -> Entity<Workbench> {
+    let window = testing::window(cx, false);
+    window.update(cx, |this, cx| {
+        setup(this, cx);
+        this.open_tasks(cx);
+        this.open_task("a", "WS-1", cx);
+    });
+    window
+}
+
 /// The ticket of the comment sent last.
 fn last_comment(this: &Workbench) -> u64 {
     let sent = this.sent.last();
@@ -207,12 +218,7 @@ fn the_keyboard_opens_a_task_and_the_menu_of_its_state(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn task_detail_shows_pending_status_until_detail_arrives(cx: &mut TestAppContext) {
-    let wb = testing::window(cx, false);
-    wb.update(cx, |this, cx| {
-        setup(this, cx);
-        this.open_tasks(cx);
-        this.open_task("a", "WS-1", cx);
-    });
+    let wb = detail_window(cx);
     let window = testing::draw(cx, &wb);
     assert!(window.debug_bounds("task-detail-pending").is_some());
     assert!(window.debug_bounds("task-subitems").is_none());
@@ -232,4 +238,25 @@ fn task_detail_shows_pending_status_until_detail_arrives(cx: &mut TestAppContext
     assert!(window.debug_bounds("task-detail-pending").is_none());
     assert!(window.debug_bounds("task-subitems").is_some());
     assert!(window.debug_bounds("task-reviewer-findings").is_some());
+}
+
+#[gpui::test]
+fn a_blocked_task_is_unblocked_from_its_detail_once(cx: &mut TestAppContext) {
+    let wb = detail_window(cx);
+    wb.update(cx, |this, cx| {
+        let mut blocked = this.state.task("a", "WS-1").unwrap().clone();
+        blocked.blocking = Some(testing::typed(
+            json!({"kind": "dependency", "reason": "waits for WS-2"}),
+        ));
+        testing::tell(this, vec![Event::Task(TaskUpdate::Changed(blocked))], cx);
+    });
+    let window = testing::draw(cx, &wb);
+    let button = window.debug_bounds("task-detail-unblock").unwrap();
+    for _ in 0..2 {
+        window.simulate_click(button.center(), gpui::Modifiers::default());
+        window.run_until_parked();
+    }
+    let unblocks = |command: &&Command| matches!(command, Command::UnblockTask { task_id, .. } if task_id == "WS-1");
+    let sent = wb.read_with(window, |this, _| this.sent.iter().filter(unblocks).count());
+    assert_eq!(sent, 1);
 }
