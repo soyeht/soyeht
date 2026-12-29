@@ -57,7 +57,8 @@ pub(crate) fn visible(text: &str) -> String {
 
 /// `text` without controls (the 8-bit ones included), format characters (bidirectional and
 /// zero-width ones, the tag block), private-use and unassigned code points. A carriage return,
-/// alone or before a line feed, becomes one newline. Newline and tab stay.
+/// alone or before a line feed, becomes one newline, and so do the separators of lines and
+/// paragraphs. Newline and tab stay.
 pub(crate) fn reduce(text: &str) -> String {
     let categories = CodePointMapData::<GeneralCategory>::new();
     let mut reduced = String::with_capacity(text.len());
@@ -65,6 +66,8 @@ pub(crate) fn reduce(text: &str) -> String {
     while let Some(character) = characters.next() {
         if character == '\r' {
             characters.next_if_eq(&'\n');
+            reduced.push('\n');
+        } else if matches!(character, '\u{2028}' | '\u{2029}') {
             reduced.push('\n');
         } else if !removed(categories, character) {
             reduced.push(character);

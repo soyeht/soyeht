@@ -328,7 +328,7 @@ fn answer_line(core: &Core, pane: &Pane, id: &str) -> String {
         return String::new();
     }
     match hooks::answer_line(&core.directory, &peer::message_label(id)) {
-        Ok(line) => format!("(reply: {line} '...')\n"),
+        Ok(line) => format!("{} {line} '...')\n", peer::ANSWER_OPEN),
         Err(error) => {
             log::failure("engine.answer_line_failed", &error);
             String::new()
