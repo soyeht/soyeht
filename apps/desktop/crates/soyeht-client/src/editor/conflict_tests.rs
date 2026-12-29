@@ -38,7 +38,7 @@ pub(super) fn changed_on_disk(disk: u64) -> Event {
 
 /// The engine's answer to a choice, out of conflict: the draft keeps its revision, and the disk
 /// text is one revision later.
-fn kept(keep: FileConflictChoice) -> Event {
+pub(super) fn kept(keep: FileConflictChoice) -> Event {
     let draft = keep == FileConflictChoice::Draft;
     let mut answer: Value = doc("main", "e1", if draft { 1 } else { 2 }, 1, draft);
     answer["diskRevision"] = json!("2");
