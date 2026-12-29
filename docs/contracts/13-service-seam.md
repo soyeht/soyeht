@@ -316,7 +316,8 @@ of the profile (Linux), or a process that holds the supervisor's or the engine's
 command an agent runs is below the engine). When either is so, it does there what can be refused or
 asked (the service manager answers, the deletion and app checks, the `--delete-data` confirmation),
 says that the terminal will close, that a message says how it ended and where the details are kept
-if it does not finish, and starts the same command with
+when no message can be shown (a server with no desktop) or it does not finish, and starts the same
+command with
 `--after PID --log FILE` outside what is about to end:
 
 - **Linux, in a unit:** a transient unit of the person's manager (`systemd-run --user --collect`,

@@ -89,7 +89,7 @@ pub(crate) struct TasksUi {
     pub attention: bool,
     /// The Dispatch list is open.
     pub dispatch_menu: bool,
-    /// Tasks with a move request currently in flight.
+    /// Tasks with a request to move or unblock them currently in flight.
     moving: BTreeSet<(String, String)>,
     /// Dispatch requests currently in flight, keyed by ticket.
     dispatching: HashMap<u64, (String, String)>,
@@ -454,15 +454,32 @@ impl Workbench {
         if !moves || self.tasks_ui.is_moving(workspace_id, task_id) {
             return;
         }
-        if self.send(Command::MoveTask {
-            workspace_id: workspace_id.to_owned(),
-            task_id: task_id.to_owned(),
+        let key = (workspace_id.to_owned(), task_id.to_owned());
+        let command = Command::MoveTask {
+            workspace_id: key.0.clone(),
+            task_id: key.1.clone(),
             state,
             reason: client_policy::TASK_MOVE_REASON.to_owned(),
-        }) {
-            self.tasks_ui
-                .moving
-                .insert((workspace_id.to_owned(), task_id.to_owned()));
+        };
+        self.change_task(key, command, cx);
+    }
+
+    /// Lifts the block on a task. The engine says why when it does not.
+    pub(crate) fn unblock_task(&mut self, key: (String, String), cx: &mut Context<Self>) {
+        if self.tasks_ui.is_moving(&key.0, &key.1) {
+            return;
+        }
+        let (workspace_id, task_id) = key.clone();
+        let command = Command::UnblockTask {
+            workspace_id,
+            task_id,
+        };
+        self.change_task(key, command, cx);
+    }
+
+    fn change_task(&mut self, key: (String, String), command: Command, cx: &mut Context<Self>) {
+        if self.send(command) {
+            self.tasks_ui.moving.insert(key);
         }
         cx.notify();
     }

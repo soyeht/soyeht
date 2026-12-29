@@ -27,7 +27,10 @@ pub fn phrase(task: &Task, facts: &PhraseFacts) -> String {
             TaskCheckState::Red | TaskCheckState::Conflict
         )
     }) {
-        return "CI failed, fixing".into();
+        if task.owner_pane_id.is_some() {
+            return "CI failed, fixing".into();
+        }
+        return "CI failed, no executor".into();
     }
     if task
         .pr
@@ -47,6 +50,9 @@ pub fn phrase(task: &Task, facts: &PhraseFacts) -> String {
     }
     match task.state {
         TaskState::Todo => "available to claim".into(),
+        TaskState::InReview if task.owner_pane_id.is_none() => {
+            "awaiting review · no executor".into()
+        }
         TaskState::InReview => "awaiting review".into(),
         TaskState::Completed => "completed".into(),
         TaskState::Cancelled => "cancelled".into(),
@@ -111,5 +117,41 @@ mod tests {
         });
         assert_eq!(review_badge(&task, true), Some(TaskReviewBadge::SystemTurn));
         assert_eq!(review_badge(&task, false), Some(TaskReviewBadge::YourTurn));
+    }
+
+    #[test]
+    fn unowned_review_tasks_say_no_executor_while_owned_phrases_stay_unchanged() {
+        let mut review = task_fixture(TaskState::InReview);
+        assert_eq!(phrase(&review, &PhraseFacts::default()), "awaiting review");
+
+        review.owner_pane_id = None;
+        assert_eq!(
+            phrase(&review, &PhraseFacts::default()),
+            "awaiting review · no executor"
+        );
+
+        for check_state in [TaskCheckState::Red, TaskCheckState::Conflict] {
+            review.pr = Some(TaskPullRequest {
+                url: "https://example.invalid/change/1".into(),
+                check_state,
+                review_state: TaskReviewState::None,
+                head: None,
+            });
+            review.owner_pane_id = Some("pane-1".into());
+            assert_eq!(
+                phrase(&review, &PhraseFacts::default()),
+                "CI failed, fixing"
+            );
+
+            review.owner_pane_id = None;
+            assert_eq!(
+                phrase(&review, &PhraseFacts::default()),
+                "CI failed, no executor"
+            );
+        }
+
+        let owned_review = task_fixture(TaskState::InReview);
+        let lost = crate::tasks::apply_owner_loss(&owned_review).unwrap();
+        assert_eq!(lost.phrase, "awaiting review · no executor");
     }
 }
