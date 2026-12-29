@@ -8,9 +8,9 @@ use crate::{Error, Navigation, Result, policy};
 use std::rc::{Rc, Weak};
 use webview2_com::Microsoft::Web::WebView2::Win32;
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler, DocumentTitleChangedEventHandler,
-    DownloadStartingEventHandler, FocusChangedEventHandler, HistoryChangedEventHandler,
-    LaunchingExternalUriSchemeEventHandler,
+    AcceleratorKeyPressedEventHandler, ContentLoadingEventHandler,
+    DocumentTitleChangedEventHandler, DownloadStartingEventHandler, FocusChangedEventHandler,
+    HistoryChangedEventHandler, LaunchingExternalUriSchemeEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_PERMISSION_STATE_DENY,
         COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
@@ -48,6 +48,7 @@ pub(super) fn connect(view: &Rc<ViewCtx>) -> Result<()> {
                 page.add_NavigationCompleted(&navigation_completed(weak(view)), &raw mut token)
             })
             .and_then(|()| page.add_SourceChanged(&source_changed(weak(view)), &raw mut token))
+            .and_then(|()| page.add_ContentLoading(&content_loading(weak(view)), &raw mut token))
             .and_then(|()| {
                 page.add_DocumentTitleChanged(&title_changed(weak(view)), &raw mut token)
             })
@@ -261,6 +262,14 @@ on_view!(
     SourceChangedEventHandler,
     ICoreWebView2SourceChangedEventHandler,
     |view| { view.refresh_state() }
+);
+// The new document takes the place of the old one here, after `NavigationStarting`: what was read
+// in between is of the page that is gone. A move within the same document does not come here.
+on_view!(
+    content_loading,
+    ContentLoadingEventHandler,
+    ICoreWebView2ContentLoadingEventHandler,
+    |view| { view.shared.navigation_began() }
 );
 on_view!(
     title_changed,
