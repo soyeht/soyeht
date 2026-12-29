@@ -26,7 +26,8 @@ call it, and do not say it is unavailable before you have tried it.";
 
 /// What a harness shows its model about this server when it runs in a terminal pane (ADR 0165).
 const TERMINAL_TOOLS: &str = "These tools act for this Soyeht terminal pane. To find an agent \
-pane of any Soyeht workspace, use list_agents; to message one, use message_agent with its name. \
+pane, or a harness in another terminal pane, of any Soyeht workspace, use list_agents; to message \
+one, use message_agent with its name, and message_status to see what became of the message. \
 For a request that names who to talk to, call list_agents first and reach a name it lists with \
 message_agent, never with a subagent of your own. An answer comes as a prompt of its own, after \
 your turn: do not wait for it.";
@@ -46,7 +47,7 @@ pub fn instructions(skills: &Path, role: &Role) -> String {
 }
 
 /// What a harness in a terminal pane is told about this server. It carries no skills part: the
-/// skills of ADR 0075 are for agent panes, and ADR 0165 gives a terminal harness only the two
+/// skills of ADR 0075 are for agent panes, and ADR 0165 gives a terminal harness only the
 /// messaging tools.
 pub fn terminal_instructions() -> String {
     TERMINAL_TOOLS.to_owned()
@@ -186,8 +187,9 @@ fn dispatch<P: EnginePort>(
                 refused(
                     id,
                     &format!(
-                        "The Soyeht engine could not be reached or answered badly ({}): try again; \
-                         if it keeps failing, report it with report_problem or tell the person",
+                        "The Soyeht engine could not be reached or answered badly ({}). \
+                         The call may still have had an effect: check before you repeat it. If \
+                         it keeps failing, tell the person",
                         soyeht_platform::log::Failure::failure_kind(&error)
                     ),
                 )

@@ -270,9 +270,11 @@ fn claude(
     add_view_hooks(&mut settings, data_directory, turn_failure)?;
     let script = is_batch_script(program);
     let mut args = Vec::new();
-    if let Some((server, server_args)) = &tools.server
-        && !defaults_taken(&tools.claude_managed)
-    {
+    let managed = defaults_taken(&tools.claude_managed);
+    if managed && tools.server.is_some() {
+        report_without_server(&WITHOUT_SERVER, "managed_servers");
+    }
+    if let Some((server, server_args)) = tools.server.as_ref().filter(|_| !managed) {
         let servers = claude_servers(server, server_args);
         let value = if script {
             hook_file(data_directory, "claude-mcp-config.json", &servers)?
@@ -340,7 +342,7 @@ const CODEX_HOOK_EVENTS: [&str; 5] = [
 fn codex(data_directory: &Path, program: &Path, hooks: bool, tools: &Tools) -> Result<Start> {
     let mut args = match &tools.server {
         Some((server, server_args)) => {
-            let overrides = codex_server(server, server_args, cfg!(windows));
+            let overrides = codex_server(server, server_args, is_batch_script(program));
             if overrides.is_none() {
                 report_without_server(&WITHOUT_SERVER, "script_argument");
             }
@@ -563,10 +565,10 @@ fn json_file(mut folder: PathBuf, relative: &str, content: &Value) -> Result<Str
 /// A name of a table and a value for each key: the values are literal strings, which hold a
 /// Windows path as it is and need no double quote.
 ///
-/// Codex may be installed as a script on Windows (`windows`), and the start of a script with a
+/// Codex may be installed as a script on Windows (`script`), and the start of a script with a
 /// double quote, a percent sign or a line break in an argument is refused. Folders that bring one
 /// (`C:\Users\O'Brien`) leave the server out (`None`), so the pane starts as it did without it.
-fn codex_server(command: &str, args: &[String], windows: bool) -> Option<Vec<String>> {
+fn codex_server(command: &str, args: &[String], script: bool) -> Option<Vec<String>> {
     let args: Vec<String> = args.iter().map(|arg| toml_literal(arg)).collect();
     let overrides: Vec<String> = [
         ("command", toml_literal(command)),
@@ -582,7 +584,7 @@ fn codex_server(command: &str, args: &[String], windows: bool) -> Option<Vec<Str
     })
     .collect();
     let refused = |word: &String| word.contains(['"', '%', '\r', '\n']);
-    (!windows || !overrides.iter().any(refused)).then_some(overrides)
+    (!script || !overrides.iter().any(refused)).then_some(overrides)
 }
 
 /// `text` as a TOML literal string, or as a basic one when it holds what a literal one cannot (a

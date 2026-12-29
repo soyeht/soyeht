@@ -66,7 +66,21 @@ pub struct Client {
 }
 
 impl Client {
+    /// Dials the engine, and waits for one that is starting again: a harness starts this server once,
+    /// and would have no tool for its whole session.
     pub fn connect(socket: &Path, binding: &str) -> Result<Self> {
+        let mut attempt = Self::dial(socket, binding);
+        for delay in RECONNECT_DELAYS_MS {
+            if !attempt.as_ref().is_err_and(reconnectable) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(delay));
+            attempt = Self::dial(socket, binding);
+        }
+        attempt
+    }
+
+    fn dial(socket: &Path, binding: &str) -> Result<Self> {
         let mut client = Self {
             socket_path: socket.to_owned(),
             binding: binding.to_owned(),
@@ -92,26 +106,9 @@ impl Client {
         Ok(())
     }
 
-    fn dial_and_handshake(&mut self) -> Result<()> {
-        self.socket = open(&self.socket_path)?;
-        self.handshake()
-    }
-
     fn reconnect(&mut self) -> Result<()> {
         self.lost = true;
-        let mut attempt = self.dial_and_handshake();
-        for delay in RECONNECT_DELAYS_MS {
-            match attempt {
-                Ok(()) => break,
-                Err(ref error) if reconnectable(error) => {
-                    std::thread::sleep(Duration::from_millis(delay));
-                    attempt = self.dial_and_handshake();
-                }
-                Err(error) => return Err(error),
-            }
-        }
-        attempt?;
-        self.lost = false;
+        *self = Self::connect(&self.socket_path, &self.binding)?;
         Ok(())
     }
 
@@ -239,16 +236,21 @@ impl EnginePort for Client {
 
 /// How long the engine may take to answer. A web command runs in the pane's host, which
 /// can take as long as the longest wait it accepts (a read of a long page, a navigation),
-/// so the answer is waited for that long and a little more.
+/// so the answer is waited for that long and a little more. The list of the panes and a message wait
+/// for a read of what every terminal runs: one given up too early is sent again, as another.
 fn reply_timeout(method: &str) -> Duration {
     if web::waits_for_host(method) {
         Duration::from_millis(limits::WEB_WAIT_TIMEOUT_MS as u64) + REPLY_TIMEOUT
+    } else if matches!(method, method::AGENT_LIST | method::AGENT_MESSAGE) {
+        TERMINALS_READ_TIMEOUT
     } else {
         REPLY_TIMEOUT
     }
 }
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+/// More than the engine gives the read of who asks (5 s) and that of the terminals (20 s) together.
+const TERMINALS_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// The waits between two dials of a lost engine, some twelve seconds in all: an engine that starts
 /// again as its new version (ADR 0130) may first copy and migrate its database.
 const RECONNECT_DELAYS_MS: [u64; 10] = [100, 200, 400, 800, 1000, 2000, 2000, 2000, 2000, 2000];
@@ -312,6 +314,28 @@ mod tests {
         assert!(reply_timeout(method::WEB_OPEN) > Duration::from_millis(60_000));
         assert_eq!(reply_timeout(method::WEB_CLOSE), Duration::from_secs(10));
         assert_eq!(reply_timeout("task.next"), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_message_is_waited_for_as_long_as_the_engine_reads_the_terminals() {
+        for method in [method::AGENT_LIST, method::AGENT_MESSAGE] {
+            assert!(reply_timeout(method) > Duration::from_secs(5 + 20));
+        }
+    }
+
+    #[test]
+    fn a_server_started_while_the_engine_starts_again_waits_for_it() {
+        let (directory, socket, listener) = bind_temp_socket("mcp-early");
+        drop(listener);
+        let rebind = socket.clone();
+        let server = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(250));
+            let listener = Listener::bind(&rebind).unwrap();
+            drop(accept_client(&listener));
+        });
+        let client = Client::connect(&socket, "secret").unwrap();
+        assert_eq!(client.role(), &Role::Agent);
+        finish(server, &directory);
     }
 
     #[test]

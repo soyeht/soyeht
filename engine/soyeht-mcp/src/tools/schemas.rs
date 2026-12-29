@@ -117,7 +117,7 @@ pub(super) fn agent_message_schema() -> Value {
                 "inReplyTo",
                 described(
                     json!({"type":"string","minLength":1,"maxLength":16}),
-                    "The ID after m: in the header of the message you answer.",
+                    "The ID after m: in the header of the message you answer, such as F8C1.",
                 ),
             ),
             (

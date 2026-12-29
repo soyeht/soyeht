@@ -92,6 +92,17 @@ fn a_codex_that_cannot_be_told_its_session_still_gets_the_server_and_no_hook() {
 }
 
 #[test]
+fn only_a_codex_that_is_a_script_goes_without_a_server_whose_folder_a_script_cannot_be_given() {
+    let directory = folder();
+    let mut tools = tools(directory.join("no-managed-servers"));
+    tools.server.as_mut().unwrap().1[1] = "C:\\Users\\O'Brien\\100%".into();
+    for (program, given) in [("codex.exe", true), ("codex.cmd", false)] {
+        let start = codex(&directory, Path::new(program), false, &tools).unwrap();
+        assert_eq!(start.args.join(" ").contains(SERVER_NAME), given);
+    }
+}
+
+#[test]
 fn a_claude_that_cannot_have_the_server_starts_without_it_and_is_not_told_of_it() {
     let directory = folder();
     let managed = directory.join("managed-mcp.json");
