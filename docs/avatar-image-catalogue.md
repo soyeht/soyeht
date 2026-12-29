@@ -18,9 +18,9 @@ frames into an avatar (landmarks, regions, mouth mesh, atlas) is slice 9b.
 ## Where it lives
 
 `engine/soyeht-image` is a layer 3 building block (AGENTS.md): it depends on `soyeht-platform`
-and `soyeht-process` and on no other building block. The command line is its only user today
-(`soyeht avatar`, in `soyeht-cli`, which needs no running engine), and the engine can use it
-later for the build job and for listing the catalogue to the clients (slices 1 and 10). It is not
+and `soyeht-process` and on no other building block. The command line uses it
+(`soyeht avatar`, in `soyeht-cli`, which needs no running engine), and so does the engine, for the
+build job and for listing the catalogue to the clients. It is not
 in `soyeht-avatar`, which stays pure (no IO, no async runtime) because the renderers use it.
 
 ## The catalogue

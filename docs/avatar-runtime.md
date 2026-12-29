@@ -3,13 +3,11 @@
 ADR 0166, slice 3. A pure Rust crate (no IO, no async runtime, no Soyeht dependencies) holding what
 every renderer of an avatar must agree on: the package format, the continuous mouth, the
 audio-to-mouth aligner, the acting layer and the rule that applies a pose to a face. Renderers (the
-Swift one of `apps/shared`, the desktop's rasteriser) are later slices; they pass the same vector
+Swift one of `apps/shared`, the desktop's rasteriser) pass the same vector
 files as this crate.
 
 **The package format is unstable.** Its version is `0.1`, a reader accepts that string and no
-other, and any change to the format before 1.0 may break an older reader. It will stay 0.x until the
-renderers of slices 4 and 5 and the build command of slice 9b have consumed it, because what a
-renderer and a builder need is not known until they exist. From 1.0 on, a later minor version only
+other, and any change to the format before 1.0 may break an older reader. From 1.0 on, a later minor version only
 adds fields.
 
 ## The continuous mouth (H0)
@@ -186,7 +184,7 @@ seconds of steps (a picture drawn every other step stands for two) whose picture
 not painted for half a second is taken as hidden and its timer ends. The runtime is stepped at that
 pace, but a picture is drawn only for a step that changes something a person can see (`Redraw`,
 the rule of the section "Which frames are drawn" below). The voice, the configuration screens and
-the pane are later slices.
+the pane are described in [avatar.md](avatar.md).
 
 **Frame cost** (Linux, one core, an Intel Xeon E5-2680 v4 at 2.4 GHz on a shared host, so a slow
 core; a canvas of 512 pixels drawn at 512 by 512, a mouth mesh of 320 triangles in three parts, a
@@ -353,8 +351,7 @@ time, more than the time it has, six times in a row, makes the picture a quarter
 96 pixels); frames that cost under half of it for ten seconds make it a third larger again, up to
 where it started, and the wait doubles each time a regrown picture has to shrink again within it.
 Each change is logged. The full-size pictures stay in the engine for this. The voice, the
-configuration and the pane are later slices; until then the mouth holds the expression of the
-state.
+configuration and the pane are described in [avatar.md](avatar.md).
 
 **The work rule constrains the package builder.** The load rule (`AvatarPackageValidator.blendWork`,
 at most one canvas) counts, for every triangle, the box of its corners over all nine drawings, so
@@ -412,7 +409,7 @@ anchors, the weights, the phoneme targets, the damped follower and the dynamics 
 layer of `static/sabio-acting.js` (with a seeded generator in place of `Math.random`); the shader
 of `static/sabio-warp.js`; the limits of `mouth/check_mouth.py`; and the pt-BR letter rules of
 `phonemesFromWords`. Not ported: the authoring tools (`rig/author/*.py`, Python and specific to the
-lab's art), which wait for the build command of slice 9b, the H1 mouths, the layered rig, and the
+lab's art; [avatar-build.md](avatar-build.md) describes the build command), the H1 mouths, the layered rig, and the
 lab's pictures of a resting smile and "hm". No picture of the lab is copied: the tests build a
 small synthetic avatar.
 
