@@ -10,7 +10,7 @@ use soyeht_protocol::{
 use std::{
     io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub trait EnginePort {
@@ -135,12 +135,21 @@ impl Client {
     }
 
     fn request_response(&mut self, method: &str, params: Value) -> Result<EngineResponse> {
+        self.request_within(reply_timeout(method), method, params)
+    }
+
+    fn request_within(
+        &mut self,
+        timeout: Duration,
+        method: &str,
+        params: Value,
+    ) -> Result<EngineResponse> {
+        let deadline = Instant::now() + timeout;
         self.next_id = self
             .next_id
             .checked_add(1)
             .ok_or(Error::RequestIdExhausted)?;
         let id = self.next_id;
-        self.socket.set_read_timeout(Some(reply_timeout(method)))?;
         write_json(
             &mut self.socket,
             &json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}),
@@ -148,6 +157,12 @@ impl Client {
         .map_err(timeout_or_protocol)?;
         let mut attachment = AttachmentAssembler::new(limits::WEB_SCREENSHOT_BYTES)?;
         loop {
+            // The events that come meanwhile do not start the wait anew.
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Error::TimedOut);
+            }
+            self.socket.set_read_timeout(Some(left))?;
             let response: Value = match Frame::read_from(&mut self.socket)
                 .map_err(timeout_or_protocol)?
                 .ok_or(Error::UnexpectedFrame)?
@@ -342,6 +357,27 @@ mod tests {
         });
         let client = Client::connect(&socket, "secret").unwrap();
         assert_eq!(client.role(), &Role::Agent);
+        finish(server, &directory);
+    }
+
+    #[test]
+    fn events_do_not_lengthen_the_wait_for_an_answer() {
+        let (directory, socket, listener) = bind_temp_socket("mcp-events");
+        let server = thread::spawn(move || {
+            let mut stream = accept_client(&listener);
+            let event = json!({"jsonrpc":"2.0","method":"pane.updated","params":{}});
+            for _ in 0..200 {
+                if write_json(&mut stream, &event).is_err() {
+                    return;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+            panic!("the request still waited after its deadline");
+        });
+        let mut client = Client::connect(&socket, "secret").unwrap();
+        let waited = client.request_within(Duration::from_millis(200), "task.next", json!({}));
+        assert!(matches!(waited, Err(Error::TimedOut)));
+        drop(client);
         finish(server, &directory);
     }
 

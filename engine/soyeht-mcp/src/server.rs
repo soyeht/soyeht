@@ -4,6 +4,11 @@ use soyeht_protocol::{Role, handshake::PANE_BINDING_NOT_CURRENT, ndjson::Decoder
 use std::{
     io::{BufRead, Write},
     path::Path,
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        mpsc::{self, Receiver, SyncSender},
+    },
+    thread,
 };
 
 /// Harnesses may also load the user's own Soyeht servers with the same tool
@@ -72,39 +77,71 @@ SKILL.md and follow it. To create a skill, follow {skills}/create-skill/SKILL.md
     )
 }
 
-pub fn serve<P: EnginePort>(
-    mut input: impl BufRead,
-    mut output: impl Write,
-    mut service: Service<P>,
+/// How many requests may wait for the one before them. Past it the input is left unread.
+const REQUESTS_WAITING: usize = 64;
+
+/// The ids of the requests not answered yet. A cancelled one is taken out: it is not started, and
+/// one that runs already gets no reply.
+type Waiting = Mutex<Vec<Value>>;
+
+/// Answers the requests of `input` one at a time, in their order, but a ping at once: a harness that
+/// checks on this server while a web page loads would otherwise take it for a dead one.
+pub fn serve<P: EnginePort + Send>(
+    input: impl BufRead,
+    output: impl Write + Send,
+    service: Service<P>,
     instructions: &str,
+) -> Result<()> {
+    let output = &Mutex::new(output);
+    let waiting = &Waiting::default();
+    thread::scope(|scope| {
+        let (requests, queue) = mpsc::sync_channel(REQUESTS_WAITING);
+        let answers = scope.spawn(move || answer(queue, service, instructions, waiting, output));
+        let read = read(input, requests, waiting, output);
+        let answered = answers
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+        read.and(answered)
+    })
+}
+
+/// Hands each request of `input` over, `None` for a line that is not JSON.
+fn read(
+    mut input: impl BufRead,
+    requests: SyncSender<Option<Value>>,
+    waiting: &Waiting,
+    output: &Mutex<impl Write>,
 ) -> Result<()> {
     let mut decoder = Decoder::new(0);
     let mut ended_at_boundary = true;
-    let mut initialized = false;
     loop {
-        let consumed;
-        {
-            let available = input.fill_buf()?;
-            if available.is_empty() {
-                break;
+        let available = input.fill_buf()?;
+        if available.is_empty() {
+            break;
+        }
+        let consumed = available.len().min(8192);
+        let bytes = &available[..consumed];
+        ended_at_boundary = bytes.last() == Some(&b'\n');
+        for record in decoder.push(decoder.next_offset(), bytes)?.lines {
+            if record.bytes.trim_ascii().is_empty() {
+                continue;
             }
-            consumed = available.len().min(8192);
-            let bytes = &available[..consumed];
-            ended_at_boundary = bytes.last() == Some(&b'\n');
-            for record in decoder.push(decoder.next_offset(), bytes)?.lines {
-                if record.bytes.trim_ascii().is_empty() {
+            // ignored: the client is told that the line is not JSON, which is all it says
+            let request = serde_json::from_slice::<Value>(&record.bytes).ok();
+            if let Some(request) = &request {
+                if let Some(id) = pinged(request) {
+                    write(output, &json!({"jsonrpc":"2.0","id":id,"result":{}}))?;
                     continue;
                 }
-                let response = match serde_json::from_slice::<Value>(&record.bytes) {
-                    Ok(request) => dispatch(&mut service, &mut initialized, instructions, request),
-                    // ignored: the client is told that the line is not JSON, which is all it says
-                    Err(_) => Some(Ok(failure(Value::Null, -32700, "Parse error"))),
-                };
-                if let Some(response) = response {
-                    serde_json::to_writer(&mut output, &response?)?;
-                    output.write_all(b"\n")?;
-                    output.flush()?;
+                if let Some(id) = known_id(request) {
+                    lock(waiting).push(id.clone());
+                } else if request["method"] == "notifications/cancelled" {
+                    stop_waiting(waiting, &request["params"]["requestId"]);
                 }
+            }
+            if requests.send(request).is_err() {
+                // The other side ended, and says why.
+                return Ok(());
             }
         }
         input.consume(consumed);
@@ -113,6 +150,62 @@ pub fn serve<P: EnginePort>(
         return Err(Error::IncompleteLine);
     }
     Ok(())
+}
+
+fn answer<P: EnginePort>(
+    queue: Receiver<Option<Value>>,
+    mut service: Service<P>,
+    instructions: &str,
+    waiting: &Waiting,
+    output: &Mutex<impl Write>,
+) -> Result<()> {
+    let mut initialized = false;
+    for request in queue {
+        let Some(request) = request else {
+            write(output, &failure(Value::Null, -32700, "Parse error"))?;
+            continue;
+        };
+        let id = known_id(&request).cloned();
+        if id.as_ref().is_some_and(|id| !lock(waiting).contains(id)) {
+            continue;
+        }
+        let response = dispatch(&mut service, &mut initialized, instructions, request);
+        if id.is_some_and(|id| !stop_waiting(waiting, &id)) {
+            continue;
+        }
+        if let Some(response) = response {
+            write(output, &response?)?;
+        }
+    }
+    Ok(())
+}
+
+/// The id of a ping that can be answered as it is.
+fn pinged(request: &Value) -> Option<&Value> {
+    known_id(request).filter(|_| request["jsonrpc"] == "2.0" && request["method"] == "ping")
+}
+
+/// The id that a request can be cancelled by. One with a bad id is always told so.
+fn known_id(request: &Value) -> Option<&Value> {
+    request.get("id").filter(|id| valid_id(id))
+}
+
+/// Whether the request `id` still waited.
+fn stop_waiting(waiting: &Waiting, id: &Value) -> bool {
+    let mut waiting = lock(waiting);
+    let place = waiting.iter().position(|waits| waits == id);
+    place.map(|place| waiting.remove(place)).is_some()
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn write(output: &Mutex<impl Write>, response: &Value) -> Result<()> {
+    let mut output = lock(output);
+    serde_json::to_writer(&mut *output, response)?;
+    output.write_all(b"\n")?;
+    Ok(output.flush()?)
 }
 
 fn dispatch<P: EnginePort>(
@@ -141,7 +234,6 @@ fn dispatch<P: EnginePort>(
                 "instructions":instructions
             }))
         }
-        "ping" => Ok(json!({})),
         "tools/list" | "tools/call" if !*initialized => {
             return Some(Ok(failure(id, -32002, "Server not initialized")));
         }
@@ -380,13 +472,129 @@ mod tests {
         );
         let replies = replies(serve_agent(input));
         assert_eq!(replies.len(), 4);
+        // A ping is answered at once, before or after the others.
+        let (pings, replies): (Vec<_>, Vec<_>) =
+            replies.into_iter().partition(|reply| reply["id"] == 6);
         assert_eq!(replies[0]["id"], Value::Null);
         assert_eq!(replies[0]["error"]["code"], -32700);
         assert_eq!(replies[1]["id"], Value::Null);
         assert_eq!(replies[1]["error"]["code"], -32600);
         assert_eq!(replies[2]["id"], 5);
         assert_eq!(replies[2]["error"]["code"], -32600);
-        assert_eq!(replies[3]["id"], 6);
-        assert_eq!(replies[3]["result"], json!({}));
+        assert_eq!(pings[0]["result"], json!({}));
+    }
+
+    /// An engine that says when the first call reaches it, and answers none until the ping is answered.
+    struct HeldEngine {
+        role: Role,
+        started: Option<mpsc::Sender<()>>,
+        pinged: Receiver<()>,
+    }
+    impl EnginePort for HeldEngine {
+        fn role(&self) -> &Role {
+            &self.role
+        }
+        fn request(&mut self, method: &str, _params: Value) -> Result<Value> {
+            if let Some(started) = self.started.take() {
+                started.send(()).unwrap();
+            }
+            assert!(self.pinged.recv().is_err());
+            Ok(json!({ "method": method }))
+        }
+    }
+
+    /// Keeps what is written, and lets the engine go at the reply to the request 9.
+    struct Watched<'a> {
+        written: &'a mut Vec<u8>,
+        held: Option<mpsc::Sender<()>>,
+    }
+    impl Write for Watched<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.written.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            if String::from_utf8_lossy(self.written).contains("\"id\":9") {
+                self.held = None;
+            }
+            Ok(())
+        }
+    }
+
+    /// The input of a harness that writes `rest` once the engine has the first call.
+    struct Paced {
+        first: Cursor<String>,
+        started: Receiver<()>,
+        rest: Cursor<String>,
+    }
+    impl std::io::Read for Paced {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            let read = self.first.read(bytes)?;
+            if read != 0 {
+                return Ok(read);
+            }
+            if self.rest.position() == 0 {
+                self.started.recv().unwrap();
+            }
+            self.rest.read(bytes)
+        }
+    }
+
+    #[test]
+    fn a_ping_is_answered_during_a_call_and_a_cancelled_call_gets_no_reply() {
+        let call = |id| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"task_next"}});
+        let cancel = |id| json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":id}});
+        let lines = |requests: &[Value]| {
+            let lines = requests.iter().map(|line| format!("{line}\n"));
+            Cursor::new(lines.collect::<String>())
+        };
+        let first = lines(&[
+            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}),
+            call(2),
+        ]);
+        let rest = lines(&[
+            call(3),
+            call(4),
+            cancel(2),
+            cancel(3),
+            json!({"jsonrpc":"2.0","method":"notifications/cancelled"}),
+            json!({"jsonrpc":"2.0","id":null,"method":"tools/list"}),
+            json!({"jsonrpc":"2.0","id":9,"method":"ping"}),
+        ]);
+        let (held, pinged) = mpsc::channel();
+        let (reached, started) = mpsc::channel();
+        let engine = HeldEngine {
+            role: Role::Agent,
+            started: Some(reached),
+            pinged,
+        };
+        let context = TaskContext {
+            workspace_id: "w".into(),
+            pane_id: "p".into(),
+            session_generation: 4,
+            task_id: None,
+            attempt: None,
+        };
+        let mut written = Vec::new();
+        let output = Watched {
+            written: &mut written,
+            held: Some(held),
+        };
+        serve(
+            std::io::BufReader::new(Paced {
+                first,
+                started,
+                rest,
+            }),
+            output,
+            Service::new(engine, context),
+            PANE_TOOLS,
+        )
+        .unwrap();
+        let ids: Vec<_> = replies(written)
+            .into_iter()
+            .map(|reply| reply["id"].clone())
+            .collect();
+        assert_eq!(ids, [json!(1), json!(9), json!(4), Value::Null]);
     }
 }
