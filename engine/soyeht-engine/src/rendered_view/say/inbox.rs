@@ -14,7 +14,7 @@ use crate::{
     ports::StorePort,
     rendered_view::look::{self, At, Seen},
     terminal_harness, terminal_inbox, terminal_redraw, terminal_status,
-    tick_due::Next,
+    tick_due::{Next, within_ms},
 };
 use serde_json::json;
 use soyeht_protocol::PaneState;
@@ -93,7 +93,7 @@ struct Typed {
     id: String,
     terminal: TerminalInstance,
     confirm: Confirm,
-    until_ms: i64,
+    since_ms: i64,
 }
 
 struct LateConfirm {
@@ -382,9 +382,9 @@ fn eligible_hooks_now(core: &Core, pane_id: &str) -> bool {
 
 /// Whether no input reached the pane for a while.
 pub(super) fn quiet(core: &Core, pane_id: &str) -> bool {
-    current(core, pane_id).is_some_and(|screen| {
-        core.now_ms() >= screen.last_input_ms.saturating_add(TERMINAL_QUIET_MS)
-    })
+    let now = core.now_ms();
+    current(core, pane_id)
+        .is_some_and(|screen| !within_ms(now, screen.last_input_ms, TERMINAL_QUIET_MS))
 }
 
 /// Runs an `Outcome::Offload` chain in the background with no client request behind it.
@@ -513,14 +513,14 @@ pub(super) fn mark_typed(core: &mut Core, pane_id: &str, id: &str, reports: u64)
     if confirmed {
         record(core, id, State::Typed, done_state);
     } else if let Some(terminal) = instance_of(core, pane_id) {
-        let until_ms = core.now_ms().saturating_add(TERMINAL_CONFIRM_MS);
+        let since_ms = core.now_ms();
         core.rendered_views_mut().inbox.typed.insert(
             pane_id.to_owned(),
             Typed {
                 id: id.to_owned(),
                 terminal,
                 confirm,
-                until_ms,
+                since_ms,
             },
         );
     }
@@ -579,7 +579,7 @@ pub(super) fn offer(core: &mut Core) {
         .inbox
         .typed
         .iter()
-        .filter(|(_, typed)| now >= typed.until_ms)
+        .filter(|(_, typed)| !within_ms(now, typed.since_ms, TERMINAL_CONFIRM_MS))
         .map(|(pane, _)| pane.clone())
         .collect();
     for pane_id in expired {
@@ -612,14 +612,14 @@ pub(super) fn offer(core: &mut Core) {
     }
 }
 
-fn quiet_due_ms(core: &Core, pane_id: &str) -> Option<(i64, At, Option<u64>)> {
+fn quiet_due_ms(core: &Core, pane_id: &str, now: i64) -> Option<(Option<i64>, At, Option<u64>)> {
     if !eligible_pane(core, pane_id) {
         return None;
     }
     let (last_input_ms, changes) = if told_by_hooks(core, pane_id) {
         // Also of a harness that was told to wait: an attempt failed on what its screen showed.
         let screen = current(core, pane_id).filter(|screen| screen.started)?;
-        (screen.last_input_ms, Some(screen.changes))
+        (Some(screen.last_input_ms), Some(screen.changes))
     } else {
         if !by_hand::idle_report_after_enter(core, pane_id) {
             return None;
@@ -629,27 +629,28 @@ fn quiet_due_ms(core: &Core, pane_id: &str) -> Option<(i64, At, Option<u64>)> {
             .inbox
             .last_input_ms
             .get(pane_id)
-            .copied()
-            .unwrap_or(0);
+            .copied();
         (last_input, None)
     };
     let at = look::now_at(core, pane_id)?;
-    let last = core.rendered_views().inbox.quiet_looked.get(pane_id);
-    let quiet_at = match last {
-        Some((seen, when)) if *seen == at => when.saturating_add(SAME_SCREEN_MS),
-        Some((_, when)) => when.saturating_add(TERMINAL_QUIET_MS),
-        None => last_input_ms.saturating_add(TERMINAL_QUIET_MS),
+    let (since, span) = match core.rendered_views().inbox.quiet_looked.get(pane_id) {
+        Some((seen, when)) if *seen == at => (Some(*when), SAME_SCREEN_MS),
+        Some((_, when)) => (Some(*when), TERMINAL_QUIET_MS),
+        None => (last_input_ms, TERMINAL_QUIET_MS),
     };
-    let rested = look::rests_until(core, pane_id).unwrap_or(0);
-    Some((quiet_at.max(rested), at, changes))
+    let quiet_until = since
+        .filter(|&when| within_ms(now, when, span))
+        .map(|when| when.saturating_add(span));
+    let rest_until = look::rests_until(core, pane_id, now);
+    Some((quiet_until.max(rest_until), at, changes))
 }
 
 fn offer_quiet_look(core: &mut Core, pane_id: &str, now: i64) {
-    let Some((due_ms, at, changes)) = quiet_due_ms(core, pane_id) else {
+    let Some((due_ms, at, changes)) = quiet_due_ms(core, pane_id, now) else {
         return;
     };
     // A message may have expired since the last look.
-    if now < due_ms || oldest(core, pane_id).is_none() {
+    if due_ms.is_some() || oldest(core, pane_id).is_none() {
         return;
     }
     let sight = match changes {
@@ -697,11 +698,14 @@ fn offer_quiet_look(core: &mut Core, pane_id: &str, now: i64) {
 pub(super) fn dues(core: &Core, next: &mut Next, now: i64) {
     let inbox = &core.rendered_views().inbox;
     for typed in inbox.typed.values() {
-        next.at_ms(now, typed.until_ms);
+        next.after_ms(now, Some(typed.since_ms), TERMINAL_CONFIRM_MS);
     }
     for pane_id in &inbox.waiting {
-        if let Some((due_ms, _, _)) = quiet_due_ms(core, pane_id) {
-            next.at_ms(now, due_ms);
+        if let Some((due_ms, _, _)) = quiet_due_ms(core, pane_id, now) {
+            match due_ms {
+                Some(at_ms) => next.at_ms(now, at_ms),
+                None => next.now(),
+            }
         }
     }
 }

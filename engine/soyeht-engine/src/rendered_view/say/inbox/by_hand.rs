@@ -14,6 +14,7 @@ use crate::{
     terminal_foreground::{Front, Scan, Scanned},
     terminal_status::{self, LiveReport},
     text_reduction,
+    tick_due::within_ms,
 };
 use soyeht_store::terminal_messages::TerminalMessageState as State;
 use std::{collections::BTreeSet, time::Duration};
@@ -87,7 +88,7 @@ pub(in crate::rendered_view::say) fn quiet(core: &Core, pane_id: &str) -> bool {
         .inbox
         .last_input_ms
         .get(pane_id)
-        .is_none_or(|&at| now >= at.saturating_add(TERMINAL_QUIET_MS))
+        .is_none_or(|&at| !within_ms(now, at, TERMINAL_QUIET_MS))
 }
 
 /// How many inputs reached the pane.

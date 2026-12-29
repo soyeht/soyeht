@@ -31,7 +31,7 @@ use crate::{
     screen::{GaveUp, Look},
     tick_due::Next,
 };
-use entering::{Before, ENTER_WITHIN_MS, Entering};
+use entering::{Before, Entering};
 use serde_json::Value;
 use soyeht_protocol::{PaneState, client_policy::RENDERED_INPUT_SUBMIT, method, rendered_input};
 use soyeht_transcript::ShownPrompt;
@@ -625,7 +625,7 @@ fn paste(
             Ok(())
         },
         move |core, pasted| {
-            let until_ms = core.now_ms().saturating_add(ENTER_WITHIN_MS);
+            let since_ms = core.now_ms();
             Entering {
                 target,
                 message: text,
@@ -633,7 +633,7 @@ fn paste(
                 before,
                 pasted,
                 looks: 0,
-                until_ms,
+                since_ms,
             }
             .look(core)
         },

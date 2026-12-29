@@ -6,8 +6,13 @@
 use super::look::{self, At, Seen};
 use super::say;
 use crate::{
-    core::Core, model::TerminalInstance, pane_binding::require_current, screen::GaveUp, streak,
-    streak::Streak, tick_due::Next,
+    core::Core,
+    model::TerminalInstance,
+    pane_binding::require_current,
+    screen::GaveUp,
+    streak,
+    streak::Streak,
+    tick_due::{Next, within_ms},
 };
 use soyeht_platform::log;
 use soyeht_protocol::{PaneState, limits::RENDERED_VIEW_WATCH_SEC};
@@ -88,7 +93,7 @@ pub(super) fn offer(core: &mut Core) {
         let at = look::now_at(core, &pane_id);
         let looks = watched(core, &pane_id, now)
             && core.screen_is_read(&pane_id)
-            && look::rests_until(core, &pane_id).is_none_or(|until| now >= until);
+            && look::rests_until(core, &pane_id, now).is_none();
         let Some(unheard) = core.rendered_views_mut().unheard.get_mut(&pane_id) else {
             continue;
         };
@@ -97,7 +102,7 @@ pub(super) fn offer(core: &mut Core) {
         } else if looks
             && at.is_some()
             && unheard.looked != at
-            && now >= unheard.since_ms + look::LOOK_AFTER_MS
+            && !within_ms(now, unheard.since_ms, look::LOOK_AFTER_MS)
         {
             unheard.looked = at;
             look_at(core, pane_id);
@@ -175,8 +180,10 @@ pub(super) fn dues(core: &Core, next: &mut Next, now: i64) {
             && watched(core, pane_id, now)
             && core.screen_is_read(pane_id)
         {
-            let rested = look::rests_until(core, pane_id).unwrap_or(0);
-            next.at_ms(now, rested.max(unheard.since_ms + look::LOOK_AFTER_MS));
+            match look::rests_until(core, pane_id, now) {
+                Some(rested) => next.at_ms(now, rested),
+                None => next.after_ms(now, Some(unheard.since_ms), look::LOOK_AFTER_MS),
+            }
         }
     }
 }

@@ -17,6 +17,7 @@ use crate::{
     rendered_view::look::{self, At},
     screen::GaveUp,
     terminal_status,
+    tick_due::within_ms,
 };
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ use std::time::Duration;
 /// it.
 const ENTER_PAUSES_MS: [u64; 5] = [50, 100, 200, 400, 800];
 /// The longest the looks for it hold the pane's input back, the Enter withheld after.
-pub(super) const ENTER_WITHIN_MS: i64 = 3_000;
+const ENTER_WITHIN_MS: i64 = 3_000;
 
 fn not_drawn() -> errors::Error {
     errors::terminal_only("The pane's screen does not show the message in the input line")
@@ -46,7 +47,7 @@ pub(super) struct Entering {
     pub(super) before: Before,
     pub(super) pasted: Pasted,
     pub(super) looks: usize,
-    pub(super) until_ms: i64,
+    pub(super) since_ms: i64,
 }
 
 impl Entering {
@@ -67,7 +68,13 @@ impl Entering {
         } else {
             None
         };
-        let left_ms = u64::try_from(self.until_ms.saturating_sub(core.now_ms())).unwrap_or(0);
+        let now = core.now_ms();
+        let left_ms = if within_ms(now, self.since_ms, ENTER_WITHIN_MS) {
+            let until = self.since_ms.saturating_add(ENTER_WITHIN_MS);
+            u64::try_from(until.saturating_sub(now)).unwrap_or(0)
+        } else {
+            0
+        };
         let message = self.message.clone();
         let pane_id = self.target.pane_id().to_owned();
         let (used, scan) = scan.unzip();
@@ -138,7 +145,9 @@ impl Entering {
     /// Looks again after a wait, or gives the Enter up saying `why`.
     fn again(mut self, core: &mut Core, why: fn() -> errors::Error) -> Result<Outcome> {
         let pause = ENTER_PAUSES_MS.get(self.looks).copied();
-        let Some(pause) = pause.filter(|_| core.now_ms() < self.until_ms) else {
+        let Some(pause) =
+            pause.filter(|_| within_ms(core.now_ms(), self.since_ms, ENTER_WITHIN_MS))
+        else {
             return self.pasted.withhold(core, &why());
         };
         self.looks += 1;

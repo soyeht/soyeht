@@ -85,8 +85,8 @@ pub(crate) struct Service {
     unsure: BTreeMap<String, prompt::Unsure>,
     /// The harnesses whose dialog was not seen, so each is logged once until it is seen again.
     unseen: KeyedStreaks,
-    /// The panes not looked at for their dialog before this time, for what the last look took.
-    resting: BTreeMap<String, i64>,
+    /// The panes not looked at for their dialog while resting from their last look `(since, span)`.
+    resting: BTreeMap<String, (i64, i64)>,
 }
 
 /// One pane's record: what binds it, what has been read of it and what the clients are told.

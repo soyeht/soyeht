@@ -12,7 +12,7 @@ use crate::{
     pane_binding::require_current,
     screen::{GaveUp, Look},
     streak::{self, Streak},
-    tick_due::Next,
+    tick_due::{Next, within_ms},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
@@ -176,7 +176,7 @@ pub(super) fn offer(core: &mut Core) {
     let now = core.now_ms();
     core.rendered_views_mut()
         .resting
-        .retain(|_, until| *until > now);
+        .retain(|_, &mut (since, span)| within_ms(now, since, span));
     let due: Vec<String> = core
         .rendered_views()
         .prompts
@@ -186,7 +186,7 @@ pub(super) fn offer(core: &mut Core) {
         .collect();
     for pane_id in due {
         let held = question(core, &pane_id);
-        let resting = core.rendered_views().resting.get(&pane_id).copied();
+        let resting = rests_until(core, &pane_id, now);
         let Some(prompt) = core.rendered_views_mut().prompts.get_mut(&pane_id) else {
             continue;
         };
@@ -258,15 +258,16 @@ pub(super) fn rest(core: &mut Core, pane_id: &str, took: Duration, wait_ms: i64)
         .screen_look_took(took)
         .saturating_mul(REST_FACTOR);
     let rest_ms = i64::try_from(rest.as_millis()).unwrap_or(i64::MAX);
-    let until = core.now_ms().saturating_add(rest_ms.max(wait_ms));
+    let now = core.now_ms();
     core.rendered_views_mut()
         .resting
-        .insert(pane_id.to_owned(), until);
+        .insert(pane_id.to_owned(), (now, rest_ms.max(wait_ms)));
 }
 
-/// Until when the pane rests from its last look.
-pub(super) fn rests_until(core: &Core, pane_id: &str) -> Option<i64> {
-    core.rendered_views().resting.get(pane_id).copied()
+/// Until when the pane rests from its last look, if it still does at `now`.
+pub(super) fn rests_until(core: &Core, pane_id: &str, now: i64) -> Option<i64> {
+    let &(since, span) = core.rendered_views().resting.get(pane_id)?;
+    within_ms(now, since, span).then_some(since.saturating_add(span))
 }
 
 /// Counts in `slow` the looks in a row that ran out of time, of which `seen` is the newest: how
