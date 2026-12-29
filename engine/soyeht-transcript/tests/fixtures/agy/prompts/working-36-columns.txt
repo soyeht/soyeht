@@ -1,0 +1,24 @@
+
+
+
+
+
+
+
+
+  Antigravity CLI 1.6.4
+  person@example.test (Google AI Ult
+  Gemini Neon (High)
+  /work
+
+─────────────────────────────────
+> Write a poem of 80 lines about
+  rivers. Use no tools.
+⣽ Generating...
+────────────────────────────────────
+>
+────────────────────────────────────
+esc to cancel
+
+
+

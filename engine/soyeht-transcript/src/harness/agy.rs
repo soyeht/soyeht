@@ -11,7 +11,7 @@
 //! call, and no hook says one is shown, so none is shown here (ADR 0194, "How each harness tells
 //! its question").
 
-use super::{Dialog, Harness, Prompt};
+use super::{Dialog, Harness, Prompt, ShownPrompt};
 use crate::{
     draft::{Decoder, Draft},
     locate::in_session_folder,
@@ -30,7 +30,25 @@ pub(super) const HARNESS: Harness = Harness {
     locate: find,
     decoder: || Box::<Agy>::default(),
     dialog: Dialog::UNSEEN,
-    prompt: Prompt::UNSEEN,
+    prompt: Prompt {
+        bracketed_paste: true,
+        ready_starts: &[],
+        seen_in: "1.6.4",
+        shown: Some(&ShownPrompt {
+            mark: '>',
+            ruled: true,
+            empty: ">",
+            grey: true,
+            footer: 6,
+            // The lists over the line, its dialogs and its questions all say it.
+            dialog: &["↑/↓ navigate"],
+            working: &["esc to cancel"],
+            spinner: &[],
+            // Its words stand in the footer.
+            status: &[],
+            boxed: None,
+        }),
+    },
 };
 
 /// The folders of `~/.gemini` that hold the conversations of the command line, newest product

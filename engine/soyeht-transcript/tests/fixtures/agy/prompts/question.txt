@@ -1,0 +1,40 @@
+
+
+
+
+
+
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+
+                  Antigravity CLI 1.6.4
+                  person@example.test (Google AI Ultra)
+                  Gemini Neon (High)
+                  /work
+
+
+────────────────────────────────────────────────────────────
+> Use your ask-question tool to ask me whether I prefer tea or coffee, and wait for my answer.
+
+▸ Thought for 4s, 226 tokens
+  Initial assessment targets the command to use a specific inquiry mechanism regarding tea or coffee preferences. To...
+
+? Which do you prefer, tea or coffee?
+
+Question
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Which do you prefer, tea or coffee?
+
+> 1. Tea
+  2. Coffee
+  3. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                   auto · Gemini Neon · high · ⚑ 1 needs you · alt+[ agents
+
+
+
+
+

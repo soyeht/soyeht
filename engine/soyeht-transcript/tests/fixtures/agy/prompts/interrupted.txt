@@ -1,0 +1,40 @@
+
+
+
+
+
+
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+
+                  Antigravity CLI 1.6.4
+                  person@example.test (Google AI Ultra)
+                  Gemini Neon (High)
+                  /work
+
+
+────────────────────────────────────────────────────────────
+> Write a poem of 80 lines about rivers. Use no tools.
+
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                auto · Gemini Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

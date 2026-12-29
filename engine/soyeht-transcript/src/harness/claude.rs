@@ -62,6 +62,8 @@ pub(super) const HARNESS: Harness = Harness {
             mark: '❯',
             ruled: true,
             empty: "❯",
+            grey: false,
+            footer: crate::shown::FOOTER_ROWS,
             dialog: &[
                 "esc to cancel",
                 "esc to go back",

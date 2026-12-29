@@ -33,6 +33,8 @@ pub(super) const SERVED: Served = Served {
             mark: '❯',
             ruled: false,
             empty: "❯",
+            grey: false,
+            footer: crate::shown::FOOTER_ROWS,
             dialog: &["enter confirm"],
             working: &["esc interrupt"],
             spinner: &[],

@@ -1,7 +1,8 @@
 //! The answer to a harness that asks whether its reports are read (ADR 0211).
 //!
 //! Claude Code reports its state only when the terminal answers its question (`ESC ] 7501 ; ?`)
-//! within about a second and a half of its start. The engine answers, and only that harness: a
+//! within about a second and a half of its start, and Antigravity asks the same. The engine answers,
+//! and only a harness known to ask: a
 //! question makes one read of the foreground of its pane, and the answer is a guarded input that
 //! names the process that read found (ADR 0205). An answer nobody reads would stay as text at the
 //! person's prompt, so whenever something is not as it should be nothing is written, and nothing is

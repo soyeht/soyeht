@@ -143,8 +143,8 @@ pub(super) const KNOWN: [Known; 6] = [
         // A single native file that the installer puts in a folder on the `PATH`: the command
         // name (rules 2 and 3 above) tells it, and it has no layout of its own.
         layouts: &[],
-        reports_as: None,
-        asks_first: false,
+        reports_as: Some("antigravity"),
+        asks_first: true,
         shared_server: None,
     },
     // Not in the readiness table: no picker offers it (ADR 0192), a terminal can still run it.
@@ -189,6 +189,8 @@ const HAND_STARTED_ENABLED: &[(&str, System)] = &[
     (registry_id(1), System::Windows),
     (registry_id(3), System::Linux),
     (registry_id(3), System::MacOs),
+    (registry_id(4), System::Linux),
+    (registry_id(4), System::MacOs),
 ];
 
 /// Whether typing into a hand-started `harness_id` is enabled on `system`.

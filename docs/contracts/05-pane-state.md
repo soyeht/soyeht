@@ -56,8 +56,9 @@ OpenCode 2.2.5): 233 sequences in 12 runs, all of them read whole by the engine,
 what they tell. Codex and OpenCode report always. Claude Code reports only when the terminal answers its
 question first; ADR 0211 says who answers, when, and what happens when nobody does. Codex ran with
 `--no-daemon` there. Plain `codex`, whose panes share a background server, was run later in up to three panes at
-once, and each pane got only its own reports: 368 of 368, in 23 runs. **Not measured:** any harness on macOS or
-Windows; Cursor Agent and Antigravity.
+once, and each pane got only its own reports: 368 of 368, in 23 runs. Antigravity 1.6.4 asks as Claude Code does,
+and once answered it reports each state, with `kind=auth` while it signs in; it was run signed in, by hand, in a
+Soyeht pane on macOS. **Not measured:** the other three on macOS; any harness on Windows; Cursor Agent.
 
 **A report is a hint, never permission.** Any program in the pane, a file shown with `cat` or a remote
 machine can print one. It may change what the pane shows, and it may hold a message back. It never
@@ -75,7 +76,7 @@ not repeat the numbers. Of a report the engine keeps the state, its `kind`, its 
 shown, stored, sent or logged.
 
 **Whose report it is.** The table that knows the harnesses holds the `app` name each one reports (`claude-code`,
-`codex`, `opencode`). A report counts only when that harness is the foreground program of the terminal. The engine
+`codex`, `opencode`, `antigravity`). A report counts only when that harness is the foreground program of the terminal. The engine
 then ties the report to that process, by its pid. A report whose `app` names another program than the one that
 read shows is dropped, and so is a root report with none; one with an `id` and no `app` takes that of the nearest
 part above it (`a/b`, then `a`, then the root), as the protocol says. (`clear` carries no `app` and applies to

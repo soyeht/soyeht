@@ -131,6 +131,11 @@ pub struct ShownPrompt {
     /// row may also read as the mark alone: the engine takes faint text, a placeholder or a
     /// suggestion, out of the line before it reads it.
     pub empty: &'static str,
+    /// The placeholder is bright black and not faint, and the engine takes that out too.
+    pub grey: bool,
+    /// The rows at the bottom of the screen where a dialog or a menu says it: more than two where a
+    /// narrow screen wraps a status line under the menu's own, which wraps too.
+    pub footer: usize,
     /// What the footer of a dialog or a menu says, in lower case.
     pub dialog: &'static [&'static str],
     /// What the screen says while a turn runs, in lower case.
@@ -146,7 +151,7 @@ pub struct ShownPrompt {
 }
 
 /// The rows at the bottom of a screen that a footer takes: a narrow one wraps onto two.
-const FOOTER_ROWS: usize = 2;
+pub const FOOTER_ROWS: usize = 2;
 /// The rows at the bottom of a screen where a program says a turn runs.
 const WORKING_ROWS: usize = 8;
 
@@ -168,7 +173,7 @@ impl ShownPrompt {
 
     /// Whether the footer is that of a dialog or a menu.
     pub fn asks(&self, rows: &[String]) -> bool {
-        let footer = bottom(rows, FOOTER_ROWS).join(" ").to_lowercase();
+        let footer = bottom(rows, self.footer).join(" ").to_lowercase();
         self.dialog.iter().any(|said| footer.contains(said))
     }
 
@@ -218,7 +223,8 @@ impl ShownPrompt {
     }
 
     /// Whether the screen says a turn runs: a row at the left edge that starts as the program's
-    /// own status does, or its words under the input line. What a reply says is indented.
+    /// own status does, or its words under the input line, whose own text (a message pasted into it)
+    /// says nothing. What a reply says is indented.
     pub fn works(&self, rows: &[String]) -> bool {
         let says = |row: &str| {
             let row = row.to_lowercase();
@@ -229,7 +235,10 @@ impl ShownPrompt {
                 || (row.starts_with(self.status) && says(row))
         };
         let line = rows.iter().rposition(|row| row.starts_with(self.mark));
-        let under = line.is_some_and(|at| rows[at + 1..].iter().any(|row| says(row)));
+        let under = line.is_some_and(|at| {
+            let end = ruled_around(rows, at).unwrap_or(at + 1);
+            rows[end..].iter().any(|row| says(row))
+        });
         under
             || rows
                 .iter()

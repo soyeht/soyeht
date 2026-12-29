@@ -89,7 +89,35 @@ fn every_screen_of_a_prompt_is_read_as_what_it_shows() {
         ("working-36-columns", Takes),
         ("working-ruled", Takes),
     ];
-    for (slug, expected) in [("claude", claude), ("codex", codex)] {
+    let agy: &[(&str, Screen)] = &[
+        ("accept-edits-mode", Takes),
+        ("after-turn", Rests),
+        ("cleared", Rests),
+        ("draft", Takes),
+        ("draft-36-columns", Takes),
+        ("file-menu", Refused),
+        ("help", Refused),
+        ("help-36-columns", Refused),
+        ("interrupted", Rests),
+        ("model-menu", Refused),
+        ("model-menu-36-columns", Refused),
+        ("pasted", Takes),
+        ("pasted-long", Takes),
+        ("permission", Refused),
+        // Its placeholder is grey, which only the engine sees and takes out.
+        ("plan-mode", Takes),
+        ("question", Refused),
+        ("shell-mode", Refused),
+        ("slash-menu", Refused),
+        ("slash-menu-36-columns", Refused),
+        ("start", Takes),
+        ("start-36-columns", Takes),
+        ("trust", Refused),
+        ("working", Takes),
+        ("working-36-columns", Takes),
+        ("working-draft", Takes),
+    ];
+    for (slug, expected) in [("claude", claude), ("codex", codex), ("agy", agy)] {
         let screens = screens(slug, "prompts");
         assert_eq!(
             screens.keys().map(String::as_str).collect::<Vec<_>>(),
@@ -157,9 +185,29 @@ fn a_pasted_message_that_starts_with_a_number_is_still_in_the_line() {
     }
 }
 
+/// What the message itself says is not what the program says of its turn.
+#[test]
+fn a_pasted_message_that_names_the_words_of_a_turn_runs_none() {
+    for (slug, screen) in [("claude", "start"), ("agy", "after-turn")] {
+        let prompt = prompt(slug);
+        let mut rows = screens(slug, "prompts").remove(screen).unwrap();
+        let at = rows.iter().rposition(|row| row.starts_with(prompt.mark));
+        let at = at.unwrap();
+        rows[at] = format!("{} say what this means:", prompt.mark);
+        rows.insert(at + 1, format!("  \"{}\"", prompt.working[0]));
+        assert!(!prompt.works(&rows), "{slug}");
+        rows.push(prompt.working[0].to_owned());
+        assert!(prompt.works(&rows), "{slug}");
+    }
+}
+
 #[test]
 fn only_a_prompt_that_was_seen_is_typed_into() {
-    for id in ["registry.claude-acp", "registry.codex-acp"] {
+    for id in [
+        "registry.claude-acp",
+        "registry.codex-acp",
+        "registry.antigravity-acp",
+    ] {
         let harness = harness(id).unwrap();
         assert!(harness.prompt.bracketed_paste && harness.prompt.shown.is_some());
     }
