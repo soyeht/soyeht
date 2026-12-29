@@ -239,3 +239,15 @@ func aCoverThatIsReplacedTakesBackOnlyItsOwnFrame(newFirst: Bool) {
   shown.reportCover("rail", frame: .null, by: new)
   #expect(clickRightPane(shown, at: 30))
 }
+
+@MainActor @Test func unavailableDestinationsDisableOnlyTheirOwnMenuItems() {
+  let shown = menu { $0.unavailableDestinations = [.web, .phone] }
+  for destination in WorkspaceDestination.allCases {
+    let expected = destination != .web && destination != .phone
+    #expect(shown.allows(.showsDestination(destination)) == expected, "\(destination)")
+  }
+  shown.open(.preferences)
+  for destination in WorkspaceDestination.allCases {
+    #expect(!shown.allows(.showsDestination(destination)), "covered: \(destination)")
+  }
+}

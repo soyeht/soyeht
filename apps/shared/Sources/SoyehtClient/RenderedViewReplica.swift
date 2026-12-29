@@ -481,9 +481,7 @@ public final class RenderedViewReplica: ClientReplica {
     // The engine checks every answer, so one still on its way is all that has to be remembered.
     answers = answers.mapValues { $0.filter { $0.value == .sending } }
     // What this device says of its own message is not the engine's.
-    messages = messages.filter {
-      $0.value.state == .sending || $0.value.state == .refused(.givenUp)
-    }
+    for paneId in messages.keys { stopWaiting(paneId) }
     changedUnderWay.removeAll()
   }
 

@@ -96,9 +96,7 @@ private struct PhonePane: View {
             .accessibilityIdentifier("phone-pane-closed-back")
         }
       } else {
-        ContentUnavailableView(
-          "Updating screen", systemImage: "arrow.trianglehead.2.clockwise",
-          description: Text(client.connectionText))
+        PhoneUpdatingScreen(description: client.connectionText)
       }
     }.background(PhonePalette.face)
       .overlay(alignment: .bottom) {
@@ -410,6 +408,16 @@ struct PhoneWebPane: View {
         client.problem = error.localizedDescription
       }
     }
+  }
+}
+
+struct PhoneUpdatingScreen: View {
+  let description: String
+
+  var body: some View {
+    ContentUnavailableView(
+      "Updating screen", systemImage: "arrow.trianglehead.2.clockwise",
+      description: Text(description))
   }
 }
 
