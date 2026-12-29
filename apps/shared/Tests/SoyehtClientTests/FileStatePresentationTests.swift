@@ -23,10 +23,13 @@
     let write: JsonValue
     let structure: JsonValue
 
-    init(dirty: Bool, conflicted: Bool = false, failure: EditorSaveFailure? = nil) throws {
+    init(
+      dirty: Bool, conflicted: Bool = false, diskRevision: String = "1",
+      failure: EditorSaveFailure? = nil
+    ) throws {
       file = FileDocument(
         fileId: fileId, paneId: paneId, workspaceId: "workspace-1", path: "Texts/Opening.md",
-        language: .markdown, revision: "1", diskRevision: "2", lineCount: 1,
+        language: .markdown, revision: "1", diskRevision: diskRevision, lineCount: 1,
         byteCount: "8", dirty: dirty, conflicted: conflicted, watching: true)
       page = FileReadResult(
         file: file, source: .buffer, fromLine: 0, toLine: 1,
@@ -53,7 +56,7 @@
     init() throws {
       held = try Held(dirty: false)
       written = try Held(dirty: true)
-      chosen = try Held(dirty: false)
+      chosen = try Held(dirty: false, diskRevision: "2")
     }
 
     func set(dirty: Bool, conflicted: Bool = false, failure: EditorSaveFailure? = nil) throws {
