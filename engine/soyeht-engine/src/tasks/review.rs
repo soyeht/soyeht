@@ -259,10 +259,15 @@ impl Core {
         self.publish(&mutation.events)
     }
 
-    /// Why the reviewer's pane stopped, when it did: the reason the engine gave it.
+    /// Why the reviewer's pane stopped, when it did: the reason the engine gave it, or that its
+    /// pane was closed or is gone.
     fn reviewer_stopped(&self, pane: &str) -> Option<String> {
-        let pane = &self.panes.get(pane)?.stored;
-        (!pane.closed && pane.pane.state == PaneState::Dead).then(|| pane.pane.phrase.clone())
+        match self.panes.get(pane).map(|pane| &pane.stored) {
+            Some(pane) if !pane.closed => {
+                (pane.pane.state == PaneState::Dead).then(|| pane.pane.phrase.clone())
+            }
+            _ => Some("its pane was closed".into()),
+        }
     }
 
     fn review_findings(&self, pane: &str, prompt: &str) -> Result<Vec<DriftFinding>> {
@@ -632,11 +637,12 @@ mod tests {
     };
     use soyeht_protocol::{DriftLabel, TaskCheckState, TaskReviewState};
 
-    fn seed_review(
+    pub(super) fn seed_review(
         change: &Change<'_>,
         id: &str,
         state: TaskState,
         pane: &str,
+        stage: ReviewStage,
         surfaces: Vec<ChangedSurface>,
         completion: Option<CompletionProposal>,
     ) {
@@ -679,14 +685,7 @@ mod tests {
             .insert_task_review("ws", id, task.current_attempt, "rev", &checkpoint)
             .unwrap();
         change
-            .replace_task_review(
-                "ws",
-                id,
-                task.current_attempt,
-                1,
-                ReviewStage::Classified,
-                &checkpoint,
-            )
+            .replace_task_review("ws", id, task.current_attempt, 1, stage, &checkpoint)
             .unwrap();
     }
 
@@ -724,6 +723,7 @@ mod tests {
                 "A-1",
                 TaskState::InReview,
                 "pane-1",
+                ReviewStage::Classified,
                 one,
                 proposal(),
             );
@@ -732,6 +732,7 @@ mod tests {
                 "A-2",
                 TaskState::InReview,
                 "pane-2",
+                ReviewStage::Classified,
                 many,
                 proposal(),
             );
@@ -740,6 +741,7 @@ mod tests {
                 "A-3",
                 TaskState::Cancelled,
                 "pane-2",
+                ReviewStage::Classified,
                 Vec::new(),
                 None,
             );
