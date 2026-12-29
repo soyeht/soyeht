@@ -21,6 +21,14 @@ pub enum RowState {
     Missing,
 }
 
+/// The mark a setup row shows: ready, warning when still needed, or neutral otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    Ready,
+    Warning,
+    Neutral,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
     pub id: String,
@@ -42,6 +50,27 @@ pub struct Checklist {
     /// The required rows that are missing.
     pub blockers: usize,
     pub headline: String,
+}
+
+impl Checklist {
+    /// The mark for `row`: ready when present, warning when still needed, and neutral for an
+    /// optional tool or for a missing agent once another agent is ready.
+    pub fn mark(&self, row: &Row) -> Mark {
+        if row.state == RowState::Ready {
+            return Mark::Ready;
+        }
+        let needs_agent = row.kind == RowKind::Harness && !has_ready_agent(&self.rows);
+        if row.required || needs_agent {
+            Mark::Warning
+        } else {
+            Mark::Neutral
+        }
+    }
+}
+
+fn has_ready_agent(rows: &[Row]) -> bool {
+    rows.iter()
+        .any(|row| row.kind == RowKind::Harness && row.state == RowState::Ready)
 }
 
 /// The checklist for a client that is (`connected`) or is not connected to the engine, and the
@@ -67,9 +96,7 @@ pub fn checklist(connected: bool, result: Option<&EngineReadinessResult>) -> Che
         .iter()
         .filter(|row| row.required && row.state == RowState::Missing)
         .count();
-    let has_agent = rows
-        .iter()
-        .any(|row| row.kind == RowKind::Harness && row.state == RowState::Ready);
+    let has_agent = has_ready_agent(&rows);
     let headline = if !connected {
         "The Soyeht engine is not running".to_owned()
     } else if items.is_none() {
@@ -168,5 +195,57 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    fn readiness_item(id: &str, kind: &str, required: bool, found: bool) -> Value {
+        serde_json::json!({
+            "id": id,
+            "name": id,
+            "kind": kind,
+            "required": required,
+            "found": found,
+        })
+    }
+
+    fn readiness_result(items: Vec<Value>) -> EngineReadinessResult {
+        serde_json::from_value(serde_json::json!({
+            "system": "linux",
+            "items": items,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn missing_agents_get_the_neutral_mark_once_one_agent_is_ready() {
+        let mark_of = |list: &Checklist, id: &str| {
+            let row = list.rows.iter().find(|row| row.id == id).unwrap();
+            list.mark(row)
+        };
+        let without_agent = checklist(
+            true,
+            Some(&readiness_result(vec![
+                readiness_item("git", "tool", true, false),
+                readiness_item("opt", "tool", false, false),
+                readiness_item("agent-a", "harness", false, false),
+                readiness_item("agent-b", "harness", false, false),
+            ])),
+        );
+        assert_eq!(mark_of(&without_agent, ENGINE_ID), Mark::Ready);
+        assert_eq!(mark_of(&without_agent, "git"), Mark::Warning);
+        assert_eq!(mark_of(&without_agent, "opt"), Mark::Neutral);
+        assert_eq!(mark_of(&without_agent, "agent-a"), Mark::Warning);
+        assert_eq!(mark_of(&without_agent, "agent-b"), Mark::Warning);
+
+        let with_agent = checklist(
+            true,
+            Some(&readiness_result(vec![
+                readiness_item("git", "tool", true, false),
+                readiness_item("agent-a", "harness", false, true),
+                readiness_item("agent-b", "harness", false, false),
+            ])),
+        );
+        assert_eq!(mark_of(&with_agent, "git"), Mark::Warning);
+        assert_eq!(mark_of(&with_agent, "agent-a"), Mark::Ready);
+        assert_eq!(mark_of(&with_agent, "agent-b"), Mark::Neutral);
     }
 }

@@ -4,7 +4,7 @@ use crate::{
     dispatch::Outcome,
     outbox,
     ports::StorePort,
-    tasks::rules::tests::task_fixture,
+    tasks::rules::tests::{seed_task, task_fixture},
     test_panes::{
         CLAUDE_MODES, CODEX_MODES, agent_with_modes, codex_2_agent, core_with_workspace,
         insert_agent_pane,
@@ -60,11 +60,7 @@ impl Rig {
         let mut task = task_fixture(TaskState::Todo);
         task.owner_pane_id = None;
         task.task_id = "SEED-1".into();
-        StorePort::mutate(&mut core.store, "test", "seed", "seed", |change| {
-            change.insert_task(&task)?;
-            Ok((json!({}), Vec::new()))
-        })
-        .unwrap();
+        seed_task(&mut core, &task);
         announce(&mut core, &directory, "chief", harness, mode);
         announce(&mut core, &directory, "claude-pane", "claude", "default");
         announce(&mut core, &directory, "codex-pane", "codex", "read-only");
