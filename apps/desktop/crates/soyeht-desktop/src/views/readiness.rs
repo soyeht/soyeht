@@ -16,9 +16,9 @@ use crate::{
 use gpui::{AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight, SharedString};
 use gpui::{div, prelude::*, px, rgb};
 use soyeht_client::{
-    Command,
+    Command, Connection,
     machines::EngineInView,
-    readiness::{Row, RowKind, RowState},
+    readiness::{Mark, Row, RowKind},
 };
 
 const SUMMARY: &str =
@@ -70,23 +70,29 @@ impl Workbench {
             .rows
             .iter()
             .filter(|row| row.kind == RowKind::Harness);
-        let basics: Vec<AnyElement> = basics.map(|row| readiness_row(row, palette, cx)).collect();
-        let agents: Vec<AnyElement> = agents.map(|row| readiness_row(row, palette, cx)).collect();
+        let basics: Vec<AnyElement> = basics
+            .map(|row| readiness_row(row, checklist.mark(row), palette, cx))
+            .collect();
+        let agents: Vec<AnyElement> = agents
+            .map(|row| readiness_row(row, checklist.mark(row), palette, cx))
+            .collect();
         let heading = chrome_text(FontWeight::BOLD, type_scale::SUBHEADING)
             .child(SharedString::from(checklist.headline.clone()));
-        let refresh = hairline_button(
-            palette,
-            "readiness-refresh".into(),
-            Some(Icon::Refresh),
-            "Check again",
-        )
-        .bg(rgb(palette.canvas))
-        .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
-            this.send(Command::LoadReadiness);
-        }));
+        let refresh = self.can_recheck_readiness().then(|| {
+            hairline_button(
+                palette,
+                "readiness-refresh".into(),
+                Some(Icon::Refresh),
+                "Check again",
+            )
+            .bg(rgb(palette.canvas))
+            .on_click(cx.listener(|this, _: &ClickEvent, _, _| {
+                this.recheck_readiness();
+            }))
+        });
         column()
             .gap(px(space::X8))
-            .child(row().justify_between().child(heading).child(refresh))
+            .child(row().justify_between().child(heading).children(refresh))
             .child(column().gap(px(space::X4)).children(basics))
             .when(!agents.is_empty(), |list| {
                 list.child(
@@ -97,14 +103,30 @@ impl Workbench {
                 .child(column().gap(px(space::X4)).children(agents))
             })
     }
+
+    fn can_recheck_readiness(&self) -> bool {
+        self.state.connection == Connection::Connected
+    }
+
+    fn recheck_readiness(&mut self) {
+        if !self.can_recheck_readiness() {
+            return;
+        }
+        self.send(Command::LoadReadiness);
+        self.send(Command::LoadHarnesses { rescan: true });
+    }
 }
 
-fn readiness_row(item: &Row, palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyElement {
-    let needed = item.required || item.kind == RowKind::Harness;
-    let (glyph, color) = match (item.state, needed) {
-        (RowState::Ready, _) => (Icon::Check, palette.success()),
-        (RowState::Missing, true) => (Icon::Alert, palette.warning()),
-        (RowState::Missing, false) => (Icon::Circle, palette.muted),
+fn readiness_row(
+    item: &Row,
+    mark: Mark,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    let (glyph, color) = match mark {
+        Mark::Ready => (Icon::Check, palette.success()),
+        Mark::Warning => (Icon::Alert, palette.warning()),
+        Mark::Neutral => (Icon::Circle, palette.muted),
     };
     let optional = !item.required && item.kind == RowKind::Tool;
     let command = |hint: &String| {
@@ -160,4 +182,35 @@ fn readiness_row(item: &Row, palette: &'static Palette, cx: &mut Context<Workben
             line.child(text).child(copy)
         })
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, Connection};
+    use crate::workbench::machines::testing::agent_window;
+
+    #[gpui::test]
+    fn check_again_rescans_harnesses_and_requires_connection(cx: &mut gpui::TestAppContext) {
+        agent_window(cx).update(cx, |this, _| {
+            this.sent.clear();
+            assert!(this.can_recheck_readiness());
+            this.recheck_readiness();
+            assert!(
+                this.sent
+                    .iter()
+                    .any(|command| matches!(command, Command::LoadReadiness))
+            );
+            assert!(
+                this.sent
+                    .iter()
+                    .any(|command| matches!(command, Command::LoadHarnesses { rescan: true }))
+            );
+
+            this.sent.clear();
+            this.state.connection = Connection::Connecting;
+            assert!(!this.can_recheck_readiness());
+            this.recheck_readiness();
+            assert!(this.sent.is_empty());
+        });
+    }
 }
