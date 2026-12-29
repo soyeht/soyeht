@@ -198,6 +198,8 @@ fn a_pasted_message_that_names_the_words_of_a_turn_runs_none() {
         assert!(!prompt.works(&rows), "{slug}");
         rows.push(prompt.working[0].to_owned());
         assert!(prompt.works(&rows), "{slug}");
+        // Under the rules nothing is the message's, though it says the same.
+        assert!(prompt.works_holding(&rows, prompt.working[0]), "{slug}");
     }
 }
 

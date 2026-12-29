@@ -64,6 +64,60 @@ fn is_within(id: &str, top: &str) -> bool {
             .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
+/// What one read of the output told, in order: a turn that starts and ends in it is still told as
+/// one. Without room, a report that a later one of the same part replaces goes first.
+#[derive(Default)]
+pub(super) struct News(Vec<Report>);
+
+impl News {
+    pub(super) fn tell(&mut self, mut report: Report) {
+        if report.app.is_none() {
+            report.app = app_above(&self.0, &report.id).map(str::to_owned);
+        }
+        let again = |last: &Report| {
+            (&last.id, &last.app, last.state) == (&report.id, &report.app, report.state)
+        };
+        if self.0.last().is_some_and(again) {
+            return;
+        }
+        if self.0.len() >= STATUS_REPORTS {
+            let replaced = (0..self.0.len()).find(|&at| {
+                let (held, later) = (&self.0[at], &self.0[at + 1..]);
+                held.state != State::Clear && later.iter().any(|other| other.id == held.id)
+            });
+            self.0.remove(replaced.unwrap_or(0));
+        }
+        self.0.push(report);
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(super) fn into_reports(self) -> Vec<Report> {
+        self.0
+    }
+}
+
+/// The program told in `held` by the nearest part above `id`.
+fn app_above<'held>(held: &'held [Report], id: &str) -> Option<&'held str> {
+    let mut below = id;
+    while !below.is_empty() {
+        let above = below.rsplit_once('/').map_or("", |(above, _)| above);
+        // Search newest-first so an earlier `clear` with `app: None` does not hide a newer one.
+        let ended = |held: &Report| held.state == State::Clear && is_within(above, &held.id);
+        let told = held
+            .iter()
+            .rev()
+            .find(|held| held.id == above || ended(held));
+        if let Some(app) = told.and_then(|held| held.app.as_deref()) {
+            return Some(app);
+        }
+        below = above;
+    }
+    None
+}
+
 /// The newest report of each id, the least recently changed first.
 #[derive(Clone, Default)]
 pub(super) struct Reports(Vec<Report>);
@@ -104,17 +158,7 @@ impl Reports {
 
     /// The program told by the nearest part above `id`.
     pub(super) fn app_above(&self, id: &str) -> Option<&str> {
-        let mut below = id;
-        while !below.is_empty() {
-            let above = below.rsplit_once('/').map_or("", |(above, _)| above);
-            // Search newest-first so an earlier `clear` with `app: None` does not hide a newer one.
-            let told = self.0.iter().rev().find(|held| held.id == above);
-            if let Some(app) = told.and_then(|held| held.app.as_deref()) {
-                return Some(app);
-            }
-            below = above;
-        }
-        None
+        app_above(&self.0, id)
     }
 
     /// Forgets what arrived before the read of the foreground numbered `read` started.
@@ -374,6 +418,25 @@ mod tests {
     }
 
     #[test]
+    fn a_read_keeps_each_step_of_a_turn_and_no_more_than_it_may() {
+        let mut news = News::default();
+        news.tell(told("state=idle:app=codex"));
+        news.tell(told("state=blocked:id=startup"));
+        for _ in 0..STATUS_REPORTS {
+            for body in ["state=working", "state=working", "state=idle"] {
+                news.tell(told(body));
+            }
+        }
+        let held = news.into_reports();
+        assert_eq!(held.len(), STATUS_REPORTS);
+        // The report that named its program made room, and the name stays.
+        assert_eq!(held[0].id, "startup");
+        assert_eq!(held[0].app.as_deref(), Some("codex"));
+        let last: Vec<State> = held[held.len() - 2..].iter().map(|r| r.state).collect();
+        assert_eq!(last, [State::Working, State::Idle]);
+    }
+
+    #[test]
     fn a_part_with_no_program_takes_the_one_of_the_nearest_part_above_it() {
         let mut news = Reports::default();
         for body in [
@@ -386,6 +449,20 @@ mod tests {
         assert_eq!(news.0[2].app.as_deref(), Some("other"));
         news.tell(told("state=idle:id=b"));
         assert_eq!(news.0[3].app.as_deref(), Some("codex"));
+        let mut news = News::default();
+        for body in [
+            "state=idle:id=a:app=other",
+            "state=clear",
+            "state=idle:app=codex",
+            "state=blocked:id=a/b",
+        ] {
+            news.tell(told(body));
+        }
+        assert_eq!(
+            news.0[3].app.as_deref(),
+            Some("codex"),
+            "what a clear ended"
+        );
         assert_eq!(Reports::default().app_above("a/b"), None);
     }
 

@@ -275,7 +275,7 @@ impl Sight {
             Some(input) => Looked::Prompt(Prompted {
                 input: input.to_vec(),
                 bare: prompt.bare(&rows),
-                working: prompt.works(&rows),
+                working: prompt.works_holding(&rows, message),
                 takes: prompt.takes(&rows),
                 holds: prompt.holds(&rows, message),
             }),

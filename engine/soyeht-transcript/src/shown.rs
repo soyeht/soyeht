@@ -226,6 +226,12 @@ impl ShownPrompt {
     /// own status does, or its words under the input line, whose own text (a message pasted into it)
     /// says nothing. What a reply says is indented.
     pub fn works(&self, rows: &[String]) -> bool {
+        self.works_holding(rows, "")
+    }
+
+    /// As [`works`](Self::works), with a line that may hold `message`: rows that say so are its own,
+    /// up to as many as it has such words.
+    pub fn works_holding(&self, rows: &[String], message: &str) -> bool {
         let says = |row: &str| {
             let row = row.to_lowercase();
             self.working.iter().any(|said| row.contains(said))
@@ -236,8 +242,25 @@ impl ShownPrompt {
         };
         let line = rows.iter().rposition(|row| row.starts_with(self.mark));
         let under = line.is_some_and(|at| {
-            let end = ruled_around(rows, at).unwrap_or(at + 1);
-            rows[end..].iter().any(|row| says(row))
+            // Under the rules, and with an empty line, no row is the message's.
+            let ruled = ruled_around(rows, at);
+            let message = if ruled.is_some() || self.bare(rows) {
+                ""
+            } else {
+                message
+            };
+            let said = || {
+                rows[ruled.unwrap_or(at + 1)..]
+                    .iter()
+                    .filter(|row| says(row))
+            };
+            let own = said().filter(|row| message.contains(row.trim())).count();
+            let quoted = message.to_lowercase();
+            let quoted = self
+                .working
+                .iter()
+                .map(|words| quoted.matches(words).count());
+            said().count() > own.min(quoted.sum())
         });
         under
             || rows

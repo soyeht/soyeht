@@ -8,7 +8,7 @@ use super::say_stand_in::{AT_PROMPT, entered, input, pasted, with_line};
 use super::*;
 use crate::{
     terminal_foreground::{self, tests::program},
-    terminal_inbox,
+    terminal_inbox, terminal_status,
     test_panes::{Answering, Featured, read_of},
 };
 use soyeht_protocol::{AgentMessageDelivery, AgentMessageReason, ErrorKind};
@@ -40,6 +40,8 @@ struct GuardedTerminal {
     sizes: Arc<Mutex<Vec<u16>>>,
     drawn: Arc<AtomicUsize>,
     refuse_next_guard: Arc<AtomicBool>,
+    /// While set, the answer to an Enter that was written does not come.
+    holds_enter: Arc<AtomicBool>,
     /// If set, replaces `programs` right after the first paste completes.
     swap_after_paste: Arc<Mutex<Option<Vec<Program>>>>,
 }
@@ -60,6 +62,7 @@ impl GuardedTerminal {
             sizes: Arc::default(),
             drawn: Arc::default(),
             refuse_next_guard: Arc::default(),
+            holds_enter: Arc::default(),
             swap_after_paste: Arc::default(),
         };
         let held = terminal.clone();
@@ -104,6 +107,9 @@ impl GuardedTerminal {
                 let count = decoded.len();
                 held.typed.lock().unwrap().extend_from_slice(&decoded);
                 held.guarded_pids.lock().unwrap().push(expected_pid);
+                while decoded == b"\r" && held.holds_enter.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 if decoded.ends_with(b"\x1b[201~")
                     && let Some(next) = held.swap_after_paste.lock().unwrap().take()
                 {
@@ -170,6 +176,15 @@ impl HandScene {
         scene
     }
 
+    /// A message that is being typed, and one behind it.
+    fn with_two_sent() -> (Self, String, String) {
+        let mut scene = Self::ready(40);
+        let first = typed_now(&scene.send("one", "k-1"));
+        let second = scene.send("two", "k-2");
+        let second = second["messageId"].as_str().unwrap().to_owned();
+        (scene, first, second)
+    }
+
     fn scan_front(&mut self) {
         self.rig.core.foreground_mut().note_output(&self.rig.pane);
         self.rig
@@ -203,6 +218,13 @@ impl HandScene {
 
     fn drain(&mut self) {
         drain(&mut self.rig, |rig| self.terminal.draw(rig));
+    }
+
+    /// No input came for a while: the tick looks at the screen again.
+    fn quiet_look(&mut self) {
+        self.rig.advance(2_000);
+        advance(&mut self.rig.core).unwrap();
+        self.drain();
     }
 }
 
@@ -244,6 +266,52 @@ fn hand_started_types_when_idle_and_empty_and_working_report_makes_unconfirmed()
     let both = first + &entered(&with_header(second_id, "second"));
     assert_eq!(scene.terminal.typed(), both);
     assert_eq!(stored(&scene.rig, second_id).state, State::Typed);
+}
+
+/// A turn may be over before the engine knows that its Enter was written, or in one read.
+#[cfg(not(windows))]
+#[test]
+fn a_turn_that_ends_at_once_took_its_message_and_the_next_one_goes_in() {
+    let (mut scene, first, second) = HandScene::with_two_sent();
+    let terminal = scene.terminal.clone();
+    terminal.holds_enter.store(true, Ordering::SeqCst);
+    drain(&mut scene.rig, |rig| {
+        terminal.draw(rig);
+        if terminal.typed().ends_with('\r') && terminal.holds_enter.load(Ordering::SeqCst) {
+            let turn = [
+                "state=working:app=claude-code",
+                "state=idle:app=claude-code",
+            ];
+            let pane = rig.pane.clone();
+            terminal_status::tests::tell(&mut rig.core, &pane, &turn);
+            terminal.holds_enter.store(false, Ordering::SeqCst);
+        }
+    });
+    assert_eq!(stored(&scene.rig, &first).state, State::Unconfirmed);
+
+    show_screen(&mut scene.rig, AT_PROMPT);
+    scene.quiet_look();
+    assert_eq!(stored(&scene.rig, &second).state, State::Typed);
+}
+
+/// The person's Paste does not go in behind a message that still waits for its Enter.
+#[cfg(not(windows))]
+#[test]
+fn paste_waits_for_the_message_that_is_being_typed() {
+    let (mut scene, first, second) = HandScene::with_two_sent();
+    let terminal = scene.terminal.clone();
+    let refused = std::cell::Cell::new(false);
+    drain(&mut scene.rig, |rig| {
+        if terminal.typed() == pasted(&with_header(&first, "one")) && !refused.replace(true) {
+            let params = json!({"paneId": rig.pane, "messageId": second, "idempotencyKey": "p-1"});
+            let error = rig.call("pane.message.paste", params).unwrap_err();
+            assert_eq!(crate::errors::kind(&error), ErrorKind::HarnessBusy);
+        }
+        terminal.draw(rig);
+    });
+    assert!(refused.get());
+    assert_eq!(scene.terminal.typed(), entered(&with_header(&first, "one")));
+    assert_eq!(stored(&scene.rig, &second).state, State::Queued);
 }
 
 #[cfg(not(windows))]
@@ -311,18 +379,14 @@ fn hand_started_draft_holds_the_message_until_cleared_and_quiet() {
     assert_eq!(answer["reason"], "draft");
     let id = answer["messageId"].as_str().unwrap();
 
-    scene.rig.advance(2_000);
-    advance(&mut scene.rig.core).unwrap();
-    scene.drain();
+    scene.quiet_look();
     assert_eq!(stored(&scene.rig, id).state, State::Queued);
     assert_eq!(scene.terminal.typed(), "");
 
     // Person clears the draft; after 2 s quiet look sees empty prompt and types.
     input(&mut scene.rig, b"\x15", "k-clear");
     show_screen(&mut scene.rig, AT_PROMPT);
-    scene.rig.advance(2_000);
-    advance(&mut scene.rig.core).unwrap();
-    scene.drain();
+    scene.quiet_look();
     assert_eq!(stored(&scene.rig, id).state, State::Typed);
 }
 
@@ -372,6 +436,16 @@ fn hand_started_messages_wait_when_harness_leaves_and_type_to_its_next_run() {
     let id = answer["messageId"].as_str().unwrap();
     scene.drain();
     assert_eq!(stored(&scene.rig, id).state, State::Queued);
+
+    // Another harness is not the one it was sent to.
+    let other = program(8, "/nowhere/bin/codex", &["codex"]);
+    scene.terminal.set_programs(vec![other]);
+    scene.scan_front();
+    let status = json!({"messageId": id});
+    let status = scene
+        .rig
+        .call_as(&scene.mail.sender, "agent.message.status", status);
+    assert_eq!(status.unwrap()["reason"], "not_running");
 
     // Harness leaves front: shell runs instead. Message stays queued (not closed).
     scene.terminal.set_programs(zsh_program(7));
@@ -519,8 +593,12 @@ fn paste_into_a_hand_started_harness_asks_the_screen_and_ends_at_the_next_turn()
     scene.drain();
     scene.report("state=working:app=claude-code");
     assert_eq!(stored(&scene.rig, &id).state, State::Pasted);
-    scene.report("state=idle:app=claude-code");
-    scene.report("state=working:app=claude-code");
+    // That turn ends and the next one begins in one read.
+    let turns = [
+        "state=idle:app=claude-code",
+        "state=working:app=claude-code",
+    ];
+    terminal_status::tests::tell(&mut scene.rig.core, &scene.rig.pane, &turns);
     assert_eq!(stored(&scene.rig, &id).state, State::Unconfirmed);
 }
 

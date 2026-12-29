@@ -61,25 +61,26 @@ fn engine_source() -> AgentMessageSource {
     }
 }
 
-/// Computes `(delivery, reason)` for a `queued` message of `pane_id`.
+/// Computes `(delivery, reason)` for `message`, which is `queued`: it waits while the pane runs no
+/// harness, or another than the one it was sent to.
 pub(super) fn queued_arrival(
     core: &Core,
-    pane_id: &str,
+    message: &TerminalMessage,
     ahead: bool,
 ) -> (AgentMessageDelivery, Option<AgentMessageReason>) {
-    let Some(running) = core.panes.get(pane_id).filter(|pane| !pane.stored.closed) else {
-        return (
-            AgentMessageDelivery::Waiting,
-            Some(AgentMessageReason::NotRunning),
-        );
-    };
-    if !receives(&running.stored.pane) {
-        return (
-            AgentMessageDelivery::Waiting,
-            Some(AgentMessageReason::NotRunning),
-        );
-    }
-    arrival(core, &running.stored.pane, ahead)
+    let recipient = &message.accepted.recipient;
+    core.panes
+        .get(&recipient.pane_id)
+        .map(|running| &running.stored)
+        .filter(|stored| !stored.closed && receives(&stored.pane))
+        .filter(|_| inbox::harness_matches(core, &recipient.pane_id, &recipient.harness))
+        .map_or(
+            (
+                AgentMessageDelivery::Waiting,
+                Some(AgentMessageReason::NotRunning),
+            ),
+            |stored| arrival(core, &stored.pane, ahead),
+        )
 }
 
 /// Whether an earlier active or queued message stands ahead of `message` in its pane's queue.
@@ -98,7 +99,7 @@ pub(super) fn is_ahead(core: &Core, message: &TerminalMessage) -> bool {
 /// Builds the wire `TerminalMessageItem` for `message`.
 fn item_of(core: &Core, message: &TerminalMessage, ahead: bool) -> TerminalMessageItem {
     let reason = if message.state == StoreState::Queued {
-        queued_arrival(core, &message.accepted.recipient.pane_id, ahead).1
+        queued_arrival(core, message, ahead).1
     } else {
         None
     };
@@ -344,7 +345,7 @@ pub(super) fn status(core: &Core, connection: &str, params: &Value) -> Result<Va
     }
     let pane_id = &stored.accepted.recipient.pane_id;
     let (delivery, reason) = if stored.state == StoreState::Queued {
-        let (delivery, reason) = queued_arrival(core, pane_id, is_ahead(core, &stored));
+        let (delivery, reason) = queued_arrival(core, &stored, is_ahead(core, &stored));
         (Some(delivery), reason)
     } else {
         (None, None)

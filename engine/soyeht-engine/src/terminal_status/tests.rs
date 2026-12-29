@@ -29,8 +29,16 @@ pub(crate) fn report_working(core: &mut Core, pane: &str) {
     };
     let read = core.terminal_status_mut().number_read();
     take_front(core, pane, &instance, read, Some(front)).unwrap();
-    let mut news = Reports::default();
-    news.tell(scan::report(b"state=working:app=codex").unwrap());
+    tell(core, pane, &["state=working:app=codex"]);
+}
+
+/// One read of the output of `pane` told `bodies`.
+pub(crate) fn tell(core: &mut Core, pane: &str, bodies: &[&str]) {
+    let instance = core.panes[pane].stored.instance_id.clone().unwrap();
+    let mut news = News::default();
+    for body in bodies {
+        news.tell(scan::report(body.as_bytes()).unwrap());
+    }
     let service = core.terminal_status_mut();
     let found = Found {
         made: service.tracker(pane, &instance).made,
@@ -414,7 +422,7 @@ fn old_output_that_takes_several_reads_stays_old_until_its_end() {
     let mut news = Vec::new();
     for number in 0..3 {
         let found = read(search, number * length);
-        news.push(found.news.iter().count());
+        news.push(found.news.len());
         search = Search {
             made: 0,
             clock: Arc::new(crate::ports::SystemClock),
@@ -445,7 +453,7 @@ fn output_that_was_lost_ends_the_sequence_it_cut() {
         gap: None,
         exited: false,
     };
-    assert!(search.run(&output, bytes, 24).news.is_empty());
+    assert_eq!(search.run(&output, bytes, 24).news.len(), 0);
 }
 
 #[test]

@@ -27,7 +27,10 @@ use uuid::Uuid;
 pub(super) mod by_hand;
 mod paste;
 
-pub(crate) use {by_hand::reported, paste::paste};
+pub(crate) use {
+    by_hand::{harness_matches, passed, reported},
+    paste::paste,
+};
 
 /// How long a pane with a waiting message must receive no input before the engine looks for an
 /// empty prompt (contract 29, R16).
@@ -201,6 +204,12 @@ pub(crate) fn has_open(core: &Core) -> bool {
 pub(crate) fn is_in_flight(core: &Core, pane_id: &str) -> bool {
     let inbox = &core.rendered_views().inbox;
     inbox.typing.contains_key(pane_id) || inbox.typed.contains_key(pane_id)
+}
+
+/// Whether the bytes of a message are being written into `pane_id`, and its Enter is still owed.
+fn is_being_written(core: &Core, pane_id: &str) -> bool {
+    let runs = &core.rendered_views().inbox.typing;
+    runs.get(pane_id).is_some_and(|run| run.typing)
 }
 
 /// Forgets `pane_id`, whose last message has ended.
@@ -482,7 +491,8 @@ pub(super) fn revert_to_queued(core: &mut Core, pane_id: &str, id: &str) -> Resu
 }
 
 /// Records `typing -> typed` once the Enter was written whole and arms the confirmation timeout.
-pub(super) fn mark_typed(core: &mut Core, pane_id: &str, id: &str) {
+/// `reports` were counted when the Enter was about to be written: a turn may have ended by now.
+pub(super) fn mark_typed(core: &mut Core, pane_id: &str, id: &str, reports: u64) {
     if !record(core, id, State::Typing, State::Typed) {
         return;
     }
@@ -491,11 +501,10 @@ pub(super) fn mark_typed(core: &mut Core, pane_id: &str, id: &str) {
         (run.confirmed, run.by_hand_pid)
     });
     if by_hand_pid.is_some() {
-        let count = terminal_status::current_count(core);
         core.rendered_views_mut()
             .inbox
             .entered_report_at
-            .insert(pane_id.to_owned(), count);
+            .insert(pane_id.to_owned(), reports);
     }
     let (done_state, confirm) = match by_hand_pid {
         Some(pid) => (State::Unconfirmed, Confirm::Working { pid }),
