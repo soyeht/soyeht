@@ -1,7 +1,7 @@
 //! What the engine tells of files, tabs and the project tree on its own, and what it changes in the
 //! editors.
 
-use super::Editors;
+use super::{Editors, at_least};
 use crate::Effect;
 use serde_json::Value;
 use soyeht_protocol::{
@@ -75,7 +75,12 @@ impl Editors {
             }
             EventName::FileConflict => {
                 let event: FileConflictEvent = serde_json::from_value(params)?;
-                if let Some(file) = self.files.get_mut(&event.file_id) {
+                if let Some(file) = self.files.get_mut(&event.file_id)
+                    && at_least(&event.draft_revision, &file.doc.revision)
+                    && at_least(&event.disk_revision, &file.doc.disk_revision)
+                    && (!at_least(&file.doc.revision, &event.draft_revision)
+                        || !at_least(&file.doc.disk_revision, &event.disk_revision))
+                {
                     file.doc.revision = event.draft_revision;
                     file.doc.disk_revision = event.disk_revision;
                     file.doc.conflicted = true;
