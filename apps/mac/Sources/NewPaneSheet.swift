@@ -206,11 +206,15 @@ struct NewPaneSheet: View {
       selectFirstHarness()
     }
     .onChange(of: showsAgentPicker) { _, shown in
-      // Closing the picker (Escape or a click away) must not leave the keyboard to the tab strip.
-      if !shown, current.kind.returnsFocusToPromptAfterPopover { promptFocused = true }
+      if shown {
+        client.refreshHarnesses(rescan: true)
+      } else if current.kind.returnsFocusToPromptAfterPopover {
+        // Closing the picker (Escape or a click away) must not leave the keyboard to the tab strip.
+        promptFocused = true
+      }
     }
-    .onChange(of: form.harness) { _, value in
-      if client.harness(id: value)?.available == true { client.refreshCatalogue(harness: value) }
+    .onChange(of: form.availableHarness(in: client.harnesses)) { _, value in
+      if let value { client.refreshCatalogue(harness: value) }
     }
   }
 
