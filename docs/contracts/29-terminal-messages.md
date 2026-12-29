@@ -59,7 +59,10 @@ than that leaves its input line out of the look. A program draws all of its scre
 waiting message does not find the input line at rest in such output, the engine gives the terminal one row less and, 100 ms later, its
 row back, at most once for each 256 KiB. The pane's size does not change, and no client is told.
 
-**Not built:** the hand-started reply line (H6), the other Soyeht-started harnesses without turn hooks (R17), the
+A message for OpenCode and Antigravity, which have no message tools, carries the line that says how to answer (R6, H6),
+on macOS and Linux, whoever started them.
+
+**Not built:** the reply line for Claude Code started by hand (H6), the other Soyeht-started harnesses without turn hooks (R17), the
 hand-over at a turn's end (section 7), the retry (R22), typing into a harness started by hand and the check of H6 on
 Windows, and the rest of this contract.
 
@@ -123,8 +126,10 @@ names are the panes' names, with no workspace suffix. A line of the body shaped 
 a space in front, and the tool instructions say that only the first line is the header. The message
 id differs from every row of the inbox's table, not only the recipient's, and grows to 5
 characters when 4 are crowded. A recipient with no connected `soyeht-mcp` gets one more line under
-the header, `(reply: soyeht message NAME "...")`, with the sender's name, where that way was seen to work
-for the harness on that system (R9, H6). Where it was not, the line is left out.
+the header, `(reply: PROGRAM message m:ID '...')`, where that way was seen to work for the harness (R9, H6).
+`PROGRAM` is the whole path of `soyeht`, with `--data-dir` when the data directory is not the one it would choose, so
+the line needs nothing on the pane's `PATH`. It names the message and no pane: the engine knows who sent it, and no
+name has to be quoted for a shell. Where the way was not seen, and in a note of the engine's own, the line is left out.
 
 **R7. One input.** A message to a terminal harness is at most one terminal input: the header, the
 reply line, the body, the paste markers and the Enter fit `inputChunkBytes` of `x-clientPolicy` (16384),
@@ -279,7 +284,7 @@ without them.
 | The engine knows when it waits | its hooks, and the screen | its own status reports, and the screen |
 | Receives | typed, or handed at a turn's end | typed when H2 holds, else held for Paste |
 | "Delivered" can be confirmed | yes (R22) | no (H4) |
-| Sends | the message tools | `soyeht message` from its shell tool, not settled (H6) |
+| Sends | the message tools | `soyeht message` from its shell tool (H6) |
 | Its question on the phone | shown; answered there where contract 28 offers answers | "needs you", and the terminal (H7) |
 | Conversation view on the phone | yes | no, the raw terminal (H8) |
 
@@ -365,8 +370,12 @@ is not listed, a message to its name is `not_found` (R4), and there is nothing t
 and the harness's name is recognised as usual (6 of 6).
 
 **H6. How it sends.** It has no message tools. The reply line under the header of a message it receives tells
-it how: `(reply: soyeht message NAME "...")` (R6). It runs that with its own shell tool, under its own approval
-prompt. **No hand-started harness has been seen to do it.** It needs all of these:
+it how (R6). It runs that with its own shell tool, under its own approval prompt. Seen on 2026-12-29: OpenCode 2.2.5
+on Linux with a stand-in model, opened by Soyeht and started by hand beside it, each answer under its own pane's
+name; and Antigravity 1.6.5 on macOS with a signed-in session, opened by Soyeht. Antigravity's sandbox refuses the engine's
+socket, so it asks the person to run the command outside of it, once for each command unless they allow more. The
+same two programs are given the line on the other of the two systems before a run there. Claude Code started by hand
+was not tried, and Codex is not told (below). It needs all of these:
 
 - **the pane binding in the command's environment.** The engine gives it to every terminal pane, and the shell tool of
   Claude Code, Codex and OpenCode was seen to pass it on (macOS, Claude Code 2.1.325, Codex 0.169.0, OpenCode
@@ -383,11 +392,9 @@ prompt. **No hand-started harness has been seen to do it.** It needs all of thes
 - **the engine's socket.** Codex's default sandbox refuses it to a command, and so does Claude Code's when the
   person turns that on (contract 28, section 7). So a Codex with its default sandbox cannot send, and nothing
   in this contract changes that;
-- **the program `soyeht` on the pane's `PATH`.** The engine puts the folder of its own programs first in the
-  `PATH` it gives a pane (decided, not built). By reading, only the Linux package (`/usr/bin`) and the server
-  install put it on a `PATH` today. A login shell can still change it: `path_helper -s` of macOS, run alone, moved
-  such a folder to the end, where it is found unless another `soyeht` comes before; a login `bash` on NixOS
-  removed it. No whole pane was run on macOS;
+- **the program `soyeht`.** The line names it by its whole path. Changed since: the engine was to put the folder of its
+  programs first in the `PATH` of a pane, which a login shell can change (`path_helper -s` of macOS moved such a
+  folder to the end, and a login `bash` on NixOS removed it);
 - **the harness's consent.** Claude Code in its auto mode judges the command, and nothing tells it here that such
   messages are the person's own set-up (ADR 0165, "Messaging in Claude Code's auto mode").
 
@@ -660,7 +667,7 @@ with the run named beside it, for that harness, release and system. "Delivered" 
 the engine reads it from its package (R15). Measured on Linux only: every global install is recognised; Codex
 installed in a project and started behind a relative link, and all three under `npx`, are not, and such a pane is no
 recipient (contract 05, "How the npm installs look"). For every row the pane's shell must also be in the list of
-H10. The rows on `PATH` wait for the engine to put `soyeht` there (H6).
+H10. The rows on `PATH` were written before the line named the program by its path (H6).
 
 | Harness and system | State comes from | Receives | Sends (H6) | Held until |
 | --- | --- | --- | --- | --- |

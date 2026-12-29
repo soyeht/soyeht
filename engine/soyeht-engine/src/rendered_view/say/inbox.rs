@@ -5,7 +5,6 @@ use super::{
     DeliveryMode, Stored, current, gates, look_for_rest, rested, sight, sight_for, start_stored,
 };
 use crate::{
-    agents::peer,
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -285,19 +284,6 @@ fn told_by_hooks(core: &Core, pane_id: &str) -> bool {
         .is_some_and(|running| terminal_harness::told_by_hooks(core, &running.stored.pane))
 }
 
-pub(crate) fn message_text(oldest: &TerminalMessage) -> String {
-    let sender = oldest
-        .accepted
-        .source
-        .as_ref()
-        .map_or("Soyeht", |source| source.name.as_str());
-    peer::header(
-        sender,
-        &oldest.accepted.recipient.name,
-        &oldest.accepted.message_id,
-    ) + &oldest.accepted.text
-}
-
 /// Starts typing the oldest queued message of `pane_id` when the gate holds and none is in flight.
 pub(crate) fn try_type(core: &mut Core, pane_id: &str) {
     if !eligible_pane(core, pane_id) {
@@ -315,7 +301,7 @@ pub(crate) fn try_type(core: &mut Core, pane_id: &str) {
     let stored = Stored {
         id: oldest.accepted.id.clone(),
         pane_id: pane_id.to_owned(),
-        text: message_text(&oldest),
+        text: terminal_inbox::typed_text(core, &oldest),
         expected_harness: oldest.accepted.recipient.harness,
         mode: DeliveryMode::ByHooks,
     };

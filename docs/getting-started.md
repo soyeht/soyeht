@@ -114,12 +114,13 @@ change". The message arrives in the other pane with a first line that names the 
 | --- | --- | --- |
 | Claude Code | Receives and sends | Receives on macOS and Linux |
 | Codex | Receives and sends | Receives on macOS and Linux |
-| OpenCode | Receives | Receives on macOS and Linux |
-| Antigravity | Receives on macOS and Linux | Receives on macOS and Linux |
+| OpenCode | Receives, and answers on macOS and Linux | Receives and answers on macOS and Linux |
+| Antigravity | Receives and answers on macOS and Linux | Receives and answers on macOS and Linux |
 | Cursor | You paste each message | You paste each message |
 
 Started by hand, the harness must run in `zsh` 5.9 or later or `bash` 5.3 or later. Where the table does not
-say "Receives", the message waits in the pane and you paste it.
+say "Receives", the message waits in the pane and you paste it. "Answers" means that it replies to a message with a
+command in its own shell, which it may ask you to allow.
 
 Soyeht types a message only when the harness waits at an empty input line, so it does not mix with what you
 are writing. Until then a strip in the pane shows the message and why it waits, for example "Waits for the

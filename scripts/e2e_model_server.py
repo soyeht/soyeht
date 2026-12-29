@@ -8,6 +8,7 @@ call a tool first (`Call`).
 """
 
 import json
+import sys
 import threading
 import uuid
 from collections.abc import Callable
@@ -67,7 +68,8 @@ def offered(body):
     for tool in body.get("tools", []):
         inner = tool.get("tools") if tool.get("type") == "namespace" else None
         for each in inner or [tool]:
-            yield (tool["name"] if inner else None), each.get("name") or ""
+            named = each.get("function") or each
+            yield (tool["name"] if inner else None), named.get("name") or ""
 
 
 def called_since(body, marker):
@@ -79,6 +81,7 @@ def called_since(body, marker):
         for part in (item, *parts):
             if part.get("type") in ("tool_use", "function_call"):
                 yield part["name"]
+        yield from (call["function"]["name"] for call in item.get("tool_calls") or [])
 
 
 def next_call(body, script):
@@ -92,6 +95,7 @@ def next_call(body, script):
             return space, name, call.arguments(script.received[-1])
     if (None, TOOL_LOOKUP) in tools:
         return None, TOOL_LOOKUP, {"query": call.tool, "max_results": 5}
+    print(f"no tool {call.tool} among {sorted(name for _, name in tools)}", file=sys.stderr)
     return None
 
 
@@ -172,6 +176,14 @@ def completions_events(model, reply):
             completions_chunk(model, {}, "stop")]
 
 
+def completions_call(model, call):
+    _, name, arguments = call
+    called = {"index": 0, "id": f"call_{uuid.uuid4().hex}", "type": "function",
+              "function": {"name": name, "arguments": json.dumps(arguments)}}
+    return [completions_chunk(model, {"role": "assistant", "tool_calls": [called]}, None),
+            completions_chunk(model, {}, "tool_calls")]
+
+
 def completions_whole(model, reply):
     chunk = completions_chunk(model, {}, "stop")
     message = {"index": 0, "message": {"role": "assistant", "content": reply}, "finish_reason": "stop"}
@@ -179,11 +191,11 @@ def completions_whole(model, reply):
 
 
 # The end of each protocol's path: the events of a streamed reply, a reply in one piece, and the
-# events of a tool call where one can be scripted.
+# events of a tool call.
 PROTOCOLS = {
     "/messages": (messages_events, messages_whole, messages_call),
     "/responses": (responses_events, responses_whole, responses_call),
-    "/chat/completions": (completions_events, completions_whole, None),
+    "/chat/completions": (completions_events, completions_whole, completions_call),
 }
 
 
@@ -200,7 +212,7 @@ def encode(path, body, reply, call=None):
     if not body.get("stream"):
         return "application/json", json.dumps(whole(model, reply)).encode()
     lines = []
-    for event in tool_call(model, call) if call and tool_call else events(model, reply):
+    for event in tool_call(model, call) if call else events(model, reply):
         # Chat Completions events have no name; the other two protocols name each one.
         lines.append((f"event: {event['type']}\n" if "type" in event else "")
                      + f"data: {json.dumps(event)}\n\n")

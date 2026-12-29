@@ -1,9 +1,7 @@
 //! `pane.message.paste`: the person has a stored message pasted, framed as the engine types it and
 //! with no Enter, into a harness that the engine may not type into by itself (contract 29, R18).
 
-use super::{
-    by_hand, commit_typing, is_being_written, message_text, record, revert_to_queued, told_by_hooks,
-};
+use super::{by_hand, commit_typing, is_being_written, record, revert_to_queued, told_by_hooks};
 use crate::{
     agents::peer,
     core::Core,
@@ -41,7 +39,7 @@ pub(crate) fn paste(core: &mut Core, connection: &str, params: &Value) -> Result
     match message.state {
         State::Queued => {}
         State::Pasted => {
-            let whole = framed(&message)?.len();
+            let whole = framed(core, &message)?.len();
             return told(&message, whole, true).map(Outcome::Reply);
         }
         _ => return Err(not_queued()),
@@ -123,15 +121,15 @@ fn not_queued() -> errors::Error {
     errors::stale_reference("The message is not waiting any more")
 }
 
-fn framed(message: &TerminalMessage) -> Result<String> {
-    rendered_input::paste(&message_text(message))
+fn framed(core: &Core, message: &TerminalMessage) -> Result<String> {
+    rendered_input::paste(&terminal_inbox::typed_text(core, message))
         .ok_or_else(|| errors::invalid("There is no message to paste"))
 }
 
 /// Writes the message, whose `typing` is committed before any byte is. In a shell pane the write
 /// names the process that must still be in front, where the supervisor can check it (ADR 0205).
 fn write(core: &mut Core, message: TerminalMessage, front: Option<u32>) -> Result<Outcome> {
-    let text = framed(&message)?;
+    let text = framed(core, &message)?;
     let id = message.accepted.id.clone();
     let pane_id = message.accepted.recipient.pane_id.clone();
     let guards = core.supervisor()?.guards_input();

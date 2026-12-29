@@ -173,6 +173,29 @@ pub(crate) fn session_hook_line(data_directory: &Path, harness: &str) -> Result<
         .join(" "))
 }
 
+/// The command line with which a harness answers the message `label` from its own shell tool, up to
+/// the answer: `soyeht message m:ID`. It names the program by its whole path, since a pane need not
+/// have it on its `PATH`, and the data directory only when the program would not choose it.
+pub(crate) fn answer_line(data_directory: &Path, label: &str) -> Result<String> {
+    let own =
+        soyeht_protocol::data_directory::resolve(None, None, soyeht_platform::dirs::data_base());
+    let mut line = word(&path_text(&super::mcp::sibling_executable("soyeht")?)?);
+    if !own.is_ok_and(|(_, own)| own == data_directory) {
+        line += &format!(" --data-dir {}", word(&path_text(data_directory)?));
+    }
+    Ok(format!("{line} message {label}"))
+}
+
+/// `text` as it is when no shell reads anything into it, else quoted.
+fn word(text: &str) -> String {
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte);
+    if text.bytes().all(plain) {
+        text.to_owned()
+    } else {
+        quote(text)
+    }
+}
+
 /// `text` as one word of a command line, for the shell a hook runs through: single quotes on a
 /// Unix system, double quotes on Windows.
 fn quote(text: &str) -> String {
