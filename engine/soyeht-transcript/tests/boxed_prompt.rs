@@ -51,6 +51,24 @@ fn the_line_is_read_out_of_its_box() {
     let rows = opened(&screen("pasted"), Some((22, 34)));
     assert_eq!(rows[..2], ["❯ [Rig → You · m:ABCD]", "  one line"]);
     assert!(shown().holds(&rows, "[Rig → You · m:ABCD]\none line"));
+    // What the message says is not what the program says of its turn.
+    let message = "[Rig → You · m:ABCD]\nwhat is\n\nesc interrupt";
+    let mut rows = rows;
+    let said = ["  what is", "", "  esc interrupt"].map(str::to_owned);
+    rows.splice(1..2, said);
+    assert!(shown().holds(&rows, message));
+    assert!(!shown().works_holding(&rows, message));
+    // A turn at work is seen before the message is in the line and with it there, drawn or not.
+    let empty = opened(&screen("working"), Some((34, 5)));
+    assert!(shown().works_holding(&empty, message));
+    let footer = empty.last().unwrap().clone();
+    rows.push(footer.clone());
+    assert!(shown().works_holding(&rows, message));
+    let twice = "as esc interrupt and then esc interrupt";
+    let wrapped = ["❯ [Rig]", "  as esc interrupt and", "  then esc interrupt"].map(str::to_owned);
+    assert!(!shown().works_holding(&wrapped, &format!("[Rig]\n{twice}")));
+    let collapsed = ["❯ [Pasted ~4 lines]".to_owned(), String::new(), footer];
+    assert!(shown().works_holding(&collapsed, message));
 }
 
 /// A menu leaves the empty line on the screen and takes the keys, a list over the line takes the

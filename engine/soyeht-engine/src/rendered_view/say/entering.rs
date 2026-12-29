@@ -16,6 +16,7 @@ use crate::{
     offload::Offload,
     rendered_view::look::{self, At},
     screen::GaveUp,
+    terminal_status,
 };
 use std::time::Duration;
 
@@ -125,10 +126,11 @@ impl Entering {
         }
         let pane_id = self.target.pane_id().to_owned();
         let stored_id = self.target.stored_id().map(str::to_owned);
+        let reports = terminal_status::current_count(core);
         Ok(self.pasted.submit(move |core| {
             set_left(core, &pane_id, false);
             if let Some(id) = stored_id {
-                inbox::mark_typed(core, &pane_id, &id);
+                inbox::mark_typed(core, &pane_id, &id, reports);
             }
         }))
     }

@@ -289,7 +289,7 @@ mod tests {
                 std::ptr::null_mut(),
             )
         };
-        assert_eq!(opened, 0);
+        assert_eq!(opened, 0, "{}", io::Error::last_os_error());
         // SAFETY: openpty returned two descriptors that nothing else owns.
         unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) }
     }

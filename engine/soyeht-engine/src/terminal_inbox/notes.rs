@@ -184,8 +184,7 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
             continue;
         };
         let ahead = messages::is_ahead(core, &message);
-        let (_, reason) =
-            messages::queued_arrival(core, &message.accepted.recipient.pane_id, ahead);
+        let (_, reason) = messages::queued_arrival(core, &message, ahead);
         let reason_word = reason
             .as_ref()
             .map_or_else(|| "waiting".to_owned(), errors::wire_name);

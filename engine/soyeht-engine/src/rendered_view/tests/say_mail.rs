@@ -10,7 +10,7 @@ use soyeht_store::terminal_messages;
 
 /// The agent `Plans`, which sends to the pane of the rig, `Reviews`.
 pub(super) struct Mail {
-    sender: String,
+    pub(super) sender: String,
     _outbox: outbox::Receiver,
 }
 

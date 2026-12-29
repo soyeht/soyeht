@@ -254,8 +254,8 @@ this (contract 28, section 3). For one started by hand the newest report takes t
 receives. That is one with no verified shape for its release where R11 or R17 asks one, one whose prompt was
 not seen to take a bracketed paste, and one **started by hand** with no live report (H5). The message is
 accepted, stored and shown on the pane, and the person presses **Paste**, which writes the same bracketed
-paste with **no Enter**. Paste is refused while a question is held, or when the foreground, read anew, does
-not show a harness; in a shell pane it is written by the guarded write of R12 where the supervisor has it. The
+paste with **no Enter**. Paste is refused while a question is held, while the engine
+types another one into the pane, or when the foreground, read anew, does not show a harness; in a shell pane it is written by the guarded write of R12 where the supervisor has it. The
 person may also press Paste or Dismiss on an open message of any terminal harness in the states R21 allows,
 and Dismiss all the messages of one sender at once. Only the person's own client and a paired device may do
 either (the phone shows no strip at launch), and a repeat of the same request pastes once.
@@ -330,7 +330,8 @@ never `delivered`. In the measurement each program reported `working` within 0.3
 
 The status says `confirmable: false` for all of them.
 
-The next message waits for a report that says the harness waits, told after this Enter.
+The next message waits for a report that says the harness waits, told after this Enter. A turn may start and end
+in one read of the output: each step of it counts.
 
 **H5. Otherwise it is held** (R18), and the person presses Paste. A held message is still `queued`: when H2 comes
 to hold, for instance at the first report, the engine types it. In the words of W1 the sender is told, by the
@@ -560,8 +561,8 @@ and `handed` keep their attempts and follow the same transitions.
 of the inbox row), `queued: true`, `messageId` (`m:XXXX`), `delivery` and `reason`. `delivery` is
 an open string, absent for an agent recipient: `typing_now` (nothing known blocks), `waiting` or
 `held`. `reason` is an open string: for `waiting` one of `busy`, `draft`, `question`, `starting` or
-`behind` (an earlier message is ahead), `not_running` (the harness has left the pane, H5; only in the status of W2 and
-the item of W3, since a new message to such a pane is `not_found`), or
+`behind` (an earlier message is ahead), `not_running` (the harness has left the pane, or another runs in it now, H5; only in the status of W2 and
+the item of W3: a new message goes to the harness that runs now, and is `not_found` where none does), or
 `turn_end` (only the hand-over of section 7 can take it now); for `held` one of `by_hand`, `unverified` (no shape or no
 proof for its release or system) or `no_paste`. A repeat by the same sender with the same
 `idempotencyKey` answers the first result and stores nothing.
@@ -585,7 +586,8 @@ reads the snapshot.
 is `forbidden_role`. Paste is `{paneId, messageId, idempotencyKey}` and answers
 `{messageId, state, acceptedBytes, complete}`; a partial paste is `needs_you`. Dismiss is
 `{paneId, idempotencyKey}` with either `messageId` or the sender's `sourcePaneId`, and answers
-`{messageIds}`, the ones it ended. Refusals: `harness_busy` while a question is held,
+`{messageIds}`, the ones it ended. Refusals: `harness_busy` while a question is held
+or the engine types another message,
 `terminal_only` when the foreground is not a harness, `stale_reference` for a state that does not
 take it.
 

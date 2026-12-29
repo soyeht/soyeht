@@ -1,7 +1,9 @@
 //! `pane.message.paste`: the person has a stored message pasted, framed as the engine types it and
 //! with no Enter, into a harness that the engine may not type into by itself (contract 29, R18).
 
-use super::{by_hand, commit_typing, message_text, record, revert_to_queued, told_by_hooks};
+use super::{
+    by_hand, commit_typing, is_being_written, message_text, record, revert_to_queued, told_by_hooks,
+};
 use crate::{
     agents::peer,
     core::Core,
@@ -107,6 +109,12 @@ fn check_pane(core: &Core, pane_id: &str) -> Result<()> {
     }
     if core.rendered_views().prompts.contains_key(pane_id) {
         return Err(waits_on_a_question());
+    }
+    // It would go in behind the other, whose Enter would then be withheld.
+    if is_being_written(core, pane_id) {
+        return Err(errors::harness_busy(
+            "Another message is being typed into this terminal",
+        ));
     }
     Ok(())
 }

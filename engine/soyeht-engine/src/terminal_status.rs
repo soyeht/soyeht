@@ -36,7 +36,7 @@ use crate::{
 };
 use answer::Question;
 pub(crate) use reports::LiveReport;
-use reports::{Report, Reports, Shown, State};
+use reports::{News, Report, Reports, Shown, State};
 use soyeht_protocol::{Pane, PaneMode, PaneState, StateSource};
 use soyeht_ptyd::wire::Output;
 use std::{collections::BTreeMap, sync::Arc};
@@ -276,7 +276,7 @@ pub(crate) struct Found {
     made: u64,
     scanner: scan::Scanner,
     catch_up: CatchUp,
-    news: Reports,
+    news: News,
     question: Option<Question>,
 }
 
@@ -292,7 +292,7 @@ impl Search {
             CatchUp::Everything => output.end_seq,
             CatchUp::Before(seq) => seq,
         };
-        let mut news = Reports::default();
+        let mut news = News::default();
         let mut question = None;
         let read_ms = self.clock.now_ms();
         self.scanner.feed(bytes, |body, end| {
@@ -390,24 +390,28 @@ pub(crate) fn take_reports(
     let service = core.terminal_status_mut();
     // What arrives now came after every read of the foreground that has started.
     let at = service.count + 1;
-    service.count += found.news.iter().count() as u64;
+    service.count += found.news.len() as u64;
     let tracker = service.tracker(id, instance_id);
     if tracker.made != found.made {
         return Ok(());
     }
     tracker.scanner = found.scanner;
     tracker.catch_up = found.catch_up;
-    for (report, at) in found.news.iter().zip(at..) {
-        tracker.arrived(Report {
-            at,
-            ..report.clone()
-        });
-    }
     if let Some(question) = found.question {
         answer::arrived(core, id, question);
     }
-    if found.news.is_empty() {
+    let news = found.news.into_reports();
+    if news.is_empty() {
         return Ok(());
+    }
+    let steps = news.len();
+    for (step, (report, at)) in news.into_iter().zip(at..).enumerate() {
+        let tracker = core.terminal_status_mut().tracker(id, instance_id);
+        tracker.arrived(Report { at, ..report });
+        // A turn that ends in the same read had started, and took a message.
+        if step + 1 < steps {
+            crate::rendered_view::inbox::passed(core, id);
+        }
     }
     show_status(core, id)?;
     crate::rendered_view::inbox::reported(core, id);

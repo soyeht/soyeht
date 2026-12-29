@@ -24,23 +24,29 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(20);
 /// What the harness in front of `pane_id` reports changed: `working` confirms the message typed
 /// last (H4), and one that waits takes the next.
 pub(crate) fn reported(core: &mut Core, pane_id: &str) {
+    let idle = passed(core, pane_id) == Some(LiveReport::Idle);
+    if idle && super::has_waiting(core, pane_id) {
+        super::try_type(core, pane_id);
+    }
+}
+
+/// Follows the turns of `pane_id` through what is reported now, which more may follow, and says
+/// what that is.
+pub(crate) fn passed(core: &mut Core, pane_id: &str) -> Option<LiveReport> {
     let report = terminal_status::live_report(core, pane_id);
     let inbox = &mut core.rendered_views_mut().inbox;
-    match report {
+    match &report {
         Some(report) if report.state == LiveReport::Working => {
-            let began = inbox.in_turn.insert(pane_id.to_owned());
-            working(core, pane_id, report.pid, began);
+            let (pid, began) = (report.pid, inbox.in_turn.insert(pane_id.to_owned()));
+            working(core, pane_id, pid, began);
         }
         // A question is a part of the turn.
         Some(report) if report.state == LiveReport::Blocked => {}
-        report => {
+        _ => {
             inbox.in_turn.remove(pane_id);
-            let idle = report.is_some_and(|report| report.state == LiveReport::Idle);
-            if idle && inbox.waiting.contains(pane_id) {
-                super::try_type(core, pane_id);
-            }
         }
     }
+    report.map(|report| report.state)
 }
 
 /// A hand-started harness reported `working` for `pid` (contract 29, H4). One report tells of one
@@ -104,7 +110,8 @@ pub(in crate::rendered_view::say) fn entered_report_at(core: &Core, pane_id: &st
         .unwrap_or(0)
 }
 
-fn harness_matches(core: &Core, pane_id: &str, expected_harness: &str) -> bool {
+/// Whether the harness of `pane_id` is the one a message was sent to.
+pub(crate) fn harness_matches(core: &Core, pane_id: &str, expected_harness: &str) -> bool {
     core.panes
         .get(pane_id)
         .and_then(|running| running.stored.pane.terminal_harness.as_ref())
