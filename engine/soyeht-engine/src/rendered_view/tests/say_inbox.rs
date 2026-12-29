@@ -349,3 +349,49 @@ fn a_restart_in_typing_gives_needs_you_and_a_queued_message_types_when_found_at_
     assert_eq!(scene.stored(typing_id).state, State::Closed);
     assert_eq!(scene.stored(typed_id).state, State::Unconfirmed);
 }
+
+const ONE_HOUR_MS: i64 = 3_600_000;
+
+/// The clock goes back an hour, and the engine's tick that is due at once runs.
+fn clock_steps_back(scene: &mut Scene) {
+    scene.rig.advance(-ONE_HOUR_MS);
+    let mut next = Next::default();
+    dues(&scene.rig.core, &mut next, scene.rig.core.now_ms());
+    assert_eq!(next.soonest(), Some(Duration::ZERO));
+    advance(&mut scene.rig.core).unwrap();
+    scene.drain();
+}
+
+#[test]
+fn a_message_waiting_for_quiet_is_typed_after_the_clock_steps_back() {
+    let mut scene = Scene::new();
+    scene.rig.advance(ONE_HOUR_MS);
+    input(&mut scene.rig, b"\x15", "k-clear");
+    show_screen(&mut scene.rig, AT_PROMPT);
+
+    let answer = scene.send("after rollback", "k-1");
+    assert_eq!(answer["delivery"], "waiting");
+    let id = answer["messageId"].as_str().unwrap();
+    scene.drain();
+    assert_eq!(scene.stored(id).state, State::Queued);
+
+    clock_steps_back(&mut scene);
+    let expected = with_header(id, "after rollback");
+    assert_eq!(
+        scene.terminal.typed(),
+        format!("\x15{}", entered(&expected))
+    );
+    assert_eq!(scene.stored(id).state, State::Typed);
+}
+
+#[test]
+fn a_typed_message_ends_as_unconfirmed_after_the_clock_steps_back() {
+    let mut scene = Scene::new();
+    scene.rig.advance(ONE_HOUR_MS);
+    let id = &typed_now(&scene.send("confirm rollback", "k-1"));
+    scene.drain();
+    assert_eq!(scene.stored(id).state, State::Typed);
+
+    clock_steps_back(&mut scene);
+    assert_eq!(scene.stored(id).state, State::Unconfirmed);
+}

@@ -633,7 +633,7 @@ program; until then it is held, and the person pastes.
 | Codex | its launch, macOS and Linux, after the person trusts them once | yes, where hooks run | hooks and the witness; before a hook spoke, R17 | typed, on Windows by its reports; handed over on macOS and Linux if the hand-back probe confirms it | the prompt hook or the record; on Windows nothing, so `unconfirmed` (H4) | MCP server | a test VM with a stand-in model, macOS and Linux |
 | OpenCode | none | no | its reports and the witness | typed | nothing, so `unconfirmed` (H4) | `soyeht message` from its shell tool, once seen | a test VM in a scratch home |
 | Cursor Agent | a launch could give them (read, never run) | not proven | not proven | held until captured | nothing proven | not proven | a signed-in session on a test VM |
-| Antigravity | none | no | its reports, once answered (ADR 0211), and the witness | typed; on Windows held until measured | nothing, so `unconfirmed` (H4) | `soyeht message`, under its default sandbox if seen | started by hand on macOS, signed in (2026-12-28) |
+| Antigravity | none | no | its reports, once answered (ADR 0211), and the witness | typed; on Windows held until measured | nothing, so `unconfirmed` (H4) | `soyeht message`, under its default sandbox if seen | started by hand and opened by Soyeht on macOS, signed in (2026-12-28) |
 
 On Windows the harnesses whose hook is one command line get none, so they have neither turn hooks
 nor, for those bound by a hook, a record to read. The screen witness alone types nothing for them
