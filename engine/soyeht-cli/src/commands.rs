@@ -63,7 +63,8 @@ fn is_message_id(id: &str) -> bool {
 
 /// `message TARGET TEXT`: TARGET is a pane id or a pane's name, which the engine resolves in every
 /// workspace. `--reply-to` is the `m:ID` of the message being answered, which tells the engine
-/// which of two panes of one name to answer. A TARGET that is an `m:ID` answers that message.
+/// which of two panes of one name to answer. A TARGET that is an `m:ID` answers that message with all
+/// the words after it: an old PowerShell splits a quoted text at the double quotes inside it.
 fn message(
     client: &mut Client,
     target: &str,
@@ -71,18 +72,22 @@ fn message(
     rest: &[&str],
     key: &str,
 ) -> Result<Value> {
-    let flags = Flags::parse(rest, &["--reply-to"])?;
-    let mut params = json!({"text":text,"idempotencyKey":key});
-    if Uuid::parse_str(target).is_ok() {
-        params["targetPaneId"] = json!(target);
-    } else if target.strip_prefix("m:").is_some_and(is_message_id) {
-        params["inReplyTo"] = json!(target);
+    let params = if target.strip_prefix("m:").is_some_and(is_message_id) {
+        let text = [&[text], rest].concat().join(" ");
+        json!({"text":text,"idempotencyKey":key,"inReplyTo":target})
     } else {
-        params["targetName"] = json!(target);
-        if let Some(id) = flags.get("--reply-to") {
-            params["inReplyTo"] = json!(id);
+        let flags = Flags::parse(rest, &["--reply-to"])?;
+        let mut params = json!({"text":text,"idempotencyKey":key});
+        if Uuid::parse_str(target).is_ok() {
+            params["targetPaneId"] = json!(target);
+        } else {
+            params["targetName"] = json!(target);
+            if let Some(id) = flags.get("--reply-to") {
+                params["inReplyTo"] = json!(id);
+            }
         }
-    }
+        params
+    };
     // The engine refuses a binding of a process the pane no longer runs at the request, too.
     rpc::<AgentMessageResult>(client, method::AGENT_MESSAGE, params)
         .map_err(Error::for_pane_binding)

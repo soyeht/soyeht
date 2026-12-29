@@ -179,21 +179,28 @@ pub(crate) fn session_hook_line(data_directory: &Path, harness: &str) -> Result<
 pub(crate) fn answer_line(data_directory: &Path, label: &str) -> Result<String> {
     let own =
         soyeht_protocol::data_directory::resolve(None, None, soyeht_platform::dirs::data_base());
-    let mut line = word(&path_text(&super::mcp::sibling_executable("soyeht")?)?);
+    let word = |path: &Path| path_text(path).map(|text| word(&text, cfg!(windows)));
+    let mut line = word(&super::mcp::sibling_executable("soyeht")?)?;
+    if cfg!(windows) && line.starts_with('\'') {
+        // PowerShell takes a quoted path for a text unless it is called.
+        line.insert_str(0, "& ");
+    }
     if !own.is_ok_and(|(_, own)| own == data_directory) {
-        line += &format!(" --data-dir {}", word(&path_text(data_directory)?));
+        line += &format!(" --data-dir {}", word(data_directory)?);
     }
     Ok(format!("{line} message {label}"))
 }
 
-/// `text` as it is when no shell reads anything into it, else quoted.
-fn word(text: &str) -> String {
-    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._-".contains(&byte);
+/// `text` as one word for the shell a harness runs commands in, which on Windows is PowerShell: as
+/// it is when no shell reads anything into it, else in single quotes.
+fn word(text: &str, windows: bool) -> String {
+    let marks: &[u8] = if windows { b"/._-:\\" } else { b"/._-" };
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || marks.contains(&byte);
     if text.bytes().all(plain) {
-        text.to_owned()
-    } else {
-        quote(text)
+        return text.to_owned();
     }
+    let held = if windows { "''" } else { "'\\''" };
+    format!("'{}'", text.replace('\'', held))
 }
 
 /// `text` as one word of a command line, for the shell a hook runs through: single quotes on a
@@ -339,6 +346,14 @@ impl Core {
 pub(crate) mod tests {
     use super::*;
     use soyeht_protocol::HarnessLaunch;
+
+    #[test]
+    fn a_path_is_one_word_for_the_shell_of_a_harness() {
+        assert_eq!(word("/opt/a-b/soyeht", false), "/opt/a-b/soyeht");
+        assert_eq!(word("/it's $1", false), "'/it'\\''s $1'");
+        assert_eq!(word(r"C:\a-b\soyeht.exe", true), r"C:\a-b\soyeht.exe");
+        assert_eq!(word(r"C:\it's $1", true), r"'C:\it''s $1'");
+    }
 
     #[test]
     fn a_word_with_a_quote_in_it_stays_one_word_of_the_hook_line() {

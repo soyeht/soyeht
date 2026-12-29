@@ -114,7 +114,7 @@ change". The message arrives in the other pane with a first line that names the 
 | --- | --- | --- |
 | Claude Code | Receives and sends | Receives and answers on macOS and Linux |
 | Codex | Receives and sends | Receives on macOS and Linux |
-| OpenCode | Receives, and answers on macOS and Linux | Receives and answers on macOS and Linux |
+| OpenCode | Receives and answers | Receives and answers on macOS and Linux |
 | Antigravity | Receives and answers on macOS and Linux | Receives and answers on macOS and Linux |
 | Cursor | You paste each message | You paste each message |
 

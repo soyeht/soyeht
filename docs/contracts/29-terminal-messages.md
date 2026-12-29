@@ -60,11 +60,11 @@ waiting message does not find the input line at rest in such output, the engine 
 row back, at most once for each 256 KiB. The pane's size does not change, and no client is told.
 
 A message for a harness with no message tools carries the line that says how to answer (R6, H6), on macOS and Linux:
-OpenCode and Antigravity, whoever started them, and Claude Code started by hand.
+OpenCode and Antigravity, whoever started them, and Claude Code started by hand. On Windows only OpenCode's carries it.
 
 **Not built:** the other Soyeht-started harnesses without turn hooks (R17), the
-hand-over at a turn's end (section 7), the retry (R22), typing into a harness started by hand and the check of H6 on
-Windows, and the rest of this contract.
+hand-over at a turn's end (section 7), the retry (R22), typing into a harness started by hand on
+Windows and the check of H6 there for the others, and the rest of this contract.
 
 The new methods, fields, event, limits, error codes and reason values are written in words or as field lists.
 Each lands in `contracts/protocol.json` with the code that implements it, additively (ADR 0161;
@@ -128,7 +128,7 @@ id differs from every row of the inbox's table, not only the recipient's, and gr
 characters when 4 are crowded. A recipient with no connected `soyeht-mcp` gets one more line under
 the header, `(reply: PROGRAM message m:ID '...')`, where that way was seen to work for the harness (R9, H6).
 `PROGRAM` is the whole path of `soyeht`, with `--data-dir` when the data directory is not the one it would choose, so
-the line needs nothing on the pane's `PATH`. It names the message and no pane: the engine knows who sent it, and no
+the line needs nothing on the pane's `PATH`. On Windows it is written for PowerShell, which OpenCode runs its commands in. It names the message and no pane: the engine knows who sent it, and no
 name has to be quoted for a shell. Where the way was not seen, and in a note of the engine's own, the line is left out.
 
 **R7. One input.** A message to a terminal harness is at most one terminal input: the header, the
@@ -376,7 +376,9 @@ name; Claude Code 2.1.354 on Linux with a stand-in model, started by hand, once 
 Antigravity 1.6.5 on macOS with a signed-in session, opened by Soyeht, whose answer reached a second one started by
 hand. Antigravity's sandbox refuses the engine's socket, so it asks the person to run the command outside of it, once
 for each command unless they allow more. The three programs are given the line on the other of the two systems before a
-run there, and no run has shown that the model of Claude Code or OpenCode chooses to follow it. Codex is not told
+run there. On Windows (build 26300 on ARM) two OpenCode panes opened by Soyeht, with a stand-in model, asked and answered
+each under its own name, through Windows PowerShell 5.1, which drops the double quotes inside a text and splits it there:
+`soyeht message m:ID` joins the words again. No run has shown that the model of Claude Code or OpenCode chooses to follow it. Codex is not told
 (below). It needs all of these:
 
 - **the pane binding in the command's environment.** The engine gives it to every terminal pane, and the shell tool of
@@ -679,7 +681,7 @@ H10. The rows on `PATH` were written before the line named the program by its pa
 | the same three, macOS | the same reports, **not run** there | held | as on Linux, once `soyeht` is on the `PATH` | the same reports are seen in a real pane on macOS, then as on Linux |
 | Claude Code, Windows | nothing: it asks, and the engine does not answer there (ADR 0211) | held, `by_hand` | not seen, once `soyeht` is on the `PATH` | the answer of ADR 0211 is measured there, then W below |
 | Codex, Windows | its reports: **seen** through the console, byte for byte | held | as on Linux | point 5 of W below |
-| OpenCode, Windows | its reports, no answer needed: **seen** through the console, when Soyeht started it (2.2.5, build 26300 on ARM) | started by Soyeht, typed; by hand, held | as Claude Code, Windows | nothing when Soyeht starts it: at rest, with a draft, during a turn and after a long one it was typed as the rules say (2026-12-28, a stand-in model); W below for one started by hand |
+| OpenCode, Windows | its reports, no answer needed: **seen** through the console, when Soyeht started it (2.2.5, build 26300 on ARM) | started by Soyeht, typed; by hand, held | started by Soyeht: **seen** (H6) | nothing when Soyeht starts it: at rest, with a draft, during a turn and after a long one it was typed as the rules say (2026-12-28, a stand-in model); W below for one started by hand |
 | Antigravity, macOS | its reports, once answered (ADR 0211): **seen** (1.6.4) | typed (H2) | not seen | nothing: at rest, with a draft and during a turn it was typed as the rules say (2026-12-28, a signed-in session) |
 | Antigravity, Linux | the same reports, **not run** there | typed (H2), before a run there: the program and its screens are the same, and without its reports it is held | not seen | nothing |
 | Antigravity, Windows | nothing: it asks, and the engine does not answer there | held, `by_hand` | not seen | as Claude Code, Windows |

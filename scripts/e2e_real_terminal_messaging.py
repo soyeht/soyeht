@@ -574,7 +574,8 @@ def a_harness_with_no_tools_answers(rig):
 
         def command(text, answer=answer):
             line = re.search(ANSWER_LINE, text)["command"]
-            return {"command": f"{line} '{answer}'", "description": "Answer the message"}
+            # In words of their own, as Windows PowerShell 5.1 makes of a text with quotes in it.
+            return {"command": f"{line} {answer}", "description": "Answer the message"}
 
         rig.model.script(asked, "the question is out", call=Call(
             "message_agent", lambda _, pane=pane: {"targetPaneId": pane.pane_id, "text": question}))
