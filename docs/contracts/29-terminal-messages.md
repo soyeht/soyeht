@@ -56,7 +56,7 @@ hand on Windows is held, and the person pastes: no shell there was seen to keep 
 
 A look replays the newest 256 KiB of the output. OpenCode draws again only what changed, so a turn that writes more
 than that leaves its input line out of the look. A program draws all of its screen at a new size: when a look for a
-waiting message finds no input line in such output, the engine gives the terminal one row less and, 100 ms later, its
+waiting message does not find the input line at rest in such output, the engine gives the terminal one row less and, 100 ms later, its
 row back, at most once for each 256 KiB. The pane's size does not change, and no client is told.
 
 **Not built:** the hand-started reply line (H6), the other Soyeht-started harnesses without turn hooks (R17), the

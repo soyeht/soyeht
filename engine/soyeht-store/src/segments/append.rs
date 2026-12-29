@@ -24,6 +24,7 @@ use std::{
 struct Reopen {
     records: Vec<SharedRecord>,
     sizes: Vec<super::Size>,
+    modes: Vec<super::Modes>,
     recovered: Mutex<Option<Log>>,
 }
 
@@ -40,7 +41,9 @@ pub struct Append {
     leftovers: Vec<u64>,
     parts: Vec<Part>,
     /// What the write changes in the sizes the output was written at.
-    sizes: Option<sizes::Change>,
+    sizes: Option<sizes::Change<super::Size>>,
+    /// What the write changes in the terminal modes of the output.
+    modes: Option<sizes::Change<super::Modes>>,
     /// Present when the log was not writable at prepare time and must reopen off the lock first.
     reopen: Option<Reopen>,
 }
@@ -116,6 +119,7 @@ impl Log {
             directory: self.directory.clone(),
             from: self.next,
             sizes: self.sizes.prepare(self.first_offset(), next),
+            modes: self.modes.prepare(self.first_offset(), next),
             expired: self.expired.clone(),
             leftovers,
             parts,
@@ -139,9 +143,11 @@ impl Log {
             leftovers: Vec::new(),
             parts: Vec::new(),
             sizes: None,
+            modes: None,
             reopen: Some(Reopen {
                 records,
-                sizes: self.sizes.waiting_sizes(),
+                sizes: self.sizes.waiting(),
+                modes: self.modes.waiting(),
                 recovered: Mutex::new(None),
             }),
         })
@@ -188,10 +194,15 @@ impl Log {
             else {
                 return Err(Error::SegmentsNotWritable);
             };
-            // Keep any size noted while the reopen write ran off the lock.
-            for size in self.sizes.waiting_sizes() {
+            // Keep any size or mode set noted while the reopen write ran off the lock.
+            for size in self.sizes.waiting() {
                 if !reopen.sizes.contains(&size) {
                     recovered.note_size(size);
+                }
+            }
+            for modes in self.modes.waiting() {
+                if !reopen.modes.contains(&modes) {
+                    recovered.note_modes(modes);
                 }
             }
             *self = recovered;
@@ -218,6 +229,9 @@ impl Log {
         }
         if let Some(change) = &append.sizes {
             self.sizes.commit(change);
+        }
+        if let Some(change) = &append.modes {
+            self.modes.commit(change);
         }
         Ok(())
     }
@@ -248,6 +262,9 @@ impl Append {
         if let Some(sizes) = &self.sizes {
             sizes.write();
         }
+        if let Some(modes) = &self.modes {
+            modes.write();
+        }
         Ok(())
     }
 
@@ -267,6 +284,9 @@ impl Reopen {
         }
         for size in &self.sizes {
             log.note_size(*size);
+        }
+        for modes in &self.modes {
+            log.note_modes(*modes);
         }
         let mut records = Vec::with_capacity(self.records.len() + 1);
         if log.next < from {

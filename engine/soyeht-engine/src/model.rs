@@ -37,6 +37,7 @@ pub struct Subscription {
     pub next: u64,
     pub replay_until: u64,
     pub replaying: bool,
+    pub prelude: Option<Vec<u8>>,
     pub current: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 

@@ -6,7 +6,7 @@ use crate::{
     outbox::{CloseReason, Outbox},
     replay::{ROOM_LEVEL, SLICE_BYTES, Slice, settle},
     screen::ReplayRead,
-    terminal_sizes,
+    terminal_redraw, terminal_sizes,
 };
 use serde_json::{Value, json};
 use soyeht_platform::log::{self, Failure as _};
@@ -82,9 +82,18 @@ impl Core {
             }
             offset
         };
-        let sizes: Vec<_> = running
-            .screen
-            .sizes_since(from)
+        let prelude = (tail && from > 0)
+            .then(|| running.screen.mode_prelude(from))
+            .flatten()
+            .filter(|bytes| from >= bytes.len() as u64);
+        let start_offset = from - prelude.as_ref().map_or(0, |bytes| bytes.len() as u64);
+        let mut raw_sizes = running.screen.sizes_since(from);
+        if let Some(first) = raw_sizes.first_mut()
+            && first.from == from
+        {
+            first.from = start_offset;
+        }
+        let sizes: Vec<_> = raw_sizes
             .into_iter()
             .map(terminal_sizes::on_the_wire)
             .collect();
@@ -111,7 +120,7 @@ impl Core {
         let start = StreamReplayStartEvent {
             stream_id: stream_id.clone(),
             generation,
-            from_offset: from.to_string(),
+            from_offset: start_offset.to_string(),
             to_offset: high.to_string(),
             reset: tail,
             sizes: (!sizes.is_empty()).then_some(sizes),
@@ -129,10 +138,14 @@ impl Core {
                 next: from,
                 replay_until: high,
                 replaying: true,
+                prelude,
                 current,
             },
         );
         client.replays.add(pane_id, binary_ref);
+        if tail && running.screen.alternate_at(from) {
+            terminal_redraw::ask(self, pane_id, from);
+        }
         Ok(())
     }
 
@@ -288,6 +301,18 @@ impl Core {
         if pane.stored.pane.stream_id.as_ref() != Some(&subscription.stream_id) {
             client.outbox.close(CloseReason::StreamChanged);
             return Ok(Slice::Sent);
+        }
+        if let Some(prelude) = subscription.prelude.take() {
+            let offset = subscription.next - prelude.len() as u64;
+            let frame = Frame::Terminal {
+                pane_ref: subscription.binary_ref,
+                generation: subscription.generation,
+                offset,
+                bytes: prelude,
+            };
+            client
+                .outbox
+                .send_stream(frame, Arc::clone(&subscription.current));
         }
         let until = subscription.replay_until;
         if subscription.next < pane.screen.first_offset() {

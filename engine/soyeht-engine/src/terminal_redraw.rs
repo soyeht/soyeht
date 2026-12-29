@@ -1,6 +1,7 @@
-//! A program that draws only what changed leaves its input line out of what a look replays, once
-//! it wrote more than that since it last drew its whole screen. At another size it draws all of it
-//! again, so one that waits is given a row less, and its row back.
+//! A program that draws only what changed leaves a part of its screen out of what the engine
+//! replays, to a look or to a client that opens the pane, once it wrote more than that since it
+//! last drew all of it. At another size it draws its whole screen again, so it is given a row less,
+//! and its row back.
 
 use crate::{core::Core, errors, terminal_sizes::resize_request};
 use soyeht_ptyd::wire::Request;
@@ -9,15 +10,14 @@ use std::time::Duration;
 /// How long the program has one row less: enough for it to read the size.
 const SMALLER_FOR: Duration = Duration::from_millis(100);
 
-/// Has the program of `pane_id` draw its whole screen again, when a look, which reads its output
-/// `from` there on, does not reach the last time it did: once for what a look replays, at most.
-pub(super) fn ask(core: &mut Core, pane_id: &str, from: u64) {
-    let Some(running) = core.panes.get(pane_id) else {
+/// Has the program of `pane_id` draw its whole screen again, when its output `from` there on, all
+/// that is replayed, does not reach back to the last time it was asked to: once for as much output
+/// as is replayed, at most.
+pub(crate) fn ask(core: &mut Core, pane_id: &str, from: u64) {
+    let Some(running) = core.panes.get_mut(pane_id) else {
         return;
     };
-    let next = running.screen.next_offset();
-    let asked = core.rendered_views().inbox.redrawn.get(pane_id).copied();
-    if from <= asked.unwrap_or(0).max(running.stored.sequence_base) {
+    if from <= running.screen.redrawn.max(running.stored.sequence_base) {
         return;
     }
     let Some(Request::Resize {
@@ -29,8 +29,7 @@ pub(super) fn ask(core: &mut Core, pane_id: &str, from: u64) {
     else {
         return;
     };
-    let redrawn = &mut core.rendered_views_mut().inbox.redrawn;
-    redrawn.insert(pane_id.to_owned(), next);
+    running.screen.redrawn = running.screen.next_offset();
     // The pane keeps its size, so nobody is told of this one.
     core.send_later(Request::Resize {
         instance_id,
@@ -40,7 +39,7 @@ pub(super) fn ask(core: &mut Core, pane_id: &str, from: u64) {
     });
     let pane = pane_id.to_owned();
     let spawned = core.spawn_prompt_background(
-        format!("view.redraw:{pane_id}"),
+        format!("terminal.redraw:{pane_id}"),
         || {
             std::thread::sleep(SMALLER_FOR);
             Ok(())

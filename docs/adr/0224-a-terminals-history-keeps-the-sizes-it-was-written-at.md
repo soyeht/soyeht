@@ -140,6 +140,11 @@ byte stream every client reads.
      has written more than a tail since it said so, a replay begins inside its output, and every client
      draws it on the normal screen until the program says it again or ends. This decision does not
      change that. It is a fault of the engine's replay and is for the engine to repair.
+
+     Changed since: the engine now tracks those terminal modes across the output log, beside the
+     sizes in the pane's segment directory. A `tail` replay that starts past the beginning while
+     modes are in force opens with a binary frame that switches them back on in place of as many
+     bytes before `fromOffset`, so every client receives them without changing the protocol.
    - Drawn at another size than its view's, a program that draws the whole screen keeps what it drew,
      cut where it does not fit: it was not told of the size, so it would not draw again.
    - A last line with no line feed (a prompt, or what is typed after it) is cut in the same way in a

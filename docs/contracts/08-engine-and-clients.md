@@ -778,6 +778,18 @@ sends against them (ADR 0090).
   output from `fromOffset` on is written at a new size; it can arrive before or after the bytes at
   that offset. A client that does not know either is not wrong, and draws as before. Neither asks for
   anything: nobody sizes a pane to read it (contract 28).
+  When a `tail` replay starts past the first byte ever written (`start > 0`) and the program had
+  switched terminal modes on before `start`, the engine begins the replay with one binary frame of
+  the bytes that switch those modes on again (the alternate screen, `\x1b[?1049h`, first; then
+  application cursor keys `1`, mouse modes `9`, `1000`, `1002`, `1003`, `1005`, `1006` and `1015`,
+  focus reporting `1004`, and bracketed paste `2004`, each as `\x1b[?Nh`; and application keypad
+  `\x1b=`). Those bytes take the place of as many bytes before `start`, so `fromOffset` (and any
+  first entry of `sizes` at `start`) begins at `start` minus their length and the recorded output
+  continues at `start`; a delta replay never has them.
+  When the program had the alternate screen at `start`, the replay may lack a part of that screen that was
+  drawn before `start`. The engine then gives the terminal one row less and, 100 ms later, its row
+  back, at which the program draws its whole screen, at most once for each such replay's length of
+  output. The pane's size does not change and no client is told.
   A pane that does not record its screen (`pane.record.set {on: false}`, or `record.default`
   off) holds the tail in memory only, and holds the same window: the engine joins the short
   reads a terminal hands over into records of a few KiB, so that its bound on the records
