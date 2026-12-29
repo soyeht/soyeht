@@ -393,7 +393,7 @@ pub(crate) fn next_version(task: &Task) -> Result<u32> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::{errors, tasks::ports::testing::MemoryTaskStore};
+    use crate::{errors, ports::StorePort, tasks::ports::testing::MemoryTaskStore};
     use soyeht_protocol::{Attempt, TaskCreateParams, TaskPriority, TaskUpdateParams};
 
     pub(crate) fn task_fixture(state: TaskState) -> Task {
@@ -425,6 +425,15 @@ pub(crate) mod tests {
             contract_changes: None,
             out_of_scope_edits: None,
         }
+    }
+
+    /// Puts `task` in the store of `core` as it is.
+    pub(crate) fn seed_task(core: &mut crate::core::Core, task: &Task) {
+        StorePort::mutate(&mut core.store, "test", "seed", "seed", |change| {
+            change.insert_task(task)?;
+            Ok((serde_json::json!({}), Vec::new()))
+        })
+        .unwrap();
     }
 
     /// The running attempt of `task`, held by its owner.
