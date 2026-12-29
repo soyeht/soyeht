@@ -140,10 +140,16 @@ impl State {
     /// The plan for keeping the race pane `pane_id`, or none when it is not a pane of a race
     /// that still has another open task.
     pub fn race_keep_plan(&self, pane_id: &str) -> Option<KeepPlan> {
+        let in_race = |task: &Task| {
+            is_open(task)
+                && !self
+                    .race_closing
+                    .contains_key(&(task.workspace_id.clone(), task.task_id.clone()))
+        };
         let kept = self
             .tasks
             .iter()
-            .find(|task| task.owner_pane_id.as_deref() == Some(pane_id) && is_open(task))?;
+            .find(|task| task.owner_pane_id.as_deref() == Some(pane_id) && in_race(task))?;
         let race_id = kept.race_id.as_ref()?;
         let others: Vec<_> = self
             .tasks
@@ -152,7 +158,7 @@ impl State {
                 task.race_id.as_ref() == Some(race_id)
                     && task.workspace_id == kept.workspace_id
                     && task.task_id != kept.task_id
-                    && is_open(task)
+                    && in_race(task)
             })
             .map(|task| (task.task_id.clone(), task.owner_pane_id.clone()))
             .collect();
@@ -382,6 +388,18 @@ mod tests {
             &json!({"workspaceId": workspace, "taskId": task_id, "state": "cancelled",
             "raceId": format!("r-{workspace}")}),
         )
+    }
+
+    #[test]
+    fn a_task_being_cancelled_is_out_of_the_race_until_the_engine_refuses() {
+        let mut state = kept_in_a();
+        assert_eq!(state.race_keep_plan("p2"), None);
+        assert_eq!(state.race_keep_plan("p1"), None);
+        state.apply(crate::event::Event::TaskMoveFailed {
+            workspace_id: "a".into(),
+            task_id: "WS-2".into(),
+        });
+        assert!(state.race_keep_plan("p2").is_some());
     }
 
     #[test]
