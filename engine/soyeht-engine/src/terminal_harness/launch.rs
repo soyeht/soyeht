@@ -188,8 +188,11 @@ pub(crate) fn tells_turns(harness: &str) -> bool {
 /// no message tools, as to any that the person started (`by_hand`), and it was seen to run the
 /// command (contract 29, H6).
 pub(crate) fn answers_by_command(harness: &str, by_hand: bool) -> bool {
+    if cfg!(windows) {
+        return harness == OPENCODE;
+    }
     let without_tools = [OPENCODE, ANTIGRAVITY].contains(&harness);
-    !cfg!(windows) && (without_tools || (by_hand && harness == CLAUDE_HARNESS_ID))
+    without_tools || (by_hand && harness == CLAUDE_HARNESS_ID)
 }
 
 /// The launches that went without a server they could have had: logged at the first and at each
