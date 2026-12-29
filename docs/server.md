@@ -16,7 +16,7 @@ it needs no root and no desktop session.
 - An account of yours, reachable over SSH with a key. The engine, its terminals and your agents all
   run as that account.
 - `git` and Node.js, if you will run agents there: the harnesses and their sign-ins (Claude Code,
-  Codex, Cursor, OpenCode) belong to the machine they run on, so sign in to each on the server.
+  Codex, Cursor, OpenCode, Antigravity) belong to the machine they run on, so sign in to each on the server.
 
 ## Install
 

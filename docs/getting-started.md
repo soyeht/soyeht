@@ -65,7 +65,7 @@ Cursor, OpenCode and Antigravity) with their install commands. Run the command f
 terminal, and choose "Check again". You can also use any other program that runs in a terminal;
 open it in a terminal pane.
 
-An agent is listed with one of these states: "Ready", "Installed", "Not checked", "Sign in",
+An agent is listed with one of these states: "Ready", "Installed", "Not checked", "Sign in", "Needs Node.js" (or "Needs uv"),
 "Check setup" or "Not installed". Preferences (Agents on the Mac) says why for each one.
 
 The first time you start an agent that is not signed in, its pane shows "Sign in to continue"
@@ -200,8 +200,8 @@ sends, and [PRIVACY.md](../PRIVACY.md) says what leaves your devices.
 
 The Apple Watch app is a companion of the iPhone app, not a second app to pair. It shows the avatar of a
 workspace on your wrist, speaks its replies in the avatar's own voice and takes your answer. It
-needs watchOS 11 or later, the iPhone app installed and paired with a Mac (see "Pair an iPhone or
-iPad"), and a workspace that has an avatar (see "Talk to a workspace's avatar"). It is installed on the
+needs watchOS 11 or later, the iPhone app installed and paired with a Mac or Linux computer (see
+"Pair an iPhone or iPad"), and a workspace that has an avatar (see "Talk to a workspace's avatar"). It is installed on the
 watch that is paired with the iPhone, with the iPhone app or from the Watch app on the iPhone.
 
 1. Open Soyeht on the watch. It shows the face of the workspace you looked at last, its name under the

@@ -97,7 +97,8 @@ The app declares the answers the store asks for in the repository:
 
 - `ITSAppUsesNonExemptEncryption` is `false` in `apps/ios/Info.plist`. The app encrypts no content
   of its own. The wire to the Mac is `ws://` over the tailnet, which Tailscale encrypts; the app
-  uses the system's TLS only for the `https` downloads of the optional models (dictation, voices and turn-taking), and
+  uses the system's TLS only for the `https` downloads of the optional models (dictation, voices and turn-taking)
+  and for a cloud speech service the person adds with their own key, and
   CryptoKit only to authenticate the device and the Mac: Ed25519 signatures, SHA-256 hashes and an
   HMAC in the pairing challenge. None of it protects the confidentiality of data.
 - `apps/ios/Resources/PrivacyInfo.xcprivacy` says the app does not track and collects no data. It

@@ -303,7 +303,8 @@ The basis, stated conservatively:
    (`Wire.swift:78-80`), and the network protects it: Tailscale encrypts the tailnet (WireGuard),
    which is another app's feature, not this one's. Contract 06, section 1, records this.
 2. **The only TLS the app can start is the operating system's.** The downloads of the optional
-   on-device models (dictation, voices, turn-taking) are HTTPS through the system's networking, and
+   on-device models (dictation, voices, turn-taking) and the requests to a cloud speech service the
+   person adds are HTTPS through the system's networking, and
    the Keychain and Apple's speech service are the system's too. The watch app opens no network
    connection: it talks to the iPhone app through WatchConnectivity, which is the system's link. Encryption done by the operating system's own APIs, with no
    algorithm of the app's own, is the case Apple's flow calls exempt.
@@ -451,7 +452,7 @@ WHY THESE PERMISSIONS
 - No notifications: push is not part of this version.
 
 NETWORK AND APP TRANSPORT SECURITY
-The connection to the Mac is a WebSocket to a Tailscale address, which Tailscale encrypts (WireGuard). Only a loopback or Tailscale address is accepted, and the phone and the Mac verify each other's signatures on every connection. The app therefore carries the NSAllowsArbitraryLoads exception for these non-TLS connections. Its only HTTPS requests are optional model downloads (data, never code) the person starts with Install, from huggingface.co, checked by size and SHA-256.
+The connection to the Mac is a WebSocket to a Tailscale address, which Tailscale encrypts (WireGuard). Only a loopback or Tailscale address is accepted, and the phone and the Mac verify each other's signatures on every connection. The app therefore carries the NSAllowsArbitraryLoads exception for these non-TLS connections. Its only HTTPS requests are optional model downloads (data, never code) the person starts with Install, from huggingface.co, checked by size and SHA-256, and requests to a cloud speech service, only when the person adds one with their own key in the avatar settings.
 
 ABOUT GUIDELINE 4.2.7
 The app is not a remote desktop that mirrors the Mac's screen. It draws native views of terminals and agent conversations from structured data, and connects only to a computer the person owns, after approving the pairing on it. It has no store and no account creation.
