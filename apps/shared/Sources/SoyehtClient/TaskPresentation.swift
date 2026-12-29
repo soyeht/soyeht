@@ -139,9 +139,11 @@ public enum TaskPresentation {
     return "\(tasks.count) tasks · \(active) in progress · \(attention) need you"
   }
 
-  /// The tasks the Dispatch menu offers: to do, and nobody owns them.
+  /// The tasks the Dispatch menu offers: to do or in review, unowned and not blocked.
   public static func readyToDispatch(_ tasks: [TaskRecord]) -> [TaskRecord] {
-    tasks.filter { $0.state == .todo && $0.ownerPaneId == nil }
+    tasks.filter {
+      ($0.state == .todo || $0.state == .in_review) && $0.ownerPaneId == nil && $0.blocking == nil
+    }
   }
 
   public static func dispatchLabel(_ task: TaskRecord) -> String {

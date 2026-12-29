@@ -157,10 +157,22 @@ impl Workbench {
                 )
             }))
             .children(task.blocking.as_ref().map(|blocking| {
+                let key = (task.workspace_id.clone(), task.task_id.clone());
+                let button = pressable(
+                    sheet::button(palette, id("task-detail-unblock", &task.task_id), false)
+                        .debug_selector(|| "task-detail-unblock".to_owned())
+                        .child("Unblock"),
+                    self.may_change(task),
+                    cx,
+                    move |this, cx| this.unblock_task(key.clone(), cx),
+                );
                 group(
                     palette,
                     tasks::blocking_heading(blocking),
-                    text_block(blocking.reason.clone(), palette.ink),
+                    column()
+                        .gap(px(space::X8))
+                        .child(text_block(blocking.reason.clone(), palette.ink))
+                        .child(row().child(button)),
                 )
             }))
             .children(pending)
@@ -275,12 +287,16 @@ impl Workbench {
         div().child(chip)
     }
 
+    /// No other change of the task is on its way to the engine.
+    fn may_change(&self, task: &Task) -> bool {
+        self.connected() && !self.tasks_ui.is_moving(&task.workspace_id, &task.task_id)
+    }
+
     /// The moves a person may make from the state of the task. They are in the flow of the detail, as
     /// the choices of the new-task form are, so that they push what is under them and scroll with it.
     fn state_moves(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let choices = tasks::moves(&task.state);
-        let enabled =
-            self.connected() && !self.tasks_ui.is_moving(&task.workspace_id, &task.task_id);
+        let enabled = self.may_change(task);
         let items: Vec<AnyElement> = choices
             .into_iter()
             .map(|choice| {
