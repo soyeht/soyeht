@@ -322,6 +322,18 @@ fn saving_waits_for_the_edits_and_then_for_the_engine_to_save() {
     );
 }
 
+fn replayed_at(line: u32, column: u32) -> Event {
+    let result = serde_json::from_value(json!({
+        "file": doc("main", "e1", 2, 2, true), "applied": true, "changedLines": [1],
+        "cursor": {"line": line, "column": column}
+    }))
+    .unwrap();
+    Event::Editor(super::EditorEvent::Replayed {
+        file_id: "main".into(),
+        result: Box::new(result),
+    })
+}
+
 #[test]
 fn undo_goes_to_the_engine_and_the_caret_goes_where_the_edit_was() {
     let mut state = open(&["one", "two"], 2);
@@ -334,15 +346,7 @@ fn undo_goes_to_the_engine_and_the_caret_goes_where_the_edit_was() {
             redo: false
         }]
     );
-    let result = serde_json::from_value(json!({
-        "file": doc("main", "e1", 2, 2, true), "applied": true, "changedLines": [1],
-        "cursor": {"line": 1, "column": 2}
-    }))
-    .unwrap();
-    let effects = state.apply(Event::Editor(super::EditorEvent::Replayed {
-        file_id: "main".into(),
-        result: Box::new(result),
-    }));
+    let effects = state.apply(replayed_at(1, 2));
     assert!(matches!(sent(&effects)[0], super::EditorCommand::Read(_)));
     state.apply(read("main", "e1", 2, 0, &["one", "tw"], 2));
     assert_eq!(caret(&state), TextPosition { line: 1, column: 2 });
@@ -654,4 +658,67 @@ fn the_caret_reaches_the_end_of_a_file_past_a_page_the_engine_cut_short() {
             column: 6
         }
     );
+}
+
+#[test]
+fn a_failed_save_does_not_cancel_a_waiting_read_or_drop_held_keys() {
+    let mut state = open(&["one", "two"], 2);
+    let save = sent(&state.editors.save("e1"));
+    state.editors.replay("e1", false);
+    state.apply(replayed_at(1, 2));
+    state.editors.insert("e1", "!");
+    let error = crate::Error::NotOffered("save failed");
+    assert!(!save[0].failure_is_shown_by_the_pane(&error));
+    assert!(super::commands::refused(&save[0], &error).is_none());
+    if let Some(failed) = super::commands::failure(&save[0], &error) {
+        state.apply(failed);
+    }
+    assert_eq!(state.editors.file_of_pane("e1").unwrap().dropped_keys, 0);
+    state.apply(read("main", "e1", 2, 0, &["one", "tw"], 2));
+    assert_eq!(caret(&state), TextPosition { line: 1, column: 3 });
+    assert_eq!(page_text(&state), ["one", "tw!"]);
+}
+
+#[test]
+fn a_key_that_changes_no_text_keeps_a_saved_file_saved_and_moves_the_caret() {
+    let mut state = open(&["()"], 1);
+    assert!(sent(&state.editors.delete("e1", true)).is_empty());
+    assert!(!state.editors.file_of_pane("e1").unwrap().is_unsaved());
+    state.editors.motion("e1", Motion::LineEnd, false);
+    assert!(sent(&state.editors.delete("e1", false)).is_empty());
+    assert!(!state.editors.file_of_pane("e1").unwrap().is_unsaved());
+    state
+        .editors
+        .click("e1", TextPosition { line: 0, column: 1 }, false);
+    assert!(sent(&state.editors.insert("e1", ")")).is_empty());
+    assert!(!state.editors.file_of_pane("e1").unwrap().is_unsaved());
+    assert_eq!(caret(&state), TextPosition { line: 0, column: 2 });
+}
+
+#[test]
+fn a_late_conflict_is_ignored_while_a_new_one_still_shows() {
+    use super::conflict_tests::{choose, conflict, file, in_conflict, kept, view};
+    use soyeht_protocol::FileConflictChoice;
+
+    let mut state = in_conflict();
+    choose(&mut state, FileConflictChoice::Disk);
+    state.apply(kept(FileConflictChoice::Disk));
+    state.apply(conflict(2));
+    assert_eq!(view(&state), None);
+    assert_eq!(file(&mut state).doc.revision, "2");
+
+    let mut state = in_conflict();
+    choose(&mut state, FileConflictChoice::Draft);
+    state.apply(kept(FileConflictChoice::Draft));
+    state.apply(conflict(2));
+    assert_eq!(view(&state), None);
+    state.apply(conflict(3));
+    assert_eq!(view(&state).unwrap().shown.disk_revision, "3");
+    state.apply(event(
+        EventName::FileConflict,
+        json!({
+            "fileId": "main", "baseRevision": "1", "draftRevision": "2", "diskRevision": "3"
+        }),
+    ));
+    assert_eq!(file(&mut state).doc.revision, "2");
 }
