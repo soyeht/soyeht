@@ -51,7 +51,7 @@ moment still passes.
 OpenCode and Antigravity get no hooks from Soyeht, and on Windows neither does Codex (contract 28, section 5), so one
 that Soyeht started there is typed into by the rules of a harness started by hand, H2 to H4, with what it reports of itself. Its
 pane runs the harness and no shell, so H10 asks nothing of it. After an engine restart its message is held until it
-reports again, at its next turn (R16). OpenCode and Antigravity on Windows are held: they were not measured there. A harness started by
+reports again, at its next turn (R16). Antigravity on Windows is held: it was not measured there. A harness started by
 hand on Windows is held, and the person pastes: no shell there was seen to keep a paste on its line (section 12.2).
 
 A look replays the newest 256 KiB of the output. OpenCode draws again only what changed, so a turn that writes more
@@ -629,7 +629,7 @@ program; until then it is held, and the person pastes.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Claude Code | its launch, all three systems | yes | hooks, ready start, and the witness | typed; handed over at a turn's end, on Windows once the probe below passes there | a sign of the continued turn, the prompt hook or the record | MCP server | a test VM with a stand-in model, all three systems |
 | Codex | its launch, macOS and Linux, after the person trusts them once | yes, where hooks run | hooks and the witness; before a hook spoke, R17 | typed, on Windows by its reports; handed over on macOS and Linux if the hand-back probe confirms it | the prompt hook or the record; on Windows nothing, so `unconfirmed` (H4) | MCP server | a test VM with a stand-in model, macOS and Linux |
-| OpenCode | none | no | its reports and the witness | typed; on Windows held until measured | nothing, so `unconfirmed` (H4) | `soyeht message` from its shell tool, once seen | a test VM in a scratch home |
+| OpenCode | none | no | its reports and the witness | typed | nothing, so `unconfirmed` (H4) | `soyeht message` from its shell tool, once seen | a test VM in a scratch home |
 | Cursor Agent | a launch could give them (read, never run) | not proven | not proven | held until captured | nothing proven | not proven | a signed-in session on a test VM |
 | Antigravity | none | no | its reports, once answered (ADR 0211), and the witness | typed; on Windows held until measured | nothing, so `unconfirmed` (H4) | `soyeht message`, under its default sandbox if seen | started by hand on macOS, signed in (2026-12-28) |
 
@@ -668,7 +668,7 @@ H10. The rows on `PATH` wait for the engine to put `soyeht` there (H6).
 | the same three, macOS | the same reports, **not run** there | held | as on Linux, once `soyeht` is on the `PATH` | the same reports are seen in a real pane on macOS, then as on Linux |
 | Claude Code, Windows | nothing: it asks, and the engine does not answer there (ADR 0211) | held, `by_hand` | not seen, once `soyeht` is on the `PATH` | the answer of ADR 0211 is measured there, then W below |
 | Codex, Windows | its reports: **seen** through the console, byte for byte | held | as on Linux | point 5 of W below |
-| OpenCode, Windows | **not run**; depends only on the reports passing through the console | held | as Claude Code, Windows | W below |
+| OpenCode, Windows | its reports, no answer needed: **seen** through the console, when Soyeht started it (2.2.5, build 26300 on ARM) | started by Soyeht, typed; by hand, held | as Claude Code, Windows | nothing when Soyeht starts it: at rest, with a draft, during a turn and after a long one it was typed as the rules say (2026-12-28, a stand-in model); W below for one started by hand |
 | Antigravity, macOS | its reports, once answered (ADR 0211): **seen** (1.6.4) | typed (H2) | not seen | nothing: at rest, with a draft and during a turn it was typed as the rules say (2026-12-28, a signed-in session) |
 | Antigravity, Linux | the same reports, **not run** there | typed (H2), before a run there: the program and its screens are the same, and without its reports it is held | not seen | nothing |
 | Antigravity, Windows | nothing: it asks, and the engine does not answer there | held, `by_hand` | not seen | as Claude Code, Windows |

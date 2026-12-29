@@ -189,6 +189,7 @@ const HAND_STARTED_ENABLED: &[(&str, System)] = &[
     (registry_id(1), System::Windows),
     (registry_id(3), System::Linux),
     (registry_id(3), System::MacOs),
+    (registry_id(3), System::Windows),
     (registry_id(4), System::Linux),
     (registry_id(4), System::MacOs),
 ];
