@@ -50,7 +50,8 @@ from e2e_platform import LAUNCHER_ENV, raise_file_limit
 # A harness may take this long to draw its first screen, and a turn to go through its hooks.
 START_SECONDS = 120
 TURN_SECONDS = 120
-# One harness takes an Enter that follows text at once for a line of a paste, not for the key.
+# One harness takes an Enter that follows text at once for a line of a paste, not for the key, and
+# one ignores an Enter that comes as its question appears.
 ENTER_PAUSE_SECONDS = 1
 POLL_SECONDS = 0.2
 COLUMNS, ROWS = 120, 40
@@ -64,9 +65,9 @@ MESSAGE = (
     "3. Run the tests, and write back what failed and what you did about it.\n\n"
     "When a part cannot be done, stop there and say why; do not go on to the next one.")
 DRAFT = "words nobody sent"
-# The harnesses that answer a message with a command in their own shell.
-ANSWERS_BY_COMMAND = ("opencode",)
-SHELL_TOOL = "shell"
+# The harnesses that answer a message with a command in their own shell, with the tool that runs it:
+# the first has message tools when Soyeht starts it.
+SHELL_TOOLS = {"claude": "Bash", "opencode": "shell"}
 # How long a draft must hold a message back: the engine looks at the line two seconds after a key.
 DRAFT_SECONDS = 6
 # A turn that draws more than the 256 KiB the engine reads back of a screen, at 12 KiB a second.
@@ -103,6 +104,7 @@ class Pane:
     pane_id: str
     name: str
     prompts: list = field(default_factory=list)
+    by_hand: bool = False
 
 
 class Rig:
@@ -168,7 +170,7 @@ class Rig:
         wait_pane(self.client, pane_id)
         command = [str(harnesses.program(pane.harness)), *pane.harness.by_hand]
         self.input(pane_id, f"{shlex.join(command)}\n")
-        started = Pane(pane.harness, pane_id, self.client.pane(pane_id)["name"])
+        started = Pane(pane.harness, pane_id, self.client.pane(pane_id)["name"], by_hand=True)
         self.settle(started)
         return started
 
@@ -383,7 +385,8 @@ def arrives(rig, pane, message, taken, by_hand=False):
 
     wait(lambda: state() == [(told,)],
          lambda: f"{message} for {pane.harness.key} is {state()}")
-    line = ANSWER_LINE if pane.harness.key in ANSWERS_BY_COMMAND else ""
+    by_command = pane.harness.key in SHELL_TOOLS and (pane.by_hand or not pane.harness.tells_turns)
+    line = ANSWER_LINE if by_command else ""
     alone = re.compile(rf"\[[^\n]* · {re.escape(message)}\]\n{line}{re.escape(MESSAGE)}")
     wait(lambda: any(alone.fullmatch(OWN_NOTE.sub("", text).strip()) for text in taken.received),
          lambda: f"no model received {message} by itself: {taken.received}")
@@ -563,8 +566,9 @@ def a_harness_with_no_tools_answers(rig):
     shell, and its answer reaches the sender under the name of its pane, whoever started it."""
     writer = next(pane for pane in rig.panes if pane.harness.key == "claude")
     watcher = rig.sender()
-    answering = [pane for pane in rig.panes if pane.harness.key in ANSWERS_BY_COMMAND]
-    for pane in [*answering, *map(rig.type_harness, answering)]:
+    answering = [pane for pane in rig.panes if pane.harness.key in SHELL_TOOLS]
+    without_tools = [pane for pane in answering if not pane.harness.tells_turns]
+    for pane in [*without_tools, *map(rig.type_harness, answering)]:
         asked, question, answer = (f"rig {what} for {pane.name}" for what in (
             "errand", "question", "answer"))
 
@@ -574,11 +578,17 @@ def a_harness_with_no_tools_answers(rig):
 
         rig.model.script(asked, "the question is out", call=Call(
             "message_agent", lambda _, pane=pane: {"targetPaneId": pane.pane_id, "text": question}))
-        rig.model.script(question, "the answer is out", call=Call(SHELL_TOOL, command))
+        rig.model.script(question, "the answer is out", call=Call(
+            SHELL_TOOLS[pane.harness.key], command))
         read = rig.model.script(answer, "the answer was read")
         wait(lambda pane=pane: rig.listed(watcher).get(pane.pane_id, {}).get("canReceive"),
              f"{pane.name} is not listed as one that receives")
         rig.enter(writer, asked)
+        if pane.harness.key == "claude":
+            # The person of this run wants to be asked before a command.
+            rig.shows(pane, "Do you want to proceed?")
+            time.sleep(ENTER_PAUSE_SECONDS)
+            rig.input(pane.pane_id, "\r")
         wait(lambda: read.received, lambda: f"no answer from {pane.name}: {rig.screen(pane)[-900:]}")
         require(HEADER.search(read.received[0])["sender"] == pane.name,
                 f"the answer does not say who wrote it: {read.received[0]}")

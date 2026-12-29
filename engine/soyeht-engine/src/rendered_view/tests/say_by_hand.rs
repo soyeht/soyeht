@@ -23,6 +23,25 @@ fn claude_program(pid: u32) -> Vec<Program> {
     vec![program(pid, "/nowhere/bin/claude", &["claude"])]
 }
 
+/// The message `id` as a harness the person started gets it. It has no message tools, so a line under
+/// the header says how to answer, except to the one whose commands may speak for another pane.
+fn as_typed(rig: &Rig, id: &str, text: &str) -> String {
+    let message = terminal_inbox::typed_text(&rig.core, &stored(rig, id));
+    let harness = &rig.core.panes[&rig.pane].stored.pane.terminal_harness;
+    if cfg!(windows) || harness.as_ref().unwrap().id == "registry.codex-acp" {
+        assert_eq!(message, with_header(id, text));
+        return message;
+    }
+    let answer = message.strip_prefix(&with_header(id, "")).unwrap();
+    let answer = answer.strip_suffix(text).unwrap();
+    let command = format!(" message {id} '...')\n");
+    assert!(
+        answer.starts_with("(reply: ") && answer.ends_with(&command),
+        "{answer}"
+    );
+    message
+}
+
 fn zsh_program(pid: u32) -> Vec<Program> {
     vec![program(pid, "/bin/zsh", &["-zsh"])]
 }
@@ -262,8 +281,8 @@ fn hand_started_types_when_idle_and_empty_and_working_report_makes_unconfirmed()
     scene.rig.advance(2_000);
     scene.report("state=done:app=claude-code");
     scene.drain();
-    let first = entered(&with_header(id, "hello"));
-    let both = first + &entered(&with_header(second_id, "second"));
+    let first = entered(&as_typed(&scene.rig, id, "hello"));
+    let both = first + &entered(&as_typed(&scene.rig, second_id, "second"));
     assert_eq!(scene.terminal.typed(), both);
     assert_eq!(stored(&scene.rig, second_id).state, State::Typed);
 }
@@ -302,7 +321,7 @@ fn paste_waits_for_the_message_that_is_being_typed() {
     let terminal = scene.terminal.clone();
     let refused = std::cell::Cell::new(false);
     drain(&mut scene.rig, |rig| {
-        if terminal.typed() == pasted(&with_header(&first, "one")) && !refused.replace(true) {
+        if terminal.typed() == pasted(&as_typed(rig, &first, "one")) && !refused.replace(true) {
             let params = json!({"paneId": rig.pane, "messageId": second, "idempotencyKey": "p-1"});
             let error = rig.call("pane.message.paste", params).unwrap_err();
             assert_eq!(crate::errors::kind(&error), ErrorKind::HarnessBusy);
@@ -310,7 +329,8 @@ fn paste_waits_for_the_message_that_is_being_typed() {
         terminal.draw(rig);
     });
     assert!(refused.get());
-    assert_eq!(scene.terminal.typed(), entered(&with_header(&first, "one")));
+    let expected = as_typed(&scene.rig, &first, "one");
+    assert_eq!(scene.terminal.typed(), entered(&expected));
     assert_eq!(stored(&scene.rig, &second).state, State::Queued);
 }
 
@@ -398,9 +418,9 @@ fn hand_started_withholds_enter_when_front_changes_after_paste() {
 
     let answer = scene.send("no enter", "k-1");
     let id = answer["messageId"].as_str().unwrap();
+    let expected = as_typed(&scene.rig, id, "no enter");
     scene.drain();
 
-    let expected = with_header(id, "no enter");
     assert_eq!(scene.terminal.typed(), pasted(&expected));
     assert_eq!(stored(&scene.rig, id).state, State::NeedsYou);
 }
@@ -467,7 +487,7 @@ fn hand_started_messages_wait_when_harness_leaves_and_type_to_its_next_run() {
     show_screen(&mut scene.rig, AT_PROMPT);
     scene.report("state=idle:app=claude-code");
     scene.scan_front();
-    let expected = with_header(id, "for next run");
+    let expected = as_typed(&scene.rig, id, "for next run");
     assert_eq!(scene.terminal.typed(), entered(&expected));
     assert_eq!(*scene.terminal.guarded_pids.lock().unwrap(), vec![41, 41]);
     assert_eq!(stored(&scene.rig, id).state, State::Typed);
@@ -547,7 +567,7 @@ fn the_shell_is_asked_its_version_while_a_message_waits() {
     assert!(matches!(asked, Ok(Outcome::Offload(_))));
 
     scene.scan_front();
-    let expected = with_header(id, "after a restart");
+    let expected = as_typed(&scene.rig, id, "after a restart");
     assert_eq!(scene.terminal.typed(), entered(&expected));
     std::fs::remove_dir_all(folder).unwrap();
 }
@@ -577,7 +597,7 @@ fn paste_into_a_hand_started_harness_asks_the_screen_and_ends_at_the_next_turn()
 
     show_screen(&mut scene.rig, AT_PROMPT);
     paste(&mut scene.rig, "p-2").unwrap();
-    let expected = with_header(&id, "by the person");
+    let expected = as_typed(&scene.rig, &id, "by the person");
     assert_eq!(scene.terminal.typed(), pasted(&expected));
     assert_eq!(stored(&scene.rig, &id).state, State::Pasted);
     scene.drain();
@@ -645,7 +665,7 @@ fn a_harness_soyeht_started_with_no_hooks_is_typed_into_by_its_reports() {
     scene.terminal.printed.lock().unwrap().extend(seq);
     let pane = scene.rig.pane.clone();
     scene.rig.core.drain_terminal(&pane).unwrap();
-    let message = with_header(held["messageId"].as_str().unwrap(), "too early");
+    let message = as_typed(&scene.rig, held["messageId"].as_str().unwrap(), "too early");
     let shown = message.replace('\n', "\n  ");
     let with_message = prompt.replace("Ask Codex to do anything", &shown);
     let terminal = scene.terminal.clone();
@@ -690,17 +710,7 @@ fn a_program_that_draws_only_what_changed_is_asked_for_its_screen() {
     scene.scan_front();
     scene.report("state=idle:app=opencode");
     let id = typed_now(&scene.send("hello", "k-1"));
-    let message = terminal_inbox::typed_text(&scene.rig.core, &stored(&scene.rig, &id));
-    // It has no message tools, so a line under the header says how to answer.
-    let [header, answer, words] = message.lines().collect::<Vec<_>>()[..] else {
-        panic!("{message}");
-    };
-    assert_eq!((header, words), (with_header(&id, "").trim_end(), "hello"));
-    let command = format!(" message {id} '...')");
-    assert!(
-        answer.starts_with("(reply: ") && answer.ends_with(&command),
-        "{answer}"
-    );
+    let message = as_typed(&scene.rig, &id, "hello");
     let (terminal, drawn) = (scene.terminal.clone(), std::cell::Cell::new(0));
     for _ in 0..4 {
         scene.rig.advance(2_000);
@@ -724,8 +734,11 @@ fn a_program_that_draws_only_what_changed_is_asked_for_its_screen() {
 #[test]
 fn a_message_longer_than_one_write_to_a_hand_started_harness_is_refused() {
     let mut scene = HandScene::ready(77);
-    let header = "[Plans \u{2192} Reviews \u{b7} m:ABCD]\n";
-    let most = terminal_inbox::HAND_STARTED_PASTE_BYTES - header.len() - 12;
+    let id = scene
+        .try_send("x", "around")
+        .map(|sent| sent["messageId"].as_str().unwrap().to_owned());
+    let around = as_typed(&scene.rig, &id.unwrap(), "x").len() - 1;
+    let most = terminal_inbox::HAND_STARTED_PASTE_BYTES - around - 12;
     let refused = scene.try_send(&"x".repeat(most + 1), "long").unwrap_err();
     assert!(refused.to_string().contains(&most.to_string()), "{refused}");
     scene.try_send(&"x".repeat(most), "fits").unwrap();
