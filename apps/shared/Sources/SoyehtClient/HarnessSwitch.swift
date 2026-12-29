@@ -143,8 +143,9 @@ public enum HarnessSwitchModel {
     current: String, switchState: AgentHarnessSwitchView?, requested: String? = nil,
     harnesses: [HarnessInfo], paneName: String?
   ) -> HarnessSwitchControl {
-    let busy = requested != nil || isSwitching(switchState)
-    let shown = busy ? (switchState?.toHarness ?? requested ?? current) : current
+    let switching = isSwitching(switchState)
+    let busy = requested != nil || switching
+    let shown = switching ? (switchState?.toHarness ?? current) : (requested ?? current)
     let title: String
     if let entry = harnesses.first(where: { $0.id == shown }) {
       title = shortName(entry.name)

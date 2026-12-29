@@ -159,6 +159,12 @@ func switchPhase(_ name: String?) -> AgentHarnessSwitchView.Phase? {
     current: claude.id, switchState: nil, requested: codex.id, harnesses: [claude, codex],
     paneName: "Claude")
   #expect(requested == HarnessSwitchControl(title: "Codex", busy: true))
+  let ended = AgentHarnessSwitchView(
+    fromHarness: claude.id, toHarness: codex.id, phase: .restarted)
+  let requestedAfter = HarnessSwitchModel.control(
+    current: codex.id, switchState: ended, requested: claude.id, harnesses: [claude, codex],
+    paneName: "Codex")
+  #expect(requestedAfter == HarnessSwitchControl(title: "Claude", busy: true))
 }
 
 /// VM1 regression: a pane launched as "registry.claude-acp" showed "registry.cla… ▾".

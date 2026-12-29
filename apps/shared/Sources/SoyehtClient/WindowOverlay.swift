@@ -31,6 +31,8 @@ public enum WindowCommand: Equatable, Sendable {
   case showsSheet
   /// Changes what is behind a cover: the place shown, the app bar, the editor.
   case changesWindow
+  /// Shows a workspace destination when the engine in view offers it.
+  case showsDestination(WorkspaceDestination)
 }
 
 /// The keyboard of the window, as the overlays move it. The Mac's is `OverlayKeyboardView`.

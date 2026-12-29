@@ -129,16 +129,8 @@ struct AppRail: View {
     }
   }
 
-  /// A machine reached by `ssh` has no pairing and draws no web page here (contract 22, section 3
-  /// and 7).
   private var items: [AppRailItem] {
-    allItems.filter { item in
-      switch item.destination {
-      case .phone: client.canOpenPairing
-      case .web: !client.remote.isRemote
-      default: true
-      }
-    }
+    allItems.filter { client.allowsDestination($0.destination) }
   }
 
   private var allItems: [AppRailItem] {
@@ -253,5 +245,17 @@ private struct WritingQuillGlyph: Shape {
     path.move(to: point(8.8, 11))
     path.addLine(to: point(11.2, 11.4))
     return path
+  }
+}
+
+extension EngineClient {
+  /// A machine reached by `ssh` has no pairing and draws no web page here (contract 22, section 3
+  /// and 7).
+  func allowsDestination(_ destination: WorkspaceDestination) -> Bool {
+    switch destination {
+    case .phone: canOpenPairing
+    case .web: !remote.isRemote
+    default: true
+    }
   }
 }
