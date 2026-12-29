@@ -11,8 +11,8 @@ use crate::{
 use serde_json::{Value, json};
 use soyeht_acp::client;
 use soyeht_protocol::{
-    AgentListItem, AgentListResult, AgentMessageKind, AgentMessageSource, Pane, PaneMode,
-    PaneState, PromptItem, PromptOrigin, event, method,
+    AgentListItem, AgentListResult, AgentMessageKind, AgentMessageParams, AgentMessageSource, Pane,
+    PaneMode, PaneState, PromptItem, PromptOrigin, event, method,
 };
 use std::collections::BTreeMap;
 
@@ -202,6 +202,24 @@ impl Core {
         super::sender_line::message(self, connection, params)
     }
 
+    /// Whether the message `params` from `sender` may be for a terminal: what it runs is read first.
+    pub(crate) fn may_go_to_terminal(&self, sender: &Pane, params: &Value) -> bool {
+        // Parameters that do not parse are for the method to refuse, in its own words.
+        let Ok(params) = model::typed_params::<AgentMessageParams>(params) else {
+            return false;
+        };
+        // A reply reaches a pane by the name it had when it asked, whatever ran there last.
+        let asked = params.in_reply_to.as_deref();
+        let asked = asked.map(|id| self.reply_sender(sender, id));
+        let replies = if let Some(Ok(Some(from))) = asked {
+            self.open_panes_of(sender)
+                .any(|pane| pane.pane_id == from.pane_id && pane.mode == PaneMode::Terminal)
+        } else {
+            false
+        };
+        replies || terminal_inbox::may_address(self, sender, &params)
+    }
+
     /// Sends the message of `connection`, whose pane `sender_line` has checked. The terminals are
     /// scanned first when the recipient may be one of them.
     pub(super) fn send_agent_message(
@@ -211,10 +229,7 @@ impl Core {
     ) -> Result<Outcome> {
         let method = method::AGENT_MESSAGE;
         let sender = self.agent_sender(connection)?;
-        // Parameters that do not parse are for the method to refuse, in its own words.
-        let for_terminal = model::typed_params(params)
-            .is_ok_and(|params| terminal_inbox::may_address(self, &sender, &params));
-        if !for_terminal {
+        if !self.may_go_to_terminal(&sender, params) {
             return self
                 .agent_peer_method(connection, method, params)
                 .map(Outcome::Reply);

@@ -635,8 +635,9 @@ public final class EngineClient {
     terminalStreams.retainOnly(terminalPaneIds)
     terminalSinks.retainOnly(terminalPaneIds)
     terminalsWithDroppedOutput.formIntersection(terminalPaneIds)
-    terminalMessageCalls = terminalMessageCalls.filter { paneId, _ in
-      terminalPaneIds.contains(paneId)
+    // What a call over the last connection failed with says nothing of this one.
+    terminalMessageCalls = terminalMessageCalls.filter { paneId, call in
+      call.busy && terminalPaneIds.contains(paneId)
         && !(panes.first { $0.paneId == paneId }?.terminalMessages?.isEmpty ?? true)
     }
     for paneId in resizeTasks.keys.filter({ !terminalPaneIds.contains($0) }) {

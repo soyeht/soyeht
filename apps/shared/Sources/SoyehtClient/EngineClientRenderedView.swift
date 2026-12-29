@@ -240,12 +240,18 @@ extension EngineClient {
 
 /// The messages other agents sent to a terminal pane (contract 29, R25).
 extension EngineClient {
-  /// The strip for a terminal pane, or `nil` when empty or the engine lacks the capability.
+  /// The strip for a terminal pane, or `nil` when empty or the engine lacks the capability. It
+  /// stays while the engine is out of reach, as the terminal does.
   public func terminalMessageStrip(for pane: Pane) -> TerminalMessageStrip? {
-    guard engineOffers(.terminal_messages) else { return nil }
+    guard !connected || engineOffers(.terminal_messages) else { return nil }
     let call = terminalMessageCalls[pane.paneId]
+    let isAboutShown = call?.messageId == shownTerminalMessage(of: pane)
     return TerminalMessagesPolicy.strip(
-      for: pane, busy: call?.busy == true, failure: call?.failure)
+      for: pane, busy: call?.busy == true, failure: isAboutShown ? call?.failure : nil)
+  }
+
+  private func shownTerminalMessage(of pane: Pane?) -> String? {
+    TerminalMessagesPolicy.shown(in: pane?.terminalMessages ?? [])?.messageId
   }
 
   func applyPaneMessage(_ params: JsonValue) throws {
@@ -319,7 +325,8 @@ extension EngineClient {
   ) -> Bool {
     guard connected, terminalMessageCalls[paneId]?.busy != true else { return false }
     let callId = UUID()
-    terminalMessageCalls[paneId] = TerminalMessageCallState(id: callId, busy: true, failure: nil)
+    terminalMessageCalls[paneId] = TerminalMessageCallState(
+      id: callId, messageId: shownTerminalMessage(of: pane(paneId)), busy: true)
     Task {
       defer { self.finishTerminalMessageCall(paneId, id: callId) }
       do {

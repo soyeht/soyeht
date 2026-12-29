@@ -11,8 +11,17 @@ use std::collections::HashMap;
 #[derive(Debug, Default)]
 pub(crate) struct Track {
     pub(crate) offered: bool,
-    in_flight: HashMap<String, u64>,
-    failures: HashMap<String, String>,
+    in_flight: HashMap<String, Call>,
+    /// What the last call of a pane failed with, and the message it was about.
+    failures: HashMap<String, (String, String)>,
+}
+
+/// A Paste or Dismiss that runs.
+#[derive(Debug)]
+struct Call {
+    ticket: u64,
+    /// The message the strip showed when it began.
+    message_id: String,
 }
 
 impl Track {
@@ -27,20 +36,23 @@ impl Track {
         self.failures.clear();
     }
 
-    pub(crate) fn begin_call(&mut self, pane_id: &str, ticket: u64) {
-        self.in_flight.insert(pane_id.to_owned(), ticket);
+    pub(crate) fn begin_call(&mut self, pane_id: &str, message_id: String, ticket: u64) {
+        let call = Call { ticket, message_id };
+        self.in_flight.insert(pane_id.to_owned(), call);
         self.failures.remove(pane_id);
     }
 
     /// Ends the pane's call when `ticket` is still the one running: a late answer of an older call
     /// changes nothing.
     pub(crate) fn settle(&mut self, pane_id: &str, ticket: u64, failure: Option<String>) {
-        if self.in_flight.get(pane_id) != Some(&ticket) {
+        let running = self.in_flight.get(pane_id);
+        if running.is_none_or(|call| call.ticket != ticket) {
             return;
         }
-        self.in_flight.remove(pane_id);
-        if let Some(failure) = failure {
-            self.failures.insert(pane_id.to_owned(), failure);
+        let ended = self.in_flight.remove(pane_id);
+        if let (Some(call), Some(failure)) = (ended, failure) {
+            let about = (call.message_id, failure);
+            self.failures.insert(pane_id.to_owned(), about);
         }
     }
 
@@ -57,8 +69,10 @@ impl Track {
         self.in_flight.contains_key(pane_id)
     }
 
-    pub(crate) fn failure(&self, pane_id: &str) -> Option<&str> {
-        self.failures.get(pane_id).map(String::as_str)
+    /// What the last call failed with, when it was about the message `message_id`.
+    pub(crate) fn failure(&self, pane_id: &str, message_id: &str) -> Option<&str> {
+        let (about, failure) = self.failures.get(pane_id)?;
+        (about == message_id).then_some(failure.as_str())
     }
 }
 
@@ -79,7 +93,8 @@ pub struct Strip {
     pub can_dismiss: bool,
     /// Shown sender's name when that sender has more than one dismissible message.
     pub dismiss_all_from: Option<String>,
-    /// True while a Paste or Dismiss call is running for this pane.
+    /// True while the buttons rest: a Paste or Dismiss call is running for this pane, or the engine
+    /// is out of reach.
     pub busy: bool,
     /// Failure text of the last failed call, until cleared.
     pub failure: Option<String>,
@@ -617,5 +632,34 @@ mod tests {
         assert_eq!(strip.failure, None);
         state.apply(done);
         assert!(!state.terminal_message_strip("t1").unwrap().busy);
+
+        // The message of a refused call ends, and the next one is not told of that refusal.
+        state.begin_terminal_message_call("t1", 8);
+        let refused = dismiss.failure(&crate::Error::Timeout("late".into()));
+        state.apply(refused.unwrap());
+        assert!(
+            state
+                .terminal_message_strip("t1")
+                .unwrap()
+                .failure
+                .is_some()
+        );
+        for (id, now) in [
+            ("m:NEXT", TerminalMessageState::Queued),
+            ("m:F8C1", TerminalMessageState::Expired),
+        ] {
+            let message = item(id, "s1", "Chief", now, None);
+            state.apply(event(
+                EventName::PaneMessage,
+                json!({"eventId": "1", "at": "now", "paneId": "t1", "message": message}),
+            ));
+        }
+        let next = state.terminal_message_strip("t1").unwrap();
+        assert_eq!((next.message_id.as_str(), next.failure), ("m:NEXT", None));
+
+        // With the engine out of reach the strip stays and its buttons rest.
+        assert!(!next.busy);
+        state.apply(Event::Disconnected("gone".into()));
+        assert!(state.terminal_message_strip("t1").unwrap().busy);
     }
 }
