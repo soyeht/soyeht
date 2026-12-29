@@ -254,22 +254,26 @@ impl Host {
                     attachment: None,
                 });
             }
-            let mut outcome = self.perform(&page, params, site, deadline)?;
+            let mut outcome = self.perform(&page, params, &access, deadline)?;
             if let Ok(result) = &mut outcome.result {
                 result.cookies_present = Some(false);
             }
             return Ok(outcome);
         }
-        self.perform(&page, params, site, deadline)
+        self.perform(&page, params, &access, deadline)
     }
 
     fn perform(
         &self,
         page: &Arc<dyn Page>,
         params: &WebCommandParams,
-        site: Option<&str>,
+        access: &Access,
         deadline: Instant,
     ) -> Result<Outcome, HostError> {
+        if access.is_agents() {
+            page.handoff().agent_may_drive()?;
+        }
+        let site = access.site.as_deref();
         check_site(page.as_ref(), site)?;
         let pane = params.pane_id.as_str();
         let outcome = match params.command {
@@ -293,11 +297,11 @@ impl Host {
             }
             WebCommandKind::Scroll => {
                 script::run(page.as_ref(), &script::scroll(&params.args))?;
-                return Ok(Outcome::ok(pane, json!({"completed": true})));
+                Outcome::ok(pane, json!({"completed": true}))
             }
             WebCommandKind::Wait => {
                 let wait = script::Wait::from_args(&params.args);
-                let matched = wait_for(page.as_ref(), &wait, deadline, site)?;
+                let matched = wait_for(page.as_ref(), &wait, deadline, access)?;
                 Outcome::ok(pane, json!({"matched": matched}))
             }
             _ => {
@@ -456,11 +460,15 @@ fn wait_for(
     page: &dyn Page,
     wait: &script::Wait,
     deadline: Instant,
-    site: Option<&str>,
+    access: &Access,
 ) -> Result<bool, HostError> {
+    let site = access.site.as_deref();
     let mut quiet_since = Instant::now();
     let mut last = page.info();
     loop {
+        if access.is_agents() {
+            page.handoff().agent_may_drive()?;
+        }
         check_site(page, site)?;
         let info = page.info();
         if info != last {

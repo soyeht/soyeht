@@ -24,6 +24,8 @@ struct Model {
     handoff: Handoff,
     /// A person takes the pane at this scroll count.
     take_over_at: Option<usize>,
+    /// A person takes the pane when a picture is taken.
+    take_over_on_picture: bool,
     /// The pane is resized at this scroll count.
     resize_at: Option<usize>,
     /// The page navigates at this scroll count.
@@ -48,6 +50,7 @@ impl Model {
             inner_top: None,
             handoff,
             take_over_at: None,
+            take_over_on_picture: false,
             resize_at: None,
             navigate_at: None,
             generation: AtomicU64::new(1),
@@ -107,6 +110,9 @@ impl Page for Model {
         .to_string())
     }
     fn picture(&self) -> Result<Picture, HostError> {
+        if self.take_over_on_picture {
+            self.handoff.note(PersonInput::Press);
+        }
         let (_, view) = *self.view.lock().unwrap();
         let scroll = self.at();
         let (top, _) = self.area();
@@ -231,6 +237,23 @@ fn a_person_who_takes_the_pane_stops_the_read_and_is_not_scrolled_again() {
     assert!(matches!(result, Err(HostError::HumanTookOver(_))));
     let scrolls = *page.scrolls.lock().unwrap();
     assert_eq!(scrolls, 3, "no scroll after the person took over");
+}
+
+#[test]
+fn a_person_who_takes_the_pane_during_the_last_screen_stops_the_read() {
+    let mut page = Model::new(600.0);
+    page.take_over_on_picture = true;
+    let result = walk(&page, 12, true, soon());
+    assert!(matches!(result, Err(HostError::HumanTookOver(_))));
+    assert_eq!(*page.scrolls.lock().unwrap(), 0);
+
+    // Taking the pane during the walk back still leaves a finished read intact.
+    let mut page = Model::new(2_000.0);
+    *page.scroll.lock().unwrap() = 700.0;
+    page.take_over_at = Some(2);
+    let capture = walk(&page, 1, true, soon()).unwrap();
+    assert_eq!(capture.screens, 1);
+    assert_eq!(*page.scrolls.lock().unwrap(), 2);
 }
 
 #[test]
