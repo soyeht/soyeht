@@ -2,7 +2,7 @@
 //! that closed (and everything kept for it), a web pane that navigated, a pane whose agent state
 //! moved, and what a terminal pane's stream says.
 
-use super::{Effect, State, workspaces};
+use super::{Connection, Effect, State, workspaces};
 use crate::{
     agent::AgentView, event::Event, screen::TerminalScreen, streams::StreamOutput, web_host::Badge,
 };
@@ -117,16 +117,23 @@ impl State {
         }
         let pane = self.pane(pane_id).filter(|pane| is_terminal(pane))?;
         let messages = pane.terminal_messages.as_deref()?;
+        let shown = crate::terminal_messages::select(messages)?;
         crate::terminal_messages::strip(
             messages,
-            self.terminal_messages.is_busy(pane_id),
-            self.terminal_messages.failure(pane_id),
+            self.connection != Connection::Connected || self.terminal_messages.is_busy(pane_id),
+            self.terminal_messages.failure(pane_id, &shown.message_id),
         )
     }
 
     /// Marks a Paste or Dismiss call as running for `pane_id` and clears any previous failure.
     pub fn begin_terminal_message_call(&mut self, pane_id: &str, ticket: u64) {
-        self.terminal_messages.begin_call(pane_id, ticket);
+        let shown = self
+            .pane(pane_id)
+            .and_then(|pane| crate::terminal_messages::select(pane.terminal_messages.as_deref()?));
+        if let Some(message_id) = shown.map(|item| item.message_id.clone()) {
+            self.terminal_messages
+                .begin_call(pane_id, message_id, ticket);
+        }
     }
 
     pub(super) fn upsert_workspace(&mut self, workspace: Workspace) -> Vec<Effect> {
