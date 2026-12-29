@@ -229,6 +229,13 @@ pub(super) struct Sight {
 }
 
 impl Sight {
+    /// Where the output this look replays starts, of a program that draws its input line in a box:
+    /// it draws only what changed, and all of its screen at a new size. Any other goes on below
+    /// what it drew, and at a new size would leave that twice.
+    fn redraws_from(&self) -> Option<u64> {
+        self.prompt.boxed.as_ref().map(|_| self.look.from())
+    }
+
     /// Replays the screen and asks `shows` of its rows. Off the Core lock.
     fn read(&self, shows: fn(&ShownPrompt, &[String]) -> bool) -> Seen {
         match self.look.rows(self.within, Some(self.prompt)) {

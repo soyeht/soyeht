@@ -60,6 +60,8 @@ MESSAGE = "rig message"
 DRAFT = "words nobody sent"
 # How long a draft must hold a message back: the engine looks at the line two seconds after a key.
 DRAFT_SECONDS = 6
+# A turn that draws more than the 256 KiB the engine reads back of a screen, at 12 KiB a second.
+LONG_TURN_SECONDS = 30
 # The key that empties the input line of the harnesses (Control-U).
 DELETE_LINE = "\x15"
 # The variables a run keeps: what a pane may see, where the installed programs are, and how the
@@ -433,6 +435,20 @@ def a_message_is_typed_when_the_harness_waits(rig):
     rig.results.append({"name": "a_message_is_typed_when_the_harness_waits", "passed": True})
 
 
+def a_message_is_typed_after_a_long_turn(rig):
+    """A harness with no hooks is known by its screen. One that draws only what changed writes more
+    in a long turn than the engine reads back, and its input line is not in it any more."""
+    sender = rig.sender()
+    taken = rig.model.script(MESSAGE, "the message was read")
+    for pane in (pane for pane in rig.panes if not pane.harness.tells_turns):
+        turn = rig.prompt(pane)
+        time.sleep(LONG_TURN_SECONDS)
+        message = rig.message(sender, pane)["messageId"]
+        turn.release()
+        arrives(rig, pane, message, taken)
+    rig.results.append({"name": "a_message_is_typed_after_a_long_turn", "passed": True})
+
+
 def a_message_is_typed_into_a_harness_started_by_hand(rig):
     """A harness typed at a shell gets its messages too, and a draft in its line holds them back."""
     sender = rig.sender()
@@ -535,6 +551,7 @@ ACCEPTANCES = (
     restart_keeps_the_panes,
     a_question_is_answered_from_the_view,
     a_message_is_typed_when_the_harness_waits,
+    a_message_is_typed_after_a_long_turn,
     two_harnesses_talk,
     a_message_is_typed_into_a_harness_started_by_hand,
 )

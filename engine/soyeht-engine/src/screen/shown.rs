@@ -25,6 +25,8 @@ const SHOWN_CELLS: u32 = 100_000;
 pub struct Look {
     /// Newest first.
     newest: Vec<Arc<Vec<u8>>>,
+    /// The offset of the oldest of it.
+    from: u64,
     rows: u16,
     cols: u16,
 }
@@ -82,11 +84,17 @@ impl Screen {
     /// What a look at this screen reads: the newest output held in memory, up to the last gap.
     pub fn look(&self, rows: u16, cols: u16) -> Look {
         let mut bytes = 0;
+        let mut from = self.next;
         let mut newest = Vec::new();
         for record in self.live.iter().rev() {
-            let LiveRecord::Data { bytes: data, .. } = record else {
+            let LiveRecord::Data {
+                offset,
+                bytes: data,
+            } = record
+            else {
                 break;
             };
+            from = *offset;
             newest.push(Arc::clone(data));
             bytes += data.len();
             if bytes >= SHOWN_BYTES {
@@ -95,6 +103,7 @@ impl Screen {
         }
         Look {
             newest,
+            from,
             rows: rows.max(1),
             cols: cols.max(1),
         }
@@ -102,6 +111,11 @@ impl Screen {
 }
 
 impl Look {
+    /// Where the output it replays starts.
+    pub(crate) fn from(&self) -> u64 {
+        self.from
+    }
+
     /// The rows the terminal shows. What is older than the output held is left blank, never
     /// guessed, and part of an output is another screen: there are none unless all of it was
     /// replayed `within` the time. Call it off the Core lock.
