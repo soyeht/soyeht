@@ -154,42 +154,49 @@ impl Look {
             let cursor = (!screen.hide_cursor()).then(|| screen.cursor_position());
             return Ok(boxed.opened(&rows, prompt.mark, cursor));
         }
-        without_ghost(screen, prompt.mark, &mut rows);
+        without_ghost(screen, prompt, &mut rows);
         Ok(rows)
     }
 }
 
-/// Takes the faint text out of every row that starts with `mark` and holds nothing else, and out
+const BRIGHT_BLACK: u8 = 8;
+
+/// Takes the faint text out of every row that starts with the mark and holds nothing else, and out
 /// of the indented rows such a text goes on to. That is every such row of the screen, not only the
 /// input line: a prompt is read from the last row with the mark, so no other row is taken for it.
-fn without_ghost(screen: &vt100::Screen, mark: char, rows: &mut [String]) {
+fn without_ghost(screen: &vt100::Screen, prompt: &ShownPrompt, rows: &mut [String]) {
+    let (mark, grey) = (prompt.mark, prompt.grey);
     let mut at = 0;
     while at < rows.len() {
-        if !rows[at].starts_with(mark) || !faint(screen, at, 1) {
+        if !rows[at].starts_with(mark) || !faint(screen, at, 1, grey) {
             at += 1;
             continue;
         }
         rows[at] = mark.to_string();
         at += 1;
-        while at < rows.len() && rows[at].starts_with("  ") && faint(screen, at, 0) {
+        while at < rows.len() && rows[at].starts_with("  ") && faint(screen, at, 0, grey) {
             rows[at].clear();
             at += 1;
         }
     }
 }
 
-/// Whether the row holds text from the column `from` on, all of it faint: the one other cell may
+/// Whether the row holds text from the column `from` on, all of it faint, or bright black when the
+/// program draws it `grey`: the one other cell may
 /// be the first, drawn in reverse, which is how a program that hides the terminal's cursor draws
 /// its own over a placeholder. A draft of one letter under that cursor with faint text after it is
 /// drawn the same way, and reads as empty too.
-fn faint(screen: &vt100::Screen, row: usize, from: u16) -> bool {
+fn faint(screen: &vt100::Screen, row: usize, from: u16, grey: bool) -> bool {
+    let ghost = |cell: &vt100::Cell| {
+        cell.dim() || (grey && cell.fgcolor() == vt100::Color::Idx(BRIGHT_BLACK))
+    };
     let row = u16::try_from(row).unwrap_or(u16::MAX);
     let mut text = (from..screen.size().1)
         .filter_map(|col| screen.cell(row, col))
         .filter(|cell| !cell.contents().trim().is_empty())
         .peekable();
     text.next_if(|cell| cell.inverse() && !cell.dim());
-    text.peek().is_some() && text.all(|cell| cell.dim())
+    text.peek().is_some() && text.all(ghost)
 }
 
 #[cfg(test)]
@@ -291,6 +298,26 @@ mod tests {
                 "long-paste",
                 "../../../soyeht-transcript/tests/fixtures/codex/prompts/long-paste.ansi"
             ),
+            recorded!(
+                "agy",
+                "start",
+                "../../../soyeht-transcript/tests/fixtures/agy/prompts/start.ansi"
+            ),
+            recorded!(
+                "agy",
+                "start-36-columns",
+                "../../../soyeht-transcript/tests/fixtures/agy/prompts/start-36-columns.ansi"
+            ),
+            recorded!(
+                "agy",
+                "after-turn",
+                "../../../soyeht-transcript/tests/fixtures/agy/prompts/after-turn.ansi"
+            ),
+            recorded!(
+                "agy",
+                "typed",
+                "../../../soyeht-transcript/tests/fixtures/agy/prompts/draft.ansi"
+            ),
         ];
         let second = Duration::from_secs(1);
         for (slug, name, output) in recorded {
@@ -299,7 +326,9 @@ mod tests {
                 .find(|harness| harness.slug == slug)
                 .unwrap();
             let prompt = harness.prompt.shown.unwrap();
-            let rows = shown_to(output, (40, 120), second, Some(prompt)).unwrap();
+            let narrow = name.ends_with("36-columns");
+            let size = if narrow { (24, 36) } else { (40, 120) };
+            let rows = shown_to(output, size, second, Some(prompt)).unwrap();
             assert!(prompt.takes(&rows), "{slug} {name}");
             // A long paste is drawn as a short mark that stands for it, which is text too.
             let held = matches!(name, "typed" | "long-paste");

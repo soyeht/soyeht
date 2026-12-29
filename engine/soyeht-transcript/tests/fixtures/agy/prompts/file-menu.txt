@@ -1,0 +1,40 @@
+
+
+
+
+
+
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+
+                  Antigravity CLI 1.6.4
+                  person@example.test (Google AI Ultra)
+                  Gemini Neon (High)
+                  /work
+
+
+
+ ┃ Introducing Gemini Helium
+ ┃ The next evolution of Gemini models for efficient, fast tasks.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> @
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+> conversation:     Conversation  Reference a past conversation
+  o                 File          /work/o
+  p1                File          /work/p1
+  dgt/              Directory     /work/dgt
+  m25               File          /work/m25
+   ↓ 46 more
+
+
+  ↑/↓ Navigate · enter Select · tab Complete
+                                                                                               auto · Gemini Neon · high
+
+
+
+
+
+
+

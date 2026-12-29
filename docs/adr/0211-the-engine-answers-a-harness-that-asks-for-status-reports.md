@@ -199,4 +199,7 @@ launch, before the question, started them in 2 of 10 runs, which is what the ans
 ## Not measured
 
 macOS and Windows with a real harness; what is left at the `bash` 3.2 of macOS and at `fish` when a harness dies
-before it reads the answer; an answer ended by `ESC \` at a shell's prompt; Cursor Agent and Antigravity.
+before it reads the answer; an answer ended by `ESC \` at a shell's prompt; Cursor Agent.
+
+Changed since: Antigravity asks the same question (1.6.4, macOS, signed in, 2026-12-28), so the engine answers it
+too, by the same rules. A fourth harness that asks is one more row with `asks_first` in the table of known harnesses.

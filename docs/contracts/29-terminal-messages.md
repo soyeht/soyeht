@@ -48,10 +48,10 @@ that draws its input line in another way matches nothing, so its message waits. 
 shell is not seen (H10): between it and the paste stands only the guarded write, which a harness that ends in that
 moment still passes.
 
-OpenCode gets no hooks from Soyeht, and on Windows neither does Codex (contract 28, section 5), so one that Soyeht
-started there is typed into by the rules of a harness started by hand, H2 to H4, with what it reports of itself. Its
+OpenCode and Antigravity get no hooks from Soyeht, and on Windows neither does Codex (contract 28, section 5), so one
+that Soyeht started there is typed into by the rules of a harness started by hand, H2 to H4, with what it reports of itself. Its
 pane runs the harness and no shell, so H10 asks nothing of it. After an engine restart its message is held until it
-reports again, at its next turn (R16). OpenCode on Windows is held: it was not measured there. A harness started by
+reports again, at its next turn (R16). OpenCode and Antigravity on Windows are held: they were not measured there. A harness started by
 hand on Windows is held, and the person pastes: no shell there was seen to keep a paste on its line (section 12.2).
 
 A look replays the newest 256 KiB of the output. OpenCode draws again only what changed, so a turn that writes more
@@ -631,7 +631,7 @@ program; until then it is held, and the person pastes.
 | Codex | its launch, macOS and Linux, after the person trusts them once | yes, where hooks run | hooks and the witness; before a hook spoke, R17 | typed, on Windows by its reports; handed over on macOS and Linux if the hand-back probe confirms it | the prompt hook or the record; on Windows nothing, so `unconfirmed` (H4) | MCP server | a test VM with a stand-in model, macOS and Linux |
 | OpenCode | none | no | its reports and the witness | typed; on Windows held until measured | nothing, so `unconfirmed` (H4) | `soyeht message` from its shell tool, once seen | a test VM in a scratch home |
 | Cursor Agent | a launch could give them (read, never run) | not proven | not proven | held until captured | nothing proven | not proven | a signed-in session on a test VM |
-| Antigravity | none | no | record and witness; no interactive session seen | held until captured | the record, not proven | `soyeht message`, under its default sandbox if seen | a signed-in session on a test VM |
+| Antigravity | none | no | its reports, once answered (ADR 0211), and the witness | typed; on Windows held until measured | nothing, so `unconfirmed` (H4) | `soyeht message`, under its default sandbox if seen | started by hand on macOS, signed in (2026-12-28) |
 
 On Windows the harnesses whose hook is one command line get none, so they have neither turn hooks
 nor, for those bound by a hook, a record to read. The screen witness alone types nothing for them
@@ -669,7 +669,10 @@ H10. The rows on `PATH` wait for the engine to put `soyeht` there (H6).
 | Claude Code, Windows | nothing: it asks, and the engine does not answer there (ADR 0211) | held, `by_hand` | not seen, once `soyeht` is on the `PATH` | the answer of ADR 0211 is measured there, then W below |
 | Codex, Windows | its reports: **seen** through the console, byte for byte | held | as on Linux | point 5 of W below |
 | OpenCode, Windows | **not run**; depends only on the reports passing through the console | held | as Claude Code, Windows | W below |
-| Cursor Agent and Antigravity, every system | nobody has seen them report | held, `by_hand` | not proven | a signed-in session shows whether they report |
+| Antigravity, macOS | its reports, once answered (ADR 0211): **seen** (1.6.4) | typed (H2) | not seen | nothing: at rest, with a draft and during a turn it was typed as the rules say (2026-12-28, a signed-in session) |
+| Antigravity, Linux | the same reports, **not run** there | typed (H2) | not seen | nothing |
+| Antigravity, Windows | nothing: it asks, and the engine does not answer there | held, `by_hand` | not seen | as Claude Code, Windows |
+| Cursor Agent, every system | nobody has seen it report | held, `by_hand` | not proven | a signed-in session shows whether it reports |
 
 **W, what the measurement on Windows must show**, on builds 26100 and 26300:
 
@@ -903,7 +906,7 @@ Each is amended in the same pull request as the code that makes it true:
 - The waiting-message strip is on the **Mac and the app for Windows and Linux** at launch, not on
   the phone.
 - **A turn's end with no typing** (section 7) is at launch, as the owner decided on 2026-11-14.
-- Cursor Agent and Antigravity ship **held** if no signed-in session is available to capture them.
+- Cursor Agent ships **held** if no signed-in session is available to capture it. Antigravity was captured.
 
 Changed from ADR 0165 besides:
 

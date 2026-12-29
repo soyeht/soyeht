@@ -33,6 +33,7 @@ pub(super) const SERVED: Served = Served {
             mark: '❯',
             ruled: false,
             empty: "❯",
+            grey: false,
             dialog: &["enter confirm"],
             working: &["esc interrupt"],
             spinner: &[],

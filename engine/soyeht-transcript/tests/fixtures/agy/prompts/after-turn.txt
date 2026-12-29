@@ -1,0 +1,40 @@
+
+
+
+
+
+
+
+ Welcome to the Antigravity CLI. You are currently not signed in.
+
+
+                  Antigravity CLI 1.6.4
+                  person@example.test (Google AI Ultra)
+                  Gemini Neon (High)
+                  /work
+
+
+────────────────────────────────────────────────────────────
+> Answer with the one word: ready. Use no tools.
+
+  ready
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                auto · Gemini Neon · high
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -131,6 +131,8 @@ pub struct ShownPrompt {
     /// row may also read as the mark alone: the engine takes faint text, a placeholder or a
     /// suggestion, out of the line before it reads it.
     pub empty: &'static str,
+    /// The placeholder is bright black and not faint, and the engine takes that out too.
+    pub grey: bool,
     /// What the footer of a dialog or a menu says, in lower case.
     pub dialog: &'static [&'static str],
     /// What the screen says while a turn runs, in lower case.

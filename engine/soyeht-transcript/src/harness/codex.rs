@@ -62,6 +62,7 @@ pub(super) const HARNESS: Harness = Harness {
             // 0.169.0 draws none, 0.179.0 does.
             ruled: false,
             empty: "› Ask Codex to do anything",
+            grey: false,
             dialog: &[
                 "esc to cancel",
                 "esc to go back",

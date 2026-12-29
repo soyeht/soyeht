@@ -153,9 +153,9 @@ mod tests {
         all
     }
 
-    /// The sequences the three programs were seen to write, with both ends, and what each says.
+    /// The sequences the four programs were seen to write, with both ends, and what each says.
     /// The texts are stand-ins of the same shape.
-    const SEEN: [(&[u8], &str, &str, State); 13] = [
+    const SEEN: [(&[u8], &str, &str, State); 15] = [
         (
             b"\x1b]7501;state=idle:app=claude-code\x07",
             "",
@@ -228,6 +228,18 @@ mod tests {
             "",
             "opencode",
             State::Blocked(Some(Kind::Question)),
+        ),
+        (
+            b"\x1b]7501;state=blocked:kind=auth:app=antigravity:msg=U2lnbiBpbg==\x07",
+            "",
+            "antigravity",
+            State::Blocked(Some(Kind::Auth)),
+        ),
+        (
+            b"\x1b]7501;state=done:app=antigravity:msg=cmVhZHk=\x07",
+            "",
+            "antigravity",
+            State::Done,
         ),
     ];
 

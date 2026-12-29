@@ -62,6 +62,7 @@ pub(super) const HARNESS: Harness = Harness {
             mark: '❯',
             ruled: true,
             empty: "❯",
+            grey: false,
             dialog: &[
                 "esc to cancel",
                 "esc to go back",
