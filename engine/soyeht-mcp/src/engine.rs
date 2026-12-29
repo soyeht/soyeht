@@ -69,8 +69,12 @@ impl Client {
     /// Dials the engine, and waits for one that is starting again: a harness starts this server once,
     /// and would have no tool for its whole session.
     pub fn connect(socket: &Path, binding: &str) -> Result<Self> {
+        Self::dial_after(&RECONNECT_DELAYS_MS[..STARTING_DELAYS], socket, binding)
+    }
+
+    fn dial_after(delays: &[u64], socket: &Path, binding: &str) -> Result<Self> {
         let mut attempt = Self::dial(socket, binding);
-        for delay in RECONNECT_DELAYS_MS {
+        for &delay in delays {
             if !attempt.as_ref().is_err_and(reconnectable) {
                 break;
             }
@@ -108,7 +112,7 @@ impl Client {
 
     fn reconnect(&mut self) -> Result<()> {
         self.lost = true;
-        *self = Self::connect(&self.socket_path, &self.binding)?;
+        *self = Self::dial_after(&RECONNECT_DELAYS_MS, &self.socket_path, &self.binding)?;
         Ok(())
     }
 
@@ -254,6 +258,9 @@ const TERMINALS_READ_TIMEOUT: Duration = Duration::from_secs(30);
 /// The waits between two dials of a lost engine, some twelve seconds in all: an engine that starts
 /// again as its new version (ADR 0130) may first copy and migrate its database.
 const RECONNECT_DELAYS_MS: [u64; 10] = [100, 200, 400, 800, 1000, 2000, 2000, 2000, 2000, 2000];
+/// How many of them a server that starts takes, eight and a half seconds: some harnesses give a
+/// server ten to answer.
+const STARTING_DELAYS: usize = 8;
 
 fn open(socket: &Path) -> Result<Stream> {
     let stream = connect(socket)?;

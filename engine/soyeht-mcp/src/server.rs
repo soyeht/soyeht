@@ -27,7 +27,7 @@ call it, and do not say it is unavailable before you have tried it.";
 /// What a harness shows its model about this server when it runs in a terminal pane (ADR 0165).
 const TERMINAL_TOOLS: &str = "These tools act for this Soyeht terminal pane. To find an agent \
 pane, or a harness in another terminal pane, of any Soyeht workspace, use list_agents; to message \
-one, use message_agent with its name, and message_status to see what became of the message. \
+one, use message_agent with its name, and message_status to see what became of one to a terminal pane. \
 For a request that names who to talk to, call list_agents first and reach a name it lists with \
 message_agent, never with a subagent of your own. An answer comes as a prompt of its own, after \
 your turn: do not wait for it.";
