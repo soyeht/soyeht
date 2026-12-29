@@ -464,7 +464,7 @@
     "ready": [
       "WS-6",
       "WS-7",
-      "WS-8"
+      "WS-1"
     ],
     "labels": {
       "WS-6": "WS-6 · Loop prompt for the idle interval",

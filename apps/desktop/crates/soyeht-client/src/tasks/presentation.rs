@@ -239,12 +239,16 @@ pub fn new_task_place(has_tasks: bool) -> NewTaskPlace {
     }
 }
 
-/// The tasks the Dispatch menu offers: to do, and nobody owns them.
+/// The tasks the Dispatch menu offers: to do or in review, nobody owns them, and not blocked.
 pub fn ready_to_dispatch<'a>(tasks: &[&'a Task]) -> Vec<&'a Task> {
     tasks
         .iter()
         .copied()
-        .filter(|task| task.state == TaskState::Todo && task.owner_pane_id.is_none())
+        .filter(|task| {
+            matches!(task.state, TaskState::Todo | TaskState::InReview)
+                && task.owner_pane_id.is_none()
+                && task.blocking.is_none()
+        })
         .collect()
 }
 

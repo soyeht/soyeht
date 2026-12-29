@@ -228,3 +228,46 @@ private func pane() -> Pane {
   client.sendTaskComment(key)
   #expect(client.taskCommentsInFlight.isEmpty)
 }
+
+@MainActor @Test func unblockTaskSendsTaskUnblockAndRefreshesTaskAndDetail() async throws {
+  let client = EngineClient(socket: "/tmp/sn-task-unblock/engine.sock")
+  var blocked = task(id: "WS-8")
+  blocked.blocking = Blocking(kind: .missing_information, reason: "needs a token")
+  let unblocked = task(id: "WS-8")
+  let key = TaskKey(blocked)
+  client.upsertTask(blocked)
+  client.openTask = key
+
+  var seen: [RequestMethod] = []
+  client.requestStub = { method, params in
+    seen.append(method)
+    switch method {
+    case .taskUnblock:
+      let request = try params.decoded(TaskUnblockParams.self)
+      #expect(request.workspaceId == blocked.workspaceId)
+      #expect(request.taskId == blocked.taskId)
+      #expect(request.reason == nil)
+      #expect(!request.idempotencyKey.isEmpty)
+      return try .encoded(TaskUnblockResult(task: unblocked))
+    case .taskShow:
+      return try .encoded(
+        TaskShowResult(task: unblocked, subitems: [], comments: [], attempts: [], history: []))
+    default:
+      throw ClientFailure.invalidFrame
+    }
+  }
+
+  client.unblockTask(blocked)
+  #expect(client.isTaskInFlight(blocked))
+  while client.isTaskInFlight(blocked) { await Task.yield() }
+
+  #expect(seen == [.taskUnblock, .taskShow])
+  #expect(client.tasks(in: blocked.workspaceId).first?.blocking == nil)
+  #expect(client.taskDetails[key]?.task.blocking == nil)
+  #expect(client.openTaskRefusal == nil)
+
+  client.requestStub = { _, _ in throw ClientFailure.disconnected }
+  client.unblockTask(blocked)
+  while client.isTaskInFlight(blocked) { await Task.yield() }
+  #expect(client.openTaskRefusal != nil)
+}

@@ -61,9 +61,10 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
                 pane_id: created.pane_id,
             })
         }
-        Command::MoveTask { .. } => Some(Event::Task(TaskUpdate::Moved(
-            serde_json::from_value::<TaskMoveResult>(result)?.task,
-        ))),
+        // Both answer with the task as it is now, and nothing else.
+        Command::MoveTask { .. } | Command::UnblockTask { .. } => Some(Event::Task(
+            TaskUpdate::Moved(serde_json::from_value::<TaskMoveResult>(result)?.task),
+        )),
         Command::DispatchTask { ticket, .. } => {
             let dispatched = serde_json::from_value::<TaskDispatchResult>(result)?;
             Some(Event::TaskPane {

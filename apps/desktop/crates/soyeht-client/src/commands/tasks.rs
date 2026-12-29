@@ -3,7 +3,7 @@
 use super::{Command, key};
 use soyeht_protocol::{
     Request, TaskCommentParams, TaskCreateParams, TaskDispatchParams, TaskMoveParams,
-    TaskShowParams,
+    TaskShowParams, TaskUnblockParams,
 };
 
 /// The request a command of a task needs, or `None` when it is not one of these. All the tasks of
@@ -55,6 +55,15 @@ pub(super) fn request(command: &Command) -> Option<Request> {
             preset: preset.clone(),
             idempotency_key: key(),
         }),
+        Command::UnblockTask {
+            workspace_id,
+            task_id,
+        } => Request::TaskUnblock(TaskUnblockParams {
+            workspace_id: workspace_id.clone(),
+            task_id: task_id.clone(),
+            reason: None,
+            idempotency_key: key(),
+        }),
         Command::CommentTask {
             workspace_id,
             task_id,
@@ -99,6 +108,22 @@ mod tests {
         assert!(matches!(
             outcome(&comment, json!({})).unwrap(),
             Some(Event::TaskCommented { ticket: 11 })
+        ));
+    }
+
+    #[test]
+    fn unblocking_sends_no_reason_and_is_answered_as_a_move() {
+        let unblock = Command::UnblockTask {
+            workspace_id: "w".into(),
+            task_id: "WS-1".into(),
+        };
+        let sent: Value = serde_json::to_value(request(&unblock).unwrap()).unwrap();
+        assert_eq!(sent["method"], method::TASK_UNBLOCK);
+        assert_eq!(sent["params"]["taskId"], "WS-1");
+        assert!(sent["params"].get("reason").is_none());
+        assert!(matches!(
+            unblock.failure(&crate::Error::Disconnected),
+            Some(Event::TaskMoveFailed { task_id, .. }) if task_id == "WS-1"
         ));
     }
 }
