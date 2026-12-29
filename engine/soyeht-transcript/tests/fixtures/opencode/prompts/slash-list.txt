@@ -1,0 +1,40 @@
+   worked fine                   +
+
+  ┃
+  ┃  rig work
+  ┃
+
+     worked fine
+
+     Build · stand-in · 5.4s · 0.2 tok/s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃ /agents       Switch agent                                                                                       ┃
+  ┃ /btw          One-shot answer from the session's context without adding to the conversation                      ┃
+  ┃ /cd           Change working directory                                                                           ┃
+  ┃ /clear        Clear session                                                                                      ┃
+  ┃ /compact      Compact session                                                                                    ┃
+  ┃ /connect      Connect an integration                                                                             ┃
+  ┃ /continue     Switch session                                                                                     ┃
+  ┃ /copy         Copy last assistant message                                                                        ┃
+  ┃ /debug        View debug info                                                                                    ┃
+  ┃ /diff         Open diff viewer                                                                                   ┃
+  ┃
+  ┃  /
+  ┃
+  ┃  Build · stand-in stand-in
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /work/project                                                                                2 (0%)  ctrl+p commands
+

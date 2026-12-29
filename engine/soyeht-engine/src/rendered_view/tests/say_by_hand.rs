@@ -36,6 +36,8 @@ struct GuardedTerminal {
     printed: Arc<Mutex<Vec<u8>>>,
     typed: Arc<Mutex<Vec<u8>>>,
     guarded_pids: Arc<Mutex<Vec<u32>>>,
+    /// The rows of each size the terminal was given.
+    sizes: Arc<Mutex<Vec<u16>>>,
     drawn: Arc<AtomicUsize>,
     refuse_next_guard: Arc<AtomicBool>,
     /// If set, replaces `programs` right after the first paste completes.
@@ -55,6 +57,7 @@ impl GuardedTerminal {
             printed: Arc::default(),
             typed: Arc::default(),
             guarded_pids: Arc::default(),
+            sizes: Arc::default(),
             drawn: Arc::default(),
             refuse_next_guard: Arc::default(),
             swap_after_paste: Arc::default(),
@@ -109,6 +112,10 @@ impl GuardedTerminal {
                 Ok(Response::Accepted { bytes: count })
             }
             Request::Input { .. } => Ok(Response::Accepted { bytes: 0 }),
+            Request::Resize { rows, .. } => {
+                held.sizes.lock().unwrap().push(rows);
+                Ok(Response::Ok)
+            }
             _ => Ok(Response::Ok),
         });
         let features = features.iter().map(|f| (*f).to_owned()).collect();
@@ -566,6 +573,52 @@ fn a_harness_soyeht_started_with_no_hooks_is_typed_into_by_its_reports() {
             show_screen(rig, &with_message);
         }
     });
+    assert_eq!(terminal.typed(), entered(&message));
+}
+
+/// Its input line is older than what a look replays, so it is asked for its whole screen, once.
+#[cfg(not(windows))]
+#[test]
+fn a_program_that_draws_only_what_changed_is_asked_for_its_screen() {
+    let id = "registry.opencode";
+    let mut scene = HandScene::new(
+        40,
+        &[FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT],
+        ("/bin/zsh", Some((5, 9))),
+    );
+    let running = &mut scene.rig.core.panes.get_mut(&scene.rig.pane).unwrap();
+    running.stored.pane.terminal_harness.as_mut().unwrap().id = id.into();
+    let rows = running.stored.pane.rows as u16;
+    let front = program(40, "/nowhere/bin/opencode", &["opencode"]);
+    scene.terminal.set_programs(vec![front]);
+    let screen = |line: &str| {
+        let line = line.replace('\n', "\n┃  ");
+        let close = "▀".repeat(60);
+        format!("┃\n┃  {line}\n┃\n┃  Build · a-model\n╹{close}\u{1b}[2;4H")
+    };
+    show_screen(&mut scene.rig, &screen(""));
+    let spinner = "\u{1b}[20;1H⠋".repeat(40_000);
+    show_screen(&mut scene.rig, &spinner);
+    scene.scan_front();
+    scene.report("state=idle:app=opencode");
+    let id = typed_now(&scene.send("hello", "k-1"));
+    let message = with_header(&id, "hello");
+    let (terminal, drawn) = (scene.terminal.clone(), std::cell::Cell::new(0));
+    for _ in 0..4 {
+        scene.rig.advance(2_000);
+        advance(&mut scene.rig.core).unwrap();
+        drain(&mut scene.rig, |rig| {
+            let (asked, typed) = (terminal.sizes.lock().unwrap().clone(), terminal.typed());
+            if drawn.get() == 0 && asked.ends_with(&[rows - 1, rows]) {
+                drawn.set(1);
+                show_screen(rig, &screen(""));
+            } else if drawn.get() == 1 && typed == pasted(&message) {
+                drawn.set(2);
+                show_screen(rig, &screen(&message));
+            }
+        });
+    }
+    assert_eq!(*terminal.sizes.lock().unwrap(), [rows - 1, rows]);
     assert_eq!(terminal.typed(), entered(&message));
 }
 

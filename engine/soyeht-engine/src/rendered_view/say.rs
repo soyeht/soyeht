@@ -229,9 +229,16 @@ pub(super) struct Sight {
 }
 
 impl Sight {
+    /// Where the output this look replays starts, of a program that draws its input line in a box:
+    /// it draws only what changed, and all of its screen at a new size. Any other goes on below
+    /// what it drew, and at a new size would leave that twice.
+    fn redraws_from(&self) -> Option<u64> {
+        self.prompt.boxed.as_ref().map(|_| self.look.from())
+    }
+
     /// Replays the screen and asks `shows` of its rows. Off the Core lock.
     fn read(&self, shows: fn(&ShownPrompt, &[String]) -> bool) -> Seen {
-        match self.look.rows(self.within, Some(self.prompt.mark)) {
+        match self.look.rows(self.within, Some(self.prompt)) {
             Ok(rows) if shows(self.prompt, &rows) => Seen::Shown,
             Ok(_) => Seen::NotShown,
             Err(gave_up) => Seen::GaveUp(gave_up),
@@ -259,7 +266,7 @@ struct Prompted {
 impl Sight {
     /// The input prompt the screen shows, `message` being the one to be typed. Off the Core lock.
     fn prompted(&self, message: &str) -> Looked {
-        let rows = match self.look.rows(self.within, Some(self.prompt.mark)) {
+        let rows = match self.look.rows(self.within, Some(self.prompt)) {
             Ok(rows) => rows,
             Err(gave_up) => return Looked::GaveUp(gave_up),
         };
@@ -304,8 +311,7 @@ pub(super) fn look_for_rest(
 
 /// A look at the screen `pane_id` has now, for the given `harness_id`.
 pub(super) fn sight_for(core: &Core, pane_id: &str, harness_id: &str) -> Option<(At, Sight)> {
-    let harness = soyeht_transcript::harness(harness_id)?;
-    let prompt = harness.prompt.shown?;
+    let prompt = soyeht_transcript::prompt(harness_id)?.shown?;
     let at = look::now_at(core, pane_id)?;
     let (look, within) = look::copy_of(core, pane_id, at)?;
     Some((

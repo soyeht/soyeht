@@ -1,0 +1,40 @@
+   worked long                   +
+
+  ┃
+  ┃  rig long
+  ┃
+
+     worked long
+
+     Build · stand-in · 59.8s · 0.0 tok/s
+
+  ┃
+  ┃  rig ask
+  ┃
+
+  ┃
+  ┃  $ touch ./probe-a
+  ┃
+  ┃  The user declined this tool call
+  ┃
+
+     Build · stand-in · 6.0s · 33.3 tok/s · interrupted
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · stand-in stand-in
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /work/project                                                                                2 (0%)  ctrl+p commands
+

@@ -340,6 +340,8 @@ CODEX = Harness(
         }))
 OPENCODE = Harness(
     "opencode", NATIVE_HARNESSES["opencode"], "opencode", configure=configure_opencode,
+    # What is new in its release, over the prompt at its second start in a home.
+    opening=(("scroll ↑/↓", "\r"),),
     bound=CHOSEN, ready=f"Build · {MODEL}", leaves=("service", "stop"), release=Release(
         "2.2.5", "https://opencode.ai/files/bin/{version}/opencode-{name}", "opencode", {
             "linux-x86_64": Build("linux-x64-baseline.tar.gz",

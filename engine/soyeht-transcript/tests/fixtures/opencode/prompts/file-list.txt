@@ -1,0 +1,40 @@
+   worked fine                   +
+
+  ┃
+  ┃  rig work
+  ┃
+
+     worked fine
+
+     Build · stand-in · 5.4s · 0.2 tok/s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃ @opencode Use this skill for any question about OpenCode itself, including how OpenCode works, using or c  skill ┃
+  ┃ @report Use when the user wants to report an opencode issue or bug. Collect standard diagnostics, add use  skill ┃
+  ┃ @browser Use the in-app browser: open and read pages, click and fill forms, take screenshots, check conso  skill ┃
+  ┃ @general                                                                                                   agent ┃
+  ┃ @explore                                                                                                   agent ┃
+  ┃
+  ┃  @
+  ┃
+  ┃  Build · stand-in stand-in
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /work/project                                                                                2 (0%)  ctrl+p commands
+

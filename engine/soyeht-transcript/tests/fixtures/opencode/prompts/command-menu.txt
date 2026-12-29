@@ -1,0 +1,40 @@
+   worked fine                   +
+
+  ┃
+  ┃  rig work
+  ┃
+
+     worked fine
+
+     Build · stand-in · 5.4s · 0.2 tok/s
+
+
+                                  Commands                                         esc
+
+                                  Search
+
+                                  Suggested
+                                  Switch session                              ctrl+x l
+                                  New session                                 ctrl+x n
+                                  Switch model                                ctrl+x m
+                                  Connect an integration
+                                  Open settings
+
+                                  Session
+                                  Switch session                              ctrl+x l
+                                  New session                                 ctrl+x n
+                                  Clear session
+                                  Open session or project                       ctrl+o
+                                  Close tab                                   ctrl+x w
+                                  Reopen closed tab                       ctrl+shift+t
+
+
+
+
+  ┃
+  ┃
+  ┃
+  ┃  Build · stand-in stand-in
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /work/project                                                                                2 (0%)  ctrl+p commands
+

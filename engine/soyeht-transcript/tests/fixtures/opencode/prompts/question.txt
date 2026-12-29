@@ -1,0 +1,40 @@
+ ! worked long                   +
+
+  ┃
+  ┃  rig long
+  ┃
+
+     worked long
+
+     Build · stand-in · 59.8s · 0.0 tok/s
+
+  ┃
+  ┃  rig ask
+  ┃
+
+  ┃
+  ┃  ⠙ touch ./probe-a
+  ┃
+
+     Press ctrl+b to move running work to the background
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  △ Permission required
+  ┃
+  ┃  $ touch ./probe-a
+  ┃
+  ┃
+  ┃   Allow once   Always allow   Reject                                 ctrl+f fullscreen  ⇆ select  enter confirm
+  ┃
+
