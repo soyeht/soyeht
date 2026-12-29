@@ -135,7 +135,7 @@ fn run_pane(config: Config) -> Result<()> {
     );
     server::serve(
         io::stdin().lock(),
-        io::stdout().lock(),
+        io::stdout(),
         Service::new(client, config.context),
         &instructions,
     )
@@ -150,7 +150,7 @@ fn run_terminal(data_dir: Option<PathBuf>) -> Result<()> {
         _ => {
             return server::serve(
                 io::stdin().lock(),
-                io::stdout().lock(),
+                io::stdout(),
                 Service::outside(),
                 &server::outside_instructions(),
             );
@@ -175,7 +175,7 @@ fn run_terminal(data_dir: Option<PathBuf>) -> Result<()> {
             eprintln!("soyeht-mcp: {PANE_BINDING_NOT_CURRENT}");
             return server::serve(
                 io::stdin().lock(),
-                io::stdout().lock(),
+                io::stdout(),
                 Service::outside(),
                 &server::not_current_instructions(),
             );
@@ -184,7 +184,7 @@ fn run_terminal(data_dir: Option<PathBuf>) -> Result<()> {
     };
     server::serve(
         io::stdin().lock(),
-        io::stdout().lock(),
+        io::stdout(),
         Service::terminal(client),
         &server::terminal_instructions(),
     )
