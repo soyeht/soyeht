@@ -3,8 +3,7 @@
 
 use super::{
     super::{DeliveryMode, Stored, busy, start_stored},
-    Confirm, TERMINAL_QUIET_MS, begin_run, drive_background, message_text, next_for, paste, record,
-    run_of,
+    Confirm, TERMINAL_QUIET_MS, begin_run, drive_background, next_for, paste, record, run_of,
 };
 use crate::{
     core::Core,
@@ -12,6 +11,7 @@ use crate::{
     errors::{self, Result},
     offload::Offload,
     terminal_foreground::{Front, Scan, Scanned},
+    terminal_inbox,
     terminal_status::{self, LiveReport},
     text_reduction,
     tick_due::within_ms,
@@ -136,7 +136,7 @@ pub(super) fn try_type(core: &mut Core, pane_id: &str) {
         return;
     };
     let id = oldest.accepted.id.clone();
-    let text = message_text(&oldest);
+    let text = terminal_inbox::typed_text(core, &oldest);
     begin_run(core, pane_id, &id, terminal);
     let pane = pane_id.to_owned();
     let msg_id = id.clone();

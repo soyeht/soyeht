@@ -38,7 +38,7 @@ task release WORKSPACE TASK [OPTIONS] | task request-review WORKSPACE TASK [OPTI
 task complete WORKSPACE TASK SUMMARY [OPTIONS] | task move WORKSPACE TASK STATE REASON\n\
 task unblock WORKSPACE TASK [OPTIONS] | task worktree-clean WORKSPACE TASK\n\
 loop set PANE PROMPT INTERVAL_SECONDS MAX_ROUNDS STOP_WHEN ENABLED\n\
-message TARGET TEXT [--reply-to MESSAGE_ID] | message status ID\n\
+message TARGET TEXT [--reply-to MESSAGE_ID] | message m:ID TEXT | message status ID\n\
 file open WORKSPACE PATH [OPTIONS] | file read FILE [OPTIONS] | file write FILE REVISION START_LINE START_COLUMN END_LINE END_COLUMN TEXT\n\
 file history FILE [OPTIONS] | file revert FILE VERSION REVISION | file search WORKSPACE QUERY [OPTIONS]\n\
 file symbols FILE REVISION | file diff FILE REVISION | usage list | usage refresh [PROVIDER]\n\
@@ -56,9 +56,14 @@ Use --bound to read SOYEHT_MCP_BINDING from the pane environment for agent-only 
 message names a pane by its name or its id and reads SOYEHT_PANE_BINDING, which a Soyeht terminal pane has.\n\
 Mutating commands accept --idempotency-key KEY as the final option for safe retries.";
 
+/// Whether `id` is written as the engine writes the id of a message, after its `m:`.
+fn is_message_id(id: &str) -> bool {
+    matches!(id.len(), 4 | 5) && id.bytes().all(|byte| byte.is_ascii_alphanumeric())
+}
+
 /// `message TARGET TEXT`: TARGET is a pane id or a pane's name, which the engine resolves in every
 /// workspace. `--reply-to` is the `m:ID` of the message being answered, which tells the engine
-/// which of two panes of one name to answer.
+/// which of two panes of one name to answer. A TARGET that is an `m:ID` answers that message.
 fn message(
     client: &mut Client,
     target: &str,
@@ -70,6 +75,8 @@ fn message(
     let mut params = json!({"text":text,"idempotencyKey":key});
     if Uuid::parse_str(target).is_ok() {
         params["targetPaneId"] = json!(target);
+    } else if target.strip_prefix("m:").is_some_and(is_message_id) {
+        params["inReplyTo"] = json!(target);
     } else {
         params["targetName"] = json!(target);
         if let Some(id) = flags.get("--reply-to") {

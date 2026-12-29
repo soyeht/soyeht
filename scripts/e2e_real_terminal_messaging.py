@@ -56,8 +56,17 @@ POLL_SECONDS = 0.2
 COLUMNS, ROWS = 120, 40
 SCREEN_BYTES = 262144
 REQUIRED = ("any", "stand-in", "all")
-MESSAGE = "rig message"
+# As long as what one agent writes to another: a harness shows a paste of this length as a label.
+MESSAGE = (
+    "rig message: the plan has three parts, and each of them is written here in whole words.\n\n"
+    "1. Read the file `src/main.rs` and say what the function on its first page returns.\n"
+    "2. Change it so that an empty list is refused, with a test that fails before the change.\n"
+    "3. Run the tests, and write back what failed and what you did about it.\n\n"
+    "When a part cannot be done, stop there and say why; do not go on to the next one.")
 DRAFT = "words nobody sent"
+# The harnesses that answer a message with a command in their own shell.
+ANSWERS_BY_COMMAND = ("opencode",)
+SHELL_TOOL = "shell"
 # How long a draft must hold a message back: the engine looks at the line two seconds after a key.
 DRAFT_SECONDS = 6
 # A turn that draws more than the 256 KiB the engine reads back of a screen, at 12 KiB a second.
@@ -105,6 +114,7 @@ class Rig:
         self.client = None
         self.panes = []
         self.senders = 0
+        self.typed = 0
         self.results = []
 
     def folder(self, name):
@@ -150,9 +160,10 @@ class Rig:
 
     def type_harness(self, pane):
         """Starts the harness of `pane` again in a shell of its own, by hand, as a person does."""
+        self.typed += 1
         workspace = self.client.pane(pane.pane_id)["workspaceId"]
         pane_id = self.client.mutate(
-            "pane.create", workspaceId=workspace, mode="terminal", name=f"Hand {pane.harness.key}",
+            "pane.create", workspaceId=workspace, mode="terminal", name=f"Hand {pane.harness.key} {self.typed}",
             cols=COLUMNS, rows=ROWS)["paneId"]
         wait_pane(self.client, pane_id)
         command = [str(harnesses.program(pane.harness)), *pane.harness.by_hand]
@@ -354,8 +365,10 @@ def inbox_holds(rig, pane, ids):
             f"the store does not hold {ids} for {pane.harness.key}: {rows}")
 
 
-# What a harness itself puts before the first prompt of a session.
-OWN_NOTE = re.compile(r"<system-reminder>.*?</system-reminder>", re.DOTALL)
+# What a harness itself puts before the first prompt of a session, and around a long paste.
+OWN_NOTE = re.compile(r"<system-reminder>.*?</system-reminder>|</?pasted_content[^>]*>", re.DOTALL)
+# The line that tells a harness with no message tools how to answer.
+ANSWER_LINE = r"(?:\(reply: (?P<command>.+ message m:\w+) '\.\.\.'\)\n)"
 
 
 def arrives(rig, pane, message, taken, by_hand=False):
@@ -370,7 +383,8 @@ def arrives(rig, pane, message, taken, by_hand=False):
 
     wait(lambda: state() == [(told,)],
          lambda: f"{message} for {pane.harness.key} is {state()}")
-    alone = re.compile(rf"\[[^\n]* · {re.escape(message)}\]\n{re.escape(MESSAGE)}")
+    line = ANSWER_LINE if pane.harness.key in ANSWERS_BY_COMMAND else ""
+    alone = re.compile(rf"\[[^\n]* · {re.escape(message)}\]\n{line}{re.escape(MESSAGE)}")
     wait(lambda: any(alone.fullmatch(OWN_NOTE.sub("", text).strip()) for text in taken.received),
          lambda: f"no model received {message} by itself: {taken.received}")
 
@@ -544,6 +558,34 @@ def two_harnesses_talk(rig):
     rig.results.append({"name": "two_harnesses_talk", "passed": True})
 
 
+def a_harness_with_no_tools_answers(rig):
+    """A harness that has no message tools runs the command under the header of a message in its own
+    shell, and its answer reaches the sender under the name of its pane, whoever started it."""
+    writer = next(pane for pane in rig.panes if pane.harness.key == "claude")
+    watcher = rig.sender()
+    answering = [pane for pane in rig.panes if pane.harness.key in ANSWERS_BY_COMMAND]
+    for pane in [*answering, *map(rig.type_harness, answering)]:
+        asked, question, answer = (f"rig {what} for {pane.name}" for what in (
+            "errand", "question", "answer"))
+
+        def command(text, answer=answer):
+            line = re.search(ANSWER_LINE, text)["command"]
+            return {"command": f"{line} '{answer}'", "description": "Answer the message"}
+
+        rig.model.script(asked, "the question is out", call=Call(
+            "message_agent", lambda _, pane=pane: {"targetPaneId": pane.pane_id, "text": question}))
+        rig.model.script(question, "the answer is out", call=Call(SHELL_TOOL, command))
+        read = rig.model.script(answer, "the answer was read")
+        wait(lambda pane=pane: rig.listed(watcher).get(pane.pane_id, {}).get("canReceive"),
+             f"{pane.name} is not listed as one that receives")
+        rig.enter(writer, asked)
+        wait(lambda: read.received, lambda: f"no answer from {pane.name}: {rig.screen(pane)[-900:]}")
+        require(HEADER.search(read.received[0])["sender"] == pane.name,
+                f"the answer does not say who wrote it: {read.received[0]}")
+        rests(rig, writer)
+    rig.results.append({"name": "a_harness_with_no_tools_answers", "passed": True})
+
+
 # In order, on one set of panes. The changes that deliver more messages add theirs here.
 ACCEPTANCES = (
     panes_report_their_harness,
@@ -553,6 +595,7 @@ ACCEPTANCES = (
     a_message_is_typed_when_the_harness_waits,
     a_message_is_typed_after_a_long_turn,
     two_harnesses_talk,
+    a_harness_with_no_tools_answers,
     a_message_is_typed_into_a_harness_started_by_hand,
 )
 

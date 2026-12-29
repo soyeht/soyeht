@@ -339,16 +339,39 @@ impl Core {
         }
     }
 
-    /// The pane `params` addresses with exactly one of `targetPaneId` and `targetName`.
+    /// The pane `params` addresses with exactly one of `targetPaneId` and `targetName`, or with
+    /// `inReplyTo` alone: the one that sent that message.
     pub(crate) fn peer_target(&self, sender: &Pane, params: &Value) -> Result<String> {
         let text = |key: &str| params.get(key).and_then(Value::as_str);
+        let unnamed = || errors::invalid("Give exactly one of targetPaneId and targetName");
         match (text("targetPaneId"), text("targetName")) {
             (Some(pane), None) => Ok(pane.to_owned()),
             (None, Some(name)) => self.peer_by_name(sender, name, text("inReplyTo")),
-            _ => Err(errors::invalid(
-                "Give exactly one of targetPaneId and targetName",
-            )),
+            (None, None) => {
+                let id = text("inReplyTo").ok_or_else(unnamed)?;
+                let from = self.reply_sender(sender, id)?.ok_or_else(|| {
+                    errors::not_found(format!(
+                        "Message {} is not known here",
+                        text_reduction::name(id)
+                    ))
+                })?;
+                self.open_sender(sender, &from, id)
+            }
+            _ => Err(unnamed()),
         }
+    }
+
+    /// The pane that sent the message `id`, when it still takes one.
+    fn open_sender(&self, pane: &Pane, from: &AgentMessageSource, id: &str) -> Result<String> {
+        self.peers_of(pane)
+            .find(|pane| pane.pane_id == from.pane_id)
+            .map(|pane| pane.pane_id.clone())
+            .ok_or_else(|| {
+                errors::not_found(format!(
+                    "The pane that sent {} is no longer open or cannot receive messages",
+                    text_reduction::name(id)
+                ))
+            })
     }
 
     /// The pane `name` names. A reply (`in_reply_to`, the id of a message `sender` was sent) goes
@@ -372,12 +395,7 @@ impl Core {
                     if text_reduction::folded(&from.name) == wanted
                         || now.is_some_and(|pane| carries(&pane))
                     {
-                        return now.map(|pane| pane.pane_id.clone()).ok_or_else(|| {
-                            errors::not_found(format!(
-                                "The pane that sent {} is no longer open or cannot receive messages",
-                                text_reduction::name(id)
-                            ))
-                        });
+                        return self.open_sender(sender, &from, id);
                     }
                 }
                 None if matches.len() > 1 => {

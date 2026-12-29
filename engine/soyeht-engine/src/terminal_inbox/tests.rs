@@ -236,6 +236,28 @@ async fn a_reply_from_a_terminal_goes_to_the_pane_that_wrote_the_message() {
 }
 
 #[tokio::test]
+async fn a_reply_that_names_only_the_message_goes_to_the_pane_that_wrote_it() {
+    let mut rig = Rig::new();
+    let (reviews, id) = rig.two_plans(WORKSPACE);
+    rig.send(&reviews, json!({"inReplyTo":id}), "this one")
+        .unwrap();
+    assert_eq!((rig.queued("other"), rig.queued("sender")), (1, 0));
+
+    let unknown = rig.send(&reviews, json!({"inReplyTo":"m:0"}), "who");
+    assert_eq!(errors::kind(&unknown.unwrap_err()), ErrorKind::NotFound);
+    let unnamed = rig.send(&reviews, json!({}), "nobody");
+    assert_eq!(
+        errors::kind(&unnamed.unwrap_err()),
+        ErrorKind::InvalidParams
+    );
+    rig.core.panes.get_mut("other").unwrap().stored.closed = true;
+    let closed = rig.send(&reviews, json!({"inReplyTo":id}), "gone");
+    assert_eq!(errors::kind(&closed.unwrap_err()), ErrorKind::NotFound);
+    assert_eq!(rig.queued("sender"), 0);
+    rig.finish();
+}
+
+#[tokio::test]
 async fn a_reply_never_goes_silently_to_another_pane_of_the_same_name() {
     let mut rig = Rig::new();
     let (reviews, id) = rig.two_plans("workspace-2");

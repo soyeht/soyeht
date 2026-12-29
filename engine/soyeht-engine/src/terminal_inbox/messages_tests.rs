@@ -601,7 +601,7 @@ fn a_note_to_a_terminal_sender_uses_soyeht_header_and_ends_the_chain() {
     assert_eq!(open.total, 0);
 
     let note_label = peer::message_label(&note.accepted.message_id);
-    let typed = rendered_view::inbox::message_text(&note);
+    let typed = super::typed_text(&rig.core, &note);
     let header = format!("[Soyeht \u{2192} Builder \u{b7} {note_label}]");
     assert!(typed.starts_with(&header), "{typed}");
 

@@ -559,7 +559,8 @@ localId, generation, seq, complete`,
 `{promptId, queued, messageId, delivery?, reason?}` (an agent pane, or a terminal pane with its binding, queues a
 prompt in an agent pane of any workspace, contract 04 R17, or stores a message for a terminal pane that
 runs a known harness, below; exactly one of `targetPaneId` and `targetName` names the
-recipient, a name is compared without case, accents or surrounding space; `inReplyTo` is the `m:ID`
+recipient, or `inReplyTo` alone does, which is the pane that sent that message, and `not_found` when the message is not
+known or that pane is gone; a name is compared without case, accents or surrounding space; `inReplyTo` is the `m:ID`
 of the message being answered, and when it names a message the sender has open (for a terminal pane, one the
 engine still keeps) from a pane whose name is or was the one given, the reply goes to
 the pane that sent that message, whatever workspace that pane is in and whatever panes of that name

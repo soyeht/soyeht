@@ -1,7 +1,7 @@
 mod launch;
 
 pub(crate) use launch::GEMINI as GEMINI_HARNESS_ID;
-pub(crate) use launch::tells_turns;
+pub(crate) use launch::{answers_by_command, tells_turns};
 
 use crate::{
     agents::{naming, registry, state::Binding},

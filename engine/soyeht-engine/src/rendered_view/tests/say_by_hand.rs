@@ -674,7 +674,13 @@ fn a_program_that_draws_only_what_changed_is_asked_for_its_screen() {
     let front = program(40, "/nowhere/bin/opencode", &["opencode"]);
     scene.terminal.set_programs(vec![front]);
     let screen = |line: &str| {
-        let line = line.replace('\n', "\n┃  ");
+        // A line wider than the box goes on in the next row of it.
+        let rows = line.split('\n').flat_map(|line| {
+            let line: Vec<char> = line.chars().collect();
+            let rows = line.chunks(60).map(String::from_iter);
+            rows.collect::<Vec<String>>()
+        });
+        let line = rows.collect::<Vec<_>>().join("\n┃  ");
         let close = "▀".repeat(60);
         format!("┃\n┃  {line}\n┃\n┃  Build · a-model\n╹{close}\u{1b}[2;4H")
     };
@@ -684,7 +690,17 @@ fn a_program_that_draws_only_what_changed_is_asked_for_its_screen() {
     scene.scan_front();
     scene.report("state=idle:app=opencode");
     let id = typed_now(&scene.send("hello", "k-1"));
-    let message = with_header(&id, "hello");
+    let message = terminal_inbox::typed_text(&scene.rig.core, &stored(&scene.rig, &id));
+    // It has no message tools, so a line under the header says how to answer.
+    let [header, answer, words] = message.lines().collect::<Vec<_>>()[..] else {
+        panic!("{message}");
+    };
+    assert_eq!((header, words), (with_header(&id, "").trim_end(), "hello"));
+    let command = format!(" message {id} '...')");
+    assert!(
+        answer.starts_with("(reply: ") && answer.ends_with(&command),
+        "{answer}"
+    );
     let (terminal, drawn) = (scene.terminal.clone(), std::cell::Cell::new(0));
     for _ in 0..4 {
         scene.rig.advance(2_000);

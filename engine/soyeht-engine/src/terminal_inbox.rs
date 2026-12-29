@@ -12,7 +12,7 @@ pub(crate) use messages::{on_ended, on_restart, on_state_changed, reason_changed
 pub(crate) use notes::{Notes, advance, dues};
 
 use crate::{
-    agents::{message_rate, peer},
+    agents::{hooks, message_rate, peer},
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
@@ -23,6 +23,7 @@ use crate::{
     text_reduction,
 };
 use serde_json::Value;
+use soyeht_platform::log;
 use soyeht_protocol::{
     AgentMessageDelivery, AgentMessageParams, AgentMessageReason, AgentMessageResult,
     AgentMessageSource, Pane, PaneMode, client_policy, limits, method, rendered_input,
@@ -268,7 +269,8 @@ pub(crate) fn accept(
     })?;
     let (from, to) = (core.peer_source(sender)?, core.peer_source(target)?);
     if !terminal_harness::started(core, target).is_some_and(terminal_harness::tells_turns) {
-        admit_by_hand(&peer::header(&from.name, &to.name, &message_id), &text)?;
+        let header = peer::header(&from.name, &to.name, &message_id);
+        admit_by_hand(&(header + &answer_line(core, target, &message_id)), &text)?;
     }
     let message = terminal_messages::NewTerminalMessage {
         id,
@@ -300,6 +302,37 @@ pub(crate) fn accept(
     }
     rendered_view::inbox::message_accepted(core, &target.pane_id);
     Ok(stored.result)
+}
+
+/// The text of `message` as its harness gets it: the header, the line that says how to answer where
+/// there is one, and the words.
+pub(crate) fn typed_text(core: &Core, message: &terminal_messages::TerminalMessage) -> String {
+    let accepted = &message.accepted;
+    let (to, id) = (&accepted.recipient, &accepted.message_id);
+    let from = accepted.source.as_ref();
+    let header = peer::header(from.map_or("Soyeht", |from| &from.name), &to.name, id);
+    // Nobody reads an answer to a note of the engine's own.
+    let answer = from
+        .and_then(|_| core.panes.get(&to.pane_id))
+        .map(|running| answer_line(core, &running.stored.pane, id))
+        .unwrap_or_default();
+    header + &answer + &accepted.text
+}
+
+/// The line under the header that tells a harness with no message tools how to answer the message
+/// `id`, or nothing: one that has them is told by them, and another was not seen to do it.
+fn answer_line(core: &Core, pane: &Pane, id: &str) -> String {
+    let harness = pane.terminal_harness.as_ref();
+    if !harness.is_some_and(|harness| terminal_harness::answers_by_command(&harness.id)) {
+        return String::new();
+    }
+    match hooks::answer_line(&core.directory, &peer::message_label(id)) {
+        Ok(line) => format!("(reply: {line} '...')\n"),
+        Err(error) => {
+            log::failure("engine.answer_line_failed", &error);
+            String::new()
+        }
+    }
 }
 
 /// Refuses a text whose paste is longer than what is typed into a harness that is known only by its
