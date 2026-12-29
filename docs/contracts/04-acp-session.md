@@ -425,9 +425,10 @@ begin, and the engine's own continuation package is not cancelled this way.
 When the package is next and anything else waits behind it, the cancel holds the queue: nothing
 leaves it, the answer says `cancelling: false`, and one `pane.queue.paused` tells the clients. A
 restart of the engine does not end the hold. Resume sends the package first and then the rest, so
-the new session has its context. A pane that needs sign-in, one with a draft that holds its queue
-and one whose agent stopped keep their queue as it was. The prompt a move starts its arrival with
-runs although the queue is paused (contract 26, section 6.4).
+the new session has its context. A pane that needs sign-in and one whose agent stopped keep their
+queue as it was. A draft does not: Stop holds the queue while the person writes too, or the work
+would begin as soon as the draft runs out. The prompt a move starts its arrival with runs although
+the queue is paused (contract 26, section 6.4).
 
 The package is not a message that waits, so an interruption never leaves a queue paused with only
 the package in it: a cancel then holds nothing, and when the person removes the last other message
