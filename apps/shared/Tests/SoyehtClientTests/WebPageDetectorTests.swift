@@ -195,6 +195,42 @@
     }
   }
 
+  @Test @MainActor func actionsWithoutARefWorkWithoutAPriorSnapshot() async throws {
+    let fixture = await WebPageFixture.loaded(
+      WebTestPages.tall(
+        extraScript: "addEventListener('keydown', e => { window.__key = e.key; });"))
+
+    try await fixture.actions.perform(
+      .press, args: .object(["key": .string("Enter")]), generation: 1)
+    try await fixture.actions.perform(.scroll, args: .object(["dy": .number(120)]), generation: 1)
+
+    #expect(try await fixture.pageValue("return window.__key || ''") == "Enter")
+    #expect(try await fixture.pageValue("return String(window.scrollY > 0)") == "true")
+  }
+
+  @Test @MainActor func aSnapshotRefusesOldNodesWhenNavigationStartsMidFlight() async throws {
+    let fixture = await WebPageFixture.loaded(
+      WebTestPages.page(body: "<button>Go</button>", script: ""))
+
+    let task = Task { try await fixture.actions.snapshot(generation: 1) }
+    await Task.yield()
+    fixture.actions.navigationStarted()
+
+    do {
+      _ = try await task.value
+      Issue.record("snapshot unexpectedly succeeded across navigation")
+    } catch let ClientFailure.webHost(kind, _) {
+      #expect(kind == .stale_reference)
+    }
+    do {
+      try await fixture.actions.perform(
+        .click, args: .object(["ref": .string("e1")]), generation: 1)
+      Issue.record("click unexpectedly used a ref from a refused snapshot")
+    } catch let ClientFailure.webHost(kind, _) {
+      #expect(kind == .stale_reference)
+    }
+  }
+
   @Test @MainActor func theDetectorSeesAGlobalAndANodeAddedToThePage() async throws {
     let fixture = WebPageFixture()
     await fixture.load(

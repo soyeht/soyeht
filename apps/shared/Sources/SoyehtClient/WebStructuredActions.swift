@@ -34,17 +34,27 @@
     private let world = WebPageWorld.isolated
     private var acceptedReferences: Set<String> = []
     private var acceptedGeneration: UInt64?
+    private var navigations: UInt64 = 0
 
     public init(webView: WKWebView) { self.webView = webView }
 
     public func navigationStarted() {
+      navigations &+= 1
       acceptedReferences.removeAll(keepingCapacity: true)
       acceptedGeneration = nil
     }
 
     public func snapshot(generation: UInt64) async throws -> JsonValue {
-      let capture: SnapshotCapture = try await decoded(
-        script: Self.snapshotScript, arguments: ["generation": String(generation)])
+      let start = navigations
+      let capture: SnapshotCapture
+      do {
+        capture = try await decoded(
+          script: Self.snapshotScript, arguments: ["generation": String(generation)])
+      } catch {
+        try requireSamePage(since: start)
+        throw error
+      }
+      try requireSamePage(since: start)
       acceptedGeneration = generation
       acceptedReferences = Set(capture.nodes.map(\.ref))
       return try boundedSnapshot(capture, generation: generation)
@@ -141,6 +151,12 @@
       }
     }
 
+    private func requireSamePage(since start: UInt64) throws {
+      guard navigations == start else {
+        throw ClientFailure.webHost(.stale_reference, "The page navigated during the snapshot.")
+      }
+    }
+
     private func jsonObject(_ value: JsonValue) throws -> Any {
       try JSONSerialization.jsonObject(with: JSONEncoder().encode(value))
     }
@@ -226,7 +242,7 @@
       const current = globalThis.__soyehtGeneration;
       const ref = payload.ref;
       const element = ref && refs ? refs.get(ref) : null;
-      if (String(current) !== String(generation) || (ref && (!element || !element.isConnected)))
+      if (ref && (String(current) !== String(generation) || !element || !element.isConnected))
         return JSON.stringify({completed:false,stale:true});
       const fire = (target, name) => target.dispatchEvent(new Event(name, {bubbles:true}));
       if (command === "click") { element.scrollIntoView({block:"center",inline:"center"}); element.click(); }
