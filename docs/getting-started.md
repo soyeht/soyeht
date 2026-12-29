@@ -104,6 +104,32 @@ Terminal, iPhone, Texts, Presentations and Screenplays.
    agent…", "Folder…" and, under "Open a pane", Terminal, Editor, Text, Presentation, Screenplay,
    Web (where the system has a web view) and each installed agent.
 
+## Let your agents write to each other
+
+An agent in one pane can send a message to an agent in another, also between two different harnesses in
+terminal panes. Ask for it in your own words, for example "ask the agent in the pane Review to check this
+change". The message arrives in the other pane with a first line that names the sender and the receiver.
+
+| Harness in a terminal pane | Opened from Soyeht's form | Started by typing its name in a shell |
+| --- | --- | --- |
+| Claude Code | Receives and sends | Receives on macOS and Linux |
+| Codex | Receives and sends | Receives on macOS and Linux |
+| OpenCode | Receives | Receives on macOS and Linux |
+| Antigravity | Receives on macOS and Linux | Receives on macOS and Linux |
+| Cursor | You paste each message | You paste each message |
+
+Started by hand, the harness must run in `zsh` 5.9 or later or `bash` 5.3 or later. Where the table does not
+say "Receives", the message waits in the pane and you paste it.
+
+Soyeht types a message only when the harness waits at an empty input line, so it does not mix with what you
+are writing. Until then a strip in the pane shows the message and why it waits, for example "Waits for the
+turn to end" or "Waits: the input line holds a draft". From the strip you can paste the message yourself, and
+then press Enter in the terminal, or dismiss it.
+
+On the Mac the messages between terminal harnesses were tried with Antigravity only; the others were tried
+on Linux and, opened from the form, on Windows.
+[Contract 29](contracts/29-terminal-messages.md) has every rule.
+
 ## Keyboard shortcuts for panes
 
 The shortcuts for panes hold Command and Shift on the Mac and Control and Shift on Windows and

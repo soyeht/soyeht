@@ -284,3 +284,25 @@ private func eventEnvelope(_ method: EventName, params: JsonValue) -> JsonValue 
   try await Task.sleep(for: .milliseconds(20))
   #expect(client.terminalMessageCalls["p"] == nil)
 }
+
+@MainActor @Test func aFailureIsShownOnlyOnTheMessageItIsAbout() async throws {
+  let first = message("m:1", state: .queued, reason: .by_hand)
+  let second = message("m:2", state: .queued, reason: .by_hand)
+  let client = makeClient(panes: [terminalPane(messages: [first, second])])
+  client.requestStub = { _, _ in
+    throw ClientFailure.remote(ErrorKind.harness_busy.rawValue, "A question is open")
+  }
+  func strip() -> TerminalMessageStrip? {
+    client.pane("p").flatMap { client.terminalMessageStrip(for: $0) }
+  }
+  #expect(client.pasteTerminalMessage(paneId: "p", messageId: "m:1"))
+  await settle { strip()?.failure != nil }
+  #expect(strip()?.messageId == "m:1" && strip()?.failure != nil)
+
+  // The strip stays while the engine is out of reach.
+  client.disconnect()
+  #expect(strip()?.messageId == "m:1")
+
+  client.panes = [terminalPane(messages: [second])]
+  #expect(strip()?.messageId == "m:2" && strip()?.failure == nil)
+}

@@ -21,6 +21,8 @@ public struct TerminalMessageStrip: Equatable, Sendable {
 
 struct TerminalMessageCallState: Equatable, Sendable {
   let id: UUID
+  /// The message the strip showed when the call began: its failure is about that one.
+  let messageId: String?
   var busy = false
   var failure: String?
 }

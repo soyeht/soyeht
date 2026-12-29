@@ -288,6 +288,26 @@ async fn a_reply_never_goes_silently_to_another_pane_of_the_same_name() {
     rig.finish();
 }
 
+/// What a terminal runs is read before a reply to it is taken, also by the name it had.
+#[tokio::test]
+async fn a_reply_to_a_terminal_that_was_renamed_is_still_for_a_terminal() {
+    let mut rig = Rig::new();
+    let (reviews, _) = rig.two_plans(WORKSPACE);
+    let asked = rig.send(&reviews, json!({"targetPaneId":"sender"}), "done?");
+    let id = asked.unwrap().message_id.unwrap();
+    rig.rename("Reviews-pane", "Architect");
+    // Its harness had left at the last read, and may be back.
+    let asker = rig.core.panes.get_mut("Reviews-pane").unwrap();
+    asker.stored.pane.terminal_harness = None;
+    let sender = rig.core.panes["sender"].stored.pane.clone();
+    for (hint, to_terminal) in [(json!(id), true), (json!("m:0"), false)] {
+        let params = json!({"targetName":"Reviews","inReplyTo":hint,"text":"yes",
+            "idempotencyKey":"k"});
+        assert_eq!(rig.core.may_go_to_terminal(&sender, &params), to_terminal);
+    }
+    rig.finish();
+}
+
 #[tokio::test]
 async fn a_name_a_terminal_and_an_agent_carry_is_an_error_that_tells_them_apart() {
     let mut rig = Rig::new();
