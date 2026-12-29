@@ -122,13 +122,13 @@ pane in full access (contract 04 R17) is unchanged.
 
 **R6. The text.** The engine reduces the body and the names once, as for an agent pane, and builds
 the header with the same function: `[sender → recipient · m:ID]`, a newline, then the body. The
-names are the panes' names, with no workspace suffix. A line of the body shaped like a header gets
-a space in front, and the tool instructions say that only the first line is the header. The message
+names are the panes' names, with no workspace suffix. A line of the body shaped like a header, or like the reply line
+below, gets a space in front, and the tool instructions say that only the first line is the header. The message
 id differs from every row of the inbox's table, not only the recipient's, and grows to 5
 characters when 4 are crowded. A recipient with no connected `soyeht-mcp` gets one more line under
 the header, `(reply: PROGRAM message m:ID '...')`, where that way was seen to work for the harness (R9, H6).
-`PROGRAM` is the whole path of `soyeht`, with `--data-dir` when the data directory is not the one it would choose, so
-the line needs nothing on the pane's `PATH`. On Windows it is written for PowerShell, which OpenCode runs its commands in. It names the message and no pane: the engine knows who sent it, and no
+`PROGRAM` is the whole path of `soyeht`, with the `--data-dir` of this engine, so
+the line needs nothing of what the pane's shell sets. On Windows it is written for PowerShell, which OpenCode runs its commands in. It names the message and no pane: the engine knows who sent it, and no
 name has to be quoted for a shell. Where the way was not seen, and in a note of the engine's own, the line is left out.
 
 **R7. One input.** A message to a terminal harness is at most one terminal input: the header, the

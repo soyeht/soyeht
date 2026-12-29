@@ -175,20 +175,16 @@ pub(crate) fn session_hook_line(data_directory: &Path, harness: &str) -> Result<
 
 /// The command line with which a harness answers the message `label` from its own shell tool, up to
 /// the answer: `soyeht message m:ID`. It names the program by its whole path, since a pane need not
-/// have it on its `PATH`, and the data directory only when the program would not choose it.
+/// have it on its `PATH`, and the data directory, since that shell may set what the program goes by.
 pub(crate) fn answer_line(data_directory: &Path, label: &str) -> Result<String> {
-    let own =
-        soyeht_protocol::data_directory::resolve(None, None, soyeht_platform::dirs::data_base());
     let word = |path: &Path| path_text(path).map(|text| word(&text, cfg!(windows)));
     let mut line = word(&super::mcp::sibling_executable("soyeht")?)?;
     if cfg!(windows) && line.starts_with('\'') {
         // PowerShell takes a quoted path for a text unless it is called.
         line.insert_str(0, "& ");
     }
-    if !own.is_ok_and(|(_, own)| own == data_directory) {
-        line += &format!(" --data-dir {}", word(data_directory)?);
-    }
-    Ok(format!("{line} message {label}"))
+    let directory = word(data_directory)?;
+    Ok(format!("{line} --data-dir {directory} message {label}"))
 }
 
 /// `text` as one word for the shell a harness runs commands in, which on Windows is PowerShell: as
@@ -199,8 +195,14 @@ fn word(text: &str, windows: bool) -> String {
     if text.bytes().all(plain) {
         return text.to_owned();
     }
-    let held = if windows { "''" } else { "'\\''" };
-    format!("'{}'", text.replace('\'', held))
+    if !windows {
+        return format!("'{}'", text.replace('\'', "'\\''"));
+    }
+    // PowerShell ends a quoted text at a curved quote too, and takes two of any for one.
+    let quotes = ['\'', '\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'];
+    let twice =
+        |letter: char| std::iter::repeat_n(letter, 1 + usize::from(quotes.contains(&letter)));
+    format!("'{}'", text.chars().flat_map(twice).collect::<String>())
 }
 
 /// `text` as one word of a command line, for the shell a hook runs through: single quotes on a
@@ -353,6 +355,12 @@ pub(crate) mod tests {
         assert_eq!(word("/it's $1", false), "'/it'\\''s $1'");
         assert_eq!(word(r"C:\a-b\soyeht.exe", true), r"C:\a-b\soyeht.exe");
         assert_eq!(word(r"C:\it's $1", true), r"'C:\it''s $1'");
+        for quote in ['\u{2018}', '\u{2019}', '\u{201a}', '\u{201b}'] {
+            assert_eq!(
+                word(&format!("O{quote}B"), true),
+                format!("'O{quote}{quote}B'")
+            );
+        }
     }
 
     #[test]
