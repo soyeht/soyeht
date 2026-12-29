@@ -68,13 +68,20 @@ pub(super) fn keeps_arrows_for_text(step: Move, composer_is_empty: Option<bool>)
 }
 
 /// Gives the window's root the handler of every pane action while the keys mean something (the
-/// agents' place with no sheet over it). With no handler an action is unavailable, so the Pane
-/// menu shows its items disabled and the key reaches the text or the terminal under it.
+/// agents' place with nothing over it), and of `OpenNewPane` wherever the "+" button acts. With no
+/// handler an action is unavailable, so the Pane menu shows its items disabled and the key reaches
+/// the text or the terminal under it.
 pub(crate) fn handlers(
     element: Stateful<Div>,
     enabled: bool,
+    new_pane: bool,
     cx: &mut Context<Workbench>,
 ) -> Stateful<Div> {
+    let element = if new_pane {
+        element.on_action(cx.listener(|this, _: &OpenNewPane, _, cx| this.open_new_pane_menu(cx)))
+    } else {
+        element
+    };
     if !enabled {
         return element;
     }
@@ -99,7 +106,6 @@ pub(crate) fn handlers(
         .on_action(
             cx.listener(|this, _: &FocusPrevious, w, cx| this.move_focus(Move::By(-1), w, cx)),
         )
-        .on_action(cx.listener(|this, _: &OpenNewPane, _, cx| this.open_new_pane_menu(cx)))
         .on_action(cx.listener(|this, _: &ClosePane, _, cx| this.close_focused(cx)))
         .on_action(cx.listener(|this, _: &ZoomPane, _, cx| this.zoom_focused(cx)))
 }
