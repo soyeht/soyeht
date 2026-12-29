@@ -146,7 +146,10 @@ impl Render for Workbench {
             .on_key_down(cx.listener(Self::tasks_key))
             .on_mouse_up(MouseButton::Left, pane_drag::ended(cx))
             .on_mouse_up_out(MouseButton::Left, pane_drag::ended(cx))
-            .on_action(cx.listener(Self::new_terminal))
+            .when(
+                self.state.selected_workspace().is_some() && !self.sheet_is_modal(),
+                |root| root.on_action(cx.listener(Self::new_terminal)),
+            )
             .on_action(cx.listener(Self::open_folder_action))
             .on_action(cx.listener(|this, _: &ToggleInbox, _, cx| {
                 crate::inbox_flow::toggle(this, cx);
@@ -160,7 +163,13 @@ impl Render for Workbench {
             .on_action(cx.listener(Self::copy_selection))
             .on_action(cx.listener(Self::create_task_key))
             .on_action(cx.listener(Self::create_and_dispatch_task_key));
-        let screen = crate::workbench::pane_key_handlers(root, self.pane_keys_enabled(), cx)
+        let root = crate::workbench::pane_key_handlers(
+            root,
+            self.pane_keys_enabled(),
+            self.new_pane_enabled(),
+            cx,
+        );
+        let screen = root
             .relative()
             .size_full()
             .flex()
