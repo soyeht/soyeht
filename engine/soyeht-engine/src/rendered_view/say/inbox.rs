@@ -13,7 +13,7 @@ use crate::{
     pane_binding::require_current,
     ports::StorePort,
     rendered_view::look::{self, At, Seen},
-    terminal_harness, terminal_inbox, terminal_status,
+    terminal_harness, terminal_inbox, terminal_redraw, terminal_status,
     tick_due::Next,
 };
 use serde_json::json;
@@ -26,7 +26,6 @@ use uuid::Uuid;
 
 pub(super) mod by_hand;
 mod paste;
-mod redraw;
 
 pub(crate) use {by_hand::reported, paste::paste};
 
@@ -54,8 +53,6 @@ pub(in crate::rendered_view) struct Inbox {
     /// The screen a quiet look last read, and when: the same one is read again after
     /// `SAME_SCREEN_MS`, and one that changed after `TERMINAL_QUIET_MS`.
     quiet_looked: BTreeMap<String, (At, i64)>,
-    /// Where the output of each pane was when its program was last asked to draw all its screen.
-    redrawn: BTreeMap<String, u64>,
     /// When non-passive input last reached each pane (for hand-started quiet checks).
     last_input_ms: BTreeMap<String, i64>,
     /// Count of non-passive inputs to each pane (for hand-started H3 checks).
@@ -236,7 +233,6 @@ pub(in crate::rendered_view) fn close_pane(core: &mut Core, pane_id: &str) {
     inbox.typing.remove(pane_id);
     inbox.typed.remove(pane_id);
     inbox.quiet_looked.remove(pane_id);
-    inbox.redrawn.remove(pane_id);
     inbox.last_input_ms.remove(pane_id);
     inbox.inputs.remove(pane_id);
     inbox.entered_report_at.remove(pane_id);
@@ -675,7 +671,7 @@ fn offer_quiet_look(core: &mut Core, pane_id: &str, now: i64) {
             look::rest(core, &pane, took, 0);
             if seen != Seen::Shown {
                 if let Some(from) = redraws_from.filter(|_| seen == Seen::NotShown) {
-                    redraw::ask(core, &pane, from);
+                    terminal_redraw::ask(core, &pane, from);
                 }
                 return;
             }

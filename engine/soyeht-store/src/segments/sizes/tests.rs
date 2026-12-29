@@ -14,6 +14,19 @@ fn size(from: u64, cols: u16) -> Size {
 struct Pane(PathBuf);
 
 impl Pane {
+    /// A log with something noted at each of these records.
+    fn noted_at(&self, records: [u64; 3], note: impl Fn(&mut Log, usize, u64) -> bool) -> Log {
+        let mut log = self.open();
+        for (index, record) in records.into_iter().enumerate() {
+            let from = record * limits::TERMINAL_PAYLOAD_BYTES as u64;
+            while log.next_offset() < from {
+                write(&mut log, limits::TERMINAL_PAYLOAD_BYTES);
+            }
+            assert!(note(&mut log, index, from));
+        }
+        log
+    }
+
     fn new() -> Self {
         let directory = std::env::temp_dir().join(format!("soyeht-next-sizes-{}", Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
@@ -307,15 +320,11 @@ fn a_file_that_can_neither_be_read_nor_written_stops_nothing() {
 #[test]
 fn the_sizes_go_with_the_segments_they_are_of() {
     let pane = Pane::new();
-    let mut log = pane.open();
     let record = limits::TERMINAL_PAYLOAD_BYTES;
     let whole = (limits::PANE_RETENTION_BYTES / record) as u64;
-    for (at, cols) in [(0, 80), (1, 119), (whole - 4, 90)] {
-        while log.next_offset() < at * record as u64 {
-            write(&mut log, record);
-        }
-        log.note_size(size(at * record as u64, cols));
-    }
+    let mut log = pane.noted_at([0, 1, whole - 4], |log, index, from| {
+        log.note_size(size(from, [80, 119, 90][index]))
+    });
     assert_eq!(log.first_offset(), 0);
     assert_eq!(pane.lines().len(), 2);
     while log.first_offset() == 0 {
@@ -373,4 +382,27 @@ fn only_the_owner_reads_the_sizes_and_no_link_is_followed() {
     log.note_size(size(30, 90));
     write(&mut log, 10);
     assert_eq!(fs::read_to_string(elsewhere).unwrap(), "0 80 24\n");
+}
+
+#[test]
+fn the_modes_are_kept_over_a_reopen_and_dropped_with_their_segments() {
+    let pane = Pane::new();
+    let record = limits::TERMINAL_PAYLOAD_BYTES as u64;
+    let last = limits::PANE_RETENTION_BYTES as u64 / record - 4;
+    let modes = |at: u64, set| Modes {
+        from: at * record,
+        set,
+    };
+    let noted = [modes(0, 1), modes(1, 5), modes(last, 9)];
+    let mut log = pane.noted_at([0, 1, last], |log, index, _| log.note_modes(noted[index]));
+    write(&mut log, record as usize);
+    assert_eq!(log.first_offset(), 0);
+    assert_eq!(pane.open().modes_since(0), noted);
+    assert_eq!(pane.open().modes_since(record), noted[1..]);
+    while log.first_offset() == 0 {
+        write(&mut log, record as usize);
+    }
+    let kept: String = noted[1..].iter().map(Modes::format_line).collect();
+    assert_eq!(fs::read_to_string(pane.0.join(Modes::FILE)).unwrap(), kept);
+    assert_eq!(pane.open().modes_since(0), log.modes_since(0));
 }

@@ -4,6 +4,7 @@ use soyeht_store::segments::{Damage, Log, Reader, Record, SharedRecord, Size, Un
 use std::{collections::VecDeque, path::Path, sync::Arc};
 
 mod damage;
+mod modes;
 mod recorder;
 mod shown;
 #[cfg(test)]
@@ -46,6 +47,9 @@ pub struct Screen {
     pub recording: bool,
     /// The pane's folder has damaged files set aside, which go with the pane.
     keeps_damaged_files: bool,
+    modes: modes::Scanner,
+    /// Where the output was when the program was last asked to draw its whole screen.
+    pub(crate) redrawn: u64,
 }
 
 /// What one slice of a replay is read from: the memory of the screen, read already, or the
@@ -102,6 +106,7 @@ impl Screen {
     }
 
     fn over(disk: Log, recording: bool) -> Self {
+        let modes = modes::Scanner::from_log(&disk);
         Self {
             next: disk.next_offset(),
             acknowledged: disk.next_offset(),
@@ -111,6 +116,8 @@ impl Screen {
             live: VecDeque::new(),
             live_bytes: 0,
             recording,
+            modes,
+            redrawn: 0,
         }
     }
 
@@ -125,6 +132,8 @@ impl Screen {
             flushed: 0,
             recording: false,
             keeps_damaged_files: false,
+            modes: modes::Scanner::new(0),
+            redrawn: 0,
         }
     }
 
@@ -190,6 +199,7 @@ impl Screen {
         if record.from() != self.next {
             return Err(errors::internal("Noncontiguous screen record"));
         }
+        self.modes.observe(&record, &mut disk.log);
         if records {
             disk.queue(record.clone());
         }

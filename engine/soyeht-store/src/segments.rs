@@ -16,8 +16,8 @@ mod restore;
 mod sizes;
 pub use append::Append;
 pub use restore::{Damage, KEPT_SET_ASIDE, remove_set_aside};
-pub use sizes::Size;
-use sizes::Sizes;
+use sizes::Notes;
+pub use sizes::{Modes, Size};
 
 /// Makes the writes of this thread fail as on a disk that fills up, part way through a file.
 /// Compiled only with `test-support`.
@@ -200,7 +200,9 @@ pub struct Log {
     /// write that was never taken in may have left.
     attempted: u64,
     /// The sizes the output was written at (ADR 0224).
-    sizes: Sizes,
+    sizes: Notes<Size>,
+    /// The terminal modes in force across the output.
+    modes: Notes<Modes>,
     pub recovered_truncated_tail: bool,
     /// What was damaged in the files, or kept them from being written (see [`Log::is_writable`]).
     pub damage: Option<Damage>,
@@ -309,17 +311,28 @@ impl Log {
         self.sizes.note(size)
     }
 
-    /// Whether the log holds output of a size its files do not say: it was told of the size after
-    /// it took the output in. The next write says it, and one with no records does. A log that
-    /// takes no write owes none.
+    /// Whether the log holds output of a size or mode set its files do not say. The next write
+    /// says it, and one with no records does. A log that takes no write owes none.
     pub fn owes_size(&self) -> bool {
-        self.is_writable() && self.sizes.owes(self.next)
+        self.is_writable() && (self.sizes.owes(self.next) || self.modes.owes(self.next))
     }
 
     /// The sizes the output from `from` on was written at, oldest first: the one in force there,
     /// and the ones after it. Output before the first is of a size nobody noted.
     pub fn sizes_since(&self, from: u64) -> Vec<Size> {
         self.sizes.since(from)
+    }
+
+    /// Notes that the output from `modes.from` on has these terminal modes in force. False when
+    /// the log already said so.
+    pub fn note_modes(&mut self, modes: Modes) -> bool {
+        self.modes.note(modes)
+    }
+
+    /// The terminal modes in force from `from` on, oldest first: the one in force there, and the
+    /// ones after it.
+    pub fn modes_since(&self, from: u64) -> Vec<Modes> {
+        self.modes.since(from)
     }
 
     pub fn read(&self, from: u64, to: u64, maximum: usize) -> Result<Vec<Record>> {

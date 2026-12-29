@@ -1,13 +1,12 @@
-//! The sizes a pane's output was written at (ADR 0224), a part of the [`Log`](super::Log) that holds
-//! that output: a program draws for the size its terminal has, so what it wrote is laid out again at
-//! the size it wrote for.
+//! The sizes and terminal modes a pane's output was written with (ADR 0224), kept as part of the
+//! [`Log`](super::Log) that holds that output.
 //!
-//! The log writes one line for each size, `offset cols rows`, into the file `sizes` beside its
-//! segments, in the write that has the first byte of that size, and drops the lines of a segment in
-//! the write that removes the segment. So it has the three steps of that write: [`Sizes::prepare`]
-//! and [`Sizes::commit`] touch only memory, and [`Change::write`] does the work on the file. Only
-//! this module knows the file. Nothing it says is worth failing for: a file that is missing, empty or
-//! not readable is history of no known size.
+//! For each tracked kind, the log writes one line per change into its own file beside the segments
+//! in the write that has the first byte of that change, and drops lines of a segment in the write
+//! that removes the segment. So it has the three steps of that write: [`Notes::prepare`] and
+//! [`Notes::commit`] touch only memory, and [`Change::write`] does the work on the file. Only this
+//! module knows the files. Nothing it says is worth failing for: a file that is missing, empty or
+//! not readable leaves history with no entries.
 
 use soyeht_platform::{fs::OpenOptionsPrivateExt, log};
 use soyeht_protocol::limits;
@@ -16,11 +15,15 @@ use std::fs::OpenOptions;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 
-const FILE: &str = "sizes";
-/// The lines the file has before it is written anew with the sizes that are kept.
-const MOST_LINES: usize = 4 * limits::TERMINAL_SIZES;
-/// The longest line: an offset, two sizes, what is between them and the line feed.
-const LINE_BYTES: usize = "18446744073709551615 65535 65535\n".len();
+/// The most mode changes kept for one pane.
+const MOST_MODES: usize = 64;
+
+#[cfg(test)]
+const FILE: &str = Size::FILE;
+#[cfg(test)]
+const MOST_LINES: usize = 4 * Size::MOST;
+#[cfg(test)]
+const LINE_BYTES: usize = Size::LINE_BYTES;
 
 /// The output from `from` on was written for a terminal of `cols` by `rows`, up to the next one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,47 +33,152 @@ pub struct Size {
     pub rows: u16,
 }
 
-/// The newest sizes of a log's output, oldest first, at most `limits::TERMINAL_SIZES`. Output
-/// before the first one was written at a size nobody noted.
-#[derive(Default)]
-pub(super) struct Sizes {
-    /// The sizes the file says, of output the log holds.
-    written: Vec<Size>,
-    /// The sizes no write took along yet.
-    waiting: Vec<Size>,
+/// The terminal modes in force from `from` on, one bit each, up to the next one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Modes {
+    pub from: u64,
+    pub set: u16,
+}
+
+pub(super) trait Note: Copy + PartialEq {
+    const FILE: &'static str;
+    /// The most entries kept in memory and rewritten to disk.
+    const MOST: usize;
+    /// The longest line written to the file, including the trailing line feed.
+    const LINE_BYTES: usize;
+    const NOT_READ: &'static str;
+    const NOT_WRITTEN: &'static str;
+
+    /// The offset the entry is in force from.
+    fn at(&mut self) -> &mut u64;
+    fn format_line(&self) -> String;
+    fn parse_line(line: &str) -> Option<Self>;
+
+    fn from(mut self) -> u64 {
+        *self.at()
+    }
+
+    fn with_from(mut self, from: u64) -> Self {
+        *self.at() = from;
+        self
+    }
+}
+
+/// The numbers of a line of `N`, with one space between two of them.
+fn numbers<const N: usize>(line: &str) -> Option<[u64; N]> {
+    let mut fields = line.strip_suffix('\n')?.split(' ');
+    let mut numbers = [0; N];
+    for number in &mut numbers {
+        let Ok(parsed) = fields.next()?.parse() else {
+            return None;
+        };
+        *number = parsed;
+    }
+    fields.next().is_none().then_some(numbers)
+}
+
+impl Note for Size {
+    const FILE: &'static str = "sizes";
+    const MOST: usize = limits::TERMINAL_SIZES;
+    const LINE_BYTES: usize = "18446744073709551615 65535 65535\n".len();
+    const NOT_READ: &'static str = "store.terminal_sizes_not_read";
+    const NOT_WRITTEN: &'static str = "store.terminal_sizes_not_written";
+
+    fn at(&mut self) -> &mut u64 {
+        &mut self.from
+    }
+
+    fn format_line(&self) -> String {
+        format!("{} {} {}\n", self.from, self.cols, self.rows)
+    }
+
+    fn parse_line(line: &str) -> Option<Self> {
+        let [from, cols, rows] = numbers(line)?;
+        let (Ok(cols), Ok(rows)) = (u16::try_from(cols), u16::try_from(rows)) else {
+            return None;
+        };
+        let given = |cells: u16| (1..=limits::PANE_MAX_CELLS).contains(&usize::from(cells));
+        (given(cols) && given(rows)).then_some(Size { from, cols, rows })
+    }
+}
+
+impl Note for Modes {
+    const FILE: &'static str = "modes";
+    const MOST: usize = MOST_MODES;
+    const LINE_BYTES: usize = "18446744073709551615 65535\n".len();
+    const NOT_READ: &'static str = "store.terminal_modes_not_read";
+    const NOT_WRITTEN: &'static str = "store.terminal_modes_not_written";
+
+    fn at(&mut self) -> &mut u64 {
+        &mut self.from
+    }
+
+    fn format_line(&self) -> String {
+        format!("{} {}\n", self.from, self.set)
+    }
+
+    fn parse_line(line: &str) -> Option<Self> {
+        let [from, set] = numbers(line)?;
+        let Ok(set) = u16::try_from(set) else {
+            return None;
+        };
+        Some(Modes { from, set })
+    }
+}
+
+/// The newest notes of a log's output, oldest first, at most `T::MOST`. Output before the first
+/// one has none noted.
+pub(super) struct Notes<T: Note> {
+    /// The entries the file says, of output the log holds.
+    written: Vec<T>,
+    /// The entries no write took along yet.
+    waiting: Vec<T>,
     file: PathBuf,
     /// The lines of the file, when the next one can be added to it. None when the file has to be
     /// written anew: it is not all lines, as after a write that was cut short.
     lines: Option<usize>,
     /// The file was read and has more than the lines of this output. The next write takes that out:
-    /// what comes in the place of lost output is not of its sizes.
+    /// what comes in the place of lost output is not of its entries.
     stale: bool,
-    /// The file refused a write. The sizes are kept in memory from there on.
+    /// The file refused a write. The entries are kept in memory from there on.
     refused: bool,
 }
 
-impl Sizes {
-    /// The sizes of the log of `directory`, whose output ends at `next`. A size past the end is of
-    /// output that a power loss took.
+impl<T: Note> Default for Notes<T> {
+    fn default() -> Self {
+        Self {
+            written: Vec::new(),
+            waiting: Vec::new(),
+            file: PathBuf::new(),
+            lines: None,
+            stale: false,
+            refused: false,
+        }
+    }
+}
+
+impl<T: Note> Notes<T> {
+    /// The entries of the log of `directory`, whose output ends at `next`. An entry past the end
+    /// is of output that a power loss took.
     pub(super) fn open(directory: &Path, next: u64) -> Self {
-        let file = directory.join(FILE);
+        let file = directory.join(T::FILE);
         let mut written = Vec::new();
         let mut lines = Some(0);
         let mut stale = false;
-        let text = match read(&file) {
+        let text = match read::<T>(&file) {
             Ok(text) => text,
             Err(error) => {
                 if error.kind() != ErrorKind::NotFound {
-                    log::failure("store.terminal_sizes_not_read", &error);
+                    log::failure(T::NOT_READ, &error);
                     lines = None;
                 }
                 String::new()
             }
         };
         for line in text.split_inclusive('\n') {
-            match parse(line) {
-                Some(size) if size.from < next => {
-                    keep(&mut written, size);
+            match T::parse_line(line) {
+                Some(entry) if entry.from() < next => {
+                    keep(&mut written, entry);
                     lines = lines.map(|lines| lines + 1);
                 }
                 _ => {
@@ -90,104 +198,112 @@ impl Sizes {
         }
     }
 
-    /// Notes that the output from `size.from` on is written at this size. False when the sizes
-    /// already said so.
-    pub(super) fn note(&mut self, size: Size) -> bool {
+    /// Notes that the output from `entry.from()` on has this value. False when nothing changed.
+    pub(super) fn note(&mut self, entry: T) -> bool {
         let before = self.all();
-        keep(&mut self.waiting, size);
+        keep(&mut self.waiting, entry);
         self.all() != before
     }
 
-    /// Whether output before `next` is of a size that is not written.
+    /// Whether output before `next` has an entry that is not written.
     pub(super) fn owes(&self, next: u64) -> bool {
-        self.waiting.first().is_some_and(|size| size.from < next)
+        self.waiting
+            .first()
+            .is_some_and(|entry| entry.from() < next)
     }
 
-    /// The sizes noted so far that no write has taken along yet.
-    pub(super) fn waiting_sizes(&self) -> Vec<Size> {
+    /// The entries noted so far that no write has taken along yet.
+    pub(super) fn waiting(&self) -> Vec<T> {
         self.waiting.clone()
     }
 
-    /// What a write changes that leaves the log with output from `first` up to `next`: the sizes of
-    /// that output are written, and the ones of what is before it go. None when there is nothing
+    /// What a write changes that leaves the log with output from `first` up to `next`: the entries
+    /// of that output are written, and the ones of what is before it go. None when there is nothing
     /// to change.
-    pub(super) fn prepare(&self, first: u64, next: u64) -> Option<Change> {
-        let ended = |sizes: &[Size]| sizes.iter().skip(1).take_while(|s| s.from <= first).count();
+    pub(super) fn prepare(&self, first: u64, next: u64) -> Option<Change<T>> {
+        let ended = |entries: &[T]| {
+            entries
+                .iter()
+                .skip(1)
+                .take_while(|e| e.from() <= first)
+                .count()
+        };
         if !self.stale && !self.owes(next) && ended(&self.written) == 0 {
             return None;
         }
-        let reached = self.waiting.iter().take_while(|size| size.from < next);
-        let taken: Vec<Size> = reached.copied().collect();
-        let mut sizes = self.written.clone();
+        let reached = self.waiting.iter().take_while(|entry| entry.from() < next);
+        let taken: Vec<T> = reached.copied().collect();
+        let mut entries = self.written.clone();
         let mut added = taken.clone();
-        added.retain(|size| keep(&mut sizes, *size));
-        let ended = ended(&sizes);
-        sizes.drain(..ended);
+        added.retain(|entry| keep(&mut entries, *entry));
+        let ended = ended(&entries);
+        entries.drain(..ended);
+        let most_lines = 4 * T::MOST;
         let present = self
             .lines
-            .filter(|lines| ended == 0 && lines + added.len() <= MOST_LINES);
-        let lines = if present.is_some() { &added } else { &sizes };
+            .filter(|lines| ended == 0 && lines + added.len() <= most_lines);
+        let lines = if present.is_some() { &added } else { &entries };
         Some(Change {
-            text: lines.iter().map(line).collect(),
+            text: lines.iter().map(T::format_line).collect(),
             lines: present.unwrap_or(0) + lines.len(),
             anew: present.is_none(),
             file: self.file.clone(),
             refused: Cell::new(self.refused),
             taken,
-            sizes,
+            entries,
         })
     }
 
-    /// Takes in a change that was written. A size noted since then waits for the next write.
-    pub(super) fn commit(&mut self, change: &Change) {
-        self.waiting.retain(|size| !change.taken.contains(size));
-        self.written.clone_from(&change.sizes);
+    /// Takes in a change that was written. An entry noted since then waits for the next write.
+    pub(super) fn commit(&mut self, change: &Change<T>) {
+        self.waiting.retain(|entry| !change.taken.contains(entry));
+        self.written.clone_from(&change.entries);
         self.lines = Some(change.lines);
         self.stale = false;
         self.refused = change.refused.get();
     }
 
-    /// The sizes of the output from `from` on, the one in force there first. The last can be of
+    /// The entries of the output from `from` on, the one in force there first. The last can be of
     /// output still to come.
-    pub(super) fn since(&self, from: u64) -> Vec<Size> {
-        let mut sizes = self.all();
-        let in_force = sizes.iter().rposition(|size| size.from <= from);
-        sizes.drain(..in_force.unwrap_or(0));
-        for size in &mut sizes {
-            size.from = size.from.max(from);
+    pub(super) fn since(&self, from: u64) -> Vec<T> {
+        let mut entries = self.all();
+        let in_force = entries.iter().rposition(|entry| entry.from() <= from);
+        entries.drain(..in_force.unwrap_or(0));
+        for entry in &mut entries {
+            *entry = entry.with_from(entry.from().max(from));
         }
-        sizes
+        entries
     }
 
-    fn all(&self) -> Vec<Size> {
+    fn all(&self) -> Vec<T> {
         let mut all = self.written.clone();
-        for size in &self.waiting {
-            keep(&mut all, *size);
+        for entry in &self.waiting {
+            keep(&mut all, *entry);
         }
         all
     }
 }
 
 /// What one write of the log changes in the file.
-pub(super) struct Change {
+pub(super) struct Change<T: Note> {
     file: PathBuf,
     /// The lines to write, after the ones the file has or, `anew`, in their place.
     text: String,
     anew: bool,
     /// The lines the file has then.
     lines: usize,
-    /// The sizes the file says then.
-    sizes: Vec<Size>,
+    /// The entries the file says then.
+    entries: Vec<T>,
     /// The ones of them that waited.
-    taken: Vec<Size>,
+    taken: Vec<T>,
     /// The file refused this write or one before it.
     refused: Cell<bool>,
 }
 
-impl Change {
-    /// Writes the lines. As a record of a terminal's output they are not flushed here: after a power
-    /// loss a line can be missing, and its output is then taken to have the size before it (ADR
-    /// 0224). A file that refuses them fails nothing.
+impl<T: Note> Change<T> {
+    /// Writes the lines. As a record of a terminal's output they are not flushed here: after a
+    /// power loss a line can be missing, and its output is then taken to have the entry before it
+    /// (ADR 0224). A file that refuses them fails nothing.
     pub(super) fn write(&self) {
         if self.refused.get() || (self.text.is_empty() && !self.anew) {
             return;
@@ -202,39 +318,38 @@ impl Change {
             .and_then(|mut file| file.write_all(self.text.as_bytes()));
         if let Err(error) = written {
             self.refused.set(true);
-            log::failure("store.terminal_sizes_not_written", &error);
+            log::failure(T::NOT_WRITTEN, &error);
         }
     }
 }
 
-fn line(size: &Size) -> String {
-    format!("{} {} {}\n", size.from, size.cols, size.rows)
-}
-
-/// Adds `size` to `sizes`, in place of the ones from its offset on: a size nothing was written at
-/// is no size of the output. False when nothing changed.
-fn keep(sizes: &mut Vec<Size>, size: Size) -> bool {
-    let before = sizes.len();
-    sizes.retain(|kept| kept.from < size.from);
-    let replaced = sizes.len() < before;
-    let same = |kept: &Size| (kept.cols, kept.rows) == (size.cols, size.rows);
-    if sizes.last().is_some_and(same) {
+/// Adds `entry` to `entries`, in place of the ones from its offset on: an entry nothing was
+/// written at is no entry of the output. False when nothing changed.
+fn keep<T: Note>(entries: &mut Vec<T>, entry: T) -> bool {
+    let before = entries.len();
+    entries.retain(|kept| kept.from() < entry.from());
+    let replaced = entries.len() < before;
+    let from = entry.from();
+    if entries
+        .last()
+        .is_some_and(|kept| kept.with_from(from) == entry)
+    {
         return replaced;
     }
-    sizes.push(size);
-    if sizes.len() > limits::TERMINAL_SIZES {
-        // The oldest output kept a size for is drawn at the oldest size kept.
-        let oldest = sizes.remove(0);
-        if let Some(next) = sizes.first_mut() {
-            next.from = oldest.from;
+    entries.push(entry);
+    if entries.len() > T::MOST {
+        // The oldest output kept an entry for takes the oldest entry kept.
+        let oldest = entries.remove(0);
+        if let Some(next) = entries.first_mut() {
+            *next = next.with_from(oldest.from());
         }
     }
     true
 }
 
 /// The text of `file`. A file that is longer than any this module writes is not read.
-fn read(file: &Path) -> io::Result<String> {
-    let most = MOST_LINES * LINE_BYTES;
+fn read<T: Note>(file: &Path) -> io::Result<String> {
+    let most = 4 * T::MOST * T::LINE_BYTES;
     let mut text = String::new();
     OpenOptions::new()
         .read(true)
@@ -245,20 +360,6 @@ fn read(file: &Path) -> io::Result<String> {
         return Err(ErrorKind::FileTooLarge.into());
     }
     Ok(text)
-}
-
-/// The size a whole line holds. A line cut short holds none, and neither does one that says a size
-/// no terminal is given.
-fn parse(line: &str) -> Option<Size> {
-    let fields: Vec<&str> = line.strip_suffix('\n')?.split(' ').collect();
-    let [from, cols, rows] = fields[..] else {
-        return None;
-    };
-    let (Ok(from), Ok(cols), Ok(rows)) = (from.parse(), cols.parse(), rows.parse()) else {
-        return None;
-    };
-    let given = |cells: u16| (1..=limits::PANE_MAX_CELLS).contains(&usize::from(cells));
-    (given(cols) && given(rows)).then_some(Size { from, cols, rows })
 }
 
 #[cfg(test)]

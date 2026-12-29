@@ -179,3 +179,161 @@ fn a_damaged_record_takes_neither_the_text_before_it_nor_the_segments_after_it()
     let (at, records) = screen.read_after_damage(7, end, 100);
     assert!(at == end && records.is_empty());
 }
+
+/// Where a replay starts and ends, its bytes, and where its first size starts.
+type Tail = (u64, u64, Vec<u8>, Option<String>);
+
+async fn collect_tail(core: &mut Core, pane: &str) -> Tail {
+    let (conn, mut rx) = connect_with_marks(core);
+    drain_ready(&mut rx).await;
+    let params = json!({"paneId": pane, "from": "tail"});
+    core.stream_request(&conn, json!(1), method::PANE_STREAM_SUBSCRIBE, &params)
+        .unwrap();
+    let mut frames = Vec::new();
+    let mut done = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while !done {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "tail replay did not finish (closed={}, reading={}, queued={}, queue={})",
+            core.clients[&conn].outbox.is_closed(),
+            core.clients[&conn].replays.reading,
+            core.clients[&conn].outbox.queued(),
+            core.clients[&conn].replays.queue.len(),
+        );
+        core.apply_background();
+        core.pump_streams().unwrap();
+        tokio::task::yield_now().await;
+        for frame in drain_ready(&mut rx).await {
+            if let Frame::Json(raw) = &frame
+                && serde_json::from_slice::<Value>(raw).unwrap()["method"]
+                    == event::STREAM_REPLAY_DONE
+            {
+                done = true;
+            }
+            frames.push(frame);
+        }
+    }
+    core.disconnect(&conn).unwrap();
+    let Frame::Json(reply) = &frames[0] else {
+        panic!("expected subscribe reply first");
+    };
+    assert_eq!(serde_json::from_slice::<Value>(reply).unwrap()["id"], 1);
+    let Frame::Json(start) = &frames[1] else {
+        panic!("expected replay_start second");
+    };
+    let start: Value = serde_json::from_slice(start).unwrap();
+    assert_eq!(start["method"], event::STREAM_REPLAY_START);
+    let from_offset: u64 = start["params"]["fromOffset"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let to_offset: u64 = start["params"]["toOffset"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    let first_size = start["params"]
+        .get("sizes")
+        .and_then(|s| s.as_array())
+        .and_then(|a| a.first())
+        .and_then(|s| s["fromOffset"].as_str())
+        .map(str::to_owned);
+    let mut next = from_offset;
+    let mut bytes = Vec::new();
+    for frame in &frames[2..] {
+        if let Frame::Terminal {
+            offset,
+            bytes: chunk,
+            ..
+        } = frame
+        {
+            assert_eq!(*offset, next, "replay frames must be contiguous");
+            next += chunk.len() as u64;
+            bytes.extend_from_slice(chunk);
+        }
+    }
+    assert_eq!(next, to_offset);
+    (from_offset, to_offset, bytes, first_size)
+}
+
+fn write_past_tail(screen: &mut crate::screen::Screen, fill: u8) {
+    let chunks = (limits::TAIL_BYTES / limits::TERMINAL_PAYLOAD_BYTES) + 2;
+    for _ in 0..chunks {
+        let offset = screen.next_offset();
+        let data = vec![fill; limits::TERMINAL_PAYLOAD_BYTES];
+        screen.append_data_flushed(offset, data).unwrap();
+    }
+}
+
+/// The tail as a client gets it: before (false) and after (true) the pane is opened from its folder
+/// again, with where the kept tail starts.
+async fn tails(core: &mut Core, pane: &str, session: &std::path::Path) -> Vec<(bool, u64, Tail)> {
+    let mut tails = Vec::new();
+    for reopened in [false, true] {
+        if reopened {
+            *screen(core, pane) = crate::screen::Screen::open(session, true).unwrap();
+        }
+        let start = screen(core, pane).tail_start();
+        tails.push((reopened, start, collect_tail(core, pane).await));
+    }
+    tails
+}
+
+#[tokio::test]
+async fn tail_replay_restores_active_terminal_modes_and_drops_prelude_when_off() {
+    let root = crate::test_paths::scratch_folder("tail-modes");
+    let mut core = Core::open(&root).unwrap();
+    core.background = crate::offload::Background::inline();
+    let pane = insert_terminal_pane(&mut core, &root, "tui", false);
+    let session = root.join("sessions").join(&pane);
+    let s = screen(&mut core, &pane);
+    s.recording = true;
+    s.note_size(soyeht_store::segments::Size {
+        from: 0,
+        cols: 80,
+        rows: 24,
+    });
+    let on = b"\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[?2004h";
+    s.append_data_flushed(0, on.to_vec()).unwrap();
+    write_past_tail(s, b'a');
+    core.panes.get_mut(&pane).unwrap().stored.instance_id = Some("one".into());
+
+    for (reopened, start, (from, to, bytes, size)) in tails(&mut core, &pane, &session).await {
+        assert_eq!(from, start - on.len() as u64);
+        assert_eq!(size, Some(from.to_string()));
+        assert_eq!(&bytes[..on.len()], on);
+        assert_eq!(bytes.len() as u64, to - from);
+        assert!(bytes[on.len()..].iter().all(|&b| b == b'a'));
+        let mut parser = vt100::Parser::new(24, 80, 0);
+        parser.process(&bytes);
+        let shown = parser.screen();
+        assert!(shown.alternate_screen(), "reopened={reopened}");
+        assert!(shown.bracketed_paste(), "reopened={reopened}");
+        assert_eq!(
+            shown.mouse_protocol_mode(),
+            vt100::MouseProtocolMode::PressRelease
+        );
+        assert_eq!(
+            shown.mouse_protocol_encoding(),
+            vt100::MouseProtocolEncoding::Sgr
+        );
+    }
+    // What a replay shows has holes, so the program was asked for its whole screen.
+    let s = screen(&mut core, &pane);
+    let end = s.next_offset();
+    assert_eq!(s.redrawn, end);
+
+    let off = b"\x1b[?1049l\x1b[?1000l\x1b[?1006l\x1b[?2004l";
+    s.append_data_flushed(end, off.to_vec()).unwrap();
+    // What was switched off by the last output there is stays off over a restart.
+    let again = crate::screen::Screen::open(&session, true).unwrap();
+    assert_eq!(again.mode_prelude(again.next_offset()), None);
+    write_past_tail(screen(&mut core, &pane), b'b');
+    for (reopened, start, (from, _, bytes, _)) in tails(&mut core, &pane, &session).await {
+        assert_eq!(from, start, "reopened={reopened}");
+        assert!(bytes.iter().all(|&b| b == b'b'));
+        assert!(screen(&mut core, &pane).redrawn < start);
+    }
+}
