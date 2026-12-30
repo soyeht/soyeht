@@ -489,3 +489,28 @@ fn a_locked_text_is_read_and_copied_and_no_edit_of_the_person_changes_it() {
     input.insert("!");
     assert_eq!(input.text(), "three!");
 }
+
+#[test]
+fn utf16_offset_rounds_down_inside_a_character() {
+    let input = typed("a\u{e9}\u{1f44b}");
+    // Byte 2 is inside "é" (bytes 1..3); byte 5 is inside the emoji (bytes 3..7).
+    assert_eq!(input.units_of(&(2..5)), 1..2);
+    assert_eq!(input.units_of(&(0..99)), 0..4);
+}
+
+#[test]
+fn cancelling_a_composition_leaves_no_undo_step() {
+    let mut input = typed("a");
+    input.replace_and_mark(None, "~", None);
+    input.replace_and_mark(None, "", None);
+    assert!(!input.is_composing());
+    assert_eq!(input.text(), "a");
+    assert!(input.undo());
+    assert_eq!(input.text(), "", "undo skips the cancelled composition");
+
+    let mut input = typed("a");
+    input.replace_and_mark(None, "~", None);
+    input.replace_in_range(None, "");
+    assert!(input.undo());
+    assert_eq!(input.text(), "");
+}

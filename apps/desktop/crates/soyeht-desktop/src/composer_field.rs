@@ -7,7 +7,7 @@
 mod page;
 mod prose;
 
-use page::Laid;
+use page::{DrawnMap, Laid};
 use prose::Prose;
 pub use prose::{Looks, ProseEvent};
 
@@ -22,7 +22,7 @@ use gpui::{
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, HighlightStyle, InteractiveElement,
     IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
     ParentElement, Pixels, Render, SharedString, Styled, StyledText, TextLayout, UTF16Selection,
-    Window, canvas, combine_highlights, div, fill, point, prelude::FluentBuilder, px, rgb, size,
+    Window, canvas, div, fill, point, prelude::FluentBuilder, px, rgb, size,
 };
 use soyeht_client::{
     editor::{keys::Chord, selection::Motion},
@@ -230,6 +230,7 @@ impl ComposerField {
             Edit::Submit if self.submit_blocked => {}
             Edit::Submit => cx.emit(ComposerEvent::Submit),
             Edit::Dismiss => cx.emit(ComposerEvent::Dismiss),
+            Edit::Newline if self.secret => {}
             Edit::Newline => self.draft.insert("\n"),
             Edit::Backspace => self.draft.backspace(),
             Edit::Delete => self.draft.delete(),
@@ -304,7 +305,12 @@ impl ComposerField {
             } else if !self.refuse_pasted_files(&item, cx)
                 && let Some(text) = item.text()
             {
-                self.draft.insert(&text);
+                if self.secret {
+                    // A key copied with the end of its line would be refused, and stars hide why.
+                    self.draft.insert(&text.replace(['\r', '\n'], ""));
+                } else {
+                    self.draft.insert(&text);
+                }
             }
         }
     }
@@ -391,7 +397,7 @@ impl ComposerField {
         }
         let at = self.offset_at(event.position);
         self.draft.place(at, true);
-        self.edited(false, cx);
+        self.edited(true, cx);
         cx.notify();
     }
 
@@ -463,7 +469,7 @@ impl Render for ComposerField {
                     &looks,
                     self.secret,
                 );
-                (line, layout.map(Laid::Whole))
+                (line, layout.map(|(layout, map)| Laid::Whole(layout, map)))
             }
         };
         div()
@@ -510,14 +516,13 @@ fn line(
     palette: &Palette,
     looks: &[(Range<usize>, HighlightStyle)],
     secret: bool,
-) -> (Div, Option<TextLayout>) {
+) -> (Div, Option<(TextLayout, DrawnMap)>) {
     let block = HighlightStyle {
         background_color: Some(rgb(palette.ink).into()),
         color: Some(rgb(palette.face).into()),
         ..HighlightStyle::default()
     };
-    let text = draft.text();
-    if text.is_empty() {
+    if draft.text().is_empty() {
         // With no hint the line still has the height of one.
         let hint = if placeholder.is_empty() {
             SharedString::from(" ")
@@ -535,39 +540,13 @@ fn line(
             .child(div().text_color(rgb(palette.secondary)).child(hint));
         return (empty, None);
     }
-    let caret = draft.caret();
-    // A secret is drawn as one star for each byte, so that every offset is the same as in the text.
-    let mut shown = if secret {
-        "*".repeat(text.len())
-    } else {
-        text.to_owned()
-    };
-    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
-    if let Some(marked) = draft.marked_bytes() {
-        highlights.push((marked, composing_style(palette)));
-    }
-    if highlights.is_empty() && draft.has_selection() {
-        highlights.push((draft.selection(), selected_style(palette)));
-    } else if block_caret && highlights.is_empty() {
-        match text[caret..].chars().next() {
-            Some(next) => highlights.push((caret..caret + next.len_utf8(), block)),
-            None => {
-                shown.push(' ');
-                highlights.push((caret..caret + 1, block));
-            }
-        }
-    }
-    // The looks of prose go under the selection and the caret.
-    let highlights: Vec<_> = if looks.is_empty() {
-        highlights
-    } else {
-        combine_highlights(looks.iter().cloned(), highlights).collect()
-    };
+    let block = block_caret.then_some(block);
+    let (shown, highlights, map) = page::prepare_line(draft, palette, looks, secret, block);
     let styled = StyledText::new(shown).with_highlights(highlights);
     let layout = styled.layout().clone();
     (
         div().text_color(rgb(palette.ink)).child(styled),
-        Some(layout),
+        Some((layout, map)),
     )
 }
 

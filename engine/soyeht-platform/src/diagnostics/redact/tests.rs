@@ -282,6 +282,221 @@ fn a_json_line_break_before_a_path_ends_the_text_before_it() {
     );
     assert!(clean.starts_with(r"msg\n<path>"), "{clean}");
     assert_gone(&redactor(), r#"a\t/home/o/My Stuff/b"#, &["Stuff"]);
+    let win = redactor().redact(r#"msg\nC:\Users\other\My Projects\x.txt"#);
+    assert!(!win.contains("Projects"), "{win}");
+    assert!(win.starts_with(r"msg\n<path>"), "{win}");
+    for line in [
+        r"msg\r\nC:\Users\other\My Projects\x.txt",
+        r"msg\r\n\\server\My Share\Projects\x.txt",
+        r"msg\nmore\nC:\Users\other\My Projects\x.txt",
+    ] {
+        assert_gone(&redactor(), line, &["Projects", "x.txt"]);
+    }
+}
+
+#[test]
+fn escaped_json_and_quoted_secrets_with_blanks_are_removed() {
+    for (line, leaked) in [
+        (r#"{"body":"{\"password\":\"s3cr3t\"}"}"#, &["s3cr3t"][..]),
+        (
+            r#"{"body":"{\"passphrase\":\"correct horse battery\"}"}"#,
+            &["correct", "horse", "battery"],
+        ),
+        (
+            r#"{"body":"{\"passphrase\":\"a \\\"quoted\\\" secret\"}"}"#,
+            &["quoted", "secret"],
+        ),
+        (
+            r#"{"passphrase":"correct horse battery"}"#,
+            &["correct", "horse", "battery"],
+        ),
+        (
+            r#"{"passphrase":"a \"quoted\" secret"}"#,
+            &["quoted", "secret"],
+        ),
+        (
+            "passphrase='correct horse battery' ok",
+            &["correct", "horse", "battery"],
+        ),
+        (
+            r#"{"passphrase":"unclosed secret value"#,
+            &["unclosed", "secret", "value"],
+        ),
+        (
+            r#"{"a":"{\"b\":\"{\\\"password\\\":\\\"two words\\\",\\\"n\\\":1}\"}"}"#,
+            &["two", "words"],
+        ),
+        (
+            r#"{"password":"ends with \\","note":"kept"}"#,
+            &["ends", "with"],
+        ),
+        (
+            r#"{\"password\":\"unclosed secret"#,
+            &["unclosed", "secret"],
+        ),
+    ] {
+        assert_gone(&redactor(), line, leaked);
+    }
+    for (line, clean) in [
+        // The text around an unclosed secret ends where it ends.
+        (
+            r#"{"body":"{\"password\":\"unclosed\\","event":"auth.failed"}"#,
+            r#"{"body":"{\"password\":\"<redacted>\\","event":"auth.failed"}"#,
+        ),
+        // A quote that ends the text opens no secret.
+        (
+            r#"{"msg":"missing password: ","event":"auth.failed"}"#,
+            r#"{"msg":"missing password: ","event":"auth.failed"}"#,
+        ),
+        (
+            r#"{"event":"auth.failed","msg":"missing password: "}"#,
+            r#"{"event":"auth.failed","msg":"missing password: "}"#,
+        ),
+        (
+            r#"{"msg":"missing 'password': "}"#,
+            r#"{"msg":"missing 'password': "}"#,
+        ),
+        (
+            r#"{"msg":"missing \"password\": ","event":"auth.failed"}"#,
+            r#"{"msg":"missing \"password\": ","event":"auth.failed"}"#,
+        ),
+        (
+            r#"msg="missing password: " ok token="s3cr3t""#,
+            r#"msg="missing password: " <redacted> token="<redacted>""#,
+        ),
+        (
+            "it doesn't take passphrase='correct horse' ok",
+            "it doesn't take passphrase='<redacted>' ok",
+        ),
+    ] {
+        assert_eq!(redactor().redact(line), clean);
+    }
+    assert_eq!(
+        redactor().redact("passphrase='correct horse battery' ok"),
+        "passphrase='<redacted>' ok"
+    );
+    assert_eq!(
+        redactor().redact(r#"{"body":"{\"password\":\"x\"}"}"#),
+        r#"{"body":"{\"password\":\"<redacted>\"}"}"#
+    );
+}
+
+#[test]
+fn escapes_do_not_glue_to_secrets_addresses_or_names() {
+    for (line, leaked, prefix) in [
+        (r"msg\npassword=hunter2", "hunter2", r"msg\npassword="),
+        (r"msg\ttoken: abc123", "abc123", r"msg\ttoken: "),
+        (r"msg\\npassword=hunter2", "hunter2", r"msg\\npassword="),
+        (r"msg\rpin 123456", "123456", r"msg\rpin "),
+        (r"msg\npairing code 482913", "482913", r"msg\npairing code "),
+        (r"msg\n100.64.12.7 up", "100.64", r"msg\n<ip>"),
+        (r"msg\tfe80::1 up", "fe80", r"msg\t<ip>"),
+        (r"msg\r02:42:ac:11:00:02 up", "02:42", r"msg\r<mac>"),
+        (r"msg\nstudio.local up", "studio", r"msg\n<host>"),
+        (
+            r"msg\ndana.example logged in",
+            "dana.example",
+            r"msg\n<user>",
+        ),
+        (
+            r"msg\tDanas-Studio answered",
+            "Danas-Studio",
+            r"msg\t<host>",
+        ),
+        (
+            r"msg\rdana@example.com",
+            "dana@example.com",
+            r"msg\r<email>",
+        ),
+        (
+            r"msg\nmySecretTokenValue1234567890",
+            "mySecretToken",
+            r"msg\n<redacted>",
+        ),
+    ] {
+        let clean = assert_gone(&redactor(), line, &[leaked]);
+        assert!(clean.starts_with(prefix), "{line} -> {clean}");
+    }
+    // After two backslashes the letter may be the first of the name.
+    for (line, leaked) in [
+        (r"prefix\\token=hunter2", "hunter2"),
+        (r"\token=hunter2", "hunter2"),
+        (r"foo\\nas.local", "nas.local"),
+        (r"x\\tA1b2C3d4E5f6G7h8I9j0K1l", "A1b2"),
+        (r#"{"p":"\\\\server\\share\\file"}"#, "server"),
+        (r#"{"p":"\\\\server\\share\\file"}"#, "share"),
+    ] {
+        assert_gone(&redactor(), line, &[leaked]);
+    }
+    let uuid = r"msg\n3f2a9c1e-7b4d-4e8a-9c3b-1a2b3c4d5e6f";
+    assert_eq!(redactor().redact(uuid), uuid);
+    let plain = r#"{"event":"x","msg":"first\nsecond\nthird"}"#;
+    assert_eq!(redactor().redact(plain), plain);
+}
+
+#[test]
+fn file_urls_with_blanks_and_windows_paths_with_ntr_folders_are_removed() {
+    for (line, leaked) in [
+        (
+            "open file:///Users/other/My Projects/Secret Client/db.sqlite failed",
+            &["Projects", "Secret", "Client"][..],
+        ),
+        (
+            "open file:///home/other/Work Files/doc.txt: permission denied",
+            &["Work", "Files"],
+        ),
+        (
+            "open file:///C:/Users/other/My Docs/file.txt --flag",
+            &["Docs", "file.txt"],
+        ),
+        (
+            r#"{"u":"file:///Users/other/My Projects/a.txt"}"#,
+            &["Projects", "a.txt"],
+        ),
+        (r"open work\notes\x.txt", &["work", "notes", "x.txt"]),
+        (r"open work\temp\x.txt", &["work", "temp", "x.txt"]),
+        (r"open work\readme\x.txt", &["work", "readme", "x.txt"]),
+        (r"open work\\notes\\x.txt", &["work", "notes", "x.txt"]),
+        (r"open work\\temp\\readme.txt", &["work", "temp", "readme"]),
+        (r"open a\b\notes", &["notes"]),
+    ] {
+        assert_gone(&redactor(), line, leaked);
+    }
+    assert_eq!(
+        redactor().redact("open file:///home/other/Work Files/doc.txt: permission denied"),
+        "open <url>: permission denied"
+    );
+    assert_eq!(
+        redactor().redact("open file:///C:/Users/other/My Docs/file.txt --flag"),
+        "open <url> --flag"
+    );
+}
+
+#[test]
+fn a_backslash_before_a_closing_quote_hides_no_later_secret() {
+    for (line, leaked) in [
+        (
+            r#"{"a":"\\","password":"!my secret"}"#,
+            &["my", "secret"][..],
+        ),
+        (
+            r#"{"body":"{\"a\":\"\\\\\",\"password\":\"!secret\"}"}"#,
+            &["secret"],
+        ),
+        (
+            r#"{"body":"msg\\nC:\\\\Users\\\\other\\\\My Projects\\\\x.txt"}"#,
+            &["other", "Projects", "x.txt"],
+        ),
+        (
+            r#"{"body":"msg\\nfile:///Users/other/My Projects/x.txt"}"#,
+            &["other", "Projects", "x.txt"],
+        ),
+    ] {
+        assert_gone(&redactor(), line, leaked);
+    }
+    let line = r#"{"body":"{\"msg\":\"missing password: \",\"event\":\"auth.failed\"}"}"#;
+    let clean = redactor().redact(line);
+    assert!(clean.contains(r#"password: \"#), "{clean}");
 }
 
 #[test]
