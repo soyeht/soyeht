@@ -485,4 +485,36 @@ class BoardTest {
         state.clear()
         assertFalse(state.holdWhileResuming(Overview(Link.Connecting, emptyList(), null)))
     }
+
+    @Test
+    fun connected_is_true_only_when_the_link_is_connected_and_false_while_paused() {
+        val state = ComputerState()
+        assertFalse(state.connected)
+        val workspace = WorkspaceRow("w1", "One", listOf(pane("p1", PaneKind.AGENT)))
+        val connected = Overview(Link.Connected, listOf(workspace), problem = null)
+        state.applyOverview(connected)
+        assertTrue(state.connected)
+
+        state.pause()
+        assertFalse(state.connected)
+
+        state.applyOverview(Overview(Link.Disconnected("lost"), emptyList(), null))
+        assertFalse(state.connected)
+    }
+
+    @Test
+    fun writing_notice_stays_while_the_pane_is_shown_and_is_ignored_when_hidden() {
+        val state = ComputerState()
+        state.data["p1"] = PaneData()
+        state.present(setOf("p1"))
+        state.setWritingNotice("p1", "The writing could not be read.")
+        assertEquals("The writing could not be read.", state.data["p1"]?.writingNotice)
+
+        // Clearing always works; setting a notice for a pane off screen does nothing.
+        state.setWritingNotice("p1", null)
+        assertNull(state.data["p1"]?.writingNotice)
+        state.present(emptySet())
+        state.setWritingNotice("p1", "The writing could not be read.")
+        assertNull(state.data["p1"]?.writingNotice)
+    }
 }

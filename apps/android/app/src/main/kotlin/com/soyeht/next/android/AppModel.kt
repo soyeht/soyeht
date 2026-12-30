@@ -28,7 +28,6 @@ import uniffi.soyeht_android.KeyPress
 import uniffi.soyeht_android.Listener
 import uniffi.soyeht_android.PairingListener
 import uniffi.soyeht_android.ApprovalCode
-import uniffi.soyeht_android.Link
 import uniffi.soyeht_android.Overview
 import uniffi.soyeht_android.PaneKind
 import uniffi.soyeht_android.WorkspaceRow
@@ -229,6 +228,10 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     val overview: Overview?
         get() = computer.overview
 
+    /** Whether the computer is connected: actions that talk to it wait until it is. */
+    internal val connected: Boolean
+        get() = computer.connected
+
     /** The usage ring of every provider the engine meters: the rings of the app rail. */
     val rings: List<UsageGauge>
         get() = computer.rings
@@ -405,6 +408,9 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     /** What a pane on screen shows of itself. */
     fun data(paneId: String): PaneData = computer.data.getOrPut(paneId) { PaneData() }
+
+    internal fun setWritingNotice(paneId: String, notice: String?) =
+        computer.setWritingNotice(paneId, notice)
 
     /** The panes the shell draws now: only they are read from the core, which is every redraw's work. */
     fun present(paneIds: Set<String>, owner: Any = computer) {
@@ -601,6 +607,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     /** The harness menu of a pane opens: it lists what the engine has now and is kept current while it is open. */
     fun openHarnessMenu(paneId: String) {
+        if (!connected) return
         computer.choosingHarness = paneId
         core.use {
             it.loadHarnesses(false)
@@ -614,15 +621,22 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     }
 
     /** "Check agents again": the engine reads the machine's environment afresh. */
-    fun rescanHarnesses() = useCore { it.loadHarnesses(true) }
+    fun rescanHarnesses() {
+        if (!connected) return
+        useCore { it.loadHarnesses(true) }
+    }
 
     /** Chooses a value of the model, effort or permission menu. */
-    fun choose(paneId: String, configId: String, value: String) =
+    fun choose(paneId: String, configId: String, value: String) {
+        if (!connected) return
         useCore { it.chooseOption(paneId, configId, value) }
+    }
 
     /** Restarts the pane on another harness, handing the conversation over. The core refuses a switch that may not start. */
-    fun switchHarness(paneId: String, harnessId: String) =
+    fun switchHarness(paneId: String, harnessId: String) {
+        if (!connected) return
         useCore { it.switchHarness(paneId, harnessId) }
+    }
 
     fun type(paneId: String, text: String) = useCore { it.typeText(paneId, text) }
 
@@ -665,15 +679,17 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     }
 
     fun prompt(paneId: String) {
+        if (!connected) return
         val text = drafts[paneId].text
         if (text.isNotBlank() && core.use { it.sendPrompt(paneId, text) } == true) {
             drafts.clear(paneId)
+            setWritingNotice(paneId, null)
         }
     }
 
     fun answer(paneId: String, requestId: String, optionId: String) {
         // The question stays, to be answered once the computer is there to hear it.
-        if (overview?.link != Link.Connected) return
+        if (!connected) return
         core.use { it.answerPermission(paneId, requestId, optionId) } ?: return
         // The question is shown as answered at once, before the computer says anything.
         refresh()

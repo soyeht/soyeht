@@ -33,6 +33,8 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
     }
 
     var overview: Overview? by mutableStateOf(null)
+    val connected: Boolean
+        get() = overview?.link == Link.Connected
     var rings: List<UsageGauge> by mutableStateOf(emptyList())
     var workspaceId: String? by persisted(KEY_WORKSPACE, { it as? String })
     var phoneWorkspaceId: String? by persisted(KEY_PHONE_WORKSPACE, { it as? String })
@@ -66,6 +68,10 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
         // While the app connects again nothing could fill them anew.
         if (shown.isNotEmpty() && !resuming) data.keys.retainAll(shown)
         return changed
+    }
+
+    fun setWritingNotice(paneId: String, notice: String?) {
+        if (notice == null || paneId in shown) data[paneId]?.writingNotice = notice
     }
 
     fun selectWorkspace(id: String) {
