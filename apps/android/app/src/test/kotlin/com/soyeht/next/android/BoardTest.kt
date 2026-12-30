@@ -24,6 +24,23 @@ import uniffi.soyeht_android.WorkspaceRow
 
 class BoardTest {
     @Test
+    fun the_tablet_layout_needs_the_width_and_the_height_of_a_pane() {
+        assertTrue(Board.isTablet(width = Board.TABLET_WIDTH, screenHeight = Board.MIN_PANE_HEIGHT))
+        assertFalse(Board.isTablet(width = 640f, screenHeight = 336f))
+        assertFalse(Board.isTablet(width = 360f, screenHeight = 640f))
+    }
+
+    @Test
+    fun a_question_takes_the_room_of_the_composer_in_a_low_pane_until_the_person_writes() {
+        val low = Board.MIN_PANE_HEIGHT - 1f
+        assertTrue(Board.showComposer(low, questionWaiting = false, writesAnyway = false))
+        assertFalse(Board.showComposer(low, questionWaiting = true, writesAnyway = false))
+        assertTrue(Board.showComposer(low, questionWaiting = true, writesAnyway = true))
+        val tall = Board.MIN_PANE_HEIGHT
+        assertTrue(Board.showComposer(tall, questionWaiting = true, writesAnyway = false))
+    }
+
+    @Test
     fun a_portrait_screen_stacks_the_panes() {
         val plan = Board.plan(count = 2, width = 900f, screenHeight = 1300f, portrait = true)
         assertEquals(1, plan.columns)

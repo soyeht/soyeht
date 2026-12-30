@@ -602,7 +602,11 @@ impl Core {
             .get(pane_id)
             .ok_or_else(|| errors::internal("Task pane disappeared"))?;
         let old_state = self.agent_state(pane_id)?;
-        if existing.stored.pane.state != PaneState::Idle || !old_state.has_finished_turn {
+        if existing.stored.pane.state != PaneState::Idle
+            || old_state.phase != crate::agents::state::Phase::Ready
+            || old_state.active.is_some()
+            || old_state.session_id.is_none()
+        {
             return Ok(false);
         }
         let preset = self.effective_task_preset(task, Some(pane_id))?;
@@ -764,6 +768,7 @@ mod unowned;
 mod worktree_step;
 
 pub(crate) use retry::DispatchRetries;
+pub(super) use unowned::release_pane_of_taken_back;
 
 #[cfg(test)]
 mod tests;
