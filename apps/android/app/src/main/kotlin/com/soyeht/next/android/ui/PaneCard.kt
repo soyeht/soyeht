@@ -93,16 +93,31 @@ private fun PaneHeader(model: AppModel, row: PaneRow) {
         horizontalArrangement = Arrangement.spacedBy(PaneInterior.rowSpacing.dp),
     ) {
         StateDot(row.dot)
-        Text(row.name, color = roles.ink, fontWeight = FontWeight.ExtraBold, fontSize = metrics.paneBody.sp, maxLines = 1)
-        Text(
-            subtitle,
-            color = roles.secondary,
-            fontFamily = Faces.mono,
-            fontSize = metrics.paneMonoSmall.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Row(
+            Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PaneInterior.rowSpacing.dp),
+        ) {
+            Text(
+                row.name,
+                color = roles.ink,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = metrics.paneBody.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    subtitle,
+                    color = roles.secondary,
+                    fontFamily = Faces.mono,
+                    fontSize = metrics.paneMonoSmall.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         if (row.kind == PaneKind.AGENT) {
             Text(
                 row.stateTitle,
@@ -120,7 +135,10 @@ private fun PaneHeader(model: AppModel, row: PaneRow) {
                     color = roles.accent,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = metrics.paneMonoSmall.sp,
-                    modifier = Modifier.clickable(onClickLabel = "Refresh screen", onClick = refresh::fullRefresh).padding(PaneInterior.tightSpacing.dp),
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clickable(onClickLabel = "Refresh screen", onClick = refresh::fullRefresh)
+                        .padding(PaneInterior.tightSpacing.dp),
                 )
             }
         }
