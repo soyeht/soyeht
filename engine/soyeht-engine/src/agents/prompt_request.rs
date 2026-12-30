@@ -43,13 +43,13 @@ pub(crate) fn prompt(
     let method = method::PANE_PROMPT;
     let caller = Caller::of(core, connection, method, params)?;
     if files.is_empty() {
-        return queue(core, caller, params, &files).map(Outcome::Reply);
+        return queue(core, connection, caller, params, &files).map(Outcome::Reply);
     }
     if let Some(result) = core.repeated_mutation(connection, method, params)? {
         return Ok(Outcome::Reply(result));
     }
     // What refuses the message now does so before a byte is written.
-    prepare(core, params, &files)?;
+    prepare(core, connection, params, &files)?;
     let job = format!("agent.prompt_files:{connection}");
     if !core.background.accepts(&job) {
         return Err(errors::pane_busy(
@@ -60,7 +60,11 @@ pub(crate) fn prompt(
     let answer = Answer::default();
     let end = answer.clone();
     let wait = core.hooks.prompt_files_wait().unwrap_or(FILES_WAIT);
-    let (hooks, params) = (Arc::clone(&core.hooks), params.clone());
+    let (hooks, params, client) = (
+        Arc::clone(&core.hooks),
+        params.clone(),
+        connection.to_owned(),
+    );
     core.background.run_alone(&job);
     core.spawn_prompt_background(
         job.clone(),
@@ -79,8 +83,9 @@ pub(crate) fn prompt(
             }
         },
         move |core, written| {
-            let result = written
-                .and_then(|(claim, files)| settle(core, caller, &params, &files, claim, &end));
+            let result = written.and_then(|(claim, files)| {
+                settle(core, &client, caller, &params, &files, claim, &end)
+            });
             end.give(result);
             Ok(())
         },
@@ -117,6 +122,7 @@ fn answered(answer: &Answer) -> Result<Outcome> {
 /// The files are on the disk: queues the message, unless it was refused meanwhile or is now.
 fn settle(
     core: &mut Core,
+    connection: &str,
     caller: Caller,
     params: &Value,
     files: &[PreparedAttachment],
@@ -125,7 +131,7 @@ fn settle(
 ) -> Result<Value> {
     let result = answer
         .given()
-        .unwrap_or_else(|| queue(core, caller, params, files));
+        .unwrap_or_else(|| queue(core, connection, caller, params, files));
     if result.is_ok() {
         claim.keep();
         return result;
@@ -148,18 +154,24 @@ fn settle(
 
 fn queue(
     core: &mut Core,
+    connection: &str,
     caller: Caller,
     params: &Value,
     files: &[PreparedAttachment],
 ) -> Result<Value> {
-    let (saved, state, changes, result) = prepare(core, params, files)?;
+    let (saved, state, changes, result) = prepare(core, connection, params, files)?;
     let mutation = core.commit_agent_as(saved, state, changes, Some(caller), result)?;
+    if !mutation.repeated && origin_of(params)? == PromptOrigin::Human {
+        let pane = errors::param_str(params, "paneId")?;
+        super::draft::set_client_draft(core, connection, pane, false, 0);
+    }
     Ok(mutation.result)
 }
 
 /// The pane with the message in its queue, or why it takes none.
 fn prepare(
     core: &Core,
+    connection: &str,
     params: &Value,
     files: &[PreparedAttachment],
 ) -> Result<(StoredPane, State, Changes, Value)> {
@@ -176,9 +188,9 @@ fn prepare(
     };
     let origin = origin_of(params)?;
     if origin == PromptOrigin::Human {
-        // Sending the composer's text ends its draft in the same
+        // Sending the composer's text ends this client's draft in the same
         // commit, so held agent messages follow it, never precede it.
-        state.draft_until_ms = 0;
+        state.draft_until_ms = super::draft::other_until(core, connection, pane, core.now_ms());
     }
     let attachments: Vec<PromptAttachment> =
         files.iter().map(|file| file.attachment.clone()).collect();
@@ -228,7 +240,15 @@ mod tests {
         let claim = core.agents.staging().claim(&files);
         claim.write(&files).unwrap();
 
-        let result = settle(&mut core, caller, &params, &files, claim, answer);
+        let result = settle(
+            &mut core,
+            &connection,
+            caller,
+            &params,
+            &files,
+            claim,
+            answer,
+        );
 
         let queued = core.agent_state(PANE).unwrap().queue.len();
         let there = path.exists();
@@ -259,12 +279,12 @@ mod tests {
         let (mut core, directory) = test_panes::core_with_agent(&[]);
         let (connection, _receiver) = test_panes::handshaken_connection(&mut core);
         let ready_params = json!({"paneId":"agent","text":"hello","idempotencyKey":"while-ready"});
-        let (_, _, ready_changes, _) = prepare(&core, &ready_params, &[]).unwrap();
+        let (_, _, ready_changes, _) = prepare(&core, &connection, &ready_params, &[]).unwrap();
         assert!(ready_changes.clear_attention);
 
         core.fail_agent("agent", "The agent crashed").unwrap();
         let params = json!({"paneId":"agent","text":"retry later","idempotencyKey":"after-stop"});
-        let (_, _, stopped_changes, _) = prepare(&core, &params, &[]).unwrap();
+        let (_, _, stopped_changes, _) = prepare(&core, &connection, &params, &[]).unwrap();
         assert!(!stopped_changes.clear_attention);
 
         let outcome = prompt(&mut core, &connection, &params, Vec::new()).unwrap();

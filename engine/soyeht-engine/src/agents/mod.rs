@@ -90,7 +90,7 @@ use soyeht_store::{
     database::{Change, Mutation},
 };
 use state::State;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use uuid::Uuid;
 
 pub struct Running {
@@ -102,6 +102,8 @@ pub struct Running {
     /// The folder its files are held to, once it asked for one.
     folder: Option<std::sync::Arc<filesystem::Folder>>,
     prompt_files: Option<prompt_files::Read>,
+    /// Until when each connected client's unsent draft holds this pane (`agents::draft`).
+    pub(crate) draft_holders: BTreeMap<String, i64>,
 }
 impl Running {
     pub fn new(state: State) -> Self {
@@ -112,6 +114,7 @@ impl Running {
             files_under_way: None,
             folder: None,
             prompt_files: None,
+            draft_holders: BTreeMap::new(),
         }
     }
 }
@@ -506,6 +509,7 @@ impl Core {
                 running.files_under_way = None;
                 running.folder = None;
                 running.prompt_files = None;
+                running.draft_holders.clear();
             }
             running
                 .idle
