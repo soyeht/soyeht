@@ -183,6 +183,7 @@ struct NewPaneSheet: View {
             modeSwitch(horizontal: true)
             modeSwitch(horizontal: false)
           }
+          .overlayShortcut(NewPaneForm.modeSwitchShortcut) { toggleMode() }
           .frame(
             maxWidth: .infinity,
             minHeight: PaneLayoutContentMetrics.newPaneCompactFooterHeight,
@@ -224,16 +225,19 @@ struct NewPaneSheet: View {
   }
 
   @ViewBuilder private func modeSwitch(horizontal: Bool) -> some View {
+    let title = mode == .agent ? "Open a terminal" : "Open an agent"
     let content = Group {
       Text(mode == .agent ? "Prefer the command line?" : "Prefer a structured agent?")
         .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
         .foregroundStyle(MacTheme.muted)
-      Button(action: toggleMode) {
-        Label(
-          mode == .agent ? "Open a terminal" : "Open an agent",
-          systemImage: mode == .agent ? "terminal" : "cpu")
+      Button {
+        toggleMode()
+        showsAgentPicker = mode == .agent
+      } label: {
+        Label(title, systemImage: mode == .agent ? "terminal" : "cpu")
       }
       .buttonStyle(.paneSecondary)
+      .help("\(title) (⌘⇧M)")
     }
     if horizontal {
       HStack(spacing: MacTheme.Space.x10) { content }
@@ -242,11 +246,14 @@ struct NewPaneSheet: View {
     }
   }
 
+  /// The shortcut goes on to the message; the button opens the list of agents first.
   private func toggleMode() {
     mode = mode == .agent ? .terminal : .agent
     if mode == .agent {
-      showsAgentPicker = true
       asksForPrompt = true
+    } else {
+      showsAgentPicker = false
+      promptFocused = false
     }
   }
 

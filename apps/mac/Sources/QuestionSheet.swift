@@ -1,3 +1,4 @@
+import AppKit
 import SoyehtClient
 import SwiftUI
 
@@ -80,7 +81,7 @@ private struct QuestionSheet: View {
   }
 
   private func give(_ choice: QuestionPresentation.Answer) {
-    guard answering.begin() else { return }
+    guard !NSEvent.currentIsRepeatedReturn, answering.begin() else { return }
     Task {
       await answer(choice)
       answering.end()
