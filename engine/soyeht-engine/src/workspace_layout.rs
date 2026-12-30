@@ -637,4 +637,37 @@ mod tests {
         let without_agent = closing_pane(&layout, "agent", &[]).unwrap();
         assert!(without_agent["tree"].get("companion").is_none());
     }
+
+    #[test]
+    fn setting_layout_of_a_closed_workspace_returns_not_found() {
+        let (mut core, root) = crate::test_panes::core_with_agent(&[]);
+        let (conn, _rx) = crate::test_panes::handshaken_connection(&mut core);
+        let ws = core.panes["agent"].stored.pane.workspace_id.clone();
+        core.workspace_edit(
+            &conn,
+            soyeht_protocol::method::WORKSPACE_CLOSE,
+            &json!({"workspaceId": ws, "idempotencyKey": "close-ws"}),
+        )
+        .unwrap();
+
+        let err = core
+            .workspace_layout_set(
+                &conn,
+                &json!({
+                    "workspaceId": ws,
+                    "layout": {
+                        "version": CURRENT_VERSION,
+                        "mode": "custom",
+                        "tree": {"paneId": "agent", "kind": "agent"}
+                    },
+                    "idempotencyKey": "set-layout"
+                }),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(err, crate::errors::Error::NotFound(_)),
+            "expected not found, got {err:?}"
+        );
+        crate::test_paths::remove_after(core, root);
+    }
 }

@@ -35,14 +35,15 @@ impl State {
         held(self.draft_until_ms, now_ms)
     }
 
-    /// Applies a report of the person's draft. Whether what clients see changes.
-    pub(crate) fn report_draft(&mut self, active: bool, now_ms: i64) -> bool {
+    /// Applies the pane's next draft deadline. Whether what clients see changes.
+    pub(super) fn set_draft_until(&mut self, until_ms: i64, now_ms: i64) -> bool {
+        let active = until_ms != 0;
         let told = if active {
             held(self.draft_until_ms, now_ms)
         } else {
             self.draft_until_ms != 0
         };
-        self.draft_until_ms = if active { now_ms + HOLD_MS } else { 0 };
+        self.draft_until_ms = until_ms;
         told != active
     }
 
@@ -113,6 +114,54 @@ fn expire_hold(core: &mut Core, pane: &str) -> Result<()> {
     // A process that is gone is recovered and a failure of this pane alone stops it, as in its
     // poll.
     core.settle_agent_poll(pane, ended)
+}
+
+/// The latest running draft deadline of the connected clients other than `exclude` for `pane`,
+/// or 0 when none holds one.
+pub(super) fn other_until(core: &Core, exclude: &str, pane: &str, now_ms: i64) -> i64 {
+    core.agents
+        .get(pane)
+        .into_iter()
+        .flat_map(|running| running.draft_holders.iter())
+        .filter(|(id, _)| id.as_str() != exclude && core.clients.contains_key(id.as_str()))
+        .map(|(_, &until)| until)
+        .filter(|&until| held(until, now_ms))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The pane's next draft deadline for `connection` reporting `active` at `now_ms`.
+pub(super) fn next_until(
+    core: &Core,
+    connection: &str,
+    pane: &str,
+    active: bool,
+    now_ms: i64,
+) -> i64 {
+    if active {
+        now_ms + HOLD_MS
+    } else {
+        other_until(core, connection, pane, now_ms)
+    }
+}
+
+/// Records `connection`'s own draft state for `pane`: held until `now_ms + HOLD_MS`, or ended.
+pub(super) fn set_client_draft(
+    core: &mut Core,
+    connection: &str,
+    pane: &str,
+    active: bool,
+    now_ms: i64,
+) {
+    if let Some(running) = core.agents.get_mut(pane) {
+        if active {
+            running
+                .draft_holders
+                .insert(connection.to_owned(), now_ms + HOLD_MS);
+        } else {
+            running.draft_holders.remove(connection);
+        }
+    }
 }
 
 /// Keeps the deadline of a hold that clients already see, or of none: nothing to store.
