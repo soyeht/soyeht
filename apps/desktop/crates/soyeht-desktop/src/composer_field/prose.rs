@@ -84,10 +84,6 @@ fn advance_key(keystroke: &Keystroke) -> Option<ProseEvent> {
 pub(super) struct Prose {
     /// The parts of a text that have a look.
     looks: fn(&str, &Palette) -> Looks,
-    /// The scroll of the pane around the field, which follows the caret.
-    scroll: ScrollHandle,
-    /// The caret moved: the pane around the field is scrolled to it once it is laid out.
-    reveal: bool,
     /// The looks of the text last drawn, with what they were made for.
     drawn: Option<(u64, Looks)>,
     /// The text is the page of a screenplay: the style of each of its lines.
@@ -96,7 +92,7 @@ pub(super) struct Prose {
     remote: bool,
 }
 
-/// Where the pane around a field of prose scrolls to, to show the caret.
+/// Where the scroll around a field moves to show the caret.
 pub(super) struct Reveal {
     scroll: ScrollHandle,
     /// The caret, in the window, and the height of its line.
@@ -105,10 +101,14 @@ pub(super) struct Reveal {
 }
 
 impl Reveal {
-    /// Scrolls the least that brings the caret's line into the pane, with a line of room.
+    /// Scrolls the least that brings the caret's line into the view, with a line of room when it
+    /// fits.
     pub(super) fn apply(self, window: &mut Window) {
         let view = self.scroll.bounds();
-        let (top, bottom) = (view.top() + self.line, view.bottom() - self.line);
+        let margin = self
+            .line
+            .min(((view.size.height - self.line) * 0.5).max(px(0.0)));
+        let (top, bottom) = (view.top() + margin, view.bottom() - margin);
         let shift = if self.at.y < top {
             top - self.at.y
         } else if self.at.y + self.line > bottom {
@@ -117,13 +117,22 @@ impl Reveal {
             return;
         };
         let offset = self.scroll.offset();
-        self.scroll
-            .set_offset(point(offset.x, (offset.y + shift).min(px(0.0))));
+        let min_y = -self.scroll.max_offset().y;
+        let next = (offset.y + shift).clamp(min_y, px(0.0));
+        if next == offset.y {
+            return;
+        }
+        self.scroll.set_offset(point(offset.x, next));
         window.refresh();
     }
 }
 
 impl ComposerField {
+    /// The scroll handle that follows the caret of this field, created on first use.
+    pub(crate) fn scroll_handle(&mut self) -> ScrollHandle {
+        self.scroll.get_or_insert_with(ScrollHandle::new).clone()
+    }
+
     /// A field for prose: `looks` says which parts of a text have a look, and `scroll` is the
     /// scroll of the pane around the field.
     pub fn prose(
@@ -133,10 +142,9 @@ impl ComposerField {
         cx: &mut Context<Self>,
     ) -> Self {
         Self {
+            scroll: Some(scroll),
             prose: Some(Prose {
                 looks,
-                scroll,
-                reveal: false,
                 drawn: None,
                 page: None,
                 remote: false,
@@ -246,11 +254,13 @@ impl ComposerField {
         (anchor, head)
     }
 
-    /// Tells the pane that owns a field of prose that the text or the selection changed, and
-    /// scrolls to the caret.
+    /// Tells a scrolling field to reveal the caret, and a prose field's owner that the text or
+    /// selection changed.
     pub(super) fn edited(&mut self, reveal: bool, cx: &mut Context<Self>) {
-        if let Some(prose) = &mut self.prose {
-            prose.reveal |= reveal;
+        if self.scroll.is_some() {
+            self.reveal |= reveal;
+        }
+        if self.prose.is_some() {
             cx.emit(if self.draft.take_refused() {
                 ProseEvent::Refused
             } else {
@@ -340,15 +350,15 @@ impl ComposerField {
         Some((Bounds::new(origin, size(width, height)), self.palette.ink))
     }
 
-    /// What the paint of a field of prose does when the caret moved: show it.
+    /// What the paint of a scrolling field does when the caret moved: show it.
     pub(super) fn take_reveal(&mut self) -> Option<Reveal> {
-        let prose = self.prose.as_mut()?;
-        if !std::mem::take(&mut prose.reveal) {
+        let scroll = self.scroll.as_ref()?;
+        if !std::mem::take(&mut self.reveal) {
             return None;
         }
         let layout = self.layout.as_ref()?;
         Some(Reveal {
-            scroll: prose.scroll.clone(),
+            scroll: scroll.clone(),
             at: layout.position_for_index(self.draft.caret())?,
             line: layout.line_height(),
         })
@@ -508,6 +518,7 @@ mod tests {
             cx.new(|cx| ComposerField::prose(palette, |_, _| Vec::new(), ScrollHandle::new(), cx));
         field.update(cx, |field, cx| {
             field.insert("one\ntwo\nthree", cx);
+            field.reveal = false;
             field.dragging = true;
             field.drag_to(
                 &MouseMoveEvent {
@@ -518,7 +529,79 @@ mod tests {
             );
         });
         cx.read(|cx| {
-            assert!(field.read(cx).prose.as_ref().is_some_and(|p| p.reveal));
+            assert!(field.read(cx).reveal);
+        });
+    }
+
+    #[gpui::test]
+    fn pasting_many_lines_scrolls_composer_keeping_send_and_caret_in_view(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::{theme::composer, workbench::machines::testing};
+        use gpui::ClipboardItem;
+
+        let workbench = testing::agent_window(cx);
+        let field = workbench.update(cx, |this, cx| {
+            let pane_id = this.state.panes()[0].pane_id.clone();
+            this.composer_field(&pane_id, cx)
+        });
+        let handle = cx.update(|cx| {
+            cx.windows().into_iter().next().unwrap_or_else(|| {
+                cx.open_window(gpui::WindowOptions::default(), |_, _| workbench.clone())
+                    .unwrap()
+                    .into()
+            })
+        });
+        let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+        };
+
+        // Short text keeps its single-line height with no scrolling.
+        field.update(&mut visual, |field, cx| field.insert("hello", cx));
+        draw(&mut visual);
+        let short_height = visual.read(|cx| {
+            let field = field.read(cx);
+            let scroll = field.scroll.as_ref().unwrap();
+            let bounds = field.bounds.unwrap();
+            assert_eq!(scroll.max_offset().y, px(0.0));
+            assert!((scroll.bounds().size.height - bounds.size.height).abs() <= px(1.0));
+            scroll.bounds().size.height
+        });
+
+        // Pasting 200 lines caps the composer, keeps Send in the window, and reveals the caret.
+        let many = (1..=200)
+            .map(|n| format!("line {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        visual.write_to_clipboard(ClipboardItem::new_string(many));
+        field.update(&mut visual, |field, cx| {
+            field.clear(cx);
+            field.paste(cx);
+            field.edited(true, cx);
+            cx.notify();
+        });
+        draw(&mut visual);
+        draw(&mut visual);
+
+        let window_height = workbench.read_with(&visual, |this, _| this.window.height);
+        visual.read(|cx| {
+            let field = field.read(cx);
+            let scroll = field.scroll.as_ref().unwrap();
+            let view = scroll.bounds();
+            let layout = field.layout.as_ref().unwrap();
+            let line = layout.line_height();
+            let caret = layout.position_for_index(field.draft.caret()).unwrap();
+            assert!(view.size.height > short_height);
+            assert!(view.size.height <= line * 6.0 + line);
+            assert!(scroll.offset().y < px(0.0));
+            let send_bottom = view.bottom() + px(composer::ROW_SPACING + composer::CONTROL_HEIGHT);
+            assert!(
+                send_bottom <= px(window_height),
+                "{send_bottom:?} > {window_height}"
+            );
+            assert!(caret.y >= view.top() && caret.y + line <= view.bottom() + px(1.0));
         });
     }
 }

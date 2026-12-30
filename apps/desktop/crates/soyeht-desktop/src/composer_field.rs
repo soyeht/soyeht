@@ -21,8 +21,8 @@ use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, Div, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, HighlightStyle, InteractiveElement,
     IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, Render, SharedString, Styled, StyledText, TextLayout, UTF16Selection,
-    Window, canvas, div, fill, point, prelude::FluentBuilder, px, rgb, size,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, StyledText, TextLayout,
+    UTF16Selection, Window, canvas, div, fill, point, prelude::FluentBuilder, px, rgb, size,
 };
 use soyeht_client::{
     editor::{keys::Chord, selection::Motion},
@@ -62,6 +62,10 @@ pub struct ComposerField {
     completing: bool,
     /// Return is held off while files are being prepared for this composer.
     submit_blocked: bool,
+    /// The scroll of the pane or box around the field, which follows the caret.
+    scroll: Option<ScrollHandle>,
+    /// The caret moved: the scroll around the field reveals it once laid out.
+    reveal: bool,
     prose: Option<Prose>,
     /// The line holds a secret (an API key): it is drawn as stars and never copied out.
     secret: bool,
@@ -128,6 +132,8 @@ impl ComposerField {
             dragging: false,
             completing: false,
             submit_blocked: false,
+            scroll: None,
+            reveal: false,
             prose: None,
             secret: false,
             takes_attachments: false,
@@ -154,6 +160,7 @@ impl ComposerField {
     pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
         self.draft.insert(text);
         self.goal_x = None;
+        self.reveal |= self.scroll.is_some();
         cx.notify();
     }
 
@@ -170,9 +177,7 @@ impl ComposerField {
     /// Puts `text` in place of everything written, the caret after it.
     pub fn replace(&mut self, text: &str, cx: &mut Context<Self>) {
         self.draft.select_all();
-        self.draft.insert(text);
-        self.goal_x = None;
-        cx.notify();
+        self.insert(text, cx);
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
