@@ -29,10 +29,15 @@ struct EditorProjectPanel: View {
             if case .create(let parent, let kind) = editing, parent == EditorProjectTree.root {
               nameField(depth: 0, folder: kind == .directory)
             }
-            ForEach(tree.rows) { row in
-              rowView(row)
-              if case .create(let parent, let kind) = editing, parent == row.node.path {
-                nameField(depth: row.depth + 1, folder: kind == .directory)
+            ForEach(tree.displayRows) { item in
+              switch item {
+              case .entry(let row):
+                rowView(row)
+                if case .create(let parent, let kind) = editing, parent == row.node.path {
+                  nameField(depth: row.depth + 1, folder: kind == .directory)
+                }
+              case .truncated(_, let depth):
+                truncatedRow(depth: depth)
               }
             }
           }
@@ -113,6 +118,19 @@ struct EditorProjectPanel: View {
       .overlay(EditorMiddleClickArea { open(row.node, preview: false) })
       .contextMenu { menu(for: row.node) }
     }
+  }
+
+  private func truncatedRow(depth: Int) -> some View {
+    HStack(spacing: MacTheme.Space.x4) {
+      Spacer().frame(width: EditorProjectMetrics.indent)
+      Text(EditorProjectTree.truncatedMessage)
+        .font(MacTheme.ui(MacTheme.TypeScale.micro))
+        .foregroundStyle(MacTheme.muted)
+        .lineLimit(1).truncationMode(.tail)
+      Spacer(minLength: 0)
+    }
+    .padding(.leading, CGFloat(depth) * EditorProjectMetrics.indent)
+    .padding(.horizontal, MacTheme.Space.x6).frame(height: EditorProjectMetrics.rowHeight)
   }
 
   @ViewBuilder private func menu(for node: EditorProjectTree.Node) -> some View {
@@ -200,7 +218,8 @@ struct EditorProjectPanel: View {
   }
 
   private func commitName() {
-    let name = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+    let typed = draftName
+    let name = typed.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let edit = editing, !name.isEmpty else {
       editing = nil
       return
@@ -217,8 +236,7 @@ struct EditorProjectPanel: View {
             try await client.openEditorFile(workspaceId: workspaceId, path: entry.path)
           }
         case .rename(let path):
-          let target = EditorProjectTree.join(EditorProjectTree.parent(of: path), name)
-          guard target != path else { return }
+          guard let target = EditorProjectTree.renameTarget(for: path, to: typed) else { return }
           try await client.renameProjectEntry(workspaceId: workspaceId, from: path, to: target)
         }
       } catch { client.problem = error.localizedDescription }
