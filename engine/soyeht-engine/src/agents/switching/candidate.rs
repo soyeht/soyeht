@@ -159,11 +159,10 @@ impl Core {
         candidate: &mut Candidate,
         requested: Vec<(String, String)>,
     ) -> Result<bool> {
-        if requested.is_empty() {
-            return self.begin_continuation_or_commit(pane, next_name, candidate);
+        if self.send_next_candidate_option(candidate, requested)? {
+            return Ok(false);
         }
-        self.send_next_candidate_option(candidate, requested)?;
-        Ok(false)
+        self.begin_continuation_or_commit(pane, next_name, candidate)
     }
 
     fn open_candidate_session(&mut self, candidate: &mut Candidate) -> Result<()> {
@@ -238,7 +237,6 @@ impl Core {
         state.binding = original.binding.clone();
         state.mcp_role = original.mcp_role.clone();
         state.mcp_enabled = original.mcp_enabled;
-        state.permission_rules = original.permission_rules.clone();
         state.adopt_queue(&original);
         state.queue_paused = checkpoint.previous_queue_paused;
         state.next_message_seq = original.next_message_seq;
@@ -281,39 +279,51 @@ impl Core {
         &mut self,
         candidate: &mut Candidate,
         mut requested: Vec<(String, String)>,
-    ) -> Result<()> {
-        let (public_name, requested_value) = requested.remove(0);
-        let option =
-            crate::agents::configuration::requested_option(&candidate.state.options, &public_name)
-                .cloned()
-                .ok_or_else(|| {
-                    errors::harness_unavailable(format!(
-                        "The selected harness does not offer {public_name}"
-                    ))
-                })?;
-        let desired = ConfigValue::V0(requested_value);
-        let session_id = errors::invariant(
-            candidate.state.session_id.as_deref(),
-            "Candidate configuration has no session",
-        )?;
-        let (method, params) = candidate
-            .state
-            .options
-            .request(session_id, &option.id, &desired)
-            .map_err(native_error)?
-            .ok_or_else(|| errors::internal("A requested switch option is not native"))?;
-        let request = candidate
-            .state
-            .client
-            .request(method, params, "switch:config", self.now_ms() as u64)
-            .map_err(native_error)?;
-        candidate.queue(request);
-        candidate.phase = CandidatePhase::Configuring {
-            option_id: option.id,
-            desired,
-            remaining: requested,
-        };
-        Ok(())
+    ) -> Result<bool> {
+        while !requested.is_empty() {
+            let (public_name, requested_value) = requested.remove(0);
+            let option = crate::agents::configuration::requested_option(
+                &candidate.state.options,
+                &public_name,
+            )
+            .cloned()
+            .ok_or_else(|| {
+                errors::harness_unavailable(format!(
+                    "The selected harness does not offer {public_name}"
+                ))
+            })?;
+            let desired = ConfigValue::V0(requested_value);
+            let session_id = errors::invariant(
+                candidate.state.session_id.as_deref(),
+                "Candidate configuration has no session",
+            )?;
+            let Some((method, params)) = candidate
+                .state
+                .options
+                .request(session_id, &option.id, &desired)
+                .map_err(native_error)?
+            else {
+                crate::agents::configuration::apply_client_option(
+                    &mut candidate.state,
+                    &option.id,
+                    &desired,
+                )?;
+                continue;
+            };
+            let request = candidate
+                .state
+                .client
+                .request(method, params, "switch:config", self.now_ms() as u64)
+                .map_err(native_error)?;
+            candidate.queue(request);
+            candidate.phase = CandidatePhase::Configuring {
+                option_id: option.id,
+                desired,
+                remaining: requested,
+            };
+            return Ok(true);
+        }
+        Ok(false)
     }
 }
 

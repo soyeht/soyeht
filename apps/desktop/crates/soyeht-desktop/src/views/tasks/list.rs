@@ -2,13 +2,13 @@
 
 use super::chips::{
     comment_count, count_pill, muted_mono, owner_chip, priority_chip, state_chip, status_row,
-    tab_stop, task_title,
+    task_title,
 };
 use crate::{
     theme::{Palette, desktop, layout, space, type_scale},
     views::{
         prelude::*,
-        ui::{mono_note, rule},
+        ui::{mono_note, rule, tab_stop},
     },
 };
 use soyeht_client::tasks;
@@ -146,8 +146,9 @@ impl Workbench {
             .child(
                 cell(COLUMNS[6].1).children(comments.map(|count| comment_count(count, palette))),
             );
+        let reachable = !self.tasks_ui.form_shown() && !self.stage_covered();
         column()
-            .child(tab_stop(line, !self.tasks_ui.form_shown(), palette))
+            .child(tab_stop(line, reachable, palette))
             .child(
                 div()
                     .mx(px(space::X12))

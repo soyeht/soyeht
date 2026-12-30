@@ -9,8 +9,8 @@ use super::{
     menus,
     preferences::{flat_row, hairline_button, page},
     ui::{
-        OwnPress, Typeface, UiSemibold, chip_chevron, chip_label, column, field_row, icon, id, row,
-        ui_text,
+        OwnPress, Typeface, UiSemibold, chip_chevron, chip_label, column, field_row, focus_ring,
+        icon, id, row, tab_stop, ui_text,
     },
 };
 use crate::{
@@ -192,19 +192,31 @@ impl Workbench {
                 });
             menus::list(std::iter::once(default).chain(choices).collect())
         });
+        let chip_key = id("default-mode", &harness.id);
+        let selector = chip_key.clone();
         div()
             .relative()
             .flex_none()
             .child(
-                chip_frame(palette, Icon::Shield, label, can_pick)
-                    .id(id("default-mode", &harness.id))
-                    .when(can_pick, |chip| chip.cursor_pointer())
-                    .own_press()
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if can_pick {
-                            this.toggle_mode_menu(&toggled, cx);
+                focus_ring(
+                    chip_frame(palette, Icon::Shield, label, can_pick)
+                        .id(chip_key)
+                        .when(!can_pick, |chip| {
+                            chip.debug_selector(move || selector.to_string())
+                        }),
+                    can_pick,
+                    palette,
+                )
+                .when(can_pick, |chip| chip.cursor_pointer())
+                .own_press()
+                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    if can_pick {
+                        if this.prefs.mode_menu.is_none() {
+                            this.prefs.mode_menu_return = window.focused(cx);
                         }
-                    })),
+                        this.toggle_mode_menu(&toggled, cx);
+                    }
+                })),
             )
             .children(popup.map(|body| {
                 menus::popup(
@@ -232,11 +244,12 @@ impl Workbench {
             Group::NotChecked | Group::NotInstalled => palette.secondary,
         };
         let target = harness.id.clone();
-        row()
+        let button = row()
             .id(id("harness-status", &harness.id))
             .w(px(desktop::HARNESS_ROW_STATUS_WIDTH))
             .flex_none()
             .gap(px(space::X6))
+            .rounded(px(crate::theme::control::RADIUS))
             .cursor_pointer()
             .own_press()
             .on_click(
@@ -249,8 +262,8 @@ impl Workbench {
                     .rounded_full()
                     .bg(rgb(color)),
             )
-            .child(row_label(palette, harness_picker::status_label(harness)))
-            .into_any_element()
+            .child(row_label(palette, harness_picker::status_label(harness)));
+        tab_stop(button, true, palette).into_any_element()
     }
 
     /// The explanation under a row: what the status means and, for a harness that can start,

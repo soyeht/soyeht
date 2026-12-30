@@ -8,7 +8,8 @@ use crate::{
 };
 use gpui::{
     App, BorderStyle, Div, ElementId, Focusable, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, canvas, div, prelude::FluentBuilder, px, quad, rgb, transparent_black,
+    SharedString, Stateful, Styled, canvas, div, prelude::FluentBuilder, px, quad, rgb,
+    transparent_black,
 };
 
 /// The box of a text field, a search field and a select: `canvas` under a 1 px hairline, as tall as
@@ -27,7 +28,7 @@ pub fn field_box(
             .relative()
             .h(px(height))
             .overflow_hidden()
-            .child(focus_ring(field.focus_handle(cx), palette.accent)),
+            .child(field_focus_ring(field.focus_handle(cx), palette.accent)),
         field,
     )
 }
@@ -37,7 +38,7 @@ pub fn field_box(
 /// and a second node for the same handle makes Shift+Tab from the field land on its own box and
 /// never leave it. The box clips its children to the inside of its border, so the ring stays inside
 /// that: a ring over the hairline would lose it to the clip, and at 100% scale all of it.
-fn focus_ring(field: gpui::FocusHandle, accent: u32) -> impl IntoElement {
+fn field_focus_ring(field: gpui::FocusHandle, accent: u32) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
@@ -203,6 +204,73 @@ pub fn toned_switch(on: bool, tone: u32, palette: &Palette) -> Div {
                     palette.secondary
                 })),
         )
+}
+
+/// Makes `element` a stop of the Tab key, with a line of the accent around it while it has the
+/// keyboard. Return and Space click it, as GPUI does for whatever has the focus. It is passed
+/// over while it is not `reachable`.
+pub(crate) fn tab_stop(el: Stateful<Div>, reachable: bool, palette: &Palette) -> Stateful<Div> {
+    focus_ring(
+        el.border_1().border_color(transparent_black()),
+        reachable,
+        palette,
+    )
+}
+
+/// As [`tab_stop`], for an element that already has its own border.
+pub(crate) fn focus_ring(el: Stateful<Div>, reachable: bool, palette: &Palette) -> Stateful<Div> {
+    let accent = palette.accent;
+    el.on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+        window.prevent_default();
+    })
+    .when(reachable, |el| {
+        el.tab_index(0)
+            .tab_stop(true)
+            .focus_visible(move |style| style.border_color(rgb(accent)))
+    })
+}
+
+#[derive(Default)]
+struct RepeatGuard(Option<(ElementId, &'static str)>);
+
+impl gpui::Global for RepeatGuard {}
+
+fn click_key(key: &str) -> Option<&'static str> {
+    match key {
+        "enter" => Some("enter"),
+        "space" => Some("space"),
+        _ => None,
+    }
+}
+
+/// Refuses auto-repeat of Return and Space, and keys pressed on another control, on a destructive
+/// or security-relevant control.
+pub(crate) fn refuse_key_repeat(mut element: gpui::Stateful<Div>) -> gpui::Stateful<Div> {
+    let id = element.interactivity().element_id.clone();
+    let up_id = id.clone();
+    element
+        .capture_key_down(move |event, _, cx| {
+            let guard = cx.default_global::<RepeatGuard>();
+            match click_key(&event.keystroke.key) {
+                Some(_) if event.is_held => {
+                    guard.0 = None;
+                    cx.stop_propagation();
+                }
+                Some(key) => guard.0 = id.clone().map(|id| (id, key)),
+                None => guard.0 = None,
+            }
+        })
+        .capture_key_up(move |event, _, cx| {
+            if let Some(key) = click_key(&event.keystroke.key)
+                && cx
+                    .default_global::<RepeatGuard>()
+                    .0
+                    .take()
+                    .is_none_or(|(id, k)| up_id.as_ref() != Some(&id) || k != key)
+            {
+                cx.stop_propagation();
+            }
+        })
 }
 
 #[cfg(test)]

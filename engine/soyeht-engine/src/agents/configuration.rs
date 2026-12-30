@@ -329,6 +329,20 @@ pub struct ChangeRequest<'a> {
     pub now_ms: i64,
 }
 
+/// Applies a client-enforced option locally without a native request.
+pub(super) fn apply_client_option(
+    state: &mut State,
+    config: &str,
+    value: &ConfigValue,
+) -> Result<()> {
+    let options = state
+        .options
+        .confirmed(config, value, &json!({}))
+        .map_err(native_error)?;
+    confirmed(state, options, config);
+    Ok(())
+}
+
 /// Starts a configuration change. Returns the pending operation, or `None`
 /// when the engine enforces the option itself and applied it at once.
 pub fn begin(
@@ -357,11 +371,7 @@ pub fn begin(
         .request(session, config, &value)
         .map_err(native_error)?
     else {
-        let options = state
-            .options
-            .confirmed(config, &value, &json!({}))
-            .map_err(native_error)?;
-        confirmed(state, options, config);
+        apply_client_option(state, config, &value)?;
         changes.events.push(pending(&PaneConfigChangedDraft {
             pane_id: pane.into(),
             config_id: config.into(),

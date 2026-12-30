@@ -82,7 +82,7 @@ impl Capture {
         if source.branch != self.branch || source.head != self.head {
             return Ok(false);
         }
-        let files = match plan(&source, rules) {
+        let files = match plan(&source, rules, false) {
             Ok(files) => files,
             Err(Error::Refused(_)) => return Ok(false),
             Err(error) => return Err(error),
@@ -179,7 +179,7 @@ pub fn capture(request: &CaptureRequest<'_>, rules: &Rules) -> Result<Capture> {
         return Err(Error::ManifestInvalid);
     }
     let source = Source::open(request.folder, rules)?;
-    let files = plan(&source, rules)?;
+    let files = plan(&source, rules, true)?;
     let made = trees(&source, &files)?;
     let head_tree = tree_of(&source.git, &source.head)?;
     let staged = (made.staged != head_tree)
@@ -266,6 +266,7 @@ fn trees(source: &Source, files: &FilePlan) -> Result<Trees> {
                 "--add",
                 "--remove",
                 "--replace",
+                "--ignore-skip-worktree-entries",
                 "-z",
                 "--stdin",
             ])

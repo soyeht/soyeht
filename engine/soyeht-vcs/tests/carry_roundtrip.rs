@@ -289,3 +289,109 @@ fn the_references_a_captured_move_made_go_by_its_id() {
     assert_eq!(removed, 2, "the work, and the note");
     assert!(git(&pair.source, &["for-each-ref", "refs/soyeht"]).is_empty());
 }
+
+#[test]
+fn sparse_checkout_keeps_skip_worktree_files_and_carries_outside_cone_files() {
+    for sparse_index in [false, true] {
+        let pair = pair();
+        let source = &pair.source;
+        write(source, "in_cone/keep.txt", "keep\n");
+        write(source, "out_cone/stay.txt", "stay\n");
+        commit_all(source, "cone files");
+        git(source, &["push", "-q", "origin", "main"]);
+        git(&pair.target, &["pull", "-q"]);
+        let init: &[&str] = if sparse_index {
+            &["sparse-checkout", "init", "--cone", "--sparse-index"]
+        } else {
+            &["sparse-checkout", "init", "--cone"]
+        };
+        git(source, init);
+        git(source, &["sparse-checkout", "set", "in_cone"]);
+        assert!(!source.join("out_cone/stay.txt").exists());
+        assert!(source.join("in_cone/keep.txt").exists());
+
+        let clean = capture_now(&pair);
+        assert!(
+            clean.work.is_none(),
+            "clean sparse checkout (sparse_index={sparse_index}) must not create work commit"
+        );
+
+        write(source, "in_cone/keep.txt", "edited\n");
+        write(source, "out_cone/extra.txt", "extra\n");
+        let arrival = carry_over(&pair, &rules());
+        assert_eq!(
+            fs::read_to_string(arrival.worktree.join("out_cone/stay.txt")).unwrap(),
+            "stay\n"
+        );
+        assert_eq!(
+            fs::read_to_string(arrival.worktree.join("dir/b.txt")).unwrap(),
+            "bee\n"
+        );
+        assert_eq!(
+            fs::read_to_string(arrival.worktree.join("in_cone/keep.txt")).unwrap(),
+            "edited\n"
+        );
+        assert_eq!(
+            fs::read_to_string(arrival.worktree.join("out_cone/extra.txt")).unwrap(),
+            "extra\n"
+        );
+    }
+}
+
+#[test]
+fn an_updated_submodule_arrives_as_its_new_commit() {
+    for staged in [true, false] {
+        carry_an_updated_submodule(staged);
+    }
+}
+
+fn carry_an_updated_submodule(staged: bool) {
+    let pair = pair();
+    let source = &pair.source;
+    let inside = add_library(&pair);
+    git(&pair.target, &["pull", "-q"]);
+
+    write(&inside, "lib.txt", "v2\n");
+    commit_all(&inside, "v2");
+    let new_oid = git(&inside, &["rev-parse", "HEAD"]);
+    git(&inside, &["push", "-q", "origin", "HEAD:main"]);
+    if staged {
+        git(source, &["add", "vendor/library"]);
+    }
+
+    let rules = rules();
+    let bundle = pair.lab.path("sub.bundle");
+    let request = CaptureRequest {
+        folder: source,
+        move_id: MOVE_ID,
+        bundle: &bundle,
+    };
+    let captured = capture(&request, &rules).unwrap();
+    let received = carry::receive(
+        &pair.target,
+        &rules,
+        MOVE_ID,
+        &captured.manifest(),
+        captured.bundle_bytes.map(|_| bundle.as_path()),
+    )
+    .unwrap();
+    let plan = carry::plan_branch(&pair.target, &rules, &received).unwrap();
+    plan.create(&pair.target, &rules, &received).unwrap();
+    let worktree = pair.lab.path("sub-arrival");
+    git(
+        &pair.target,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            worktree.to_str().unwrap(),
+            &plan.name,
+        ],
+    );
+    git(&worktree, &["submodule", "update", "--init", "-q"]);
+    write(&worktree.join("vendor/library"), "dirty.txt", "local\n");
+
+    carry::apply(&worktree, &rules, &received).unwrap();
+    let entry = git(&worktree, &["ls-files", "-s", "vendor/library"]);
+    assert!(entry.contains(&new_oid), "expected {new_oid} in {entry}");
+}
