@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.soyeht.next.android.theme.*
 import androidx.compose.material3.Text
@@ -51,7 +52,12 @@ fun PaneBoard(model: AppModel, panes: List<PaneRow>, modifier: Modifier = Modifi
                 verticalArrangement = Arrangement.spacedBy(PaneLayout.paneStackSpacing.dp),
             ) {
                 val active = shown.first()
-                PaneTabs(model, panes, active.paneId)
+                PaneTabs(
+                    model,
+                    panes,
+                    active.paneId,
+                    Modifier.padding(horizontal = PaneLayout.paneStackSpacing.dp),
+                )
                 key(active.paneId) {
                     PaneCard(
                         model,
@@ -89,37 +95,64 @@ fun PaneBoard(model: AppModel, panes: List<PaneRow>, modifier: Modifier = Modifi
     }
 }
 
+private const val MAX_PANE_TAB_WIDTH = 180f
+
 /** The tabs of the panes that did not fit: flat, the shown tab on the face of the palette. */
 @Composable
-private fun PaneTabs(model: AppModel, panes: List<PaneRow>, shown: String) {
+internal fun PaneTabs(
+    model: AppModel,
+    panes: List<PaneRow>,
+    shown: String?,
+    modifier: Modifier = Modifier,
+    fillWidth: Boolean = false,
+) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState(), flingBehavior = flingBehavior())
-            .padding(horizontal = PaneLayout.paneStackSpacing.dp),
-        horizontalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp),
-    ) {
-        panes.forEach { row ->
-            val isShown = row.paneId == shown
-            Row(
-                Modifier
-                    .heightIn(min = metrics.controlHeight.dp)
-                    .panel(if (isShown) roles.face else roles.canvas, RoundedCornerShape(PaneInterior.cardRadius.dp))
-                    .clickable(onClickLabel = row.name) { model.focus(row.paneId) }
-                    .padding(horizontal = PaneInterior.phoneInset.dp, vertical = PaneInterior.tightSpacing.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(PaneInterior.tightSpacing.dp),
-            ) {
-                StateDot(row.dot)
-                Text(
-                    row.name,
-                    color = if (isShown) roles.ink else roles.secondary,
-                    fontWeight = if (isShown) FontWeight.ExtraBold else FontWeight.Medium,
-                    fontSize = metrics.paneBody.sp,
-                    maxLines = 1,
-                )
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val spacing = PaneInterior.compactSpacing.dp
+        val share = if (fillWidth && panes.isNotEmpty()) {
+            ((maxWidth - spacing * (panes.size - 1)) / panes.size).coerceAtLeast(0.dp)
+        } else {
+            0.dp
+        }
+        val maxTab = maxOf(share, MAX_PANE_TAB_WIDTH.dp)
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState(), flingBehavior = flingBehavior()),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+        ) {
+            panes.forEach { row ->
+                val isShown = row.paneId == shown
+                Row(
+                    Modifier
+                        .widthIn(min = share, max = maxTab)
+                        .heightIn(min = metrics.controlHeight.dp)
+                        .panel(
+                            if (isShown) roles.face else roles.canvas,
+                            RoundedCornerShape(PaneInterior.cardRadius.dp),
+                        )
+                        .clickable(onClickLabel = row.name) { model.focus(row.paneId) }
+                        .padding(
+                            horizontal = PaneInterior.phoneInset.dp,
+                            vertical = PaneInterior.tightSpacing.dp,
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(
+                        PaneInterior.tightSpacing.dp,
+                        if (fillWidth) Alignment.CenterHorizontally else Alignment.Start,
+                    ),
+                ) {
+                    StateDot(row.dot)
+                    Text(
+                        row.name,
+                        color = if (isShown) roles.ink else roles.secondary,
+                        fontWeight = if (isShown) FontWeight.ExtraBold else FontWeight.Medium,
+                        fontSize = metrics.paneBody.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }

@@ -10,7 +10,6 @@ import uniffi.soyeht_android.WorkspaceRow
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -195,8 +194,17 @@ private fun PhoneWorkspace(model: AppModel, workspace: WorkspaceRow) {
         ConnectionNotice(model)
         PaneSwitch(model, panes, shown)
         if (shown == null) {
-            Box(Modifier.fillMaxSize().padding(PaneLayout.screenPadding.dp), contentAlignment = Alignment.Center) {
-                Text(Board.NO_OPEN_PANES, color = roles.secondary, fontSize = metrics.paneBody.sp)
+            Box(
+                Modifier.fillMaxSize().padding(PaneLayout.screenPadding.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (Board.invitesToOpenAPane(model.overview?.link)) {
+                    Text(
+                        Board.NO_OPEN_PANES,
+                        color = roles.secondary,
+                        fontSize = metrics.paneBody.sp,
+                    )
+                }
             }
         } else {
             key(shown.paneId) {
@@ -217,42 +225,18 @@ private fun PhoneWorkspace(model: AppModel, workspace: WorkspaceRow) {
     }
 }
 
-/** The segmented switch between a workspace's panes: the shown one sits on the face, with its state dot. */
+/** The switch between a workspace's panes: fills the width when short, scrolls sideways when not. */
 @Composable
 private fun PaneSwitch(model: AppModel, panes: List<PaneRow>, shown: PaneRow?) {
-    val roles = LocalRoles.current
-    val metrics = LocalMetrics.current
     if (panes.size < 2) return
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = PaneLayout.screenPadding.dp, vertical = PaneInterior.compactSpacing.dp)
-            .panel(roles.track, RoundedCornerShape(Radius.control.dp))
-            .padding(PaneInterior.tightSpacing.dp),
-    ) {
-        panes.forEach { row ->
-            val selected = row.paneId == shown?.paneId
-            Row(
-                Modifier
-                    .weight(1f)
-                    .heightIn(min = metrics.controlHeight.dp)
-                    .then(if (selected) Modifier.panel(roles.face, RoundedCornerShape(Radius.compact.dp)) else Modifier)
-                    .clickable(onClickLabel = row.name) { model.focus(row.paneId) },
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                if (selected) {
-                    StateDot(row.dot)
-                    Spacer(Modifier.width(PaneInterior.tightSpacing.dp))
-                }
-                Text(
-                    row.name,
-                    color = if (selected) roles.ink else roles.secondary,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    fontSize = metrics.paneBody.sp,
-                    maxLines = 1,
-                )
-            }
-        }
-    }
+    PaneTabs(
+        model,
+        panes,
+        shown?.paneId,
+        Modifier.padding(
+            horizontal = PaneLayout.screenPadding.dp,
+            vertical = PaneInterior.compactSpacing.dp,
+        ),
+        fillWidth = true,
+    )
 }

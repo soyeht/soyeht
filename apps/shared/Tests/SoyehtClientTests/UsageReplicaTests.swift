@@ -21,6 +21,7 @@ private func reading(
 @MainActor
 private final class UsageRefreshProbe {
   private(set) var calls = 0
+  private(set) var providers: [UsageProvider?] = []
   let result: UsageRefreshResult
 
   init(result: UsageRefreshResult) {
@@ -29,6 +30,7 @@ private final class UsageRefreshProbe {
 
   func run(_ provider: UsageProvider?) async throws -> UsageRefreshResult {
     calls += 1
+    providers.append(provider)
     try await Task.sleep(for: .milliseconds(25))
     return result
   }
@@ -272,6 +274,31 @@ private final class RateLimitRetryProbe {
     try await probe.run(provider)
   }
   #expect(probe.calls == 2)
+}
+
+@MainActor @Test func refreshAllDoesNotJoinASingleProviderRefreshWhileSingleJoinsAll()
+  async throws
+{
+  let usage = UsageReplica()
+  let probe = UsageRefreshProbe(
+    result: UsageRefreshResult(providers: [reading(.claude), reading(.codex)]))
+
+  let single = Task { @MainActor in
+    try await usage.refresh(.claude) { try await probe.run($0) }
+  }
+  while probe.calls < 1 { await Task.yield() }
+  try await usage.refresh(nil) { try await probe.run($0) }
+  _ = try await single.value
+  #expect(probe.providers == [.claude, nil])
+
+  let all = Task { @MainActor in
+    try await usage.refresh(nil) { try await probe.run($0) }
+  }
+  while probe.calls < 3 { await Task.yield() }
+  async let againAll: Void = usage.refresh(nil) { try await probe.run($0) }
+  async let one: Void = usage.refresh(.codex) { try await probe.run($0) }
+  _ = try await (all.value, againAll, one)
+  #expect(probe.providers == [.claude, nil, nil])
 }
 
 @Test func refreshNoticeExplainsEngineRefusalsInPlainWords() {

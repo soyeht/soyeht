@@ -5649,6 +5649,7 @@ dependencies = [
  "ashpd",
  "async-channel",
  "base64",
+ "chrono",
  "embed-resource",
  "futures-lite",
  "gpui",

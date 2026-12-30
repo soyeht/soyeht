@@ -67,10 +67,7 @@ pub(super) fn button(
         Look::Waiting => (palette.warning(), true),
         Look::Off => (palette.secondary, false),
     };
-    let tip = match (&view.line, view.look) {
-        (Some(line), Look::Waiting) => line.clone(),
-        _ => text::TITLE.to_owned(),
-    };
+    let tip = view.line.clone().unwrap_or_else(|| text::TITLE.to_owned());
     let body = open.then(|| popover(palette, &view, reachable, cx));
     let pressed = top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
         .id("keep-awake")
@@ -221,6 +218,9 @@ fn floor_choices(
 /// Why the lock is let go, or that it failed or cannot be held.
 fn status_line(view: &View, palette: &Palette) -> Option<AnyElement> {
     let line = view.line.as_ref()?;
+    if view.look != Look::Waiting {
+        return Some(menus::note(palette, line.clone()).into_any_element());
+    }
     let said = div()
         .flex_1()
         .min_w_0()
