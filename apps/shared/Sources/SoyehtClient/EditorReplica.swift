@@ -454,9 +454,8 @@ extension EngineClient {
     } catch {
       guard error.isStaleVersion else { throw error }
       // Somebody else has just changed the file: the person sees that before anything is undone.
+      // Not read here: a key that waited for this command is still for the text on screen.
       owed = true
-      try await reloadEditorPage(fileId, showing: nil)
-      owed = false
       throw ClientFailure.editorCommand(
         "The file has just changed, so nothing was undone or redone. Try again.")
     }

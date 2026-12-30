@@ -290,6 +290,8 @@ import Testing
     try await engine.client.replayEditorHistory("file-1", direction: .undo)
   }
   #expect(sentBaseRevision == "1")
+  #expect(engine.view?.textRevision == "1", "a key that waited is for the text on screen")
+  await engine.client.editorRefreshTasks["file-1"]?.value
   #expect(engine.client.problem == nil)
   #expect(engine.view?.viewport?.lines.map(\.text) == ["one", "two"])
   #expect(engine.view?.textRevision == nil)
