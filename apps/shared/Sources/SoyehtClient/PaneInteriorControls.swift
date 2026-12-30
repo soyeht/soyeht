@@ -48,6 +48,7 @@ public struct PanePillButtonStyle: ButtonStyle {
   let face: Color
   let well: Color
   let danger: Color
+  private var wraps = false
 
   public init(
     _ role: Role, font: Font, ink: Color, face: Color, well: Color, danger: Color
@@ -68,13 +69,23 @@ public struct PanePillButtonStyle: ButtonStyle {
 
   /// The same pill in another role.
   func with(_ role: Role) -> PanePillButtonStyle {
-    PanePillButtonStyle(role, font: font, ink: ink, face: face, well: well, danger: danger)
+    var copy = PanePillButtonStyle(
+      role, font: font, ink: ink, face: face, well: well, danger: danger)
+    copy.wraps = wraps
+    return copy
+  }
+
+  /// The same pill, wrapping its label across lines when `wraps` is set.
+  func wrapping(_ wraps: Bool) -> PanePillButtonStyle {
+    var copy = self
+    copy.wraps = wraps
+    return copy
   }
 
   public func makeBody(configuration: Configuration) -> some View {
     PanePill(
       label: configuration.label, pressed: configuration.isPressed, font: font,
-      foreground: foreground, fill: role == .primary ? ink : well)
+      foreground: foreground, fill: role == .primary ? ink : well, wraps: wraps)
   }
 
   private var foreground: Color {
@@ -93,12 +104,15 @@ private struct PanePill<Label: View>: View {
   let font: Font
   let foreground: Color
   let fill: Color
+  let wraps: Bool
 
   var body: some View {
     label
       .font(font)
       .foregroundStyle(foreground)
-      .lineLimit(1)
+      .lineLimit(wraps ? nil : 1)
+      .multilineTextAlignment(.leading)
+      .fixedSize(horizontal: false, vertical: wraps)
       .panePill(fill: fill)
       .opacity(
         !isEnabled

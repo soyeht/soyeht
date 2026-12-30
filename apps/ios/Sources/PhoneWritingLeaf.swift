@@ -197,7 +197,6 @@ struct PhoneWritingLeaf: View {
             .foregroundStyle(PhonePalette.muted)
             .lineLimit(1)
             .truncationMode(.tail)
-            .layoutPriority(1)
             .accessibilityLabel(metadataLabel)
         }
         if let word = fileState.wordWhileOffDisk {
@@ -213,7 +212,6 @@ struct PhoneWritingLeaf: View {
               fileState.tone.phoneColor
             )
             .lineLimit(1)
-            .fixedSize()
             .padding(.leading, DesignTokens.Space.x6)
             .accessibilityIdentifier("phone-writing-file-state-\(leaf.identity.paneId)")
         }
@@ -258,6 +256,7 @@ struct PhoneWritingLeaf: View {
         .accessibilityLabel("Linked document and agent tabs")
       }
     }
+    .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
   }
 
   private var writingOptions: some View {
