@@ -17,15 +17,20 @@ use super::{
 use crate::{
     assets::Icon,
     theme::{Palette, ThemeName, composer},
+    workbench::{Workbench, machines::testing},
 };
 use gpui::{
-    AnyElement, AnyView, AppContext, Bounds, Context, IntoElement, ParentElement, Pixels, Render,
-    ScrollHandle, Styled, TestAppContext, Window, canvas, div, point, px, size,
+    AnyElement, AnyView, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Render, ScrollHandle, Styled, TestAppContext, VisualTestContext, Window,
+    canvas, div, point, px, size,
 };
+use serde_json::json;
 use soyeht_client::{
+    Event,
     pane_header::{Dock, avatar_place},
     transcript_rows::Rows,
 };
+use soyeht_protocol::{Pane, PaneState, Workspace};
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 type Seen = Rc<RefCell<BTreeMap<&'static str, Bounds<Pixels>>>>;
@@ -338,4 +343,205 @@ fn a_long_reason_in_the_find_bar_is_cut_and_leaves_its_neighbours_in_the_pane() 
     let seen = seen.borrow();
     assert!(seen["close"].right() <= px(WIDTH), "{:?}", seen["close"]);
     assert!(seen["field"].size.width >= px(80.0), "{:?}", seen["field"]);
+}
+
+/// Draws `view` in a test window of `width` by `height` points and returns the window context so
+/// callers can inspect `debug_bounds`.
+fn draw_at(
+    cx: &mut TestAppContext,
+    width: f32,
+    height: f32,
+    view: AnyView,
+) -> &mut VisualTestContext {
+    let window = cx.add_empty_window();
+    window.draw(
+        point(px(0.0), px(0.0)),
+        size(px(width), px(height)),
+        move |_, _| view,
+    );
+    window
+}
+
+/// A window whose engine said `events`.
+fn told(cx: &mut TestAppContext, events: Vec<Event>) -> Entity<Workbench> {
+    let workbench = testing::window(cx, false);
+    workbench.update(cx, |this, cx| testing::tell(this, events, cx));
+    workbench
+}
+
+/// Fails unless everything `names` tags is drawn, and inside what `frame` tags.
+fn assert_inside(window: &mut VisualTestContext, frame: &'static str, names: &[&'static str]) {
+    let mut drawn = |name| window.debug_bounds(name).expect(name);
+    let around = drawn(frame);
+    for name in names {
+        let bounds = drawn(name);
+        assert!(
+            lies_in(bounds, around),
+            "{name} {bounds:?} leaves {frame} {around:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn a_narrow_pane_header_keeps_split_more_and_close_inside_the_pane(cx: &mut TestAppContext) {
+    use super::{chip_menu::header_mode_chip, pane::Action, ui::header_bar};
+    use crate::theme::pane_layout;
+    use soyeht_client::safe_defaults::PermissionChip;
+
+    let mut snapshot = testing::snapshot("agent");
+    snapshot.panes[0].name = "Very Long Agent Pane Title That Crowds The Header".into();
+    snapshot.panes[0].state = PaneState::WaitingForYou;
+    let pane = snapshot.panes[0].clone();
+    let workbench = told(cx, vec![Event::Connected(snapshot)]);
+
+    struct NarrowPane(Entity<Workbench>, Pane, bool, f32);
+    impl Render for NarrowPane {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let palette = ThemeName::DEFAULT.palette();
+            self.0.update(cx, |wb, cx| {
+                let header = if self.2 {
+                    let chip = PermissionChip {
+                        config_id: "mode".into(),
+                        title: "Bypass permissions".into(),
+                        help: "Bypass permissions".into(),
+                        full_access: true,
+                        applying: false,
+                        current: Some("bypass".into()),
+                        modes: Vec::new(),
+                    };
+                    header_bar(pane_layout::HEADER_HEIGHT)
+                        .child(div().flex_1().min_w_0())
+                        .child(
+                            div()
+                                .debug_selector(|| "mode-chip".to_owned())
+                                .flex()
+                                .min_w_0()
+                                .child(header_mode_chip(wb, &self.1, &chip, palette, cx)),
+                        )
+                        .child(wb.header_button(&self.1, Action::SplitColumns, palette, cx))
+                        .child(wb.header_button(&self.1, Action::More, palette, cx))
+                        .child(wb.header_button(&self.1, Action::Close, palette, cx))
+                } else {
+                    wb.pane_header(&self.1, palette, cx)
+                };
+                pane_card_shell(palette)
+                    .debug_selector(|| "narrow-pane".to_owned())
+                    .w(px(self.3))
+                    .child(header)
+            })
+        }
+    }
+
+    for with_chip in [false, true] {
+        let view = cx.new(|_| NarrowPane(workbench.clone(), pane.clone(), with_chip, 220.0));
+        let window = draw_at(cx, 220.0, 200.0, AnyView::from(view));
+        assert_inside(
+            window,
+            "narrow-pane",
+            &["split-columns-t", "more-t", "close-t"],
+        );
+    }
+
+    // With room, a header chip keeps its width next to the flexible ticker.
+    let wide = cx.new(|_| NarrowPane(workbench, pane, true, 600.0));
+    let window = draw_at(cx, 600.0, 200.0, AnyView::from(wide));
+    let chip = window.debug_bounds("mode-chip").expect("mode-chip");
+    assert!(
+        chip.size.width >= px(80.0),
+        "mode-chip collapsed with room: {chip:?}"
+    );
+}
+
+#[gpui::test]
+fn the_top_bar_keeps_window_controls_inside_a_640_window(cx: &mut TestAppContext) {
+    use super::window_controls::Control;
+    use crate::theme::space;
+    use soyeht_client::machines::{Reason, RouteEnd};
+
+    struct Bar(Entity<Workbench>);
+    impl Render for Bar {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let palette = ThemeName::DEFAULT.palette();
+            self.0.update(cx, |wb, cx| {
+                let shown = [Control::Minimize, Control::Maximize, Control::Close];
+                let bar = wb.top_bar_with(palette, window, space::X12, &shown, cx);
+                div()
+                    .size_full()
+                    .debug_selector(|| "window".to_owned())
+                    .child(bar)
+            })
+        }
+    }
+
+    let workbench =
+        testing::named_remote_window(cx, "production-build-server-eu-west-very-long-hostname");
+    let mut with_tabs = |tabs: usize, width: f32| {
+        let mut snapshot = testing::snapshot("terminal");
+        let tab = snapshot.workspaces[0].clone();
+        snapshot.workspaces.extend((1..tabs).map(|n| Workspace {
+            workspace_id: format!("w{n}"),
+            ..tab.clone()
+        }));
+        let ended = Event::RouteEnded(RouteEnd {
+            reason: Reason::NeedsLogin,
+            kind: None,
+        });
+        let lost = Event::Disconnected("lost".into());
+        let events = vec![Event::Connected(snapshot), ended, lost];
+        workbench.update(cx, |this, cx| testing::tell(this, events, cx));
+        let bar = cx.new(|_| Bar(workbench.clone()));
+        let window = draw_at(cx, width, 440.0, AnyView::from(bar));
+        let controls = ["window-minimize", "window-maximize", "window-close"];
+        assert_inside(window, "window", &controls);
+        window.debug_bounds("machines").expect("machines").size
+    };
+    with_tabs(1, 640.0);
+    with_tabs(40, 640.0);
+    // With room, the tabs scroll and the machine keeps its whole name.
+    assert_eq!(with_tabs(40, 1600.0), with_tabs(1, 1600.0));
+}
+
+#[gpui::test]
+fn the_start_form_keeps_start_and_cancel_reachable_in_small_windows(cx: &mut TestAppContext) {
+    const FOLDER: &str = "/work/extremely-long-project-folder-name-for-layout-testing";
+    let mut snapshot = testing::snapshot("terminal");
+    snapshot.workspaces[0].path = FOLDER.into();
+    let harnesses = testing::typed(json!([{
+        "id": "long-agent", "name": "Extremely Long Agent Display Name For Layout Testing",
+        "installed": true, "available": true, "capabilities": [], "options": [], "authMethods": []
+    }]));
+    let harnesses = Event::Harnesses(harnesses, None);
+    let workbench = told(cx, vec![Event::Connected(snapshot), harnesses]);
+    workbench.update(cx, |this, cx| {
+        this.open_start(cx);
+        this.set_start_folder(FOLDER, cx);
+        this.set_start_harness("long-agent", cx);
+        let field = this.start.as_ref().unwrap().field.clone();
+        field.update(cx, |field, cx| field.insert("build a tiny app", cx));
+    });
+
+    // Long folder and agent names must not push Start out of the card.
+    let window = draw_at(cx, 640.0, 440.0, AnyView::from(workbench.clone()));
+    assert_inside(window, "start-card", &["start-agent"]);
+
+    // In a low window the heading is in the pane, and the end of the scroll shows the buttons.
+    let buttons = ["start-agent", "start-cancel"];
+    let scroll = workbench.read_with(cx, |this, _| this.start.as_ref().unwrap().scroll.clone());
+    let window = draw_at(cx, 683.0, 384.0, AnyView::from(workbench.clone()));
+    assert_inside(window, "start-pane", &["question-heading"]);
+    scroll.set_offset(point(px(0.0), -scroll.max_offset().y));
+    let window = draw_at(cx, 683.0, 384.0, AnyView::from(workbench.clone()));
+    assert_inside(window, "start-pane", &buttons);
+
+    // A long message scrolls in its own field, so everything stays in the pane.
+    scroll.set_offset(point(px(0.0), px(0.0)));
+    workbench.update(cx, |this, cx| {
+        let field = this.start.as_ref().unwrap().field.clone();
+        field.update(cx, |field, cx| {
+            field.insert(&"\nline of text".repeat(12), cx)
+        });
+    });
+    let window = draw_at(cx, 640.0, 440.0, AnyView::from(workbench));
+    assert_inside(window, "start-pane", &["question-heading"]);
+    assert_inside(window, "start-pane", &buttons);
 }

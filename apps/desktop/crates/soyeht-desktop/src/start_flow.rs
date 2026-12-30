@@ -7,7 +7,7 @@
 
 use crate::composer_field::{ComposerEvent, ComposerField, new_field};
 use crate::{destination::Destination, workbench::Workbench};
-use gpui::{Context, Entity};
+use gpui::{Context, Entity, ScrollHandle};
 use soyeht_client::{Command, new_agent::NewAgent};
 use soyeht_protocol::client_policy;
 
@@ -16,6 +16,8 @@ pub(crate) struct StartUi {
     pub form: NewAgent,
     /// The message line.
     pub field: Entity<ComposerField>,
+    /// Scrolls the form when the window is too low to show it all at once.
+    pub scroll: ScrollHandle,
     /// The form is on the stage; it is kept, with its text, while the person looks elsewhere.
     pub shown: bool,
 }
@@ -57,6 +59,7 @@ impl Workbench {
         self.start = Some(StartUi {
             form,
             field,
+            scroll: ScrollHandle::new(),
             shown: true,
         });
         self.destination = Destination::Agents;

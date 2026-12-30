@@ -60,7 +60,8 @@ pub(super) fn button(
                 "Keep this one",
                 palette,
             )
-            .flex_none()
+            .min_w_0()
+            .truncate()
             .text_size(px(type_scale::SMALL))
             .tooltip(hint(
                 "Keep this pane and close the other panes of the race",

@@ -6,8 +6,7 @@ use super::{
     cards::Role,
     menus,
     sheet::role_button,
-    top_bar::with_list,
-    ui::{ChromeBold, Typeface, caption, column, empty_state, hint, icon, id, row, top_bar_button},
+    ui::{ChromeBold, Typeface, caption, column, empty_state, hint, icon, id, row},
 };
 use crate::{
     assets::Icon,
@@ -32,6 +31,7 @@ use soyeht_protocol::client_policy::{
 pub(super) fn status_dot(palette: &Palette) -> Div {
     div()
         .size(px(desktop::STATUS_DOT))
+        .flex_none()
         .rounded_full()
         .bg(rgb(palette.warning()))
 }
@@ -57,11 +57,13 @@ pub(super) fn machines_button(
         .machines
         .presence()
         .is_some_and(|presence| !presence.is_connected());
-    let button = top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
+    let button = row()
         .id("machines")
-        .bg(rgb(palette.face))
-        .w_auto()
+        .rounded(px(radius::PILL))
+        .h(px(layout::TOP_BAR_CONTROL_HEIGHT))
         .min_w(px(layout::TOP_BAR_CONTROL_HEIGHT))
+        .overflow_hidden()
+        .bg(rgb(palette.face))
         .px(px(space::X12))
         .gap(px(space::X6))
         .cursor_pointer()
@@ -70,11 +72,26 @@ pub(super) fn machines_button(
         .tooltip(hint("Machines", palette))
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_menu(Menu::Machines, cx)))
         .child(icon(Icon::Cpu, glyph::TOP_BAR_NEW_PANE, palette.ink))
-        .child(SharedString::from(name))
+        .child(div().min_w_0().truncate().child(SharedString::from(name)))
         .children(away.then(|| status_dot(palette)));
-    let anchor = Anchor::TopLeft;
-    let size = (0.0, desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT);
-    Some(with_list(palette, open, anchor, size, rows, cx, button))
+    Some(
+        row()
+            .debug_selector(|| "machines".to_owned())
+            .relative()
+            .min_w(px(layout::TOP_BAR_CONTROL_HEIGHT))
+            .child(button)
+            .children(open.then(|| {
+                menus::popup_up_to(
+                    palette,
+                    Anchor::TopLeft,
+                    (0.0, layout::TOP_BAR_CONTROL_HEIGHT + desktop::POPUP_GAP),
+                    desktop::SWITCH_POPOVER_MAXIMUM_HEIGHT,
+                    menus::list(rows),
+                    cx,
+                )
+            }))
+            .into_any_element(),
+    )
 }
 
 /// Each machine as a heading, then its workspaces to open, or why it has none to offer.

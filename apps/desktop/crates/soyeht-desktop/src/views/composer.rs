@@ -38,7 +38,7 @@ use soyeht_protocol::{Pane, client_policy};
 /// client's `.lineLimit(1...6)`.
 const MAX_COMPOSER_LINES: f32 = 6.0;
 
-fn composer_max_height() -> f32 {
+pub(super) fn composer_max_height() -> f32 {
     (MAX_COMPOSER_LINES * pane_interior::BODY_POINT_SIZE * desktop::LINE_HEIGHT_UI).ceil()
 }
 
@@ -630,7 +630,8 @@ impl ControlChip<'_> {
             }));
         div()
             .relative()
-            .flex_none()
+            .flex()
+            .min_w_0()
             .child(
                 toggles_menu(frame, enabled, palette, menu, cx)
                     .children(leading)

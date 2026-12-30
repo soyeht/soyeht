@@ -173,8 +173,10 @@ impl Workbench {
             .state
             .message_flow(&pane.pane_id)
             .is_some_and(|flow| flow.end.direction == Direction::Received);
+        let card_id = id("pane", &pane.pane_id);
         let card = pane_card_shell(palette)
-            .id(id("pane", &pane.pane_id))
+            .id(card_id.clone())
+            .debug_selector(move || card_id.to_string())
             .relative()
             .on_mouse_down(
                 MouseButton::Left,
@@ -224,7 +226,7 @@ impl Workbench {
     /// The header of a terminal, agent or web pane: the state dot and the name, then what the
     /// pane is doing (a terminal's folder, an agent's last action), the agent's state, and the
     /// split, "..." and close buttons.
-    fn pane_header(
+    pub(super) fn pane_header(
         &mut self,
         pane: &Pane,
         palette: &'static Palette,
@@ -252,10 +254,7 @@ impl Workbench {
             .then(|| race_keep::button(self, pane, cx))
             .flatten();
         let mode_chip = session.and_then(|agent| {
-            let option = agent
-                .options
-                .iter()
-                .find(|option| option.is_permission_mode());
+            let option = agent.options.iter().find(|o| o.is_permission_mode());
             permission_chip(option?, agent.operation.as_ref())
         });
         let buttons: Vec<AnyElement> = HEADER_ACTIONS
@@ -290,7 +289,8 @@ impl Workbench {
             .when(is_agent, |header| {
                 header.child(
                     div()
-                        .flex_none()
+                        .min_w_0()
+                        .truncate()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(type_scale::SMALL))
                         .text_color(rgb(if needs_you {
@@ -391,7 +391,8 @@ impl Workbench {
             .flex_none()
             .child(
                 row()
-                    .id(key)
+                    .id(key.clone())
+                    .debug_selector(move || key.to_string())
                     .w(px(pane_layout::HEADER_ACTION_WIDTH))
                     .h(px(pane_layout::HEADER_HEIGHT))
                     .justify_center()

@@ -34,9 +34,6 @@ use soyeht_client::{
 use soyeht_protocol::client_policy::PaneShortcut;
 use std::rc::Rc;
 
-/// Room kept for dragging the window by the bar.
-const MINIMUM_DRAG: f32 = desktop::MINIMUM_DRAG_WIDTH;
-
 impl Workbench {
     pub(super) fn top_bar(
         &mut self,
@@ -44,18 +41,23 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let gap = space::X10;
-        let on_mac = shortcuts::ON_MAC;
-        let leading = if on_mac {
-            layout::TOP_BAR_LEADING_INSET
+        let (leading, shown) = if shortcuts::ON_MAC {
+            (layout::TOP_BAR_LEADING_INSET, Vec::new())
         } else {
-            space::X12
+            (space::X12, window_controls::visible(window))
         };
-        let shown = if on_mac {
-            Vec::new()
-        } else {
-            window_controls::visible(window)
-        };
+        self.top_bar_with(palette, window, leading, &shown, cx)
+    }
+
+    pub(super) fn top_bar_with(
+        &mut self,
+        palette: &'static Palette,
+        window: &mut Window,
+        leading: f32,
+        shown: &[window_controls::Control],
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (trust, drag) = (self.state.trust_chip(), px(desktop::MINIMUM_DRAG_WIDTH));
         let machines = super::machines::machines_button(palette, self, cx);
         let strip = self.tab_strip(palette, window, cx);
         let hidden = strip.hidden;
@@ -73,27 +75,27 @@ impl Workbench {
             .w_full()
             .h(px(layout::TOP_BAR_HEIGHT))
             .flex_none()
-            .gap(px(gap))
+            .gap(px(space::X10))
             .pl(px(leading))
             .pr(px(space::X12))
             .child(self.rail_toggle(palette, cx))
             .children(machines)
-            .child(strip.element)
-            .child(window_controls::drag_area(
-                spacer().min_w(px(MINIMUM_DRAG)),
-                cx,
-            ))
-            .children((!hidden.is_empty()).then(|| self.overflow(&hidden, palette, cx)))
-            .children(
-                self.state
-                    .trust_chip()
-                    .map(|chip| self.trust_shield(&chip, palette, cx)),
+            .child(
+                // One item with no width of its own: the tabs give way before the machine's name.
+                row()
+                    .flex_1()
+                    .min_w(drag)
+                    .gap(px(space::X10))
+                    .child(strip.element)
+                    .child(window_controls::drag_area(spacer().min_w(drag), cx)),
             )
+            .children((!hidden.is_empty()).then(|| self.overflow(&hidden, palette, cx)))
+            .children(trust.map(|chip| self.trust_shield(&chip, palette, cx)))
             .child(inbox_button(self, palette, cx))
             .child(self.new_pane_button(connected, palette, cx))
             .child(keep_awake::button(palette, self, cx))
             .children(note.map(|text| reconnecting_note(palette, text)))
-            .children((!shown.is_empty()).then(|| window_controls::controls(&shown, palette, cx)))
+            .children((!shown.is_empty()).then(|| window_controls::controls(shown, palette, cx)))
     }
 
     /// The workspace tabs in a strip that scrolls sideways, as the Mac's does: a fade over each end
@@ -739,7 +741,6 @@ const TAB_CLEARANCE: f32 = space::X2;
 fn reconnecting_note(palette: &'static Palette, text: &'static str) -> AnyElement {
     row()
         .id("connection-note")
-        .flex_none()
         .min_w_0()
         .max_w(px(layout::WORKSPACE_TAB_MAXIMUM_WIDTH))
         .gap(px(space::X6))

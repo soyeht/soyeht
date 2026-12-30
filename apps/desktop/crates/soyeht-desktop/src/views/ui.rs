@@ -377,10 +377,11 @@ pub fn question(
     stage(space::X12)
         .child(
             ui_text(FontWeight::SEMIBOLD, type_scale::TITLE)
+                .debug_selector(|| "question-heading".to_owned())
                 .text_color(rgb(palette.ink))
                 .child(heading.into()),
         )
-        .child(caption(palette).child(detail.into()))
+        .child(caption(palette).w_full().text_center().child(detail.into()))
 }
 
 /// The card of a pane: the raised shell that holds its header and its body. It is the size of
@@ -402,6 +403,7 @@ pub fn pane_card_shell(palette: &Palette) -> Div {
 pub fn header_bar(height: f32) -> Div {
     row()
         .h(px(height))
+        .min_w_0()
         .flex_none()
         .px(px(pane_interior::CARD_PADDING))
         .gap(px(space::X7))
