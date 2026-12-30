@@ -292,6 +292,7 @@ struct WorkspaceWindow: View {
     paneToClose.map { client.pendingClose(forPane: $0.id) }
   }
   private func askToClosePane(_ paneId: String) {
+    guard !client.actionsInFlight.contains(EngineClient.closePaneKey(paneId)) else { return }
     if let question = client.closeConfirmation(forPane: paneId) {
       paneToClose = AskedClose(id: paneId, question: question)
       menu.asks(for: \.closingPane)
@@ -328,7 +329,7 @@ struct WorkspaceWindow: View {
       client.leaveWorkspace(workspaceId)
     }
     let landed = selectedTaskWorkspaceId
-    client.runOnce(key) {
+    Task { @MainActor in
       let closed = await client.closeWorkspaceReportingFailure(
         workspaceId, answered: question)
       if !closed, wasSelected, selectedTaskWorkspaceId == landed,
@@ -544,6 +545,7 @@ struct WorkspaceWindow: View {
   }
 
   private func openNeedsYouRow(_ row: NeedsYouRow) {
+    dropNewPane(choosing: row.paneId)
     navigation.select(.agents)
     client.select(row.paneId)
   }
@@ -585,11 +587,11 @@ struct WorkspaceWindow: View {
           workspaceId: workspaceId, path: reference.path, line: reference.line,
           column: reference.column)
         // Not when the person went elsewhere while the engine opened it.
-        if stillAt(workspaceId, started) { navigation.select(.editor) }
+        if stillAt(workspaceId, started) { selectDestination(.editor) }
       } catch {
         client.reportEditorOpenFailure(error, workspaceId: workspaceId, path: reference.path)
         if client.editorOpenRefusal(in: workspaceId) != nil, stillAt(workspaceId, started) {
-          navigation.select(.editor)
+          selectDestination(.editor)
         }
       }
     }
@@ -601,7 +603,7 @@ struct WorkspaceWindow: View {
       client.runOnce(key) {
         do {
           _ = try await client.openWeb(workspaceId: workspaceId, url: target.absoluteString)
-          if stillAt(workspaceId, started) { navigation.select(.web) }
+          if stillAt(workspaceId, started) { selectDestination(.web) }
         } catch { client.problem = error.localizedDescription }
       }
     case .system(let target):

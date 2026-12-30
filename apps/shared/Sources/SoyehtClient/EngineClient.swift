@@ -742,7 +742,14 @@ public final class EngineClient {
         idempotencyKey: UUID().uuidString))
     return try result.decoded(WorkspaceLayoutSetResult.self).workspace
   }
+  public static func closePaneKey(_ paneId: String) -> String { "close-pane:\(paneId)" }
+  public static func closeWorkspaceKey(_ workspaceId: String) -> String {
+    "close-workspace:\(workspaceId)"
+  }
   public func closeWorkspace(_ workspaceId: String) async throws {
+    let key = Self.closeWorkspaceKey(workspaceId)
+    guard actionsInFlight.insert(key).inserted else { return }
+    defer { actionsInFlight.remove(key) }
     _ = try await mutation(
       .workspaceClose,
       WorkspaceCloseParams(
@@ -758,6 +765,9 @@ public final class EngineClient {
       workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
   }
   func closePane(_ id: String, stalled: () -> Void) async throws {
+    let key = Self.closePaneKey(id)
+    guard actionsInFlight.insert(key).inserted else { return }
+    defer { actionsInFlight.remove(key) }
     _ = try await mutation(
       .paneClose, PaneCloseParams(paneId: id, idempotencyKey: UUID().uuidString), stalled: stalled)
   }

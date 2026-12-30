@@ -17,7 +17,9 @@ struct WorkspaceTab: View {
   /// The strip's room for one tab when that is less than the tab's widest: the title truncates.
   var maximumWidth = MacPaneLayoutMetrics.workspaceTabMaximumWidth
 
-  static func closeKey(_ workspaceId: String) -> String { "close-workspace:\(workspaceId)" }
+  static func closeKey(_ workspaceId: String) -> String {
+    EngineClient.closeWorkspaceKey(workspaceId)
+  }
 
   /// What the tab shows of its agents. Read here, in the tab, so an agent that starts or stops in
   /// another workspace does not run this body.
