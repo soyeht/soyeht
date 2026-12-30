@@ -204,7 +204,8 @@ pub(crate) fn process_error(error: soyeht_process::Error) -> Error {
         }
         soyeht_process::Error::TimedOut { .. } => Error::TimedOut,
         soyeht_process::Error::OutputTooLarge { .. } => Error::OutputTooLarge,
-        soyeht_process::Error::Wait { .. }
+        soyeht_process::Error::Cancelled { .. }
+        | soyeht_process::Error::Wait { .. }
         | soyeht_process::Error::Read { .. }
         | soyeht_process::Error::Write { .. } => Error::CommandFailed,
     }

@@ -7,8 +7,10 @@
 use crate::catalogue::{PinnedFile, PinnedModel};
 use soyeht_onnx_runtime::{Curl, Fetch, download};
 pub use soyeht_onnx_runtime::{InstallError, REDIRECTS};
-use soyeht_platform::fs::{WriteMode, write_atomic};
+use soyeht_platform::fs::{FileLock, WriteMode, try_lock_file, write_atomic};
+use std::fs::{File, OpenOptions};
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// The runtime that the first install fetches too: where it comes from and how many bytes it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,12 +124,13 @@ impl VoiceModelStore {
         model: &PinnedModel,
         report: &mut dyn FnMut(f64),
     ) -> Result<(), InstallError> {
+        let _lock = InstallLock::acquire(&self.root, model.directory)?;
         report(0.0);
         let total: u64 = model.files.iter().map(|file| file.size).sum();
         let mut done = 0;
         for (index, file) in model.files.iter().enumerate() {
             let path = self.file_path(model, index);
-            if !has_size(&path, file.size) {
+            if !has_pinned_file(&path, file) {
                 write(&path, &download_file(fetch, file)?)?;
             }
             done += file.size;
@@ -148,8 +151,47 @@ impl VoiceModelStore {
     }
 }
 
+const LOCK_RETRY: Duration = Duration::from_millis(25);
+
+/// Serializes concurrent installs of one model; a second install waits for the first.
+struct InstallLock {
+    _file: Option<File>,
+}
+
+impl InstallLock {
+    fn acquire(root: &std::path::Path, directory: &str) -> Result<Self, InstallError> {
+        std::fs::create_dir_all(root).map_err(|_| InstallError::Write)?;
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.join(format!("{directory}.lock")))
+            .map_err(|_| InstallError::Write)?;
+        loop {
+            match try_lock_file(&file).map_err(|_| InstallError::Write)? {
+                FileLock::Taken => return Ok(Self { _file: Some(file) }),
+                FileLock::Unsupported => return Ok(Self { _file: None }),
+                FileLock::Held => std::thread::sleep(LOCK_RETRY),
+            }
+        }
+    }
+}
+
+struct LocalFile<'a>(&'a std::path::Path);
+
+impl Fetch for LocalFile<'_> {
+    fn get(&self, _: &str, _: usize) -> Result<Vec<u8>, InstallError> {
+        std::fs::read(self.0).map_err(|_| InstallError::Mismatch)
+    }
+}
+
 fn has_size(path: &std::path::Path, size: u64) -> bool {
     std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == size)
+}
+
+fn has_pinned_file(path: &std::path::Path, file: &PinnedFile) -> bool {
+    has_size(path, file.size)
+        && download(&LocalFile(path), file.url, file.size, file.sha256).is_ok()
 }
 
 fn remove_folder(folder: &std::path::Path) -> std::io::Result<()> {
@@ -322,5 +364,72 @@ mod tests {
                 "a path or an address in {text}"
             );
         }
+    }
+
+    #[test]
+    fn a_reinstall_replaces_a_file_with_the_right_size_and_wrong_content() {
+        let store = VoiceModelStore::new(scratch("corrupt"));
+        let path = store.model_path(&model());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"abd").unwrap();
+        // `is_installed` stays cheap (size only).
+        assert!(store.is_installed(&model()));
+        let server = Server::serving(b"abc");
+        store.install_from(&server, &model(), &mut |_| {}).unwrap();
+        assert_eq!(server.requests.borrow().len(), 1);
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+    }
+
+    #[test]
+    fn two_concurrent_installs_of_one_model_fetch_it_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex, mpsc};
+
+        struct PausingFetch {
+            requests: AtomicUsize,
+            started: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl Fetch for PausingFetch {
+            fn get(&self, _: &str, _: usize) -> Result<Vec<u8>, InstallError> {
+                if self.requests.fetch_add(1, Ordering::Relaxed) == 0 {
+                    self.started.send(()).unwrap();
+                    self.release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(2))
+                        .unwrap();
+                }
+                Ok(b"abc".to_vec())
+            }
+        }
+
+        let root = scratch("concurrent");
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let fetch = Arc::new(PausingFetch {
+            requests: AtomicUsize::new(0),
+            started: started_tx,
+            release: Mutex::new(release_rx),
+        });
+
+        let (root_a, fetch_a) = (root.clone(), Arc::clone(&fetch));
+        let first = std::thread::spawn(move || {
+            VoiceModelStore::new(root_a).install_from(fetch_a.as_ref(), &model(), &mut |_| {})
+        });
+        started_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let (root_b, fetch_b) = (root.clone(), Arc::clone(&fetch));
+        let second = std::thread::spawn(move || {
+            VoiceModelStore::new(root_b).install_from(fetch_b.as_ref(), &model(), &mut |_| {})
+        });
+        std::thread::sleep(Duration::from_millis(60));
+        release_tx.send(()).unwrap();
+
+        first.join().unwrap().unwrap();
+        second.join().unwrap().unwrap();
+        assert_eq!(fetch.requests.load(Ordering::Relaxed), 1);
+        assert!(VoiceModelStore::new(root).is_installed(&model()));
     }
 }

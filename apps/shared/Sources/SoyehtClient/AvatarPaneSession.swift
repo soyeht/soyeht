@@ -52,12 +52,18 @@ struct AvatarVoiceSettings: Equatable, Sendable {
   /// What the pane says in place of the face of `avatarId` while this device has no package for it
   /// (contract 19 section 10): how the face is being made, or why it was not.
   func faceCaption(of avatarId: String) -> String
+  /// Whether bringing the face of `avatarId` to this device failed and can be tried again.
+  func canRetryFace(of avatarId: String) -> Bool
+  /// Tries again to bring the face of `avatarId` to this device.
+  func retryFace(of avatarId: String)
   /// The avatar's current voice and hearing settings, or nil when not observed.
   func voiceSettings(for paneId: String) -> AvatarVoiceSettings?
 }
 
 extension AvatarPaneHost {
   func faceCaption(of avatarId: String) -> String { AvatarBuildText.noPicture }
+  func canRetryFace(of avatarId: String) -> Bool { false }
+  func retryFace(of avatarId: String) {}
   func voiceSettings(for paneId: String) -> AvatarVoiceSettings? { nil }
 }
 
@@ -85,9 +91,12 @@ extension AvatarPaneHost {
   /// Why the voice is not running, in words for the person, until the next attempt or until the
   /// person closes it. The voice that runs, or ran last, is said before the conversation that
   /// ended before it.
-  public var notice: String? { voiceNotice ?? conversationNotice }
+  public var notice: String? { voiceNotice ?? submitNotice ?? conversationNotice }
   /// What the loop that runs says, or why the replies are no longer read aloud.
   private var voiceNotice: String?
+  /// Why the last spoken turn was not taken by the engine, until closed, voice restarts or another
+  /// turn is taken.
+  private var submitNotice: String?
   /// Why the last conversation did not start, or ended by itself. The loop that reads aloud after it
   /// has no failure of its own, and does not clear this: the microphone is still refused.
   private var conversationNotice: String?
@@ -100,6 +109,7 @@ extension AvatarPaneHost {
     }
     set {
       voiceNotice = nil
+      submitNotice = nil
       keepSpeakReplies(newValue)
       reconcile()
     }
@@ -144,17 +154,18 @@ extension AvatarPaneHost {
     }
   }
   @ObservationIgnored private var failedRead: FailedRead?
-  /// What was already known when the voice began, and prompts started since then before the first
-  /// page read landed.
-  private struct VoiceStart {
+  /// What was already known when a read of the pane began, and prompts started since then before
+  /// the read landed.
+  private struct PendingPrompts {
     var known: Set<String>
     var started: Set<String> = []
   }
 
   /// The voice began, and the read that makes what the pane holds history for it has not landed:
   /// the next read that lands does it.
-  var voiceStartPending: Bool { voiceStart != nil }
-  @ObservationIgnored private var voiceStart: VoiceStart?
+  var voiceStartPending: Bool { voiceStart }
+  @ObservationIgnored private var voiceStart = false
+  @ObservationIgnored private var pendingPrompts: PendingPrompts?
   @ObservationIgnored private var readTries = 0
   /// The failure of the running loop that the person closed: it is not said again.
   @ObservationIgnored private var closedFailure: String?
@@ -214,18 +225,24 @@ extension AvatarPaneHost {
   /// it was not.
   public var faceCaption: String { host.faceCaption(of: avatarId) }
 
+  /// Whether bringing the face to this device failed and can be tried again.
+  var canRetryFace: Bool { host.canRetryFace(of: avatarId) }
+
+  /// Tries again to bring the face to this device.
+  func retryFace() { host.retryFace(of: avatarId) }
+
   /// The microphone button: a conversation by voice starts, or ends.
   public func toggleVoice() {
     guard !closed else { return }
     voiceOn.toggle()
-    (voiceNotice, conversationNotice) = (nil, nil)
+    (voiceNotice, submitNotice, conversationNotice) = (nil, nil, nil)
     reconcile()
   }
 
   /// The person closed the notice.
   func dismissNotice() {
     closedFailure = loop?.failure
-    (voiceNotice, conversationNotice) = (nil, nil)
+    (voiceNotice, submitNotice, conversationNotice) = (nil, nil, nil)
   }
 
   /// The viewer of a client that shows the stage in one place.
@@ -315,7 +332,7 @@ extension AvatarPaneHost {
     loop = nil
     if mode == .listening {
       voiceOn = false
-      (voiceNotice, conversationNotice) = (nil, reason)
+      (voiceNotice, submitNotice, conversationNotice) = (nil, nil, reason)
     } else if interrupted {
       voiceNotice = nil
     } else {
@@ -335,8 +352,17 @@ extension AvatarPaneHost {
 
   /// Nothing waits for the voice that was starting.
   private func forgetStart() {
-    voiceStart = nil
+    voiceStart = false
+    pendingPrompts = nil
     unheard = []
+  }
+
+  /// Records what prompts are already known while a read of the pane has not landed.
+  private func beginPendingPrompts() {
+    guard pendingPrompts == nil else { return }
+    var known = Set(host.transcript(of: paneId).compactMap(\.promptId))
+    if let active = host.activePrompt(of: paneId) { known.insert(active) }
+    pendingPrompts = PendingPrompts(known: known)
   }
 
   /// The voice begins: what the pane holds is history for it.
@@ -357,9 +383,8 @@ extension AvatarPaneHost {
       if caughtUp {
         beginVoice(over: host.transcript(of: paneId))
       } else {
-        var known = Set(host.transcript(of: paneId).compactMap(\.promptId))
-        if let active = host.activePrompt(of: paneId) { known.insert(active) }
-        voiceStart = VoiceStart(known: known)
+        voiceStart = true
+        beginPendingPrompts()
       }
     }
     let asked = host.readEpoch(of: paneId)
@@ -376,7 +401,7 @@ extension AvatarPaneHost {
     readTries = 0
     let messages = host.transcript(of: paneId)
     if !caughtUp {
-      let started = voiceStart?.started ?? []
+      let started = pendingPrompts?.started ?? []
       let history =
         started.isEmpty
         ? messages
@@ -393,23 +418,22 @@ extension AvatarPaneHost {
         baselined = true
         replayed = false
       }
-      if voiceStart != nil {
+      if voiceStart {
         beginVoice(over: history)
-        voiceStart = nil
+        voiceStart = false
       }
+      pendingPrompts = nil
       caughtUp = true
       // What the page holds past the baseline (a reply that goes on) is reported by a look now:
       // nothing may change after it to bring one.
       watch()
-    } else if voiceStarts {
-      beginVoice(over: messages)
     }
   }
 
-  /// The turn that runs, when it began after a voice whose first read has not landed.
+  /// The turn that runs, when it began after a voice whose read has not landed.
   private func noteTurn(_ active: String?) {
-    guard let active, voiceStart?.known.contains(active) == false else { return }
-    voiceStart?.started.insert(active)
+    guard let active, pendingPrompts?.known.contains(active) == false else { return }
+    pendingPrompts?.started.insert(active)
   }
 
   private func makeConnectedLoop() -> VoiceLoopController {
@@ -425,7 +449,7 @@ extension AvatarPaneHost {
       do {
         try await sending.value
       } catch {
-        voiceNotice = error.localizedDescription
+        submitNotice = error.localizedDescription
         loop?.replyEnded(turnEnded: true, finishPending: false)
       }
     }
@@ -443,7 +467,8 @@ extension AvatarPaneHost {
     return Task {
       defer { leaving -= 1 }
       sentPrompt = try await host.submit(text, to: paneId)
-      if let sentPrompt { voiceStart?.started.insert(sentPrompt) }
+      submitNotice = nil
+      if let sentPrompt { pendingPrompts?.started.insert(sentPrompt) }
     }
   }
 
@@ -538,6 +563,7 @@ extension AvatarPaneHost {
       failedRead = nil
       readTries = 0
       if known.replays != look.epoch.replays { replayed = true }
+      if mode != .off { beginPendingPrompts() }
       Task { await catchUp() }
     } else if let failed = failedRead, following,
       readTries + 1 < ClientPolicy.capsFollowedReadTries,
@@ -584,7 +610,10 @@ extension AvatarPaneHost {
       for update in diff.updates(from: messages) { reply(update, activePrompt: look.activePrompt) }
     }
     let busy = look.activePrompt != nil
-    if !working, busy, look.voice?.phase != .waitingReply { loop?.clearRecognizerTimeout() }
+    if !working, busy {
+      submitNotice = nil
+      if look.voice?.phase != .waitingReply { loop?.clearRecognizerTimeout() }
+    }
     if working, !busy { loop?.replyEnded() }
     working = busy
   }
