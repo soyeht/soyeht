@@ -106,6 +106,20 @@ public struct RenderedView: Sendable {
     }
   }
 
+  /// Whether a page with no items leaves the view as it is.
+  fileprivate func isKept(by page: PaneViewPage, lastSeq: UInt64) -> Bool {
+    !readFailed
+      && state == page.state
+      && harness == page.harness
+      && reportsQuestions == (page.reportsQuestions == true)
+      && started == (page.started == true)
+      && idle == (page.idle == true)
+      && ignoredRecords == page.ignoredRecords
+      && self.lastSeq == lastSeq
+      && earlier == (page.earlier || earlier)
+      && cursor == .init(afterSeq: lastSeq, epoch: page.epoch)
+  }
+
   fileprivate struct Cursor: Equatable {
     var afterSeq: UInt64
     var epoch: String
@@ -391,6 +405,8 @@ public final class RenderedViewReplica: ClientReplica {
       current.remove(page.paneId)
       return .restart
     }
+    // The beat reads a view that did not change: nothing is drawn again for it.
+    let kept = !page.reset && page.items.isEmpty && view.isKept(by: page, lastSeq: lastSeq)
     // A view numbered again names its questions again: an answer to the old one is not one to it.
     if page.reset {
       answers.removeValue(forKey: page.paneId)
@@ -405,7 +421,7 @@ public final class RenderedViewReplica: ClientReplica {
     view.idle = page.idle == true
     view.ignoredRecords = page.ignoredRecords
     view.lastSeq = lastSeq
-    Self.merge(page.items, incoming, into: &view)
+    if !kept { Self.merge(page.items, incoming, into: &view) }
     view.earlier = page.earlier || view.earlier
     // The page's last item is the cursor while it says there are more, and `lastSeq` when it does
     // not: `lastSeq` would skip what the page left out.
@@ -419,7 +435,7 @@ public final class RenderedViewReplica: ClientReplica {
     } else {
       view.cursor = .init(afterSeq: lastSeq, epoch: page.epoch)
     }
-    views[page.paneId] = view
+    if !kept { views[page.paneId] = view }
     if step == .done && asked[page.paneId] == noticed[page.paneId] {
       current.insert(page.paneId)
     } else {
