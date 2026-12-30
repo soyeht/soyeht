@@ -6,6 +6,7 @@ use super::{
     attachments::sent_chips,
     avatar::avatar_dock,
     cards::{Role, Windowing, button, caption},
+    conflict::keyboard_button,
     copy_button::copyable,
     markdown::{Opens, Replies},
     selectable::Selectable,
@@ -15,6 +16,7 @@ use super::{
     },
 };
 use crate::{
+    agent_keys,
     assets::Icon,
     theme::{Palette, composer, desktop, layout, pane_interior, pane_layout, space, type_scale},
     workbench::Workbench,
@@ -107,11 +109,8 @@ impl Workbench {
             .state
             .agent(&pane.pane_id)
             .and_then(|view| view.notice.clone());
-        let load_earlier = self
-            .state
-            .agent(&pane.pane_id)
-            .is_some_and(|view| view.cards.has_earlier(view.tail(limit).1))
-            .then(|| self.load_earlier_button(&pane.pane_id, palette, cx));
+        markdown.show_more = agent_keys::begin_agent_frame(self, &pane.pane_id, cx);
+        let load_earlier = self.load_earlier_row(&pane.pane_id, limit, palette, cx);
         let leading = usize::from(load_earlier.is_some()) + usize::from(notice.is_some());
         let rows = match self.state.agent(&pane.pane_id) {
             Some(view) => self.transcript_entries(
@@ -130,6 +129,7 @@ impl Workbench {
             None => Vec::new(),
         };
         self.markdown = markdown;
+        agent_keys::after_agent_body(self, &pane.pane_id, cx);
         // Rows that were never measured are measured a budget at a time, and the transcript
         // stays at the newest message while they change the height above it.
         if measured.borrow().measuring() && pinned {
@@ -187,6 +187,20 @@ impl Workbench {
                 });
             }))
             .into_any_element()
+    }
+
+    /// The "Load earlier" button of an agent pane's transcript, reachable by Tab.
+    fn load_earlier_row(
+        &mut self,
+        pane_id: &str,
+        limit: usize,
+        palette: &'static Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        agent_keys::has_earlier(self, pane_id, limit).then(|| {
+            let inner = self.load_earlier_button(pane_id, palette, cx);
+            agent_keys::wrap_load_earlier(self, pane_id, inner, palette, cx)
+        })
     }
 
     /// Where the avatar is and how big (`soyeht_client::pane_header::avatar_place`): beside the
@@ -471,13 +485,20 @@ fn markdown_body(
     }
     let (pane_id, message_id) = (line.pane_id.to_owned(), line.message.local_id.clone());
     let more = id("show-more", &message_id);
+    let handle = agent_keys::show_more_handle(&markdown.show_more, &message_id, cx);
     let ask = cx.listener(move |this, _: &ClickEvent, _, cx| {
         this.show_more_of_reply((&pane_id, &message_id), cx)
     });
+    let more_button = keyboard_button(
+        button(more, Role::Secondary, SHOW_MORE, palette),
+        (&handle, "show-more"),
+        palette,
+    )
+    .on_click(ask);
     column()
         .gap(px(pane_interior::COMPACT_SPACING))
         .child(reply)
-        .child(row().child(button(more, Role::Secondary, SHOW_MORE, palette).on_click(ask)))
+        .child(row().child(more_button))
         .into_any_element()
 }
 
