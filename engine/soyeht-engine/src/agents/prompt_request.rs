@@ -6,7 +6,11 @@
 //! meanwhile has sent its message.
 
 use super::{
-    Changes, attachments::PreparedAttachment, methods::queued, staging::Claim, state::State,
+    Changes,
+    attachments::PreparedAttachment,
+    methods::queued,
+    staging::Claim,
+    state::{Phase, State},
 };
 use crate::{
     caller::Caller,
@@ -167,7 +171,7 @@ fn prepare(
         return Err(errors::pane_busy("Harness switch is still pending"));
     }
     let mut changes = Changes {
-        clear_attention: true,
+        clear_attention: state.phase != Phase::Faulted,
         ..Changes::default()
     };
     let origin = origin_of(params)?;
@@ -248,5 +252,24 @@ mod tests {
         assert!(result.is_err());
         assert!(!there, "nothing of it stays on the disk");
         assert_eq!(queued, 0);
+    }
+
+    #[test]
+    fn a_message_to_a_stopped_agent_is_queued_without_clearing_its_stopped_notice() {
+        let (mut core, directory) = test_panes::core_with_agent(&[]);
+        let (connection, _receiver) = test_panes::handshaken_connection(&mut core);
+        let ready_params = json!({"paneId":"agent","text":"hello","idempotencyKey":"while-ready"});
+        let (_, _, ready_changes, _) = prepare(&core, &ready_params, &[]).unwrap();
+        assert!(ready_changes.clear_attention);
+
+        core.fail_agent("agent", "The agent crashed").unwrap();
+        let params = json!({"paneId":"agent","text":"retry later","idempotencyKey":"after-stop"});
+        let (_, _, stopped_changes, _) = prepare(&core, &params, &[]).unwrap();
+        assert!(!stopped_changes.clear_attention);
+
+        let outcome = prompt(&mut core, &connection, &params, Vec::new()).unwrap();
+        assert!(matches!(outcome, Outcome::Reply(reply) if reply["queued"] == true));
+        assert_eq!(core.agent_state("agent").unwrap().queue.len(), 1);
+        crate::test_paths::remove_after(core, directory);
     }
 }

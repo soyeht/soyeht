@@ -65,6 +65,31 @@ fn agent_session_rule_reads_requests_and_time_through_ports() {
     assert_eq!(released.unwrap().text, "do work");
 }
 
+/// Commits a request of the agent that the engine itself answers.
+fn asked_by_the_agent(
+    core: &mut Core,
+    saved: crate::model::StoredPane,
+    state: &State,
+    method: &str,
+    at: i64,
+) {
+    let receive = super::super::effects::receive;
+    let changes = Changes {
+        received: vec![receive(
+            "agent",
+            1,
+            1,
+            json!(1),
+            method.into(),
+            json!({}),
+            at,
+        )],
+        ..Changes::default()
+    };
+    core.commit_agent(saved, state.clone(), changes, None, json!({}))
+        .unwrap();
+}
+
 /// The work of a file request answers it, however long the disk takes: its time does not run out
 /// under it, or the agent would be told a write failed that is then on the disk.
 #[test]
@@ -77,14 +102,7 @@ fn a_file_request_does_not_expire_while_its_work_runs() {
     let (saved, mut state) = (stored.clone(), core.agent_state("agent").unwrap());
     let method = super::super::effects::file_work::WRITE;
     let late = i64::from(i16::MIN);
-    let request =
-        super::super::effects::receive("agent", 1, 1, json!(1), method.into(), json!({}), late);
-    let changes = Changes {
-        received: vec![request],
-        ..Changes::default()
-    };
-    core.commit_agent(saved, state.clone(), changes, None, json!({}))
-        .unwrap();
+    asked_by_the_agent(&mut core, saved, &state, method, late);
 
     let open = |core: &Core| core.store.agent_open_requests("agent").unwrap().len();
     let under_way = super::super::effects::file_work::UnderWay::since(core.now_ms());
@@ -94,5 +112,22 @@ fn a_file_request_does_not_expire_while_its_work_runs() {
     core.agents.get_mut("agent").unwrap().files_under_way = None;
     core.decide_open_questions("agent", &mut state).unwrap();
     assert_eq!(open(&core), 0, "nothing works on it, so its time ran out");
+    crate::test_paths::remove_after(core, root);
+}
+
+#[test]
+fn start_next_prompt_shows_working_when_only_engine_requests_remain_open() {
+    let (mut core, root) = crate::test_panes::core_with_agent(&[]);
+    let mut saved = core.panes["agent"].stored.clone();
+    let mut state = core.agent_state("agent").unwrap();
+    state.session_id = Some("session".into());
+    state.active = Some(crate::agents::state::tests::active_prompt("p1"));
+    saved.pane.state = PaneState::WaitingForYou;
+    saved.pane.phrase = "Waiting for your answer".into();
+    let now = core.now_ms();
+    asked_by_the_agent(&mut core, saved, &state, "terminal/wait_for_exit", now);
+
+    core.start_next_prompt("agent", state).unwrap();
+    assert_eq!(core.panes["agent"].stored.pane.state, PaneState::Working);
     crate::test_paths::remove_after(core, root);
 }

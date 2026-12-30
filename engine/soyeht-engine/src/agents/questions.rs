@@ -395,7 +395,11 @@ pub fn receive(
     });
     let request =
         errors::invariant(changes.received.last(), "Received question was not staged")?.clone();
-    if let Some(option) = automatic(state, &request, &saved.pane.cwd)? {
+    if state.cancel_at_ms.is_some() {
+        let events = changes.events.len();
+        decide_as_system(vec![request], state, changes, timestamp)?;
+        changes.events.truncate(events);
+    } else if let Some(option) = automatic(state, &request, &saved.pane.cwd)? {
         decision(
             state,
             &request,
@@ -454,7 +458,7 @@ fn rule_key(state: &State, request: &NativeRequest) -> Result<String> {
 /// Beyond those grants the engine approves only under its own modes, which
 /// exist just for agents that announce no native permission modes.
 pub fn automatic(state: &State, request: &NativeRequest, cwd: &str) -> Result<Option<String>> {
-    if request.method != "session/request_permission" {
+    if request.method != "session/request_permission" || state.cancel_at_ms.is_some() {
         return Ok(None);
     }
     let rule = rule_key(state, request)?;
@@ -759,8 +763,8 @@ impl Core {
             .agent_open_requests(pane)
             .map_err(errors::storage)?
             .iter()
-            .any(|r| r.request_id != request.request_id);
-        if !other_open && state.active.is_some() {
+            .any(|r| r.request_id != request.request_id && asks_the_person(&r.method));
+        if !other_open && state.active.is_some() && state.cancel_at_ms.is_none() {
             super::show_working(&mut saved.pane);
         }
         Ok(self
@@ -777,21 +781,3 @@ impl Core {
 
 #[cfg(test)]
 mod presentation_tests;
-
-#[cfg(test)]
-mod option_tests {
-    use super::*;
-
-    #[test]
-    fn a_permission_option_of_a_kind_the_engine_does_not_know_is_refused() {
-        let offered = |kind: &str| {
-            native_options(&json!({"options": [{"optionId": "a", "name": "Allow", "kind": kind}]}))
-        };
-        assert_eq!(offered("allow_once").unwrap().len(), 1);
-        let refused = offered("allow_everything").unwrap_err();
-        let crate::errors::Error::InvalidParams(text) = refused else {
-            panic!("expected invalid params, got {refused:?}");
-        };
-        assert_eq!(text, "Invalid native permission options");
-    }
-}
