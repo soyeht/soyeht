@@ -57,6 +57,17 @@ pub(crate) fn update_user(
     if state.phase != Phase::Loading {
         return Ok(());
     }
+    let another_message = state
+        .persona_replay
+        .as_ref()
+        .is_some_and(|replayed| replayed.is_another(message_id))
+        || state
+            .replay_user
+            .as_ref()
+            .is_some_and(|pending| pending.message_id.as_deref() != message_id);
+    if another_message {
+        finish_replayed_user(store, pane, generation, state, changes)?;
+    }
     if content["type"] != "text" {
         // A replayed image or file is shown as an attachment of its message; a
         // block Soyeht cannot describe is left out instead of failing the load.
@@ -83,23 +94,8 @@ pub(crate) fn update_user(
     let text = content["text"]
         .as_str()
         .ok_or_else(|| errors::invalid("Replay has no text"))?;
-    // The persona block the engine put ahead of a prompt is not something the person wrote. Text that
-    // began like it and was not is shown with the message it came with.
-    let another = state
-        .persona_replay
-        .as_ref()
-        .is_some_and(|replayed| replayed.is_another(message_id));
-    if another && let Some((held, held_id)) = super::persona::finish_replayed(state) {
-        append_replayed_user(
-            store,
-            pane,
-            state,
-            generation,
-            &held,
-            held_id.as_deref(),
-            changes,
-        )?;
-    }
+    // The persona block the engine put ahead of a prompt is not something the person wrote. Text
+    // that began like it and was not is shown with the message it came with.
     let text = super::persona::filter_replayed(state, message_id, text);
     if text.is_empty() {
         return Ok(());
@@ -115,13 +111,6 @@ pub(crate) fn update_user(
     // Adapters replay a long prompt in several chunks under one messageId.
     // Hold each user message until it is complete so the continuation prompt
     // is recognized as a whole and none of it reaches the transcript.
-    if state
-        .replay_user
-        .as_ref()
-        .is_some_and(|pending| pending.message_id.as_deref() != message_id)
-    {
-        finish_replayed_user(store, pane, generation, state, changes)?;
-    }
     let pending = state
         .replay_user
         .get_or_insert_with(|| ReplayedUserMessage {
@@ -731,5 +720,41 @@ mod tests {
             matches!(&refused, errors::Error::InvalidParams(text) if text == "Invalid tool update"),
             "{refused:?}"
         );
+    }
+
+    #[test]
+    fn a_replayed_attachment_in_another_message_settles_a_held_continuation_prompt() {
+        let store = crate::ports::testing::MemoryStore::default();
+        let mut state = crate::test_panes::ready_agent_state();
+        state.phase = Phase::Loading;
+        let mut continuation = InternalContinuation::default();
+        continuation.record_prompt("internal continuation prompt");
+        state.internal_continuation = Some(continuation);
+        let mut changes = Changes::default();
+
+        let prompt = json!({"type": "text", "text": "internal continuation prompt"});
+        update_user(&store, "p", 1, &mut state, prompt, Some("m1"), &mut changes).unwrap();
+        let attachment = json!({"type": "image", "mimeType": "image/png", "data": "AAAA"});
+        update_user(
+            &store,
+            "p",
+            1,
+            &mut state,
+            attachment,
+            Some("m2"),
+            &mut changes,
+        )
+        .unwrap();
+        finish_replayed_user(&store, "p", 1, &mut state, &mut changes).unwrap();
+
+        let [item] = changes.messages.as_slice() else {
+            panic!(
+                "expected one attachment message, got {:?}",
+                changes.messages
+            );
+        };
+        assert_eq!(item.role, TranscriptRole::User);
+        assert!(item.text.is_empty());
+        assert_eq!(item.attachments.as_ref().map(Vec::len), Some(1));
     }
 }
