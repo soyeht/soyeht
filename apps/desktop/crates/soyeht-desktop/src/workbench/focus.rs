@@ -208,18 +208,23 @@ impl Workbench {
                 window.focus(&self.focus, cx);
             }
             self.sheet_holds_keys = true;
-        } else if std::mem::take(&mut self.sheet_holds_keys)
-            && !self.menus.any_open()
-            && window.focused(cx).is_none_or(|held| held == self.focus)
-        {
-            self.focus_pane_or_window(cx);
+        } else if std::mem::take(&mut self.sheet_holds_keys) && !self.menus.any_open() {
+            let owned = self.menu_focus.take();
+            if window
+                .focused(cx)
+                .is_none_or(|held| held == self.focus || owned.as_ref() == Some(&held))
+            {
+                self.focus_pane_or_window(cx);
+            }
         }
     }
 
     /// Gives the keyboard back to what is on top on the next frame: the open Add a machine sheet,
     /// the pairing sheet, Preferences, the Start form, the pane in front, or the window.
     pub(crate) fn focus_pane_or_window(&mut self, cx: &mut Context<Self>) {
-        if self.machines.adding().is_some() {
+        if let Some(form) = self.machines.adding() {
+            self.focus_request = None;
+            self.field_request = Some(form.target.focus_handle(cx));
             return;
         }
         if self.state.pairing.shown() {

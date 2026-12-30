@@ -280,3 +280,14 @@ fn the_share_a_reply_names_is_a_path_the_refusal_covers() {
         );
     }
 }
+
+#[test]
+fn a_keycap_emoji_beside_a_path_is_not_part_of_it_and_the_path_after_it_links() {
+    for text in ["1\u{FE0F}\u{20E3}src/main.rs:10", "1\u{20E3}src/main.rs:10"] {
+        let found = find(Dialect::Posix, text);
+        assert_eq!(found.len(), 1, "{text}");
+        assert_eq!(&text[found[0].range.clone()], "src/main.rs:10");
+        assert_eq!(found[0].reference, reference("src/main.rs", 9, None));
+    }
+    assert!(find(Dialect::Posix, "src/1\u{20E3}.rs:10").is_empty());
+}

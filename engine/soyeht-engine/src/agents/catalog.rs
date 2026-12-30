@@ -378,6 +378,16 @@ fn setup_of(
     })
 }
 
+fn open_agent_phase(core: &Core, matches: impl Fn(&super::state::State) -> bool) -> Option<&Phase> {
+    core.agents
+        .iter()
+        .filter(|(id, agent)| {
+            core.panes.get(*id).is_none_or(|p| !p.stored.closed) && matches(&agent.state)
+        })
+        .max_by_key(|(_, agent)| agent.state.last_update_ms)
+        .map(|(_, agent)| &agent.state.phase)
+}
+
 fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value> {
     let PreparedHarness {
         entry,
@@ -406,7 +416,11 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
         }
     }
     let initialized = known.and_then(|agent| agent.state.initialized.as_ref());
-    let phase = known.map(|agent| &agent.state.phase);
+    let phase = prepared.as_ref().and_then(|(launch, digest)| {
+        open_agent_phase(core, |state| {
+            state.launch == *launch && state.binary_digest == *digest
+        })
+    });
     let Setup {
         state: setup_state,
         reason: setup_reason,
@@ -513,12 +527,7 @@ impl Core {
 
     /// The `setupState` of a harness whose program was looked for already (off the lock).
     pub(crate) fn setup_state_of(&self, probe: &SetupProbe) -> Result<HarnessSetupState> {
-        let phase = self
-            .agents
-            .values()
-            .filter(|agent| agent.state.launch.id == probe.entry.launch.id)
-            .max_by_key(|agent| agent.state.last_update_ms)
-            .map(|agent| &agent.state.phase);
+        let phase = open_agent_phase(self, |state| state.launch.id == probe.entry.launch.id);
         let setup = setup_of(
             self,
             &probe.entry,
