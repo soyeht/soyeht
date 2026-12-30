@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use soyeht_editor::{Error, rank_paths, search_content};
+use soyeht_editor::{ContentMatcher, Error, MatchOptions, rank_paths, search_content};
 
 #[test]
 fn literal_search_preserves_unicode_ranges_and_metacharacters() {
@@ -66,4 +66,38 @@ fn fuzzy_path_search_is_deterministic_and_reports_utf16_spans() {
         .unwrap();
     assert_eq!(emoji.range.start.column, 4);
     assert_eq!(emoji.range.end.column, 7);
+}
+
+#[test]
+fn regex_end_anchor_matches_crlf_lines_without_carrying_carriage_return() {
+    let text = "alpha\r\nbeta\r\ngamma";
+    let regex = |query: &str| {
+        ContentMatcher::with_options(
+            query,
+            MatchOptions {
+                case_sensitive: true,
+                whole_word: false,
+                regex: true,
+            },
+        )
+        .unwrap()
+    };
+
+    let alpha = regex("alpha$").search(text, None, 10).unwrap();
+    assert_eq!(alpha.matches.len(), 1);
+    assert_eq!(alpha.matches[0].range.start.line, 0);
+    assert_eq!(alpha.matches[0].range.start.column, 0);
+    assert_eq!(alpha.matches[0].range.end.column, 5);
+
+    let words: Vec<&str> = regex(r"\w+$")
+        .byte_matches(text)
+        .map(|(start, end)| &text[start..end])
+        .collect();
+    assert_eq!(words, ["alpha", "beta", "gamma"]);
+
+    let lines: Vec<&str> = regex(".+$")
+        .byte_matches(text)
+        .map(|(start, end)| &text[start..end])
+        .collect();
+    assert_eq!(lines, ["alpha", "beta", "gamma"]);
 }

@@ -241,6 +241,11 @@ fn apply_tracked(
     edits: &[TextEdit],
     restoring: bool,
 ) -> Result<AppliedStep> {
+    // The places of many edits are looked up in one piece of text, before and after the change.
+    let many = edits.len() > 1;
+    if many {
+        buffer.settle();
+    }
     let mut spans = edits
         .iter()
         .map(|edit| {
@@ -254,6 +259,9 @@ fn apply_tracked(
     } else {
         buffer.apply_all(edits)?
     };
+    if many {
+        buffer.settle();
+    }
     let (mut added, mut removed) = (0, 0);
     let mut inverse = Vec::with_capacity(spans.len());
     let mut cursor = None;

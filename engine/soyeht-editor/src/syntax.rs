@@ -185,9 +185,17 @@ impl SyntaxDocument {
             .map(|line| self.buffer.line(line))
             .collect::<Result<Vec<_>>>()?;
         let mut spans = Vec::new();
+        let mut cursor = LineCursor::default();
         for_each_leaf(tree, from_line, to_line, |(start, end), kind, parent| {
             if let Some(kind) = highlight_kind(kind, parent) {
-                push_spans(&mut spans, &lines, from_line, (start, end), &kind);
+                push_spans(
+                    &mut spans,
+                    &lines,
+                    from_line,
+                    (start, end),
+                    &kind,
+                    &mut cursor,
+                );
             }
         });
         spans.sort_by_key(|(line, span)| (*line, span.start_column));
@@ -286,6 +294,27 @@ fn highlight_kind(kind: &str, parent: Option<&str>) -> Option<HighlightKind> {
     None
 }
 
+#[derive(Default)]
+struct LineCursor {
+    line: usize,
+    byte: usize,
+    column: u32,
+}
+
+impl LineCursor {
+    fn column(&mut self, line: usize, text: &str, byte: usize) -> u32 {
+        let target = text.floor_char_boundary(byte);
+        if self.line != line || target < self.byte {
+            self.line = line;
+            self.byte = 0;
+            self.column = 0;
+        }
+        self.column += text[self.byte..target].encode_utf16().count() as u32;
+        self.byte = target;
+        self.column
+    }
+}
+
 /// The part of a leaf on each of `lines`, which begin at line `first`. A place past the end of a
 /// line, or inside a character, is brought back to where the line has one.
 fn push_spans(
@@ -294,6 +323,7 @@ fn push_spans(
     first: usize,
     (start, end): (Point, Point),
     kind: &HighlightKind,
+    cursor: &mut LineCursor,
 ) {
     for (line, text) in lines
         .iter()
@@ -310,11 +340,8 @@ fn push_spans(
         } else {
             text.len()
         };
-        let units = |byte: usize| {
-            let prefix = &text[..text.floor_char_boundary(byte)];
-            prefix.encode_utf16().count() as u32
-        };
-        let (start_column, end_column) = (units(from), units(to));
+        let start_column = cursor.column(line, text, from);
+        let end_column = cursor.column(line, text, to);
         if start_column < end_column {
             output.push((
                 line,
@@ -375,7 +402,14 @@ mod tests {
         // Inside the character on the first line, and past the end of the last one.
         let place = (Point::new(4, 1), Point::new(5, 99));
         let lines = ["😀 a".to_owned(), "b".to_owned()];
-        push_spans(&mut spans, &lines, 4, place, &HighlightKind::String);
+        push_spans(
+            &mut spans,
+            &lines,
+            4,
+            place,
+            &HighlightKind::String,
+            &mut LineCursor::default(),
+        );
         let found = spans
             .iter()
             .map(|(line, span)| (*line, span.start_column, span.end_column));
