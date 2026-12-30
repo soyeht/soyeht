@@ -69,6 +69,17 @@ private func paths(_ tree: EditorProjectTree) -> [String] { tree.rows.map(\.node
   #expect(tree.children["src/ui"] == nil)
 }
 
+@Test func relistingForgetsFolderReplacedByFile() {
+  var tree = loadedTree()
+  tree.selection = "src/lib.rs"
+  tree.apply(listing("", [("src", false), ("README.md", false)]))
+  #expect(paths(tree) == ["src", "README.md"])
+  #expect(tree.selection == nil)
+  #expect(!tree.expanded.contains("src"))
+  #expect(tree.children["src"] == nil)
+  #expect(tree.watchedDirectories == [""])
+}
+
 @Test func revealExpandsEveryAncestorAndSelectsTheFile() {
   var tree = EditorProjectTree()
   tree.apply(listing("", [("src", true)]))
