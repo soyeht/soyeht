@@ -439,6 +439,14 @@ impl Workbench {
     /// command the queue cannot take is reported to the user instead; false means it was not taken.
     pub(crate) fn send(&mut self, command: Command) -> bool {
         let command = self.sized(command);
+        let mut closing = None;
+        match &command {
+            Command::CreateWorkspace { ticket, .. } => self.state.expect_workspace(*ticket),
+            Command::ClosePane { pane_id: id } | Command::CloseWorkspace { workspace_id: id } => {
+                closing = Some(id.clone());
+            }
+            _ => {}
+        }
         #[cfg(test)]
         self.sent.push(command.clone());
         let sent = match self.machines.engine() {
@@ -448,6 +456,9 @@ impl Workbench {
         match sent {
             Ok(()) => true,
             Err(error) => {
+                if let Some(id) = closing {
+                    self.state.clear_closing(&id);
+                }
                 self.report_send_failure(&error);
                 false
             }

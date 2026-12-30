@@ -4,9 +4,85 @@
 //! (`contracts/vectors/workspace-return.json`).
 
 use super::{Effect, State, workspaces};
-use soyeht_protocol::Workspace;
+use soyeht_protocol::{Pane, Workspace};
+use std::collections::{HashMap, HashSet};
+
+/// What is on its way to the engine and how many times the person has moved.
+#[derive(Default)]
+pub(crate) struct Pending {
+    /// How many times the person went to another workspace, pane or destination.
+    pub(crate) moves: u64,
+    /// Value of `moves` when each workspace being made was asked for, by request.
+    pub(crate) asked_at: HashMap<u64, u64>,
+    /// Value of `moves` when the latest `editor.open` or `writing.open` was sent.
+    pub(crate) document_open: Option<u64>,
+    /// Ids of panes and workspaces whose close has been sent and not yet answered.
+    pub(crate) closing: HashSet<String>,
+}
 
 impl State {
+    /// Records that the person moved to another workspace, pane or destination: opens already in
+    /// flight must not take the keyboard when they answer.
+    pub fn person_moved(&mut self) {
+        self.pending.moves = self.pending.moves.wrapping_add(1);
+    }
+
+    /// Remembers that request `ticket` asked for a new workspace.
+    pub fn expect_workspace(&mut self, ticket: u64) {
+        self.pending.asked_at.insert(ticket, self.pending.moves);
+    }
+
+    /// Records an in-flight `OpenWeb` request for `workspace_id`.
+    pub fn expect_web_open(&mut self, ticket: u64, workspace_id: &str) {
+        self.expect_open(ticket, workspace_id);
+        if let Some(expected) = self.expected.last_mut() {
+            expected.web = true;
+        }
+    }
+
+    /// Whether a web pane is already being opened in `workspace_id`.
+    pub fn web_open_pending(&self, workspace_id: &str) -> bool {
+        self.expected
+            .iter()
+            .any(|expected| expected.web && expected.workspace_id == workspace_id)
+    }
+
+    /// Whether a close of pane or workspace `id` is in flight.
+    pub fn is_closing(&self, id: &str) -> bool {
+        self.pending.closing.contains(id)
+    }
+
+    /// Releases a pane or workspace close that could not be queued.
+    pub fn clear_closing(&mut self, id: &str) {
+        self.pending.closing.remove(id);
+    }
+
+    /// Releases all in-flight closes after a failure.
+    pub(crate) fn clear_all_closing(&mut self) {
+        self.pending.closing.clear();
+    }
+
+    /// Marks any pane or workspace whose close command is in `effects` as in flight.
+    pub(crate) fn note_closing(&mut self, effects: &[Effect]) {
+        for effect in effects {
+            if let Effect::Send(
+                crate::Command::ClosePane { pane_id: id }
+                | crate::Command::CloseWorkspace { workspace_id: id },
+            ) = effect
+            {
+                self.pending.closing.insert(id.clone());
+            }
+        }
+    }
+
+    pub(super) fn forget_pending(&mut self) {
+        let moves = self.pending.moves;
+        self.pending = Pending {
+            moves,
+            ..Pending::default()
+        };
+    }
+
     /// Keeps the focused pane as the one left in its workspace.
     pub(super) fn remember_focus(&mut self) {
         if let Some((workspace_id, pane_id)) = self
@@ -17,18 +93,32 @@ impl State {
         }
     }
 
-    /// The focus an engine answer asks for: the pane it names, while the window is still on the
-    /// workspace the request was made from. A person who has gone elsewhere is not pulled back:
-    /// the pane is only kept as the one to return to in its workspace.
+    /// As [`State::focus_answered`], for a document. Its answer does not say which request it
+    /// is of, so one of another workspace than the one shown never comes in front.
+    pub(super) fn focus_document(&mut self, pane: &Pane) -> Option<Effect> {
+        let here = self.selected_workspace.as_deref() == Some(pane.workspace_id.as_str());
+        let asked_at = self.pending.document_open.filter(|_| here);
+        self.focus_answered(&pane.pane_id, asked_at)
+    }
+
+    /// The focus an engine answer asks for: the pane it names, while the person has not moved
+    /// since the request was made (`asked_at`), or, when that is not known, while the window is
+    /// on the pane's workspace. A person who has gone elsewhere is not pulled back: the pane is
+    /// only kept as the one to return to in its workspace.
     pub(crate) fn focus_answered(
         &mut self,
         pane_id: &str,
-        asked_from: Option<&str>,
+        asked_at: Option<u64>,
     ) -> Option<Effect> {
-        if asked_from.is_none() || self.selected_workspace.as_deref() == asked_from {
+        let workspace_id = self.pane(pane_id).map(|pane| pane.workspace_id.clone());
+        let stayed = match asked_at {
+            Some(at) => at == self.pending.moves,
+            None => workspace_id == self.selected_workspace,
+        };
+        if stayed {
             return Some(Effect::FocusPane(pane_id.to_owned()));
         }
-        if let Some(workspace_id) = self.pane(pane_id).map(|pane| pane.workspace_id.clone()) {
+        if let Some(workspace_id) = workspace_id {
             self.left_panes.insert(workspace_id, pane_id.to_owned());
         }
         None

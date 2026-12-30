@@ -48,7 +48,7 @@ impl Workbench {
                 if !self.destination.is_pane_grid() {
                     self.destination = Destination::Agents;
                 }
-                self.state.focus_pane(&pane_id);
+                self.state.show_pane(&pane_id);
                 self.announce_focus();
                 self.stage.reveal = Some(pane_id.clone());
                 self.focus_request = Some(pane_id);

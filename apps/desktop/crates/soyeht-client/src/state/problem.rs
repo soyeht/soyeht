@@ -101,6 +101,7 @@ impl State {
 
     /// A request the engine refused or could not answer: told, and nothing more to do.
     pub(super) fn request_failed(&mut self, cause: &str, message: String) -> Vec<super::Effect> {
+        self.clear_all_closing();
         // A request the lost connection took with it says nothing over what the editor said of
         // the text that waits for the next one.
         if self.connection != Connection::Connected && self.editor_line && self.problem.is_some() {
