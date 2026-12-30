@@ -32,6 +32,8 @@ const PACE_MS: i64 = 1_000;
 pub(crate) struct Notes {
     /// The messages left for the person whose sender was told so: their end is not told again.
     needs_you: BTreeSet<String>,
+    /// The messages whose escalation note has already been sent.
+    escalated: BTreeSet<String>,
     /// When the sender of each queued message is told that it still waits.
     waiting: BTreeMap<String, i64>,
     /// When the oldest message that can expire does; none while no message can.
@@ -51,13 +53,16 @@ pub(super) fn load_on_restart(core: &mut Core) {
         }
     };
     let now = core.now_ms();
-    let due = rows
-        .into_iter()
-        .map(|(id, accepted_ms)| (id, accepted_ms.saturating_add(ESCALATE_MS)))
-        // The sender of an older one was told before the restart.
-        .filter(|(_, due_ms)| *due_ms > now);
     let notes = &mut core.tick_state_mut().terminal_messages;
-    notes.waiting.extend(due);
+    for (id, accepted_ms) in rows {
+        let due_ms = accepted_ms.saturating_add(ESCALATE_MS);
+        if due_ms > now {
+            notes.waiting.insert(id, due_ms);
+        } else {
+            // The sender of an older one was told before the restart.
+            notes.escalated.insert(id);
+        }
+    }
     notes.needs_you.extend(told.into_iter().map(|(id, _)| id));
     notes.expires_ms = Some(now);
 }
@@ -75,11 +80,13 @@ fn track_queued(core: &mut Core, message: &TerminalMessage) {
     if message.accepted.source.is_none() {
         return;
     }
-    let due_ms = message.accepted.accepted_ms.saturating_add(ESCALATE_MS);
-    if due_ms > core.now_ms() {
-        let notes = &mut core.tick_state_mut().terminal_messages;
-        notes.waiting.insert(message.accepted.id.clone(), due_ms);
+    let id = &message.accepted.id;
+    let notes = &mut core.tick_state_mut().terminal_messages;
+    if notes.escalated.contains(id) {
+        return;
     }
+    let due_ms = message.accepted.accepted_ms.saturating_add(ESCALATE_MS);
+    notes.waiting.insert(id.clone(), due_ms);
 }
 
 /// Updates escalation tracking and sends at most one note at the first of `needs_you`, `expired`,
@@ -92,6 +99,9 @@ pub(super) fn on_state_changed(core: &mut Core, message: &TerminalMessage) {
     let id = &message.accepted.id;
     let notes = &mut core.tick_state_mut().terminal_messages;
     notes.waiting.remove(id);
+    if messages::is_final(message.state) {
+        notes.escalated.remove(id);
+    }
     let told = if message.state == StoreState::NeedsYou {
         !notes.needs_you.insert(id.clone())
     } else {
@@ -183,6 +193,9 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
         let Some(source) = &message.accepted.source else {
             continue;
         };
+        if !core.tick_state_mut().terminal_messages.escalated.insert(id) {
+            continue;
+        }
         let ahead = messages::is_ahead(core, &message);
         let (_, reason) = messages::queued_arrival(core, &message, ahead);
         let reason_word = reason
@@ -263,18 +276,30 @@ fn deliver_to_terminal(
         accepted_ms: now_ms,
         delivery,
     };
+    let (mut dropped, mut admitted) = (Vec::new(), false);
     StorePort::mutate(
         &mut core.store,
         "engine",
         &Uuid::new_v4().to_string(),
         "terminal_message.note",
         |change| {
-            terminal_messages::accept_in(change, &note, reason.as_ref())?;
+            (dropped, admitted) = terminal_messages::trim_notes_in(
+                change,
+                &target.pane_id,
+                limits::TERMINAL_MESSAGES_PER_SENDER,
+                now_ms,
+            )?;
+            if admitted {
+                terminal_messages::accept_in(change, &note, reason.as_ref())?;
+            }
             Ok((json!({}), Vec::new()))
         },
     )
     .map_err(errors::storage)?;
-    messages::on_accepted(core, &id);
-    inbox::message_accepted(core, &target.pane_id);
+    messages::on_ended(core, &dropped);
+    if admitted {
+        messages::on_accepted(core, &id);
+        inbox::message_accepted(core, &target.pane_id);
+    }
     Ok(())
 }
