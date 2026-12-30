@@ -354,6 +354,8 @@ struct WorkspaceWindow: View {
     if selectedOutline?.workspaceId == selectedTaskWorkspaceId {
       facts.selectedPaneId = client.selectedPaneId
     }
+    facts.unavailableDestinations = Set(
+      WorkspaceDestination.allCases.filter { !client.allowsDestination($0) })
     return facts
   }
 
@@ -597,8 +599,7 @@ struct WorkspaceWindow: View {
     }
   }
   private func selectDestination(_ destination: WorkspaceDestination) {
-    if destination == .phone && !client.canOpenPairing { return }
-    if destination == .web && client.remote.isRemote { return }
+    guard client.allowsDestination(destination) else { return }
     if destination != .agents { dropNewPane() }
     navigation.select(destination)
   }

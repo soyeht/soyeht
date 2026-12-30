@@ -132,6 +132,13 @@ impl Walk<'_> {
         }
         Ok(())
     }
+
+    fn check_handoff(&self) -> Result<(), HostError> {
+        if self.page.handoff().person_has_control() {
+            return Err(super::Handoff::took_over());
+        }
+        Ok(())
+    }
     fn screen(&self, collect: bool) -> Result<Screen, HostError> {
         let call = format!(
             "{}({collect},{},{},{})",
@@ -187,9 +194,7 @@ impl Walk<'_> {
 
     /// One scroll of the wheel over the scrolling part, unless a person has the pane.
     fn scroll(&self, screen: &Screen, pixels: f64) -> Result<(), HostError> {
-        if self.page.handoff().person_has_control() {
-            return Err(super::Handoff::took_over());
-        }
+        self.check_handoff()?;
         let (x, y) = screen.center();
         self.page.wheel(x, y, pixels / self.wheel.line_pixels);
         Ok(())
@@ -260,9 +265,7 @@ fn walk_screens(
     let mut calibrated = false;
     for index in 0..limit {
         let turn = Instant::now();
-        if walk.page.handoff().person_has_control() {
-            return Err(super::Handoff::took_over());
-        }
+        walk.check_handoff()?;
         walk.check_generation()?;
         let screen = walk.settle()?;
         let screen = if collect { walk.screen(true)? } else { screen };
@@ -311,6 +314,7 @@ fn walk_screens(
             walk.go_to(screen.scroll_top + room * STEP)?;
         }
     }
+    walk.check_handoff()?;
     walk.check_generation()?;
     finish(
         walk.generation,

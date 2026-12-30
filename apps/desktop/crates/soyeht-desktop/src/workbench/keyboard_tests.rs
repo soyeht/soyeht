@@ -1,17 +1,17 @@
 //! Who has the keyboard after a menu, a sheet, a form or a place opens and closes.
 
 use super::{
-    Workbench,
+    ClosePane, NewTerminal, OpenNewPane, Workbench,
     input::KeyTarget,
     machines::{self, testing},
 };
 use crate::{
     composer_field::ComposerField, destination::Destination, open_menu::Menu, pairing_ui,
-    prefs::Section,
+    prefs::Section, rename::RenameTarget,
 };
 use gpui::{Context, Entity, FocusHandle, Focusable, TestAppContext, VisualTestContext, Window};
 use soyeht_client::{
-    Event,
+    Event, Snapshot,
     machines::MachineId,
     pairing::{Event as Pairing, Refusal},
 };
@@ -45,6 +45,11 @@ impl<'a> Person<'a> {
 
     fn escapes(&mut self) {
         self.window.simulate_keystrokes("escape");
+        self.window.run_until_parked();
+    }
+
+    fn presses(&mut self, action: impl gpui::Action) {
+        self.window.dispatch_action(action);
         self.window.run_until_parked();
     }
 
@@ -219,4 +224,66 @@ fn leaving_the_start_form_or_a_machine_gives_the_keys_to_the_pane(cx: &mut TestA
     person.does(|this, window, cx| this.focus_input("t", window, cx));
     person.does(|this, _, cx| machines::switch(this, &other, cx));
     person.types_in_the_editor();
+}
+
+/// Whether the pane is on its way out.
+fn closing(this: &Workbench) -> bool {
+    this.panes.get("t").is_some_and(|ui| ui.closing.is_some())
+}
+
+#[gpui::test]
+fn close_key_while_renaming_leaves_the_pane(cx: &mut TestAppContext) {
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    person.does(|this, window, cx| {
+        let workspace = RenameTarget::Workspace("w".into());
+        this.begin_rename(workspace, "w", window, cx);
+    });
+    person.sees(|this| !this.pane_keys_enabled());
+    person.presses(ClosePane);
+    person.sees(|this| this.state.pane("t").is_some() && !closing(this));
+    person.does(|this, window, cx| {
+        this.cancel_rename(cx);
+        this.focus_input("t", window, cx);
+    });
+    person.presses(ClosePane);
+    person.sees(closing);
+}
+
+#[gpui::test]
+fn new_terminal_while_zoomed_leaves_the_zoom(cx: &mut TestAppContext) {
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    person.does(|this, _, cx| this.zoom_focused(cx));
+    person.sees(|this| this.stage.zoom.is_zoomed());
+    let before = person.does(|this, _, _| this.sent.len());
+    person.presses(NewTerminal);
+    person.sees(|this| !this.stage.zoom.is_zoomed() && this.sent.len() > before);
+}
+
+#[gpui::test]
+fn new_pane_action_opens_the_menu_outside_the_agents_place(cx: &mut TestAppContext) {
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    person.does(|this, _, cx| this.select_destination(Destination::Tasks, cx));
+    person.sees(|this| !this.pane_keys_enabled() && !this.menus.is_open(&Menu::NewPane));
+    person.presses(OpenNewPane);
+    person.sees(|this| this.menus.is_open(&Menu::NewPane));
+    person.is_told(Event::Disconnected("lost".into()));
+    person.does(|this, _, cx| this.close_menu(cx));
+    person.presses(OpenNewPane);
+    person.sees(|this| !this.menus.is_open(&Menu::NewPane));
+}
+
+#[gpui::test]
+fn new_terminal_is_unavailable_without_a_selected_workspace(cx: &mut TestAppContext) {
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    let available = |person: &mut Person| {
+        person.window.update(|window, cx| {
+            window
+                .available_actions(cx)
+                .iter()
+                .any(|action| action.partial_eq(&NewTerminal))
+        })
+    };
+    assert!(available(&mut person));
+    person.is_told(Event::Connected(Snapshot::default()));
+    assert!(!available(&mut person));
 }

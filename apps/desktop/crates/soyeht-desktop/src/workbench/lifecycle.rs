@@ -216,6 +216,8 @@ impl Workbench {
     /// Sends the command that opens the pane `ticket` waits for. A queue that refuses it releases
     /// the ticket at once.
     pub(crate) fn send_open(&mut self, command: Command, ticket: u64, cx: &mut Context<Self>) {
+        // The new pane lands among the others, which are shown again (ADR 0184).
+        self.stage.zoom.leave();
         self.close_menu(cx);
         if !self.send(command) {
             self.state.apply(Event::OpenFailed { ticket });

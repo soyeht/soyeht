@@ -24,10 +24,14 @@ impl Workbench {
         self.destination.shows(&pane.mode).then_some(pane)
     }
 
+    /// Whether something covers the stage: a modal sheet, a popup menu or the start form.
+    pub(crate) fn stage_covered(&self) -> bool {
+        self.sheet_is_modal() || self.menus.any_open() || self.start_shown()
+    }
+
     /// The focused pane when it is on the stage with no sheet, menu or start form over it.
     pub(crate) fn stage_focused_pane(&self) -> Option<&soyeht_protocol::Pane> {
-        let covered = self.sheet_is_modal() || self.menus.any_open() || self.start_shown();
-        self.focused_pane_shown().filter(|_| !covered)
+        self.focused_pane_shown().filter(|_| !self.stage_covered())
     }
 
     pub(crate) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
@@ -465,7 +469,7 @@ mod tests {
             assert_eq!(this.sent.len(), before);
 
             this.toggle_menu(Menu::NewPane, cx);
-            assert!(!this.sheet_is_modal() && this.pane_keys_enabled());
+            assert!(!this.sheet_is_modal() && !this.pane_keys_enabled());
             assert_eq!(this.keys_target(window, cx), None);
             this.paste(&Paste, window, cx);
             assert_eq!(this.sent.len(), before);

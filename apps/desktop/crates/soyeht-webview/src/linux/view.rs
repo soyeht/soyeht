@@ -527,6 +527,7 @@ unsafe extern "C" fn on_load_changed(_page: Ptr, event: c_int, data: Ptr) {
         view.close_option_menu();
         view.shared.navigation_began();
     } else if event == LOAD_COMMITTED {
+        view.shared.navigation_began();
         view.keep_the_top_level_to_the_web();
     }
     view.refresh_state();

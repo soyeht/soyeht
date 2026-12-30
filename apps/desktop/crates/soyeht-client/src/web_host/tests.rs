@@ -16,6 +16,7 @@ struct FakePage {
     info: Mutex<PageInfo>,
     loading_url: Mutex<Option<String>>,
     change_url_on_script: Option<String>,
+    take_over_on_script: bool,
     answers: Vec<(&'static str, String)>,
     asked: Mutex<Vec<String>>,
     navigated: Mutex<Vec<Target>>,
@@ -37,6 +38,7 @@ impl FakePage {
             }),
             loading_url: Mutex::new(None),
             change_url_on_script: None,
+            take_over_on_script: false,
             answers: Vec::new(),
             asked: Mutex::new(Vec::new()),
             navigated: Mutex::new(Vec::new()),
@@ -88,6 +90,9 @@ impl Page for FakePage {
         }
         if let Some(url) = &self.change_url_on_script {
             self.info.lock().unwrap().url = url.clone();
+        }
+        if self.take_over_on_script {
+            self.handoff.note(PersonInput::Press);
         }
         self.answers
             .iter()
@@ -555,10 +560,19 @@ impl FakePage {
     }
 
     fn arrives_after(self: &Arc<Self>, milliseconds: u64) -> std::thread::JoinHandle<()> {
+        self.arrives_after_with(milliseconds, |_| {})
+    }
+
+    fn arrives_after_with(
+        self: &Arc<Self>,
+        milliseconds: u64,
+        on_arrive: impl FnOnce(&Self) + Send + 'static,
+    ) -> std::thread::JoinHandle<()> {
         let page = Arc::clone(self);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(milliseconds));
             assert!(page.asked.lock().unwrap().is_empty());
+            on_arrive(&page);
             page.is_at("https://new.test/", None);
         })
     }
@@ -591,13 +605,52 @@ fn a_command_for_another_site_is_refused_without_acting() {
     assert!(host(&page).execute(&unnamed).result.is_ok());
 }
 
-#[test]
-fn a_wait_whose_page_moves_to_another_site_refuses_instead_of_returning() {
-    let page = FakePage::with(vec![("includes", "true".into())], false, false);
+fn page_moving_on_script(answer: (&'static str, &str)) -> Arc<FakePage> {
+    let page = FakePage::with(vec![(answer.0, answer.1.into())], false, false);
     let mut page = Arc::into_inner(page).unwrap();
     page.change_url_on_script = Some("https://other.test/".into());
+    Arc::new(page)
+}
+
+#[test]
+fn a_wait_whose_page_moves_to_another_site_refuses_instead_of_returning() {
+    let page = page_moving_on_script(("includes", "true"));
     let wait = for_site(WebCommandKind::Wait, json!({"text":"ready"}), "example.com");
-    is_refused_for_its_site(host(&Arc::new(page)).execute(&wait));
+    is_refused_for_its_site(host(&page).execute(&wait));
+}
+
+#[test]
+fn a_scroll_whose_page_moves_to_another_site_refuses_instead_of_returning() {
+    let page = page_moving_on_script(("scrollBy", "ok"));
+    let scroll = for_site(WebCommandKind::Scroll, json!({"dy": 100}), "example.com");
+    is_refused_for_its_site(host(&page).execute(&scroll));
+}
+
+#[test]
+fn an_agent_command_that_waited_for_its_site_stops_if_a_person_took_the_pane() {
+    let page = FakePage::changed(|_| {});
+    page.is_at("https://old.test/", Some("https://new.test/"));
+    let asked = for_site(WebCommandKind::Snapshot, json!({}), "new.test");
+    let arrival = page.arrives_after_with(60, |page| page.handoff.note(PersonInput::Press));
+    let outcome = host(&page).execute(&asked);
+    arrival.join().unwrap();
+    assert_eq!(error_kind(&outcome), ErrorKind::HumanTookOver);
+    assert!(page.asked.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_agent_wait_stops_when_a_person_takes_the_pane_and_a_persons_wait_does_not() {
+    let page = FakePage::with(vec![("includes", "false".into())], false, false);
+    let mut page = Arc::into_inner(page).unwrap();
+    page.take_over_on_script = true;
+    let page = Arc::new(page);
+    let wait = command(WebCommandKind::Wait, "granted", json!({"text": "never"}));
+    let outcome = host(&page).execute(&wait);
+    assert_eq!(error_kind(&outcome), ErrorKind::HumanTookOver);
+
+    let mut person_wait = command(WebCommandKind::Wait, "human", json!({"text": "never"}));
+    person_wait.timeout_ms = 300;
+    assert_eq!(value(&host(&page).execute(&person_wait))["matched"], false);
 }
 
 #[test]

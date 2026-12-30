@@ -55,7 +55,8 @@ pub(super) fn popover(
     let unlisted = not_listed(list, palette, "retry-race-harnesses", cx);
     let few = unlisted.is_none()
         && candidates.len() < usize::try_from(RACE_MIN_HARNESSES).unwrap_or(usize::MAX);
-    let ready = race::can_start(prompt, selected.len());
+    let connected = workbench.state.connection == soyeht_client::Connection::Connected;
+    let ready = connected && race::can_start(prompt, selected.len());
     let label = race::label(prompt);
     let pane = pane_id.to_owned();
     column()

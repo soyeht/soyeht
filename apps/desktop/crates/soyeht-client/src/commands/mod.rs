@@ -285,6 +285,11 @@ pub enum Command {
         preset: TaskExecutor,
         ticket: u64,
     },
+    /// Lift the block on a task. Its answer and its failure are those of a move.
+    UnblockTask {
+        workspace_id: String,
+        task_id: String,
+    },
     /// Write a person's comment on a task; the answer carries `ticket` (`Event::TaskCommented`).
     CommentTask {
         workspace_id: String,
@@ -481,6 +486,10 @@ impl Command {
                 workspace_id,
                 task_id,
                 ..
+            }
+            | Self::UnblockTask {
+                workspace_id,
+                task_id,
             } => Some(Event::TaskMoveFailed {
                 workspace_id: workspace_id.clone(),
                 task_id: task_id.clone(),

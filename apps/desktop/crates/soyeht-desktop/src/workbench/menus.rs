@@ -3,15 +3,11 @@
 use super::Workbench;
 use crate::{destination::Destination, open_menu::Menu};
 use gpui::Context;
-use soyeht_client::new_terminal;
+use soyeht_client::{Command, Connection, new_terminal};
 use std::time::Instant;
 
 impl Workbench {
     pub(crate) fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
-        if matches!(menu, Menu::NewPane) {
-            // The new pane lands among the others, which are shown again (ADR 0184).
-            self.stage.zoom.leave();
-        }
         let restore = self.menus.current().is_some_and(takes_window_focus);
         if self.menus.toggle(menu.clone(), Instant::now()) {
             // The popup of another control is measured again.
@@ -23,6 +19,9 @@ impl Workbench {
                     Menu::Race(pane_id) => self.begin_race(pane_id, cx),
                     Menu::Settings => self.begin_prefs(cx),
                     Menu::Inbox => crate::inbox_flow::begin(self, cx),
+                    Menu::StartAgent if self.state.connection == Connection::Connected => {
+                        self.send(Command::LoadHarnesses { rescan: true });
+                    }
                     _ => {}
                 }
                 if takes_window_focus(&menu) {
@@ -206,5 +205,26 @@ mod tests {
         });
         let window = draw(cx, &workbench);
         workbench.read_with(window, |this, _| assert!(!this.menus.any_open()));
+    }
+
+    #[gpui::test]
+    fn each_opening_of_the_agent_list_looks_for_agents_once(cx: &mut gpui::TestAppContext) {
+        let rescans = |this: &Workbench| {
+            let sent = this.sent.iter();
+            sent.filter(|command| matches!(command, Command::LoadHarnesses { rescan: true }))
+                .count()
+        };
+        let workbench = agent_window(cx);
+        workbench.update(cx, |this, cx| {
+            this.open_start(cx);
+            this.sent.clear();
+            for (open, looked) in [(true, 1), (false, 1), (true, 2)] {
+                this.toggle_menu(Menu::StartAgent, cx);
+                assert_eq!(this.menus.is_open(&Menu::StartAgent), open);
+                assert_eq!(rescans(this), looked);
+            }
+        });
+        draw(cx, &workbench);
+        workbench.read_with(cx, |this, _| assert_eq!(rescans(this), 2, "a redraw"));
     }
 }
