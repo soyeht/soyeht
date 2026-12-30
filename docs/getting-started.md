@@ -50,10 +50,11 @@ for the AppImage).
 
 ## Check the setup
 
-The setup list says what this computer has of what Soyeht needs. Its headline is one of "Checking
-this machine", "Install an agent to start" or "Everything is ready". Each missing item shows the
-command that installs it on your system, with a button to copy the command. After you run it,
-choose "Check again".
+The setup list says what this computer has of what Soyeht needs. Its headline is one of "The
+Soyeht engine is not running", "Checking this machine", "1 required item missing" (or a count of
+missing required items), "Install an agent to start" or "Everything is ready". Each missing item
+shows the command that installs it on your system, with a button to copy the command. After you
+run it, choose "Check again".
 
 - **Mac:** the list is on the empty workspace, and in Preferences.
 - **Windows and Linux:** it is on the welcome screen, and in Settings under Setup.

@@ -38,6 +38,14 @@ public struct ReadinessChecklist: Sendable, Equatable {
 
   public func rows(of kind: Kind) -> [Row] { rows.filter { $0.kind == kind } }
 
+  /// Whether a missing row should be drawn as a warning rather than neutral: required items
+  /// always warn, and missing agents warn only while no agent is ready.
+  public func warns(for row: Row) -> Bool {
+    guard row.state == .missing else { return false }
+    if row.required { return true }
+    return row.kind == .harness && !rows.contains { $0.kind == .harness && $0.state == .ready }
+  }
+
   /// The checklist for a client that is (`connected`) or is not connected to the engine, and the
   /// engine's latest answer, if one arrived.
   public static func make(connected: Bool, result: EngineReadinessResult?) -> ReadinessChecklist {

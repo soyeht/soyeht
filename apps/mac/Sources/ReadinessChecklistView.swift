@@ -29,9 +29,10 @@ struct ReadinessChecklistView: View {
         Spacer()
         Button("Check again") { client.refreshReadiness() }
           .checklistButton(onPane: onPane)
+          .disabled(!client.connected)
           .accessibilityIdentifier("readiness-refresh")
       }
-      group(checklist.rows.filter { $0.kind != .harness })
+      group(checklist.rows.filter { $0.kind != .harness }, in: checklist)
       if let notice = service.newerDataNotice(for: engine) {
         Text(notice)
           .font(MacTheme.ui(MacTheme.TypeScale.caption))
@@ -55,7 +56,7 @@ struct ReadinessChecklistView: View {
           .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .semibold))
           .foregroundStyle(MacTheme.secondary)
           .padding(.top, MacTheme.Space.x6)
-        group(agents)
+        group(agents, in: checklist)
       }
       if let failure = client.loadFailure(.readiness) {
         Text(failure)
@@ -68,9 +69,11 @@ struct ReadinessChecklistView: View {
     }
   }
 
-  private func group(_ rows: [ReadinessChecklist.Row]) -> some View {
+  private func group(
+    _ rows: [ReadinessChecklist.Row], in checklist: ReadinessChecklist
+  ) -> some View {
     VStack(spacing: MacTheme.Space.x4) {
-      ForEach(rows) { row in ReadinessRowView(row: row) }
+      ForEach(rows) { row in ReadinessRowView(row: row, warns: checklist.warns(for: row)) }
     }
   }
 }
@@ -99,6 +102,7 @@ extension View {
 
 private struct ReadinessRowView: View {
   let row: ReadinessChecklist.Row
+  let warns: Bool
 
   var body: some View {
     HStack(spacing: MacTheme.Space.x10) {
@@ -142,7 +146,7 @@ private struct ReadinessRowView: View {
   }
 
   private var symbol: String {
-    switch (row.state, row.required || row.kind == .harness) {
+    switch (row.state, warns) {
     case (.ready, _): "checkmark.circle.fill"
     case (.missing, true): "exclamationmark.triangle.fill"
     case (.missing, false): "circle"
@@ -150,7 +154,7 @@ private struct ReadinessRowView: View {
   }
 
   private var color: Color {
-    switch (row.state, row.required || row.kind == .harness) {
+    switch (row.state, warns) {
     case (.ready, _): MacTheme.success
     case (.missing, true): MacTheme.warning
     case (.missing, false): MacTheme.muted
