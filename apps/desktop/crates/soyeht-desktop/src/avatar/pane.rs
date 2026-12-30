@@ -153,16 +153,17 @@ fn face_loaded(
     let Some(ui) = wb.panes.get_mut(pane_id).and_then(|ui| ui.avatar.as_mut()) else {
         return;
     };
-    ui.face =
-        match loaded {
-            Ok(avatar) => FaceSource::Ready(cx.new(|_| {
-                AvatarStage::new(Arc::new(avatar), PaneDriver(conversation), seed, palette)
-            })),
-            Err(error) => {
-                soyeht_platform::log::failure("desktop.avatar_load_failed", &error);
-                FaceSource::Failed
-            }
-        };
+    let face = match loaded {
+        Ok(avatar) => FaceSource::Ready(cx.new(|cx| {
+            let driver = PaneDriver(conversation);
+            AvatarStage::new(Arc::new(avatar), driver, seed, palette, cx)
+        })),
+        Err(error) => {
+            soyeht_platform::log::failure("desktop.avatar_load_failed", &error);
+            FaceSource::Failed
+        }
+    };
+    ui.face = face;
     cx.notify();
 }
 
