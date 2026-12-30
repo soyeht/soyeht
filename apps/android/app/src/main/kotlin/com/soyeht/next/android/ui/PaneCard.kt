@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,6 +48,7 @@ fun PaneCard(model: AppModel, row: PaneRow, outlined: Boolean, modifier: Modifie
         modifier
             .paneShell()
             .then(outline)
+            .then(if (outlined) Modifier.semantics { selected = focused } else Modifier)
             .pointerInput(row.paneId) {
                 // The field and the controls inside take their taps; this sees them first.
                 awaitEachGesture {

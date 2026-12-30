@@ -25,6 +25,9 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -253,10 +256,20 @@ internal fun TerminalGrid(
     }
 }
 
+/** Spoken text of one terminal row, or null when the row is blank so TalkBack skips it. */
+internal fun terminalRowText(runs: List<String>): String? =
+    runs.joinToString("").trimEnd().takeIf { it.isNotBlank() }
+
 @Composable
 private fun TerminalRow(row: RowRuns, style: GridStyle, width: Dp, height: Dp) {
     val paint = remember(style.textSize, style.faces) { paintOf(style.textSize, style.faces[0]) }
-    Canvas(Modifier.size(width, height).graphicsLayer()) {
+    val spoken = remember(row) { terminalRowText(row.runs.map { it.text }) }
+    val accessibility = if (spoken != null) {
+        Modifier.semantics(mergeDescendants = true) { text = AnnotatedString(spoken) }
+    } else {
+        Modifier
+    }
+    Canvas(Modifier.size(width, height).then(accessibility).graphicsLayer()) {
         drawIntoCanvas { canvas ->
             row.runs.forEach { run ->
                 val left = run.column.toInt() * style.cellWidth
