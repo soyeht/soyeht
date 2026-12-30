@@ -338,6 +338,37 @@ class BoardTest {
     }
 
     @Test
+    fun keeping_the_shown_workspace_stops_an_earlier_one_from_taking_focus() {
+        val state = ComputerState()
+        val second = WorkspaceRow("w2", "Second", listOf(pane("p2", PaneKind.AGENT)))
+        state.applyOverview(Overview(Link.Connected, listOf(second), problem = null))
+        state.keepWhenNarrow("w2")
+        state.autoFocus("p2")
+
+        val first = WorkspaceRow("w1", "First", listOf(pane("p1", PaneKind.TERMINAL)))
+        state.applyOverview(Overview(Link.Connected, listOf(first, second), problem = null))
+
+        assertEquals("w2", state.workspaceId)
+        assertEquals("w2", state.phoneWorkspaceId)
+        assertEquals("p2", state.focusedPaneId)
+        assertFalse(state.keyboardWithheld)
+    }
+
+    @Test
+    fun selecting_the_open_workspace_keeps_focus_and_withheld_keyboard() {
+        val state = ComputerState()
+        state.selectWorkspace("w1")
+        state.focusedPaneId = "p1"
+        state.keyboardWithheld = true
+
+        state.selectWorkspace("w1")
+
+        assertEquals("w1", state.workspaceId)
+        assertEquals("p1", state.focusedPaneId)
+        assertTrue(state.keyboardWithheld)
+    }
+
+    @Test
     fun workspace_summary_uses_singular_at_one() {
         assertEquals("0 panes", workspaceSummary(panes = 0, waiting = 0))
         assertEquals("1 pane", workspaceSummary(panes = 1, waiting = 0))

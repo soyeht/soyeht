@@ -5,14 +5,16 @@
 //! inotify on Linux, through the `notify` crate). Its callback only queues the
 //! event; the engine loop drains the queue, maps each path to the folder that
 //! lists it, and waits until the burst settles before it reads those folders.
-//! A folder is announced only when its listing fingerprint changed, so an
-//! event that left the listing alone (a file written in place) costs one
-//! `read_dir` and sends nothing. Where no watcher can start, that workspace
+//! A folder is announced only when its listing fingerprint changed (its entries
+//! or an ignore file at or above it), so an event that left the listing alone (a
+//! file written in place) costs one `read_dir` and sends nothing. Where no watcher can start, that workspace
 //! falls back to reading its watched folders once a second. With events and no
 //! changes on disk, the engine touches no folder at all.
 
 use super::{
-    project_files::is_save_temporary, project_paths::ProjectRoot, project_tree::project_error,
+    project_files::is_save_temporary,
+    project_paths::{IGNORE_FILES, ProjectRoot},
+    project_tree::project_error,
 };
 use crate::{
     core::Core,
@@ -440,6 +442,8 @@ struct Touched {
     /// The changed paths. The system reports a folder that was renamed or
     /// removed, not what was inside it, so folders below these are touched too.
     paths: BTreeSet<String>,
+    /// Folders whose ignore file changed: it rules every folder below them.
+    ignore_roots: BTreeSet<String>,
 }
 
 impl Touched {
@@ -463,18 +467,37 @@ impl Touched {
         }
         self.folders.insert(names[..names.len() - 1].join("/"));
         let changed = names.join("/");
+        if let Some(folder) = ignore_scope(&changed) {
+            // The folder itself too: an exclude file is not among its entries.
+            self.folders.insert(folder.to_owned());
+            self.ignore_roots.insert(folder.to_owned());
+        }
         self.folders.insert(changed.clone());
         self.paths.insert(changed);
     }
 
     fn reaches(&self, folder: &str) -> bool {
         self.folders.contains(folder)
-            || self.paths.iter().any(|path| {
-                folder
-                    .strip_prefix(path.as_str())
-                    .is_some_and(|rest| rest.starts_with('/'))
-            })
+            || self
+                .ignore_roots
+                .iter()
+                .any(|root| root.is_empty() || is_below(folder, root))
+            || self.paths.iter().any(|path| is_below(folder, path))
     }
+}
+
+/// The folder that the ignore file at `path` rules, when it is one.
+fn ignore_scope(path: &str) -> Option<&str> {
+    IGNORE_FILES.iter().find_map(|name| {
+        let folder = path.strip_suffix(name)?;
+        folder.strip_suffix('/').or(folder.is_empty().then_some(""))
+    })
+}
+
+fn is_below(folder: &str, ancestor: &str) -> bool {
+    folder
+        .strip_prefix(ancestor)
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 #[cfg(test)]
