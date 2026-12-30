@@ -215,15 +215,20 @@ impl Core {
             .as_ref()
             .map(|change| change.task.clone())
             .ok_or_else(|| errors::internal("Task move disappeared before commit"))?;
-        Ok(self
-            .commit_agent(
-                saved,
-                state,
-                changes,
-                Some((connection, method::TASK_MOVE, raw)),
-                json!({"task":task}),
-            )?
-            .result)
+        let mutation = self.commit_agent(
+            saved,
+            state,
+            changes,
+            Some((connection, method::TASK_MOVE, raw)),
+            json!({"task":task}),
+        )?;
+        if !mutation.repeated {
+            // Now, not with the next tick: a dispatch before it would forget this pane. The move is
+            // done, so a pane that cannot be closed or started does not refuse it.
+            let released = dispatching::release_pane_of_taken_back(self, &task, pane);
+            self.background.report("task_move_release_pane", &released);
+        }
+        Ok(mutation.result)
     }
 
     fn persist_human_move(
