@@ -243,6 +243,13 @@ st("an italic is spoken once it is closed", [
 st("an address at the end of a sentence leaves its stop", [
     ("See https://example.com. Then we go.", True, ["See. Then we go."]),
 ])
+st("a link whose label holds a sentence waits past the closing bracket until its address arrives", [
+    ("Read [the full guide. It is short.]", False, []),
+    ("Read [the full guide. It is short.](https://example.com)\n\n[Next note.]\n\nMore [notes]", False,
+     ["Read the full guide.", "It is short.", "[Next note.]"]),
+    ("Read [the full guide. It is short.](https://example.com)\n\n[Next note.]\n\nMore [notes]", True,
+     ["More [notes]"]),
+])
 
 replies = []
 def rp(name, steps):

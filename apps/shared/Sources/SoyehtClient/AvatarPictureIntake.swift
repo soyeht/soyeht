@@ -60,6 +60,7 @@ import SoyehtWatchRelay
 
   /// Reads the picture in the file at `url`, a file the person picked.
   public func choose(contentsOf url: URL) async {
+    guard !isWorking else { return }
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     await choose {
@@ -74,6 +75,7 @@ import SoyehtWatchRelay
   private func choose(
     _ read: @escaping @Sendable () throws -> AvatarPicture, suggestedName: () -> String
   ) async {
+    guard !isWorking else { return }
     isWorking = true
     failure = nil
     defer { isWorking = false }

@@ -89,7 +89,7 @@ public enum SpeechText {
             index = close
             open = nil
           }
-        } else {
+        } else if next < line.endIndex {
           open = nil
         }
       case "*" where !inCode:

@@ -26,13 +26,7 @@ struct PreferencesHarnesses: View {
       }
       ScrollView {
         VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
-          if client.connected, !client.harnesses.isEmpty,
-            let reason = client.loadFailure(.harnesses)
-          {
-            HarnessLoadStateRow(
-              state: .failed(BackgroundLoad.harnesses.failureText), detail: reason,
-              retry: { client.refreshHarnesses() })
-          }
+          HarnessRefreshFailureRow(client: client)
           // The settings stay beside the names while every row holds them whole; else they go
           // under the name in every row, so that nothing is cut and the columns stay aligned.
           ViewThatFits(in: .horizontal) {

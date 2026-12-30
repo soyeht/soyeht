@@ -175,7 +175,10 @@ extension EngineClient {
       .workspaceRename,
       WorkspaceRenameParams(
         workspaceId: workspaceId, name: name, idempotencyKey: UUID().uuidString))
-    upsertWorkspace(try result.decoded(WorkspaceRenameResult.self).workspace)
+    let workspace = try result.decoded(WorkspaceRenameResult.self).workspace
+    if workspaces.contains(where: { $0.workspaceId == workspace.workspaceId }) {
+      upsertWorkspace(workspace)
+    }
   }
 
   /// The folders directly inside `browser`'s folder, for choosing one as a new workspace.
