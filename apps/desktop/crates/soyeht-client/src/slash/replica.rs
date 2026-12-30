@@ -60,8 +60,13 @@ impl State {
     pub(crate) fn adopt_slash_sources(&mut self) -> Vec<Effect> {
         self.commands
             .retain(|id, _| self.agents.contains_key(id.as_str()));
-        self.skills
-            .retain(|id, _| id.is_empty() || self.workspaces.iter().any(|w| w.workspace_id == *id));
+        // The engine watches the skills of a workspace for the connection that listed them. One that
+        // is not listed again now is forgotten, so its next agent pane lists it.
+        let panes = &self.panes;
+        self.skills.retain(|id, _| {
+            let has_agent = |pane: &Pane| pane.mode == PaneMode::Agent && pane.workspace_id == *id;
+            id.is_empty() || panes.iter().any(has_agent)
+        });
         let mut effects = Vec::new();
         if self.skills.contains_key("") {
             effects.push(Effect::LoadSkills(None));
