@@ -144,20 +144,18 @@
 
     @Test func aHelloOfAnotherVersionEndsTheRouteAndWaitsForThePerson() async throws {
       let pipe = ScriptedPipe(
-        output: [Greeting.line + (try Greeting.challenge(engineId: "e1"))], ends: false)
+        output: [Greeting.line + (try Greeting.challenge(engineId: "e1"))], ends: false,
+        helloReply: { hello in
+          .object([
+            "jsonrpc": .string("2.0"), "id": hello["id"],
+            "error": .object([
+              "code": .integer(-32000), "message": .string("later"),
+              "data": .object(["kind": .string(ErrorKind.protocol_version_unsupported.rawValue)]),
+            ]),
+          ])
+        })
       let (client, launcher) = client({ pipe })
       client.start()
-      #expect(await settles(within: 3000) { !pipe.written.isEmpty })
-      let hello = try #require(try Greeting.messages(in: pipe.written).first)
-      #expect(hello["method"].string == RequestMethod.hello.rawValue)
-      let refusal = JsonValue.object([
-        "jsonrpc": .string("2.0"), "id": hello["id"],
-        "error": .object([
-          "code": .integer(-32000), "message": .string("later"),
-          "data": .object(["kind": .string(ErrorKind.protocol_version_unsupported.rawValue)]),
-        ]),
-      ])
-      pipe.push(try Frame(kind: FrameKind.json, payload: JSONEncoder().encode(refusal)).encode())
       #expect(await settles(within: 3000) { client.routeProblem != nil })
       #expect(client.connectionText.hasPrefix(ClientPolicy.machineVersion))
       if case .route(.version, _)? = client.routeProblem {
@@ -198,11 +196,10 @@
             operationKey: "o1")),
       ])
       let pipe = ScriptedPipe(
-        output: [Greeting.line + (try Greeting.challenge(engineId: "e2"))], ends: false)
+        output: [Greeting.line + (try Greeting.challenge(engineId: "e2"))], ends: false,
+        helloReply: { _ in command })
       let (client, _) = client({ pipe })
       client.start()
-      #expect(await settles(within: 3000) { !pipe.written.isEmpty })
-      pipe.push(try Frame(kind: FrameKind.json, payload: JSONEncoder().encode(command)).encode())
       #expect(await settles(within: 3000) { (try? Greeting.messages(in: pipe.written).count) == 2 })
       let sent = try Greeting.messages(in: pipe.written)
       try #require(sent.count == 2)

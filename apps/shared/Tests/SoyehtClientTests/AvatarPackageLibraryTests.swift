@@ -188,12 +188,8 @@ import Testing
   let (library, root) = library()
   defer { try? FileManager.default.removeItem(at: root) }
   library.retryBase = .milliseconds(1)
-  let first = FakeEngine(files: FakeEngine.sample(1))
-  let second = FakeEngine(files: FakeEngine.sample(2))
-  second.id = "a2"
+  let (first, second, both) = twoAvatars()
   first.lost = 2
-  // One engine answers both, so the most reads at once is counted across the two avatars.
-  let both = BothAvatars(first, second)
   library.reconcile(
     avatars: [first.avatar, second.avatar], bindings: [binding("a1"), binding("a2")], reader: both)
   for _ in 0..<2000 {
@@ -204,6 +200,14 @@ import Testing
   #expect(await library.keptHash(for: "a1") != nil)
   #expect(await library.keptHash(for: "a2") != nil)
   #expect(max(first.mostInFlight, second.mostInFlight, both.mostInFlight) == 1)
+}
+
+/// The avatars "a1" and "a2", and the one engine that answers for both.
+@MainActor private func twoAvatars() -> (FakeEngine, FakeEngine, BothAvatars) {
+  let first = FakeEngine(files: FakeEngine.sample(1))
+  let second = FakeEngine(files: FakeEngine.sample(2))
+  second.id = "a2"
+  return (first, second, BothAvatars(first, second))
 }
 
 /// One engine that serves the packages of two avatars, and counts the reads of both at once.
@@ -287,4 +291,77 @@ func aClientThatIsGoneWhileAFetchWaitsToRetryEndsItAndTrapsNothing(stopped: Bool
   #expect(library.isIdle)
   #expect(weakClient == nil)
   #expect(await library.keptHash(for: "a1") == nil)
+}
+
+@MainActor @Test func aFetchThatFailsForGoodIsReportedPerAvatarAndRetriedWhenAppropriate()
+  async throws
+{
+  let root = FileManager.default.temporaryDirectory.appending(path: "fail-" + UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let client = EngineClient(socket: "/tmp/avatar-fail.sock")
+  client.engineCapabilities = ["avatars"]
+  let library = client.avatarPackages
+  library.faces = { AvatarFaces(root: root) }
+  library.retryBase = .milliseconds(1)
+
+  let (first, second, both) = twoAvatars()
+  first.failure = AvatarPackageFetchFailure.badAnswer
+  client.avatars.load(
+    AvatarListResult(
+      avatars: [first.avatar, second.avatar], bindings: [binding("a1"), binding("a2")]))
+  library.reconcile(
+    avatars: [first.avatar, second.avatar], bindings: [binding("a1"), binding("a2")], reader: both)
+  await settle { library.isIdle }
+
+  let host = AvatarClientHost(client)
+  #expect(library.fetchFailed(for: "a1"))
+  #expect(!library.fetchFailed(for: "a2"))
+  #expect(host.faceCaption(of: "a1") == AvatarBuildText.fetchFailed)
+  #expect(host.canRetryFace(of: "a1"))
+  #expect(!host.canRetryFace(of: "a2"))
+
+  // Reconciling the same package does not retry automatically.
+  let readsBefore = first.reads
+  library.reconcile(avatars: [first.avatar], bindings: [binding("a1")], reader: first)
+  await settle { library.isIdle }
+  #expect(first.reads == readsBefore)
+  #expect(library.fetchFailed(for: "a1"))
+
+  // One that a newer package took the place of did not fail.
+  let older = FakeEngine(files: FakeEngine.sample(5))
+  older.id = "a2"
+  older.failure = AvatarPackageFetchFailure.superseded
+  library.reconcile(avatars: [older.avatar], bindings: [binding("a2")], reader: older)
+  await settle { library.isIdle }
+  #expect(!library.fetchFailed(for: "a2"))
+
+  // A new package clears the failure and is fetched.
+  let newer = FakeEngine(files: FakeEngine.sample(3))
+  library.reconcile(avatars: [newer.avatar], bindings: [binding("a1")], reader: newer)
+  await settle { library.isIdle }
+  #expect(!library.fetchFailed(for: "a1"))
+  #expect(await library.keptHash(for: "a1") == newer.avatar.build?.packageHash)
+
+  // A new connection (listed) or an explicit retry tries again.
+  let broken = FakeEngine(files: FakeEngine.sample(4))
+  broken.failure = AvatarPackageFetchFailure.badAnswer
+  client.avatars.load(AvatarListResult(avatars: [broken.avatar], bindings: [binding("a1")]))
+  library.reconcile(avatars: [broken.avatar], bindings: [binding("a1")], reader: broken)
+  await settle { library.isIdle }
+  #expect(library.fetchFailed(for: "a1"))
+
+  var stubCalls = 0
+  client.requestStub = { _, _ in
+    stubCalls += 1
+    throw ClientFailure.invalidFrame
+  }
+  library.settle(in: client, listed: true)
+  await settle { library.isIdle }
+  #expect(stubCalls == 1)
+  #expect(library.fetchFailed(for: "a1"))
+
+  host.retryFace(of: "a1")
+  await settle { library.isIdle }
+  #expect(stubCalls == 2)
+  #expect(library.fetchFailed(for: "a1"))
 }

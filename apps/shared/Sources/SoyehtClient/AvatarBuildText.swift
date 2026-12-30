@@ -18,6 +18,7 @@ enum AvatarBuildText {
   static let noFace = "This avatar has no face yet."
   static let making = "Making the face"
   static let onItsWay = "The face is on its way to this device."
+  static let fetchFailed = "The face could not be brought to this device."
   /// The kind that any failure kind this client does not know is.
   private static let genericKind = "build_failed"
 

@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import package_common
 import package_mac
@@ -78,8 +78,8 @@ class SizeBeforeSigningTests(unittest.TestCase):
                 destination.write_bytes(b"x" * size)
                 steps.append("make_image")
 
-            def step(name, result=None):
-                return patch.object(package_mac, name, side_effect=lambda *a, **k: steps.append(name) or result)
+            def step(name):
+                return Mock(side_effect=lambda *a, **k: steps.append(name))
 
             def sign_image(*a, **k):
                 steps.append("sign_file")
@@ -88,19 +88,24 @@ class SizeBeforeSigningTests(unittest.TestCase):
 
             signing = package_mac.Signing() if ad_hoc else package_mac.Signing("Developer ID Application: Example (ABCDE12345)", "ABCDE12345", ("--keychain-profile", "p"))
             options = package_mac.parser().parse_args(["--dist", str(folder / "dist")] + (["--ad-hoc"] if ad_hoc else []))
-            with patch.object(package_common, "SIZE_CEILINGS", sizes), \
-                    patch.object(package_mac, "resolve_signing", return_value=signing), \
-                    patch.object(package_mac, "build_engine", return_value={}), \
-                    patch.object(package_mac, "build_app", return_value=folder / "built.app"), \
-                    patch.object(package_mac, "assemble", return_value=folder / "Soyeht Next.app"), \
-                    patch.object(package_mac, "make_image", side_effect=make_image), \
-                    patch.object(package_mac, "write_checksum", return_value="sum") as write, \
-                    patch.object(package_mac, "report"), \
-                    patch.object(package_mac, "verify_bundle", return_value=[]), \
-                    patch.object(package_mac, "verify_image", return_value=list(problems)), \
-                    step("thin_libraries"), step("save_symbols"), step("strip_app"), step("sign_bundle"), \
-                    step("notarize_and_staple_app"), patch.object(package_mac, "sign_file", side_effect=sign_image), \
-                    step("notarize_and_staple_image"):
+            write = Mock(return_value="sum")
+            # One patch for all: Python takes at most 20 nested blocks, and each patch of a `with` is one.
+            stand_ins = {
+                "resolve_signing": Mock(return_value=signing),
+                "build_engine": Mock(return_value={}),
+                "build_app": Mock(return_value=folder / "built.app"),
+                "assemble": Mock(return_value=folder / "Soyeht Next.app"),
+                "make_image": make_image,
+                "write_checksum": write,
+                "report": Mock(),
+                "verify_bundle": Mock(return_value=[]),
+                "verify_image": Mock(return_value=list(problems)),
+                "sign_file": sign_image,
+            }
+            for name in ("thin_libraries", "save_symbols", "strip_app", "sign_bundle", "notarize_and_staple_app",
+                         "notarize_and_staple_image"):
+                stand_ins[name] = step(name)
+            with patch.object(package_common, "SIZE_CEILINGS", sizes), patch.multiple(package_mac, **stand_ins):
                 self.stderr = io.StringIO()
                 try:
                     with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(self.stderr):

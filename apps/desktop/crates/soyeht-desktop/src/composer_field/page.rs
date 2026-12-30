@@ -7,20 +7,129 @@
 use super::{composing_style, selected_style};
 use crate::theme::{Palette, desktop};
 use gpui::{
-    Div, FontWeight, ParentElement, Pixels, Point, Styled, StyledText, TextLayout, div,
-    prelude::FluentBuilder, px, relative, rgb,
+    Div, FontWeight, HighlightStyle, ParentElement, Pixels, Point, Styled, StyledText, TextLayout,
+    combine_highlights, div, prelude::FluentBuilder, px, relative, rgb,
 };
 use soyeht_client::{
+    editor::text::cluster_end,
     text_input::TextInput,
     writing::screenplay::{Alignment, LineStyle},
 };
 use std::ops::Range;
 
+/// Maps byte offsets between a field's text and what `line()` drew for it: stars for a secret
+/// field, and an optional space inserted before `\n` for a block caret at a line's end.
+#[derive(Debug, Default)]
+pub(super) struct DrawnMap {
+    /// For a secret field: text byte offset of each character, plus `text.len()` at the end.
+    stars: Option<Vec<usize>>,
+    /// Drawn byte offset where a space was inserted before `\n` for the block caret.
+    gap: Option<usize>,
+}
+
+impl DrawnMap {
+    fn new(text: &str, secret: bool) -> Self {
+        let stars = secret.then(|| {
+            text.char_indices()
+                .map(|(at, _)| at)
+                .chain(Some(text.len()))
+                .collect()
+        });
+        Self { stars, gap: None }
+    }
+
+    pub(super) fn to_drawn(&self, byte: usize) -> usize {
+        let base = match &self.stars {
+            Some(offsets) => offsets.partition_point(|&at| at <= byte).saturating_sub(1),
+            None => byte,
+        };
+        if self.gap.is_some_and(|gap| base > gap) {
+            base + 1
+        } else {
+            base
+        }
+    }
+
+    pub(super) fn to_text(&self, drawn: usize) -> usize {
+        let base = if self.gap.is_some_and(|gap| drawn > gap) {
+            drawn - 1
+        } else {
+            drawn
+        };
+        match &self.stars {
+            Some(offsets) => offsets
+                .get(base)
+                .copied()
+                .unwrap_or_else(|| offsets.last().copied().unwrap_or(0)),
+            None => base,
+        }
+    }
+
+    fn range_to_drawn(&self, range: Range<usize>) -> Range<usize> {
+        self.to_drawn(range.start)..self.to_drawn(range.end)
+    }
+}
+
+/// Builds the drawn string, highlight ranges and offset map for a non-empty single-block field.
+pub(super) fn prepare_line(
+    draft: &TextInput,
+    palette: &Palette,
+    looks: &[(Range<usize>, HighlightStyle)],
+    secret: bool,
+    block_caret: Option<HighlightStyle>,
+) -> (String, Vec<(Range<usize>, HighlightStyle)>, DrawnMap) {
+    let text = draft.text();
+    let mut map = DrawnMap::new(text, secret);
+    let mut shown = if secret {
+        "*".repeat(text.chars().count())
+    } else {
+        text.to_owned()
+    };
+    let mut highlights: Vec<(Range<usize>, HighlightStyle)> = Vec::new();
+    if let Some(marked) = draft.marked_bytes() {
+        highlights.push((map.range_to_drawn(marked), composing_style(palette)));
+    }
+    if highlights.is_empty() && draft.has_selection() {
+        highlights.push((
+            map.range_to_drawn(draft.selection()),
+            selected_style(palette),
+        ));
+    } else if let Some(block) = block_caret.filter(|_| highlights.is_empty()) {
+        let caret = draft.caret();
+        let at = map.to_drawn(caret);
+        match text.as_bytes().get(caret) {
+            None => {
+                shown.push(' ');
+                highlights.push((at..at + 1, block));
+            }
+            Some(b'\n') => {
+                shown.insert(at, ' ');
+                map.gap = Some(at);
+                highlights.push((at..at + 1, block));
+            }
+            Some(_) => {
+                let end = map.to_drawn(cluster_end(text, caret));
+                highlights.push((at..end, block));
+            }
+        }
+    }
+    let highlights: Vec<_> = if looks.is_empty() {
+        highlights
+    } else {
+        // The looks of prose go under the selection and the caret.
+        let looks = looks
+            .iter()
+            .map(|(range, look)| (map.range_to_drawn(range.clone()), *look));
+        combine_highlights(looks, highlights).collect()
+    };
+    (shown, highlights, map)
+}
+
 /// What a field asks of the text it drew: a point of an offset, an offset of a point, how tall a
 /// line is.
 pub(super) enum Laid {
     /// The text drawn as one block.
-    Whole(TextLayout),
+    Whole(TextLayout, DrawnMap),
     /// The page of a screenplay, line by line.
     Page(Vec<Row>),
 }
@@ -69,7 +178,7 @@ fn drawn_at(hidden: &[Range<usize>], offset: usize) -> usize {
 impl Laid {
     pub(super) fn line_height(&self) -> Pixels {
         match self {
-            Self::Whole(layout) => layout.line_height(),
+            Self::Whole(layout, _) => layout.line_height(),
             Self::Page(rows) => rows.first().map_or_else(
                 || px(desktop::SCREENPLAY_LINE_HEIGHT),
                 |row| row.layout.line_height(),
@@ -79,7 +188,7 @@ impl Laid {
 
     pub(super) fn position_for_index(&self, index: usize) -> Option<Point<Pixels>> {
         match self {
-            Self::Whole(layout) => layout.position_for_index(index),
+            Self::Whole(layout, map) => layout.position_for_index(map.to_drawn(index)),
             Self::Page(rows) => {
                 let row = rows
                     .iter()
@@ -94,7 +203,10 @@ impl Laid {
 
     pub(super) fn index_for_position(&self, position: Point<Pixels>) -> Result<usize, usize> {
         match self {
-            Self::Whole(layout) => layout.index_for_position(position),
+            Self::Whole(layout, map) => match layout.index_for_position(position) {
+                Ok(at) => Ok(map.to_text(at)),
+                Err(at) => Err(map.to_text(at)),
+            },
             Self::Page(rows) => {
                 let Some(row) = rows
                     .iter()
@@ -238,5 +350,51 @@ mod tests {
         let hidden = [0..1, 4..5];
         assert_eq!(span(&hidden, &(1..4)), 0..3);
         assert_eq!(span(&hidden, &(0..5)), 0..3);
+    }
+
+    #[test]
+    fn secret_line_draws_one_star_per_character_and_maps_offsets_both_ways() {
+        let palette = crate::theme::ThemeName::DEFAULT.palette();
+        let mut draft = TextInput::default();
+        draft.insert("a\u{e9}\u{1f44b}");
+        draft.place(1, false);
+        let (shown, highlights, map) =
+            prepare_line(&draft, palette, &[], true, Some(HighlightStyle::default()));
+        assert_eq!(shown, "***");
+        assert_eq!(highlights.len(), 1);
+        assert_eq!(highlights[0].0, 1..2);
+        assert_eq!(map.to_text(0), 0);
+        assert_eq!(map.to_text(1), 1);
+        assert_eq!(map.to_text(2), 3);
+        assert_eq!(map.to_text(3), 7);
+        assert_eq!(map.to_drawn(2), 1);
+        assert_eq!(map.to_drawn(5), 2);
+    }
+
+    #[test]
+    fn block_caret_covers_a_whole_cluster_and_stays_visible_at_line_end() {
+        let palette = crate::theme::ThemeName::DEFAULT.palette();
+        for cluster in [
+            "e\u{301}",
+            "\u{1f1e7}\u{1f1f7}",
+            "\u{1f468}\u{200d}\u{1f469}",
+        ] {
+            let mut draft = TextInput::default();
+            draft.insert(&format!("a{cluster}b"));
+            draft.place(1, false);
+            let (_, highlights, _) =
+                prepare_line(&draft, palette, &[], false, Some(HighlightStyle::default()));
+            assert_eq!(highlights[0].0, 1..1 + cluster.len(), "{cluster:?}");
+        }
+        let mut draft = TextInput::default();
+        draft.insert("ab\ncd");
+        draft.place(2, false);
+        let (shown, highlights, map) =
+            prepare_line(&draft, palette, &[], false, Some(HighlightStyle::default()));
+        assert_eq!(shown, "ab \ncd");
+        assert_eq!(highlights[0].0, 2..3);
+        assert_eq!(map.to_drawn(3), 4);
+        assert_eq!(map.to_text(4), 3);
+        assert_eq!(map.to_text(3), 2);
     }
 }

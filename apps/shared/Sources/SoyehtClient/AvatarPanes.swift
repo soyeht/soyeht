@@ -101,8 +101,17 @@ import SoyehtProtocol
   func cancelTurn(in paneId: String) { client?.cancelAgent(paneId) }
 
   func faceCaption(of avatarId: String) -> String {
-    client?.avatars.faceCaption(for: avatarId) ?? AvatarBuildText.noPicture
+    if client?.avatarPackages.fetchFailed(for: avatarId) == true {
+      return AvatarBuildText.fetchFailed
+    }
+    return client?.avatars.faceCaption(for: avatarId) ?? AvatarBuildText.noPicture
   }
+
+  func canRetryFace(of avatarId: String) -> Bool {
+    client?.avatarPackages.fetchFailed(for: avatarId) == true
+  }
+
+  func retryFace(of avatarId: String) { client?.avatarPackages.retry(avatarId) }
 
   func voiceSettings(for paneId: String) -> AvatarVoiceSettings? {
     guard let pane = client?.pane(paneId), let binding = client?.avatars.binding(of: pane) else {

@@ -271,12 +271,7 @@ impl Core {
                 .result,
             ));
         }
-        if state
-            .client
-            .pending
-            .values()
-            .any(|c| Purpose::parse(&c.context) == Purpose::Authenticate)
-        {
+        if state.pending_purpose(Purpose::Authenticate) {
             return Err(errors::pane_busy("Sign-in is already pending"));
         }
         if relogin {
@@ -383,13 +378,14 @@ impl Core {
         if !child.closed && child.pane.state != PaneState::Dead {
             return Ok(());
         }
-        if state.relogin && (state.active.is_some() || state.operation.is_some()) {
-            // The restart that picks up the new account waits for the turn.
-            return Ok(());
-        }
         // The pane's drain recorded the exit status when it saw the process end.
         let exit_code = child.pane.exit_code;
         let exited_cleanly = !child.closed && exit_code == Some(0);
+        if exited_cleanly && state.relogin && (state.active.is_some() || state.operation.is_some())
+        {
+            // The restart that picks up the new account waits for the turn.
+            return Ok(());
+        }
         // The only durable account of why a sign-in process ended.
         Line::new("engine.sign_in_ended")
             .field("paneId", id)
@@ -699,6 +695,95 @@ mod tests {
             core.panes["agent"].stored.pane.state,
             super::PaneState::Starting
         );
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn failed_or_closed_relogin_terminal_finishes_during_a_turn() {
+        use soyeht_protocol::{PromptItem, PromptOrigin, PromptStatus};
+
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let mut child_pane = crate::model::new_pane(PaneMode::Terminal, "w", "Sign in", "/tmp");
+        child_pane.pane_id = "login-term".into();
+        child_pane.state = super::PaneState::Dead;
+        child_pane.exit_code = Some(0);
+        let screen =
+            super::Screen::open(&directory.join("sessions").join("login-term"), false).unwrap();
+        core.panes.insert(
+            "login-term".into(),
+            super::RunningPane {
+                stored: super::StoredPane {
+                    pane: child_pane,
+                    closed: false,
+                    instance_key: "login-key".into(),
+                    instance_id: None,
+                    supervisor_id: None,
+                    sequence_base: 0,
+                },
+                screen,
+            },
+        );
+        let mut state = core.agent_state("agent").unwrap();
+        state.phase = super::Phase::Ready;
+        state.session_id = Some("session".into());
+        state.login_pane_id = Some("login-term".into());
+        state.relogin = true;
+        state.active = Some(PromptItem {
+            prompt_id: "p1".into(),
+            text: "work".into(),
+            origin: PromptOrigin::Human,
+            status: PromptStatus::Active,
+            queued_at: "2026-10-07T00:00:00Z".into(),
+            generation: Some(1),
+            attachments: None,
+            agent_message: None,
+        });
+        let saved = core.panes["agent"].stored.clone();
+        core.commit_agent(
+            saved,
+            state,
+            super::Changes::default(),
+            None,
+            serde_json::json!({}),
+        )
+        .unwrap();
+
+        // A sign-in that ended well still waits for the active turn.
+        core.poll_agent_authentication("agent").unwrap();
+        assert_eq!(
+            core.agent_state("agent").unwrap().login_pane_id.as_deref(),
+            Some("login-term")
+        );
+
+        // A failed sign-in terminal is reported at once during the turn.
+        core.panes
+            .get_mut("login-term")
+            .unwrap()
+            .stored
+            .pane
+            .exit_code = Some(1);
+        core.poll_agent_authentication("agent").unwrap();
+        assert!(core.agent_state("agent").unwrap().login_pane_id.is_none());
+        assert!(
+            core.panes["agent"]
+                .stored
+                .pane
+                .agent
+                .as_ref()
+                .unwrap()
+                .login
+                .is_none()
+        );
+
+        // A closed sign-in terminal is also reported at once during the turn.
+        let child = &mut core.panes.get_mut("login-term").unwrap().stored;
+        child.pane.exit_code = Some(0);
+        child.closed = true;
+        let agent = core.agents.get_mut("agent").unwrap();
+        agent.state.login_pane_id = Some("login-term".into());
+        agent.state.relogin = true;
+        core.poll_agent_authentication("agent").unwrap();
+        assert!(core.agent_state("agent").unwrap().login_pane_id.is_none());
         crate::test_paths::remove_after(core, directory);
     }
 }

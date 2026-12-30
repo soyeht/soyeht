@@ -18,6 +18,7 @@ import Testing
   @ObservationIgnored var onRefresh: (@MainActor () -> Void)?
   @ObservationIgnored var refusal: (any Error)?
   @ObservationIgnored var cancels = 0
+  @ObservationIgnored var submits = 0
 
   func transcript(of paneId: String) -> [TranscriptMessage] { messages }
   func activePrompt(of paneId: String) -> String? { active }
@@ -31,7 +32,8 @@ import Testing
   }
   func submit(_ text: String, to paneId: String) async throws -> String? {
     if let refusal { throw refusal }
-    return "p1"
+    submits += 1
+    return "p\(submits)"
   }
   func removeQueued(_ promptId: String, in paneId: String) async -> Bool { true }
   func cancelTurn(in paneId: String) { cancels += 1 }
@@ -279,5 +281,175 @@ import Testing
   try await waitUntil { loop.phase == .waiting }
   rig.host.active = "p2"
   try await waitUntil { rig.session.notice == nil }
+  rig.session.close()
+}
+
+/// An audio fake that holds `play` before `started` is invoked, to test stopping while opening.
+@MainActor private final class HeldStartAudio: VoiceAudio {
+  var onFailure: (@MainActor (String) -> Void)?
+  var foreignCaptureActive = false
+  var foreignLeftAt = 0
+  var playbackPosition: Double = 0
+  var stoppedPlayback = 0
+  var playedCount = 0
+  var holdingStart: Bool { startGate != nil }
+  private var startGate: CheckedContinuation<Bool, Never>?
+
+  func start(onSamples: @escaping @Sendable ([Float]) -> Void) async throws {}
+  func startPlayback() throws {}
+  func stop() { stopPlayback() }
+  func listening(from milliseconds: Int, _ start: () throws -> Void) rethrows { try start() }
+
+  func play(_ speech: SynthesizedSpeech, started: @escaping @MainActor () -> Void) async throws {
+    let proceed = await withCheckedContinuation { startGate = $0 }
+    if proceed {
+      playedCount += 1
+      started()
+    }
+  }
+
+  func stopPlayback() {
+    stoppedPlayback += 1
+    let gate = startGate
+    startGate = nil
+    gate?.resume(returning: false)
+  }
+
+  func releaseStart() {
+    let gate = startGate
+    startGate = nil
+    gate?.resume(returning: true)
+  }
+}
+
+@MainActor private func speakTurn(
+  on loop: VoiceLoopController, activity: ScriptedActivity,
+  recognizers: @MainActor () -> [LoopFakeRecognizer], words: String
+) async throws {
+  activity.level = 0.9
+  await loop.feed([Float](repeating: 0, count: 3 * VoiceFrames.size))
+  activity.level = 0.1
+  await loop.feed([Float](repeating: 0, count: 11 * VoiceFrames.size))
+  try await waitUntil { loop.phase == .finalizing }
+  recognizers().last?.onEvent?(.final(words))
+}
+
+@MainActor @Test func failedSubmitNoticeStaysAcrossLooksUntilDismissedOrNextTurnTakenOrVoiceEnds()
+  async throws
+{
+  struct Refused: LocalizedError {
+    var errorDescription: String? { "Refused." }
+  }
+  let rig = SessionRig(key: "submit-notice-stays")
+  rig.host.refusal = Refused()
+  rig.session.toggleVoice()
+  try await waitUntil { rig.audio.startCount == 1 }
+  let loop = try #require(rig.loop)
+
+  // A real voice turn enters waitingReply, then submit fails and replyEnded triggers take().
+  try await speakTurn(
+    on: loop, activity: rig.activity, recognizers: { rig.recognizers }, words: "hello")
+  try await waitUntil { loop.phase == .waiting && rig.session.notice == "Refused." }
+
+  // Another look does not wipe the notice.
+  rig.host.settings = AvatarVoiceSettings(
+    hearing: AvatarHearing(providerId: "apple", language: "en-US"))
+  try await waitUntil { rig.session.notice == "Refused." }
+
+  // Closing it clears the notice.
+  rig.session.dismissNotice()
+  #expect(rig.session.notice == nil)
+
+  // A later turn taken by the engine clears a new notice.
+  try await speakTurn(
+    on: loop, activity: rig.activity, recognizers: { rig.recognizers }, words: "again")
+  try await waitUntil { loop.phase == .waiting && rig.session.notice == "Refused." }
+  rig.host.refusal = nil
+  try await rig.session.submit("taken").value
+  #expect(rig.session.notice == nil)
+
+  // A conversation that ends by itself says why, and not what was refused before.
+  rig.host.refusal = Refused()
+  try await speakTurn(
+    on: loop, activity: rig.activity, recognizers: { rig.recognizers }, words: "third")
+  try await waitUntil { loop.phase == .waiting && rig.session.notice == "Refused." }
+  rig.audio.onFailure?("The audio device was removed.")
+  try await waitUntil { rig.session.notice == "The audio device was removed." }
+  rig.session.close()
+}
+
+@MainActor @Test(arguments: [false, true])
+func interruptWhileStartingFirstSentenceNeverPlaysIt(probing: Bool) async throws {
+  let audio = HeldStartAudio()
+  let activity = ScriptedActivity()
+  var recognizers: [LoopFakeRecognizer] = []
+  let loop = VoiceLoopController(
+    audio: audio,
+    recognizer: {
+      let next = LoopFakeRecognizer()
+      recognizers.append(next)
+      return next
+    }, synthesizer: FakeVoice(), activity: activity, options: .onFakeAudio)
+  try await loop.start()
+  try await speakTurn(on: loop, activity: activity, recognizers: { recognizers }, words: "hello")
+  try await waitUntil { loop.phase == .waitingReply }
+  loop.replyUpdated("First sentence.", final: true, id: "m1")
+  try await waitUntil { audio.holdingStart }
+  if probing {
+    let turn = VoiceLoopOptions.onFakeAudio.turn
+    let frames = turn.bargeInMs / turn.frameMs + 2
+    activity.level = 0.9
+    await loop.feed([Float](repeating: 0, count: frames * VoiceFrames.size))
+    try await waitUntil { loop.phase == .probingWait }
+  }
+  loop.interrupt()
+  audio.releaseStart()
+  try await waitUntil { !audio.holdingStart }
+  #expect(audio.playedCount == 0)
+  #expect(audio.stoppedPlayback > 0)
+  #expect(loop.phase == .waiting)
+  loop.stop()
+}
+
+@MainActor @Test func replyToPromptAfterVoiceOnIsReadDuringCurrentRefreshAndAfterReconnect()
+  async throws
+{
+  let rig = SessionRig(key: "catchup-prompts")
+  rig.host.messages = [
+    TranscriptMessage(
+      localId: "m0", generation: 1, seq: "1", role: .assistant, kind: .message,
+      text: "Before voice.", complete: true, promptId: "p0")
+  ]
+  rig.session.onReply = { _ in }
+  try await waitUntil { rig.host.refreshes == 1 }
+
+  // (a) Pane is current; a reply arriving during the voice-start refresh is spoken.
+  rig.host.holdRefreshes = true
+  rig.session.toggleVoice()
+  try await waitUntil { rig.host.held.count == 1 }
+  rig.host.messages.append(
+    TranscriptMessage(
+      localId: "m1", generation: 1, seq: "2", role: .assistant, kind: .message,
+      text: "During refresh.", complete: true, promptId: "p-refresh"))
+  rig.host.held[0].resume()
+  try await waitUntil { rig.audio.played.count == 1 }
+  #expect(await rig.voice.spoken == ["During refresh."])
+  rig.audio.finishPlayback()
+
+  // (b) After a lost connection, a reply to a prompt sent before the read lands is spoken.
+  rig.host.epoch.connection += 1
+  try await waitUntil { rig.host.held.count == 2 }
+  try await rig.session.submit("hello").value
+  rig.host.messages.append(
+    TranscriptMessage(
+      localId: "m2", generation: 1, seq: "3", role: .assistant, kind: .message,
+      text: "While away.", complete: true, promptId: "p-away"))
+  rig.host.messages.append(
+    TranscriptMessage(
+      localId: "m3", generation: 1, seq: "4", role: .assistant, kind: .message,
+      text: "After reconnect.", complete: true, promptId: "p1"))
+  rig.host.held[1].resume()
+  try await waitUntil { rig.audio.played.count == 2 }
+  #expect(await rig.voice.spoken == ["During refresh.", "After reconnect."])
   rig.session.close()
 }

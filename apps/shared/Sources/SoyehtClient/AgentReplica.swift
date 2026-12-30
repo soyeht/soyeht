@@ -332,6 +332,7 @@ extension EngineClient {
       }
     case .paneQueued:
       let event = try params.decoded(PaneQueuedEvent.self)
+      drafts.queueHolds(event.promptIds, in: event.paneId)
       messageFlows.note(event)
       // The queue is drawn by the conversation, so a pane that is not shown reads it, with the
       // rest of the pane, when it is shown.
@@ -741,11 +742,12 @@ extension EngineClient {
 
   public func removeQueuedPrompt(_ paneId: String, promptId: String) {
     let prompt = agentPanes[paneId]?.queue.first { $0.promptId == promptId }
+    let sent = drafts.sentFiles(with: promptId, in: paneId)
     perform {
       try await self.takeOutQueuedPrompt(paneId, promptId: promptId)
       // Another agent's message is not the person's to edit.
       guard let prompt, prompt.agentMessage == nil, self.agentPanes[paneId] != nil else { return }
-      self.drafts.takeBack(prompt.text, for: paneId)
+      self.drafts.takeBack(prompt.text, with: sent, for: paneId, client: self)
     }
   }
 

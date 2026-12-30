@@ -13,6 +13,20 @@ use soyeht_client::editor::tree::Row;
 /// Rows drawn beyond the ones in view, so that a wheel turn does not show a gap.
 const OVERSCAN: usize = 6;
 
+/// The slice of rows to build for a scrolled list of `total` rows, clamped to the end of the list
+/// when it has shrunk under an older scroll offset.
+fn visible_rows(total: usize, top: f32, view: f32, row_height: f32) -> std::ops::Range<usize> {
+    if total == 0 || row_height <= 0.0 {
+        return 0..0;
+    }
+    let view = view.max(0.0);
+    let max_top = (total as f32 * row_height - view).max(0.0);
+    let top = top.clamp(0.0, max_top);
+    let first = ((top / row_height) as usize).saturating_sub(OVERSCAN);
+    let last = (((top + view) / row_height).ceil() as usize + OVERSCAN).min(total);
+    first.min(last)..last
+}
+
 /// What one row of the panel is drawn from.
 struct Entry<'a> {
     workspace: &'a str,
@@ -56,10 +70,10 @@ impl Workbench {
         } else {
             self.window.height
         };
-        let first = ((top / row_height) as usize).saturating_sub(OVERSCAN);
-        let last = (((top + view) / row_height).ceil() as usize + OVERSCAN).min(rows.len());
+        let range = visible_rows(rows.len(), top, view, row_height);
+        let (first, last) = (range.start, range.end);
         let shown: Vec<AnyElement> = rows
-            .get(first..last)
+            .get(range)
             .unwrap_or_default()
             .iter()
             .map(|row| {
@@ -222,7 +236,18 @@ impl Workbench {
 
 #[cfg(test)]
 mod tests {
+    use super::visible_rows;
     use crate::{destination::Destination, workbench::machines::testing};
+
+    #[test]
+    fn visible_rows_clamps_to_the_end_when_the_tree_shrinks() {
+        let range = visible_rows(20, 1920.0, 240.0, 24.0);
+        assert_eq!(range.end, 20);
+        assert!(range.start <= 10);
+        assert_eq!(visible_rows(5, 1920.0, 240.0, 24.0), 0..5);
+        assert_eq!(visible_rows(0, 1920.0, 240.0, 24.0), 0..0);
+        assert_eq!(visible_rows(100, 480.0, 240.0, 24.0), 14..36);
+    }
 
     #[gpui::test]
     fn reveal_button_is_drawn_only_when_a_file_is_open(cx: &mut gpui::TestAppContext) {
