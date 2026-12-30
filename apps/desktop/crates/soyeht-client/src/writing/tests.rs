@@ -602,13 +602,13 @@ fn a_lone_carriage_return_makes_the_text_not_editable() {
 #[test]
 fn a_text_that_is_asked_for_a_companion_has_one_and_is_not_asked_again() {
     let mut state = open(&["hello"]);
-    assert!(!state.companion_pending("p1"));
+    assert!(!state.split_pending("p1"));
     state.expect_split(
         1,
         "p1",
         soyeht_protocol::WorkspacePaneLayoutAxis::Horizontal,
     );
-    assert!(state.companion_pending("p1"));
+    assert!(state.split_pending("p1"));
     state.apply(event(
         EventName::PaneCreated,
         json!({"pane": pane_json("g", "w", "agent")}),
@@ -617,7 +617,7 @@ fn a_text_that_is_asked_for_a_companion_has_one_and_is_not_asked_again() {
         ticket: 1,
         pane_id: "g".into(),
     });
-    assert!(!state.companion_pending("p1"));
+    assert!(!state.split_pending("p1"));
     assert_eq!(state.companion_of("p1").as_deref(), Some("g"));
     assert_eq!(state.companion_of("g"), None);
 }

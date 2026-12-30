@@ -16,11 +16,14 @@ impl State {
         if let EditorEvent::Opened(opened) = &event {
             // The file's pane may arrive before this answer, or after it.
             effects.extend(self.upsert_pane(opened.pane.clone()));
-            effects
-                .extend(self.focus_answered(&opened.pane.pane_id, Some(&opened.pane.workspace_id)));
+            effects.extend(self.focus_document(&opened.pane));
+        }
+        if matches!(&event, EditorEvent::Failed(_)) {
+            self.clear_all_closing();
         }
         effects.extend(self.editors.apply(event, &self.panes));
         effects.extend(self.editors.settled_workspace_closes());
+        self.note_closing(&effects);
         // What was said of typing during a wait is not left once the text is there.
         let waited = [EditorFile::CHOOSING, EditorFile::REREADING];
         if self.problem().is_some_and(|said| waited.contains(&said)) && !self.editors.is_choosing()
@@ -38,7 +41,12 @@ impl State {
         workspace_id: &str,
         losing: &[String],
     ) -> Vec<Effect> {
-        self.editors.close_workspace(workspace_id, losing)
+        if self.is_closing(workspace_id) {
+            return Vec::new();
+        }
+        let effects = self.editors.close_workspace(workspace_id, losing);
+        self.note_closing(&effects);
+        effects
     }
 
     /// The panes of a workspace whose edits its close would lose, for its question to name.
@@ -96,14 +104,19 @@ impl State {
 
     /// Closes the pane whose edits the person answered are lost.
     pub fn close_losing_effects(&mut self, pane_id: &str) -> Vec<Effect> {
-        if self.is_writing(pane_id) {
-            return self
-                .editors
+        if self.is_closing(pane_id) {
+            return Vec::new();
+        }
+        let effects = if self.is_writing(pane_id) {
+            self.editors
                 .file_of_pane_mut(pane_id)
                 .map(EditorFile::close_losing)
-                .unwrap_or_default();
-        }
-        self.leave_tab(pane_id, true)
+                .unwrap_or_default()
+        } else {
+            self.leave_tab(pane_id, true)
+        };
+        self.note_closing(&effects);
+        effects
     }
 
     pub(super) fn editor_notification(
@@ -135,6 +148,7 @@ impl State {
     /// permanent: the engine closes a preview it has no draft of for the next one, with what was
     /// typed.
     pub fn editor_open(&mut self, workspace_id: &str, path: &str, preview: bool) -> Vec<Effect> {
+        self.pending.document_open = Some(self.pending.moves);
         let preview = preview && !self.editors.lacks_text_of_preview(workspace_id);
         vec![Effect::Send(Command::Editor(EditorCommand::Open {
             workspace_id: workspace_id.to_owned(),
@@ -152,6 +166,7 @@ impl State {
         path: &str,
         at: TextPosition,
     ) -> Vec<Effect> {
+        self.pending.document_open = Some(self.pending.moves);
         self.editors.jump_after_open(workspace_id, path, at.clone());
         vec![Effect::Send(Command::Editor(EditorCommand::Open {
             workspace_id: workspace_id.to_owned(),
@@ -190,18 +205,23 @@ impl State {
     /// the replica drops the edits and reads the engine's text again, and the failure is on the
     /// problem line.
     pub fn close_pane_effects(&mut self, pane_id: &str) -> Vec<Effect> {
-        if self
+        if self.is_closing(pane_id) {
+            return Vec::new();
+        }
+        let effects = if self
             .pane(pane_id)
             .is_some_and(|pane| pane.mode == PaneMode::Editor)
         {
-            return self.editor_close_tab(pane_id);
-        }
-        if self.is_writing(pane_id) {
-            return self.writing_close(pane_id);
-        }
-        vec![Effect::Send(Command::ClosePane {
-            pane_id: pane_id.to_owned(),
-        })]
+            self.editor_close_tab(pane_id)
+        } else if self.is_writing(pane_id) {
+            self.writing_close(pane_id)
+        } else {
+            vec![Effect::Send(Command::ClosePane {
+                pane_id: pane_id.to_owned(),
+            })]
+        };
+        self.note_closing(&effects);
+        effects
     }
 
     /// Closes a tab. The edits that have not reached the engine go first, and the tab that was

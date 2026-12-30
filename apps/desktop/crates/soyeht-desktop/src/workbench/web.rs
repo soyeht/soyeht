@@ -369,8 +369,11 @@ impl Workbench {
         else {
             return;
         };
+        if self.state.web_open_pending(&workspace_id) {
+            return;
+        }
         let ticket = self.next_ticket();
-        self.state.expect_open(ticket, &workspace_id);
+        self.state.expect_web_open(ticket, &workspace_id);
         let open = Command::OpenWeb {
             workspace_id,
             url: None,

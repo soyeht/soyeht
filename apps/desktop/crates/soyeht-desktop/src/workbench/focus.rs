@@ -88,7 +88,11 @@ impl Workbench {
     }
 
     pub(super) fn split_focused(&mut self, axis: Axis, cx: &mut Context<Self>) {
-        self.on_focused_pane(cx, |this, pane_id, cx| this.split_pane(pane_id, axis, cx));
+        self.on_focused_pane(cx, |this, pane_id, cx| {
+            if !this.state.split_pending(pane_id) {
+                this.split_pane(pane_id, axis, cx);
+            }
+        });
     }
 
     /// The zoom key: the focused pane alone on the stage, or all of them again (ADR 0184).
