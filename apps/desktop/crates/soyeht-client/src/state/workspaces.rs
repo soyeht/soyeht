@@ -126,6 +126,23 @@ impl State {
     /// reads and writes only this replica: every workspace's panes already hold their screens, so
     /// the new workspace draws at once and the engine is told afterwards.
     pub fn select_workspace(&mut self, workspace_id: &str) {
+        self.counting_moves(|state| state.show_workspace(workspace_id));
+    }
+
+    pub fn focus_pane(&mut self, pane_id: &str) {
+        self.counting_moves(|state| state.show_pane(pane_id));
+    }
+
+    /// Runs what the person asked for and counts it as a move when it changed where they are.
+    fn counting_moves(&mut self, go: impl FnOnce(&mut Self)) {
+        let before = (self.selected_workspace.clone(), self.focused_pane.clone());
+        go(self);
+        if before != (self.selected_workspace.clone(), self.focused_pane.clone()) {
+            self.person_moved();
+        }
+    }
+
+    fn show_workspace(&mut self, workspace_id: &str) {
         if self
             .workspaces
             .iter()
@@ -134,13 +151,15 @@ impl State {
             self.selected_workspace = Some(workspace_id.to_owned());
             self.focused_pane = None;
             match self.pane_to_return_to(workspace_id) {
-                Some(pane_id) => self.focus_pane(&pane_id),
+                Some(pane_id) => self.show_pane(&pane_id),
                 None => self.settle_agent_windows(),
             }
         }
     }
 
-    pub fn focus_pane(&mut self, pane_id: &str) {
+    /// As [`State::focus_pane`], for a pane that an answer of the engine puts in front: it is not
+    /// a move of the person, so what else is on its way still arrives where they are.
+    pub fn show_pane(&mut self, pane_id: &str) {
         if let Some(pane) = self.panes.iter().find(|pane| pane.pane_id == pane_id) {
             self.selected_workspace = Some(pane.workspace_id.clone());
             self.focused_pane = Some(pane_id.to_owned());
@@ -325,6 +344,7 @@ impl State {
     /// The requests in flight are lost with the connection; an agent that was starting is kept
     /// for the window to take back to its form.
     pub(super) fn forget_requests(&mut self) {
+        self.forget_pending();
         let waiting = self.starts.drain().map(|(_, form)| form);
         let opening = self
             .expected
@@ -337,6 +357,7 @@ impl State {
 
     /// Request `ticket` to open a pane or a workspace failed: nothing waits for it any more.
     pub(super) fn fail_request(&mut self, ticket: u64) {
+        self.pending.asked_at.remove(&ticket);
         let opening = self
             .expected
             .iter()
@@ -373,9 +394,16 @@ impl State {
     pub(crate) fn workspace_opened(&mut self, ticket: u64, workspace: Workspace) -> Vec<Effect> {
         let workspace_id = workspace.workspace_id.clone();
         let cwd = Some(workspace.path.clone());
+        let asked_at = self.pending.asked_at.remove(&ticket);
+        let asked_at = asked_at.unwrap_or(self.pending.moves);
         self.upsert_workspace(workspace);
-        self.select_workspace(&workspace_id);
+        if asked_at == self.pending.moves {
+            self.show_workspace(&workspace_id);
+        }
         self.expect_open(ticket, &workspace_id);
+        if let Some(expected) = self.expected.last_mut() {
+            expected.asked_at = asked_at;
+        }
         let command = match self.starts.remove(&ticket) {
             Some(start) => {
                 let harness = start.harness.clone();

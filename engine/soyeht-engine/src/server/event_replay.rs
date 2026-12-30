@@ -49,7 +49,8 @@ pub(crate) fn subscribe(
             frames.push(model::notification(&event.method, event.params.clone())?);
         }
         let bytes: usize = frames.iter().map(json_bytes).sum();
-        if client.outbox.has_room_for(bytes, crate::replay::ROOM_LEVEL) {
+        // With no event to send there is nothing to wait for, and no page to go on from.
+        if events.is_empty() || client.outbox.has_room_for(bytes, crate::replay::ROOM_LEVEL) {
             for frame in frames {
                 client.outbox.send(frame);
             }

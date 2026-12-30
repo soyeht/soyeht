@@ -20,7 +20,7 @@ use crate::{
     open_menu::Menu,
     rename::RenameTarget,
     shortcuts,
-    theme::{Palette, desktop, glyph, layout, radius, space, type_scale},
+    theme::{Palette, desktop, glyph, layout, pane_interior, radius, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -326,6 +326,7 @@ impl Workbench {
         );
         let face =
             avatar.map(|(avatar_id, avatar_name)| self.tab_face(avatar_id, avatar_name, palette));
+        let closing = self.state.is_closing(workspace_id);
         row()
             .id(id("workspace-tab", workspace_id))
             .rounded(px(radius::PILL))
@@ -374,6 +375,7 @@ impl Workbench {
                     .flex_none()
                     .p(px(space::X2))
                     .cursor_pointer()
+                    .when(closing, |b| b.opacity(pane_interior::DISABLED_OPACITY))
                     .own_press()
                     .tooltip(hint(format!("Close {name}"), palette))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {

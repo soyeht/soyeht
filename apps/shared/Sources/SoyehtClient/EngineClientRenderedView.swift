@@ -275,7 +275,9 @@ extension EngineClient {
   /// Pastes one queued message into the terminal input line without Enter, then gives it focus.
   @discardableResult
   public func pasteTerminalMessage(paneId: String, messageId: String) -> Bool {
-    runTerminalMessageCall(paneId: paneId) { callId in
+    let startedPane = selectedPaneId
+    let startedWorkspace = shownWorkspaceId
+    return runTerminalMessageCall(paneId: paneId) { callId in
       let result = try await self.mutation(
         .paneMessagePaste,
         PaneMessagePasteParams(
@@ -283,7 +285,8 @@ extension EngineClient {
       ).decoded(PaneMessagePasteResult.self)
       guard self.terminalMessageCalls[paneId]?.id == callId else { return }
       self.applyPasteResult(result, in: paneId)
-      self.focusTerminalKeyboard(paneId)
+      self.focusTerminalKeyboard(
+        paneId, startedPane: startedPane, startedWorkspace: startedWorkspace)
     }
   }
 
@@ -363,10 +366,18 @@ extension EngineClient {
     }
   }
 
-  private func focusTerminalKeyboard(_ paneId: String) {
-    select(paneId)
-    #if os(macOS)
-      paneKeyboards.select(paneId)
-    #endif
+  private func focusTerminalKeyboard(
+    _ paneId: String, startedPane: String?, startedWorkspace: String?
+  ) {
+    guard shownWorkspaceId == startedWorkspace, pane(paneId) != nil,
+      selectedPaneId == paneId || selectedPaneId == startedPane
+    else { return }
+    if selectedPaneId == paneId {
+      #if os(macOS)
+        paneKeyboards.select(paneId)
+      #endif
+    } else {
+      moveSelection(to: paneId)
+    }
   }
 }

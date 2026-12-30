@@ -276,7 +276,6 @@ public final class MachineRegistry {
     // Everything this client keeps is kept for this machine, and goes with it.
     client.remote = RemoteMachineState(scope: machine.id)
     keepApart(client)
-    client.drafts = AgentPromptDrafts()
     let holder = EngineIdentities.Holder.machine(machine.id)
     client.moveRoute = { [weak self] in self?.moveRoute(from: holder) }
     if machine.route != .paired {
@@ -286,9 +285,11 @@ public final class MachineRegistry {
   }
 
   /// What a client of a saved machine's engine keeps is kept for that machine: the packages of this
-  /// computer's avatars are never pruned to another engine's list.
+  /// computer's avatars and what is typed and not sent here are never pruned to another engine's
+  /// list.
   func keepApart(_ client: EngineClient) {
     client.avatarPackages.isLocal = false
+    client.drafts = AgentPromptDrafts()
   }
 
   private func admit(_ engineId: String, holder: EngineIdentities.Holder) -> EngineAdmission {

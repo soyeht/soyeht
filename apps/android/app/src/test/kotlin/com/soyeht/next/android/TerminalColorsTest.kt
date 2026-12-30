@@ -103,7 +103,30 @@ class TerminalColorsTest {
             TerminalInput.Accent('^'.code),
             terminalKeyInput(null, dead, '+'.code, control = true, alt = true, shift = false),
         )
-        assertNull(terminalKeyInput(null, 0, dead, control = true, alt = false, shift = false))
+        val ctrlCaret = TerminalInput.Press(TerminalKey.Character("^"), control = true)
+        assertEquals(
+            ctrlCaret,
+            terminalKeyInput(null, dead, dead, control = true, alt = false, shift = false),
+        )
+        assertTrue(releasesArmedControl(ctrlCaret))
+        assertEquals(
+            ctrlCaret,
+            terminalKeyInput(null, 0, dead, control = true, alt = false, shift = false),
+        )
+        assertEquals(
+            TerminalInput.Press(TerminalKey.Character("^"), alt = true),
+            terminalKeyInput(null, dead, dead, control = false, alt = true, shift = false),
+        )
+        assertNull(
+            terminalKeyInput(
+                null,
+                0,
+                KeyCharacterMap.COMBINING_ACCENT,
+                control = true,
+                alt = false,
+                shift = false,
+            ),
+        )
     }
 
     @Test
@@ -168,6 +191,34 @@ class TerminalColorsTest {
         // Backspace on the filler alone sends one Backspace and restores the filler.
         val fillerBack = softInputDiff(start, TextFieldValue("", TextRange(0)), control = false)
         assertEquals(SoftInputDiff(1, "", null, start), fillerBack)
+
+        // Backspace with Ctrl armed sends Ctrl+Backspace; a replacement with text does not.
+        val ctrlFillerBack = softInputDiff(start, TextFieldValue("", TextRange(0)), control = true)
+        assertEquals(
+            SoftInputDiff(1, "", null, start, controlBackspace = true),
+            ctrlFillerBack,
+        )
+        val ctrlCharBack = softInputDiff(
+            second.held,
+            softBuffer("${SOFT_INPUT_FILLER}a"),
+            control = true,
+        )
+        assertEquals(
+            SoftInputDiff(
+                1,
+                "",
+                null,
+                softBuffer("${SOFT_INPUT_FILLER}a"),
+                controlBackspace = true,
+            ),
+            ctrlCharBack,
+        )
+        val ctrlReplaced = softInputDiff(
+            softBuffer("${SOFT_INPUT_FILLER}teh"),
+            softBuffer("${SOFT_INPUT_FILLER}the"),
+            control = true,
+        )
+        assertFalse(ctrlReplaced.controlBackspace)
 
         // A word replaced sends Backspaces first, then the replacement suffix.
         val replaced = softInputDiff(

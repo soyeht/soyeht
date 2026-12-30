@@ -335,7 +335,7 @@ impl Workbench {
             pane_takes_keys(window.focused(cx), self.focus.clone()),
         ) && !self.sheet_is_modal()
             && !self.menus.any_open();
-        let pane = self.state.focused_pane()?;
+        let pane = self.focused_pane_shown()?;
         match pane.mode {
             PaneMode::Editor if free => Some(KeyTarget::Editor(pane.pane_id.clone())),
             PaneMode::Terminal if free && self.state.screen(&pane.pane_id).is_some() => {
@@ -351,7 +351,7 @@ impl Workbench {
         if let Some(KeyTarget::Editor(pane_id)) = self.keys_target(window, cx) {
             return Some(pane_id);
         }
-        let pane_id = &self.state.focused_pane()?.pane_id;
+        let pane_id = &self.focused_pane_shown()?.pane_id;
         let field = self.panes.get(pane_id)?.writing.field.as_ref()?;
         field
             .focus_handle(cx)

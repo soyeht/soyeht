@@ -19,6 +19,7 @@ impl State {
             .map(|w| w.workspace_id.clone())
             .collect();
         self.workspaces.retain(|w| w.workspace_id != workspace_id);
+        self.pending.closing.remove(workspace_id);
         self.confirmed_layouts.remove(workspace_id);
         self.skills.remove(workspace_id);
         self.trust.forget(workspace_id);
@@ -228,6 +229,7 @@ impl State {
             .filter(|_| self.focused_pane.as_deref() == Some(pane_id))
             .and_then(|pane| self.editors.successor_of(pane, &self.panes));
         self.panes.retain(|pane| pane.pane_id != pane_id);
+        self.pending.closing.remove(pane_id);
         self.forget_left_pane(pane_id);
         self.screens.remove(pane_id);
         self.announced_sizes.remove(pane_id);
@@ -556,5 +558,85 @@ mod tests {
             state.editors.has_workspace_state("gone"),
             (false, false, false)
         );
+    }
+
+    /// The answer to request `ticket`, then the pane it opened.
+    fn opened(state: &mut State, ticket: u64, pane_id: &str, workspace_id: &str) -> Vec<Effect> {
+        let pane = pane_json(pane_id, workspace_id, "terminal");
+        let created = json!({"eventId": pane_id, "at": "now", "pane": pane});
+        let mut effects = state.apply(Event::Opened {
+            ticket,
+            pane_id: pane_id.into(),
+        });
+        effects.extend(state.apply(event(EventName::PaneCreated, created)));
+        effects
+    }
+
+    #[test]
+    fn late_pane_and_workspace_opens_keep_focus_when_the_person_moved() {
+        let mut state = connected(&[("t1", "terminal"), ("t2", "terminal")]);
+        state.expect_open(1, "w");
+        state.focus_pane("t2");
+        let effects = opened(&mut state, 1, "t3", "w");
+        assert!(!effects.contains(&Effect::FocusPane("t3".into())));
+        assert_eq!(state.focused_pane().unwrap().pane_id, "t2");
+        assert_eq!(state.pane_to_return_to("w").as_deref(), Some("t3"));
+
+        // Staying put focuses the new pane.
+        state.expect_open(2, "w");
+        let effects = opened(&mut state, 2, "t4", "w");
+        assert!(effects.contains(&Effect::FocusPane("t4".into())));
+
+        // Switching workspace before `WorkspaceOpened` leaves selection and first pane alone.
+        state.apply(Event::Connected(Snapshot {
+            workspaces: vec![workspace("w1"), workspace("w2")],
+            panes: vec![pane("p1", "w1", "terminal"), pane("p2", "w2", "terminal")],
+            ..Snapshot::default()
+        }));
+        state.expect_workspace(3);
+        state.select_workspace("w2");
+        let effects = state.apply(Event::WorkspaceOpened {
+            ticket: 3,
+            workspace: workspace("w3"),
+        });
+        assert!(!effects.is_empty());
+        assert_eq!(state.selected_workspace_id().as_deref(), Some("w2"));
+        assert!(state.workspace("w3").is_some());
+        let effects = opened(&mut state, 3, "p3", "w3");
+        assert!(!effects.contains(&Effect::FocusPane("p3".into())));
+        assert_eq!(state.selected_workspace_id().as_deref(), Some("w2"));
+        assert_eq!(state.pane_to_return_to("w3").as_deref(), Some("p3"));
+
+        // A pane closed by the engine while an open is on its way still lets the late pane focus.
+        let mut state = connected(&[("t1", "terminal"), ("t2", "terminal")]);
+        state.expect_open(4, "w");
+        let closed = json!({"eventId": "4", "at": "now", "paneId": "t1", "workspaceId": "w"});
+        state.apply(event(EventName::PaneClosed, closed));
+        assert_eq!(state.focused_pane().unwrap().pane_id, "t2");
+        let effects = opened(&mut state, 4, "t5", "w");
+        assert!(effects.contains(&Effect::FocusPane("t5".into())));
+    }
+
+    #[test]
+    fn duplicate_close_is_blocked_while_in_flight_and_freed_on_failure_or_disconnect() {
+        let mut state = connected(&[("t1", "terminal")]);
+        let failed = || Event::Problem {
+            cause: "internal".into(),
+            message: "failed".into(),
+        };
+        assert!(!state.close_pane_effects("t1").is_empty());
+        assert!(state.is_closing("t1"));
+        assert!(state.close_pane_effects("t1").is_empty());
+        state.apply(failed());
+        assert!(!state.is_closing("t1"));
+        assert!(!state.close_pane_effects("t1").is_empty());
+        state.apply(Event::Disconnected("lost".into()));
+        assert!(!state.is_closing("t1"));
+
+        assert!(!state.close_workspace_effects("w", &[]).is_empty());
+        assert!(state.is_closing("w"));
+        assert!(state.close_workspace_effects("w", &[]).is_empty());
+        state.apply(failed());
+        assert!(!state.is_closing("w"));
     }
 }

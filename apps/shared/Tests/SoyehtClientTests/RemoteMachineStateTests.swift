@@ -215,11 +215,13 @@ func savedAccess(
     // An access that cannot check the engine says nothing of what the engine holds.
     redial.credentialRejection = CredentialRefusal(kind: ClientFailure.pairAgain, said: "")
     #expect(MachineRegistry.removal(after: redial) == .stillListed)
-    // A redial keeps the avatar packages of this computer apart like a machine's own client.
+    // A redial keeps the avatar packages and the drafts of this computer apart, like a machine's
+    // own client.
     let registry = MachineRegistry(
       local: EngineClient(socket: ""), store: MemoryStore(), launcher: nil)
     registry.keepApart(redial)
     #expect(!redial.avatarPackages.isLocal)
+    #expect(redial.drafts !== AgentPromptDrafts.shared)
   }
 
   @Test func aPairedMachineThatCannotBeReachedKeepsItsLastKnownWorkspaces() throws {

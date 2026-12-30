@@ -292,6 +292,7 @@ struct WorkspaceWindow: View {
     paneToClose.map { client.pendingClose(forPane: $0.id) }
   }
   private func askToClosePane(_ paneId: String) {
+    guard !client.actionsInFlight.contains(EngineClient.closePaneKey(paneId)) else { return }
     if let question = client.closeConfirmation(forPane: paneId) {
       paneToClose = AskedClose(id: paneId, question: question)
       menu.asks(for: \.closingPane)
@@ -309,6 +310,7 @@ struct WorkspaceWindow: View {
   /// Asks before the workspace the person chose to close goes. A workspace with no pane has
   /// nothing to lose and closes at once (`PaneClosePolicy`, shared with the iPhone).
   private func askToCloseWorkspace(_ workspaceId: String) {
+    guard !client.actionsInFlight.contains(WorkspaceTab.closeKey(workspaceId)) else { return }
     if let question = client.closeConfirmation(forWorkspace: workspaceId) {
       workspaceToClose = AskedClose(id: workspaceId, question: question)
       menu.asks(for: \.closingWorkspace)
@@ -317,6 +319,8 @@ struct WorkspaceWindow: View {
     }
   }
   private func closeWorkspace(_ workspaceId: String, answered question: CloseConfirmation?) {
+    let key = WorkspaceTab.closeKey(workspaceId)
+    guard !client.actionsInFlight.contains(key) else { return }
     let wasSelected = selectedTaskWorkspaceId == workspaceId
     let paneId = wasSelected ? client.selectedPaneId : nil
     if wasSelected {
@@ -408,8 +412,11 @@ struct WorkspaceWindow: View {
   /// writing pane asks what its companion is. A new shell starts at the size its half of the
   /// stage, `viewport`, gives it.
   private func presentSplit(_ paneId: String, _ axis: PaneSplitAxis, on viewport: CGSize) {
+    let key = PaneCardHeader.splitKey(paneId)
+    guard !client.actionsInFlight.contains(key),
+      let anchor = client.panes.first(where: { $0.paneId == paneId })
+    else { return }
     zoom.leave()
-    guard let anchor = client.panes.first(where: { $0.paneId == paneId }) else { return }
     let place = navigation.destination
     guard PaneSplitPolicy.kind(splitting: anchor, in: place) != .chooser else {
       presentSplitChooser(anchor, axis)
@@ -419,7 +426,7 @@ struct WorkspaceWindow: View {
     let room = MacPaneLayoutMetrics.newTerminalRoom(
       viewport: viewport, projectPanel: editorPreferences.projectPanel(for: anchor.workspaceId),
       terminalsOnly: place == .terminal)
-    Task { @MainActor in
+    client.runOnce(key) {
       do {
         try await client.split(
           paneId, axis: axis == .columns ? .horizontal : .vertical,
@@ -538,6 +545,7 @@ struct WorkspaceWindow: View {
   }
 
   private func openNeedsYouRow(_ row: NeedsYouRow) {
+    dropNewPane(choosing: row.paneId)
     navigation.select(.agents)
     client.select(row.paneId)
   }
@@ -568,20 +576,22 @@ struct WorkspaceWindow: View {
     }
     attentionNotifications.clearPendingRoute()
   }
+  private func stillAt(_ workspaceId: String, _ section: WorkspaceDestination) -> Bool {
+    client.shownWorkspaceId == workspaceId && navigation.destination == section
+  }
   private func openFileReference(workspaceId: String, reference: FilePathReference) {
+    let started = navigation.destination
     Task { @MainActor in
       do {
         _ = try await client.openEditorFile(
           workspaceId: workspaceId, path: reference.path, line: reference.line,
           column: reference.column)
         // Not when the person went elsewhere while the engine opened it.
-        if client.shownWorkspaceId == workspaceId { navigation.select(.editor) }
+        if stillAt(workspaceId, started) { selectDestination(.editor) }
       } catch {
         client.reportEditorOpenFailure(error, workspaceId: workspaceId, path: reference.path)
-        if client.editorOpenRefusal(in: workspaceId) != nil,
-          client.shownWorkspaceId == workspaceId
-        {
-          navigation.select(.editor)
+        if client.editorOpenRefusal(in: workspaceId) != nil, stillAt(workspaceId, started) {
+          selectDestination(.editor)
         }
       }
     }
@@ -589,10 +599,11 @@ struct WorkspaceWindow: View {
   private func openWebLink(workspaceId: String, url: URL) {
     switch webLinkPreferences.destination(for: url.absoluteString) {
     case .soyeht(let target):
-      Task { @MainActor in
+      let (key, started) = ("web:\(workspaceId):\(target.absoluteString)", navigation.destination)
+      client.runOnce(key) {
         do {
           _ = try await client.openWeb(workspaceId: workspaceId, url: target.absoluteString)
-          if client.shownWorkspaceId == workspaceId { navigation.select(.web) }
+          if stillAt(workspaceId, started) { selectDestination(.web) }
         } catch { client.problem = error.localizedDescription }
       }
     case .system(let target):

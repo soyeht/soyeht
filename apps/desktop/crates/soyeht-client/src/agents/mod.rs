@@ -203,10 +203,11 @@ impl State {
             ticket,
             workspace_id: workspace_id.to_owned(),
             split: None,
+            web: false,
             pane_id: None,
             arrivals: Vec::new(),
             start: None,
-            asked_from: self.selected_workspace_id(),
+            asked_at: self.pending.moves,
         });
     }
 
@@ -317,7 +318,7 @@ impl State {
         };
         let expected = self.expected.remove(at);
         let mut effects = Vec::new();
-        effects.extend(self.focus_answered(pane_id, expected.asked_from.as_deref()));
+        effects.extend(self.focus_answered(pane_id, Some(expected.asked_at)));
         if let Some(start) = &expected.start
             && !start.first_prompt().is_empty()
         {
