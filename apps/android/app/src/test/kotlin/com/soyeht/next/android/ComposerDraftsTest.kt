@@ -55,4 +55,20 @@ class ComposerDraftsTest {
         assertEquals(TextFieldValue("hi", TextRange(2, 0)), drafts["a"])
         assertEquals(TextFieldValue(), drafts["b"])
     }
+
+    @Test
+    fun retainKeepsOnlyOpenPanesWithoutBumpingGeneration() {
+        val drafts = ComposerDrafts()
+        drafts.set("a", TextFieldValue("keep"))
+        drafts.set("b", TextFieldValue("drop"))
+        drafts.set("c", TextFieldValue("also"))
+        val generation = drafts.generation
+
+        drafts.retain(setOf("a", "c"))
+
+        assertEquals("keep", drafts["a"].text)
+        assertEquals("", drafts["b"].text)
+        assertEquals("also", drafts["c"].text)
+        assertEquals(generation, drafts.generation)
+    }
 }

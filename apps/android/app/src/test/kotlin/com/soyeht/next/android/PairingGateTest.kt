@@ -3,6 +3,7 @@ package com.soyeht.next.android
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -50,5 +51,56 @@ class PairingGateTest {
         release.countDown()
         writer.join(5000)
         assertTrue(committed.get())
+    }
+
+    private class FakeCore : AutoCloseable {
+        var closes = 0
+
+        fun ping(): String {
+            check(closes == 0) { "closed" }
+            return "ok"
+        }
+
+        override fun close() {
+            closes += 1
+        }
+    }
+
+    @Test
+    fun coreHandleIgnoresCallsAfterClose() {
+        val fake = FakeCore()
+        val handle = CoreHandle(fake)
+        assertEquals("ok", handle.use { it.ping() })
+        handle.close()
+        handle.close()
+        assertTrue(handle.isClosed)
+        assertEquals(1, fake.closes)
+        assertNull(handle.use { it.ping() })
+    }
+
+    @Test
+    fun coreHandleWaitsForInFlightCallBeforeClosing() {
+        val fake = FakeCore()
+        val handle = CoreHandle(fake)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        var result: String? = null
+        val worker = Thread {
+            result = handle.use {
+                entered.countDown()
+                assertTrue(release.await(1, TimeUnit.SECONDS))
+                it.ping()
+            }
+        }
+        worker.start()
+        assertTrue(entered.await(1, TimeUnit.SECONDS))
+        handle.close()
+        assertTrue(handle.isClosed)
+        assertEquals(0, fake.closes)
+        assertNull(handle.use { it.ping() })
+        release.countDown()
+        worker.join(1000)
+        assertEquals("ok", result)
+        assertEquals(1, fake.closes)
     }
 }
