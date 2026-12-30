@@ -31,7 +31,7 @@ fn leftovers(rig: &Rig, avatar: &str) -> Vec<String> {
     std::fs::read_dir(rig.folder_of(avatar))
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|name| name.trim_start_matches('.').starts_with("frames"))
+        .filter(|name| name.contains("building") || name.starts_with("frames"))
         .collect()
 }
 
@@ -190,6 +190,7 @@ fn a_frame_the_build_refuses_is_made_again_and_the_build_goes_on_until_the_bound
     rig.generate(&avatar).unwrap();
     assert_eq!(rig.build_of(&avatar)["state"], "ready");
     assert_eq!(remade(&once), [("A".to_owned(), 2)]);
+    assert!(leftovers(&rig, &avatar).is_empty());
     // Refused three times: the third picture was the last, and the build fails with its kind.
     let thrice = refusing(&["A", "blink"], &[("lips_outside", Some("A")); 3]);
     rig.generates_with(Arc::clone(&thrice));

@@ -254,10 +254,14 @@ impl Core {
                     }
                     continue;
                 }
-                let now = self.now_ms();
-                language_mut(&mut self.languages, &key)?.seed_request_timeouts(now);
-                self.persist_language_server(&key, Vec::new())?;
-                self.resume_language_writes(&key)?;
+                if language(&self.languages, &key)?.needs_initialize() {
+                    self.send_language_initialize(&key, launch.options.as_ref())?;
+                } else {
+                    let now = self.now_ms();
+                    language_mut(&mut self.languages, &key)?.seed_request_timeouts(now);
+                    self.persist_language_server(&key, Vec::new())?;
+                    self.resume_language_writes(&key)?;
+                }
                 self.publish_language_completions(&key)?;
                 parking::release_idle(self, &key);
             } else if language(&self.languages, &key)?.instance_id.is_none()
@@ -374,18 +378,18 @@ impl Core {
     fn adopt_language_process(&mut self, key: &str, instance: &Instance) -> Result<()> {
         let launch = self.language_launch(key)?;
         language_mut(&mut self.languages, key)?.adopt(instance, &launch.spawn)?;
-        self.persist_language_server(key, Vec::new())?;
+        self.send_language_initialize(key, launch.options.as_ref())
+    }
+
+    fn send_language_initialize(&mut self, key: &str, options: Option<&Value>) -> Result<()> {
         let root = root_uri(Path::new(&language(&self.languages, key)?.root))?;
         let now = self.now_ms();
-        let initialize = {
-            let server = language_mut(&mut self.languages, key)?;
-            let value = server
-                .client
-                .initialize(&root, launch.options.as_ref())
-                .map_err(errors::lsp)?;
-            server.note_request_sent("initialize", now);
-            value
-        };
+        let server = language_mut(&mut self.languages, key)?;
+        let initialize = server
+            .client
+            .initialize(&root, options)
+            .map_err(errors::lsp)?;
+        server.note_request_sent("initialize", now);
         self.send_language_value(key, &initialize)
     }
 
@@ -417,14 +421,12 @@ impl Core {
     }
 
     fn activate_language_server(&mut self, key: &str) -> Result<()> {
-        self.send_language_value(key, &soyeht_lsp::initialized())?;
         // A new process is told of the files that are open, not of the ones closed since.
         let open: BTreeSet<String> = parking::open_editor_files(self)
             .map(|file| file.file_id.clone())
             .collect();
-        language_mut(&mut self.languages, key)?
-            .documents
-            .retain(|_, document| open.contains(&document.file_id));
+        language_mut(&mut self.languages, key)?.retain_open(&open);
+        self.send_language_value(key, &soyeht_lsp::initialized())?;
         let file_ids: Vec<_> = language(&self.languages, key)?
             .documents
             .values()

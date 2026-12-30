@@ -4,7 +4,7 @@ mod support;
 
 use soyeht_protocol::{UsageProvider, UsageSource, UsageState, UsageUnavailableReason};
 use soyeht_usage::{
-    Planner, ReadHints, RefreshOutcome, Trigger,
+    Planner, ReadHints, RefreshOutcome, TransientFailure, Trigger,
     host::{Cookie, CookieJar, HttpResult, Platform, Secret, SecretRead},
 };
 use std::{path::Path, sync::Arc};
@@ -52,6 +52,15 @@ fn screens_ending_in(last: &str) -> Vec<String> {
 
 fn panel() -> Vec<String> {
     screens_ending_in(include_str!("fixtures/claude-cli-usage.txt"))
+}
+
+/// A login the usage endpoint refuses, on a computer whose program shows `screens`.
+fn refused(platform: Platform, screens: Vec<String>) -> Arc<FakeHost> {
+    let mut host = FakeHost::new(platform)
+        .file(".claude/.credentials.json", &valid_login())
+        .respond(USAGE, 401, b"{}");
+    host.screens = Some(screens);
+    Arc::new(host)
 }
 
 fn refresh(host: &Arc<FakeHost>, trigger: Trigger, now: u64) -> RefreshOutcome {
@@ -145,11 +154,7 @@ fn macos_keychain_is_read_when_the_file_is_absent_or_expired() {
 
 #[test]
 fn rejected_oauth_falls_back_to_a_hidden_cli_session_that_leaves_nothing_behind() {
-    let mut host = FakeHost::new(Platform::MacOs)
-        .file(".claude/.credentials.json", &valid_login())
-        .respond(USAGE, 401, b"{}");
-    host.screens = Some(panel());
-    let host = Arc::new(host);
+    let host = refused(Platform::MacOs, panel());
     let reading = refresh(&host, Trigger::Automatic, NOW).reading;
     assert_eq!(reading.source, UsageSource::ClaudeCliUsage);
     assert_eq!(reading.primary.as_ref().unwrap().used, 0.19);
@@ -408,9 +413,7 @@ fn the_keychain_is_asked_once_per_refresh_whatever_sources_need_it() {
 
 #[test]
 fn first_run_setup_screens_wait_for_a_person_and_get_no_key() {
-    let mut host = FakeHost::new(Platform::Linux).file(".claude/.credentials.json", &valid_login());
-    host.screens = Some(vec!["Let's get started.\n\nChoose the text style that looks best with your terminal\n ❯ 1. Dark mode\n".into()]);
-    let host = Arc::new(host);
+    let host = refused(Platform::Linux, vec!["Let's get started.\n\nChoose the text style that looks best with your terminal\n ❯ 1. Dark mode\n".into()]);
     let reading = refresh(&host, Trigger::Manual, NOW).reading;
     assert_eq!(reading.state, UsageState::LoginNeeded);
     assert!(no_key_sent(&host));
@@ -418,8 +421,11 @@ fn first_run_setup_screens_wait_for_a_person_and_get_no_key() {
 
 #[test]
 fn linux_reads_the_file_login_and_the_cli_but_no_keychain_or_browser() {
-    let host =
-        Arc::new(FakeHost::new(Platform::Linux).file(".claude/.credentials.json", &valid_login()));
+    let host = Arc::new(
+        FakeHost::new(Platform::Linux)
+            .file(".claude/.credentials.json", &valid_login())
+            .respond(USAGE, 401, b"{}"),
+    );
     let outcome = refresh(&host, Trigger::Automatic, NOW);
     assert_eq!(outcome.reading.state, UsageState::Unavailable);
     assert_eq!(
@@ -490,11 +496,10 @@ fn a_clock_jump_backwards_does_not_reuse_a_future_cli_reading() {
 
 #[test]
 fn every_source_failing_reports_the_last_attempt_and_no_values() {
-    let mut host = FakeHost::new(Platform::MacOs)
-        .file(".claude/.credentials.json", &valid_login())
-        .respond(USAGE, 401, b"{}");
-    host.screens = Some(screens_ending_in("Invalid API key · Please run /login"));
-    let host = Arc::new(host);
+    let host = refused(
+        Platform::MacOs,
+        screens_ending_in("Invalid API key · Please run /login"),
+    );
     let outcome = refresh(&host, Trigger::Manual, NOW);
     assert_eq!(outcome.reading.state, UsageState::LoginNeeded);
     assert_eq!(outcome.reading.source, UsageSource::ClaudeCliUsage);
@@ -565,4 +570,20 @@ fn a_populated_answer_is_a_reading() {
     assert_eq!(outcome.reading.state, UsageState::Ok);
     assert!(outcome.reading.unavailable_reason.is_none());
     assert_eq!(outcome.reading.primary.as_ref().unwrap().used, 0.23);
+}
+
+#[test]
+fn without_a_network_the_answer_is_the_network_whatever_the_later_sources_say() {
+    let mut host = FakeHost::new(Platform::MacOs)
+        .file(".claude/.credentials.json", &valid_login())
+        .respond_with(USAGE, HttpResult::TransportFailed);
+    host.screens = Some(vec!["A screen that nobody knows".into()]);
+    let host = Arc::new(host);
+    let RefreshOutcome { reading, transient } = refresh(&host, Trigger::Automatic, NOW);
+    let reason = reading.unavailable_reason;
+    assert_eq!(reason, Some(UsageUnavailableReason::NetworkError));
+    assert_eq!(reading.source, UsageSource::ClaudeOauthEndpoint);
+    assert_eq!(transient, Some(TransientFailure::Network));
+    // The command-line program is still asked: it can know a proxy that the engine does not.
+    assert_eq!(host.terminal_runs(), 1);
 }

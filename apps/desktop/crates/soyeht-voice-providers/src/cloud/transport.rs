@@ -126,7 +126,10 @@ struct Upload(PathBuf);
 impl Upload {
     fn write(folder: &Path, bytes: &[u8]) -> Result<Self, CloudSpeechError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        ensure_private_dir(folder).map_err(|_| CloudSpeechError::Unreachable)?;
+        ensure_private_dir(folder).map_err(|_| {
+            soyeht_platform::log::event("voice.upload_not_written", &[("kind", "private_dir")]);
+            CloudSpeechError::UploadWrite
+        })?;
         // The folder is shared by the app's processes: a name of this process's own.
         let name = format!(
             "{}-{}.wav",
@@ -134,8 +137,10 @@ impl Upload {
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
         let path = folder.join(name);
-        write_atomic(&path, bytes, WriteMode::OwnerOnly)
-            .map_err(|_| CloudSpeechError::Unreachable)?;
+        write_atomic(&path, bytes, WriteMode::OwnerOnly).map_err(|error| {
+            soyeht_platform::log::failure("voice.upload_not_written", &error);
+            CloudSpeechError::UploadWrite
+        })?;
         Ok(Self(path))
     }
 }
@@ -184,6 +189,7 @@ impl Transport for CurlTransport {
                 SendError::Exit(Some(28)) | SendError::Run(ProcessError::TimedOut { .. }) => {
                     CloudSpeechError::TimedOut
                 }
+                SendError::Run(ProcessError::Cancelled { .. }) => CloudSpeechError::Cancelled,
                 SendError::Run(ProcessError::OutputTooLarge { .. }) => {
                     CloudSpeechError::ResponseTooLarge
                 }
@@ -362,6 +368,23 @@ mod tests {
             transport().post(&post),
             Err(CloudSpeechError::InvalidConfiguration(_))
         ));
+    }
+
+    #[test]
+    fn a_recording_that_cannot_be_saved_reports_its_own_error() {
+        let blocker = std::env::temp_dir().join(format!(
+            "soyeht-voice-upload-blocked-{}",
+            std::process::id()
+        ));
+        std::fs::write(&blocker, b"not a folder").unwrap();
+        let error = Upload::write(&blocker, b"audio").err();
+        drop(std::fs::remove_file(&blocker));
+        assert_eq!(error, Some(CloudSpeechError::UploadWrite));
+        let text = error.unwrap().to_string();
+        assert!(
+            text.contains("could not be saved") && text.contains("free space"),
+            "{text}"
+        );
     }
 }
 

@@ -398,26 +398,24 @@ fn run(
     let outcome = retry::produce(builder, job, made, &post, &|| {
         remove(&directory.join(PACKAGE))
     });
-    if made.is_some() {
-        remove(&job.frames);
-    }
-    remove(&job.progress_file);
-    let report = match outcome {
-        Ok(report) => report,
-        Err(kind) => {
-            remove(&job.out);
-            return Err(kind);
-        }
-    };
+    let placed = outcome.and_then(|report| place(directory, job, report));
+    // Whatever was tried before, only the package stays.
+    sweep(directory);
+    placed
+}
+
+/// Checks the package the program made and puts it in its place.
+fn place(
+    directory: &Path,
+    job: &BuildJob,
+    report: BuildReport,
+) -> std::result::Result<BuildReport, &'static str> {
     if let Err(reason) = verify(&job.out, &report) {
         soyeht_platform::log::event("engine.avatar_package_refused", &[("kind", reason)]);
-        remove(&job.out);
         return Err("package");
     }
-    let package = directory.join(PACKAGE);
-    if let Err(error) = fs::rename(&job.out, &package) {
+    if let Err(error) = fs::rename(&job.out, directory.join(PACKAGE)) {
         soyeht_platform::log::failure("engine.avatar_package_not_placed", &error);
-        remove(&job.out);
         return Err("build_failed");
     }
     Ok(report)

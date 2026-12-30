@@ -33,6 +33,20 @@ pub(crate) fn swap_picture<T>(
     }
 }
 
+/// Drops the last picture held by `view` from the windows' atlases when the view is released.
+pub(crate) fn drop_picture_on_release<V: 'static, T: 'static>(
+    cx: &mut Context<V>,
+    take: fn(&mut V) -> Option<T>,
+    image_of: fn(T) -> Arc<RenderImage>,
+) {
+    cx.on_release(move |view, cx| {
+        if let Some(last) = take(view) {
+            cx.drop_image(image_of(last), None);
+        }
+    })
+    .detach();
+}
+
 /// Paints `image` at `at`, its corners rounded by `corners`.
 pub(crate) fn paint_picture(
     window: &mut Window,

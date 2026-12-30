@@ -13,7 +13,7 @@
 
 use crate::{
     motion::ReducedMotion,
-    picture::{paint_picture, painted, swap_picture},
+    picture::{drop_picture_on_release, paint_picture, painted, swap_picture},
     theme::{Palette, radius},
 };
 use gpui::{
@@ -104,7 +104,9 @@ impl AvatarStage {
         driver: impl Driver,
         seed: u64,
         palette: &'static Palette,
+        cx: &mut Context<Self>,
     ) -> Self {
+        drop_picture_on_release(cx, |stage: &mut Self| stage.picture.take(), |image| image);
         Self {
             palette,
             runtime: Runtime::new(avatar.package(), Tune::default(), seed),

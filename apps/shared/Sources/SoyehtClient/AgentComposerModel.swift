@@ -133,6 +133,11 @@ public struct AgentComposerControls: Equatable, Sendable {
     contextFraction.map { "\(Int(($0 * 100).rounded()))%" }
   }
 
+  /// The round button on touch devices: Send while a draft can be sent, Stop otherwise.
+  var touchAction: AgentComposerAction {
+    canSend ? .send(enabled: true) : action
+  }
+
   /// Options that the composer shows as menus; a host's extra configuration row skips them.
   public static func isComposerOption(_ option: ConfigOption) -> Bool {
     option.isPermissionMode || option.isModel || option.isEffort

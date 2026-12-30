@@ -56,7 +56,39 @@ fn a_report_stays_within_its_bounds() {
     let read = Report::parse(&text).unwrap();
     assert_eq!(read.frames.len(), MAX_FRAMES);
     assert_eq!(read.log.len(), MAX_LOG_LINES);
+    assert_eq!(
+        read.log.last().map(String::as_str),
+        Some(r#"{"event":"line.499"}"#)
+    );
     assert!(read.location.chars().count() <= 160);
+}
+
+#[test]
+fn an_oversized_report_drops_the_oldest_log_lines_first() {
+    let mut report = sample(1, true);
+    let pad = "x".repeat(LINE_CHARS - 7);
+    report.frames = (0..MAX_FRAMES)
+        .map(|n| format!("mod_{n:02}_{pad}"))
+        .collect();
+    report.log = (0..MAX_LOG_LINES)
+        .map(|n| format!("log_{n:02}_{pad}"))
+        .collect();
+    let text = report.to_text();
+    assert!(text.len() <= MAX_REPORT_BYTES);
+    let read = Report::parse(&text).unwrap();
+    assert!(!read.log.is_empty() && read.log.len() < MAX_LOG_LINES);
+    assert!(
+        read.log
+            .last()
+            .is_some_and(|line| line.starts_with("log_19_")),
+        "{:?}",
+        read.log
+    );
+    assert!(
+        !read.log.iter().any(|line| line.starts_with("log_00_")),
+        "{:?}",
+        read.log
+    );
 }
 
 #[test]

@@ -363,9 +363,22 @@ impl Server {
         stale
     }
 
-    pub(super) fn forget_diagnostics(&mut self, file_id: &str) {
-        self.diagnostics.remove(file_id);
+    pub(super) fn needs_initialize(&self) -> bool {
+        self.state != LspState::Ready && !self.client.has_context("initialize")
+    }
+
+    pub(super) fn retain_open(&mut self, open: &BTreeSet<String>) {
+        self.documents
+            .retain(|_, document| open.contains(&document.file_id));
+        self.diagnostics.retain(|file_id, _| open.contains(file_id));
+        self.lost_diagnostics
+            .retain(|file_id, _| open.contains(file_id));
+    }
+
+    pub(super) fn forget_diagnostics(&mut self, file_id: &str) -> bool {
+        let removed = self.diagnostics.remove(file_id).is_some();
         self.lost_diagnostics.remove(file_id);
+        removed
     }
 
     pub fn query(&self, context: &str) -> Option<&Query> {

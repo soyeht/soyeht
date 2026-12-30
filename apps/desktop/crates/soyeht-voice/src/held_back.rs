@@ -51,7 +51,7 @@ fn first_open(line: &[(usize, char)]) -> Option<usize> {
                         position += 1 + close;
                         open = None;
                     }
-                } else {
+                } else if position + 1 < line.len() {
                     open = None;
                 }
             }

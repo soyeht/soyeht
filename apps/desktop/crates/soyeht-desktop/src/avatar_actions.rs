@@ -34,9 +34,22 @@ fn avatar_panes(wb: &Workbench) -> Vec<Found> {
         .collect()
 }
 
+/// The `(pane_id, avatar_id)` pairs whose faces should be loaded now: only those in `selected`.
+fn faces_to_load<'a>(
+    selected: Option<&str>,
+    panes: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+) -> Vec<(&'a str, &'a str)> {
+    panes
+        .into_iter()
+        .filter_map(|(pane_id, workspace_id, avatar_id)| {
+            (selected == Some(workspace_id)).then_some((pane_id, avatar_id))
+        })
+        .collect()
+}
+
 /// Looks at every avatar pane: makes the conversation of one that has none (or has it for another
-/// avatar), drops those of panes that are no longer avatar panes, finds each face, and gives the
-/// conversation what the pane says now.
+/// avatar), drops those of panes that are no longer avatar panes, finds the selected workspace's
+/// face, and gives each conversation what its pane says now.
 pub(crate) fn settle_avatars(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     let selected = wb.state.selected_workspace_id();
     let found = avatar_panes(wb);
@@ -47,7 +60,19 @@ pub(crate) fn settle_avatars(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     }
     for avatar in &found {
         ensure_avatar(wb, avatar, cx);
-        crate::avatar::pane::load_face(wb, &avatar.pane_id, &avatar.avatar_id, cx);
+    }
+    let to_load = faces_to_load(
+        selected.as_deref(),
+        found.iter().map(|a| {
+            (
+                a.pane_id.as_str(),
+                a.workspace_id.as_str(),
+                a.avatar_id.as_str(),
+            )
+        }),
+    );
+    for (pane_id, avatar_id) in to_load {
+        crate::avatar::pane::load_face(wb, pane_id, avatar_id, cx);
     }
     let talks: Vec<_> = found
         .iter()
@@ -344,5 +369,13 @@ mod tests {
         assert_eq!(silenced, [("a".to_owned(), vec![Step::Follow(false)])]);
         assert!(!a.borrow().voice_on());
         assert!(a.borrow().speak_replies());
+    }
+
+    #[test]
+    fn only_the_selected_workspace_loads_its_face_and_switching_loads_the_next() {
+        let panes = [("p1", "w1", "a1"), ("p2", "w2", "a2"), ("p3", "w3", "a3")];
+        assert_eq!(faces_to_load(Some("w1"), panes), [("p1", "a1")]);
+        assert_eq!(faces_to_load(Some("w2"), panes), [("p2", "a2")]);
+        assert!(faces_to_load(None, panes).is_empty());
     }
 }

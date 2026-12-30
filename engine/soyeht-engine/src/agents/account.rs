@@ -38,18 +38,20 @@ impl State {
         self.phase == Phase::Ready && !self.auth_required && self.session_id.is_some()
     }
 
-    fn logout_pending(&self) -> bool {
+    pub(crate) fn pending_purpose(&self, purpose: Purpose) -> bool {
         self.client
             .pending
             .values()
-            .any(|call| Purpose::parse(&call.context) == Purpose::Logout)
+            .any(|call| Purpose::parse(&call.context) == purpose)
     }
 
     pub(crate) fn account_view(&self) -> AccountView {
-        let login = if self.logout_pending() {
+        let login = if self.pending_purpose(Purpose::Logout) {
             Some(progress(AgentLoginPhase::SigningOut, None))
         } else if let Some(terminal) = &self.unconfirmed_login_pane_id {
             Some(progress(AgentLoginPhase::Verifying, Some(terminal)))
+        } else if self.pending_purpose(Purpose::Authenticate) {
+            Some(progress(AgentLoginPhase::Verifying, None))
         } else {
             self.login_pane_id
                 .as_ref()
@@ -85,7 +87,7 @@ impl State {
     pub(crate) fn account_busy(&self) -> Result<()> {
         if self.login_pane_id.is_some()
             || self.unconfirmed_login_pane_id.is_some()
-            || self.logout_pending()
+            || self.pending_purpose(Purpose::Logout)
         {
             return Err(errors::pane_busy("An account change is already running"));
         }
@@ -290,6 +292,21 @@ mod tests {
             state.public(0).login.unwrap().phase,
             AgentLoginPhase::Verifying
         );
+
+        state.unconfirmed_login_pane_id = None;
+        let mut changes = Changes::default();
+        responses::call(
+            &mut state,
+            &mut changes,
+            "authenticate",
+            json!({"methodId": "login"}),
+            &Purpose::Authenticate,
+            0,
+        )
+        .unwrap();
+        let login = state.public(0).login.unwrap();
+        assert_eq!(login.phase, AgentLoginPhase::Verifying);
+        assert_eq!(login.terminal_pane_id, None);
     }
 
     #[test]
@@ -300,5 +317,96 @@ mod tests {
         assert!(state.account_busy().is_ok());
         state.login_pane_id = Some("terminal".into());
         assert!(state.account_busy().is_err());
+    }
+
+    #[test]
+    fn embedded_login_publishes_verifying_until_it_finishes() {
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let (connection, _receiver) = crate::test_panes::handshaken_connection(&mut core);
+        {
+            let pane = &mut core.panes.get_mut("agent").unwrap().stored;
+            pane.instance_id = Some("inst".into());
+            pane.supervisor_id = Some("sup".into());
+        }
+        let mut state = core.agent_state("agent").unwrap();
+        state.phase = Phase::NeedsLogin;
+        state.auth_required = true;
+        state.initialized = Some(
+            Initialization::parse(&json!({
+                "protocolVersion": 1,
+                "authMethods": [{"id": "existing-login", "name": "Existing login"}]
+            }))
+            .unwrap(),
+        );
+        let saved = core.panes["agent"].stored.clone();
+        core.commit_agent(saved, state, Changes::default(), None, json!({}))
+            .unwrap();
+        let current_login = |core: &Core| {
+            core.panes["agent"]
+                .stored
+                .pane
+                .agent
+                .as_ref()
+                .unwrap()
+                .login
+                .clone()
+        };
+        assert!(current_login(&core).is_none());
+
+        let start = |core: &mut Core, key: &str| {
+            core.agent_auth(
+                &connection,
+                method::PANE_AUTH_START,
+                &json!({
+                    "paneId": "agent",
+                    "authMethodId": "existing-login",
+                    "idempotencyKey": key
+                }),
+            )
+            .unwrap();
+        };
+
+        start(&mut core, "auth-ok");
+        let login = current_login(&core).unwrap();
+        assert_eq!(login.phase, AgentLoginPhase::Verifying);
+        assert_eq!(login.terminal_pane_id, None);
+
+        let mut state = core.agent_state("agent").unwrap();
+        state.client.pending.clear();
+        state.auth_required = false;
+        state.phase = Phase::Ready;
+        state.session_id = Some("session".into());
+        let saved = core.panes["agent"].stored.clone();
+        let ok = core
+            .commit_agent(saved, state, Changes::default(), None, json!({}))
+            .unwrap();
+        assert_eq!(ok.events.len(), 1);
+        assert!(current_login(&core).is_none());
+
+        let mut state = core.agent_state("agent").unwrap();
+        state.phase = Phase::NeedsLogin;
+        state.auth_required = true;
+        let saved = core.panes["agent"].stored.clone();
+        core.commit_agent(saved, state, Changes::default(), None, json!({}))
+            .unwrap();
+        start(&mut core, "auth-bad");
+        assert_eq!(
+            current_login(&core).unwrap().phase,
+            AgentLoginPhase::Verifying
+        );
+
+        let mut state = core.agent_state("agent").unwrap();
+        state.client.pending.clear();
+        let mut changes = Changes::default();
+        changes
+            .events
+            .push(auth_finished("agent", false, "Sign-in refused").unwrap());
+        let saved = core.panes["agent"].stored.clone();
+        let bad = core
+            .commit_agent(saved, state, changes, None, json!({}))
+            .unwrap();
+        assert_eq!(bad.events.len(), 2);
+        assert!(current_login(&core).is_none());
+        crate::test_paths::remove_after(core, directory);
     }
 }
