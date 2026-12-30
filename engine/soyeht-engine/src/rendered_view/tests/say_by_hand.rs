@@ -4,7 +4,7 @@
 
 use super::prompt::show_screen;
 use super::say_mail::{Mail, drain, draw_newest, stored, typed_now, with_header};
-use super::say_stand_in::{AT_PROMPT, entered, input, pasted, with_line};
+use super::say_stand_in::{AT_PROMPT, WORKING, entered, input, pasted, with_line};
 use super::*;
 use crate::{
     terminal_foreground::{self, tests::program},
@@ -742,4 +742,53 @@ fn a_message_longer_than_one_write_to_a_hand_started_harness_is_refused() {
     let refused = scene.try_send(&"x".repeat(most + 1), "long").unwrap_err();
     assert!(refused.to_string().contains(&most.to_string()), "{refused}");
     scene.try_send(&"x".repeat(most), "fits").unwrap();
+}
+
+#[cfg(not(windows))]
+#[test]
+fn working_screen_does_not_fabricate_draft_and_quiet_look_delivers() {
+    let mut scene = HandScene::ready(40);
+    show_screen(&mut scene.rig, WORKING);
+    let id = typed_now(&scene.send("wait", "k-1"));
+    scene.drain();
+    assert_eq!(stored(&scene.rig, &id).state, State::Queued);
+    let (core, pane) = (&scene.rig.core, &scene.rig.pane);
+    assert!(!terminal_status::input_since_report(core, pane));
+    let arg = json!({"messageId": id});
+    let call = scene
+        .rig
+        .call_as(&scene.mail.sender, "agent.message.status", arg);
+    assert_ne!(call.unwrap()["reason"], "draft");
+    show_screen(&mut scene.rig, AT_PROMPT);
+    scene.quiet_look();
+    assert_eq!(stored(&scene.rig, &id).state, State::Typed);
+}
+
+#[cfg(not(windows))]
+#[test]
+fn working_report_confirms_pasted_during_pre_paste_look_of_next() {
+    let mut scene = HandScene::ready(40);
+    scene.report("state=working:app=claude-code");
+    let id = |v: Value| v["messageId"].as_str().unwrap().to_owned();
+    let (m1, m2) = (id(scene.send("one", "k-1")), id(scene.send("two", "k-2")));
+    let paste = json!({"paneId": scene.rig.pane, "messageId": m1, "idempotencyKey": "p-1"});
+    scene.rig.call("pane.message.paste", paste).unwrap();
+    scene.drain();
+    scene.rig.advance(2_000);
+    let before = scene.rig.looks.entered.load(Ordering::SeqCst);
+    let pane = scene.rig.pane.clone();
+    terminal_status::tests::tell(&mut scene.rig.core, &pane, &["state=idle:app=claude-code"]);
+    for _ in 0..500 {
+        scene.rig.core.apply_background();
+        if scene.rig.looks.entered.load(Ordering::SeqCst) > before {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(scene.rig.looks.entered.load(Ordering::SeqCst) > before);
+    let work = ["state=working:app=claude-code"];
+    terminal_status::tests::tell(&mut scene.rig.core, &pane, &work);
+    scene.drain();
+    assert_eq!(stored(&scene.rig, &m1).state, State::Unconfirmed);
+    assert_eq!(stored(&scene.rig, &m2).state, State::Queued);
 }

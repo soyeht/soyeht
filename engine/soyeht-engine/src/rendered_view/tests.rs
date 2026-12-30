@@ -37,6 +37,7 @@ struct Watched {
     limit: Mutex<Option<Duration>>,
     took: Mutex<Option<Duration>>,
     looks: AtomicUsize,
+    entered: AtomicUsize,
 }
 
 /// The folder the records are looked for in, in place of the person's home.
@@ -48,6 +49,7 @@ impl Hooks for Home {
     }
 
     fn screen_look_limit(&self) -> Option<Duration> {
+        self.1.entered.fetch_add(1, Ordering::SeqCst);
         *self.1.limit.lock().unwrap()
     }
 

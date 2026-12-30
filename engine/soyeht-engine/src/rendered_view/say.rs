@@ -154,24 +154,32 @@ pub(super) fn settled(core: &mut Core, terminal: &TerminalInstance, turn_ended: 
     });
 }
 
+/// Marks the screen of `pane_id` not at its prompt, arming looks for the empty prompt when
+/// `rest` holds. Real `input` also records `last_input_ms`.
+fn not_at_rest(core: &mut Core, pane_id: &str, rest: bool, input: bool) {
+    let now = core.now_ms();
+    let next_ms = now.saturating_add(look::LOOK_AFTER_MS);
+    if let Some(terminal) = current(core, pane_id).map(|screen| screen.terminal.clone()) {
+        change(core, &terminal, |screen| {
+            screen.idle = false;
+            if input {
+                screen.last_input_ms = now;
+            }
+            screen.rest = (rest && screen.started).then_some(Rest {
+                next_ms,
+                left: REST_LOOKS,
+            });
+        });
+    }
+}
+
 /// Somebody typed into the pane: a draft, a menu or a prompt on its way may be on the screen now.
 /// After an `interrupt` of a harness past its start, the screen is looked at to say when the
 /// harness is back at its prompt, which no hook does.
 pub(super) fn typed(core: &mut Core, pane_id: &str, interrupt: bool) {
     super::unheard::touched(core, pane_id);
     inbox::note_input(core, pane_id);
-    let now = core.now_ms();
-    let next_ms = now.saturating_add(look::LOOK_AFTER_MS);
-    if let Some(terminal) = current(core, pane_id).map(|screen| screen.terminal.clone()) {
-        change(core, &terminal, |screen| {
-            screen.idle = false;
-            screen.last_input_ms = now;
-            screen.rest = (interrupt && screen.started).then_some(Rest {
-                next_ms,
-                left: REST_LOOKS,
-            });
-        });
-    }
+    not_at_rest(core, pane_id, interrupt, true);
 }
 
 /// A person typed into the pane. A message left in its input line is still there: an arrow or a
@@ -202,7 +210,7 @@ pub(super) fn prompt_sent(core: &mut Core, terminal: &TerminalInstance) {
 /// The harness is not at its prompt after all, whatever the hooks said, or is not known to be:
 /// the screen is looked at to say when it is, as after an interrupt.
 fn look_until_at_rest(core: &mut Core, pane_id: &str) {
-    typed(core, pane_id, true);
+    not_at_rest(core, pane_id, true, false);
 }
 
 fn left(core: &Core, pane_id: &str) -> bool {

@@ -545,6 +545,7 @@ pub(super) fn mark_typed(core: &mut Core, pane_id: &str, id: &str, reports: u64)
 pub(super) fn prompt_sent(core: &mut Core, terminal: &TerminalInstance) {
     let inbox = &mut core.rendered_views_mut().inbox;
     if let Some(run) = inbox.typing.get_mut(&terminal.pane_id)
+        && run.typing
         && run.by_hand_pid.is_none()
         && run.terminal == *terminal
     {
