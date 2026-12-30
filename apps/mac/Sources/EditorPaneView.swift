@@ -130,7 +130,7 @@ struct EditorPaneView: View {
   }
 
   private var languageStatusKey: String {
-    guard let file = view?.file else { return "none:\(client.connectionRevision)" }
+    guard isVisible, let file = view?.file else { return "none:\(client.connectionRevision)" }
     return "\(file.workspaceId):\(file.language.rawValue):\(client.connectionRevision)"
   }
 
@@ -150,16 +150,20 @@ struct EditorPaneView: View {
     Task { await client.loadEditorPane(pane.paneId, refreshing: false) }
   }
 
+  /// Only a pane that is shown asks: a hidden one stays mounted.
   private func pollLanguageStatus() async {
-    guard let file = view?.file else { return }
+    guard isVisible, let file = view?.file else { return }
     while !Task.isCancelled {
+      let status: LspServerStatus?
       do {
         let result = try await client.languageServerStatus(
           workspaceId: file.workspaceId, language: file.language)
-        languageStatus = result.servers.first { $0.language == file.language }
+        status = result.servers.first { $0.language == file.language }
       } catch {
-        languageStatus = nil
+        status = nil
       }
+      guard !Task.isCancelled else { return }
+      languageStatus = status
       do { try await Task.sleep(for: .seconds(2)) } catch { return }
     }
   }
