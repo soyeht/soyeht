@@ -280,7 +280,8 @@ impl Rig {
 
     /// How many messages of the terminal pane wait for `Builder`.
     fn stored(&self) -> usize {
-        let open = terminal_messages::open_of(&self.core.store, "Builder-pane", &self.terminal, 0);
+        let open =
+            terminal_messages::open_of(&self.core.store, "Builder-pane", &self.terminal, 0, "");
         open.unwrap().total
     }
 
