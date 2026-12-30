@@ -1,6 +1,7 @@
 import Foundation
 import SoyehtProtocol
 import Testing
+import UniformTypeIdentifiers
 
 @testable import SoyehtClient
 
@@ -92,13 +93,39 @@ private func session(
   client.drafts.discard(paneId)
 }
 
-@MainActor @Test func aMessageTakenOutOfTheQueueReturnsOnlyToAnEmptyComposer() {
-  let drafts = AgentPromptDrafts()
+@MainActor @Test func aMessageTakenOutOfTheQueueReturnsWithItsFilesOnlyToAnEmptyComposer() throws {
+  let client = switchingClient(state: .working)
+  let drafts = client.drafts
+  for name in ["first", "second", "gone"] {
+    let file = try AgentAttachmentStaging.bytes(Data("hi".utf8), name: name, type: .plainText)
+    drafts.keep(.init(files: [file], web: nil), with: name, in: paneId)
+  }
+  drafts.queueHolds(["first", "second"], in: paneId)
+  #expect(drafts.sentFiles(with: "gone", in: paneId) == nil)
+
   drafts.set(" \n", for: paneId)
-  drafts.takeBack("first", for: paneId)
-  #expect(drafts.text(for: paneId) == "first")
-  drafts.takeBack("second", for: paneId)
-  #expect(drafts.text(for: paneId) == "first")
+  for name in ["first", "second"] {
+    let sent = drafts.sentFiles(with: name, in: paneId)
+    drafts.takeBack(name, with: sent, for: paneId, client: client)
+    #expect(drafts.text(for: paneId) == "first")
+    let staged = drafts.attachments(for: paneId, linkHostFiles: false).items
+    #expect(staged.map(\.name) == ["first"])
+  }
+  drafts.discard(paneId)
+}
+
+@Test func touchActionQueuesWhenADraftCanBeSentAndStopsOtherwise() {
+  let agent = session()
+  func touch(_ draft: Bool, on: Bool = true, preparing: Bool = false) -> AgentComposerAction {
+    AgentComposerControls(
+      harnessName: "Agent", agent: agent, state: .working, usage: nil, hasDraft: draft,
+      connected: on, preparingAttachments: preparing
+    ).touchAction
+  }
+  #expect(touch(false) == .stop(enabled: true))
+  #expect(touch(true) == .send(enabled: true))
+  #expect(touch(true, on: false) == .stop(enabled: false))
+  #expect(touch(true, preparing: true) == .stop(enabled: true))
 }
 
 @MainActor @Test func aFailedSwitchStaysInThePaneUntilItIsRead() throws {

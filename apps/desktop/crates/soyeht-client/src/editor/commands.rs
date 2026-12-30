@@ -191,6 +191,8 @@ pub enum Failure {
         path: String,
         view: u64,
     },
+    /// The workspace's watched folders could not be updated.
+    Watch(String),
     /// An open that failed for a reason other than a refusal as text: it is the problem banner's,
     /// and an earlier refusal of the workspace no longer describes what the person tried.
     OpenFailed(String),
@@ -591,6 +593,7 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
             path: path.clone(),
             view: *view,
         },
+        EditorCommand::Watch { workspace_id, .. } => Failure::Watch(workspace_id.clone()),
         EditorCommand::Find { seq, file_id, .. } => Failure::Find {
             file_id: file_id.clone(),
             seq: *seq,
