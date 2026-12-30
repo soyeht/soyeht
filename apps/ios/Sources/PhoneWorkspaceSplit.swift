@@ -154,6 +154,7 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
         } label: {
           Label("Close Pane", systemImage: "xmark.circle")
         }
+        .disabled(client.actionsInFlight.contains(EngineClient.closePaneKey(paneId)))
         .accessibilityIdentifier("close-pane")
       }
     }

@@ -17,7 +17,7 @@ use crate::{
         agent::pill,
         controls::flat_block,
         prelude::*,
-        ui::{empty_state, mono_label, select_box},
+        ui::{bounds_probe, empty_state, hint, mono_label, select_box},
     },
 };
 use soyeht_client::{
@@ -44,6 +44,7 @@ fn popover(
         .gap(px(space::X10))
         .p(px(space::X14))
         .id(id)
+        .debug_selector(move || id.to_owned())
         .overflow_y_scroll()
         .occlude()
 }
@@ -75,12 +76,26 @@ impl Workbench {
         };
         let header = self.tasks_header(&name, &summary, view, palette, cx);
         let toolbar = self.tasks_toolbar(view, new_task, connected, palette, cx);
+        let surface_height = self
+            .tasks_ui
+            .card_height
+            .unwrap_or(self.window.height - layout::TOP_BAR_HEIGHT);
         let popovers = [
-            self.attention_popover(workspace_id, palette, cx),
-            self.dispatch_popover(&held, palette, cx),
+            self.attention_popover(workspace_id, surface_height, palette, cx),
+            self.dispatch_popover(&held, surface_height, palette, cx),
             self.task_sheet(palette, cx),
             self.new_task_sheet(palette, cx),
         ];
+        let workbench = cx.entity();
+        let probe = bounds_probe(move |bounds, cx| {
+            let height = Some(f32::from(bounds.size.height));
+            workbench.update(cx, |this, cx| {
+                if this.tasks_ui.card_height != height {
+                    this.tasks_ui.card_height = height;
+                    cx.notify();
+                }
+            });
+        });
         neo::pane_shell(palette)
             .relative()
             .flex_1()
@@ -90,6 +105,7 @@ impl Workbench {
             .flex_col()
             .gap(px(space::X8))
             .p(px(pane_layout::PANE_CARD_INSET))
+            .child(probe)
             .child(header)
             .child(
                 column()
@@ -114,13 +130,15 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> Div {
-        let button = |key: &str,
+        let button = |key: &'static str,
                       glyph: Icon,
                       selected: bool,
                       view: Option<TaskView>,
                       cx: &mut Context<Self>| {
             row()
                 .id(id("tasks-view", key))
+                .debug_selector(move || format!("tasks-view-{key}"))
+                .flex_none()
                 .cursor_pointer()
                 .own_press()
                 .child(icon(
@@ -137,7 +155,9 @@ impl Workbench {
                     None => this.select_destination(crate::destination::Destination::Agents, cx),
                 }))
         };
+        let title = SharedString::from(format!("tasks \u{b7} {name}"));
         row()
+            .min_w_0()
             .gap(px(space::X7))
             .px(px(space::X12))
             .py(px(space::X6))
@@ -149,11 +169,19 @@ impl Workbench {
                 desktop::HEADER_ACTION_GLYPH,
                 palette.secondary,
             ))
-            .child(mono_label().child(SharedString::from(format!("tasks \u{b7} {name}"))))
+            .child(
+                mono_label()
+                    .id("tasks-title")
+                    .min_w_0()
+                    .truncate()
+                    .tooltip(hint(title.clone(), palette))
+                    .child(title),
+            )
             .child(spacer())
             .child(
                 div()
                     .id("tasks-summary")
+                    .flex_none()
                     .cursor_pointer()
                     .own_press()
                     .mono()
@@ -314,6 +342,7 @@ impl Workbench {
     fn attention_popover(
         &mut self,
         workspace_id: &str,
+        surface_height: f32,
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -325,7 +354,9 @@ impl Workbench {
             .iter()
             .map(|item| {
                 let pane_id = item.pane_id.clone();
+                let attention_id = item.attention_id.clone();
                 flat_block(palette)
+                    .debug_selector(move || format!("attention-row-{attention_id}"))
                     .py(px(space::X12))
                     .gap(px(space::X8))
                     .child(
@@ -362,7 +393,7 @@ impl Workbench {
                     layout::ATTENTION_POPOVER_WIDTH,
                     space::X18 * 2.0,
                 ),
-                self.window.height - layout::TOP_BAR_HEIGHT,
+                surface_height,
             )
             .right(px(space::X18))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -393,6 +424,7 @@ impl Workbench {
     fn dispatch_popover(
         &mut self,
         held: &[Task],
+        surface_height: f32,
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -405,11 +437,13 @@ impl Workbench {
             .iter()
             .map(|task| {
                 let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
+                let selector = format!("dispatch-row-{task_id}");
                 let busy = self
                     .tasks_ui
                     .is_dispatching(&task.workspace_id, &task.task_id);
                 let row =
-                    crate::views::menus::item(palette, &task.task_id, tasks::dispatch_label(task));
+                    crate::views::menus::item(palette, &task.task_id, tasks::dispatch_label(task))
+                        .debug_selector(move || selector.clone());
                 if busy {
                     row.opacity(crate::theme::pane_interior::DISABLED_OPACITY)
                         .cursor_default()
@@ -429,7 +463,7 @@ impl Workbench {
                     layout::ATTENTION_POPOVER_WIDTH,
                     space::X18 * 3.0,
                 ),
-                self.window.height - layout::TOP_BAR_HEIGHT,
+                surface_height,
             )
             .right(px(space::X18 * 4.0))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {

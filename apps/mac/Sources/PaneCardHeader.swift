@@ -252,11 +252,16 @@ struct PaneCardHeader: View {
     }
   }
 
+  static func splitKey(_ paneId: String) -> String { "split:\(paneId)" }
+
   private func isDisabled(_ action: PaneHeaderAction) -> Bool {
     switch action {
     case .loop, .tasks: false
     case .newConversation: !client.connected || !PaneResetPolicy.isAvailable(pane)
-    case .splitColumns, .splitRows, .close:
+    case .splitColumns, .splitRows:
+      !client.connected || interaction?.blocksLayoutActions == true
+        || client.actionsInFlight.contains(Self.splitKey(pane.paneId))
+    case .close:
       !client.connected || interaction?.blocksLayoutActions == true
     }
   }

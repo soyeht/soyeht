@@ -3,7 +3,7 @@
 
 use super::{
     composer::card_frame,
-    layout_tests::{assert_inside, lies_in, told},
+    layout_tests::{assert_in_window, assert_inside, lies_in, tasks_of, told},
     ui::{column, control_band, pane_card_shell},
 };
 use crate::{
@@ -507,4 +507,99 @@ fn a_closed_pane_is_not_resurrected_by_a_deferred_bounds_probe(cx: &mut TestAppC
         cx.read(|cx| workbench.read(cx).panes.get("t").is_none()),
         "deferred bounds probe resurrected PaneUi for closed pane"
     );
+}
+
+#[gpui::test]
+fn revoke_question_answers_scroll_into_a_683x384_window(cx: &mut TestAppContext) {
+    use soyeht_client::pairing::Event as Pairing;
+
+    let workbench = testing::window(cx, false);
+    workbench.update(cx, |this, cx| {
+        this.destination = crate::destination::Destination::Phone;
+        testing::tell_of_devices(this, cx);
+        crate::pairing_ui::ask_to_revoke(this, "d", cx);
+        let panes = (1..=3)
+            .map(|n| {
+                let mut pane = testing::snapshot("terminal").panes.remove(0);
+                pane.pane_id = format!("p{n}");
+                pane.name = format!("Agent session {n}");
+                pane.cwd = format!("/work/project-{n}");
+                pane
+            })
+            .collect();
+        let listed = Event::Pairing(Pairing::PanesListed {
+            device_id: "d".into(),
+            panes,
+        });
+        testing::tell(this, vec![listed], cx);
+    });
+    let window = draw_at(cx, &workbench, 683.0, 384.0);
+    for _ in 0..4 {
+        wheel_over(window, "place-scroll", (0.0, -400.0));
+    }
+    let answers = ["revoke-cancel", "revoke-keep", "revoke-confirm"];
+    assert_in_window(window, (683.0, 384.0), &answers);
+}
+
+#[gpui::test]
+fn tasks_popovers_fit_and_scroll_their_last_row_into_a_683x384_window(cx: &mut TestAppContext) {
+    let mut snapshot = testing::snapshot("terminal");
+    snapshot.tasks = (0..15)
+        .map(|i| {
+            let value = json!({
+                "taskId": format!("T-{i:02}"),
+                "workspaceId": "w",
+                "title": format!("Task number {i}"),
+                "description": "desc",
+                "mustNotChange": "none",
+                "state": "todo",
+                "priority": "medium",
+                "dependencies": [],
+                "prContract": false,
+                "createdBy": "user",
+                "version": 1,
+                "phrase": "",
+                "currentAttempt": 0,
+                "createdAt": "2026-12-30T00:00:00Z",
+                "updatedAt": "2026-12-30T00:00:00Z"
+            });
+            let _: soyeht_protocol::Task = testing::typed(value.clone());
+            value
+        })
+        .collect();
+    snapshot.attention = (0..10)
+        .map(|i| {
+            testing::typed(json!({
+                "attentionId": format!("a{i}"),
+                "workspaceId": "w",
+                "paneId": "t",
+                "message": format!("Agent {i} needs your input on a step"),
+                "createdAt": "2026-12-30T00:00:00Z"
+            }))
+        })
+        .collect();
+    let workbench = tasks_of(cx, snapshot);
+    workbench.update(cx, |this, _| this.crash_notice.push("report".into()));
+    let window = draw_at(cx, &workbench, 683.0, 384.0);
+    workbench.update(window, |this, cx| this.toggle_attention(cx));
+    last_row_scrolls_into_the_window(window, "attention-popover", "attention-row-a9");
+    workbench.update(window, |this, cx| {
+        this.toggle_attention(cx);
+        this.toggle_dispatch_menu(cx);
+    });
+    last_row_scrolls_into_the_window(window, "dispatch-popover", "dispatch-row-T-14");
+}
+
+/// The open `list` lies in a 683 x 384 window, and so does its last `row` once it is scrolled to.
+fn last_row_scrolls_into_the_window(
+    window: &mut VisualTestContext,
+    list: &'static str,
+    row: &'static str,
+) {
+    window.run_until_parked();
+    for _ in 0..6 {
+        wheel_over(window, list, (0.0, -400.0));
+    }
+    assert_inside(window, list, &[row]);
+    assert_in_window(window, (683.0, 384.0), &[list]);
 }

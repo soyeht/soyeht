@@ -18,7 +18,7 @@ use soyeht_client::{
     terminal_input::Typed,
 };
 use soyeht_protocol::{
-    PaneState,
+    EventName, PaneState,
     client_policy::{
         CLIENT_NAME_ANDROID, CLIENT_NAME_ANDROID_DEV, PAIRING_CODE_INSTRUCTION,
         PAIRING_CODE_MISMATCH, PAIRING_CODE_TITLE,
@@ -26,7 +26,7 @@ use soyeht_protocol::{
     limits, pairing_link,
 };
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU64, Ordering},
@@ -95,6 +95,17 @@ pub fn returned_text(returned: String, newer: String) -> String {
     soyeht_client::composer::returned_text(&returned, &newer)
 }
 
+/// A composer action sent for a pane and waiting for the engine's first word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pending {
+    /// Ended by `PaneHarnessSwitchStarted`, `PaneHarnessSwitchDone`, `PaneHarnessSwitchFailed`,
+    /// `PaneClosed`, `Event::SwitchRefused`, `Event::Disconnected`, or `Event::Connected`.
+    Switch,
+    /// Ended by `PaneConfigChanged`, `PaneConfigFailed`, `PaneClosed`, a `PaneUpdated` carrying
+    /// `agent.operation`, `Event::Problem`, `Event::Disconnected`, or `Event::Connected`.
+    Config,
+}
+
 #[derive(Default)]
 struct Replica {
     state: State,
@@ -104,6 +115,11 @@ struct Replica {
     returned: Vec<ReturnedPrompt>,
     /// The questions whose answer is on its way.
     answered: HashSet<String>,
+    /// Panes with a harness switch or config change on its way (see [`Pending`]).
+    pending: HashMap<String, Pending>,
+    /// "Check agents again" is on its way. It is the last read sent, so it ends with the answer
+    /// that leaves none on its way, or with the connection.
+    rescanning_harnesses: bool,
 }
 
 impl Replica {
@@ -130,11 +146,34 @@ impl Replica {
             other => other,
         };
         // A failed answer is not named, and a new snapshot carries only questions still open.
-        if matches!(
-            event,
-            Event::Problem { .. } | Event::Disconnected(_) | Event::Connected(_)
-        ) {
-            self.answered.clear();
+        match &event {
+            Event::Disconnected(_) | Event::Connected(_) => {
+                self.answered.clear();
+                self.pending.clear();
+                self.rescanning_harnesses = false;
+            }
+            Event::Problem { .. } => {
+                self.answered.clear();
+                self.pending.retain(|_, kind| *kind != Pending::Config);
+            }
+            Event::SwitchRefused { pane_id, .. } => {
+                self.pending.remove(pane_id);
+            }
+            Event::Notification {
+                name:
+                    EventName::PaneHarnessSwitchStarted
+                    | EventName::PaneHarnessSwitchDone
+                    | EventName::PaneHarnessSwitchFailed
+                    | EventName::PaneConfigChanged
+                    | EventName::PaneConfigFailed
+                    | EventName::PaneClosed,
+                params,
+            } => {
+                if let Some(pane_id) = params.get("paneId").and_then(|value| value.as_str()) {
+                    self.pending.remove(pane_id);
+                }
+            }
+            _ => {}
         }
         let refusal = match &event {
             Event::Problem { cause, message } if Credential::refused_cause(cause) => {
@@ -150,6 +189,15 @@ impl Replica {
             self.refused = refusal;
         }
         let effects = self.state.apply(event);
+        self.rescanning_harnesses &= self.state.is_reading_harnesses();
+        if !self.pending.is_empty() {
+            self.pending.retain(|id, kind| {
+                self.state
+                    .pane(id)
+                    .and_then(|pane| pane.agent.as_ref())
+                    .is_some_and(|agent| *kind != Pending::Config || agent.operation.is_none())
+            });
+        }
         if !self.answered.is_empty() {
             let open: HashSet<&str> = self
                 .state
@@ -434,36 +482,70 @@ impl Core {
     /// The controls under the message field of an agent pane: the harness chip, and the model, effort
     /// and permission menus the session offers.
     pub fn composer(&self, pane_id: String) -> Option<ComposerControls> {
-        composer::composer(&lock(&self.replica).state, &pane_id)
+        let replica = lock(&self.replica);
+        let pending = replica.pending.get(&pane_id).copied();
+        composer::composer(&replica.state, &pane_id, pending)
     }
 
     /// The harnesses an agent pane can be switched to, laid out as the new-agent picker lays them out.
     pub fn harness_choices(&self, pane_id: String) -> Option<HarnessChoices> {
-        composer::harness_choices(&lock(&self.replica).state, &pane_id)
+        let replica = lock(&self.replica);
+        composer::harness_choices(&replica.state, &pane_id, replica.rescanning_harnesses)
     }
 
     /// Asks the engine for the harnesses it can start; `rescan` reads the machine's environment again
     /// first. The answer reaches `harness_choices` through the replica.
     pub fn load_harnesses(&self, rescan: bool) {
-        self.send(Command::LoadHarnesses { rescan });
+        let engine = lock(&self.engine);
+        let mut replica = lock(&self.replica);
+        if replica.rescanning_harnesses {
+            return;
+        }
+        if hand_over(
+            engine.as_deref(),
+            &mut replica.state,
+            Command::LoadHarnesses { rescan },
+        ) && rescan
+        {
+            replica.rescanning_harnesses = true;
+        }
     }
 
     /// Chooses a value of one of the session's menus (model, effort, permission mode).
     pub fn choose_option(&self, pane_id: String, config_id: String, value: String) {
-        self.send(Command::SetConfig {
-            pane_id,
+        let engine = lock(&self.engine);
+        let mut replica = lock(&self.replica);
+        if replica.state.connection != Connection::Connected
+            || replica.pending.contains_key(&pane_id)
+            || replica
+                .state
+                .pane(&pane_id)
+                .and_then(|pane| pane.agent.as_ref())
+                .is_none_or(|agent| agent.operation.is_some())
+        {
+            return;
+        }
+        let command = Command::SetConfig {
+            pane_id: pane_id.clone(),
             config_id,
             value,
-        });
+        };
+        if hand_over(engine.as_deref(), &mut replica.state, command) {
+            replica.pending.insert(pane_id, Pending::Config);
+        }
     }
 
     /// Restarts the pane on another harness and hands the conversation over, when it may be: a switch
     /// that is not allowed now (disconnected, a change in flight, one running, a harness that cannot
     /// start) is not sent.
     pub fn switch_harness(&self, pane_id: String, harness: String) {
-        let command = composer::switch_command(&lock(&self.replica).state, &pane_id, &harness);
-        if let Some(command) = command {
-            self.send(command);
+        let engine = lock(&self.engine);
+        let mut replica = lock(&self.replica);
+        let pending = replica.pending.get(&pane_id).copied();
+        if let Some(command) = composer::switch_command(&replica.state, &pane_id, &harness, pending)
+            && hand_over(engine.as_deref(), &mut replica.state, command)
+        {
+            replica.pending.insert(pane_id, Pending::Switch);
         }
     }
 

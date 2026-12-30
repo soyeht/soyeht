@@ -238,3 +238,27 @@ fn a_commit_whose_read_the_pool_would_skip_is_refused_and_the_row_stays_prepared
     assert_eq!(said(&core), (MoveState::Prepared, None));
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn a_committed_moves_artifacts_are_swept_on_restart_while_prepared_stays() {
+    let (mut core, directory, committed) = moving(MoveState::Committed);
+    let prepared = MoveRow {
+        move_id: "move-prepared".into(),
+        state: MoveState::Prepared,
+        ..committed
+    };
+    super::super::stage::save_engine_row(&mut core, &prepared, json!({}), Vec::new()).unwrap();
+    let committed_dir = artifacts::ensure_directory(&directory, MOVE).unwrap();
+    let prepared_dir = artifacts::ensure_directory(&directory, "move-prepared").unwrap();
+    std::fs::write(committed_dir.join(artifacts::TRANSCRIPT_FILE), b"{}").unwrap();
+    std::fs::write(prepared_dir.join(artifacts::TRANSCRIPT_FILE), b"{}").unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(20));
+
+    drop(core);
+    let mut core = Core::open(&directory).unwrap();
+    super::super::wait_for_moves(&mut core);
+
+    assert!(!committed_dir.exists(), "committed artifacts stayed");
+    assert!(prepared_dir.exists(), "prepared artifacts were swept");
+    crate::test_paths::remove_after(core, directory);
+}

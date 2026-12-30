@@ -26,24 +26,25 @@ impl Workbench {
             CRASH_NOTICE_DISMISS,
         )
         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.acknowledge_crash_notice(cx)));
+        let words = column()
+            .flex_1()
+            .min_w_0()
+            .gap(px(crate::theme::space::X2))
+            .child(
+                chrome_text(FontWeight::BOLD, type_scale::CONTROL)
+                    .text_color(rgb(palette.ink))
+                    .child(CRASH_NOTICE_TITLE),
+            )
+            .child(
+                chrome_text(FontWeight::NORMAL, type_scale::CAPTION)
+                    .text_color(rgb(palette.secondary))
+                    .child(CRASH_NOTICE_SUMMARY),
+            );
         Some(
             notice_row()
                 .id("crash-notice")
-                .child(
-                    // The title gives way to the buttons at a narrow window.
-                    chrome_text(FontWeight::BOLD, type_scale::CONTROL)
-                        .min_w_0()
-                        .truncate()
-                        .text_color(rgb(palette.ink))
-                        .child(CRASH_NOTICE_TITLE),
-                )
-                .child(
-                    div().flex_1().min_w_0().truncate().child(
-                        chrome_text(FontWeight::NORMAL, type_scale::CAPTION)
-                            .text_color(rgb(palette.secondary))
-                            .child(CRASH_NOTICE_SUMMARY),
-                    ),
-                )
+                .items_start()
+                .child(words)
                 .children(self.diagnostics_message(palette))
                 .child(copy)
                 .child(dismiss),

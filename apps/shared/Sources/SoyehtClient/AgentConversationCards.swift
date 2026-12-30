@@ -214,13 +214,17 @@ struct PermissionOptionsCard<Asked: View>: View {
 
   var body: some View {
     ArmedApproval(requestId: requestId, connected: connected, isVisible: isVisible) { armed in
+      let pick: (String) -> Void = { optionId in
+        armed.send { choose(optionId, armed.release) }
+      }
       VStack(alignment: .leading, spacing: PaneInteriorMetrics.rowSpacing) {
         Text(title).font(style.headingFont).foregroundStyle(style.ink)
         asked
-        HStack(spacing: PaneInteriorMetrics.compactSpacing) {
+        LeadingFlow(spacing: PaneInteriorMetrics.compactSpacing) {
           ForEach(options, id: \.optionId) { option in
-            Button(option.name) { armed.send { choose(option.optionId, armed.release) } }
-              .buttonStyle(PanePillButtonStyle(Self.role(option.kind), style: style))
+            Button(option.name) { pick(option.optionId) }
+              .buttonStyle(
+                PanePillButtonStyle(Self.role(option.kind), style: style).wrapping(true))
           }
         }
       }
@@ -377,4 +381,44 @@ struct AgentWebElementAttachmentCard: View {
 private enum AgentAttachmentMetrics {
   static let labelWidth: CGFloat = 72
   static let previewHeight: CGFloat = 96
+}
+
+/// Places views left to right on as many lines as they need, starting a new line when the next
+/// view does not fit. A view wider than the line takes a line of its own and wraps within it.
+private struct LeadingFlow: Layout {
+  let spacing: CGFloat
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    layout(subviews, maxWidth: proposal.width ?? .infinity).size
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    let placed = layout(subviews, maxWidth: bounds.width)
+    for (view, frame) in zip(subviews, placed.frames) {
+      view.place(
+        at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+        anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+    }
+  }
+
+  private func layout(_ subviews: Subviews, maxWidth: CGFloat) -> (size: CGSize, frames: [CGRect]) {
+    var frames: [CGRect] = []
+    var used = CGRect.zero
+    var next = CGPoint.zero
+    for view in subviews {
+      let ideal = view.sizeThatFits(.unspecified)
+      let size =
+        ideal.width > maxWidth
+        ? view.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil)) : ideal
+      if next.x > 0, next.x + size.width > maxWidth {
+        next = CGPoint(x: 0, y: used.maxY + spacing)
+      }
+      frames.append(CGRect(origin: next, size: size))
+      used = used.union(CGRect(origin: next, size: size))
+      next.x += size.width + spacing
+    }
+    return (used.size, frames)
+  }
 }
