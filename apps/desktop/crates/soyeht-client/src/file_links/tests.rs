@@ -252,6 +252,22 @@ fn a_workspace_on_a_share_keeps_the_paths_under_its_own_text() {
 }
 
 #[test]
+fn a_reference_with_non_ascii_or_combining_marks_keeps_its_exact_bytes() {
+    let text = "查看src/cafe\u{0301}_main.rs:12 and @C:\\work\\main.rs:10";
+    let posix = find(Dialect::Posix, text);
+    assert_eq!(posix.len(), 2);
+    assert_eq!(&text[posix[0].range.clone()], "src/cafe\u{0301}_main.rs:12");
+    assert_eq!(
+        posix[0].reference,
+        reference("src/cafe\u{0301}_main.rs", 11, None)
+    );
+    let win = find(Dialect::Windows, text);
+    assert_eq!(win.len(), 2);
+    assert_eq!(&text[win[1].range.clone()], "C:\\work\\main.rs:10");
+    assert_eq!(win[1].reference, reference("C:/work/main.rs", 9, None));
+}
+
+#[test]
 fn the_share_a_reply_names_is_a_path_the_refusal_covers() {
     let text = r"see \\attacker@SSL@443\share\x.rs:1 and \\attacker\share\y.rs:2";
     let found = find(Dialect::Windows, text);

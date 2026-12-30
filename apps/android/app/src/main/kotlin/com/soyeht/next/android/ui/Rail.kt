@@ -10,6 +10,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 
@@ -72,7 +75,11 @@ private fun RailButton(icon: Icon, label: String, selected: Boolean, attention: 
         Modifier
             .size(metrics.railButton.dp)
             .then(if (selected) Modifier.raised(roles.face, Radius.compact, Elevation.rail) else Modifier)
-            .clickable(onClickLabel = label, onClick = onClick),
+            .semantics {
+                this.selected = selected
+                if (attention) stateDescription = "Needs you"
+            }
+            .iconButton(label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         IconView(icon, if (selected) roles.accent else roles.secondary, metrics.railButton * Glyph.rail / Layout.railButtonSize)

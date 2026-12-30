@@ -10,6 +10,8 @@ struct WritingTextViewport: WritingScrollViewport {
   @Binding var selection: SoyehtProtocol.TextRange?
   @Binding var selectionGeometry: PaneLayoutRect?
   @Binding var activeLine: UInt32
+  /// The jump the client holds: a new one draws the pane again.
+  let navigationTarget: EditorNavigationTarget?
   let onEditingActivity: () -> Void
   let onFormatShortcut: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
 

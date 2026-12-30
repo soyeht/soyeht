@@ -166,9 +166,10 @@ watches the disk, keeps history); the app renders and edits.
     asked with `file.undo` and `file.redo` as by the code view: on the Mac `Cmd+Z`, `Cmd+Shift+Z`
     and the Edit menu, on iPhone and iPad a keyboard's keys and the system's own Undo and Redo. A
     writing view has no undo of its own, which would show text the engine does not have. One step
-    is what the engine's history makes it: the writes at most 300 ms apart, so a burst of typing,
-    with a Return or a format that came within it; a screenplay or a presentation has no step of
-    its own for a key or an element. The engine keeps at most 200 steps and 16 MiB a file. What was
+    is what the engine's history makes it: contiguous single-line typing or deleting writes at most
+    300 ms apart, ending on a jump, a line break, a paste, a switch between typing and deleting, or
+    a multi-edit write; a screenplay or a presentation has no step of its own for a key or an
+    element. The engine keeps at most 200 steps and 16 MiB a file. What was
     typed and is still on its way is written first; when the engine refuses it, nothing is undone.
     Without a connection, or when the engine refuses, the text does not change and the person is
     told. The caret goes where the change was made, and the pane keeps the lines above it. No key

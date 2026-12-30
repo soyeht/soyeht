@@ -573,15 +573,15 @@ fn due(core: &Core, id: &str, now: i64) -> bool {
     core.rendered_views()
         .entries
         .get(id)
-        .is_some_and(|entry| now >= due_ms(core, id, entry) && followed(core, id, entry, now))
+        .is_some_and(|entry| now >= due_ms(core, id, entry, now) && followed(core, id, entry, now))
 }
 
 /// When the next step of `entry` is worth taking ([`Record::due_ms`]).
-fn due_ms(core: &Core, id: &str, entry: &Entry) -> i64 {
+fn due_ms(core: &Core, id: &str, entry: &Entry, now: i64) -> i64 {
     let output = output_of(core, id);
     entry
         .source
-        .due_ms(entry.next_step_ms, entry.looked, output)
+        .due_ms(entry.next_step_ms, entry.looked, output, now)
 }
 
 /// How much of the pane's output the engine has taken in.
@@ -606,7 +606,7 @@ pub(crate) fn dues(core: &Core, next: &mut Next, now: i64) {
     unheard::dues(core, next, now);
     for (id, entry) in &core.rendered_views().entries {
         if followed(core, id, entry, now) {
-            next.at_ms(now, due_ms(core, id, entry));
+            next.at_ms(now, due_ms(core, id, entry, now));
         }
     }
 }
@@ -708,7 +708,7 @@ fn read(core: &mut Core, params: &Value) -> Result<Outcome> {
         .rendered_views()
         .entries
         .get(&read.pane_id)
-        .is_some_and(|entry| matches!(entry.source, Record::File(_)) && now >= entry.next_step_ms);
+        .is_some_and(|entry| entry.source.file_due(entry.next_step_ms, now));
     let Some(work) = due.then(|| begin_step(core, &read.pane_id)).flatten() else {
         // A view that was let go and has no step to take holds the question its harness waits on.
         prompt::show(core, &read.pane_id);

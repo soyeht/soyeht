@@ -18,6 +18,9 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.soyeht.next.android.theme.*
@@ -165,6 +168,14 @@ fun Pill(
     }
 }
 
+/** An icon-only button: named and given the button role in one place. */
+internal fun Modifier.iconButton(
+    description: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+): Modifier = semantics { contentDescription = description }
+    .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+
 /** A square flat button with a glyph, a plate of the pane's color on the window (ADR 0189): the top bar's, the phone's back and menu. */
 @Composable
 fun SquareButton(icon: Icon, onClick: () -> Unit, description: String, modifier: Modifier = Modifier, tint: Color = LocalRoles.current.ink) {
@@ -174,7 +185,7 @@ fun SquareButton(icon: Icon, onClick: () -> Unit, description: String, modifier:
         modifier
             .size(metrics.controlHeight.dp)
             .panel(roles.face, RoundedCornerShape(Radius.control.dp))
-            .clickable(onClickLabel = description, onClick = onClick),
+            .iconButton(description, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         IconView(icon, tint, metrics.controlHeight * Glyph.topBarToggle / Layout.topBarControlHeight)

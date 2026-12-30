@@ -139,6 +139,10 @@ extension PaneShortcut {
         return false
       }
       manager.redo()
+      // As in `replayInField`: SwiftUI would keep the text of before.
+      if let field = window?.firstResponder as? NSTextView, field.isFieldEditor {
+        field.didChangeText()
+      }
       return true
     }
   }
