@@ -17,6 +17,13 @@ import SwiftUI
     return Array(client.slashCatalog(paneId: paneId).matches(query).prefix(Self.visibleRows))
   }
 
+  /// The text of the field changed. Escape closes the list for what was typed then: once something
+  /// else is there, the same words open it again.
+  func typed(_ text: String) {
+    selection = 0
+    if SlashCatalog.query(in: text) != dismissed { dismissed = nil }
+  }
+
   func move(_ step: Int, in matches: [SlashSuggestion]) -> KeyPress.Result {
     guard !matches.isEmpty else { return .ignored }
     selection = (min(selection, matches.count - 1) + step + matches.count) % matches.count
@@ -51,7 +58,7 @@ private struct SlashCompletionKeys: ViewModifier {
         state.dismissed = SlashCatalog.query(in: text)
         return .handled
       }
-      .onChange(of: text) { _, _ in state.selection = 0 }
+      .onChange(of: text) { _, text in state.typed(text) }
       .task(id: client.connectionRevision) { await client.loadSlashSources(paneId: paneId) }
   }
 

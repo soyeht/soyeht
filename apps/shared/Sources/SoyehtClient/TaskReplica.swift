@@ -382,15 +382,24 @@ extension EngineClient {
     return start
   }
 
-  /// The plan for keeping the race pane `paneId`, when it is one with another open pane.
+  /// The plan for keeping the race pane `paneId`, when it is one with another open pane. None
+  /// while a task of the plan is on its way to another state: a second pane kept meanwhile would
+  /// cancel the first.
   public func raceKeepPlan(for paneId: String) -> HarnessRace.KeepPlan? {
-    raceIndex.keepPlan(keeping: paneId)
+    raceIndex.keepPlan(keeping: paneId).flatMap { canKeep($0) ? $0 : nil }
+  }
+
+  private func canKeep(_ plan: HarnessRace.KeepPlan) -> Bool {
+    tasksInFlight.isDisjoint(with: plan.cancelled + [plan.kept])
   }
 
   /// Keeps one pane of a race: the other tasks are cancelled and their panes closed. A task that
   /// cannot be cancelled keeps its pane, so nothing is closed under work that still counts.
   public func keepRacePane(_ plan: HarnessRace.KeepPlan) async {
+    guard canKeep(plan) else { return }
+    tasksInFlight.formUnion(plan.cancelled)
     for other in plan.others {
+      defer { tasksInFlight.remove(plan.key(of: other.taskId)) }
       do {
         let result = try await mutation(
           .taskMove,
