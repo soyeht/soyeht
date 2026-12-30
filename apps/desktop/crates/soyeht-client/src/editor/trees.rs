@@ -110,10 +110,10 @@ impl ProjectTrees {
     }
 
     /// The rows the panel draws.
-    pub fn rows(&self, workspace_id: &str) -> Vec<Row> {
+    pub fn rows(&self, workspace_id: &str) -> &[Row] {
         self.trees
             .get(workspace_id)
-            .map_or_else(Vec::new, |known| known.tree.rows())
+            .map_or(&[], |known| known.tree.rows())
     }
 
     pub fn selection(&self, workspace_id: &str) -> Option<&str> {
