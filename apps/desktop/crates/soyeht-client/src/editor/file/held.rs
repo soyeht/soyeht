@@ -159,6 +159,7 @@ impl EditorFile {
     /// in the document that is not known any more, and doing them at another would edit the
     /// wrong text. The count is kept for the view and logged, never the text.
     pub(super) fn abandon(&mut self) {
+        self.abandoned = true;
         let dropped = u32::try_from(self.held.len()).unwrap_or(u32::MAX);
         self.held.clear();
         self.overflowed = false;

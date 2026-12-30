@@ -118,6 +118,8 @@ pub struct EditorFile {
     /// An undo or redo is on its way to the engine: the page it leaves is not the one later
     /// actions are for, so they wait for its answer like they wait for a jump.
     replaying: bool,
+    /// A landing was given up: a writing field drops its held input instead of playing it.
+    abandoned: bool,
     /// Whether the held actions already overflowed their bound (logged once per landing).
     overflowed: bool,
     /// How many of the person's actions were dropped, for the view to say so until the next one.
@@ -167,6 +169,7 @@ impl EditorFile {
             pending: None,
             held: VecDeque::new(),
             replaying: false,
+            abandoned: false,
             overflowed: false,
             dropped_keys: 0,
             deferred: Vec::new(),
@@ -208,6 +211,11 @@ impl EditorFile {
     /// The caret has moved and the view should show it; true once.
     pub fn take_reveal(&mut self) -> bool {
         std::mem::take(&mut self.reveal)
+    }
+
+    /// A landing was given up and held input must be dropped; true once.
+    pub fn take_abandoned(&mut self) -> bool {
+        std::mem::take(&mut self.abandoned)
     }
 
     /// The line break of the line the selection starts on: `\r\n` or `\n`.
@@ -590,6 +598,8 @@ impl EditorFile {
         }
         self.search.keep_caret();
         self.replaying = true;
+        // What an earlier landing dropped says nothing of the input held for this one.
+        self.abandoned = false;
         if self.has_unsent() {
             self.defer(Deferred::Replay { redo });
             return Vec::new();

@@ -182,7 +182,7 @@ fn an_external_page_drops_assumed_kinds_while_local_edits_move_them() {
     state.apply(page(4, &SCRIPT));
     assert_eq!(
         state.writing_page_to_load("p1", shifted),
-        Some(SCRIPT.join("\n"))
+        Some((SCRIPT.join("\n"), false))
     );
     assert_eq!(state.writings.kind_at("p1", 1), None);
     assert_eq!(
@@ -192,5 +192,38 @@ fn an_external_page_drops_assumed_kinds_while_local_edits_move_them() {
     assert_eq!(
         state.writings.kind_at("p1", 3),
         Some(ScreenplayElementKind::Dialogue)
+    );
+}
+
+#[test]
+fn screenplay_undo_after_advance_leaves_collapsed_caret_and_appends_next_letter() {
+    let mut state = screenplay();
+    let text = SCRIPT.join("\n");
+    let end_of_ana = "INT. ROOM - DAY\n\nANA".len();
+    let (edit, _) = state
+        .screenplay_advance("p1", &text, end_of_ana, false)
+        .unwrap();
+    let after = format!(
+        "{}{}{}",
+        &text[..edit.range.start],
+        edit.replacement,
+        &text[edit.range.end..]
+    );
+    let effects = state
+        .writing_retype("p1", &after, (end_of_ana + 2, end_of_ana + 2))
+        .unwrap();
+    assert_eq!(sent_edits(&effects)[0].1[0].text, "\n\n");
+    answer(&mut state, written(2, 6));
+    assert_eq!(
+        sent_replays(&state.writing_replay("p1", false)),
+        [("2".into(), false)]
+    );
+    state.apply(replayed(3, 4, (2, 3)));
+    state.apply(page(3, &SCRIPT));
+    let file = state.editors.file_of_pane("p1").unwrap();
+    assert!(file.selection.is_empty());
+    assert_eq!(
+        crate::writing::document::offset_of(&text, 0, &file.selection.head),
+        end_of_ana
     );
 }

@@ -163,7 +163,7 @@ fn the_field_loads_the_page_only_when_it_holds_another_text() {
     assert_eq!(state.writing_page_to_load("p1", "hello\nworld"), None);
     assert_eq!(
         state.writing_page_to_load("p1", "hello"),
-        Some("hello\nworld".to_owned())
+        Some(("hello\nworld".to_owned(), false))
     );
     assert_eq!(state.writing_page_to_load("missing", "hello"), None);
 }
@@ -620,6 +620,130 @@ fn a_text_that_is_asked_for_a_companion_has_one_and_is_not_asked_again() {
     assert!(!state.companion_pending("p1"));
     assert_eq!(state.companion_of("p1").as_deref(), Some("g"));
     assert_eq!(state.companion_of("g"), None);
+}
+
+fn replayed(revision: u64, lines: u32, cursor: (u32, u32)) -> Event {
+    let result = serde_json::from_value(json!({
+        "file": file(revision, lines, true), "applied": true, "changedLines": [0],
+        "cursor": {"line": cursor.0, "column": cursor.1}
+    }))
+    .unwrap();
+    Event::Editor(EditorEvent::Replayed {
+        file_id: "f1".into(),
+        result: Box::new(result),
+    })
+}
+
+fn sent_replays(effects: &[Effect]) -> Vec<(String, bool)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Send(Command::Editor(EditorCommand::Replay { base, redo, .. })) => {
+                Some((base.clone(), *redo))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn writing_undo_waits_for_unsent_edits_and_places_caret() {
+    let mut state = open(&["hello"]);
+    state.writing_retype("p1", "hello!", (6, 6)).unwrap();
+    assert!(sent_replays(&state.writing_replay("p1", false)).is_empty());
+    assert!(state.editors.file_of_pane("p1").unwrap().is_landing());
+    assert_eq!(
+        state.writing_retype("p1", "hello!?", (7, 7)).unwrap_err(),
+        crate::editor::EditorFile::REREADING
+    );
+    assert_eq!(whole_text(&state).as_deref(), Some("hello!"));
+
+    let after_write = answer(&mut state, written(2, 1));
+    assert_eq!(sent_replays(&after_write), [("2".into(), false)]);
+    let read_after = state.apply(replayed(3, 1, (0, 5)));
+    assert!(reads(&read_after));
+    state.apply(page(3, &["hello"]));
+    let file = state.editors.file_of_pane("p1").unwrap();
+    assert!(!file.is_landing());
+    assert_eq!(file.selection.head, position_of("hello", 0, 5));
+    assert_eq!(
+        state.writing_page_to_load("p1", "hello!"),
+        Some(("hello".to_owned(), true))
+    );
+
+    // Failed replay keeps landing until its reread arrives and flags abandonment; failed read
+    // gives up landing and flags abandonment too.
+    state.writing_replay("p1", false);
+    let retry = state.apply(Event::Editor(EditorEvent::Failed(
+        crate::editor::Failure::Replay("f1".into()),
+    )));
+    assert!(reads(&retry));
+    let file = state.editors.file_of_pane_mut("p1").unwrap();
+    assert!(file.is_landing());
+    assert!(file.take_abandoned());
+    assert!(!file.take_abandoned());
+    state.apply(Event::Editor(EditorEvent::Failed(
+        crate::editor::Failure::Read {
+            file_id: "f1".into(),
+            from_line: 0,
+            attempt: 0,
+            reason: "gone".into(),
+        },
+    )));
+    let file = state.editors.file_of_pane_mut("p1").unwrap();
+    assert!(!file.is_landing());
+
+    // That flag, which nobody took, is not one of the next undo.
+    state.writing_replay("p1", false);
+    let file = state.editors.file_of_pane_mut("p1").unwrap();
+    assert!(file.is_landing());
+    assert!(!file.take_abandoned());
+}
+
+#[test]
+fn writing_replay_does_nothing_when_document_is_not_editable_or_has_no_page() {
+    // No page loaded yet.
+    let mut state = State::default();
+    state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("w")],
+        panes: vec![writing_pane()],
+        files: vec![serde_json::from_value(file(1, 1, false)).unwrap()],
+        writing: vec![document(1, 1)],
+        ..Snapshot::default()
+    }));
+    assert!(sent_replays(&state.writing_replay("p1", false)).is_empty());
+    assert!(!state.editors.file_of_pane("p1").unwrap().is_landing());
+
+    // Partial page.
+    state.apply(page_of(1, &["only"], 5000));
+    assert!(sent_replays(&state.writing_replay("p1", false)).is_empty());
+    assert!(!state.editors.file_of_pane("p1").unwrap().is_landing());
+
+    // Lone carriage return.
+    let mut cr = open(&["a\rb"]);
+    assert!(sent_replays(&cr.writing_replay("p1", false)).is_empty());
+    assert!(!cr.editors.file_of_pane("p1").unwrap().is_landing());
+}
+
+#[test]
+fn writing_undo_and_redo_replay_formats_through_the_engine() {
+    let mut state = open(&["hello"]);
+    bold_first_word(&mut state, "hello");
+    state.apply(Event::Writing(WritingEvent::Formatted(
+        serde_json::from_value(file(2, 1, true)).unwrap(),
+    )));
+    state.apply(page(2, &["**hello**"]));
+    assert_eq!(
+        sent_replays(&state.writing_replay("p1", false)),
+        [("2".into(), false)]
+    );
+    state.apply(replayed(3, 1, (0, 5)));
+    state.apply(page(3, &["hello"]));
+    assert_eq!(whole_text(&state).as_deref(), Some("hello"));
+    assert_eq!(
+        sent_replays(&state.writing_replay("p1", true)),
+        [("3".into(), true)]
+    );
 }
 
 mod listing;
