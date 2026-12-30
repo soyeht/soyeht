@@ -13,7 +13,7 @@ use std::{fs, path::Path};
 /// What stays on the source, for the person to read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LeftBehind {
-    /// How many files an ignore rule hides.
+    /// How many files an ignore rule hides; how many folders, when the files are too many.
     pub ignored: usize,
     /// Untracked files over the size limit.
     pub large: Listing,
@@ -35,7 +35,7 @@ pub(super) struct FilePlan {
     pub(super) work_bytes: u64,
 }
 
-pub(super) fn plan(source: &Source, rules: &Rules) -> Result<FilePlan> {
+pub(super) fn plan(source: &Source, rules: &Rules, count_ignored_files: bool) -> Result<FilePlan> {
     let git = &source.git;
     let index = source.index.path();
     let tracked = git
@@ -75,12 +75,17 @@ pub(super) fn plan(source: &Source, rules: &Rules) -> Result<FilePlan> {
         }
         .into());
     }
+    let ignored = if count_ignored_files {
+        count_ignored(git, index)?
+    } else {
+        0
+    };
     Ok(FilePlan {
         tracked,
         tracked_secrets,
         untracked,
         left_behind: LeftBehind {
-            ignored: count_ignored(git, index)?,
+            ignored,
             large: Listing::of(large, &rules.limits),
             secrets: Listing::of(secrets, &rules.limits),
         },
@@ -143,7 +148,8 @@ fn size_of_all<'a>(root: &Path, names: impl Iterator<Item = &'a String>) -> u64 
 }
 
 /// The files an ignore rule hides. A tree of build output can name more files than the output
-/// of one command may hold; then the folders are counted instead.
+/// of one command may hold, or take longer than the deadline; then the folders are counted
+/// instead.
 fn count_ignored(git: &Git, index: &Path) -> Result<usize> {
     let every = git
         .call([
@@ -156,7 +162,7 @@ fn count_ignored(git: &Git, index: &Path) -> Result<usize> {
         .index(index)
         .run();
     let listed = match every {
-        Err(Error::Command(crate::Error::OutputTooLarge)) => git
+        Err(Error::Command(crate::Error::OutputTooLarge | crate::Error::TimedOut)) => git
             .call([
                 "ls-files",
                 "-z",

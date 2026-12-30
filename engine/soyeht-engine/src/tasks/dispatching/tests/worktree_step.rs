@@ -395,3 +395,42 @@ fn a_dispatch_taken_back_before_its_folder_was_recorded_asks_git_for_it_once() {
     );
     assert_eq!(taken_back_with(1).worktree, None, "git did not answer");
 }
+
+#[test]
+fn dispatching_a_task_whose_worktree_is_detached_refuses_without_creating_another() {
+    let (mut core, directory, _) = core_waiting_for_a_worktree(0);
+    let detached = directory.join("detached-wt");
+    std::fs::create_dir(&detached).unwrap();
+    std::fs::write(detached.join(".git"), "gitdir: elsewhere\n").unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gate = Gate::new("detached");
+    gate.open();
+    core.worktrees = SharedPort::new(Box::new(GatedWorktrees {
+        gate,
+        calls: Arc::clone(&calls),
+    }));
+    let mut task = claimed(&core);
+    task.worktree = Some(TaskWorktree {
+        path: detached.to_string_lossy().into_owned(),
+        branch: "task/work".into(),
+    });
+    let expected = task.version;
+    task.version += 1;
+    StorePort::mutate(&mut core.store, "test", "seed", "seed-wt", |change| {
+        change.replace_task(&task, expected)?;
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+
+    let wanted = super::super::worktree_step::request(&core, WORKSPACE, "A-1")
+        .unwrap()
+        .unwrap();
+    let result = wanted.prepare();
+    assert!(result.is_err(), "detached worktree must refuse dispatch");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "must not call prepare and create a second worktree"
+    );
+    crate::test_paths::remove_after(core, directory);
+}
