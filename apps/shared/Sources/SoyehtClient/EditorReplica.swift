@@ -77,6 +77,7 @@ public struct EditorFileView: Sendable {
     } else {
       textRevision = shown
     }
+    if held.review?.revision == file.revision { review = held.review }
   }
 
   /// The engine has `revision` now, and the page on screen is not read again yet.
@@ -171,7 +172,7 @@ extension EngineClient {
     case .editorReviewRequested:
       let event = try params.decoded(EditorReviewRequestedEvent.self)
       updateEditor(event.fileId) {
-        guard $0.file.revision == event.revision else { return }
+        guard isRevision(event.revision, atLeast: $0.file.revision) else { return }
         $0.review = event.hunks.isEmpty ? nil : event
       }
     case .editorTabsUpdated, .projectEntryRenamed, .projectTreeChanged:
@@ -545,13 +546,17 @@ extension EngineClient {
 
   @discardableResult
   public func revertEditorFile(
-    _ fileId: String, versionId: String, baseRevision: String
+    _ fileId: String, versionId: String
   ) async throws -> FileRevertResult {
     try await takeEditorCommand(fileId)
+    // Asked now: what was typed and sent just before made a new revision.
+    guard let revision = editorFiles[fileId]?.file.revision else {
+      throw ClientFailure.invalidSnapshot
+    }
     let result = try await sendEditorCommand(
       .fileRevert,
       FileRevertParams(
-        fileId: fileId, versionId: versionId, baseRevision: baseRevision,
+        fileId: fileId, versionId: versionId, baseRevision: revision,
         idempotencyKey: UUID().uuidString),
       of: fileId
     ).decoded(FileRevertResult.self)
@@ -754,17 +759,34 @@ extension EngineClient {
     editorFiles[fileId] = view
   }
 
+  private func isRevision(_ incoming: String, atLeast current: String) -> Bool {
+    if let lhs = UInt64(incoming), let rhs = UInt64(current) { return lhs >= rhs }
+    return incoming == current
+  }
+
   private func resolveEditorReview(
     method: RequestMethod, fileId: String, hunkId: String, baseRevision: String
   ) async throws -> EditorReviewResult {
     try await takeEditorCommand(fileId)
-    let result = try await sendEditorCommand(
-      method,
-      EditorReviewParams(
-        fileId: fileId, hunkId: hunkId, baseRevision: baseRevision,
-        idempotencyKey: UUID().uuidString),
-      of: fileId
-    ).decoded(EditorReviewResult.self)
+    let answer: JsonValue
+    do {
+      answer = try await sendEditorCommand(
+        method,
+        EditorReviewParams(
+          fileId: fileId, hunkId: hunkId, baseRevision: baseRevision,
+          idempotencyKey: UUID().uuidString),
+        of: fileId)
+    } catch {
+      if Self.isNotFound(error) {
+        // Settled on another device while this one was not connected.
+        updateEditor(fileId) {
+          $0.review?.hunks.removeAll { $0.hunkId == hunkId }
+          if $0.review?.hunks.isEmpty == true { $0.review = nil }
+        }
+      }
+      throw error
+    }
+    let result = try answer.decoded(EditorReviewResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)
     return result

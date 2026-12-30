@@ -16,6 +16,7 @@ struct EditorHistorySheet: View {
   @State private var loadedList = false
   @State private var previewFailed = false
   @State private var problem: String?
+  @State private var choosing = false
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x12) {
@@ -98,6 +99,7 @@ struct EditorHistorySheet: View {
         in: RoundedRectangle(cornerRadius: 8))
     }
     .buttonStyle(.plain)
+    .disabled(choosing)
   }
 
   private var footer: some View {
@@ -114,7 +116,7 @@ struct EditorHistorySheet: View {
   }
 
   private var canRestore: Bool {
-    guard let selected, let preview else { return false }
+    guard !choosing, let selected, let preview else { return false }
     return preview.file.fileId == file.fileId && previewVersionId == selected.versionId
   }
 
@@ -166,6 +168,7 @@ struct EditorHistorySheet: View {
   }
 
   private func select(_ version: FileVersion) async {
+    guard !choosing else { return }
     let fileId = file.fileId
     selected = version
     preview = nil
@@ -190,10 +193,11 @@ struct EditorHistorySheet: View {
   private func restore() async {
     guard canRestore, let version = selected else { return }
     let fileId = file.fileId
+    choosing = true
+    problem = nil
+    defer { choosing = false }
     do {
-      _ = try await client.revertEditorFile(
-        fileId, versionId: version.versionId,
-        baseRevision: client.editorFiles[fileId]?.file.revision ?? file.revision)
+      _ = try await client.revertEditorFile(fileId, versionId: version.versionId)
       guard file.fileId == fileId else { return }
       dismiss()
     } catch is CancellationError {

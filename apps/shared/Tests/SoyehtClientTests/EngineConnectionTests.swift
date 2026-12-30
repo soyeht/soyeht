@@ -202,8 +202,7 @@
     try await write("5")
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     _ = try await client.revertEditorFile(
-      opened.file.fileId, versionId: savedFour.versionId,
-      baseRevision: try #require(client.editorFiles[opened.file.fileId]?.file.revision))
+      opened.file.fileId, versionId: savedFour.versionId)
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
     #expect(try String(contentsOf: source, encoding: .utf8) == "let value = 4\n")
 
