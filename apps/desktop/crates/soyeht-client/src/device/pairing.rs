@@ -118,6 +118,7 @@ pub fn pair(
         idempotency_key: Uuid::new_v4().to_string(),
         device_kind: kind.and_then(device_kind_text),
     };
+    let deadline = Instant::now() + WINDOW;
     let mut pairing = Pairing {
         link: &link,
         name,
@@ -126,18 +127,30 @@ pub fn pair(
         prove: None,
         progress,
         cancel,
-        deadline: Instant::now() + WINDOW,
+        deadline,
     };
+    attempt_loop(deadline, Duration::from_secs(1), cancel, || pairing.once())
+}
+
+fn attempt_loop(
+    deadline: Instant,
+    retry_delay: Duration,
+    cancel: &Cancel,
+    mut once: impl FnMut() -> Result<Credential>,
+) -> Result<Credential> {
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let outcome = pairing.once();
+        let outcome = once();
         // A stopped pairing never returns a credential, however it ended.
         cancel.cancelled()?;
         match outcome {
             Ok(credential) => return Ok(credential),
+            Err(Error::Io(_) | Error::Disconnected) if Instant::now() >= deadline => {
+                return Err(Error::Pairing(PairingFailure::Expired));
+            }
             Err(Error::Io(_) | Error::Disconnected) if attempt < ATTEMPTS => {
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::sleep(retry_delay);
             }
             Err(error) => return Err(error),
         }
@@ -271,11 +284,12 @@ impl Watch {
         let (done, wait) = mpsc::channel::<()>();
         let close = Arc::clone(close);
         std::thread::spawn(move || {
-            if wait.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-                == Err(mpsc::RecvTimeoutError::Timeout)
-            {
-                close();
+            while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+                if wait.recv_timeout(remaining) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    return;
+                }
             }
+            close();
         });
         Self(done)
     }
@@ -367,5 +381,53 @@ impl Wire<'_> {
             let message = self.frame()?;
             self.push_result(&message)?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn after_the_deadline_any_disconnect_is_expired_without_retrying() {
+        let cancel = Cancel::default();
+        let passed = Instant::now();
+        let mut tries = 0;
+        let result = attempt_loop(passed, Duration::ZERO, &cancel, || {
+            tries += 1;
+            Err(Error::Disconnected)
+        });
+        assert_eq!(tries, 1);
+        assert!(matches!(
+            result,
+            Err(Error::Pairing(PairingFailure::Expired))
+        ));
+
+        let mut io_tries = 0;
+        let io_result = attempt_loop(passed, Duration::ZERO, &cancel, || {
+            io_tries += 1;
+            Err(Error::Io(std::io::Error::new(
+                std::io::ErrorKind::ConnectionReset,
+                "closed",
+            )))
+        });
+        assert_eq!(io_tries, 1);
+        assert!(matches!(
+            io_result,
+            Err(Error::Pairing(PairingFailure::Expired))
+        ));
+    }
+
+    #[test]
+    fn before_the_deadline_a_disconnect_retries_as_before() {
+        let cancel = Cancel::default();
+        let future = Instant::now() + Duration::from_secs(60);
+        let mut tries = 0;
+        let result = attempt_loop(future, Duration::ZERO, &cancel, || {
+            tries += 1;
+            Err(Error::Disconnected)
+        });
+        assert_eq!(tries, ATTEMPTS);
+        assert!(matches!(result, Err(Error::Disconnected)));
     }
 }

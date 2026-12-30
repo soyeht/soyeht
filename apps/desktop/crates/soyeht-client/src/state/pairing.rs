@@ -6,7 +6,7 @@ use crate::{
     pairing::{Command as PairingCommand, Rejected},
 };
 use serde_json::Value;
-use soyeht_protocol::Device;
+use soyeht_protocol::{Device, EventName};
 
 fn send(command: PairingCommand) -> Effect {
     Effect::Send(Command::Pairing(command))
@@ -68,6 +68,16 @@ impl State {
             .map(send)
             .into_iter()
             .collect()
+    }
+
+    /// A notification about pairing, and what it makes the open window ask for.
+    pub(super) fn pairing_notification(
+        &mut self,
+        name: &EventName,
+        params: Value,
+    ) -> serde_json::Result<Vec<Effect>> {
+        self.pairing.notified(name, params)?;
+        Ok(self.pairing.take_command().map(send).into_iter().collect())
     }
 
     pub(super) fn adopt_pairing(
