@@ -260,14 +260,12 @@ impl Workbench {
     }
 }
 
-/// A list that scrolls, `gap` between its `rows`.
+/// The rows of a place's list, `gap` apart; the page around them scrolls.
 pub(super) fn scrolling_list(key: &'static str, gap: f32, rows: Vec<AnyElement>) -> AnyElement {
-    div()
+    column()
         .id(key)
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .child(column().gap(px(gap)).children(rows))
+        .gap(px(gap))
+        .children(rows)
         .into_any_element()
 }
 
@@ -298,7 +296,7 @@ pub(super) fn entry_words(palette: &Palette, title: &str, note: &str) -> Div {
         .child(mono_note(palette).child(SharedString::from(note.to_owned())))
 }
 
-/// The card of a place: the pane shell with its bar, and `page` centered under it.
+/// The card of a place: the pane shell with its bar, and `page` centered in a scroller under it.
 pub(super) fn place_card(
     palette: &'static Palette,
     mark: Icon,
@@ -307,15 +305,22 @@ pub(super) fn place_card(
 ) -> AnyElement {
     pane_card_shell(palette)
         .child(titled_bar(palette, mark, title_face(palette).child(title)))
-        .child(column().flex_1().min_h_0().items_center().child(page))
+        .child(
+            div()
+                .id(id("place-scroll", title))
+                .debug_selector(|| "place-scroll".to_owned())
+                .flex_1()
+                .min_h_0()
+                .pane_scroll_y()
+                .child(column().w_full().min_h_full().items_center().child(page)),
+        )
         .into_any_element()
 }
 
 /// The column a place lays its page out in.
 pub(super) fn place_page() -> Div {
     column()
-        .flex_1()
-        .min_h_0()
+        .flex_grow(1.0)
         .w_full()
         .max_w(px(desktop::WRITING_LIST_WIDTH))
         .gap(px(space::X14))

@@ -9,23 +9,30 @@
   public struct UninstallSheetView: View {
     let uninstall: AppUninstall
     let openSessions: Int
+    let heightLimit: Double?
     let leaving: @MainActor () async -> Void
 
     public init(
-      uninstall: AppUninstall, openSessions: Int = 0,
+      uninstall: AppUninstall, openSessions: Int = 0, heightLimit: Double? = nil,
       leaving: @escaping @MainActor () async -> Void = {}
     ) {
       self.uninstall = uninstall
       self.openSessions = openSessions
+      self.heightLimit = heightLimit
       self.leaving = leaving
     }
 
     public var body: some View {
       let colors = SoyehtThemeColors.active
-      VStack(alignment: .leading, spacing: DesignTokens.Space.x18) {
+      let pad = DesignTokens.Space.x18
+      ScrollingSheet(
+        heightLimit: heightLimit, spacing: DesignTokens.Space.x18,
+        insets: EdgeInsets(top: pad, leading: pad, bottom: pad, trailing: pad)
+      ) {
         Text(ClientPolicy.uninstallTitle)
           .font(PaneInteriorFont.ui(DesignTokens.TypeScale.heading, weight: .semibold))
           .foregroundStyle(colors.ink)
+      } fields: {
         sentence(ClientPolicy.uninstallSummary)
         if openSessions > 0 {
           sentence("\(ClientPolicy.uninstallSessionsCount) \(String(openSessions))")
@@ -38,6 +45,7 @@
         }
         sentence(ClientPolicy.uninstallMacOldModelsNote)
         sentence(ClientPolicy.uninstallMacAppNote)
+      } footer: {
         if let message = uninstall.message {
           Text(message)
             .font(PaneInteriorFont.ui(DesignTokens.TypeScale.control, weight: .semibold))

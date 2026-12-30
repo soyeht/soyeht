@@ -451,19 +451,22 @@ pub(super) fn paused_banner(
         );
         (words, again.into_iter().chain([discard]).collect())
     };
-    strip(palette)
+    stacked_strip(palette, alert_words(palette, words), choices)
         .debug_selector(|| "paused-line".to_owned())
+        .into_any_element()
+}
+
+/// A [`strip`] whose message sits over its buttons, which wrap to the next line in a narrow pane.
+pub(super) fn stacked_strip(
+    palette: &Palette,
+    message: impl IntoElement,
+    buttons: impl IntoIterator<Item = impl IntoElement>,
+) -> Div {
+    strip(palette)
         .flex_col()
         .items_stretch()
-        .child(alert_words(palette, words))
-        .child(
-            row()
-                .flex_wrap()
-                .justify_end()
-                .gap(px(space::X8))
-                .children(choices),
-        )
-        .into_any_element()
+        .child(message)
+        .child(super::sheet::footer().children(buttons))
 }
 
 /// The alert sign, and beside it what the person is told.

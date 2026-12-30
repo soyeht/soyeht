@@ -152,4 +152,37 @@ import Testing
       #expect((leading ?? .infinity) < 24)
     }
   }
+
+  @MainActor @Test func permissionCardStacksAndWrapsOptionsWhenNarrow() {
+    func options(first: String) -> [PermissionOption] {
+      [
+        PermissionOption(optionId: "1", kind: .allow_once, name: first),
+        PermissionOption(optionId: "2", kind: .allow_always, name: "Allow always"),
+        PermissionOption(optionId: "3", kind: .reject_once, name: "Reject once"),
+        PermissionOption(optionId: "4", kind: .reject_always, name: "Reject always"),
+      ]
+    }
+    let shortOptions = options(first: "Allow once")
+    let longOptions = options(
+      first: "Allow this command once for the current workspace directory")
+    func size(_ options: [PermissionOption], width: CGFloat) -> CGSize {
+      let card = PermissionOptionsCard(
+        requestId: "r1", title: "Run command", options: options, style: .standard,
+        choose: { _, _ in }, asked: { EmptyView() })
+      return NSHostingController(rootView: card)
+        .sizeThatFits(in: CGSize(width: width, height: 10_000))
+    }
+    let wide = size(shortOptions, width: 600)
+    let twoUp = size(shortOptions, width: 260)
+    let stacked = size(shortOptions, width: 160)
+    #expect(twoUp.width <= 260.5)
+    #expect(twoUp.height > wide.height + 20)
+    #expect(twoUp.height < stacked.height - 20)
+    #expect(stacked.width <= 160.5)
+    #expect(stacked.height > wide.height * 1.8)
+    let shortColumn = size(shortOptions, width: 220)
+    let longColumn = size(longOptions, width: 220)
+    #expect(longColumn.width <= 220.5)
+    #expect(longColumn.height > shortColumn.height + 6)
+  }
 #endif
