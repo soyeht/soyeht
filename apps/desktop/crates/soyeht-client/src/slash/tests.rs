@@ -227,6 +227,13 @@ fn a_new_agent_pane_asks_for_its_commands_and_its_workspaces_skills_once() {
     let effects = arrived(&mut state, "b");
     assert!(effects.contains(&Effect::LoadCommands("b".into())));
     assert!(!effects.contains(&Effect::LoadSkills(Some("w".into()))));
+    // After a new connection with no agent there, the engine does not watch the skills any more.
+    state.apply(Event::Connected(Snapshot {
+        workspaces: vec![workspace("w")],
+        ..Snapshot::default()
+    }));
+    let effects = arrived(&mut state, "c");
+    assert!(effects.contains(&Effect::LoadSkills(Some("w".into()))));
 }
 
 #[test]
