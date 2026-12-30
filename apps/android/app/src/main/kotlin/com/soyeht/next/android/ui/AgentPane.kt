@@ -124,7 +124,13 @@ fun AgentBody(model: AppModel, row: PaneRow, modifier: Modifier = Modifier) {
                         question.approvalArmsMillis.toLong(),
                         question.answered,
                     ) { onAnswer ->
-                        Question(question, row.name, questionMax, detailMax) { option ->
+                        Question(
+                            question,
+                            row.name,
+                            questionMax,
+                            detailMax,
+                            enabled = model.connected,
+                        ) { option ->
                             onAnswer { model.answer(row.paneId, question.requestId, option) }
                         }
                     }
@@ -238,6 +244,7 @@ private fun Question(
     agent: String,
     maxHeight: Dp,
     detailMaxHeight: Dp,
+    enabled: Boolean,
     answer: (String) -> Unit,
 ) {
     val roles = LocalRoles.current
@@ -291,7 +298,7 @@ private fun Question(
                     option.name,
                     { answer(option.optionId) },
                     tone = tone,
-                    enabled = !question.answered,
+                    enabled = enabled && !question.answered,
                 )
             }
         }
@@ -308,7 +315,8 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
     val metrics = LocalMetrics.current
     val paneId = row.paneId
     val field = model.drafts[paneId]
-    val controls = model.data(paneId).composer
+    val data = model.data(paneId)
+    val controls = data.composer
     val agent = controls?.harness?.title ?: "the agent"
     val focus = remember { FocusRequester() }
     val view = LocalView.current
@@ -325,6 +333,7 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
             read = { model.drafts[paneId] },
             write = { if (model.drafts.generation == generation) model.drafts.set(paneId, it) },
             focus = { focus.requestFocus() },
+            showNotice = { model.setWritingNotice(paneId, it) },
         )
     }
     DisposableEffect(writing) {
@@ -353,7 +362,10 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
             Box(Modifier.verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())) {
                 TextField(
                     value = field,
-                    onValueChange = { model.drafts.set(paneId, it) },
+                    onValueChange = {
+                        if (it.text != field.text) model.setWritingNotice(paneId, null)
+                        model.drafts.set(paneId, it)
+                    },
                     textStyle = TextStyle(color = roles.ink, fontSize = metrics.paneBody.sp),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 ) {
@@ -365,7 +377,7 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
                 }
             }
         }
-        writing.notice?.let {
+        data.writingNotice?.let {
             Text(
                 it,
                 color = roles.secondary,
@@ -385,7 +397,9 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            SendButton(enabled = field.text.isNotBlank()) { model.prompt(paneId) }
+            SendButton(enabled = model.connected && field.text.isNotBlank()) {
+                model.prompt(paneId)
+            }
         }
     }
 }
