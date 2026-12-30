@@ -79,10 +79,6 @@ impl Workbench {
         if quit::takes_key(self, &keystroke.key, cx) {
             return;
         }
-        // A name being edited takes the keys its field does not handle: they are not the pane's.
-        if self.rename.is_some() {
-            return;
-        }
         if let Some(modal) = self.front_modal() {
             match modal {
                 Modal::Quit | Modal::AddMachine => {}
@@ -139,6 +135,10 @@ impl Workbench {
             || (escape && self.escape_ends_zoom(window, cx))
         {
             cx.stop_propagation();
+            return;
+        }
+        // A name being edited takes the keys its field does not handle: they are not the pane's.
+        if self.rename.is_some() {
             return;
         }
         // The pane in front takes the keys only while the stage shows it and no field holds the

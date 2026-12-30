@@ -676,7 +676,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         // The same keys answer the folder picker, which is over whatever form is open.
-        if self.folder_choice.is_some() {
+        if self.front_modal() == Some(crate::workbench::Modal::FolderPicker) {
             crate::folder_flow::choose(self, cx);
             return;
         }
@@ -693,7 +693,7 @@ impl Workbench {
     }
 
     fn new_task_key(&mut self, dispatch: bool, cx: &mut Context<Self>) {
-        if self.sheet_is_modal() {
+        if self.sheet_is_modal() || self.menus.any_open() || self.rename.is_some() {
             return;
         }
         if self.tasks_ui.form_shown() && self.destination == Destination::Tasks {

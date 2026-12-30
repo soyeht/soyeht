@@ -361,7 +361,7 @@ pub(super) fn settle_conflict_keys(
     let Some(focused) = window.focused(cx) else {
         return;
     };
-    let Some(front) = this.state.focused_pane().map(|pane| pane.pane_id.clone()) else {
+    let Some(front) = this.stage_focused_pane().map(|pane| pane.pane_id.clone()) else {
         return;
     };
     let file = this.state.editors.file_of_pane(&front);

@@ -2,7 +2,7 @@
 
 use super::{
     Workbench,
-    keyboard_tests::{Person, composer, window_itself},
+    keyboard_tests::{Person, a_phone_asks, code, composer, window_itself},
     machines::{self, testing},
 };
 use crate::{open_menu::Menu, pairing_ui, views::menus::active_row};
@@ -67,6 +67,26 @@ fn sent_trust(person: &mut Person, expected: ProjectTrustChoice) {
     });
 }
 
+#[track_caller]
+fn escape_closes_menu(person: &mut Person) {
+    person.escapes();
+    person.sees(|this| !this.menus.any_open());
+}
+
+#[track_caller]
+fn escape_defers_trust(person: &mut Person) {
+    person.escapes();
+    person.sees(|this| this.state.trust_prompt().is_none());
+}
+
+#[track_caller]
+fn open_add_machine(person: &mut Person) -> FocusHandle {
+    person.does(|this, _, cx| machines::form::open(this, cx));
+    let target = person.does(|this, _, cx| this.machines.adding().unwrap().target.focus_handle(cx));
+    person.types_in(|_, _| target.clone());
+    target
+}
+
 fn chip_escapes_back(
     person: &mut Person,
     menu: Menu,
@@ -75,8 +95,7 @@ fn chip_escapes_back(
     person.activates("space");
     person.sees(|this| this.menus.is_open(&menu));
     person.types_in(window_itself);
-    person.escapes();
-    person.sees(|this| !this.menus.any_open());
+    escape_closes_menu(person);
     person.types_in(chip);
 }
 
@@ -106,8 +125,7 @@ fn trust_and_uninstall_sheets_walk_buttons_answer_and_restore_focus(cx: &mut Tes
                 .and_then(|ui| ui.field.as_ref())
                 .is_none_or(|f| f.read(cx).draft().text().is_empty())
     }));
-    person.escapes();
-    person.sees(|this| this.state.trust_prompt().is_none());
+    escape_defers_trust(&mut person);
     person.types_in(composer);
 
     // Reopening arms after ARMS_AFTER and lets Space/Enter send the chosen answer.
@@ -225,9 +243,7 @@ fn start_form_walks_controls_and_navigates_folder_and_agent_lists(cx: &mut TestA
 fn covering_sheets_and_menus_block_trust_and_uninstall_underneath(cx: &mut TestAppContext) {
     let mut person = Person::at(testing::agent_window(cx), cx);
     person.is_told(Event::Connected(undecided_snapshot()));
-    person.does(|this, _, cx| machines::form::open(this, cx));
-    let target = person.does(|this, _, cx| this.machines.adding().unwrap().target.focus_handle(cx));
-    person.types_in(|_, _| target.clone());
+    open_add_machine(&mut person);
     arms_and_answers_next(&mut person);
     person.sees(|this| this.sent.is_empty());
 
@@ -322,4 +338,150 @@ fn closing_trust_while_menu_open_restores_menu_focus_and_reopens_on_restrict(
     person.escapes();
     person.does(|this, _, cx| this.reopen_trust_prompt(cx));
     person.types_in(trust_restrict);
+}
+
+#[gpui::test]
+fn opening_a_menu_or_sheet_cancels_rename_and_keeps_keyboard_working(cx: &mut TestAppContext) {
+    use crate::rename::RenameTarget;
+
+    let start_rename = |person: &mut Person, typed: &'static str| {
+        person.does(|this, window, cx| {
+            this.sent.clear();
+            this.begin_rename(RenameTarget::Pane("t".into()), "t", window, cx);
+            let field = this.rename.as_ref().unwrap().field.clone();
+            field.update(cx, |f, cx| f.replace(typed, cx));
+        });
+    };
+    let cancelled = |this: &Workbench| {
+        let renamed = |c: &Command| matches!(c, Command::RenamePane { .. });
+        this.rename.is_none() && !this.sent.iter().any(renamed)
+    };
+
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    start_rename(&mut person, "renamed-menu");
+    person.opens(Menu::NewPane);
+    person.sees(cancelled);
+    goes_to_the_first_row(&mut person);
+    escape_closes_menu(&mut person);
+
+    start_rename(&mut person, "renamed-trust");
+    person.is_told(Event::Connected(undecided_snapshot()));
+    person.sees(cancelled);
+    person.types_in(trust_restrict);
+    person.keys("tab");
+    person.types_in(trust_allow);
+    escape_defers_trust(&mut person);
+
+    start_rename(&mut person, "renamed-prefs");
+    person.opens(Menu::Settings);
+    person.sees(cancelled);
+    person.leaves_prefs();
+}
+
+#[gpui::test]
+fn closing_quit_or_dismissing_menu_over_add_machine_or_pairing_restores_field_focus(
+    cx: &mut TestAppContext,
+) {
+    use soyeht_client::quit_rule::Quit;
+
+    let ask_quit = |person: &mut Person| {
+        person.does(|this, _, cx| {
+            this.quit.rule = Quit::Asking("unsaved".into());
+            cx.notify();
+        });
+        person.types_in(window_itself);
+    };
+
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    let target = open_add_machine(&mut person);
+
+    ask_quit(&mut person);
+    person.escapes();
+    person.sees(|this| this.quit.rule == Quit::Open);
+    person.types_in(|_, _| target.clone());
+
+    person.opens(Menu::NewPane);
+    person.does(|this, _, cx| this.dismiss_menu(cx));
+    person.types_in(|_, _| target);
+    person.escapes();
+
+    person.does(|this, _, cx| {
+        testing::tell_of_devices(this, cx);
+        testing::tell(this, vec![a_phone_asks("r1")], cx);
+        pairing_ui::open(this, cx);
+    });
+    person.types_in(code("r1"));
+    ask_quit(&mut person);
+    person.escapes();
+    person.types_in(code("r1"));
+}
+
+#[gpui::test]
+fn create_task_ignores_covered_folder_picker_and_new_task_form_behind_menu(
+    cx: &mut TestAppContext,
+) {
+    use crate::{
+        destination::Destination,
+        tasks_ui::{CreateAndDispatchTask, CreateTask, tests::open_and_fill_task},
+    };
+    use soyeht_protocol::FolderListResult;
+
+    let behind_menu = |person: &mut Person,
+                       dispatch: bool,
+                       still_open: fn(&Workbench) -> bool,
+                       after_escape: fn(&Workbench) -> bool| {
+        person.opens(Menu::NewPane);
+        person.presses(CreateTask);
+        if dispatch {
+            person.presses(CreateAndDispatchTask);
+        }
+        person.sees(|this| still_open(this) && this.sent.is_empty());
+        person.escapes();
+        person.presses(CreateTask);
+        person.sees(after_escape);
+    };
+
+    let workbench = testing::listing_window(cx);
+    let mut person = Person::at(workbench, cx);
+    person.does(|this, _, cx| {
+        this.choose_folder(cx);
+        let ticket = testing::last_ticket(this);
+        testing::tell(
+            this,
+            vec![Event::FolderListed {
+                ticket,
+                listing: FolderListResult {
+                    path: "/home/ana".into(),
+                    parent: Some("/home".into()),
+                    roots: None,
+                    folders: Vec::new(),
+                    truncated: false,
+                },
+            }],
+            cx,
+        );
+        this.sent.clear();
+    });
+    behind_menu(
+        &mut person,
+        false,
+        |this| this.folder_choice.is_some(),
+        |this| this.folder_choice.is_none(),
+    );
+
+    person.does(|this, _, cx| {
+        this.select_destination(Destination::Tasks, cx);
+        open_and_fill_task(this, cx);
+        this.sent.clear();
+    });
+    behind_menu(
+        &mut person,
+        true,
+        |this| this.tasks_ui.form_shown(),
+        |this| {
+            this.sent
+                .iter()
+                .any(|c| matches!(c, Command::CreateTask { .. }))
+        },
+    );
 }

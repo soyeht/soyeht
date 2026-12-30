@@ -275,6 +275,21 @@ impl Workbench {
         }
     }
 
+    fn restore_sheet_focus(
+        &mut self,
+        owned: Option<FocusHandle>,
+        extra: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if window
+            .focused(cx)
+            .is_none_or(|held| held == self.focus || owned.as_ref() == Some(&held) || extra)
+        {
+            self.focus_pane_or_window(cx);
+        }
+    }
+
     /// Holds keyboard focus on the frontmost modal sheet that owns all keys, restores focus when
     /// it closes, and settles Start form focus off a button that is no longer drawn.
     pub(crate) fn hold_sheet_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -289,6 +304,9 @@ impl Workbench {
         });
         if self.state.trust_prompt().is_none() {
             self.trust_keys = None;
+        }
+        if self.front_modal().is_some() || self.prefs_open() {
+            self.cancel_rename(cx);
         }
         match self.front_modal() {
             Some(Modal::Quit | Modal::Move | Modal::FolderPicker) => {
@@ -328,23 +346,17 @@ impl Workbench {
                 }
             }
             Some(Modal::AddMachine | Modal::Pairing) => {
-                self.sheet_holds_keys = false;
-                if on_sheet_button && self.field_request.is_none() {
-                    self.focus_pane_or_window(cx);
+                let restore = std::mem::take(&mut self.sheet_holds_keys);
+                let owned = self.menu_focus.take();
+                if (restore || on_sheet_button) && self.field_request.is_none() {
+                    self.restore_sheet_focus(owned, on_sheet_button, window, cx);
                 }
             }
             None => {
                 if std::mem::take(&mut self.sheet_holds_keys) {
                     let owned = self.menu_focus.take();
-                    let in_prefs = self.prefs.contains_focus(window, cx);
-                    if window.focused(cx).is_none_or(|held| {
-                        held == self.focus
-                            || owned.as_ref() == Some(&held)
-                            || on_sheet_button
-                            || in_prefs
-                    }) {
-                        self.focus_pane_or_window(cx);
-                    }
+                    let extra = on_sheet_button || self.prefs.contains_focus(window, cx);
+                    self.restore_sheet_focus(owned, extra, window, cx);
                 }
                 self.settle_start_keys(window, cx);
             }
