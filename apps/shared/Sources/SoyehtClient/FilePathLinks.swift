@@ -135,26 +135,37 @@ public enum FilePathLinks {
     }
   }
 
+  private static func isCharacterBoundary(_ index: String.Index, in text: String) -> Bool {
+    index == text.endIndex || text.index(before: text.index(after: index)) == index
+  }
+
+  static func matches(in text: String, dialect: FilePathDialect)
+    -> [(range: Range<String.Index>, reference: FilePathReference)]
+  {
+    guard let matcher = matcher(for: dialect) else { return [] }
+    let range = NSRange(text.startIndex..<text.endIndex, in: text)
+    return matcher.matches(in: text, range: range).prefix(ClientPolicy.capsFileLinks).compactMap {
+      guard let matchedRange = Range($0.range, in: text),
+        isCharacterBoundary(matchedRange.lowerBound, in: text),
+        isCharacterBoundary(matchedRange.upperBound, in: text),
+        let reference = FilePathReference.parse(String(text[matchedRange]), dialect: dialect)
+      else { return nil }
+      return (matchedRange, reference)
+    }
+  }
+
   public static func segments(in text: String, dialect: FilePathDialect)
     -> [FilePathTextSegment]
   {
-    guard let matcher = matcher(for: dialect) else { return [.plain(text)] }
-    let range = NSRange(text.startIndex..<text.endIndex, in: text)
-    let matches = matcher.matches(in: text, range: range).prefix(ClientPolicy.capsFileLinks)
-    guard !matches.isEmpty else { return [.plain(text)] }
+    let found = matches(in: text, dialect: dialect)
+    guard !found.isEmpty else { return [.plain(text)] }
     var result: [FilePathTextSegment] = []
     var cursor = text.startIndex
-    for match in matches {
-      guard let matchedRange = Range(match.range, in: text) else { continue }
+    for (matchedRange, reference) in found {
       if cursor < matchedRange.lowerBound {
         result.append(.plain(String(text[cursor..<matchedRange.lowerBound])))
       }
-      let label = String(text[matchedRange])
-      if let reference = FilePathReference.parse(label, dialect: dialect) {
-        result.append(.reference(label, reference))
-      } else {
-        result.append(.plain(label))
-      }
+      result.append(.reference(String(text[matchedRange]), reference))
       cursor = matchedRange.upperBound
     }
     if cursor < text.endIndex { result.append(.plain(String(text[cursor...]))) }
@@ -283,35 +294,37 @@ public struct FilePathText: View {
 
   private var attributedText: AttributedString {
     guard openFile.enabled || openWeb.enabled else { return base }
+    return Self.attributedText(base, dialect: openFile.dialect, linkWeb: openWeb.enabled)
+  }
+
+  static func attributedText(
+    _ base: AttributedString, dialect: FilePathDialect?, linkWeb: Bool
+  ) -> AttributedString {
     var result = base
-    var offset = 0
     let text = String(base.characters)
-    let segments =
-      openFile.dialect.map { FilePathLinks.segments(in: text, dialect: $0) } ?? [.plain(text)]
-    for segment in segments {
-      switch segment {
-      case .plain(let value):
-        if openWeb.enabled { linkWebAddresses(in: value, offset: offset, of: &result) }
-        offset += value.count
-      case .reference(let label, let reference):
-        link(offset..<(offset + label.count), to: Self.url(for: reference), in: &result)
-        offset += label.count
+    if let dialect {
+      for (range, reference) in FilePathLinks.matches(in: text, dialect: dialect) {
+        link(range, in: text, to: url(for: reference), of: &result)
+      }
+    }
+    if linkWeb {
+      for web in WebLinkRouting.links(in: text) {
+        link(web.range, in: text, to: web.url, of: &result)
       }
     }
     return result
   }
 
-  private func linkWebAddresses(in value: String, offset: Int, of result: inout AttributedString) {
-    for link in WebLinkRouting.links(in: value) {
-      let start = offset + value.distance(from: value.startIndex, to: link.range.lowerBound)
-      self.link(start..<(start + link.label.count), to: link.url, in: &result)
-    }
-  }
-
-  /// Links the characters in `span` unless the author already linked them.
-  private func link(_ span: Range<Int>, to url: URL?, in text: inout AttributedString) {
-    let start = text.index(text.startIndex, offsetByCharacters: span.lowerBound)
-    let end = text.index(start, offsetByCharacters: span.count)
+  /// Links `range` of `source` unless the author already linked those characters.
+  private static func link(
+    _ range: Range<String.Index>, in source: String, to url: URL?,
+    of text: inout AttributedString
+  ) {
+    let startOffset = source.unicodeScalars.distance(
+      from: source.startIndex, to: range.lowerBound)
+    let endOffset = source.unicodeScalars.distance(from: source.startIndex, to: range.upperBound)
+    let start = text.unicodeScalars.index(text.unicodeScalars.startIndex, offsetBy: startOffset)
+    let end = text.unicodeScalars.index(text.unicodeScalars.startIndex, offsetBy: endOffset)
     for run in text[start..<end].runs where run.link == nil {
       text[run.range].link = url
     }
