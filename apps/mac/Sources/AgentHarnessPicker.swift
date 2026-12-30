@@ -69,6 +69,9 @@ struct AgentHarnessPicker: View {
         .help("Rescan installed agents")
         .accessibilityLabel("Rescan installed agents")
       }
+      if contentState != .failed {
+        HarnessRefreshFailureRow(client: client, surface: .pane)
+      }
       if contentState == .loading {
         VStack(spacing: MacTheme.Space.x10) {
           ProgressView()

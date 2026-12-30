@@ -24,7 +24,7 @@ use serde_json::Value;
 use soyeht_protocol::{
     Device, DeviceKind, DevicePairPending, DevicePairRequestedEvent, DevicePairStartResult,
     DevicePairTailnetChangedEvent, DevicePairedEvent, DeviceRevokedEvent, EngineCapability,
-    ErrorKind, PairResultEvent, Pane, approval_code, limits, pairing_link,
+    EngineReachability, ErrorKind, PairResultEvent, Pane, approval_code, limits, pairing_link,
 };
 
 /// The window the engine opened for a phone to scan.
@@ -245,6 +245,8 @@ pub struct Pairing {
     notice: Vec<Device>,
     /// Why the notice could not be read or dismissed.
     notice_failure: Option<String>,
+    /// What the notification being applied asks for; its caller takes it at once.
+    pending: Option<Command>,
     tickets: u64,
 }
 
@@ -285,6 +287,11 @@ impl Pairing {
             self.phase = Phase::Interrupted;
             None
         }
+    }
+
+    /// Takes the command that a notification asked for.
+    pub fn take_command(&mut self) -> Option<Command> {
+        self.pending.take()
     }
 
     /// The engine refused a pairing because the tailnet changed, and waits for the person.
@@ -434,6 +441,16 @@ impl Pairing {
                 let result: PairResultEvent = serde_json::from_value(params)?;
                 self.denied(&result);
             }
+            EventName::EngineReachabilityChanged => {
+                let reachability: EngineReachability = serde_json::from_value(params)?;
+                if reachability.remote {
+                    if matches!(self.phase, Phase::Showing(_)) {
+                        self.pending = self.open(true);
+                    }
+                } else if let Phase::Showing(offer) = &mut self.phase {
+                    offer.problem = copy::reachability_problem(&reachability);
+                }
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -562,11 +579,13 @@ impl Pairing {
                 approved,
             } => {
                 self.requests.retain(|r| r.request_id != request_id);
-                // The person allowed it: the sheet has done its work, as the Mac's does.
+                // The person allowed it: the window is spent, so its code is never shown again.
                 if approved {
                     self.requests.retain(|r| !r.closed);
                     if self.requests.is_empty() && self.shown() {
                         self.phase = Phase::Closed;
+                    } else if matches!(self.phase, Phase::Showing(_)) {
+                        self.phase = Phase::Expired;
                     }
                 }
             }

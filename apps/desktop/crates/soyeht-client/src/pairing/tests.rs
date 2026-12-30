@@ -619,3 +619,103 @@ fn a_request_and_a_device_say_what_they_are_and_one_that_says_nothing_reads_as_b
     );
     assert_eq!(copy::with_kind(None, String::new()), "");
 }
+
+#[test]
+fn reachability_changes_warn_or_refresh_only_while_a_code_is_shown() {
+    let unreachable = json!({"remote": false, "reason": "loopback_only"});
+    let reachable = json!({"remote": true});
+    let expected =
+        copy::reachability_problem(&serde_json::from_value(unreachable.clone()).unwrap());
+
+    // While showing: remote false sets the problem text, remote true asks for a new window.
+    let mut pairing = adopted(true);
+    showing(&mut pairing, 1000.0);
+    assert!(
+        pairing
+            .notified(&EventName::EngineReachabilityChanged, unreachable.clone())
+            .unwrap()
+    );
+    assert_eq!(pairing.take_command(), None);
+    let Phase::Showing(shown) = pairing.phase() else {
+        panic!("still showing");
+    };
+    assert_eq!(shown.problem, expected);
+
+    // As the connection brings it: the window asks at once.
+    let mut state = crate::testing::connected(&[]);
+    state.pairing = pairing;
+    let effects = state.apply(crate::Event::Notification {
+        name: EventName::EngineReachabilityChanged,
+        params: reachable.clone(),
+    });
+    let [crate::state::Effect::Send(crate::commands::Command::Pairing(Command::Start { ticket }))] =
+        effects.as_slice()
+    else {
+        panic!("asks for a new window: {effects:?}");
+    };
+    let (ticket, mut pairing) = (*ticket, state.pairing);
+    assert_eq!(pairing.phase(), &Phase::Starting { ticket });
+    assert_eq!(pairing.take_command(), None);
+    assert!(ticket > 1);
+    // An answer for the previous attempt cannot replace the newer one.
+    pairing.apply(Event::Started {
+        ticket: ticket - 1,
+        offer: offer(500.0),
+    });
+    assert_eq!(pairing.phase(), &Phase::Starting { ticket });
+
+    // In every other phase nothing changes and no command is queued.
+    let closed = adopted(true);
+    let mut starting = adopted(true);
+    starting.open(true);
+    let mut expired = adopted(true);
+    showing(&mut expired, 10.0);
+    expired.tick(10.0);
+    let mut interrupted = adopted(true);
+    interrupted.open(false);
+    let mut refused = adopted(true);
+    let Some(Command::Start { ticket }) = refused.open(true) else {
+        panic!("asks");
+    };
+    refused.apply(Event::StartFailed {
+        ticket,
+        refusal: refusal(ErrorKind::ForbiddenRole, "no"),
+    });
+    for mut other in [closed, starting, expired, interrupted, refused] {
+        let before = other.phase().clone();
+        assert!(
+            other
+                .notified(&EventName::EngineReachabilityChanged, unreachable.clone())
+                .unwrap()
+        );
+        assert!(
+            other
+                .notified(&EventName::EngineReachabilityChanged, reachable.clone())
+                .unwrap()
+        );
+        assert_eq!(other.phase(), &before);
+        assert_eq!(other.take_command(), None);
+    }
+}
+
+#[test]
+fn approving_one_of_two_requests_expires_the_shown_code_until_the_last_is_decided() {
+    let mut pairing = two_requests();
+    pairing.apply(Event::Decided {
+        request_id: "r1".to_owned(),
+        approved: true,
+    });
+    assert_eq!(pairing.requests().len(), 1);
+    assert_eq!(pairing.requests()[0].request_id, "r2");
+    assert!(pairing.shown());
+    assert_eq!(pairing.phase(), &Phase::Expired);
+    assert!(!pairing.counting());
+    assert_eq!(pairing.remaining(500.0), None);
+
+    pairing.apply(Event::Decided {
+        request_id: "r2".to_owned(),
+        approved: true,
+    });
+    assert!(pairing.requests().is_empty());
+    assert_eq!(pairing.phase(), &Phase::Closed);
+}

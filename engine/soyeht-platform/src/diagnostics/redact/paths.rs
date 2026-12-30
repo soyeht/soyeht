@@ -21,10 +21,36 @@ fn starts_token(c: char) -> bool {
         )
 }
 
-/// Whether the text before `index` is a JSON escape of a line break or a tab (`\n`, `\t`, `\r`,
-/// written as a backslash and a letter), which ends a line of text as a blank does.
-fn after_escape(chars: &[char], index: usize) -> bool {
-    index >= 2 && chars[index - 2] == '\\' && matches!(chars[index - 1], 'n' | 't' | 'r')
+/// Whether `chars[index]` is the backslash of a JSON escape.
+fn is_escape(chars: &[char], index: usize) -> bool {
+    chars[index] == '\\' && super::is_escape(chars.iter().take(index + 2).copied())
+}
+
+fn url_scheme_len(chars: &[char], start: usize) -> Option<usize> {
+    let letters = chars[start..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+        .count();
+    (letters > 0 && chars[start + letters..].starts_with(&[':', '/', '/'])).then_some(letters)
+}
+
+/// Whether a name follows the backslashes, as in `\\server`, and not the quote they escape.
+fn starts_name_after_slashes(chars: &[char]) -> bool {
+    let after = chars.iter().find(|c| **c != '\\');
+    after.is_some_and(|c| !c.is_whitespace() && !matches!(c, '"' | '\''))
+}
+
+fn is_absolute(chars: &[char], start: usize) -> bool {
+    let Some(&first) = chars.get(start) else {
+        return false;
+    };
+    let next = chars.get(start + 1).copied();
+    (first == '/' && next.is_some_and(|c| !c.is_whitespace() && c != '"'))
+        || (first == '~' && next.is_some_and(is_separator))
+        || (first == '\\' && next == Some('\\') && starts_name_after_slashes(&chars[start..]))
+        || (first.is_ascii_alphabetic()
+            && next == Some(':')
+            && chars.get(start + 2).copied().is_some_and(is_separator))
 }
 
 fn is_separator(c: char) -> bool {
@@ -71,54 +97,71 @@ fn quoted_end(chars: &[char], from: usize, quote: char) -> usize {
 
 /// Where a link or a path that starts at `start` ends, and what it was.
 fn token_at(chars: &[char], start: usize) -> Option<(usize, &'static str)> {
-    let first = chars[start];
-    let next = chars.get(start + 1).copied();
     let quote = (start > 0 && matches!(chars[start - 1], '"' | '\'')).then(|| chars[start - 1]);
-    // A JSON escape of a line break ends a token as a blank does.
-    let token_end = |from: usize| {
+    let raw_end = |from: usize| {
         (from..chars.len())
-            .find(|index| {
-                ends_token(chars[*index])
-                    || (chars[*index] == '\\'
-                        && chars
-                            .get(index + 1)
-                            .is_some_and(|c| matches!(c, 'n' | 't' | 'r')))
-            })
+            .find(|index| ends_token(chars[*index]))
             .unwrap_or(chars.len())
     };
-    let letters = chars[start..]
-        .iter()
-        .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
-        .count();
-    if letters > 0 && chars[start + letters..].starts_with(&[':', '/', '/']) {
-        return Some((token_end(start + letters), URL));
+    let esc_end = |from: usize| {
+        (from..chars.len())
+            .find(|index| ends_token(chars[*index]) || is_escape(chars, *index))
+            .unwrap_or(chars.len())
+    };
+    if let Some(letters) = url_scheme_len(chars, start) {
+        let is_file = letters == 4
+            && chars[start..start + 4]
+                .iter()
+                .zip(['f', 'i', 'l', 'e'])
+                .all(|(a, b)| a.eq_ignore_ascii_case(&b));
+        let end = if is_file {
+            let body = start + letters + 3;
+            match quote {
+                Some(quote) => quoted_end(chars, body, quote),
+                None => absolute_end(chars, body),
+            }
+        } else {
+            esc_end(start + letters)
+        };
+        return Some((end, URL));
     }
-    let absolute = (first == '/' && next.is_some_and(|c| !c.is_whitespace() && c != '"'))
-        || (first == '~' && next.is_some_and(is_separator))
-        || (first == '\\' && next == Some('\\'))
-        || (first.is_ascii_alphabetic()
-            && next == Some(':')
-            && chars.get(start + 2).copied().is_some_and(is_separator));
-    if absolute {
+    if is_absolute(chars, start) {
         let end = match quote {
             Some(quote) => quoted_end(chars, start + 1, quote),
             None => absolute_end(chars, start + 1),
         };
         return Some((end, PATH));
     }
-    let end = token_end(start);
+    // A `\n`, `\t` or `\r` inside a Windows path (`work\notes\x.txt`) is a folder, and one before an
+    // absolute path or a link (`msg\r\nC:\Users`) is the end of a line.
+    let full = raw_end(start);
+    let next_path = (start..full).find(|index| {
+        let after = index + 2;
+        chars[*index] == '\\'
+            && super::after_escape(chars.iter().take(after).copied())
+            && (is_absolute(chars, after) || url_scheme_len(chars, after).is_some())
+    });
+    let whole = next_path.unwrap_or(full);
+    let has_folder = (start..whole).any(|i| chars[i] == '\\' && !is_escape(chars, i));
+    let end = if has_folder { whole } else { esc_end(start) };
     let token = &chars[start..end];
-    let separators = token.iter().filter(|c| is_separator(**c)).count();
+    let separators = token
+        .iter()
+        .enumerate()
+        .filter(|(i, c)| is_separator(**c) && (*i == 0 || !is_separator(token[*i - 1])))
+        .count();
     let relative = separators >= 2
         && token.iter().any(|c| c.is_alphabetic())
-        && !is_separator(first)
+        && !is_separator(chars[start])
         && !token.iter().any(|c| matches!(c, '<' | '{' | '='));
     relative.then_some((end, PATH))
 }
 
 pub(super) fn without_paths(text: &str) -> String {
     super::replace_spans(text, |chars, index| {
-        let boundary = index == 0 || starts_token(chars[index - 1]) || after_escape(chars, index);
+        let boundary = index == 0
+            || starts_token(chars[index - 1])
+            || super::after_escape(chars[..index].iter().copied());
         boundary.then(|| token_at(chars, index)).flatten()
     })
 }

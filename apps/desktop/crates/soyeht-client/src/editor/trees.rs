@@ -4,7 +4,7 @@
 
 use super::{
     commands::EditorCommand,
-    tree::{Key, ProjectTree, Row},
+    tree::{Key, ProjectTree, ROOT, Row},
 };
 use crate::{Command, Effect};
 use soyeht_protocol::ProjectTreeListResult;
@@ -14,9 +14,16 @@ struct Tree {
     tree: ProjectTree,
     /// The folders asked for in `view` and not answered yet.
     loading: HashSet<String>,
+    /// Folders that changed while their listing was on its way and need one more listing.
+    stale: HashSet<String>,
     view: u64,
     /// The folders the engine was last told to watch on this connection.
     watched: Option<Vec<String>>,
+    /// The root could not be listed. The panel syncs at every draw, so it is not asked for again
+    /// before something changed or the person did something.
+    root_failed: bool,
+    /// The engine refused the folders to watch: told again after the next listing, or as above.
+    watch_failed: bool,
 }
 
 #[derive(Default)]
@@ -33,9 +40,26 @@ impl Tree {
         Self {
             tree: ProjectTree::default(),
             loading: HashSet::new(),
+            stale: HashSet::new(),
             view: 0,
             watched: None,
+            root_failed: false,
+            watch_failed: false,
         }
+    }
+
+    fn reset(&mut self) {
+        self.view += 1;
+        self.loading.clear();
+        self.stale.clear();
+        self.watched = None;
+        self.retry();
+    }
+
+    /// What failed is asked for again by the next `sync`.
+    fn retry(&mut self) {
+        self.root_failed = false;
+        self.watch_failed = false;
     }
 
     /// Asks for each of `paths` that is not on its way already.
@@ -58,7 +82,14 @@ impl Tree {
     /// Asks for every open folder that has no listing, and when none is on its way, tells the
     /// engine which folders to watch.
     fn sync(&mut self, workspace_id: &str) -> Vec<Effect> {
-        let mut effects = self.ask(workspace_id, self.tree.directories_to_load());
+        let mut to_load = self.tree.directories_to_load();
+        if self.root_failed {
+            to_load.retain(|path| path != ROOT);
+        }
+        let mut effects = self.ask(workspace_id, to_load);
+        if self.watch_failed || (self.root_failed && self.watched.is_none()) {
+            return effects;
+        }
         let watched = self.tree.watched_directories();
         if self.loading.is_empty() && self.watched.as_ref() != Some(&watched) {
             self.watched = Some(watched.clone());
@@ -101,12 +132,15 @@ impl ProjectTrees {
     }
 
     pub fn select(&mut self, workspace_id: &str, path: &str) {
-        self.tree(workspace_id).tree.selection = Some(path.to_owned());
+        let known = self.tree(workspace_id);
+        known.retry();
+        known.tree.selection = Some(path.to_owned());
     }
 
     /// Opens or closes a folder, and selects it.
     pub fn toggle(&mut self, workspace_id: &str, path: &str) -> Vec<Effect> {
         let known = self.tree(workspace_id);
+        known.retry();
         known.tree.selection = Some(path.to_owned());
         known.tree.toggle(path);
         known.sync(workspace_id)
@@ -114,6 +148,7 @@ impl ProjectTrees {
 
     pub fn key(&mut self, workspace_id: &str, key: Key) -> Vec<Effect> {
         let known = self.tree(workspace_id);
+        known.retry();
         known.tree.handle(key);
         known.sync(workspace_id)
     }
@@ -122,15 +157,14 @@ impl ProjectTrees {
         let known = self.tree(workspace_id);
         let show = !known.tree.show_ignored();
         known.tree.set_show_ignored(show);
-        known.view += 1;
-        known.loading.clear();
-        known.watched = None;
+        known.reset();
         known.sync(workspace_id)
     }
 
     /// Opens the folders above `path` and selects it.
     pub fn reveal(&mut self, workspace_id: &str, path: &str) -> Vec<Effect> {
         let known = self.tree(workspace_id);
+        known.retry();
         known.tree.reveal(path);
         known.sync(workspace_id)
     }
@@ -147,13 +181,25 @@ impl ProjectTrees {
             },
         };
         known.loading.remove(&listing.path);
-        if known.tree.wants(&listing.path) {
+        known.watch_failed = false;
+        if listing.path == ROOT {
+            known.root_failed = false;
+        }
+        let wanted = known.tree.wants(&listing.path);
+        if wanted {
             known.tree.apply(listing);
         }
-        known.sync(&listing.workspace_id)
+        let mut effects = if known.stale.remove(&listing.path) && wanted {
+            known.ask(&listing.workspace_id, vec![listing.path.clone()])
+        } else {
+            Vec::new()
+        };
+        effects.extend(known.sync(&listing.workspace_id));
+        effects
     }
 
-    /// A folder could not be listed. One that vanished before it was listed simply closes.
+    /// A folder could not be listed. One that vanished before it was listed simply closes; a root
+    /// that could not be read waits instead of retrying at once.
     pub fn list_failed(&mut self, workspace_id: &str, path: &str, view: u64) -> Vec<Effect> {
         let Some(known) = self.trees.get_mut(workspace_id) else {
             return Vec::new();
@@ -162,8 +208,21 @@ impl ProjectTrees {
             return Vec::new();
         }
         known.loading.remove(path);
+        known.stale.remove(path);
+        if path == ROOT {
+            known.root_failed = true;
+            return Vec::new();
+        }
         known.tree.collapse(path);
         known.sync(workspace_id)
+    }
+
+    /// The engine refused the folders to watch, so it watches none of the new ones.
+    pub fn watch_failed(&mut self, workspace_id: &str) {
+        if let Some(known) = self.trees.get_mut(workspace_id) {
+            known.watched = None;
+            known.watch_failed = true;
+        }
     }
 
     /// The engine reported folders changed on disk: the ones on screen are listed again.
@@ -171,8 +230,19 @@ impl ProjectTrees {
         let Some(known) = self.trees.get_mut(workspace_id) else {
             return Vec::new();
         };
+        for path in paths {
+            if known.loading.contains(path) {
+                known.stale.insert(path.clone());
+            }
+        }
         let mut watched = known.tree.watched_directories();
         watched.retain(|path| paths.contains(path));
+        if known.root_failed && paths.iter().any(|path| path == ROOT) {
+            known.root_failed = false;
+            if !watched.iter().any(|path| path == ROOT) {
+                watched.push(ROOT.to_owned());
+            }
+        }
         known.ask(workspace_id, watched)
     }
 
@@ -180,9 +250,7 @@ impl ProjectTrees {
     pub fn reconnect(&mut self) -> Vec<Effect> {
         let mut effects = Vec::new();
         for (workspace_id, known) in &mut self.trees {
-            known.view += 1;
-            known.loading.clear();
-            known.watched = None;
+            known.reset();
             known.tree.forget_listings();
             effects.extend(known.sync(workspace_id));
         }
@@ -346,5 +414,58 @@ mod tests {
         trees.toggle("w", "gone");
         trees.list_failed("w", "gone", 0);
         assert!(trees.rows("w").iter().all(|row| !row.expanded));
+    }
+
+    #[test]
+    fn a_failed_root_listing_does_not_retry_until_prompted() {
+        let mut trees = ProjectTrees::default();
+        assert_eq!(commands(trees.sync("w")), [list("", false, 0)]);
+        assert!(commands(trees.list_failed("w", "", 0)).is_empty());
+        assert!(commands(trees.sync("w")).is_empty());
+        assert_eq!(
+            commands(trees.changed("w", &[String::new()])),
+            [list("", false, 0)]
+        );
+        assert!(commands(trees.list_failed("w", "", 0)).is_empty());
+        assert_eq!(commands(trees.toggle_ignored("w")), [list("", true, 1)]);
+        assert!(commands(trees.list_failed("w", "", 1)).is_empty());
+        assert_eq!(commands(trees.reconnect()), [list("", true, 2)]);
+        assert!(commands(trees.list_failed("w", "", 2)).is_empty());
+        assert_eq!(commands(trees.reveal("w", "a.rs")), [list("", true, 2)]);
+    }
+
+    #[test]
+    fn a_change_while_listing_relists_once_when_it_arrives() {
+        let mut trees = ProjectTrees::default();
+        trees.sync("w");
+        trees.listed(&listing("", &[("a.rs", false)]), Some(0));
+        let root = [String::new()];
+        assert_eq!(commands(trees.changed("w", &root)), [list("", false, 0)]);
+        assert!(commands(trees.changed("w", &root)).is_empty());
+        assert!(commands(trees.changed("w", &root)).is_empty());
+        assert_eq!(
+            commands(trees.listed(&listing("", &[("b.rs", false)]), Some(0))),
+            [list("", false, 0)]
+        );
+        assert!(commands(trees.listed(&listing("", &[("c.rs", false)]), Some(0))).is_empty());
+    }
+
+    #[test]
+    fn a_failed_watch_is_told_again_after_a_listing_and_not_at_every_draw() {
+        let mut trees = ProjectTrees::default();
+        trees.sync("w");
+        assert_eq!(
+            commands(trees.listed(&listing("", &[("a.rs", false)]), Some(0))),
+            [watch(&[""])]
+        );
+        trees.watch_failed("w");
+        assert!(commands(trees.sync("w")).is_empty());
+        assert_eq!(
+            commands(trees.listed(&listing("", &[("b.rs", false)]), Some(0))),
+            [watch(&[""])]
+        );
+        trees.watch_failed("w");
+        trees.select("w", "b.rs");
+        assert_eq!(commands(trees.sync("w")), [watch(&[""])]);
     }
 }

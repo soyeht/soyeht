@@ -155,7 +155,11 @@ impl ProjectTree {
             .get(&listing.path)
             .into_iter()
             .flatten()
-            .filter(|old| !nodes.iter().any(|node| node.path == old.path))
+            .filter(|old| {
+                !nodes
+                    .iter()
+                    .any(|node| node.path == old.path && (!old.is_directory || node.is_directory))
+            })
             .map(|old| old.path.clone())
             .collect();
         for path in gone {
@@ -341,6 +345,16 @@ mod tests {
         assert_eq!(tree.selection, None);
         assert_eq!(tree.directories_to_load(), Vec::<String>::new());
         assert!(!tree.watched_directories().contains(&"src/ui".to_owned()));
+    }
+
+    #[test]
+    fn a_folder_replaced_by_a_file_is_forgotten() {
+        let mut tree = loaded();
+        tree.selection = Some("src/lib.rs".into());
+        tree.apply(&listing("", &[("src", false), ("README.md", false)]));
+        assert_eq!(paths(&tree), ["src", "README.md"]);
+        assert_eq!(tree.selection, None);
+        assert_eq!(tree.watched_directories(), [ROOT]);
     }
 
     #[test]

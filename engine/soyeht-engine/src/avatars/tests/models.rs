@@ -6,7 +6,11 @@ use super::*;
 use crate::avatar_builder::{
     AvatarBuilder, BuildJob, Built, Framed, FramesJob, Installed, ModelState, Step,
 };
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 
 /// A program that lists the runtime and the two face models, installs them, or fails with a kind.
 struct StandIn {
@@ -286,4 +290,44 @@ fn a_status_read_while_an_install_started_and_ended_is_read_again() {
             .is_active(crate::avatars::models::JOB_KEY)
     );
     assert!(matches!(applies(&mut rig.core), Ok(Outcome::Offload(_))));
+}
+
+#[tokio::test]
+async fn an_install_that_cannot_start_refuses_as_busy_and_publishes_nothing() {
+    let mut rig = Rig::new();
+    rig.core.background = crate::offload::Background::default();
+    rig.installs_with(StandIn::new(None));
+    let key = crate::avatars::models::JOB_KEY;
+    let applied = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&applied);
+    rig.core
+        .spawn_background(
+            key.to_owned(),
+            || Ok(()),
+            move |_, _| {
+                flag.store(true, Ordering::Release);
+                Err(errors::internal("hold back"))
+            },
+        )
+        .unwrap();
+    for _ in 0..500 {
+        rig.core.apply_background();
+        if applied.load(Ordering::Acquire) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(applied.load(Ordering::Acquire));
+    assert!(!rig.core.background.is_active(key));
+    assert!(!rig.core.background.accepts(key));
+    let mut receiver = super::build::watching(&mut rig);
+    let refused = rig.call("avatar.models.install", json!({}));
+    assert_eq!(kind(&refused), ErrorKind::PaneBusy);
+    let events: Vec<_> = super::build::heard(&mut receiver)
+        .await
+        .into_iter()
+        .filter(|(method, _)| method.starts_with("avatar.models."))
+        .collect();
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(rig.models()["installing"], false);
 }

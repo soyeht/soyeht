@@ -81,7 +81,9 @@ public struct EditorProjectTree: Equatable, Sendable {
         name: $0.name, path: $0.path, isDirectory: $0.kind == .directory, ignored: $0.ignored)
     }
     let kept = Set(nodes.map(\.path))
-    for old in children[listing.path] ?? [] where !kept.contains(old.path) {
+    let folders = Set(nodes.filter(\.isDirectory).map(\.path))
+    for old in children[listing.path] ?? []
+    where !kept.contains(old.path) || (old.isDirectory && !folders.contains(old.path)) {
       forget(old.path)
     }
     children[listing.path] = nodes
