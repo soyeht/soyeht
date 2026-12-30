@@ -274,9 +274,8 @@ fn announce(rig: &mut Rig, pane: &str, model: &str, effort: &str) {
     rig.core.agents.get_mut(pane).unwrap().state.options = options;
 }
 
-#[test]
-fn a_changed_model_and_effort_are_both_asked_for_in_one_change() {
-    use soyeht_protocol::ConfigValue::V0;
+/// A pane on "a" and "a" whose avatar asks for "b" and "b": both wait for the pane to be idle.
+fn asked_for_both() -> (Rig, Avatar, String, String) {
     let (mut rig, avatar, workspace) = project();
     let pane = started(&mut rig, &workspace, &avatar);
     announce(&mut rig, &pane, "a", "a");
@@ -285,25 +284,57 @@ fn a_changed_model_and_effort_are_both_asked_for_in_one_change() {
         .assign(&workspace, &avatar.avatar_id, "1", wanted)
         .unwrap();
     assert_eq!(pane_of(&changed), pane);
-    let state = rig.core.agent_state(&pane).unwrap();
-    // Both wait for the pane to be idle, and the engine applies them one at a time.
-    assert_eq!(state.requested_options["model"], V0("b".into()));
-    assert_eq!(state.requested_options["effort"], V0("b".into()));
+    assert_eq!(waiting(&rig, &pane), json!({"model": "b", "effort": "b"}));
+    (rig, avatar, workspace, pane)
+}
+
+/// The options that wait for the pane to be idle.
+fn waiting(rig: &Rig, pane: &str) -> serde_json::Value {
+    json!(rig.core.agent_state(pane).unwrap().requested_options)
+}
+
+#[test]
+fn a_changed_model_and_effort_are_both_asked_for_in_one_change() {
+    let (mut rig, avatar, workspace, pane) = asked_for_both();
+    let state = &mut rig.core.agents.get_mut(&pane).unwrap().state;
+    // The engine applies them one at a time.
     assert!(state.operation.is_none() && state.needs_configuration());
     // What the session has already is not asked for again.
-    rig.core
-        .agents
-        .get_mut(&pane)
-        .unwrap()
-        .state
-        .requested_options
-        .clear();
+    state.requested_options.clear();
     let same = json!({"model": "a", "effort": "b"});
     rig.assign(&workspace, &avatar.avatar_id, "2", same)
         .unwrap();
+    assert_eq!(waiting(&rig, &pane), json!({"effort": "b"}));
+}
+
+#[test]
+fn reverting_model_or_effort_to_current_or_none_clears_the_waiting_request() {
+    use soyeht_protocol::ConfigValue::V0;
+    let (mut rig, avatar, workspace, pane) = asked_for_both();
+    // Choosing the current model again drops the waiting model, and choosing none the effort too.
+    for (key, chosen, left) in [
+        (
+            "2",
+            json!({"model": "a", "effort": "b"}),
+            json!({"effort": "b"}),
+        ),
+        ("3", json!({}), json!({})),
+    ] {
+        rig.assign(&workspace, &avatar.avatar_id, key, chosen)
+            .unwrap();
+        assert_eq!(waiting(&rig, &pane), left);
+    }
     let state = rig.core.agent_state(&pane).unwrap();
-    assert!(!state.requested_options.contains_key("model"));
-    assert_eq!(state.requested_options["effort"], V0("b".into()));
+    assert!(!state.needs_configuration());
+    // What the person chose in the pane is not the avatar's to forget.
+    let state = &mut rig.core.agents.get_mut(&pane).unwrap().state;
+    let chosen = state
+        .requested_options
+        .insert("model".into(), V0("b".into()));
+    assert!(chosen.is_none());
+    rig.assign(&workspace, &avatar.avatar_id, "4", json!({}))
+        .unwrap();
+    assert_eq!(waiting(&rig, &pane), json!({"model": "b"}));
 }
 
 #[test]
