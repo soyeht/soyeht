@@ -308,3 +308,10 @@ private func pane(_ id: String, agent: AgentSession?, state: PaneState = .idle) 
 
   await answer()
 }
+
+@MainActor @Test func signingOutClearsAPriorSignInFailure() {
+  let client = EngineClient(socket: "/tmp/sn-agent-account-signout/engine.sock")
+  client.agentPanes["pane-agent", default: AgentPaneView()].signInFailure = "Sign-in was cancelled."
+  client.signOutAgent("pane-agent")
+  #expect(client.agentPanes["pane-agent"]?.signInFailure == nil)
+}

@@ -64,6 +64,26 @@ func appBarVisibilityPersistsWithoutPersistingTheSelectedView() {
   #expect(client.workspaces[1].name == "Renamed")
 }
 
+@Test @MainActor func aClosedWorkspaceIsNotPutBackByALateUpdate() {
+  let client = EngineClient(socket: "/tmp/sn-closed-workspace/engine.sock")
+  client.upsertWorkspace(workspace("w1", name: "App"))
+  client.applyWorkspaceClosed(.object(["workspaceId": .string("w1")]))
+  client.upsertWorkspace(workspace("w1", name: "Renamed"))
+  #expect(client.workspaces.isEmpty)
+}
+
+/// The workspace went while the engine renamed it: the answer finds a list without it.
+@Test @MainActor func theAnswerToARenameDoesNotPutBackAWorkspaceThatWent() async throws {
+  let client = EngineClient(socket: "/tmp/sn-renamed-workspace/engine.sock")
+  client.upsertWorkspace(workspace("w1", name: "App"))
+  client.requestStub = { _, _ in
+    client.applyWorkspaceClosed(.object(["workspaceId": .string("w1")]))
+    return try .object(["workspace": .encoded(workspace("w1", name: "Renamed"))])
+  }
+  try await client.renameWorkspace("w1", to: "Renamed")
+  #expect(client.workspaces.isEmpty)
+}
+
 private func workspace(_ workspaceId: String, name: String) -> Workspace {
   Workspace(workspaceId: workspaceId, name: name, path: "/\(workspaceId)", layout: .object([:]))
 }

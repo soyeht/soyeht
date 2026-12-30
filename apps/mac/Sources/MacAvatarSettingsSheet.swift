@@ -16,11 +16,11 @@ private struct MacAvatarSettingsHost: ViewModifier {
       .appSheet(
         isPresented: Binding(get: { workspaceId != nil }, set: { if !$0 { workspaceId = nil } })
       ) {
-        if let workspaceId {
+        if let id = workspaceId {
           AvatarSettingsSheet(
-            client: client, workspaceId: workspaceId, style: MacTheme.agentConversation
+            client: client, workspaceId: id, style: MacTheme.agentConversation
           ) {
-            self.workspaceId = nil
+            if self.workspaceId == id { self.workspaceId = nil }
           }
           .macSheetSurface(.avatarSettings)
         }

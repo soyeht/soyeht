@@ -272,7 +272,9 @@ import SoyehtWatchRelay
     if let hearing = row(of: hearingRows, draft.hearingProvider), !hearing.isUsable {
       return .hearingNotReady
     }
-    if let voice = row(of: voiceRows, draft.voiceProvider), !voice.isUsable {
+    if let voice = row(of: voiceRows, draft.voiceProvider),
+      !voice.isUsable || draft.voiceId.isEmpty
+    {
       return .voiceNotReady
     }
     return nil

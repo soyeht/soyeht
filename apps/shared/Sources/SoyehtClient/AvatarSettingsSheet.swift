@@ -19,7 +19,7 @@ public struct AvatarSettingsSheet: View {
 
   public var body: some View {
     AvatarSettingsScreen(model: model, style: style, close: close)
-      .interactiveDismissDisabled(model.hasChanges)
-      .closesOnEscape(close)
+      .interactiveDismissDisabled(model.hasChanges || model.isSaving)
+      .closesOnEscape { if !model.isSaving { close() } }
   }
 }

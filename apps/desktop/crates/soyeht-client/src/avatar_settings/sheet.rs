@@ -278,7 +278,7 @@ impl Sheet {
         if facts
             .choices
             .voice_option(&self.draft.voice_provider)
-            .is_some_and(|option| !option.row.is_usable())
+            .is_some_and(|option| !option.row.is_usable() || self.draft.voice_id.is_empty())
         {
             return Some(Blocker::VoiceNotReady);
         }

@@ -329,7 +329,7 @@ impl StorePort for MemoryStore {
     }
 }
 
-/// Fails the first `failures` times it has to make a worktree.
+/// Fails the first `failures` times it has to make or to find a worktree.
 pub struct Worktrees {
     pub failures: u32,
 }
@@ -350,8 +350,9 @@ impl WorktreePort for Worktrees {
         unreachable!("a dispatch receives nothing")
     }
 
-    fn locate(&mut self, _: &Path, _: &str) -> errors::Result<Option<PathBuf>> {
-        unreachable!("a dispatch does not ask")
+    fn locate(&mut self, repository: &Path, branch: &str) -> errors::Result<Option<PathBuf>> {
+        let made = self.prepare(repository, branch)?;
+        Ok(Some(made.path.into()))
     }
 
     fn clean(&mut self, _: &Path, _: &Path, _: &str) -> errors::Result<CleanOutcome> {

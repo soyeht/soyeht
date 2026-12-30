@@ -295,20 +295,27 @@ pub fn apply_complete(task: &Task, params: &TaskCompleteParams) -> Result<Task> 
 }
 
 pub fn apply_review_return(task: &Task, params: &TaskCompleteParams) -> Result<Task> {
-    if task.state != TaskState::InReview || task.owner_pane_id.is_none() {
+    if task.state != TaskState::InReview {
         return Err(errors::transition_refused(
-            "Only an owned task in review can be returned",
+            "Only a task in review can be returned",
         ));
     }
     required_text(&params.summary, "summary")?;
     let mut updated = task.clone();
-    updated.state = TaskState::InProgress;
+    updated.version = next_version(task)?;
     updated.summary = Some(params.summary.clone());
     updated.contract_changes = Some(params.contract_changes.clone());
     updated.out_of_scope_edits = Some(params.out_of_scope_edits.clone());
-    updated.review_badge = Some(soyeht_protocol::TaskReviewBadge::YourTurn);
-    updated.version = next_version(task)?;
-    updated.phrase = "review requested changes".into();
+    if task.owner_pane_id.is_some() {
+        updated.state = TaskState::InProgress;
+        updated.review_badge = Some(soyeht_protocol::TaskReviewBadge::YourTurn);
+        updated.phrase = "review requested changes".into();
+    } else {
+        updated.state = TaskState::Todo;
+        updated.race_id = None;
+        updated.review_badge = None;
+        updated.phrase = phrase(&updated, &PhraseFacts::default());
+    }
     Ok(updated)
 }
 
