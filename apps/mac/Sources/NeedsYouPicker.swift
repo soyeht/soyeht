@@ -69,6 +69,7 @@ struct NeedsYouPicker: View {
             filter == option ? MacTheme.hover : .clear,
             in: RoundedRectangle(cornerRadius: DesignTokens.Menu.rowRadius)
           )
+          .accessibilityAddTraits(filter == option ? .isSelected : [])
           .accessibilityIdentifier("needs-you-filter-\(option.rawValue)")
       }
       Text("esc").font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .semibold))

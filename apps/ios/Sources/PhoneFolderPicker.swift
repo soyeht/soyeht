@@ -112,6 +112,7 @@ struct PhoneFolderPicker: View {
       } footer: {
         if let problem {
           Text(problem.explanation).foregroundStyle(PhonePalette.danger)
+            .announced(problem.explanation)
         } else {
           Text("The computer checks that the folder exists.")
         }

@@ -640,3 +640,33 @@ func speechGoesToTheWatchThatSpokeLastAndAnotherSessionOfTheSameWatchReplacesThe
   #expect(bench.host.cancels == 0)
   #expect(bench.relay.peers["s1"]?.speech.unplayed.isEmpty == true)
 }
+
+@MainActor @Test func attachingAnotherClientResetsStateAndRefreshDropsClosedNotices() async throws {
+  let bench = Bench()
+  _ = try await bench.hello()
+  bench.relay.notices = ["w": "still open", "gone": "was closed"]
+  bench.relay.refresh()
+  #expect(bench.relay.notices == ["w": "still open"])
+
+  let first = EngineClient(socket: "/tmp/watch-relay-1.sock")
+  let second = EngineClient(socket: "/tmp/watch-relay-2.sock")
+  bench.relay.attach(first)
+  _ = try await bench.hello()
+  bench.relay.notices["w"] = "err"
+  bench.relay.outcomes["watch-1/prompt"] = WatchRecent()
+  bench.relay.outcomeScopes = ["watch-1/prompt"]
+  bench.relay.lastSelected.store("w", for: "watch-1")
+  bench.relay.lastStates["w"] = WatchState(workspaceId: "w", working: false)
+
+  let armed = bench.relay.armed
+  bench.relay.attach(first)
+  #expect(bench.relay.armed == armed && bench.relay.peers.count == 1)
+  #expect(bench.relay.notices["w"] == "err")
+  #expect(bench.relay.lastSelected.value(for: "watch-1") == "w")
+
+  bench.relay.attach(second)
+  #expect(bench.relay.peers.isEmpty && bench.relay.feeds.isEmpty)
+  #expect(bench.relay.notices.isEmpty && bench.relay.outcomes.isEmpty)
+  #expect(bench.relay.outcomeScopes.isEmpty && bench.relay.lastStates.isEmpty)
+  #expect(bench.relay.lastSelected.value(for: "watch-1") == nil)
+}
