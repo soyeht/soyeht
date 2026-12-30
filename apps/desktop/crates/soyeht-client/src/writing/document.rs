@@ -5,7 +5,7 @@
 
 use crate::editor::{
     page::{Page, position},
-    text::column_at,
+    text::{byte_at, column_at},
 };
 use crate::text_input::floor_boundary;
 use soyeht_protocol::{TextPosition, TextRange};
@@ -33,6 +33,24 @@ pub fn position_of(text: &str, from_line: u32, at: usize) -> TextPosition {
         from_line.saturating_add(u32::try_from(breaks).unwrap_or(u32::MAX)),
         column_at(&text[line_start..], at - line_start),
     )
+}
+
+/// The byte of `text` at a place, which is the end of the text for a place past it.
+pub fn offset_of(text: &str, from_line: u32, at: &TextPosition) -> usize {
+    let Some(skipped) = at.line.checked_sub(from_line) else {
+        return 0;
+    };
+    let mut start = 0;
+    for _ in 0..skipped {
+        match text[start..].find('\n') {
+            Some(found) => start += found + 1,
+            None => return text.len(),
+        }
+    }
+    let end = text[start..]
+        .find('\n')
+        .map_or(text.len(), |found| start + found);
+    start + byte_at(&text[start..end], at.column)
 }
 
 /// The line (from 0) that byte `at` of `text` is on, or `None` when `at` is past the text or
@@ -113,25 +131,6 @@ pub fn change_between(before: &str, after: &str, from_line: u32) -> Option<Chang
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::editor::text::byte_at;
-
-    /// The byte of `text` at a place, which is the end of the text for a place past it.
-    pub fn offset_of(text: &str, from_line: u32, at: &TextPosition) -> usize {
-        let Some(skipped) = at.line.checked_sub(from_line) else {
-            return 0;
-        };
-        let mut start = 0;
-        for _ in 0..skipped {
-            match text[start..].find('\n') {
-                Some(found) => start += found + 1,
-                None => return text.len(),
-            }
-        }
-        let end = text[start..]
-            .find('\n')
-            .map_or(text.len(), |found| start + found);
-        start + byte_at(&text[start..end], at.column)
-    }
 
     #[test]
     fn a_byte_is_on_the_line_after_the_breaks_before_it() {

@@ -429,22 +429,19 @@ impl WebRegistry {
         })
     }
 
+    fn lock(&self) -> std::sync::MutexGuard<'_, RegistryState<Arc<WebPage>>> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub(crate) fn get(&self, pane_id: &str) -> Option<Arc<WebPage>> {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .pages
-            .get(pane_id)
-            .cloned()
+        self.lock().pages.get(pane_id).cloned()
     }
 
     /// Takes every page off the screen but those of the panes the window shows now, and dismisses
     /// any open `<select>` list belonging to a pane that left the screen.
     pub(crate) fn hide_except(&self, shown: &HashSet<String>) {
         let pages: Vec<Arc<WebPage>> = self
-            .state
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
             .pages
             .iter()
             .filter(|(id, _)| !shown.contains(*id))
@@ -473,11 +470,7 @@ impl WebRegistry {
     pub(crate) fn sync<'a>(self: &Arc<Self>, panes: impl Iterator<Item = &'a Pane>) {
         let live: Vec<&Pane> = panes.collect();
         let can_make = self.unavailable().is_none();
-        let (align, spawn) = self
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .sync(&live, can_make);
+        let (align, spawn) = self.lock().sync(&live, can_make);
         for (page, pane) in align {
             page.align(&pane);
         }
@@ -485,6 +478,22 @@ impl WebRegistry {
             let registry = Arc::clone(self);
             std::thread::spawn(move || registry.make(&pane));
         }
+    }
+
+    /// Drops the pages of web panes that are gone without making new ones.
+    pub(crate) fn prune<'a>(&self, panes: impl Iterator<Item = &'a Pane>) {
+        let live: Vec<&Pane> = panes.collect();
+        self.lock().sync(&live, false);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_live(&self, pane_id: &str) -> bool {
+        self.lock().live.contains_key(pane_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_making(&self, pane_id: &str) -> bool {
+        self.lock().making.contains(pane_id)
     }
 
     fn make(&self, pane: &Pane) {
@@ -535,7 +544,7 @@ impl WebRegistry {
                     sent: Mutex::new(None),
                 });
                 let kept = {
-                    let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                    let mut state = self.lock();
                     if let Some(current) = state.finish_make(&id, Arc::clone(&page)) {
                         // The limit is set before the page goes anywhere, using the latest pane
                         // state recorded while the view was opening.
@@ -565,11 +574,7 @@ impl WebRegistry {
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner) = Some(error);
                 } else {
-                    self.state
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .making
-                        .remove(&id);
+                    self.lock().making.remove(&id);
                 }
                 self.tell(Signal::Created(id));
             }

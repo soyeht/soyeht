@@ -16,7 +16,6 @@ pub(crate) mod unsent;
 use super::Workbench;
 use crate::{
     destination::Destination,
-    layout_edit::TerminalPlace,
     pairing_ui::PairingUi,
     pane_ui::{PaneUis, ProjectPanels},
     stage::Stage,
@@ -399,31 +398,7 @@ fn apply_from(
         window.apply(events, cx);
         return;
     }
-    let room = window.stage.room;
-    let Roster { set, parked, .. } = &mut window.machines;
-    if let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) {
-        let place = TerminalPlace::new(room, &parked.stage, parked.destination);
-        let shown = !events.iter().all(unseen::is_pane_output);
-        for event in events {
-            if id == &MachineId::local()
-                && let Event::PromptTaken { pane_id, typed, .. } = &event
-                && let Some(kept) = window.kept_drafts.as_mut()
-            {
-                kept.taken(pane_id, typed, std::time::Instant::now());
-            }
-            parked.tasks_ui.answered(&event);
-            let effects = parked.state.apply(event);
-            unseen::carry_out(&machine.engine, &mut parked.state, place, effects);
-        }
-        parked.state.draw_one_overdue_history();
-        if id == &MachineId::local() {
-            window.raise_alerts(cx);
-        }
-        // Only the list of machines and its marks can have changed on screen.
-        if shown {
-            cx.notify();
-        }
-    }
+    unseen::apply(id, events, window, cx);
 }
 
 /// Puts `id` in view: its workspaces, panes and everything the window keeps for them take the

@@ -582,3 +582,34 @@ fn moving_the_caret_still_works_without_a_connection() {
     state.apply(read("main", "e1", 1, 0, &["ab"], 1));
     assert_eq!(page_text(&state), ["abx"], "an old page is not taken");
 }
+
+#[test]
+fn disconnecting_during_an_in_flight_undo_or_its_page_read_unlocks_editing() {
+    // Dropped before the undo answer arrives.
+    let mut state = ab();
+    assert!(replays(&state.editors.replay("e1", false)));
+    disconnect(&mut state);
+    assert!(!state.editors.file("main").unwrap().is_landing());
+    type_text(&mut state, "x");
+    assert_eq!(page_text(&state), ["xab"]);
+    assert_eq!(writes(&connect(&mut state)).len(), 1);
+
+    // Dropped after the undo answer, before its page arrives.
+    let mut state = ab();
+    state.editors.replay("e1", false);
+    let replayed = serde_json::from_value(json!({
+        "file": doc("main", "e1", 2, 1, true), "applied": true,
+        "changedLines": [0], "cursor": {"line": 0, "column": 1}
+    }))
+    .unwrap();
+    state.apply(Event::Editor(EditorEvent::Replayed {
+        file_id: "main".into(),
+        result: Box::new(replayed),
+    }));
+    assert!(state.editors.file("main").unwrap().is_landing());
+    disconnect(&mut state);
+    assert!(!state.editors.file("main").unwrap().is_landing());
+    type_text(&mut state, "y");
+    assert_eq!(page_text(&state), ["yab"]);
+    assert_eq!(writes(&connect(&mut state)).len(), 1);
+}
