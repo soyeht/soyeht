@@ -34,6 +34,9 @@ impl FileSystemPort for SystemFiles {
         if bytes.len() > limit {
             return Err(TextRefusal::TooLarge.into());
         }
+        if bytes.contains(&0) {
+            return Err(TextRefusal::NotText.into());
+        }
         String::from_utf8(bytes).map_err(|_| TextRefusal::NotText.into())
     }
 
