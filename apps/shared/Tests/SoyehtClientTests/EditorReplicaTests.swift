@@ -160,12 +160,35 @@ import Testing
   #expect(client.editorNavigationTarget == nil)
 }
 
-/// The engine tells of the parts that are left before it answers the rejection.
-@MainActor @Test func rejectingOnePartOfAnAgentsChangeKeepsTheOthers() async throws {
+/// An open file at revision 9 with the parts "first" and "second" of an agent's change.
+@MainActor private func engineWithTwoPartsToReview() async throws -> FakeFileEngine {
   let engine = FakeFileEngine(lines: ["one", "two"])
   engine.revision = 9
   try await engine.open()
   try engine.review(["first", "second"], at: 9)
+  return engine
+}
+
+/// The place where the agent is editing goes with the last part of its review.
+@MainActor @Test func theAgentsPlaceLeavesWithItsReview() async throws {
+  let engine = try await engineWithTwoPartsToReview()
+  let paneId = try #require(engine.view?.review?.paneId)
+  try engine.client.applyEditorEvent(
+    .editorAgentCursor,
+    .encoded(
+      EditorAgentCursorEvent(
+        eventId: "cursor", at: "2026-09-12T20:00:08Z", fileId: "file-1", paneId: paneId,
+        name: "Worker", position: TextPosition(line: 0, column: 1))))
+  try engine.review(["second"], at: 9)
+  #expect(engine.view?.agentCursors[paneId] != nil)
+  try engine.review([], at: 9)
+  #expect(engine.view?.review == nil)
+  #expect(engine.view?.agentCursors[paneId] == nil)
+}
+
+/// The engine tells of the parts that are left before it answers the rejection.
+@MainActor @Test func rejectingOnePartOfAnAgentsChangeKeepsTheOthers() async throws {
+  let engine = try await engineWithTwoPartsToReview()
   let answer = try #require(engine.client.requestStub)
   engine.client.requestStub = { method, params in
     guard method == .editorReviewReject else { return try await answer(method, params) }
@@ -180,6 +203,47 @@ import Testing
   #expect(engine.reviewed == ["second"])
 
   try engine.review(["first"], at: 9)
+  #expect(engine.reviewed == ["second"])
+}
+
+@MainActor @Test func rejectingWhileAReloadIsInFlightKeepsRemainingReviewHunks() async throws {
+  let engine = try await engineWithTwoPartsToReview()
+  let base = try #require(engine.client.requestStub)
+  let staleFile = engine.document
+  var holdNextRead = true
+  var releaseRead: CheckedContinuation<JsonValue, any Error>?
+  var readStarted: CheckedContinuation<Void, Never>?
+  engine.client.requestStub = { method, params in
+    if method == .fileRead, holdNextRead {
+      holdNextRead = false
+      readStarted?.resume()
+      readStarted = nil
+      return try await withCheckedThrowingContinuation { releaseRead = $0 }
+    }
+    if method == .editorReviewReject {
+      engine.revision = 10
+      try engine.review(["second"], at: 10)
+      let stalePage = FileReadResult(
+        file: staleFile, source: .buffer, fromLine: 0, toLine: 2,
+        lines: [
+          EditorLine(line: 0, text: "one", highlights: []),
+          EditorLine(line: 1, text: "two", highlights: []),
+        ])
+      releaseRead?.resume(returning: try .encoded(stalePage))
+      return try .encoded(EditorReviewResult(file: engine.document, hunkId: "first"))
+    }
+    return try await base(method, params)
+  }
+
+  let reload = Task { try await engine.client.refreshEditorFile("file-1") }
+  if holdNextRead { await withCheckedContinuation { readStarted = $0 } }
+  _ = try await engine.client.rejectEditorReview(
+    fileId: "file-1", hunkId: "first", baseRevision: "9")
+  try await reload.value
+
+  #expect(engine.view?.file.revision == "10")
+  #expect(engine.reviewed == ["second"])
+  engine.client.upsertEditor(staleFile)
   #expect(engine.reviewed == ["second"])
 }
 

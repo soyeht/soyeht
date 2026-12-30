@@ -27,6 +27,7 @@ import SoyehtProtocol
   private var diffMarkers: [UInt32: Set<EditorDiffMarker>] = [:]
   private var agentReviewLines: Set<UInt32> = []
   private var agentCursors: [UInt32: String] = [:]
+  private var cursorToolTips: [NSView.ToolTipTag: String] = [:]
   var selectedLine: UInt32?
 
   /// Draws again whenever the text scrolls or the text view moves (`EditorGutterInvalidation`);
@@ -79,6 +80,10 @@ import SoyehtProtocol
   /// in the rest of it.
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
+    if !cursorToolTips.isEmpty {
+      removeAllToolTips()
+      cursorToolTips.removeAll()
+    }
     NSColor(MacTheme.face).setFill()
     bounds.fill()
     guard let textView, let scrollView, layout.lineCount > 0 else { return }
@@ -130,7 +135,9 @@ import SoyehtProtocol
     guard let name = agentCursors[line] else { return }
     NSColor(MacTheme.accent).setFill()
     NSBezierPath(ovalIn: NSRect(x: 9, y: y + 7, width: 6, height: 6)).fill()
-    toolTip = "\(name) is editing line \(UInt64(line) + 1)"
+    let rect = NSRect(x: 0, y: y, width: bounds.width, height: height)
+    let tag = addToolTip(rect, owner: self, userData: nil)
+    cursorToolTips[tag] = "\(name) is editing line \(UInt64(line) + 1)"
   }
 
   private func drawMarkers(_ markers: Set<EditorDiffMarker>, y: CGFloat, height: CGFloat) {
@@ -149,5 +156,14 @@ import SoyehtProtocol
     case .modified: NSColor(MacTheme.warning)
     case .deleted: NSColor(MacTheme.danger)
     }
+  }
+}
+
+extension EditorLineGutter: NSViewToolTipOwner {
+  func view(
+    _ view: NSView, stringForToolTip tag: NSView.ToolTipTag, point: NSPoint,
+    userData data: UnsafeMutableRawPointer?
+  ) -> String {
+    cursorToolTips[tag] ?? ""
   }
 }

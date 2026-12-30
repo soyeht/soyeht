@@ -357,7 +357,7 @@ private struct EditorCodeViewport: View {
           client: client, view: view, selectedPosition: $selectedPosition,
           navigationTarget: navigationTarget,
           diffMarkers: diff?.gutterMarkers(lineCount: view.file.lineCount) ?? [:],
-          agentReviewLines: reviewPresentation?.lines ?? [],
+          agentReviewLines: reviewPresentation?.gutterLines(lineCount: view.file.lineCount) ?? [],
           agentCursors: Array(view.agentCursors.values),
           vimEnabled: vimEnabled, vimMode: $vimMode, vimCommandLine: $vimCommandLine,
           onDefinition: definition, onReferences: findReferences, find: find,

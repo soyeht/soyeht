@@ -280,11 +280,15 @@ struct EditorConflictSheet: View {
   }
 
   private func load() async {
+    draft = nil
+    disk = nil
     loadFailed = false
     problem = nil
     do {
-      draft = try await client.previewEditorDraft(file.fileId)
-      disk = try await client.previewEditorFile(fileId: file.fileId, source: .disk)
+      let loadedDraft = try await client.previewEditorDraft(file.fileId)
+      let loadedDisk = try await client.previewEditorFile(fileId: file.fileId, source: .disk)
+      draft = loadedDraft
+      disk = loadedDisk
     } catch is CancellationError {
       return
     } catch {
@@ -326,7 +330,9 @@ private struct EditorVersionPreview: View {
             .font(MacTheme.mono(11.5)).foregroundStyle(MacTheme.ink)
             .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        if viewport.toLine < viewport.file.lineCount {
+        if viewport.source == .draft || viewport.source == .buffer,
+          viewport.toLine < viewport.file.lineCount
+        {
           Text(
             "Preview limited to \(identifier: viewport.toLine) of \(viewport.file.lineCount) lines"
           )
