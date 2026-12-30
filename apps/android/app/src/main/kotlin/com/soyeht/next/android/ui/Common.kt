@@ -66,6 +66,20 @@ fun dialogModifier(): Modifier {
     return Modifier.border(LocalMetrics.current.borderWidth.dp, border, dialogShape)
 }
 
+/** Scrolls from top to bottom when the content is taller than its room. */
+@Composable
+internal fun Modifier.scrollsDown(): Modifier =
+    verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())
+
+/** Dialog body that scrolls when the text outgrows a small screen or large font. */
+@Composable
+internal fun DialogText(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.scrollsDown(),
+        content = content,
+    )
+}
+
 /** A fling that stops where the finger lifts: on e-ink a coasting list is a stream of refreshes. */
 private object NoFling : FlingBehavior {
     override suspend fun ScrollScope.performFling(initialVelocity: Float) = initialVelocity
@@ -161,6 +175,7 @@ fun Pill(
     padding: Float = PaneInterior.pillHorizontalPadding,
     textSize: Float? = null,
     enabled: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
 ) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
@@ -174,12 +189,20 @@ fun Pill(
     Box(
         modifier
             .defaultMinSize(minHeight = metrics.controlHeight.dp)
-            .panel(fill, RoundedCornerShape(Radius.pill.dp))
+            // Half of one line's height: a wrapped label keeps its corners.
+            .panel(fill, RoundedCornerShape((metrics.controlHeight / 2).dp))
             .clickable(enabled = enabled, onClickLabel = description, onClick = onClick)
             .padding(horizontal = padding.dp, vertical = PaneInterior.pillVerticalPadding.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = ink, fontSize = (textSize ?: metrics.paneBody).sp, fontWeight = FontWeight.Bold, fontFamily = Faces.chrome, maxLines = 1)
+        Text(
+            label,
+            color = ink,
+            fontSize = (textSize ?: metrics.paneBody).sp,
+            fontWeight = FontWeight.Bold,
+            fontFamily = Faces.chrome,
+            maxLines = maxLines,
+        )
     }
 }
 
