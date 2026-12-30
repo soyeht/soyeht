@@ -73,7 +73,7 @@ impl Draft {
             result.harness.clone_from(&self.harness);
             result.model.clone_from(&self.model);
             result.effort.clone_from(&self.effort);
-        } else {
+        } else if remote.harness == base.harness {
             if self.model != base.model {
                 result.model.clone_from(&self.model);
             }
@@ -84,13 +84,15 @@ impl Draft {
         if self.hearing_provider != base.hearing_provider {
             result.hearing_provider.clone_from(&self.hearing_provider);
             result.hearing_language.clone_from(&self.hearing_language);
-        } else if self.hearing_language != base.hearing_language {
+        } else if self.hearing_language != base.hearing_language
+            && remote.hearing_provider == base.hearing_provider
+        {
             result.hearing_language.clone_from(&self.hearing_language);
         }
         if self.voice_provider != base.voice_provider {
             result.voice_provider.clone_from(&self.voice_provider);
             result.voice_id.clone_from(&self.voice_id);
-        } else if self.voice_id != base.voice_id {
+        } else if self.voice_id != base.voice_id && remote.voice_provider == base.voice_provider {
             result.voice_id.clone_from(&self.voice_id);
         }
         if self.persona != base.persona {

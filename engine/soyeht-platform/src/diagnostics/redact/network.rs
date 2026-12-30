@@ -100,8 +100,10 @@ fn host_len(chars: &[char], start: usize) -> Option<usize> {
 }
 
 pub(super) fn without_addresses(text: &str) -> String {
-    super::replace_spans(text, |chars, index| {
-        let boundary = index == 0 || !is_word(chars[index - 1]);
+    super::replace_after_escapes(text, |chars, index| {
+        let boundary = index == 0
+            || !is_word(chars[index - 1])
+            || super::after_escape(chars[..index].iter().copied());
         // An address may follow a `_` or `-` (`peer_100.64.12.7`), a name may not.
         let after_joiner =
             index > 0 && !chars[index - 1].is_ascii_alphanumeric() && chars[index - 1] != '.';

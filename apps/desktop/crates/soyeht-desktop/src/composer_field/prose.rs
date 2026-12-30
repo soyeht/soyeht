@@ -453,4 +453,72 @@ mod tests {
             );
         });
     }
+
+    #[gpui::test]
+    fn a_secret_field_holds_no_newline(cx: &mut gpui::TestAppContext) {
+        use crate::composer_field::{new_field, new_form_field, new_secret_field};
+        use gpui::{ClipboardItem, KeyDownEvent};
+
+        let palette = crate::theme::ThemeName::DEFAULT.palette();
+        let (form, secret, message) = cx.update(|cx| {
+            (
+                new_form_field(palette, cx),
+                new_secret_field(palette, cx),
+                new_field(palette, cx),
+            )
+        });
+        let shift_enter = KeyDownEvent {
+            keystroke: Keystroke::parse("shift-enter").unwrap(),
+            is_held: false,
+            prefer_character_input: false,
+        };
+        {
+            let window = cx.add_empty_window();
+            for field in [&form, &secret, &message] {
+                window.update(|window, cx| {
+                    field.update(cx, |field, cx| field.key_down(&shift_enter, window, cx));
+                });
+            }
+        }
+        cx.read(|cx| {
+            assert_eq!(form.read(cx).draft().text(), "\n");
+            assert_eq!(secret.read(cx).draft().text(), "");
+            assert_eq!(message.read(cx).draft().text(), "\n");
+        });
+        cx.write_to_clipboard(ClipboardItem::new_string("\nhello\r\nworld\n".into()));
+        for (field, expected) in [
+            (&form, "\nhello\nworld\n"),
+            (&secret, "helloworld"),
+            (&message, "\nhello\nworld\n"),
+        ] {
+            field.update(cx, |field, cx| {
+                field.clear(cx);
+                field.paste(cx);
+            });
+            cx.read(|cx| assert_eq!(field.read(cx).draft().text(), expected));
+        }
+    }
+
+    #[gpui::test]
+    fn dragging_a_selection_in_a_scrolling_field_requests_reveal(cx: &mut gpui::TestAppContext) {
+        use gpui::{AppContext, MouseButton, MouseMoveEvent};
+
+        let palette = crate::theme::ThemeName::DEFAULT.palette();
+        let field =
+            cx.new(|cx| ComposerField::prose(palette, |_, _| Vec::new(), ScrollHandle::new(), cx));
+        field.update(cx, |field, cx| {
+            field.insert("one\ntwo\nthree", cx);
+            field.dragging = true;
+            field.drag_to(
+                &MouseMoveEvent {
+                    pressed_button: Some(MouseButton::Left),
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+        cx.read(|cx| {
+            assert!(field.read(cx).prose.as_ref().is_some_and(|p| p.reveal));
+        });
+    }
 }

@@ -300,7 +300,7 @@ struct AvatarPackageValidator {
     if part.triangles.count / 3 > AvatarPackageLimits.triangles {
       throw fail(.tooLarge, "\(at)/triangles")
     }
-    if part.triangles.contains(where: { Int($0) >= vertices }) {
+    if part.triangles.contains(where: { $0 >= UInt32(vertices) }) {
       throw fail(.index, "\(at)/triangles")
     }
     if let alphas = part.alphas {

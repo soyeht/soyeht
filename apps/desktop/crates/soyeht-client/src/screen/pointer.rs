@@ -136,16 +136,36 @@ impl TerminalScreen {
     }
 }
 
+/// The most lines from each end of a history selection included in a fingerprint, so a large
+/// selection does not scan the whole scrollback on every piece of output.
+const FINGERPRINT_EDGE_LINES: usize = 32;
+
 /// The text output can change under a selection. Once the history is full every new line pushes
-/// the oldest out and moves all the places, so the lines at its edge are part of it: they say
-/// whether anything scrolled.
+/// the oldest out and moves all the places, so the lines at its edge and a bounded sample of the
+/// selected history are part of it: they say whether anything scrolled.
 fn fingerprint(selection: &Selection, lines: &mut Lines, live_from: usize) -> String {
     let mut print = selection.live_text(lines, live_from);
     if live_from >= SCROLLBACK_LINES {
-        let last = lines.columns().saturating_sub(1);
+        let cols = lines.columns();
+        let last = cols.saturating_sub(1);
         for line in live_from - 1..=live_from {
             print.push('\u{0}');
             print.push_str(&lines.text(line, 0, last));
+        }
+        if let Some(span) = selection.span()
+            && span.start.line < live_from
+        {
+            let end = span.end.line.min(live_from - 1);
+            let head_end = end.min(span.start.line + FINGERPRINT_EDGE_LINES - 1);
+            let tail_start = end
+                .saturating_sub(FINGERPRINT_EDGE_LINES - 1)
+                .max(head_end + 1);
+            for line in (span.start.line..=head_end).chain(tail_start..=end) {
+                if let Some((from, to)) = span.columns_in(line, cols) {
+                    print.push('\u{0}');
+                    print.push_str(&lines.text(line, from, to - 1));
+                }
+            }
         }
     }
     print
@@ -410,6 +430,13 @@ mod tests {
         screen.scroll(1000);
         assert!(select(&mut screen, (0, 0), (0, 3)).is_some());
         screen.feed(b"newer\r\n");
+        assert!(!screen.has_selection());
+
+        // Also when output scrolls without a line feed byte and the border rows are identical.
+        screen.feed(b"same\r\nsame\r\nsame\r\nsame\r\nsame\r\n");
+        screen.scroll(1000);
+        assert!(select(&mut screen, (0, 0), (0, 8)).is_some());
+        screen.feed(b"\x1b[S");
         assert!(!screen.has_selection());
     }
 

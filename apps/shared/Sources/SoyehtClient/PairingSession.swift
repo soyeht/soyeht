@@ -13,6 +13,14 @@ public final class PairingSession {
   public private(set) var status = PairingCopy.connecting
   @ObservationIgnored private var wire: Wire?
   @ObservationIgnored private var earlyResult: PairResultEvent?
+  @ObservationIgnored var now: () -> Date = Date.init
+  @ObservationIgnored var waitForExpiry: @MainActor (Duration) async -> Bool = { duration in
+    do {
+      try await Task.sleep(for: duration)
+      return true
+    } catch { return false }
+  }
+  @ObservationIgnored var retryDelay: Duration = .seconds(1)
   /// What this device says it is in `pair.begin`: the engine keeps it with the device and repeats
   /// it on the approval and in the list of devices (contract 22, section 5).
   private let deviceKind: DeviceKind?
@@ -41,12 +49,9 @@ public final class PairingSession {
       devicePublicKey: identity.publicKey, idempotencyKey: UUID().uuidString,
       deviceKind: sentKind)
     var prove: PairProveParams?
-    let deadline = Date().addingTimeInterval(TimeInterval(ProtocolLimits.pairingWindowSeconds))
-    let watchdog = Task { [weak self] in
-      do { try await Task.sleep(for: .seconds(ProtocolLimits.pairingWindowSeconds)) } catch {
-        return
-      }
-      self?.cancel()
+    let deadline = now().addingTimeInterval(TimeInterval(ProtocolLimits.pairingWindowSeconds))
+    let watchdog = Task { [weak self, wait = waitForExpiry] in
+      if await wait(.seconds(ProtocolLimits.pairingWindowSeconds)) { self?.cancel() }
     }
     defer {
       watchdog.cancel()
@@ -89,7 +94,7 @@ public final class PairingSession {
           .decoded(PairProveResult.self).approvalCode.flatMap(PairingCopy.approvalCode)
         status = PairingCopy.waitingForTheComputer
         while earlyResult == nil {
-          guard Date() < deadline else { throw ClientFailure.timeout }
+          guard now() < deadline else { throw ClientFailure.timeout }
           try Task.checkCancellation()
           let frame = try await wire.next()
           guard frame.kind == 1 else { throw ClientFailure.invalidFrame }
@@ -107,12 +112,14 @@ public final class PairingSession {
         return DeviceCredential(
           engineId: link.engineId, deviceId: device, address: link.address,
           token: token, key: identity.key.rawRepresentation, engineKey: link.engineKey)
-      } catch let failure as ClientFailure where !failure.canRetry { throw failure } catch {
+      } catch {
         wire.close()
         if Task.isCancelled { throw CancellationError() }
-        guard attempt < 4, Date() < deadline else { throw error }
+        if let failure = error as? ClientFailure, !failure.canRetry { throw failure }
+        if now() >= deadline { throw ClientFailure.timeout }
+        guard attempt < 4 else { throw error }
         status = PairingCopy.reconnecting
-        try await Task.sleep(for: .seconds(1))
+        try await Task.sleep(for: retryDelay)
       }
     }
     throw ClientFailure.disconnected

@@ -14,6 +14,13 @@ struct AvatarPictureSection: View {
   @State private var adding = false
 
   private var side: CGFloat { DesignTokens.Layout.avatarThumbnailSize }
+  private var uploadOpen: Bool { adding || model.intake.picture != nil }
+
+  private func closeUpload() {
+    guard !model.intake.isWorking else { return }
+    adding = false
+    model.intake.discard()
+  }
 
   var body: some View {
     AvatarSettingsGroup(title: "Picture", style: style) {
@@ -26,17 +33,19 @@ struct AvatarPictureSection: View {
             title: avatar.name, face: model.face(of: avatar),
             selected: avatar.avatarId == model.selectedAvatarId, style: style
           ) {
-            adding = false
+            closeUpload()
             model.select(avatar)
           }
           .accessibilityIdentifier("avatar-tile-\(avatar.avatarId)")
         }
-        AvatarTile(title: "Upload", face: nil, selected: adding, style: style, symbol: "plus") {
-          adding.toggle()
+        AvatarTile(
+          title: "Upload", face: nil, selected: uploadOpen, style: style, symbol: "plus"
+        ) {
+          if uploadOpen { closeUpload() } else { adding = true }
         }
         .accessibilityIdentifier("avatar-upload")
       }
-      if adding || model.intake.picture != nil { AvatarUploadForm(model: model, style: style) }
+      if uploadOpen { AvatarUploadForm(model: model, style: style) { adding = false } }
       if model.selectedAvatar != nil {
         VStack(alignment: .leading, spacing: PaneInteriorMetrics.tightSpacing) {
           Text("Name").font(style.captionFont).foregroundStyle(style.secondary)
@@ -129,6 +138,7 @@ struct AvatarTextField: View {
 struct AvatarUploadForm: View {
   let model: AvatarSettingsModel
   let style: AgentConversationStyle
+  let close: () -> Void
   @State private var choosingFile = false
   #if os(iOS)
     @State private var photo: PhotosPickerItem?
@@ -152,10 +162,12 @@ struct AvatarUploadForm: View {
             choosingFile = true
           }
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+          .disabled(intake.isWorking)
           .accessibilityIdentifier("avatar-choose-file")
           #if os(iOS)
             PhotosPicker(selection: $photo, matching: .images) { Text("Choose from Photos") }
               .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+              .disabled(intake.isWorking)
               .accessibilityIdentifier("avatar-choose-photo")
           #endif
         }
@@ -165,10 +177,15 @@ struct AvatarUploadForm: View {
           client: model.client, text: Binding(get: { intake.name }, set: { intake.name = $0 }),
           label: "Name of the new avatar",
           style: style, identifier: "avatar-new-name")
-        Button("Add to library") { Task { await model.addPicture() } }
-          .buttonStyle(PanePillButtonStyle(.primary, style: style))
-          .disabled(!intake.canAdd)
-          .accessibilityIdentifier("avatar-add")
+        Button("Add to library") {
+          Task {
+            await model.addPicture()
+            if intake.picture == nil { close() }
+          }
+        }
+        .buttonStyle(PanePillButtonStyle(.primary, style: style))
+        .disabled(!intake.canAdd)
+        .accessibilityIdentifier("avatar-add")
         if let blocker = intake.blocker {
           Text(blocker).font(style.captionFont).foregroundStyle(style.secondary)
         }
@@ -195,7 +212,7 @@ struct AvatarUploadForm: View {
               await intake.choose(data: data)
             }
           } catch {
-            intake.fail("That photo could not be read.")
+            if !intake.isWorking { intake.fail("That photo could not be read.") }
           }
           photo = nil
         }

@@ -332,7 +332,7 @@ impl LoopCore {
             Event::Shutdown => self.stop(),
             Event::Interrupt => self.send(VoiceTurnInput::Interrupt),
             Event::Replies => {
-                for reply in self.mailbox.take_replies() {
+                for reply in self.mailbox.take_replies(self.stops_seen) {
                     self.reply_updated(&reply.markdown, reply.is_final, &reply.id);
                 }
             }
