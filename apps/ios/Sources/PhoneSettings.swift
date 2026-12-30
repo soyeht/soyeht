@@ -131,6 +131,7 @@ struct PhoneSettings: View {
             PhoneUsageRing(reading: reading, selected: reading.provider == selectedProvider)
           }
           .buttonStyle(.plain)
+          .accessibilityAddTraits(reading.provider == selectedProvider ? .isSelected : [])
         }
       }
       .padding(.horizontal, 2)

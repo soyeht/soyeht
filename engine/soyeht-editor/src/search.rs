@@ -89,6 +89,7 @@ impl ContentMatcher {
                 RegexBuilder::new(&source)
                     .case_insensitive(!options.case_sensitive)
                     .multi_line(true)
+                    .crlf(true)
                     .unicode(true)
                     .build()
                     .map_err(|_| Error::SearchPattern)?,

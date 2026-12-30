@@ -734,3 +734,54 @@ async fn rejecting_one_review_hunk_allows_next_decision_while_human_draft_still_
         .unwrap_err();
     assert!(refused.to_string().contains("not clean"), "{refused}");
 }
+
+#[tokio::test]
+async fn files_with_nul_bytes_are_refused_by_open_search_and_disk_watch() {
+    let mut fixture = EditorFixture::new(&[("clean.txt", "needle\n")]).await;
+    let workspace_id = fixture.workspace_id.clone();
+    fs::write(fixture.project().join("nul.txt"), b"needle\0rest\n").unwrap();
+
+    let refused = fixture
+        .try_call(
+            "file.open",
+            json!({"workspaceId":workspace_id,"path":"nul.txt","preview":false,
+                "idempotencyKey":key()}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        crate::errors::kind(&refused),
+        soyeht_protocol::ErrorKind::FileNotText
+    );
+
+    let found = fixture.call(
+        "file.search",
+        json!({"workspaceId":workspace_id,"query":"needle",
+            "caseSensitive":true,"limit":10,"idempotencyKey":key()}),
+    );
+    let paths: Vec<_> = found["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["path"].as_str().unwrap())
+        .collect();
+    assert_eq!(paths, vec!["clean.txt"]);
+
+    // An already-open file that gets a NUL byte on disk is not loaded as text and refuses saves.
+    let opened = fixture.open("clean.txt", false);
+    let file_id = file_of(&opened);
+    fs::write(fixture.project().join("clean.txt"), b"needle\0corrupt\n").unwrap();
+    fixture.at(10_000);
+    fixture.core.advance_editor().unwrap();
+    assert_eq!(fixture.text(&file_id), "needle\n");
+    fixture.type_at(&file_id, 0, 6, "!");
+    fixture.at(20_000);
+    fixture.core.advance_editor().unwrap();
+    assert_eq!(
+        fixture.core.editor.save_failure(&file_id),
+        Some(soyeht_protocol::EditorSaveFailure::Other)
+    );
+    assert_eq!(
+        fs::read(fixture.project().join("clean.txt")).unwrap(),
+        b"needle\0corrupt\n"
+    );
+}

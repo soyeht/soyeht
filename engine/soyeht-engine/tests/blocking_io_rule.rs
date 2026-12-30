@@ -602,8 +602,8 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
     (
         "soyeht-engine/src/editor/project_paths.rs",
         4,
-        "offload: project.tree.list; job: project.entry.delete; accepted under the lock: one level \
-         of a watched folder",
+        "offload: project.tree.list and project.tree.watch; jobs: project.entry.delete and watched \
+         folders",
     ),
     (
         "soyeht-engine/src/experiment_export.rs",

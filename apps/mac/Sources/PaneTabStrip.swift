@@ -26,6 +26,7 @@ struct PaneTabStrip: View {
               .modifier(PaneTabSurface(selected: pane.paneId == selectedPaneId))
           }
           .buttonStyle(.plain)
+          .accessibilityAddTraits(pane.paneId == selectedPaneId ? .isSelected : [])
           .accessibilityIdentifier("\(identifier)-\(pane.paneId)")
         }
       }

@@ -3,7 +3,7 @@
 mod support;
 
 use soyeht_editor::{Error, PARSED_TEXT_BYTES, SyntaxDocument, project, project_bounded};
-use soyeht_protocol::{EditorLanguage, HighlightKind, TextEdit, limits};
+use soyeht_protocol::{EditorLanguage, ErrorKind, HighlightKind, TextEdit, limits};
 use support::edit;
 
 /// The document of `source` with the tree of its text.
@@ -244,5 +244,34 @@ fn viewport_projection_stops_before_the_transport_budget() {
     assert_eq!(
         project_bounded(&document, 0, 1, 10),
         Err(Error::ViewportTooLarge)
+    );
+    assert_eq!(
+        ErrorKind::from(&Error::ViewportTooLarge),
+        ErrorKind::FileTooLarge
+    );
+}
+
+#[test]
+fn long_line_highlighting_matches_utf16_columns() {
+    let mut source = String::from("fn f() { ");
+    for index in 0..2_000 {
+        source.push_str(&format!("let v{index} = \"😀\"; "));
+    }
+    source.push('}');
+    let document = parsed(&source, EditorLanguage::Rust);
+    let spans = colored(&document);
+    assert_eq!(
+        spans
+            .iter()
+            .filter(|(text, kind)| text == "let" && *kind == HighlightKind::Keyword)
+            .count(),
+        2_000
+    );
+    assert_eq!(
+        spans
+            .iter()
+            .filter(|(text, kind)| text == "😀" && *kind == HighlightKind::String)
+            .count(),
+        2_000
     );
 }

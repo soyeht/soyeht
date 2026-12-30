@@ -147,9 +147,7 @@ pub(crate) fn wait(core: &Core) -> Duration {
 /// commands: what the tick does before it needs the supervisor.
 fn file_and_service_dues(core: &Core, next: &mut Next, now: i64) {
     core.editor_due(next, now);
-    if let Some(due) = core.project_watches.next_due_ms() {
-        next.at_ms(now, due);
-    }
+    core.project_watches_due(next, now);
     if let Some(due) = core.skill_watches.next_due_ms() {
         next.at_ms(now, due);
     }
