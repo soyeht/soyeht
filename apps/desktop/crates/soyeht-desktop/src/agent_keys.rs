@@ -7,8 +7,8 @@ use crate::{
     workbench::Workbench,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, ClickEvent, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 use soyeht_client::{
     agent::{Action, Controls},
