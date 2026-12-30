@@ -130,6 +130,7 @@ struct PhoneAgentChoiceView: View {
     }
     .buttonStyle(.plain)
     .accessibilityLabel("\(item.name), \(HarnessPickerModel.statusLabel(for: item))")
+    .accessibilityAddTraits(item.id == form.harness ? .isSelected : [])
     .accessibilityIdentifier("agent-choice-\(item.id)")
   }
 

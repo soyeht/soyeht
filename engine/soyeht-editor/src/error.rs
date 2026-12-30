@@ -39,11 +39,11 @@ impl From<&Error> for ErrorKind {
     fn from(error: &Error) -> Self {
         match error {
             Error::ParserLanguage | Error::ParserStopped => ErrorKind::InternalError,
+            Error::ViewportTooLarge => ErrorKind::FileTooLarge,
             Error::InvalidPosition
             | Error::InvalidRange
             | Error::OverlappingEdits
             | Error::EditTooLarge
-            | Error::ViewportTooLarge
             | Error::EmptySearch
             | Error::SearchPattern => ErrorKind::InvalidParams,
         }

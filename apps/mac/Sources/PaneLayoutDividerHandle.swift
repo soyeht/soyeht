@@ -37,6 +37,19 @@ struct PaneLayoutDividerHandle: View {
       }
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(axis == .horizontal ? "Resize columns" : "Resize rows")
+      .accessibilityAction(named: "Equalize panes", onDoubleClick)
+      .accessibilityAdjustableAction { direction in
+        let step = CGFloat(PaneLayoutSpacing.paneGap)
+        let delta: CGFloat
+        switch direction {
+        case .increment: delta = step
+        case .decrement: delta = -step
+        @unknown default: return
+        }
+        onChanged(
+          axis == .horizontal ? CGSize(width: delta, height: 0) : CGSize(width: 0, height: delta))
+        onEnded()
+      }
       .accessibilityIdentifier(accessibilityID)
   }
 
