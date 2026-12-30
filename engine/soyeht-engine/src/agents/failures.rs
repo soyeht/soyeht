@@ -57,14 +57,18 @@ impl Core {
         }
     }
 
-    pub fn close_agent_processes(&mut self, pane: &str) -> Result<()> {
-        let running = self.agents.require(pane)?;
-        let saved = &errors::invariant(self.panes.get(pane), "Agent pane disappeared")?.stored;
+    /// Processes of `pane` on the current supervisor not yet handed over to the retirement ledger.
+    fn unclosed_agent_processes(
+        &self,
+        running: &super::Running,
+        saved: &crate::model::StoredPane,
+    ) -> Vec<RetiredAgentProcess> {
         let current = self.ptyd.as_ref().map(|p| p.supervisor_id());
         let mut processes = Vec::new();
         if saved.supervisor_id.as_deref() == current
             && let (Some(instance_id), Some(supervisor_id)) =
                 (&saved.instance_id, &saved.supervisor_id)
+            && !running.idle.already_closed(instance_id)
         {
             processes.push(RetiredAgentProcess {
                 instance_key: saved.instance_key.clone(),
@@ -78,11 +82,30 @@ impl Core {
                 .terminals
                 .values()
                 .filter(|terminal| terminal.supervisor_id.as_deref() == current)
-                .filter_map(Terminal::retirement),
+                .filter_map(Terminal::retirement)
+                .filter(|process| !running.idle.already_closed(&process.instance_id)),
         );
-        // A faulted agent is visited on every tick; each process is handed over once. The ledger
-        // closes it, again and again until the supervisor has, and it survives a lost link.
-        processes.retain(|process| !running.idle.already_closed(&process.instance_id));
+        processes
+    }
+
+    /// Whether a stopped agent still owes a sign-in check or process hand-over.
+    pub(super) fn faulted_agent_has_work(&self, pane: &str) -> bool {
+        self.agents
+            .get(pane)
+            .zip(self.panes.get(pane))
+            .is_some_and(|(agent, running)| {
+                agent.state.login_pane_id.is_some()
+                    || agent.state.unconfirmed_login_pane_id.is_some()
+                    || !self
+                        .unclosed_agent_processes(agent, &running.stored)
+                        .is_empty()
+            })
+    }
+
+    pub fn close_agent_processes(&mut self, pane: &str) -> Result<()> {
+        let running = self.agents.require(pane)?;
+        let saved = &errors::invariant(self.panes.get(pane), "Agent pane disappeared")?.stored;
+        let processes = self.unclosed_agent_processes(running, saved);
         let handed: Vec<_> = processes
             .iter()
             .map(|process| process.instance_id.clone())
