@@ -1,13 +1,13 @@
 package com.soyeht.next.android.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -30,14 +30,16 @@ fun SettingsSheet(model: AppModel) {
     val startScan = rememberStartScan(model)
     val paste = rememberPasteLink(model::offer)
     val hasCamera = rememberHasCamera()
-    Dialog(onDismissRequest = model::closeSettings, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = model::closeSettings,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
         Column(
             Modifier
                 .widthIn(max = SheetWidth.dp)
                 .fillMaxWidth()
                 .padding(PaneLayout.screenPadding.dp)
                 .panel(roles.face, RoundedCornerShape(Radius.card.dp))
-                .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())
                 .padding(PaneInterior.phoneInset.dp),
             verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
         ) {
@@ -49,33 +51,59 @@ fun SettingsSheet(model: AppModel) {
                 fontSize = metrics.subheading.sp,
                 modifier = Modifier.semantics { heading() },
             )
-            SettingRow("E-ink display", "The palette and sizes of a Boox's screen, with no animation.") {
-                Pill(if (model.eink) "On" else "Off", model::toggleEink, tone = if (model.eink) Tone.Primary else Tone.Neutral, description = "Switch the e-ink display")
-            }
-            if (!model.handwriting.platformHandles) HandwritingRow(model.handwriting)
-            if (model.paired) {
-                val pasteLink = { model.closeSettings(); paste() }
-                SettingRow("Another computer", "Pairing replaces the computer this device controls.") {
-                    if (hasCamera) {
-                        Pill("Pair another", startScan)
-                    } else {
-                        Pill("Paste a link", pasteLink)
-                    }
+            Column(
+                Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .scrollsDown(),
+                verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
+            ) {
+                SettingRow(
+                    "E-ink display",
+                    "The palette and sizes of a Boox's screen, with no animation.",
+                ) {
+                    Pill(
+                        if (model.eink) "On" else "Off",
+                        model::toggleEink,
+                        tone = if (model.eink) Tone.Primary else Tone.Neutral,
+                        description = "Switch the e-ink display",
+                    )
                 }
-                model.cameraProblem?.let { problem ->
-                    CameraNotice(problem)
-                    if (hasCamera) {
-                        // A device with a camera still needs a way to paste when the camera cannot be used.
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                if (!model.handwriting.platformHandles) HandwritingRow(model.handwriting)
+                if (model.paired) {
+                    val pasteLink = { model.closeSettings(); paste() }
+                    SettingRow(
+                        "Another computer",
+                        "Pairing replaces the computer this device controls.",
+                    ) {
+                        if (hasCamera) {
+                            Pill("Pair another", startScan)
+                        } else {
                             Pill("Paste a link", pasteLink)
                         }
                     }
-                }
-                SettingRow("This computer", "This device stops controlling it.") {
-                    Pill("Forget", { model.closeSettings(); model.askToForget() }, tone = Tone.Danger, description = "Forget this computer")
+                    model.cameraProblem?.let { problem ->
+                        CameraNotice(problem)
+                        if (hasCamera) {
+                            // A device with a camera still needs Paste when the camera fails.
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                Pill("Paste a link", pasteLink)
+                            }
+                        }
+                    }
+                    SettingRow("This computer", "This device stops controlling it.") {
+                        Pill(
+                            "Forget",
+                            { model.closeSettings(); model.askToForget() },
+                            tone = Tone.Danger,
+                            description = "Forget this computer",
+                        )
+                    }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { Pill("Close", model::closeSettings, tone = Tone.Primary) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                Pill("Close", model::closeSettings, tone = Tone.Primary)
+            }
         }
     }
 }
@@ -123,11 +151,28 @@ private fun HandwritingRow(handwriting: Handwriting) {
 private fun SettingRow(title: String, detail: String, control: @Composable () -> Unit) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
-    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PaneInterior.rowSpacing.dp)) {
-        Column(Modifier.weight(1f)) {
+    val text: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier) {
             Text(title, color = roles.ink, fontWeight = FontWeight.Bold, fontSize = metrics.paneBody.sp)
             Text(detail, color = roles.secondary, fontSize = metrics.paneCaption.sp)
         }
-        control()
+    }
+    if (LocalDensity.current.fontScale >= STACKED_FONT_SCALE) {
+        Column(verticalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp)) {
+            text(Modifier)
+            control()
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(PaneInterior.rowSpacing.dp),
+        ) {
+            text(Modifier.weight(1f))
+            control()
+        }
     }
 }
+
+/** The text size of the system from which a control beside its text leaves the text no room. */
+private const val STACKED_FONT_SCALE = 1.5f

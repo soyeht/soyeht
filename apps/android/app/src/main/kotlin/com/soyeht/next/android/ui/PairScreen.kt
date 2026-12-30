@@ -22,6 +22,7 @@ import uniffi.soyeht_android.ApprovalCode
 internal const val PAIRING_ON_COMPUTER =
     "On the computer, open Soyeht and choose the pairing button to show the code."
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PairScreen(model: AppModel) {
     val roles = LocalRoles.current
@@ -37,11 +38,16 @@ fun PairScreen(model: AppModel) {
             link = TextFieldValue(pasted, TextRange(pasted.length))
         }
     }
-    Column(Modifier.fillMaxSize().padding(PaneLayout.screenPadding.dp)) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .scrollsDown()
+            .padding(PaneLayout.screenPadding.dp),
+        verticalArrangement = PairCardArrangement,
+    ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             SquareButton(Icon.Settings, model::openSettings, "Settings")
         }
-        Spacer(Modifier.weight(1f))
         // The pairing form is one raised card, as a pane is.
         Column(
             Modifier
@@ -50,32 +56,52 @@ fun PairScreen(model: AppModel) {
                 .padding(PaneInterior.phoneInset.dp),
             verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
         ) {
-            Text("Soyeht", color = roles.ink, fontFamily = Faces.chrome, fontWeight = FontWeight.Bold, fontSize = metrics.title.sp)
             Text(
-                "Pair with the computer where Soyeht runs. $PAIRING_ON_COMPUTER Then scan the code, " +
-                    "paste the link here or open it on this device. Both must be on the same tailnet.",
+                "Soyeht",
+                color = roles.ink,
+                fontFamily = Faces.chrome,
+                fontWeight = FontWeight.Bold,
+                fontSize = metrics.title.sp,
+            )
+            Text(
+                "Pair with the computer where Soyeht runs. $PAIRING_ON_COMPUTER Then scan the " +
+                    "code, paste the link here or open it on this device. Both must be on the " +
+                    "same tailnet.",
                 color = roles.secondary,
                 fontSize = metrics.paneBody.sp,
             )
-            TextField(
-                value = link,
-                onValueChange = { link = it },
-                textStyle = TextStyle(color = roles.ink, fontSize = metrics.paneBody.sp),
-                modifier = Modifier
+            Box(
+                Modifier
                     .fillMaxWidth()
+                    .heightIn(max = COMPOSER_MAX_HEIGHT.dp)
                     .panel(roles.canvas, RoundedCornerShape(PaneInterior.composerRadius.dp))
+                    .scrollsDown()
                     .padding(PaneInterior.cardPadding.dp),
             ) {
-                Text(
-                    "soyeht-next://pair?…",
-                    color = roles.muted,
-                    fontFamily = Faces.mono,
-                    fontSize = metrics.paneBody.sp,
-                )
+                TextField(
+                    value = link,
+                    onValueChange = { link = it },
+                    textStyle = TextStyle(color = roles.ink, fontSize = metrics.paneBody.sp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "soyeht-next://pair?…",
+                        color = roles.muted,
+                        fontFamily = Faces.mono,
+                        fontSize = metrics.paneBody.sp,
+                    )
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp),
+                verticalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp),
+            ) {
                 Pill("Pair", { model.pair(link.text) }, tone = Tone.Primary)
-                if (hasCamera) Pill("Scan QR code", startScan) else Pill("Paste the pairing link", paste)
+                if (hasCamera) {
+                    Pill("Scan QR code", startScan)
+                } else {
+                    Pill("Paste the pairing link", paste)
+                }
             }
             if (model.accessUnreadable) {
                 Text(
@@ -87,7 +113,19 @@ fun PairScreen(model: AppModel) {
             }
             model.cameraProblem?.let { CameraNotice(it) }
         }
-        Spacer(Modifier.weight(2f))
+    }
+}
+
+/** Places the card a third down the free height when it fits, and stacks it when scrolling. */
+private object PairCardArrangement : Arrangement.Vertical {
+    override val spacing = PaneInterior.stackSpacing.dp
+
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        if (sizes.isEmpty()) return
+        outPositions[0] = 0
+        if (sizes.size < 2) return
+        val extra = (totalSize - sizes[0] - sizes[1]).coerceAtLeast(0)
+        outPositions[1] = sizes[0] + maxOf(spacing.roundToPx(), extra / 3)
     }
 }
 
@@ -104,10 +142,13 @@ fun PairingDialogs(model: AppModel) {
             shape = dialogShape,
             title = { Text("Forget this computer?", color = roles.ink) },
             text = {
-                Text(
-                    "This phone stops controlling it. To use it again, pair again with a new link from the computer.",
-                    color = roles.secondary,
-                )
+                DialogText {
+                    Text(
+                        "This phone stops controlling it. To use it again, pair again with a new " +
+                            "link from the computer.",
+                        color = roles.secondary,
+                    )
+                }
             },
             confirmButton = { TextButton(model::forget) { Text("Forget", color = roles.accent) } },
             dismissButton = { TextButton(model::keepComputer) { Text("Cancel", color = roles.secondary) } },
@@ -122,12 +163,18 @@ fun PairingDialogs(model: AppModel) {
             shape = dialogShape,
             title = { Text("Pair with the computer at ${state.address}?", color = roles.ink) },
             text = {
-                Text(
-                    (if (state.replaces) "This phone will stop controlling the computer it is paired with now. " else "") +
-                        "A paired phone controls that computer: it types in terminals and drives agents. " +
-                        "Only continue if you opened this link on purpose.",
-                    color = roles.secondary,
-                )
+                DialogText {
+                    Text(
+                        (if (state.replaces) {
+                            "This phone will stop controlling the computer it is paired with now. "
+                        } else {
+                            ""
+                        }) +
+                            "A paired phone controls that computer: it types in terminals and " +
+                            "drives agents. Only continue if you opened this link on purpose.",
+                        color = roles.secondary,
+                    )
+                }
             },
             confirmButton = { TextButton({ model.pair(state.link) }) { Text("Pair", color = roles.accent) } },
             dismissButton = { TextButton(model::dismissPairing) { Text("Cancel", color = roles.secondary) } },
@@ -143,17 +190,23 @@ fun PairingDialogs(model: AppModel) {
                 Text(title, color = roles.ink)
             },
             text = {
-                val code = state.code
-                if (code != null) TypedCode(code, state.fingerprint.orEmpty()) else Text(
-                    if (state.fingerprint != null) {
-                        "Check that the computer shows this code, then allow it there. " +
-                            "If it shows another code or none, tap Cancel.\n\n" +
-                            state.fingerprint
+                DialogText {
+                    val code = state.code
+                    if (code != null) {
+                        TypedCode(code, state.fingerprint.orEmpty())
                     } else {
-                        "Reaching the computer."
-                    },
-                    color = roles.secondary,
-                )
+                        Text(
+                            if (state.fingerprint != null) {
+                                "Check that the computer shows this code, then allow it there. " +
+                                    "If it shows another code or none, tap Cancel.\n\n" +
+                                    state.fingerprint
+                            } else {
+                                "Reaching the computer."
+                            },
+                            color = roles.secondary,
+                        )
+                    }
+                }
             },
             confirmButton = { TextButton(model::cancelPairing) { Text("Cancel", color = roles.accent) } },
         )
@@ -163,7 +216,7 @@ fun PairingDialogs(model: AppModel) {
             modifier = dialog,
             shape = dialogShape,
             title = { Text("Could not pair", color = roles.ink) },
-            text = { Text(state.message, color = roles.secondary) },
+            text = { DialogText { Text(state.message, color = roles.secondary) } },
             confirmButton = { TextButton(model::dismissPairing) { Text("OK", color = roles.accent) } },
         )
     }
@@ -171,10 +224,13 @@ fun PairingDialogs(model: AppModel) {
 
 /** The code to type on the computer, and the one to compare with what it shows. */
 @Composable
-private fun TypedCode(code: ApprovalCode, comparison: String) {
+private fun ColumnScope.TypedCode(code: ApprovalCode, comparison: String) {
     val roles = LocalRoles.current
-    Column {
-        Text(code.code, color = roles.ink, fontFamily = Faces.mono, fontSize = LocalMetrics.current.title.sp)
-        Text("${code.instruction}\n\n$comparison\n\n${code.mismatch}", color = roles.secondary)
-    }
+    Text(
+        code.code,
+        color = roles.ink,
+        fontFamily = Faces.mono,
+        fontSize = LocalMetrics.current.title.sp,
+    )
+    Text("${code.instruction}\n\n$comparison\n\n${code.mismatch}", color = roles.secondary)
 }

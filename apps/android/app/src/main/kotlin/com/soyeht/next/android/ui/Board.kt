@@ -24,6 +24,23 @@ object Board {
     /** The room the tabs and the status line take over the panes, in dp. */
     const val CHROME_HEIGHT = 120f
 
+    /**
+     * Whether the screen takes the tablet layout. [screenHeight] is the one without the keyboard:
+     * a layout that changed as the keyboard opens would close it again.
+     */
+    internal fun isTablet(width: Float, screenHeight: Float): Boolean =
+        width >= TABLET_WIDTH && screenHeight >= MIN_PANE_HEIGHT
+
+    /**
+     * Whether the composer shows. In a low pane a question that waits takes its room, unless the
+     * person chose to write after the question was shown ([writesAnyway]).
+     */
+    internal fun showComposer(
+        paneHeight: Float,
+        questionWaiting: Boolean,
+        writesAnyway: Boolean,
+    ): Boolean = !questionWaiting || writesAnyway || paneHeight >= MIN_PANE_HEIGHT
+
     /** Shown when the computer is connected but has no open workspace yet. */
     const val NO_WORKSPACES = "No workspaces. Open a folder on the computer to start here."
 
