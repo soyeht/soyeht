@@ -410,3 +410,22 @@ fn a_restart_holds_a_stored_draft_for_one_more_period() {
     assert!(until > now && until <= now + 10_000, "{until} {now}");
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn a_clock_step_back_ends_a_draft_hold_instead_of_extending_it() {
+    let mut rig = Rig::running();
+    rig.pass(3_600_000);
+    rig.draft(true);
+    rig.prompt("automatic work", PromptOrigin::Automatic);
+    rig.tick();
+    assert_eq!((rig.queued(), rig.started()), (1, None));
+
+    rig.pass(-3_600_000);
+    let mut next = Next::default();
+    crate::agents::draft::due(&rig.core, &mut next, rig.clock.now_ms());
+    assert_eq!(next.soonest(), Some(Duration::ZERO));
+    rig.tick();
+    assert!(!rig.shows_draft());
+    assert_eq!((rig.queued(), rig.started()), (0, Some("automatic work")));
+    rig.end();
+}

@@ -457,7 +457,7 @@ impl State {
                     generation: p.generation,
                 })
                 .collect(),
-            draft: self.draft_until_ms > now_ms,
+            draft: self.draft_held(now_ms),
             active_prompt_id: self.active.as_ref().map(|p| p.prompt_id.clone()),
             silent_since: self
                 .active
@@ -631,7 +631,7 @@ impl State {
 
     /// The end of a draft hold that keeps everything queued waiting.
     pub(crate) fn held_until(&self, now_ms: i64) -> Option<i64> {
-        (self.draft_until_ms > now_ms && self.queued_work() && self.next_index(true).is_none())
+        (self.draft_held(now_ms) && self.queued_work() && self.next_index(true).is_none())
             .then_some(self.draft_until_ms)
     }
 
@@ -653,7 +653,7 @@ impl State {
         {
             return Ok(None);
         }
-        let Some(index) = self.next_index(self.draft_until_ms > now_ms) else {
+        let Some(index) = self.next_index(self.draft_held(now_ms)) else {
             return Ok(None);
         };
         self.changed_queue()?;
@@ -723,7 +723,7 @@ impl State {
         let next = start + items.len();
         Ok(PaneQueueListResult {
             items,
-            draft: self.draft_until_ms > now_ms,
+            draft: self.draft_held(now_ms),
             next_cursor: (next < waiting.len())
                 .then(|| format!("{}.{}", self.queue_revision, next)),
             paused: Some(self.queue_paused),

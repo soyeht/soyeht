@@ -12,7 +12,7 @@ use crate::{
     pane_binding::require_current,
     screen::{GaveUp, Look},
     streak::{self, Streak},
-    tick_due::{Next, within_ms},
+    tick_due::{Next, Pause, within_ms},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::Value;
@@ -86,9 +86,9 @@ impl Seen {
 /// The looks for one question's dialog.
 #[derive(Default)]
 pub(super) struct Looks {
-    /// When the screen is looked at next; `None` once the answers are offered, or when the
+    /// The wait for the next look at the screen; `None` once the answers are offered, or when the
     /// question has none.
-    next_ms: Option<i64>,
+    next: Option<Pause>,
     misses: u8,
     /// The looks in a row that ran out of time.
     pub(super) slow: u8,
@@ -99,14 +99,14 @@ impl Looks {
     /// The looks of a question told now, whose answers wait for its dialog.
     pub(super) fn from(now_ms: i64) -> Self {
         Self {
-            next_ms: Some(now_ms.saturating_add(LOOK_AFTER_MS)),
+            next: Some(Pause::new(now_ms, LOOK_AFTER_MS)),
             ..Self::default()
         }
     }
 
     /// Whether the answers are still to be offered.
     pub(super) fn waiting(&self) -> bool {
-        self.next_ms.is_some()
+        self.next.is_some()
     }
 }
 
@@ -181,16 +181,16 @@ pub(super) fn offer(core: &mut Core) {
         .rendered_views()
         .prompts
         .iter()
-        .filter(|(_, prompt)| prompt.looks.next_ms.is_some_and(|at| now >= at))
+        .filter(|(_, prompt)| prompt.looks.next.is_some_and(|wait| wait.is_over(now)))
         .map(|(pane, _)| pane.clone())
         .collect();
     for pane_id in due {
         let held = question(core, &pane_id);
-        let resting = rests_until(core, &pane_id, now);
+        let resting = core.rendered_views().resting.get(&pane_id).copied();
         let Some(prompt) = core.rendered_views_mut().prompts.get_mut(&pane_id) else {
             continue;
         };
-        prompt.looks.next_ms = Some(now.saturating_add(LOOK_AFTER_MS));
+        prompt.looks.next = Some(Pause::new(now, LOOK_AFTER_MS));
         let id = prompt.id.clone();
         let last = prompt.looks.last;
         let Some((at, dialog, line)) = held else {
@@ -208,9 +208,9 @@ pub(super) fn offer(core: &mut Core) {
                 continue;
             }
         }
-        if let Some(until) = resting {
+        if let Some((since, span)) = resting {
             if let Some(prompt) = core.rendered_views_mut().prompts.get_mut(&pane_id) {
-                prompt.looks.next_ms = Some(until);
+                prompt.looks.next = Some(Pause::new(since, span));
             }
             continue;
         }
@@ -320,7 +320,7 @@ pub(super) fn looked(
     // it holds a worker the terminal needs too.
     let wait = slowed(&mut prompt.looks.slow, seen);
     if wait > 0 {
-        prompt.looks.next_ms = Some(now.saturating_add(wait));
+        prompt.looks.next = Some(Pause::new(now, wait));
     }
     // Output arrived while it looked: the next look reads it.
     if now_at != Some(at) {
@@ -332,7 +332,7 @@ pub(super) fn looked(
         return Ok(());
     }
     service.unseen.succeed(prompt.harness);
-    prompt.looks.next_ms = None;
+    prompt.looks.next = None;
     if let Some(entry) = service.entries.get_mut(pane_id)
         && entry.view.holds_item(&prompt.id)
     {
@@ -353,8 +353,8 @@ pub(super) fn looked(
 /// When the tick must run for the questions whose answers wait.
 pub(super) fn dues(core: &Core, next: &mut Next, now: i64) {
     for prompt in core.rendered_views().prompts.values() {
-        if let Some(at_ms) = prompt.looks.next_ms {
-            next.at_ms(now, at_ms);
+        if let Some(wait) = prompt.looks.next {
+            wait.due(next, now);
         }
     }
 }

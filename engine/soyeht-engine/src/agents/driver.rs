@@ -519,7 +519,7 @@ impl Core {
         if state.harness_switch.is_none()
             && state
                 .probe_started_ms
-                .is_some_and(|start| self.now_ms() - start >= PROBE_DEADLINE_MS)
+                .is_some_and(|start| self.wait_elapsed(pane, "probe", start, PROBE_DEADLINE_MS))
         {
             return self.restart_after_stalled_probe(pane, state);
         }
