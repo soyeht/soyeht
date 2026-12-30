@@ -451,7 +451,14 @@ impl TerminalScreen {
         if screen.hide_cursor() || screen.scrollback() > 0 {
             return None;
         }
-        let (row, column) = screen.cursor_position();
+        let (row, mut column) = screen.cursor_position();
+        if column > 0
+            && screen
+                .cell(row, column)
+                .is_some_and(vt100::Cell::is_wide_continuation)
+        {
+            column -= 1;
+        }
         Some(Cursor { row, column })
     }
 
@@ -757,6 +764,19 @@ mod tests {
         let screen = screen(2, 10, "\x1b[?1h\x1b[?2004h");
         assert!(screen.application_cursor());
         assert!(screen.bracketed_paste());
+    }
+
+    #[test]
+    fn cursor_on_second_half_of_wide_character_reports_its_first_column() {
+        let moved = screen(2, 6, "a\u{4f60}b\x1b[1;3H");
+        assert_eq!(moved.cursor(), Some(Cursor { row: 0, column: 1 }));
+        assert_eq!(moved.cursor_cell(), Cursor { row: 0, column: 2 });
+        let mut narrowed = screen(2, 10, "a\u{4f60}bcdef");
+        narrowed.resize(2, 3);
+        assert_eq!(narrowed.cursor(), Some(Cursor { row: 0, column: 1 }));
+        assert_eq!(narrowed.cursor_cell(), Cursor { row: 0, column: 2 });
+        narrowed.resize(2, 10);
+        assert_eq!(narrowed.cursor(), Some(Cursor { row: 0, column: 8 }));
     }
 }
 
