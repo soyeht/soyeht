@@ -65,6 +65,12 @@ pub use service::{FileSystemPort, Service};
 pub use system_files::SystemFiles;
 pub(crate) use tabs::refresh_tabs;
 
+impl Service {
+    pub(crate) fn files(&self) -> std::sync::Arc<dyn FileSystemPort> {
+        std::sync::Arc::clone(&self.files)
+    }
+}
+
 use crate::{core::Core, errors, errors::Result};
 use serde_json::Value;
 use soyeht_protocol::method::*;
