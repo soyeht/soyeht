@@ -127,8 +127,7 @@ impl Parked {
         prefs.skill_to_delete = None;
         window.avatar_ui = None;
         window.folder_choice = None;
-        window.preedit = None;
-        window.field_request = None;
+        (window.preedit, window.field_request, window.open_strip) = (None, None, None);
     }
 }
 

@@ -61,6 +61,10 @@ pub(crate) struct PaneUi {
     pub writing: WritingUi,
     /// The keyboard handles of the choices of a conflict, made when its banner is first drawn.
     pub conflict_keys: Option<ConflictKeys>,
+    /// The keyboard handles of an agent pane's controls, made when first needed.
+    pub agent_keys: Option<crate::agent_keys::PaneKeys>,
+    /// The keyboard handles of a pane's close/start-over/sign-out question strip.
+    pub strip_keys: Option<crate::agent_keys::StripKeys>,
     /// Closing the pane waits for the person's answer to this question.
     pub closing: Option<Closing>,
     /// Yes to that question loses edits the engine does not have.
@@ -195,6 +199,10 @@ impl PaneUis {
 
     pub fn iter(&self) -> impl Iterator<Item = (&String, &PaneUi)> {
         self.0.iter()
+    }
+
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = (&String, &mut PaneUi)> {
+        self.0.iter_mut()
     }
 
     /// Clears any in-flight loop submission across panes when the connection resets.
@@ -409,6 +417,8 @@ mod tests {
             terminal: Default::default(),
             writing: WritingUi::default(),
             conflict_keys: None,
+            agent_keys: None,
+            strip_keys: None,
             closing: Some(Closing::Immediately),
             closing_loses: false,
             starting_over: true,
