@@ -217,3 +217,11 @@ fn what_a_look_saw_of_a_process_that_is_gone_offers_nothing() {
     looked(&mut rig.core, &pane, &id, at, Seen::Shown, Duration::ZERO).unwrap();
     assert!(rig.core.rendered_views().prompts[&pane].looks.waiting());
 }
+
+#[test]
+fn a_clock_step_back_makes_a_waiting_dialog_look_due_now() {
+    let (mut rig, _) = not_yet_looked_at();
+    rig.sets_the_clock_back();
+    advance(&mut rig.core).unwrap();
+    assert_eq!(offered(&mut rig), ["1", "\u{1b}"]);
+}
