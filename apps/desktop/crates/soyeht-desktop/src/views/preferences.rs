@@ -4,7 +4,8 @@
 
 use super::sheet;
 use super::ui::{
-    OwnPress, Typeface, UiSemibold, caption, close_button, column, hairline_box, icon, id, row,
+    OwnPress, Typeface, UiSemibold, caption, close_button, column, focus_ring, hairline_box, icon,
+    id, row, tab_stop,
 };
 use crate::{
     assets::Icon,
@@ -43,10 +44,12 @@ impl Workbench {
             Section::Privacy => super::prefs_privacy::privacy_page(palette),
         };
         let sidebar = self.sidebar(section, palette, cx);
+        let sheet_focus = self.prefs.sheet_focus(cx);
         sheet::centered_layer(palette)
             .child(
                 neo::floating(palette, Float::Sheet, radius::PANEL)
                     .id("preferences")
+                    .track_focus(&sheet_focus)
                     .relative()
                     .w(px(width))
                     .h(px(height))
@@ -70,7 +73,7 @@ impl Workbench {
                     )
                     .child(
                         // At the right of the title's line, where a sheet's header has it.
-                        close_button("preferences-close", palette)
+                        tab_stop(close_button("preferences-close", palette), true, palette)
                             .absolute()
                             .top(px(
                                 space::X16 + (control::HEIGHT - sheet_tokens::CLOSE_SIZE) / 2.0
@@ -89,9 +92,11 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> Div {
+        let handles = self.prefs.section_handles(cx);
         let items: Vec<AnyElement> = Section::ALL
             .into_iter()
-            .map(|section| {
+            .zip(handles)
+            .map(|(section, handle)| {
                 let current = section == selected;
                 row()
                     .id(id("preferences-section", section.title()))
@@ -99,6 +104,10 @@ impl Workbench {
                     .gap(px(space::X10))
                     .px(px(space::X10))
                     .rounded(px(control::RADIUS))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .track_focus(&handle)
+                    .focus(|style| style.border_color(rgb(palette.accent)))
                     .cursor_pointer()
                     .when(current, |item| item.bg(rgb(palette.hover)))
                     .when(!current, |item| {
@@ -221,7 +230,7 @@ pub(super) fn hairline_button(
     glyph: Option<Icon>,
     label: &str,
 ) -> gpui::Stateful<Div> {
-    hairline_box(palette)
+    let button = hairline_box(palette)
         .id(key)
         .h(px(control::HEIGHT))
         .flex()
@@ -235,5 +244,6 @@ pub(super) fn hairline_button(
         .active(|style| style.opacity(crate::theme::pane_interior::PRESSED_OPACITY))
         .own_press()
         .children(glyph.map(|glyph| icon(glyph, desktop::INLINE_GLYPH, palette.ink)))
-        .child(SharedString::from(label.to_owned()))
+        .child(SharedString::from(label.to_owned()));
+    focus_ring(button, true, palette)
 }

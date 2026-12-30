@@ -22,4 +22,7 @@ class PaneData {
 
     /** The harness chip and the model, effort and permission menus of an agent pane. */
     var composer: ComposerControls? by mutableStateOf(null)
+
+    /** Shown under the composer when handwriting could not be read, until the next word or stroke. */
+    internal var writingNotice: String? by mutableStateOf(null)
 }

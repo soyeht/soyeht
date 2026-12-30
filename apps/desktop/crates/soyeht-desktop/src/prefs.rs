@@ -8,7 +8,7 @@ use crate::{
     open_menu::Menu,
     workbench::Workbench,
 };
-use gpui::{Context, Entity};
+use gpui::{App, Context, Entity, FocusHandle, Window};
 use soyeht_client::{Command, local_preferences::LocalPreferences, state::problem::kind};
 use soyeht_platform::log::Failure;
 use soyeht_protocol::UsageProvider;
@@ -59,6 +59,11 @@ pub struct SkillForm {
     pub shown: bool,
 }
 
+struct PrefsKeys {
+    sheet: FocusHandle,
+    sections: Vec<FocusHandle>,
+}
+
 #[derive(Default)]
 pub struct Prefs {
     pub section: Option<Section>,
@@ -83,6 +88,10 @@ pub struct Prefs {
     loaded_preference_harnesses: Vec<String>,
     /// Available harnesses for which `LoadCatalogue` has been asked while Preferences is open.
     loaded_catalogue_harnesses: Vec<String>,
+    /// Focus handles for the sheet container and sidebar sections, created on first use.
+    keys: Option<PrefsKeys>,
+    /// Control to return focus to when the permission mode menu closes.
+    pub(crate) mode_menu_return: Option<FocusHandle>,
 }
 
 /// How wide the sheet of Preferences is in a window of `window` points: as wide as the Mac's,
@@ -120,6 +129,41 @@ impl Prefs {
         self.section.unwrap_or(Section::Harnesses)
     }
 
+    fn keys(&mut self, cx: &mut App) -> &PrefsKeys {
+        self.keys.get_or_insert_with(|| PrefsKeys {
+            sheet: cx.focus_handle(),
+            sections: Section::ALL
+                .iter()
+                .map(|_| cx.focus_handle().tab_index(0).tab_stop(true))
+                .collect(),
+        })
+    }
+
+    pub(crate) fn section_handles(&mut self, cx: &mut App) -> Vec<FocusHandle> {
+        self.keys(cx).sections.clone()
+    }
+
+    pub(crate) fn section_handle(&mut self, section: Section, cx: &mut App) -> FocusHandle {
+        let index = Section::ALL.iter().position(|&s| s == section).unwrap_or(0);
+        self.keys(cx).sections[index].clone()
+    }
+
+    pub(crate) fn section_has_focus(&self, window: &Window) -> bool {
+        self.keys
+            .as_ref()
+            .is_some_and(|keys| keys.sections.iter().any(|h| h.is_focused(window)))
+    }
+
+    pub(crate) fn sheet_focus(&mut self, cx: &mut App) -> FocusHandle {
+        self.keys(cx).sheet.clone()
+    }
+
+    pub(crate) fn contains_focus(&self, window: &Window, cx: &App) -> bool {
+        self.keys
+            .as_ref()
+            .is_some_and(|keys| keys.sheet.contains_focused(window, cx))
+    }
+
     pub(crate) fn skill_form_shown(&self) -> bool {
         self.skill_form.as_ref().is_some_and(|form| form.shown)
     }
@@ -152,6 +196,7 @@ impl Prefs {
         self.status_open = None;
         self.mode_menu = None;
         self.mode_menu_dismissed = None;
+        self.mode_menu_return = None;
         self.skill_to_delete = None;
     }
 
@@ -183,7 +228,13 @@ impl Workbench {
         self.send(Command::LoadSkills { workspace_id: None });
         self.send(Command::LoadReadiness);
         self.look_at_voice_models();
+        self.focus_prefs_section(cx);
         cx.notify();
+    }
+
+    pub(crate) fn focus_prefs_section(&mut self, cx: &mut Context<Self>) {
+        let section = self.prefs.section();
+        self.field_request = Some(self.prefs.section_handle(section, cx));
     }
 
     /// Loads saved permission modes and catalogues for any harnesses that arrived or became
@@ -225,12 +276,13 @@ impl Workbench {
         if self.prefs.section() != section {
             self.prefs.close_popups();
             crate::cloud_form::forget_keys(self, cx);
+            self.prefs.section = Some(section);
+            self.focus_prefs_section(cx);
         } else {
             self.prefs.status_open = None;
             self.prefs.mode_menu = None;
             self.prefs.skill_to_delete = None;
         }
-        self.prefs.section = Some(section);
         if section == Section::Voice {
             self.look_at_voice_models();
         }
@@ -267,7 +319,22 @@ impl Workbench {
 
     pub(crate) fn toggle_mode_menu(&mut self, harness: &str, cx: &mut Context<Self>) {
         if self.prefs.toggle_mode_menu(harness, Instant::now()) {
+            if self.prefs.mode_menu.is_some() {
+                crate::views::menus::control_forgotten(cx);
+                self.field_request = Some(self.focus.clone());
+            } else {
+                self.restore_mode_menu_focus(cx);
+            }
             cx.notify();
+        }
+    }
+
+    /// Returns focus to the chip that opened the permission mode menu, or to the current section.
+    pub(crate) fn restore_mode_menu_focus(&mut self, cx: &mut Context<Self>) {
+        if let Some(handle) = self.prefs.mode_menu_return.take() {
+            self.field_request = Some(handle);
+        } else if self.prefs_open() {
+            self.focus_prefs_section(cx);
         }
     }
 
@@ -291,6 +358,7 @@ impl Workbench {
             mode,
         });
         self.prefs.mode_menu = None;
+        self.restore_mode_menu_focus(cx);
         cx.notify();
     }
 
@@ -378,7 +446,7 @@ impl Workbench {
             self.prefs.skill_form = None;
         }
         if was_shown && self.prefs_open() {
-            self.field_request = Some(self.focus.clone());
+            self.focus_prefs_section(cx);
         }
         cx.notify();
     }
@@ -453,8 +521,17 @@ impl Workbench {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    pub(crate) fn fail_harnesses(this: &mut Workbench, cx: &mut Context<Workbench>) {
+        for _ in 0..10 {
+            if this.state.harness_list(None) == soyeht_client::HarnessList::Failed {
+                break;
+            }
+            this.apply(vec![soyeht_client::Event::HarnessesFailed], cx);
+        }
+    }
 
     fn scratch(name: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("soyeht-theme-{name}-{}", std::process::id()));
@@ -695,12 +772,7 @@ mod tests {
             assert!(this.prefs.loaded_preference_harnesses.is_empty());
             assert!(this.prefs.loaded_catalogue_harnesses.is_empty());
 
-            for _ in 0..10 {
-                if this.state.harness_list(None) == soyeht_client::HarnessList::Failed {
-                    break;
-                }
-                this.apply(vec![soyeht_client::Event::HarnessesFailed], cx);
-            }
+            fail_harnesses(this, cx);
             this.apply(
                 vec![soyeht_client::Event::Harnesses(
                     vec![harness("claude", true), harness("codex", false)],

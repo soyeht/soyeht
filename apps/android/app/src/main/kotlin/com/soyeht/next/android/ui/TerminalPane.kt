@@ -384,6 +384,7 @@ private fun KeyRow(model: AppModel, paneId: String, control: Boolean, typed: () 
             tone = if (control) Tone.Primary else Tone.Neutral,
             padding = 0f,
             textSize = size,
+            maxLines = 1,
         )
         keys.forEach { (label, key) ->
             val press = {
@@ -391,7 +392,7 @@ private fun KeyRow(model: AppModel, paneId: String, control: Boolean, typed: () 
                 model.press(paneId, key, control = control)
                 if (control) setControl(false)
             }
-            Pill(label, press, fit, padding = 0f, textSize = size)
+            Pill(label, press, fit, padding = 0f, textSize = size, maxLines = 1)
         }
     }
 }

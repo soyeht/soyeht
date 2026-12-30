@@ -2,7 +2,6 @@ package com.soyeht.next.android.ui
 
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -14,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -86,52 +86,72 @@ fun AgentBody(model: AppModel, row: PaneRow, modifier: Modifier = Modifier) {
         snapshotFlow { list.canScrollForward }.collect { more -> if (!more) follow.atEnd() }
     }
 
-    Column(modifier) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val notice = conversation?.notice
-            val noticeMax = maxHeight * NOTICE_MAX_SHARE
-            val questionMax = if (notice != null) {
-                maxHeight * QUESTION_WITH_NOTICE_SHARE
-            } else {
-                maxHeight
-            }
-            val detailMax = maxHeight * DETAIL_MAX_SHARE
-            Column(Modifier.fillMaxSize()) {
-                LazyColumn(
-                    Modifier.weight(1f).fillMaxWidth().nestedScroll(follow),
-                    state = list,
-                    flingBehavior = flingBehavior(),
-                    contentPadding = PaddingValues(vertical = PaneInterior.rowSpacing.dp),
-                    verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
-                ) {
-                    items(items, key = { it.id }) { item ->
-                        if (item.kind == ItemKind.TOOL) ToolRow(item) else Message(item)
-                    }
+    val question = conversation?.question
+    // The question the person chose to write under.
+    var writesUnder by remember { mutableStateOf<String?>(null) }
+    BoxWithConstraints(modifier) {
+        val composerVisible = Board.showComposer(
+            maxHeight.value,
+            questionWaiting = question != null && !question.answered,
+            writesAnyway = question != null && question.requestId == writesUnder,
+        )
+        Column(Modifier.fillMaxSize()) {
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val notice = conversation?.notice
+                val noticeMax = maxHeight * NOTICE_MAX_SHARE
+                val questionMax = if (notice != null) {
+                    maxHeight * QUESTION_WITH_NOTICE_SHARE
+                } else {
+                    maxHeight
                 }
-                // Beside the list, so that it runs once the list knows its new items.
-                val last = items.lastOrNull()
-                LaunchedEffect(items.size, last?.id, last?.revision, sent, height) {
-                    follow.sent(sent)
-                    // The last item can be taller than the screen: past its end is its end.
-                    if (last != null && follow.follows) {
-                        list.scrollToItem(items.lastIndex, PAST_ANY_ITEM)
+                val detailMax = maxHeight * DETAIL_MAX_SHARE
+                Column(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth().nestedScroll(follow),
+                        state = list,
+                        flingBehavior = flingBehavior(),
+                        contentPadding = PaddingValues(vertical = PaneInterior.rowSpacing.dp),
+                        verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
+                    ) {
+                        items(items, key = { it.id }) { item ->
+                            if (item.kind == ItemKind.TOOL) ToolRow(item) else Message(item)
+                        }
                     }
-                }
-                if (notice != null) Notice(notice, noticeMax)
-                conversation?.question?.let { question ->
-                    ApprovalCard(
-                        question.requestId,
-                        question.approvalArmsMillis.toLong(),
-                        question.answered,
-                    ) { onAnswer ->
-                        Question(question, row.name, questionMax, detailMax) { option ->
-                            onAnswer { model.answer(row.paneId, question.requestId, option) }
+                    // Beside the list, so that it runs once the list knows its new items.
+                    val last = items.lastOrNull()
+                    LaunchedEffect(items.size, last?.id, last?.revision, sent, height) {
+                        follow.sent(sent)
+                        // The last item can be taller than the screen: past its end is its end.
+                        if (last != null && follow.follows) {
+                            list.scrollToItem(items.lastIndex, PAST_ANY_ITEM)
+                        }
+                    }
+                    if (notice != null) Notice(notice, noticeMax)
+                    question?.let { pending ->
+                        ApprovalCard(
+                            pending.requestId,
+                            pending.approvalArmsMillis.toLong(),
+                            pending.answered,
+                        ) { onAnswer ->
+                            Question(
+                                pending,
+                                row.name,
+                                questionMax,
+                                detailMax,
+                                enabled = model.connected,
+                            ) { option ->
+                                onAnswer { model.answer(row.paneId, pending.requestId, option) }
+                            }
                         }
                     }
                 }
             }
+            if (composerVisible) {
+                Box(Modifier.onFocusChanged { if (it.hasFocus) writesUnder = question?.requestId }) {
+                    MessageComposer(model, row, working = conversation?.working == true)
+                }
+            }
         }
-        MessageComposer(model, row, working = conversation?.working == true)
     }
 }
 
@@ -144,7 +164,7 @@ private fun Notice(text: String, maxHeight: Dp) {
             .fillMaxWidth()
             .heightIn(max = maxHeight)
             .padding(bottom = PaneInterior.rowSpacing.dp)
-            .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior()),
+            .scrollsDown(),
     ) {
         Text(
             text,
@@ -238,6 +258,7 @@ private fun Question(
     agent: String,
     maxHeight: Dp,
     detailMaxHeight: Dp,
+    enabled: Boolean,
     answer: (String) -> Unit,
 ) {
     val roles = LocalRoles.current
@@ -248,7 +269,7 @@ private fun Question(
             .heightIn(max = maxHeight)
             .padding(bottom = PaneInterior.rowSpacing.dp)
             .panel(roles.canvas, RoundedCornerShape(Radius.control.dp))
-            .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())
+            .scrollsDown()
             .padding(PaneInterior.cardPadding.dp),
         verticalArrangement = Arrangement.spacedBy(PaneInterior.rowSpacing.dp),
     ) {
@@ -265,7 +286,7 @@ private fun Question(
                     .fillMaxWidth()
                     .heightIn(max = detailMaxHeight)
                     .panel(roles.well, RoundedCornerShape(PaneInterior.wellRadius.dp))
-                    .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())
+                    .scrollsDown()
                     .padding(PaneInterior.rowSpacing.dp),
             ) {
                 Text(
@@ -291,7 +312,7 @@ private fun Question(
                     option.name,
                     { answer(option.optionId) },
                     tone = tone,
-                    enabled = !question.answered,
+                    enabled = enabled && !question.answered,
                 )
             }
         }
@@ -308,7 +329,8 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
     val metrics = LocalMetrics.current
     val paneId = row.paneId
     val field = model.drafts[paneId]
-    val controls = model.data(paneId).composer
+    val data = model.data(paneId)
+    val controls = data.composer
     val agent = controls?.harness?.title ?: "the agent"
     val focus = remember { FocusRequester() }
     val view = LocalView.current
@@ -325,6 +347,7 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
             read = { model.drafts[paneId] },
             write = { if (model.drafts.generation == generation) model.drafts.set(paneId, it) },
             focus = { focus.requestFocus() },
+            showNotice = { model.setWritingNotice(paneId, it) },
         )
     }
     DisposableEffect(writing) {
@@ -350,10 +373,13 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
                 .inkStrokes(writing, roles.ink, PaneInterior.separatorWidth * 2 * density),
         ) {
             // Scrolled here, not inside the field: the still caret of e-ink moves with its text.
-            Box(Modifier.verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())) {
+            Box(Modifier.scrollsDown()) {
                 TextField(
                     value = field,
-                    onValueChange = { model.drafts.set(paneId, it) },
+                    onValueChange = {
+                        if (it.text != field.text) model.setWritingNotice(paneId, null)
+                        model.drafts.set(paneId, it)
+                    },
                     textStyle = TextStyle(color = roles.ink, fontSize = metrics.paneBody.sp),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
                 ) {
@@ -365,7 +391,7 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
                 }
             }
         }
-        writing.notice?.let {
+        data.writingNotice?.let {
             Text(
                 it,
                 color = roles.secondary,
@@ -385,7 +411,9 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            SendButton(enabled = field.text.isNotBlank()) { model.prompt(paneId) }
+            SendButton(enabled = model.connected && field.text.isNotBlank()) {
+                model.prompt(paneId)
+            }
         }
     }
 }
@@ -394,7 +422,7 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
 private const val INK_ROWS = 3
 
 /** Greatest height of the composer field in dp before it scrolls inside itself. */
-private const val COMPOSER_MAX_HEIGHT = 160
+internal const val COMPOSER_MAX_HEIGHT = 160
 
 /** Pixels: the list stops at its end. */
 private const val PAST_ANY_ITEM = 1_000_000

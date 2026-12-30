@@ -331,35 +331,44 @@ fn revoke_question(
             DevicePanes::Listed(panes) => panes.clone(),
             DevicePanes::Loading | DevicePanes::Unknown => Vec::new(),
         };
-        let mut buttons = row().gap(px(space::X8)).child(action(
-            cx,
-            palette,
-            "revoke-cancel".into(),
-            (Role::Secondary, CANCEL),
-            (true, |this, cx| ui::cancel_revoke(this, cx)),
-        ));
-        if !open_panes.is_empty() {
-            buttons = buttons.child(action(
+        let mut buttons = row().flex_wrap().gap(px(space::X8)).child(
+            action(
                 cx,
                 palette,
-                "revoke-keep".into(),
-                (Role::Secondary, copy::REVOKE_AND_KEEP),
-                (true, |this, cx| ui::confirm_revoke(this, false, cx)),
-            ));
+                "revoke-cancel".into(),
+                (Role::Secondary, CANCEL),
+                (true, |this, cx| ui::cancel_revoke(this, cx)),
+            )
+            .debug_selector(|| "revoke-cancel".to_owned()),
+        );
+        if !open_panes.is_empty() {
+            buttons = buttons.child(
+                action(
+                    cx,
+                    palette,
+                    "revoke-keep".into(),
+                    (Role::Secondary, copy::REVOKE_AND_KEEP),
+                    (true, |this, cx| ui::confirm_revoke(this, false, cx)),
+                )
+                .debug_selector(|| "revoke-keep".to_owned()),
+            );
         }
         let confirm = if open_panes.is_empty() {
             (Role::Destructive, copy::REVOKE.into())
         } else {
             (Role::Destructive, copy::revoke_and_close(open_panes.len()))
         };
-        buttons = buttons.child(pressable(
-            button("revoke-confirm".into(), confirm.0, &confirm.1, palette),
-            // The label says whether panes close with it, which is not known until they are
-            // listed: it does not change under the cursor.
-            panes != DevicePanes::Loading,
-            cx,
-            |this, cx| ui::confirm_revoke(this, true, cx),
-        ));
+        buttons = buttons.child(
+            pressable(
+                button("revoke-confirm".into(), confirm.0, &confirm.1, palette),
+                // The label says whether panes close with it, which is not known until they are
+                // listed: it does not change under the cursor.
+                panes != DevicePanes::Loading,
+                cx,
+                |this, cx| ui::confirm_revoke(this, true, cx),
+            )
+            .debug_selector(|| "revoke-confirm".to_owned()),
+        );
         card = card
             .child(
                 ui_text(FontWeight::SEMIBOLD, type_scale::SUBHEADING)

@@ -96,11 +96,11 @@ pub(super) fn unfinished_banner(
             Action::Finish => ("move-unfinished-finish", MOVE_FINISH),
             _ => ("move-unfinished-cancel", MOVE_CANCEL_MOVE),
         };
-        hairline_button(palette, key.into(), None, text).on_click(cx.listener(
-            move |this, _: &ClickEvent, _, cx| {
+        hairline_button(palette, key.into(), None, text)
+            .tab_stop(!wb.stage_covered())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 move_ui::decide_unfinished(this, &move_id, action, cx);
-            },
-        ))
+            }))
     });
     let buttons = row()
         .flex_none()
@@ -109,11 +109,12 @@ pub(super) fn unfinished_banner(
     Some(
         notice_row()
             .id("move-unfinished")
+            .debug_selector(|| "move-unfinished".to_owned())
+            .items_start()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .text_size(px(type_scale::CAPTION))
                     .text_color(rgb(palette.ink))
                     .child(SharedString::from(open.text)),

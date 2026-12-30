@@ -24,6 +24,23 @@ import uniffi.soyeht_android.WorkspaceRow
 
 class BoardTest {
     @Test
+    fun the_tablet_layout_needs_the_width_and_the_height_of_a_pane() {
+        assertTrue(Board.isTablet(width = Board.TABLET_WIDTH, screenHeight = Board.MIN_PANE_HEIGHT))
+        assertFalse(Board.isTablet(width = 640f, screenHeight = 336f))
+        assertFalse(Board.isTablet(width = 360f, screenHeight = 640f))
+    }
+
+    @Test
+    fun a_question_takes_the_room_of_the_composer_in_a_low_pane_until_the_person_writes() {
+        val low = Board.MIN_PANE_HEIGHT - 1f
+        assertTrue(Board.showComposer(low, questionWaiting = false, writesAnyway = false))
+        assertFalse(Board.showComposer(low, questionWaiting = true, writesAnyway = false))
+        assertTrue(Board.showComposer(low, questionWaiting = true, writesAnyway = true))
+        val tall = Board.MIN_PANE_HEIGHT
+        assertTrue(Board.showComposer(tall, questionWaiting = true, writesAnyway = false))
+    }
+
+    @Test
     fun a_portrait_screen_stacks_the_panes() {
         val plan = Board.plan(count = 2, width = 900f, screenHeight = 1300f, portrait = true)
         assertEquals(1, plan.columns)
@@ -484,5 +501,37 @@ class BoardTest {
         state.pause()
         state.clear()
         assertFalse(state.holdWhileResuming(Overview(Link.Connecting, emptyList(), null)))
+    }
+
+    @Test
+    fun connected_is_true_only_when_the_link_is_connected_and_false_while_paused() {
+        val state = ComputerState()
+        assertFalse(state.connected)
+        val workspace = WorkspaceRow("w1", "One", listOf(pane("p1", PaneKind.AGENT)))
+        val connected = Overview(Link.Connected, listOf(workspace), problem = null)
+        state.applyOverview(connected)
+        assertTrue(state.connected)
+
+        state.pause()
+        assertFalse(state.connected)
+
+        state.applyOverview(Overview(Link.Disconnected("lost"), emptyList(), null))
+        assertFalse(state.connected)
+    }
+
+    @Test
+    fun writing_notice_stays_while_the_pane_is_shown_and_is_ignored_when_hidden() {
+        val state = ComputerState()
+        state.data["p1"] = PaneData()
+        state.present(setOf("p1"))
+        state.setWritingNotice("p1", "The writing could not be read.")
+        assertEquals("The writing could not be read.", state.data["p1"]?.writingNotice)
+
+        // Clearing always works; setting a notice for a pane off screen does nothing.
+        state.setWritingNotice("p1", null)
+        assertNull(state.data["p1"]?.writingNotice)
+        state.present(emptySet())
+        state.setWritingNotice("p1", "The writing could not be read.")
+        assertNull(state.data["p1"]?.writingNotice)
     }
 }

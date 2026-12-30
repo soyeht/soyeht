@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -27,8 +28,13 @@ import androidx.compose.ui.unit.*
  */
 @Composable
 fun Workspaces(model: AppModel) {
+    val screenHeight = LocalConfiguration.current.screenHeightDp.toFloat()
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        if (maxWidth.value >= Board.TABLET_WIDTH) TabletWorkspaces(model) else PhoneWorkspaces(model)
+        if (Board.isTablet(maxWidth.value, screenHeight)) {
+            TabletWorkspaces(model)
+        } else {
+            PhoneWorkspaces(model)
+        }
     }
 }
 

@@ -45,6 +45,7 @@ class Writing(
     private val read: () -> TextFieldValue,
     private val write: (TextFieldValue) -> Unit,
     private val focus: () -> Unit,
+    private val showNotice: (String?) -> Unit,
 ) {
     private val session = InkSession(unit)
     private var live = mutableListOf<InkPoint>()
@@ -55,10 +56,6 @@ class Writing(
 
     /** The ink area is open. */
     var active by mutableStateOf(false)
-        private set
-
-    /** Shown near the field when a reading failed, until the next stroke. */
-    internal var notice by mutableStateOf<String?>(null)
         private set
 
     /** Changes with every point, so the drawing redraws and nothing else does. */
@@ -85,7 +82,7 @@ class Writing(
 
     fun down(point: InkPoint) {
         timer?.cancel()
-        notice = null
+        showNotice(null)
         if (!active) active = true
         if (!fast) {
             fast = true
@@ -126,9 +123,7 @@ class Writing(
             }
             InkOutcome.DeleteWord -> {
                 wrote = true
-                reading = scope.launch {
-                    handwriting.inTurn { write(TextEdits.deleteWordBefore(read())) }
-                }
+                deleteWord()
                 waitThenRecognize()
             }
             InkOutcome.Tapped -> {
@@ -171,16 +166,24 @@ class Writing(
                     area.height.toFloat(),
                 )
                 if (text != null) {
-                    notice = null
+                    showNotice(null)
                     write(TextEdits.insert(read(), text))
-                } else if (active) {
-                    session.restore(strokes)
-                    notice = UNREADABLE
-                    drawn += 1
+                } else {
+                    showNotice(UNREADABLE)
+                    if (active) {
+                        session.restore(strokes)
+                        drawn += 1
+                    }
                 }
             }
         }
         return reading
+    }
+
+    private fun deleteWord() {
+        reading = scope.launch {
+            handwriting.inTurn { write(TextEdits.deleteWordBefore(read())) }
+        }
     }
 
     private fun leaveFastMode(full: Boolean) {
@@ -206,7 +209,9 @@ class Writing(
         if (!active) return
         timer?.cancel()
         // The pen may still be down.
-        if (live.size > 1) session.finish(InkStroke(live.toList()))
+        if (live.size > 1 && session.finish(InkStroke(live.toList())) == InkOutcome.DeleteWord) {
+            deleteWord()
+        }
         live = mutableListOf()
         readStrokes()
         wrote = false

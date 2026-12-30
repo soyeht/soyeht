@@ -135,10 +135,25 @@ impl<'a> Person<'a> {
         assert!(self.does(|this, _, _| what(this)));
     }
 
+    pub(super) fn sent_any(&mut self, check: impl Fn(&soyeht_client::Command) -> bool) -> bool {
+        self.does(|this, _, _| this.sent.iter().any(check))
+    }
+
+    pub(super) fn opens_skill_form(&mut self) {
+        self.opens(Menu::Settings);
+        self.does(|this, _, cx| {
+            this.select_section(Section::Skills, cx);
+            this.begin_skill(cx);
+        });
+    }
+
     #[track_caller]
     pub(super) fn leaves_prefs(&mut self) {
         self.sees(Workbench::prefs_open);
-        self.types_in(window_itself);
+        self.types_in(|this, cx| {
+            let section = this.prefs.section();
+            this.prefs.section_handle(section, cx)
+        });
         self.escapes();
         self.sees(|this| !this.prefs_open());
         self.types_in(composer);
@@ -182,11 +197,7 @@ fn a_phone_asks(id: &str) -> Event {
 fn escape_closes_what_is_on_top_of_preferences_first(cx: &mut TestAppContext) {
     let mut person = Person::at(testing::agent_window(cx), cx);
     person.does(|this, _, cx| testing::tell_of_devices(this, cx));
-    person.opens(Menu::Settings);
-    person.does(|this, _, cx| {
-        this.select_section(Section::Skills, cx);
-        this.begin_skill(cx);
-    });
+    person.opens_skill_form();
     person.escapes();
     person.sees(|this| this.prefs.skill_form.is_none() && this.prefs_open());
 
@@ -591,12 +602,7 @@ fn permission_card_takes_tab_only_guards_arming_and_ignores_auto_repeat(cx: &mut
     // Return in the composer submits nothing to the permission card.
     person.does(|this, _, _| this.sent.clear());
     person.activates("enter");
-    person.sees(|this| {
-        !this
-            .sent
-            .iter()
-            .any(|cmd| format!("{cmd:?}").contains("r1"))
-    });
+    assert!(!person.sent_any(|cmd| format!("{cmd:?}").contains("r1")));
 
     // Tab reaches Allow; an unarmed press held across ARMS_AFTER and released answers nothing.
     person.keys("tab");

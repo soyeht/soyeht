@@ -41,6 +41,23 @@ fn core_waiting_for_a_worktree(
 }
 
 #[test]
+fn closing_a_workspace_with_a_reserved_dispatch_ends_its_checkpoint_cleanly() {
+    let (mut core, directory, _) = core_waiting_for_a_worktree(0);
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    let close = json!({"workspaceId": WORKSPACE, "idempotencyKey": "close-ws"});
+    core.workspace_edit(&person, method::WORKSPACE_CLOSE, &close)
+        .unwrap();
+    // A dispatch request repeated before the next tick makes no worktree and is no failure.
+    let request = super::super::worktree_step::request(&core, WORKSPACE, "A-1");
+    assert!(request.unwrap().is_none());
+
+    try_again(&mut core);
+
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
 fn a_task_whose_worktree_cannot_be_made_goes_back_and_the_pane_made_for_it_closes() {
     let (mut core, directory, started) = core_waiting_for_a_worktree(u32::MAX);
 
@@ -394,4 +411,43 @@ fn a_dispatch_taken_back_before_its_folder_was_recorded_asks_git_for_it_once() {
         })
     );
     assert_eq!(taken_back_with(1).worktree, None, "git did not answer");
+}
+
+#[test]
+fn dispatching_a_task_whose_worktree_is_detached_refuses_without_creating_another() {
+    let (mut core, directory, _) = core_waiting_for_a_worktree(0);
+    let detached = directory.join("detached-wt");
+    std::fs::create_dir(&detached).unwrap();
+    std::fs::write(detached.join(".git"), "gitdir: elsewhere\n").unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let gate = Gate::new("detached");
+    gate.open();
+    core.worktrees = SharedPort::new(Box::new(GatedWorktrees {
+        gate,
+        calls: Arc::clone(&calls),
+    }));
+    let mut task = claimed(&core);
+    task.worktree = Some(TaskWorktree {
+        path: detached.to_string_lossy().into_owned(),
+        branch: "task/work".into(),
+    });
+    let expected = task.version;
+    task.version += 1;
+    StorePort::mutate(&mut core.store, "test", "seed", "seed-wt", |change| {
+        change.replace_task(&task, expected)?;
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+
+    let wanted = super::super::worktree_step::request(&core, WORKSPACE, "A-1")
+        .unwrap()
+        .unwrap();
+    let result = wanted.prepare();
+    assert!(result.is_err(), "detached worktree must refuse dispatch");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "must not call prepare and create a second worktree"
+    );
+    crate::test_paths::remove_after(core, directory);
 }

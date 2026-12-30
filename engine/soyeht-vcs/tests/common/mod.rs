@@ -200,6 +200,41 @@ pub struct Arrival {
     pub worktree: PathBuf,
 }
 
+/// Adds a published library to the source as the submodule `vendor/library`, pushes that, and
+/// returns the submodule's folder.
+pub fn add_library(pair: &Pair) -> PathBuf {
+    let source = &pair.source;
+    let upstream = pair.lab.path("library.git");
+    let seed = pair.lab.path("library");
+    fs::create_dir_all(&seed).unwrap();
+    git(&seed, &["init", "-q", "-b", "main"]);
+    write(&seed, "lib.txt", "lib\n");
+    commit_all(&seed, "lib");
+    git(
+        &pair.lab.root,
+        &[
+            "clone",
+            "-q",
+            "--bare",
+            seed.to_str().unwrap(),
+            upstream.to_str().unwrap(),
+        ],
+    );
+    git(
+        source,
+        &[
+            "submodule",
+            "add",
+            "-q",
+            upstream.to_str().unwrap(),
+            "vendor/library",
+        ],
+    );
+    git(source, &["commit", "-q", "-m", "add the library"]);
+    git(source, &["push", "-q", "origin", "main"]);
+    source.join("vendor/library")
+}
+
 /// The capture of `pair`'s source folder as it is now, its bundle beside the lab.
 pub fn capture_now(pair: &Pair) -> Capture {
     let bundle = pair.lab.path("move.bundle");

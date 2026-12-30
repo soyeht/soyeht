@@ -462,20 +462,8 @@ fn update_in_subagent(
             content,
             message_id,
         } => {
-            let text = text_block(&content)?;
-            let written = transcript::append_text(
-                store,
-                pane,
-                state,
-                generation,
-                thought,
-                transcript::TextChunk {
-                    text,
-                    message_id: message_id.as_deref(),
-                    subagent: Some(subagent),
-                },
-                changes,
-            )?;
+            let chunk = (thought, content, message_id.as_deref());
+            let written = update_message(store, context, state, Some(subagent), chunk, changes)?;
             if let Some(seq) = written.filter(|_| !thought) {
                 subagents::wrote(state, subagent, seq);
             }
@@ -517,13 +505,44 @@ fn update_in_subagent(
     Ok(true)
 }
 
-fn text_block(content: &Value) -> Result<&str> {
+fn update_message(
+    store: &impl StorePort,
+    context: &Context<'_>,
+    state: &mut State,
+    subagent: Option<&str>,
+    (thought, content, message_id): (bool, Value, Option<&str>),
+    changes: &mut Changes,
+) -> Result<Option<u64>> {
+    let Context {
+        pane, generation, ..
+    } = *context;
     if content["type"] != "text" {
-        return Err(errors::invalid("This pane accepts text response blocks"));
+        let Some(attachment) = soyeht_acp::prompt::replayed_attachment(&content) else {
+            return Ok(None);
+        };
+        // What the agent writes after it is a text of its own, below it.
+        transcript::end_text(store, pane, state, subagent, changes)?;
+        let (kind, event) = if thought {
+            (TranscriptKind::Thought, "agent_thought_chunk")
+        } else {
+            (TranscriptKind::Message, "agent_message_chunk")
+        };
+        let role = TranscriptRole::Assistant;
+        let mut item = transcript::new_message(state, generation, role, kind, String::new(), true)?;
+        item.subagent_id = subagent.map(Into::into);
+        item.attachments = Some(vec![attachment]);
+        transcript::put(changes, pane, item, event)?;
+        return Ok(None);
     }
-    content["text"]
+    let text = content["text"]
         .as_str()
-        .ok_or_else(|| errors::invalid("Text response has no text"))
+        .ok_or_else(|| errors::invalid("Text response has no text"))?;
+    let chunk = transcript::TextChunk {
+        text,
+        message_id,
+        subagent,
+    };
+    transcript::append_text(store, pane, state, generation, thought, chunk, changes)
 }
 
 pub fn update(
@@ -633,19 +652,8 @@ fn update_in_parent(
             content,
             message_id,
         } => {
-            transcript::append_text(
-                store,
-                pane,
-                state,
-                generation,
-                thought,
-                transcript::TextChunk {
-                    text: text_block(&content)?,
-                    message_id: message_id.as_deref(),
-                    subagent: None,
-                },
-                changes,
-            )?;
+            let chunk = (thought, content, message_id.as_deref());
+            update_message(store, context, state, None, chunk, changes)?;
         }
         Update::Tool { update, fields } => {
             update_tool(
@@ -680,81 +688,4 @@ fn update_in_parent(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A client shows the line as the event brings it, so the event and the transcript must
-    /// say the same for each way an agent changes its own configuration.
-    #[test]
-    fn a_configuration_change_sends_the_line_it_writes_in_the_transcript() {
-        let change = |apply: fn(&mut State, &mut Changes) -> Result<()>| {
-            let mut state = crate::test_panes::ready_agent_state();
-            let mut changes = Changes::default();
-            apply(&mut state, &mut changes).unwrap();
-            let [item] = changes.messages.as_slice() else {
-                panic!("one transcript line")
-            };
-            let [(name, event)] = changes.events.as_slice() else {
-                panic!("one event")
-            };
-            assert_eq!(name, event::PANE_UPDATE);
-            assert_eq!(event["localId"], json!(item.local_id));
-            assert_eq!(event["text"], json!(item.text));
-            item.text.clone()
-        };
-        let configuration = change(|state, changes| {
-            let options = state.options.clone();
-            update_configuration("p", 1, state, options, changes)
-        });
-        assert_eq!(configuration, "Agent updated its configuration");
-        let mode = change(|state, changes| update_mode("p", 1, state, "plan".into(), changes));
-        assert_eq!(mode, "Agent updated its mode");
-    }
-
-    #[test]
-    fn a_tool_status_the_engine_does_not_know_is_refused_not_stored() {
-        let tool = |status| json!({"toolCallId":"t","title":"Read","status":status,"locations":[]});
-        assert!(decode_tool(tool("completed")).is_ok());
-        let refused = decode_tool(tool("paused")).unwrap_err();
-        assert!(
-            matches!(&refused, errors::Error::InvalidParams(text) if text == "Invalid tool update"),
-            "{refused:?}"
-        );
-    }
-
-    #[test]
-    fn a_replayed_attachment_in_another_message_settles_a_held_continuation_prompt() {
-        let store = crate::ports::testing::MemoryStore::default();
-        let mut state = crate::test_panes::ready_agent_state();
-        state.phase = Phase::Loading;
-        let mut continuation = InternalContinuation::default();
-        continuation.record_prompt("internal continuation prompt");
-        state.internal_continuation = Some(continuation);
-        let mut changes = Changes::default();
-
-        let prompt = json!({"type": "text", "text": "internal continuation prompt"});
-        update_user(&store, "p", 1, &mut state, prompt, Some("m1"), &mut changes).unwrap();
-        let attachment = json!({"type": "image", "mimeType": "image/png", "data": "AAAA"});
-        update_user(
-            &store,
-            "p",
-            1,
-            &mut state,
-            attachment,
-            Some("m2"),
-            &mut changes,
-        )
-        .unwrap();
-        finish_replayed_user(&store, "p", 1, &mut state, &mut changes).unwrap();
-
-        let [item] = changes.messages.as_slice() else {
-            panic!(
-                "expected one attachment message, got {:?}",
-                changes.messages
-            );
-        };
-        assert_eq!(item.role, TranscriptRole::User);
-        assert!(item.text.is_empty());
-        assert_eq!(item.attachments.as_ref().map(Vec::len), Some(1));
-    }
-}
+mod tests;

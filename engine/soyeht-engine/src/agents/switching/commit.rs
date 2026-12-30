@@ -67,20 +67,23 @@ impl Core {
     /// `false` when the candidate was asked for a mode within it and the check resumes once
     /// the harness confirms; an error, which ends the switch, when no mode of the harness is.
     pub(super) fn hold_candidate_ceiling(&mut self, candidate: &mut Candidate) -> Result<bool> {
-        let Some(mut ceiling) = candidate.state.mode_ceiling.take() else {
-            return Ok(true);
-        };
-        let verdict = ceiling.verdict(&candidate.state, None);
-        candidate.state.mode_ceiling = Some(ceiling);
-        match verdict {
-            Verdict::Within => Ok(true),
-            Verdict::Stop => Err(errors::harness_unavailable(MODE_CEILING_STOP)),
-            Verdict::Switch(mode) => {
-                self.send_next_candidate_option(
-                    candidate,
-                    vec![(crate::agents::configuration::MODE_KEY.into(), mode)],
-                )?;
-                Ok(false)
+        loop {
+            let Some(mut ceiling) = candidate.state.mode_ceiling.take() else {
+                return Ok(true);
+            };
+            let verdict = ceiling.verdict(&candidate.state, None);
+            candidate.state.mode_ceiling = Some(ceiling);
+            match verdict {
+                Verdict::Within => return Ok(true),
+                Verdict::Stop => return Err(errors::harness_unavailable(MODE_CEILING_STOP)),
+                Verdict::Switch(mode) => {
+                    if self.send_next_candidate_option(
+                        candidate,
+                        vec![(crate::agents::configuration::MODE_KEY.into(), mode)],
+                    )? {
+                        return Ok(false);
+                    }
+                }
             }
         }
     }

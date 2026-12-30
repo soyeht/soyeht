@@ -26,7 +26,8 @@ impl Service {
         // Once: every command of this inspection runs the same git on the same search path, also
         // when the answer changes meanwhile.
         let git = commands.probe();
-        let root = match commands.repository_root(&git, workspace) {
+        let (target, full) = lookup_target(workspace, path)?;
+        let root = match commands.repository_root(&git, &target) {
             Ok(root) => root,
             // A folder that is not a repository has no baseline to compare with: no hunks.
             Err(Error::InvalidRepository) => {
@@ -37,7 +38,10 @@ impl Service {
             }
             Err(error) => return Err(error),
         };
-        let path = repository_path(&root, workspace, path)?;
+        let path = full
+            .strip_prefix(&root)
+            .map(Path::to_path_buf)
+            .map_err(|_| Error::InvalidRepository)?;
         let Some(baseline) = commands.head_file(&git, &root, &path)? else {
             return diff::build(current, "", vec![]);
         };
@@ -58,23 +62,47 @@ impl Service {
     }
 }
 
-fn repository_path(repository: &Path, workspace: &Path, file: &Path) -> Result<PathBuf> {
-    if file.as_os_str().is_empty()
-        || file.components().any(|part| {
-            matches!(
-                part,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        })
-    {
+/// The deepest folder on the way to `file` that exists inside `workspace`, whose repository is
+/// the file's own, and the file's full path. A link that leaves the workspace is not followed.
+fn lookup_target(workspace: &Path, file: &Path) -> Result<(PathBuf, PathBuf)> {
+    let mut segments = Vec::new();
+    for part in file.components() {
+        match part {
+            Component::Normal(segment) => segments.push(segment),
+            Component::CurDir => {}
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err(Error::InvalidPath);
+            }
+        }
+    }
+    if segments.is_empty() {
         return Err(Error::InvalidPath);
     }
-    let workspace =
-        soyeht_platform::fs::canonicalize(workspace).map_err(|_| Error::InvalidRepository)?;
-    let prefix = workspace
-        .strip_prefix(repository)
-        .map_err(|_| Error::InvalidRepository)?;
-    Ok(prefix.join(file))
+    let Ok(base) = soyeht_platform::fs::canonicalize(workspace) else {
+        return Ok((workspace.to_path_buf(), PathBuf::new()));
+    };
+    let mut target = base.clone();
+    let mut matched = 0;
+    for segment in &segments[..segments.len() - 1] {
+        // Git answers nothing about files from inside its own folder.
+        if segment.eq_ignore_ascii_case(".git") {
+            break;
+        }
+        let next = target.join(segment);
+        let Ok(canonical) = soyeht_platform::fs::canonicalize(&next) else {
+            break;
+        };
+        if !canonical.is_dir() || !canonical.starts_with(&base) {
+            break;
+        }
+        target = canonical;
+        matched += 1;
+    }
+    let mut full = target.clone();
+    for segment in &segments[matched..] {
+        full.push(segment);
+    }
+    Ok((target, full))
 }
 
 fn parse_blame(source: &str) -> Result<Vec<Blame>> {
@@ -274,16 +302,23 @@ mod tests {
     }
 
     #[test]
-    fn untracked_file_is_an_all_added_diff_without_blame() {
+    fn a_file_the_commit_does_not_have_is_an_all_added_diff_without_blame() {
         let root = temporary("untracked");
-        fs::create_dir_all(&root).unwrap();
-        command(&root, &["init", "-q"]);
+        fs::create_dir_all(root.join("notes")).unwrap();
+        fs::write(root.join("notes/a.txt"), "one\n").unwrap();
         let service = Service::new(Box::new(SystemGit(Probe::system)));
-        let result = service
-            .inspect(&root, Path::new("new.rs"), "new\n")
-            .unwrap();
-        assert_eq!(result.hunks[0].lines[0].kind, LineKind::Added);
-        assert!(result.blame.is_empty());
+        let all_added = |file: &str| {
+            let result = service.inspect(&root, Path::new(file), "new\n").unwrap();
+            assert_eq!(result.hunks[0].lines[0].kind, LineKind::Added, "{file}");
+            assert!(result.blame.is_empty(), "{file}");
+        };
+        command(&root, &["init", "-q"]);
+        all_added("new.rs");
+        // The commit has a folder where the file is now.
+        commit_baseline(&root);
+        fs::remove_dir_all(root.join("notes")).unwrap();
+        fs::write(root.join("notes"), "new\n").unwrap();
+        all_added("notes");
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -297,6 +332,67 @@ mod tests {
             .unwrap();
         assert!(result.hunks.is_empty());
         assert!(result.blame.is_empty());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn submodule_and_nested_repository_files_diff_and_blame_against_their_own_head() {
+        let root = temporary("nested-and-sub");
+        let _ = fs::remove_dir_all(&root);
+        let outer = root.join("outer");
+        let sub_src = root.join("sub-src");
+        fs::create_dir_all(&outer).unwrap();
+        fs::create_dir_all(&sub_src).unwrap();
+        fs::write(outer.join("outer.txt"), "outer\n").unwrap();
+        commit_baseline(&outer);
+
+        let nested = outer.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("lib.rs"), "one\ntwo\n").unwrap();
+        commit_baseline(&nested);
+
+        fs::write(sub_src.join("mod.rs"), "alpha\nbeta\n").unwrap();
+        commit_baseline(&sub_src);
+        command(
+            &outer,
+            &[
+                "-c",
+                "protocol.file.allow=always",
+                "submodule",
+                "add",
+                "-q",
+                sub_src.to_str().unwrap(),
+                "sub",
+            ],
+        );
+        command(
+            &outer,
+            &[
+                "-c",
+                "user.name=Writer",
+                "-c",
+                "user.email=writer@example.invalid",
+                "commit",
+                "-qm",
+                "add sub",
+            ],
+        );
+
+        let service = Service::new(Box::new(SystemGit(Probe::system)));
+        let nested_clean = service
+            .inspect(&outer, Path::new("nested/lib.rs"), "one\ntwo\n")
+            .unwrap();
+        assert!(nested_clean.hunks.is_empty());
+        assert_eq!(nested_clean.blame.len(), 2);
+
+        let sub_clean = service
+            .inspect(&outer, Path::new("sub/mod.rs"), "alpha\nbeta\n")
+            .unwrap();
+        assert!(sub_clean.hunks.is_empty());
+        let of_git = service.inspect(&outer, Path::new(".git/info/exclude"), "x\n");
+        assert_eq!(of_git.unwrap().hunks.len(), 1);
+        assert_eq!(sub_clean.blame.len(), 2);
+
         fs::remove_dir_all(root).unwrap();
     }
 
