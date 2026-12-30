@@ -95,7 +95,7 @@ pub(crate) fn held(core: &Core, pane: &Pane) -> Option<AgentMessageReason> {
     match terminal_harness::started(core, pane) {
         Some(harness) if terminal_harness::tells_turns(harness) => None,
         // The harness is the pane's own process, so no shell is left to run a paste when it ends.
-        Some(_) => held_by_reports(core, pane, true).map(|_| AgentMessageReason::Unverified),
+        Some(_) => held_by_reports(core, pane, true),
         None => held_by_reports(core, pane, false),
     }
 }

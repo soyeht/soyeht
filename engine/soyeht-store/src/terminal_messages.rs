@@ -496,6 +496,46 @@ pub fn expire_in(change: &Change<'_>, through_ms: i64, now_ms: i64) -> Result<Ve
     Ok(expired)
 }
 
+/// Keeps at most `max_open` open engine notes on `pane` after one more is added by expiring the
+/// oldest `queued` notes. Says which expired and whether room exists without dropping an in-flight
+/// or `needs_you` note.
+pub fn trim_notes_in(
+    change: &Change<'_>,
+    pane: &str,
+    max_open: usize,
+    now_ms: i64,
+) -> Result<(Vec<String>, bool)> {
+    let conn = change.connection();
+    let open: u32 = conn
+        .prepare_cached(&format!(
+            "SELECT COUNT(*) FROM terminal_messages \
+             WHERE pane_id=?1 AND source_pane_id IS NULL AND state IN {OPEN}"
+        ))?
+        .query_row([pane], |row| row.get(0))?;
+    let need = (open as usize).saturating_add(1).saturating_sub(max_open);
+    if need == 0 {
+        return Ok((Vec::new(), true));
+    }
+    let ids = conn
+        .prepare_cached(
+            "SELECT id FROM terminal_messages \
+             WHERE pane_id=?1 AND source_pane_id IS NULL AND state='queued' \
+             ORDER BY seq LIMIT ?2",
+        )?
+        .query_map(params![pane, need as i64], |row| row.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    if ids.len() < need {
+        return Ok((Vec::new(), false));
+    }
+    let mut expire = conn.prepare_cached(
+        "UPDATE terminal_messages SET state='expired', changed_ms=?2, reason=NULL WHERE id=?1",
+    )?;
+    for id in &ids {
+        expire.execute(params![id, now_ms])?;
+    }
+    Ok((ids, true))
+}
+
 /// Removes the messages that ended so long ago that nobody asks for them. One that only waited is
 /// the engine's to expire, which tells the apps and the sender ([`expire_in`]).
 pub(crate) fn prune(connection: &Connection, now_ms: i64) -> Result<()> {
