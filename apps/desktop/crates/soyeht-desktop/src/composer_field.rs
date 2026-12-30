@@ -4,6 +4,7 @@
 //! the clipboard to it. With `ComposerField::prose` it is the text of a writing pane instead
 //! (`prose`).
 
+mod held;
 mod page;
 mod prose;
 
@@ -21,8 +22,8 @@ use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, Div, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, HighlightStyle, InteractiveElement,
     IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, Render, SharedString, Styled, StyledText, TextLayout, UTF16Selection,
-    Window, canvas, div, fill, point, prelude::FluentBuilder, px, rgb, size,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, StyledText, TextLayout,
+    UTF16Selection, Window, canvas, div, fill, point, prelude::FluentBuilder, px, rgb, size,
 };
 use soyeht_client::{
     editor::{keys::Chord, selection::Motion},
@@ -62,6 +63,10 @@ pub struct ComposerField {
     completing: bool,
     /// Return is held off while files are being prepared for this composer.
     submit_blocked: bool,
+    /// The scroll of the pane or box around the field, which follows the caret.
+    scroll: Option<ScrollHandle>,
+    /// The caret moved: the scroll around the field reveals it once laid out.
+    reveal: bool,
     prose: Option<Prose>,
     /// The line holds a secret (an API key): it is drawn as stars and never copied out.
     secret: bool,
@@ -128,6 +133,8 @@ impl ComposerField {
             dragging: false,
             completing: false,
             submit_blocked: false,
+            scroll: None,
+            reveal: false,
             prose: None,
             secret: false,
             takes_attachments: false,
@@ -154,6 +161,7 @@ impl ComposerField {
     pub fn insert(&mut self, text: &str, cx: &mut Context<Self>) {
         self.draft.insert(text);
         self.goal_x = None;
+        self.reveal |= self.scroll.is_some();
         cx.notify();
     }
 
@@ -170,9 +178,7 @@ impl ComposerField {
     /// Puts `text` in place of everything written, the caret after it.
     pub fn replace(&mut self, text: &str, cx: &mut Context<Self>) {
         self.draft.select_all();
-        self.draft.insert(text);
-        self.goal_x = None;
-        cx.notify();
+        self.insert(text, cx);
     }
 
     pub fn clear(&mut self, cx: &mut Context<Self>) {
@@ -184,6 +190,9 @@ impl ComposerField {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // An input method owns the keys while it composes.
         if self.draft.is_composing() {
+            if matches!(event.keystroke.key.as_str(), "escape" | "enter" | "tab") {
+                cx.stop_propagation();
+            }
             return;
         }
         if self.prose.is_some() && self.prose_key(&event.keystroke, cx) {
@@ -216,6 +225,15 @@ impl ComposerField {
         {
             return;
         }
+        if self.hold_edit(edit) {
+            cx.stop_propagation();
+            return;
+        }
+        self.apply_edit(edit, cx);
+        cx.stop_propagation();
+    }
+
+    pub(super) fn apply_edit(&mut self, edit: Edit, cx: &mut Context<Self>) {
         if !matches!(
             edit,
             Edit::Move {
@@ -240,6 +258,8 @@ impl ComposerField {
             Edit::Copy => self.copy(cx),
             Edit::Cut => self.cut(cx),
             Edit::Paste => self.paste(cx),
+            Edit::Undo if self.prose.is_some() => return self.prose_replay(false, cx),
+            Edit::Redo if self.prose.is_some() => return self.prose_replay(true, cx),
             Edit::Undo => {
                 self.draft.undo();
             }
@@ -247,7 +267,6 @@ impl ComposerField {
                 self.draft.redo();
             }
         }
-        cx.stop_propagation();
         self.edited(true, cx);
         cx.notify();
     }
@@ -321,25 +340,13 @@ impl ComposerField {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.draft.is_composing() {
+        if self.draft.is_composing() || self.hold_edit(Edit::Paste) {
             return;
         }
         self.goal_x = None;
         self.paste(cx);
         self.edited(true, cx);
         cx.notify();
-    }
-
-    /// The offset of the text under a window position.
-    fn offset_at(&self, position: gpui::Point<Pixels>) -> usize {
-        let at = self
-            .layout
-            .as_ref()
-            .map_or(self.draft.text().len(), |layout| {
-                let (Ok(at) | Err(at)) = layout.index_for_position(position);
-                at
-            });
-        at.min(self.draft.text().len())
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -442,7 +449,7 @@ impl ComposerField {
     }
 
     /// Text arrived from the platform's input: the caret has no column to keep any more.
-    fn typed(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn typed(&mut self, cx: &mut Context<Self>) {
         self.goal_x = None;
         self.edited(true, cx);
         cx.notify();
@@ -609,6 +616,9 @@ impl EntityInputHandler for ComposerField {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.hold_text(text) {
+            return;
+        }
         self.draft.replace_in_range(range, text);
         self.typed(cx);
     }
@@ -621,6 +631,9 @@ impl EntityInputHandler for ComposerField {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_holding() {
+            return;
+        }
         self.draft.replace_and_mark(range, text, selected);
         self.typed(cx);
     }

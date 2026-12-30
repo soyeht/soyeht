@@ -75,6 +75,14 @@ impl Workbench {
         true
     }
 
+    /// Gives the key to the open menu, and says whether it took it: Escape closes it, and the
+    /// others move in it while no field holds the keyboard.
+    fn menu_key(&mut self, key: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
+        (key.key == "escape" && self.escape_menu(cx))
+            || (window.focused(cx).is_none_or(|h| h == self.focus)
+                && crate::views::menus::key(self, key, cx))
+    }
+
     pub(crate) fn key_down(
         &mut self,
         event: &KeyDownEvent,
@@ -91,7 +99,7 @@ impl Workbench {
         }
         // Escape closes an open menu, as on the Mac, and is not typed into the terminal. A menu
         // opens over a sheet; Preferences lie under one, so they wait until the sheets had the key.
-        if keystroke.key == "escape" && !self.prefs_open() && self.escape_menu(cx) {
+        if !self.prefs_open() && self.menu_key(keystroke, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -134,7 +142,8 @@ impl Workbench {
         }
         // F6 goes to the choices of a conflict. A terminal gets every Escape; others leave the zoom.
         let escape = keystroke.key == "escape";
-        if (escape && (self.escape_menu(cx) || self.escape_start(cx)))
+        if self.menu_key(keystroke, window, cx)
+            || (escape && self.escape_start(cx))
             || focus_conflict_choices(self, event, window, cx)
             || (escape && self.escape_ends_zoom(window, cx))
         {

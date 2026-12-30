@@ -345,7 +345,8 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
         Box(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = room)
+                .weight(1f, fill = false)
+                .heightIn(min = room, max = COMPOSER_MAX_HEIGHT.dp)
                 .onSizeChanged { writing.area = it }
                 .onGloballyPositioned { writing.origin = it.positionInRoot() }
                 .stylusWriting(writing)
@@ -396,6 +397,9 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
 
 /** The rows of touch targets the field has while the pen writes on it. */
 private const val INK_ROWS = 3
+
+/** Greatest height of the composer field in dp before it scrolls inside itself. */
+private const val COMPOSER_MAX_HEIGHT = 160
 
 /** Pixels: the list stops at its end. */
 private const val PAST_ANY_ITEM = 1_000_000

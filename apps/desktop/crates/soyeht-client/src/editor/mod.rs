@@ -38,7 +38,7 @@ use crate::{Effect, snapshot::offers};
 use selection::{Motion, Selection};
 use serde_json::Value;
 use soyeht_protocol::{
-    EditorTab, EngineCapability, FileDocument, Pane, PaneMode, TextPosition,
+    EditorTab, EngineCapability, FileDocument, Pane, PaneMode, TextPosition, Workspace,
     limits::EDITOR_EDIT_BYTES,
 };
 use std::collections::{HashMap, HashSet};
@@ -323,7 +323,12 @@ impl Editors {
 
     /// A fresh connection: the files the engine lists are read again, and the tabs and trees
     /// are asked for again, because the engine's watches belong to the connection.
-    pub fn adopt(&mut self, docs: Vec<FileDocument>, panes: &[Pane]) -> Vec<Effect> {
+    pub fn adopt(
+        &mut self,
+        docs: Vec<FileDocument>,
+        panes: &[Pane],
+        workspaces: &[Workspace],
+    ) -> Vec<Effect> {
         let mut effects = Vec::new();
         let mut known = std::mem::take(&mut self.files);
         for doc in docs {
@@ -341,6 +346,11 @@ impl Editors {
             self.files.insert(file.doc.file_id.clone(), file);
         }
         effects.extend(workspace_close::lost(known.values()));
+        let open = |ws: &str| workspaces.iter().any(|w| w.workspace_id == ws);
+        self.tabs.retain(|ws, _| open(ws));
+        self.history.retain(|ws, _| open(ws));
+        self.refusals.retain(|ws, _| open(ws));
+        self.closing.retain(|ws| open(ws));
         self.asked.clear();
         self.failures.clear();
         self.jumps.clear();
@@ -354,6 +364,15 @@ impl Editors {
         }
         effects.extend(self.trees.reconnect());
         self.pinned(effects)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_workspace_state(&self, ws: &str) -> (bool, bool, bool) {
+        (
+            self.tabs.contains_key(ws),
+            self.history.contains_key(ws),
+            self.refusals.contains_key(ws),
+        )
     }
 
     /// Remembers that the file at `path` was asked for at `at`: its caret goes there once it is

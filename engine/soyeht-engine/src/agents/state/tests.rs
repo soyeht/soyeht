@@ -347,3 +347,17 @@ fn restored_queue_recovers_source_priority_without_changing_fifo_order() {
         ]
     );
 }
+
+/// The prompt a pane works on.
+pub(crate) fn active_prompt(id: &str) -> soyeht_protocol::PromptItem {
+    soyeht_protocol::PromptItem {
+        prompt_id: id.into(),
+        text: "hello".into(),
+        origin: soyeht_protocol::PromptOrigin::Human,
+        status: soyeht_protocol::PromptStatus::Active,
+        queued_at: "now".into(),
+        generation: Some(1),
+        attachments: None,
+        agent_message: None,
+    }
+}
