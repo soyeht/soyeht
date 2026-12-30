@@ -31,7 +31,7 @@ fun PaneBoard(model: AppModel, panes: List<PaneRow>, modifier: Modifier = Modifi
         val plan = Board.plan(panes.size, maxWidth.value, configuration.screenHeightDp.toFloat(), configuration.orientation == Configuration.ORIENTATION_PORTRAIT)
         // Tabs show the focused pane, else the first.
         val shown = if (plan.tabs) listOf(panes.firstOrNull { it.paneId == model.focusedPaneId } ?: Board.defaultFocus(panes) ?: panes.first()) else panes
-        LaunchedEffect(shown.map { it.paneId }) { model.present(shown.map { it.paneId }.toSet()) }
+        PresentPanes(model, shown.map { it.paneId }.toSet())
         LaunchedEffect(panes.map { it.paneId }, model.focusedPaneId) {
             Board.focusFor(panes, model.focusedPaneId)?.let { model.autoFocus(it.paneId) }
         }
@@ -100,6 +100,18 @@ fun PaneBoard(model: AppModel, panes: List<PaneRow>, modifier: Modifier = Modifi
 }
 
 private const val MAX_PANE_TAB_WIDTH = 180f
+
+@Composable
+internal fun PresentPanes(model: AppModel, paneIds: Set<String>) {
+    val presenter = remember { Any() }
+    DisposableEffect(presenter, paneIds) {
+        model.present(paneIds, presenter)
+        onDispose {}
+    }
+    DisposableEffect(presenter) {
+        onDispose { model.present(emptySet(), presenter) }
+    }
+}
 
 /** The tabs of the panes that did not fit: flat, the shown tab on the face of the palette. */
 @Composable

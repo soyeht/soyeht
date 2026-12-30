@@ -44,7 +44,11 @@ impl<'a> Person<'a> {
     }
 
     fn escapes(&mut self) {
-        self.window.simulate_keystrokes("escape");
+        self.keys("escape");
+    }
+
+    fn keys(&mut self, keystrokes: &str) {
+        self.window.simulate_keystrokes(keystrokes);
         self.window.run_until_parked();
     }
 
@@ -134,13 +138,16 @@ fn escape_closes_what_is_on_top_of_preferences_first(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_menu_leaves_the_keyboard_to_what_is_under_it_or_was_clicked(cx: &mut TestAppContext) {
+    let gives_back = |person: &mut Person| {
+        person.does(|this, _, cx| this.dismiss_menu(cx));
+        person.types_in(composer);
+    };
     let mut person = Person::at(testing::agent_window(cx), cx);
     person.opens(Menu::Inbox);
     person.opens(Menu::NewPane);
     person.sees(|this| this.inbox.is_none() && this.menus.is_open(&Menu::NewPane));
     person.types_in(window_itself);
-    person.does(|this, _, cx| this.dismiss_menu(cx));
-    person.types_in(composer);
+    gives_back(&mut person);
 
     person.opens(Menu::NewPane);
     let clicked = person.does(|this, window, cx| {
@@ -155,6 +162,32 @@ fn a_menu_leaves_the_keyboard_to_what_is_under_it_or_was_clicked(cx: &mut TestAp
     person.opens(Menu::NewPane);
     person.escapes();
     person.types_in(|this, cx| this.start.as_ref().unwrap().field.focus_handle(cx));
+
+    person.opens(Menu::StartAgent);
+    person.escapes();
+    person.types_in(|this, cx| this.start.as_ref().unwrap().field.focus_handle(cx));
+    person.does(|this, _, cx| this.close_start(cx));
+
+    for menu in [Menu::Inbox, Menu::Harness("t".into())] {
+        person.opens(menu.clone());
+        person.escapes();
+        person.types_in(composer);
+
+        person.opens(menu.clone());
+        person.opens(menu.clone());
+        person.types_in(composer);
+
+        person.opens(menu.clone());
+        gives_back(&mut person);
+
+        // The press that opens this menu closes another one first.
+        person.opens(Menu::NewPane);
+        person.does(|this, _, cx| {
+            this.dismiss_menu(cx);
+            this.toggle_menu(menu, cx);
+        });
+        gives_back(&mut person);
+    }
 }
 
 #[gpui::test]
@@ -286,4 +319,121 @@ fn new_terminal_is_unavailable_without_a_selected_workspace(cx: &mut TestAppCont
     assert!(available(&mut person));
     person.is_told(Event::Connected(Snapshot::default()));
     assert!(!available(&mut person));
+}
+
+#[gpui::test]
+fn popup_menu_rows_move_with_arrows_home_end_and_pick_with_return_or_space(
+    cx: &mut TestAppContext,
+) {
+    use crate::views::menus::{active_row, outside_rows, scroll_y};
+
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    person.opens(Menu::NewPane);
+    let active = |p: &mut Person| p.does(|_, _, cx| active_row(cx));
+    let starts_a_pane = |p: &mut Person, keys: &str| {
+        p.keys(keys);
+        p.sees(|this| !this.menus.any_open() && this.start_shown());
+    };
+    assert_eq!(active(&mut person), None);
+
+    person.keys("a enter space");
+    assert_eq!(active(&mut person), None);
+    person.sees(|this| this.menus.is_open(&Menu::NewPane) && !this.start_shown());
+
+    person.keys("down");
+    let first = active(&mut person).expect("first row");
+    person.keys("up");
+    let last = active(&mut person).expect("wrapped to last");
+    assert!(last > first);
+    person.keys("down");
+    assert_eq!(active(&mut person), Some(first));
+    person.keys("end");
+    assert_eq!(active(&mut person), Some(last));
+    person.keys("home");
+    assert_eq!(active(&mut person), Some(first));
+    starts_a_pane(&mut person, "enter");
+
+    person.does(|this, _, cx| this.close_start(cx));
+    person.opens(Menu::NewPane);
+    starts_a_pane(&mut person, "down space");
+
+    person.does(|this, _, cx| {
+        this.close_start(cx);
+        this.select_destination(Destination::Tasks, cx);
+        this.open_new_task(cx);
+        this.edit_new_task(cx, |form| {
+            form.choice = Some(crate::tasks_ui::NewChoice::Priority)
+        });
+    });
+    person.opens(Menu::NewPane);
+    assert!(person.does(|_, _, cx| outside_rows(cx)) > 0);
+    person.keys("end");
+    assert_eq!(active(&mut person), Some(last));
+    starts_a_pane(&mut person, "home enter");
+
+    person.does(|this, _, cx| {
+        this.close_start(cx);
+        this.close_new_task(cx);
+        this.select_destination(Destination::Agents, cx);
+        let mut shot = testing::snapshot("agent");
+        for i in 1..30 {
+            let mut ws = shot.workspaces[0].clone();
+            ws.workspace_id = format!("w{i}");
+            ws.name = format!("Workspace {i}");
+            ws.path = format!("/not-here/work-{i}");
+            shot.workspaces.push(ws);
+        }
+        testing::tell(this, vec![Event::Connected(shot)], cx);
+    });
+    person.opens(Menu::Overflow);
+    person.sees(|this| this.menus.is_open(&Menu::Overflow));
+    assert_eq!(person.does(|_, _, cx| scroll_y(cx)), 0.0);
+    person.keys("end");
+    assert!(person.does(|_, _, cx| scroll_y(cx)) < 0.0);
+    person.keys("home");
+    assert_eq!(person.does(|_, _, cx| scroll_y(cx)), 0.0);
+}
+
+#[gpui::test]
+fn composing_stops_escape_return_and_tab_from_closing_or_leaving_the_field(
+    cx: &mut TestAppContext,
+) {
+    use gpui::EntityInputHandler;
+
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    person.does(|this, _, cx| this.open_start(cx));
+    let field = person.does(|this, _, _| this.start.as_ref().unwrap().field.clone());
+    person.does(|_, window, cx| {
+        field.update(cx, |field, cx| {
+            field.replace_and_mark_text_in_range(None, "n", None, window, cx);
+        });
+    });
+    person.keys("escape enter tab");
+    person.sees(Workbench::start_shown);
+    person.types_in(|_, cx| field.focus_handle(cx));
+
+    person.does(|_, window, cx| {
+        field.update(cx, |field, cx| field.unmark_text(window, cx));
+    });
+    person.escapes();
+    person.sees(|this| !this.start_shown());
+}
+
+#[gpui::test]
+fn overflow_closing_itself_and_sheets_over_add_machine_restore_focus(cx: &mut TestAppContext) {
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    person.opens(Menu::Overflow);
+    person.sees(|this| !this.menus.any_open());
+    person.types_in(composer);
+
+    person.does(|this, _, cx| machines::form::open(this, cx));
+    let target = person.does(|this, _, cx| {
+        let form = this.machines.adding().unwrap();
+        form.target.focus_handle(cx)
+    });
+    person.types_in(|_, _| target.clone());
+    person.opens(Menu::NewPane);
+    person.types_in(window_itself);
+    person.escapes();
+    person.types_in(|_, _| target);
 }

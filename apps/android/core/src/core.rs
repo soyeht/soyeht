@@ -150,6 +150,21 @@ impl Replica {
             self.refused = refusal;
         }
         let effects = self.state.apply(event);
+        if !self.answered.is_empty() {
+            let open: HashSet<&str> = self
+                .state
+                .workspaces()
+                .iter()
+                .flat_map(|workspace| self.state.panes_of(&workspace.workspace_id))
+                .filter_map(|pane| {
+                    self.state
+                        .agent(&pane.pane_id)
+                        .and_then(|view| view.permission.as_ref())
+                        .map(|request| request.request_id.as_str())
+                })
+                .collect();
+            self.answered.retain(|id| open.contains(id.as_str()));
+        }
         for returned in self.state.take_returned_prompts() {
             self.keep_returned(returned.pane_id, returned.typed);
         }

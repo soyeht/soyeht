@@ -422,10 +422,12 @@ fn session_opened(
         || value.get("modes").is_some()
         || *purpose == Purpose::Open
     {
-        super::configuration::open_session(
-            state,
-            Options::from_response(value).map_err(native_error)?,
-        )?;
+        let options = Options::from_response(value).map_err(native_error)?;
+        let previous = std::mem::take(&mut state.options);
+        super::configuration::open_session(state, options)?;
+        if *purpose == Purpose::Open {
+            super::configuration::keep_model_and_effort(state, &previous);
+        }
     }
     state.phase = Phase::Ready;
     // A pane with an open session waits for a prompt; it is not still starting.

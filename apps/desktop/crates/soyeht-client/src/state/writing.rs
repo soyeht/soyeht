@@ -207,6 +207,17 @@ impl State {
         Ok(effects)
     }
 
+    /// Undoes or redoes a writing document's edit through the engine.
+    pub fn writing_replay(&mut self, pane_id: &str, redo: bool) -> Vec<Effect> {
+        let effects = self
+            .editors
+            .file_of_pane_mut(pane_id)
+            .map(|file| file.replay_writing(redo))
+            .unwrap_or_default();
+        self.editors.heed_typing(pane_id);
+        effects
+    }
+
     /// A key was pressed in a writing pane that takes none (`EditorFile::takes_keys`).
     pub fn writing_key_refused(&mut self, pane_id: &str) -> Vec<Effect> {
         self.editors
@@ -248,16 +259,18 @@ impl State {
         self.writings.assume(pane_id, line, kind);
     }
 
-    /// What the field of a writing pane must load to show the page: the text of the page when the
-    /// field holds another (`held`), because the engine changed it (an agent, a format, another
-    /// client) or an edit was refused. Locally assumed screenplay kinds are dropped.
-    pub fn writing_page_to_load(&mut self, pane_id: &str, held: &str) -> Option<String> {
-        let text = self.editors.file_of_pane(pane_id)?.whole_text()?;
-        if held == text {
+    /// What the field of a writing pane must load to show the page: the text of the page and
+    /// whether the caret moved, when the field holds another text (`held`) or the caret moved.
+    /// Locally assumed screenplay kinds are dropped.
+    pub fn writing_page_to_load(&mut self, pane_id: &str, held: &str) -> Option<(String, bool)> {
+        let file = self.editors.file_of_pane_mut(pane_id)?;
+        let text = file.whole_text()?;
+        let moved = file.take_reveal();
+        if held == text && !moved {
             return None;
         }
         self.writings.replace(pane_id, &text);
-        Some(text)
+        Some((text, moved))
     }
 
     /// Formats the selected text of a writing pane, which the field holds as `text`.

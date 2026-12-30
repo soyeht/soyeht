@@ -28,14 +28,29 @@ class ComposerDrafts {
         values.remove(paneId)
     }
 
+    fun retain(paneIds: Set<String>) {
+        values.keys.retainAll(paneIds)
+    }
+
     fun clearAll() {
         values.clear()
         generation += 1
     }
 
-    /** Flat `(paneId, text, start, end)` tuples for saved instance state. */
-    fun save(): List<String> = buildList(values.size * FIELDS) {
-        for ((paneId, value) in values) {
+    /**
+     * Flat `(paneId, text, start, end)` tuples for saved instance state.
+     *
+     * Android caps saved instance state transactions at roughly 1 MB across the whole app;
+     * saving unbounded drafts can crash the process. Keep whole drafts only so a restored
+     * message is never silently truncated, taking shorter drafts first so one huge paste
+     * does not crowd out the rest.
+     */
+    fun save(): List<String> = buildList {
+        var used = 0
+        for ((paneId, value) in values.entries.sortedBy { it.value.text.length }) {
+            val length = value.text.length
+            if (length > MAX_SAVED_CHARS - used) break
+            used += length
             add(paneId)
             add(value.text)
             add(value.selection.start.toString())
@@ -58,6 +73,7 @@ class ComposerDrafts {
     companion object {
         private val EMPTY = TextFieldValue()
         private const val FIELDS = 4
+        internal const val MAX_SAVED_CHARS = 100_000
 
         /** [text] is what [typed] holds with more before it: the cursor and what the keyboard composes stay on their words. */
         fun withTextBefore(typed: TextFieldValue, text: String): TextFieldValue {

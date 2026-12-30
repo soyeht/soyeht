@@ -60,7 +60,7 @@ impl Workbench {
         let strip = self.tab_strip(palette, window, cx);
         let hidden = strip.hidden;
         if hidden.is_empty() && self.menus.is_open(&Menu::Overflow) {
-            self.menus.close();
+            self.close_menu(cx);
             notify_after_draw(cx);
         }
         let connected = self.state.connection == Connection::Connected;
@@ -418,6 +418,7 @@ impl Workbench {
         let open = self.menus.is_open(&Menu::Overflow);
         let rows: Vec<AnyElement> = hidden
             .iter()
+            .filter(|_| open)
             .map(|(workspace_id, name)| {
                 let picked = workspace_id.clone();
                 menus::on_pick(

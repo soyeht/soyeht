@@ -162,10 +162,22 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
     var cameraProblem: CameraProblem? by mutableStateOf(null)
     var harnessChoices: HarnessChoices? by mutableStateOf(null)
     var choosingHarness: String? = null
+    private val presented = LinkedHashMap<Any, Set<String>>()
     var shown: Set<String> = emptySet()
     var usageAsked = false
     val data = HashMap<String, PaneData>()
     val drafts = ComposerDrafts()
+
+    fun present(paneIds: Set<String>, owner: Any = this): Boolean {
+        if (paneIds.isEmpty()) presented.remove(owner) else presented[owner] = paneIds
+        val next = presented.values.flatten().toSet()
+        val changed = next != shown
+        shown = next
+        // When one board takes the place of another the first leaves before the second says what it
+        // shows, and the second already draws from this data.
+        if (shown.isNotEmpty()) data.keys.retainAll(shown)
+        return changed
+    }
 
     fun selectWorkspace(id: String) {
         if (workspaceId == id) return
@@ -221,6 +233,7 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
         closeSettings()
         confirmingForget = false
         keyboardWithheld = false
+        presented.clear()
         shown = emptySet()
         usageAsked = false
         data.clear()
@@ -245,7 +258,9 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
             false
         }
         val rows = current.workspaces.flatMap { it.panes }
+        val paneIds = rows.map { it.paneId }.toSet()
         if (current.link == Link.Connected) {
+            drafts.retain(paneIds)
             if (workspaceId != null && current.workspaces.none { it.workspaceId == workspaceId }) {
                 workspaceId = null
             }
@@ -267,7 +282,7 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
             choosingHarness = null
             harnessChoices = null
         }
-        data.keys.retainAll(rows.map { it.paneId }.toSet())
+        data.keys.retainAll(paneIds)
         return loadUsage
     }
 
@@ -277,6 +292,43 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
         const val KEY_FOCUSED_PANE = "focusedPaneId"
         const val KEY_DESTINATION = "destination"
         const val KEY_APP_BAR_OPEN = "appBarOpen"
+    }
+}
+
+/**
+ * Guards a closeable native handle so calls after [close] do nothing and an in-flight call finishes
+ * before the handle is destroyed.
+ */
+internal class CoreHandle<T : AutoCloseable>(private val value: T) {
+    private var closed = false
+    private var active = 0
+
+    val isClosed: Boolean
+        @Synchronized get() = closed
+
+    fun <R> use(block: (T) -> R): R? {
+        synchronized(this) {
+            if (closed) return null
+            active += 1
+        }
+        return try {
+            block(value)
+        } finally {
+            val shouldClose = synchronized(this) {
+                active -= 1
+                closed && active == 0
+            }
+            if (shouldClose) value.close()
+        }
+    }
+
+    fun close() {
+        val shouldClose = synchronized(this) {
+            if (closed) return
+            closed = true
+            active == 0
+        }
+        if (shouldClose) value.close()
     }
 }
 
@@ -370,11 +422,13 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     val confirmingForget: Boolean
         get() = computer.confirmingForget
 
-    private val core = Core(
-        object : Listener {
-            override fun changed() = refreshSoon()
-        },
+    private val core = CoreHandle(
+        Core(object : Listener { override fun changed() = refreshSoon() }),
     )
+
+    private fun useCore(block: (Core) -> Unit) {
+        core.use(block)
+    }
 
     init {
         loadSavedAccess()
@@ -398,7 +452,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     private fun connect(credential: String) {
         try {
-            core.connect(credential)
+            core.use { it.connect(credential) }
         } catch (failure: CoreException) {
             credentials.forget()
             paired = false
@@ -413,6 +467,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     /** At most one redraw is queued, however fast the core reports: a terminal can change a hundred times a second. */
     private fun refreshSoon() {
+        if (core.isClosed) return
         if (pending.compareAndSet(false, true)) {
             main.postDelayed({
                 pending.set(false)
@@ -422,43 +477,44 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     }
 
     private fun refresh() {
-        for (returned in core.takeReturnedPrompts()) {
-            val typed = drafts[returned.paneId]
-            val merged = returnedText(returned.text, typed.text)
-            drafts.set(returned.paneId, ComposerDrafts.withTextBefore(typed, merged))
-        }
-        val current = core.overview()
-        if (computer.applyOverview(current)) {
-            core.loadUsage()
-            // The core starts empty with each connection: it learns again where the person is.
-            computer.focusedPaneId?.let { core.focus(it) }
-        }
-        computer.rings = core.usageGauges()
-        val rows = current.workspaces.flatMap { it.panes }
-        for (row in rows) {
-            if (row.paneId !in computer.shown) continue
-            val pane = data(row.paneId)
-            when (row.kind) {
-                PaneKind.TERMINAL -> pane.terminal = core.terminal(row.paneId)
-                PaneKind.AGENT -> {
-                    pane.conversation = core.conversation(row.paneId)
-                    pane.usage = core.usageGauge(row.paneId)
-                    pane.composer = core.composer(row.paneId)
-                }
-                else -> Unit
+        core.use { core ->
+            for (returned in core.takeReturnedPrompts()) {
+                val typed = drafts[returned.paneId]
+                val merged = returnedText(returned.text, typed.text)
+                drafts.set(returned.paneId, ComposerDrafts.withTextBefore(typed, merged))
             }
+            val current = core.overview()
+            if (computer.applyOverview(current)) {
+                core.loadUsage()
+                // The core starts empty with each connection: it learns again where the person is.
+                computer.focusedPaneId?.let { core.focus(it) }
+            }
+            computer.rings = core.usageGauges()
+            val rows = current.workspaces.flatMap { it.panes }
+            for (row in rows) {
+                if (row.paneId !in computer.shown) continue
+                val pane = data(row.paneId)
+                when (row.kind) {
+                    PaneKind.TERMINAL -> pane.terminal = core.terminal(row.paneId)
+                    PaneKind.AGENT -> {
+                        pane.conversation = core.conversation(row.paneId)
+                        pane.usage = core.usageGauge(row.paneId)
+                        pane.composer = core.composer(row.paneId)
+                    }
+                    else -> Unit
+                }
+            }
+            computer.choosingHarness?.let { computer.harnessChoices = core.harnessChoices(it) }
         }
-        computer.choosingHarness?.let { computer.harnessChoices = core.harnessChoices(it) }
     }
 
     /** What a pane on screen shows of itself. */
     fun data(paneId: String): PaneData = computer.data.getOrPut(paneId) { PaneData() }
 
     /** The panes the shell draws now: only they are read from the core, which is every redraw's work. */
-    fun present(paneIds: Set<String>) {
-        if (paneIds == computer.shown) return
-        computer.shown = paneIds
-        refresh()
+    fun present(paneIds: Set<String>, owner: Any = computer) {
+        if (!computer.present(paneIds, owner)) return
+        if (computer.shown.isNotEmpty()) refresh()
     }
 
     /** The workspace on screen: the person's choice, else the first. */
@@ -487,12 +543,12 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     /** The person touched a pane: it takes the keyboard here and on the computer. */
     fun focus(paneId: String) {
-        if (computer.chooseFocus(paneId)) core.focus(paneId)
+        if (computer.chooseFocus(paneId)) core.use { it.focus(paneId) }
     }
 
     /** Focus chosen automatically by the board: does not release a withheld keyboard. */
     fun autoFocus(paneId: String) {
-        if (computer.autoFocus(paneId)) core.focus(paneId)
+        if (computer.autoFocus(paneId)) core.use { it.focus(paneId) }
     }
 
     /**
@@ -554,20 +610,29 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
             if (!pairingGate.isWorking(attempt)) return@launch
             val name = deviceName(Build.MANUFACTURER, Build.MODEL)
             try {
-                val credential = core.pair(link.trim(), name, PairingSteps(attempt))
+                val credential = core.use {
+                    it.pair(link.trim(), name, PairingSteps(attempt))
+                } ?: run {
+                    pairingGate.finish(attempt)
+                    return@launch
+                }
                 val committed = try {
                     pairingGate.commit(attempt) { credentials.save(credential) }
                 } catch (failure: IOException) {
                     // The computer allowed this phone but it cannot keep the access: say so.
                     main.post {
+                        if (core.isClosed) return@post
                         if (pairing is Pairing.Working) {
-                            pairing = Pairing.Failed("This phone could not save the access. Pair again.")
+                            pairing = Pairing.Failed(
+                                "This phone could not save the access. Pair again.",
+                            )
                         }
                     }
                     return@launch
                 }
                 if (!committed) return@launch
                 main.post {
+                    if (core.isClosed) return@post
                     accessUnreadable = false
                     paired = true
                     pairing = when (val current = pairing) {
@@ -584,6 +649,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
             } catch (failure: CoreException) {
                 if (pairingGate.finish(attempt)) {
                     main.post {
+                        if (core.isClosed) return@post
                         if (pairing is Pairing.Working) pairing = Pairing.Failed(failure.reason())
                     }
                 }
@@ -600,16 +666,20 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
         override fun waitingForApproval() = show { it.copy(waiting = true) }
 
         private fun show(next: (Pairing.Working) -> Pairing.Working) {
+            if (core.isClosed) return
             main.post {
+                if (core.isClosed) return@post
                 val current = pairing
-                if (pairingGate.isWorking(attempt) && current is Pairing.Working) pairing = next(current)
+                if (pairingGate.isWorking(attempt) && current is Pairing.Working) {
+                    pairing = next(current)
+                }
             }
         }
     }
 
     fun cancelPairing() {
         if (!pairingGate.cancel()) return
-        core.cancelPairing()
+        core.use { it.cancelPairing() }
         pairing = Pairing.Idle
     }
 
@@ -627,7 +697,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     /** "Forget this computer": the credential goes, and so does the connection. */
     fun forget() {
-        core.disconnect()
+        core.use { it.disconnect() }
         credentials.forget()
         accessUnreadable = false
         paired = false
@@ -637,8 +707,10 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     /** The harness menu of a pane opens: it lists what the engine has now and is kept current while it is open. */
     fun openHarnessMenu(paneId: String) {
         computer.choosingHarness = paneId
-        core.loadHarnesses(false)
-        computer.harnessChoices = core.harnessChoices(paneId)
+        core.use {
+            it.loadHarnesses(false)
+            computer.harnessChoices = it.harnessChoices(paneId)
+        }
     }
 
     /** The menu closes; what it listed stays for the confirmation of a switch, which reads its words. */
@@ -647,20 +719,27 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     }
 
     /** "Check agents again": the engine reads the machine's environment afresh. */
-    fun rescanHarnesses() = core.loadHarnesses(true)
+    fun rescanHarnesses() = useCore { it.loadHarnesses(true) }
 
     /** Chooses a value of the model, effort or permission menu. */
-    fun choose(paneId: String, configId: String, value: String) = core.chooseOption(paneId, configId, value)
+    fun choose(paneId: String, configId: String, value: String) =
+        useCore { it.chooseOption(paneId, configId, value) }
 
     /** Restarts the pane on another harness, handing the conversation over. The core refuses a switch that may not start. */
-    fun switchHarness(paneId: String, harnessId: String) = core.switchHarness(paneId, harnessId)
+    fun switchHarness(paneId: String, harnessId: String) =
+        useCore { it.switchHarness(paneId, harnessId) }
 
-    fun type(paneId: String, text: String) = core.typeText(paneId, text)
+    fun type(paneId: String, text: String) = useCore { it.typeText(paneId, text) }
 
-    fun paste(paneId: String, text: String) = core.paste(paneId, text)
+    fun paste(paneId: String, text: String) = useCore { it.paste(paneId, text) }
 
-    fun press(paneId: String, key: TerminalKey, control: Boolean = false, alt: Boolean = false, shift: Boolean = false) =
-        core.pressKey(paneId, KeyPress(key, control, alt, shift))
+    fun press(
+        paneId: String,
+        key: TerminalKey,
+        control: Boolean = false,
+        alt: Boolean = false,
+        shift: Boolean = false,
+    ) = useCore { it.pressKey(paneId, KeyPress(key, control, alt, shift)) }
 
     fun scrollTerminal(
         paneId: String,
@@ -669,14 +748,16 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
         column: Int = 0,
         toBottom: Boolean = false,
         allowProgram: Boolean = true,
-    ): TerminalScroll = core.scrollTerminal(
-        paneId,
-        lines,
-        row.coerceAtLeast(0).toUInt(),
-        column.coerceAtLeast(0).toUInt(),
-        toBottom,
-        allowProgram,
-    )
+    ): TerminalScroll = core.use {
+        it.scrollTerminal(
+            paneId,
+            lines,
+            row.coerceAtLeast(0).toUInt(),
+            column.coerceAtLeast(0).toUInt(),
+            toBottom,
+            allowProgram,
+        )
+    } ?: TerminalScroll(0f, false)
 
     fun markDraftsLoaded() {
         draftsLoaded = true
@@ -690,13 +771,13 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     fun prompt(paneId: String) {
         val text = drafts[paneId].text
-        if (text.isNotBlank() && core.sendPrompt(paneId, text)) {
+        if (text.isNotBlank() && core.use { it.sendPrompt(paneId, text) } == true) {
             drafts.clear(paneId)
         }
     }
 
     fun answer(paneId: String, requestId: String, optionId: String) {
-        core.answerPermission(paneId, requestId, optionId)
+        core.use { it.answerPermission(paneId, requestId, optionId) } ?: return
         // The question is shown as answered at once, before the computer says anything.
         refresh()
     }
@@ -704,7 +785,9 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     /** The phone stops being a client of the computer when the app's state goes. */
     override fun onCleared() {
         cancelPairing()
-        core.disconnect()
+        core.use { it.disconnect() }
+        core.close()
+        main.removeCallbacksAndMessages(null)
         handwriting.close()
     }
 

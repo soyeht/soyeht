@@ -28,6 +28,22 @@ fn client(core: &mut crate::core::Core) -> String {
     conn
 }
 
+/// A terminal of an agent that runs and printed `bytes` (Base64).
+fn child_terminal(spawn: Spawn, bytes: &str) -> crate::agents::terminals::Terminal {
+    crate::agents::terminals::Terminal {
+        instance_id: Some("child-proc".into()),
+        supervisor_id: Some("sup-1".into()),
+        spawn,
+        bytes: bytes.into(),
+        from: 0,
+        next: bytes.len() as u64 / 4 * 3,
+        limit: 1024,
+        truncated: false,
+        exit_code: None,
+        message_seq: None,
+    }
+}
+
 #[test]
 fn closing_workspace_runs_agent_close_effects_and_closes_child_processes() {
     let (mut core, root) = core_with_agent(&[]);
@@ -51,21 +67,10 @@ fn closing_workspace_runs_agent_close_effects_and_closes_child_processes() {
         "cwd": "/tmp", "argv": ["sh"], "env": {}, "cols": 80, "rows": 24
     }))
     .unwrap();
-    agent.state.terminals.insert(
-        "term-1".into(),
-        crate::agents::terminals::Terminal {
-            instance_id: Some("child-proc".into()),
-            supervisor_id: Some("sup-1".into()),
-            spawn,
-            bytes: String::new(),
-            from: 0,
-            next: 0,
-            limit: 1024,
-            truncated: false,
-            exit_code: None,
-            message_seq: None,
-        },
-    );
+    agent
+        .state
+        .terminals
+        .insert("term-1".into(), child_terminal(spawn, ""));
 
     let before = core.store.replay(0).unwrap().0;
     let params = json!({"workspaceId": workspace_id, "idempotencyKey": "close-workspace-agents"});
@@ -193,4 +198,109 @@ fn closing_one_agent_pane_releases_in_use_resources_and_closes_once() {
     assert_eq!(closed.iter().filter(|id| *id == "agent-proc").count(), 1);
     drop(closed);
     remove_after(core, root);
+}
+
+#[test]
+fn closing_agent_drops_unused_state_across_reopen_and_reconciles_child_process() {
+    let (mut core, root) = core_with_agent(&[]);
+    let conn = client(&mut core);
+    let saved = core.panes["agent"].stored.clone();
+    let mut state = core.agent_state("agent").unwrap();
+    let queued = state
+        .enqueue(
+            "waiting".into(),
+            soyeht_protocol::PromptOrigin::Human,
+            "now".into(),
+        )
+        .unwrap();
+    state.early_rows = serde_json::from_value(json!([queued.prompt_id])).unwrap();
+    state.carried.push(queued);
+    state.commands.push(soyeht_protocol::AgentCommand {
+        name: "check".into(),
+        description: "Run checks".into(),
+        input_hint: None,
+    });
+    state.subagents.insert(
+        "sub-1".into(),
+        serde_json::from_value(json!({"row": null, "last_message": null, "finished": true}))
+            .unwrap(),
+    );
+    state.folded_waits.push_back("wait:1".into());
+    state.options = soyeht_acp::config::Options::from_response(&json!({"configOptions":[{
+        "id":"model","name":"Model","category":"model","type":"select","currentValue":"m1",
+        "options":[{"value":"m1","name":"M1"}]}]}))
+    .unwrap();
+    state.initialized = Some(
+        soyeht_acp::session::Initialization::parse(&json!({
+            "protocolVersion": 1, "authMethods": [{"id": "m1", "name": "Sign in"}]
+        }))
+        .unwrap(),
+    );
+    state
+        .retired_processes
+        .push(crate::agents::state::RetiredAgentProcess {
+            instance_key: "retired-key".into(),
+            instance_id: "retired-proc".into(),
+            supervisor_id: "sup-1".into(),
+        });
+    state.login_pane_id = Some("login-1".into());
+    let child_spawn = crate::test_panes::pty_spawn("child-key");
+    state.terminals.insert(
+        "term-1".into(),
+        child_terminal(child_spawn.clone(), "b3V0cHV0"),
+    );
+    core.commit_agent(saved, state, Default::default(), None, json!({}))
+        .unwrap();
+    let params = json!({"paneId": "agent", "idempotencyKey": "close-drop-state"});
+    core.pane_edit(&conn, method::PANE_CLOSE, &params).unwrap();
+
+    let check = |state: &crate::agents::state::State| {
+        assert_eq!(state.phase, Phase::Faulted);
+        assert!(state.commands.is_empty() && state.queue.is_empty() && state.carried.is_empty());
+        assert!(state.subagents.is_empty() && state.folded_waits.is_empty());
+        assert_eq!(state.early_rows, Default::default());
+        let term = &state.terminals["term-1"];
+        assert!(term.bytes.is_empty() && term.spawn.instance_key == "child-key" && term.next == 6);
+        assert_eq!(state.options.values.len(), 1);
+        assert_eq!(state.initialized.as_ref().unwrap().auth_methods.len(), 1);
+        assert_eq!(state.retired_processes.len(), 1);
+        assert_eq!(state.login_pane_id.as_deref(), Some("login-1"));
+    };
+    check(&core.agents.get("agent").unwrap().state);
+
+    drop(core);
+    let mut reopened = crate::core::Core::open(&root).unwrap();
+    reopened.background = crate::offload::Background::inline();
+    check(&reopened.agents.get("agent").unwrap().state);
+    assert!(reopened.store.agent_queue("agent").unwrap().is_empty());
+
+    let closed_instances = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&closed_instances);
+    let port = Answering(move |req| match req {
+        Request::PendingInputs => Ok(Response::InputReceipts(Vec::new())),
+        Request::List => Ok(Response::Instances(vec![soyeht_ptyd::wire::Instance {
+            instance_id: "child-proc".into(),
+            supervisor_id: "answering".into(),
+            spawn: child_spawn.clone(),
+            pid: 9,
+            closed: false,
+            exit_code: None,
+        }])),
+        Request::Close { instance_id } => {
+            seen.lock().unwrap().push(instance_id);
+            Ok(Response::Ok)
+        }
+        _ => Ok(Response::Ok),
+    });
+    let supervisor = crate::supervisor_handle::Supervisor::new(Box::new(port));
+    let registry = crate::core::Registry::read(&supervisor).unwrap();
+    reopened.adopt_registry(supervisor, registry).unwrap();
+    reopened.flush_later();
+    assert!(
+        closed_instances
+            .lock()
+            .unwrap()
+            .contains(&"child-proc".to_owned())
+    );
+    remove_after(reopened, root);
 }
