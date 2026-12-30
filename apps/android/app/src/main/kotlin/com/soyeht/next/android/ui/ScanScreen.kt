@@ -22,6 +22,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -48,7 +51,10 @@ fun ColumnScope.ScanScreen(model: AppModel) {
         model.scanProblem ?: "Point the camera at the QR code on the computer.",
         color = if (model.scanProblem != null) roles.ink else roles.secondary,
         fontSize = TypeScale.caption.sp,
-        modifier = Modifier.fillMaxWidth().padding(PaneInterior.phoneInset.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(PaneInterior.phoneInset.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
@@ -154,7 +160,8 @@ fun CameraNotice(problem: CameraProblem) {
         modifier = Modifier
             .fillMaxWidth()
             .background(roles.track, RoundedCornerShape(Radius.control.dp))
-            .padding(PaneInterior.cardPadding.dp),
+            .padding(PaneInterior.cardPadding.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 

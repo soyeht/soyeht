@@ -20,7 +20,7 @@ use crate::{
     streak::Streak,
     tick_due::{Next, Pause},
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the engine remembers between ticks so an idle agent is not re-read.
 #[derive(Default)]
@@ -40,6 +40,9 @@ pub struct Idle {
     retired_close: Retry,
     /// The pace of the end of a draft hold, while it fails.
     pub(super) draft_end: Retry,
+    /// The short waits under way: the stamp each began with, and when that was in the time the
+    /// engine was awake.
+    pub(super) waits: BTreeMap<&'static str, (i64, i64)>,
 }
 
 /// A step of one agent that failed: its failures, and when it is tried again.

@@ -183,6 +183,14 @@ impl Rig {
             .fetch_add(milliseconds, std::sync::atomic::Ordering::SeqCst);
     }
 
+    /// The clock goes back by an hour, and the tick is due at once.
+    fn sets_the_clock_back(&self) {
+        self.advance(-3_600_000);
+        let mut next = crate::tick_due::Next::default();
+        dues(&self.core, &mut next, self.core.now_ms());
+        assert_eq!(next.soonest(), Some(Duration::ZERO));
+    }
+
     fn read(&mut self, after: Option<&str>) -> Result<Value> {
         let epoch = self.epoch.clone();
         self.read_with(after, epoch.as_deref())
@@ -718,4 +726,14 @@ fn a_read_whose_step_adopts_from_log_or_meets_a_bind_answers_pending_with_the_ne
     assert_eq!(page["state"], "pending");
     assert_eq!(page["harness"], "registry.claude-acp");
     assert_ne!(page["epoch"].as_str().unwrap(), mid_epoch);
+}
+
+#[test]
+fn a_clock_step_back_makes_a_records_next_step_due_now() {
+    let mut rig = Rig::read_once();
+    rig.append(&user_line("b"));
+    rig.sets_the_clock_back();
+    let page = rig.read(Some("1")).unwrap();
+    assert_eq!(page["items"].as_array().map(Vec::len), Some(1));
+    assert_eq!(page["items"][0]["localId"], "b");
 }

@@ -71,7 +71,8 @@ struct WritingTextPane: View {
       WritingTextViewport(
         client: client, view: file, document: document,
         selection: $selection, selectionGeometry: $selectionGeometry,
-        activeLine: $activeLine, onEditingActivity: { chrome.send(.edited) },
+        activeLine: $activeLine, navigationTarget: client.editorNavigationTarget,
+        onEditingActivity: { chrome.send(.edited) },
         onFormatShortcut: { kind, range in apply(kind, range: range) }
       )
       .writingFrame(textPlan.columnRect)

@@ -38,7 +38,7 @@ fn about_to_start(state: &State, now_ms: i64) -> Option<PromptItem> {
         return None;
     }
     state
-        .next_index(state.draft_until_ms > now_ms)
+        .next_index(state.draft_held(now_ms))
         .and_then(|index| state.queue.get(index))
         .filter(|prompt| !continuation::is_package(&prompt.prompt_id))
         .cloned()

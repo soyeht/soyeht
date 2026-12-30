@@ -66,7 +66,7 @@ pub(crate) fn queued(
         pane,
         waiting.len(),
         waiting,
-        state.draft_until_ms > now_ms,
+        state.draft_held(now_ms),
         sender,
     )
 }

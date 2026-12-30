@@ -1,6 +1,5 @@
 package com.soyeht.next.android.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +26,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -147,7 +149,12 @@ private fun Notice(text: String, maxHeight: Dp) {
             .padding(bottom = PaneInterior.rowSpacing.dp)
             .verticalScroll(rememberScrollState(), flingBehavior = flingBehavior()),
     ) {
-        Text(text, color = roles.secondary, fontSize = metrics.paneCaption.sp)
+        Text(
+            text,
+            color = roles.secondary,
+            fontSize = metrics.paneCaption.sp,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
     }
 }
 
@@ -253,6 +260,7 @@ private fun Question(
             color = roles.ink,
             fontWeight = FontWeight.Bold,
             fontSize = metrics.paneBody.sp,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive },
         )
         if (question.detail.isNotBlank()) {
             Box(
@@ -362,7 +370,12 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
             )
         }
         writing.notice?.let {
-            Text(it, color = roles.secondary, fontSize = metrics.paneCaption.sp)
+            Text(
+                it,
+                color = roles.secondary,
+                fontSize = metrics.paneCaption.sp,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (controls != null) {
@@ -402,7 +415,7 @@ private fun SendButton(enabled: Boolean, onClick: () -> Unit) {
         Modifier
             .size(diameter.dp)
             .panel(fill, CircleShape)
-            .clickable(enabled = enabled, onClickLabel = "Send", onClick = onClick),
+            .iconButton("Send", enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         IconView(Icon.Up, ink, diameter * (com.soyeht.next.android.theme.Composer.iconSize / PaneInterior.sendButtonSize))

@@ -8,6 +8,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -39,7 +41,14 @@ fun SettingsSheet(model: AppModel) {
                 .padding(PaneInterior.phoneInset.dp),
             verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
         ) {
-            Text("Settings", color = roles.ink, fontFamily = Faces.chrome, fontWeight = FontWeight.Bold, fontSize = metrics.subheading.sp)
+            Text(
+                "Settings",
+                color = roles.ink,
+                fontFamily = Faces.chrome,
+                fontWeight = FontWeight.Bold,
+                fontSize = metrics.subheading.sp,
+                modifier = Modifier.semantics { heading() },
+            )
             SettingRow("E-ink display", "The palette and sizes of a Boox's screen, with no animation.") {
                 Pill(if (model.eink) "On" else "Off", model::toggleEink, tone = if (model.eink) Tone.Primary else Tone.Neutral, description = "Switch the e-ink display")
             }

@@ -266,6 +266,62 @@ import Testing
   }
 }
 
+@MainActor @Test func undoUsesShownRevisionAndReloadsWhenEngineRefusesAsStale() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  engine.lines = ["one", "two"]
+  engine.revision = 2
+  engine.client.upsertEditor(engine.document)
+  #expect(engine.view?.textRevision == "1")
+
+  let base = try #require(engine.client.requestStub)
+  var sentBaseRevision: String?
+  engine.client.requestStub = { method, params in
+    guard method == .fileUndo else { return try await base(method, params) }
+    let undo = try params.decoded(FileUndoParams.self)
+    sentBaseRevision = undo.baseRevision
+    guard undo.baseRevision == "\(engine.revision)" else {
+      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "stale")
+    }
+    return try await base(method, params)
+  }
+
+  await #expect(throws: ClientFailure.self) {
+    try await engine.client.replayEditorHistory("file-1", direction: .undo)
+  }
+  #expect(sentBaseRevision == "1")
+  #expect(engine.view?.textRevision == "1", "a key that waited is for the text on screen")
+  await engine.client.editorRefreshTasks["file-1"]?.value
+  #expect(engine.client.problem == nil)
+  #expect(engine.view?.viewport?.lines.map(\.text) == ["one", "two"])
+  #expect(engine.view?.textRevision == nil)
+}
+
+@MainActor @Test func undoSchedulesReloadWhenPageReadFailsAfterApply() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  let base = try #require(engine.client.requestStub)
+  engine.client.requestStub = { method, params in
+    if method == .fileUndo {
+      engine.revision = 2
+      return try .encoded(
+        FileUndoResult(
+          file: engine.document, applied: true, changedLines: [0],
+          cursor: TextPosition(line: 0, column: 0)))
+    }
+    if method == .fileRead {
+      throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "read failed")
+    }
+    return try await base(method, params)
+  }
+
+  await #expect(throws: ClientFailure.self) {
+    _ = try await engine.client.replayEditorHistory("file-1", direction: .undo)
+  }
+  #expect(engine.client.editorRefreshTasks["file-1"] != nil)
+  engine.client.invalidateEditorRefresh("file-1")
+}
+
 private func editorPane() -> Pane {
   Pane(
     paneId: "editor-pane", workspaceId: "workspace-1", name: "main.swift", cwd: "/repo",

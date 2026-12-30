@@ -5,10 +5,14 @@ import com.soyeht.next.android.AppModel
 import uniffi.soyeht_android.PaneRow
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -132,7 +136,12 @@ internal fun PaneTabs(
                             if (isShown) roles.face else roles.canvas,
                             RoundedCornerShape(PaneInterior.cardRadius.dp),
                         )
-                        .clickable(onClickLabel = row.name) { model.focus(row.paneId) }
+                        .selectable(selected = isShown, role = Role.Tab) {
+                            model.focus(row.paneId)
+                        }
+                        .semantics {
+                            if (row.stateTitle.isNotBlank()) stateDescription = row.stateTitle
+                        }
                         .padding(
                             horizontal = PaneInterior.phoneInset.dp,
                             vertical = PaneInterior.tightSpacing.dp,

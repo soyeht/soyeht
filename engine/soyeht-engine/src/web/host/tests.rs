@@ -93,6 +93,32 @@ async fn the_command_and_the_caller_past_the_contracts_waiters_are_refused() {
     let refused = queue(&mut core, waiters, "one-more").unwrap_err();
     assert_eq!(errors::kind(&refused), ErrorKind::PaneBusy);
     assert_eq!(core.web_waiters.len(), waiters);
+    // An agent command that would ask for permission saves and publishes nothing when full.
+    core.panes.get_mut(&pane).unwrap().stored.pane.url = Some("https://example.test/".into());
+    let (agent, _agent_receiver) = connect(&mut core, json!([])).await;
+    crate::web::test_support::bind_agent(&mut core, &agent, &pane, &root);
+    let (viewer, mut viewer_receiver) = connect(&mut core, json!([])).await;
+    core.clients.get_mut(&viewer).unwrap().events = true;
+    let eval = request(
+        3 * waiters as u64,
+        "web.evaluate",
+        json!({"paneId":pane,"js":"1+1","idempotencyKey":"eval-full"}),
+    );
+    let refused = core.dispatch(&agent, eval).err().unwrap();
+    assert_eq!(errors::kind(&refused), ErrorKind::PaneBusy);
+    assert!(core.store.open_web_permissions().unwrap().is_empty());
+    let events = core.store.replay(0).unwrap().1;
+    assert!(
+        events
+            .iter()
+            .all(|ev| ev.method != event::PANE_PERMISSION_REQUESTED)
+    );
+    let waited = std::time::Duration::from_millis(30);
+    assert!(
+        tokio::time::timeout(waited, viewer_receiver.next())
+            .await
+            .is_err()
+    );
     // The callers that wait for one command have the same cap. The first of them queued it.
     for caller_request in 1..waiters {
         queue(&mut core, waiters + caller_request, "operation-0").unwrap();

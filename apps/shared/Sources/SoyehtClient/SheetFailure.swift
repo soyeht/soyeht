@@ -84,6 +84,16 @@ public struct SheetNotice: Equatable, Sendable {
   }
 }
 
+extension View {
+  /// Has a screen reader say `words` when they come up, which it does not do for a text that
+  /// appears while the person is on the button that failed.
+  public func announced(_ words: String) -> some View {
+    onChange(of: words, initial: true) { _, words in
+      AccessibilityNotification.Announcement(words).post()
+    }
+  }
+}
+
 /// Where a sheet draws its failure: flat, in the palette's roles, and nothing while there is none.
 public struct SheetFailureText: View {
   private let failure: SheetFailure
@@ -105,6 +115,7 @@ public struct SheetFailureText: View {
       .fixedSize(horizontal: false, vertical: true)
       .accessibilityElement(children: .combine)
       .accessibilityIdentifier("sheet-failure")
+      .announced(notice.sentence)
     }
   }
 }
