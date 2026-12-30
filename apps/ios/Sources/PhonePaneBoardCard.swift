@@ -35,6 +35,7 @@ struct PhonePaneBoardCard: View {
     .accessibilityElement(children: .contain)
     .accessibilityLabel(pane.name)
     .accessibilityAddTraits(isFocused ? .isSelected : [])
+    .accessibilityAction(named: "Choose this pane", onFocus)
   }
 
   private var header: some View {

@@ -141,7 +141,6 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       }
       centerPage(in: scrollView)
       updateTextScrolling(scrollView)
-      updateAccessibilityValue(scale: desired)
 
       guard let (_, taken, landing) = takePage() else { return }
       // This pane does not page as it is scrolled, so it shows the page of the caret.
@@ -181,7 +180,6 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       _ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat
     ) {
       let minimum = max(scrollView.minimumZoomScale, 0.000_1)
-      updateAccessibilityValue(scale: scale)
       parent.onZoomChanged(Double(scale / minimum))
     }
 
@@ -406,10 +404,6 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
       textView.accessibilityLabel = "\(parent.accessibilityName), screenplay"
       applying = false
       renderedActiveLine = activeLine
-    }
-
-    private func updateAccessibilityValue(scale: CGFloat) {
-      textView.accessibilityValue = "\(Int((scale * 100).rounded())) percent"
     }
   }
 }

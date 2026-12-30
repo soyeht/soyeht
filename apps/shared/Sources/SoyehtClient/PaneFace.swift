@@ -79,5 +79,11 @@ public final class PaneFaceStore {
     preferences.set(prefers, forKey: Self.key(paneId))
   }
 
+  func forget(_ paneId: String) {
+    let had = chosen.removeValue(forKey: paneId) != nil
+    let key = Self.key(paneId)
+    if had || preferences.bool(forKey: key) { preferences.set(false, forKey: key) }
+  }
+
   private static func key(_ paneId: String) -> String { "soyeht.paneFace.terminal.\(paneId)" }
 }

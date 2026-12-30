@@ -47,7 +47,7 @@ struct PhoneNewWorkspaceSheet: View {
         }
         .listRowBackground(PhonePalette.face)
         if let failure {
-          Section { Text(failure).foregroundStyle(PhonePalette.danger) }
+          Section { Text(failure).foregroundStyle(PhonePalette.danger).announced(failure) }
             .listRowBackground(PhonePalette.face)
         }
       }

@@ -74,3 +74,40 @@ private let phoneHold = PaneSizedBy(
   #expect(sent == 1 && client.problem?.contains("release refused") == true)
   #expect(client.paneSizeChip(for: "p") != nil && client.takeBackPaneSize("p"))
 }
+
+@MainActor private final class FakeSizeControl: PaneSizeControl {
+  var canClaimPaneSizes = true
+  var claims = 0
+  var releases: [String] = []
+  var onClaim: (@MainActor () async throws -> Void)?
+
+  func claimPaneSize(_ paneId: String, _ grid: TerminalGrid) async throws {
+    claims += 1
+    try await onClaim?()
+  }
+  func releasePaneSize(_ paneId: String) async throws { releases.append(paneId) }
+  func paneSizeHeldElsewhere(_ paneId: String) -> Bool { false }
+  func paneSizeHeldHere(_ paneId: String) -> Bool { false }
+}
+
+@MainActor @Test func failedClaimAfterLeavingReleasesAndDoesNotRetryWhileHeld() async {
+  let control = FakeSizeControl()
+  let claims = PaneSizeClaims(control: control)
+  claims.settleDelay = .zero
+  let owner = NSObject()
+  var finishClaim: CheckedContinuation<Void, Error>?
+  control.onClaim = { try await withCheckedThrowingContinuation { finishClaim = $0 } }
+
+  claims.hold("p", owner: owner)
+  claims.report("p", grid: TerminalGrid(cols: 80, rows: 24))
+  await settle { finishClaim != nil }
+  claims.letGo("p", owner: owner)
+  finishClaim?.resume(throwing: ClientFailure.remote(ErrorKind.internal_error.rawValue, "timeout"))
+  await settle { claims.isIdle }
+  #expect(control.claims == 1 && control.releases == ["p"])
+
+  control.onClaim = { throw ClientFailure.remote(ErrorKind.pane_busy.rawValue, "busy") }
+  claims.hold("p", owner: owner)
+  await settle { claims.isIdle }
+  #expect(control.claims == 2 && control.releases == ["p"])
+}
