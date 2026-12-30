@@ -143,12 +143,11 @@ public struct AgentAccountItem: Equatable, Identifiable, Sendable {
 extension EngineClient {
   private func runAccountRequest(
     _ paneId: String,
-    clearFailure: Bool = false,
     _ work: @escaping @MainActor () async throws -> Void
   ) {
     guard agentPanes[paneId]?.accountRequestUnderWay != true else { return }
     agentPanes[paneId, default: AgentPaneView()].accountRequestUnderWay = true
-    if clearFailure { agentPanes[paneId]?.signInFailure = nil }
+    agentPanes[paneId]?.signInFailure = nil
     perform {
       defer { self.agentPanes[paneId]?.accountRequestUnderWay = false }
       try await work()
@@ -159,7 +158,7 @@ extension EngineClient {
   /// chooses; the engine restarts its session afterwards and keeps the conversation.
   public func startAgentAuthentication(_ paneId: String, methodId: String?) {
     let (asked, workspaceId) = (shownWorkspaceId, pane(paneId)?.workspaceId)
-    runAccountRequest(paneId, clearFailure: true) {
+    runAccountRequest(paneId) {
       let result = try await self.mutation(
         .paneAuthStart,
         PaneAuthStartParams(
