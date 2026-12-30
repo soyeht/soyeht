@@ -537,8 +537,10 @@ impl State {
         let neighbour = self.neighbour_of_a_workspace_gone(&snapshot.workspaces);
         self.workspaces = snapshot.workspaces;
         self.close_avatar_settings_if_missing();
-        self.race_closing
-            .retain(|(ws, _), _| self.workspaces.iter().any(|w| w.workspace_id == *ws));
+        let open = |ws: &str| self.workspaces.iter().any(|w| w.workspace_id == ws);
+        self.race_closing.retain(|(ws, _), _| open(ws));
+        self.confirmed_layouts.retain(|ws, _| open(ws));
+        self.skills.retain(|ws, _| ws.is_empty() || open(ws));
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
         self.forget_unlisted_returns();
@@ -579,7 +581,10 @@ impl State {
         self.adopt_moves(snapshot.moves);
         self.adopt_tasks(&snapshot.tasks, &snapshot.attention);
         self.editors.note_capabilities(&snapshot.capabilities);
-        effects.extend(self.editors.adopt(snapshot.files, &self.panes));
+        effects.extend(
+            self.editors
+                .adopt(snapshot.files, &self.panes, &self.workspaces),
+        );
         self.writings.adopt(snapshot.writing, &self.editors);
         self.writings
             .retain_workspaces(|ws| self.workspaces.iter().any(|w| w.workspace_id == ws));

@@ -487,4 +487,88 @@ mod tests {
         state.apply(Event::Connected(Snapshot::default()));
         assert!(dropped(&state, "v"));
     }
+
+    #[test]
+    fn adopt_prunes_closed_workspace_skills_layouts_and_editor_maps() {
+        use crate::editor::{EditorEvent, Failure, refusal::Refusal};
+        use soyeht_protocol::{EditorTabsListResult, FileDocument, SkillsListResult};
+
+        let doc = |file: &str, pane_id: &str, ws: &str| -> FileDocument {
+            serde_json::from_value(json!({
+                "fileId": file, "paneId": pane_id, "workspaceId": ws,
+                "path": format!("src/{file}.rs"), "language": "rust", "revision": "1",
+                "diskRevision": "1", "lineCount": 1, "byteCount": "1", "dirty": false,
+                "conflicted": false, "watching": true
+            }))
+            .unwrap()
+        };
+        let empty_skills =
+            || -> SkillsListResult { serde_json::from_value(json!({"skills": []})).unwrap() };
+        let tabs_event = |ws: &str, pane_id: &str, file_id: &str| {
+            let tabs: EditorTabsListResult = serde_json::from_value(json!({
+                "workspaceId": ws,
+                "tabs": [{"paneId": pane_id, "fileId": file_id, "path": "a.rs", "preview": false}]
+            }))
+            .unwrap();
+            Event::Editor(EditorEvent::Tabs(tabs))
+        };
+        let refused_event = |ws: &str| {
+            Event::Editor(EditorEvent::Failed(Failure::Refused {
+                workspace_id: ws.into(),
+                refusal: Refusal {
+                    path: "a.bin".into(),
+                    text: "binary",
+                },
+            }))
+        };
+        let mut state = State::default();
+        state.apply(Event::Connected(Snapshot {
+            workspaces: vec![workspace("keep"), workspace("gone")],
+            panes: vec![pane("e1", "keep", "editor"), pane("e2", "gone", "editor")],
+            files: vec![doc("f1", "e1", "keep"), doc("f2", "e2", "gone")],
+            ..Snapshot::default()
+        }));
+        state.apply(Event::Skills {
+            workspace_id: None,
+            listing: empty_skills(),
+        });
+        for (ws, pane_id, file_id) in [("keep", "e1", "f1"), ("gone", "e2", "f2")] {
+            state.apply(Event::Skills {
+                workspace_id: Some(ws.into()),
+                listing: empty_skills(),
+            });
+            state.apply(tabs_event(ws, pane_id, file_id));
+            state.focus_pane(pane_id);
+            state.apply(refused_event(ws));
+            state.editors.insert(pane_id, "x");
+            state.close_workspace_effects(ws, &[]);
+        }
+        assert_eq!(
+            state.editors.has_workspace_state("keep"),
+            (true, true, true, true)
+        );
+        assert_eq!(
+            state.editors.has_workspace_state("gone"),
+            (true, true, true, true)
+        );
+
+        state.apply(Event::Connected(Snapshot {
+            workspaces: vec![workspace("keep")],
+            panes: vec![pane("e1", "keep", "editor")],
+            files: vec![doc("f1", "e1", "keep")],
+            ..Snapshot::default()
+        }));
+        assert!(state.skills.contains_key("") && state.skills.contains_key("keep"));
+        assert!(!state.skills.contains_key("gone"));
+        assert!(state.confirmed_layouts.contains_key("keep"));
+        assert!(!state.confirmed_layouts.contains_key("gone"));
+        assert_eq!(
+            state.editors.has_workspace_state("keep"),
+            (true, true, true, true)
+        );
+        assert_eq!(
+            state.editors.has_workspace_state("gone"),
+            (false, false, false, false)
+        );
+    }
 }
