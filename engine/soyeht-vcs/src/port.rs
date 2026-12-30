@@ -73,7 +73,7 @@ impl CommandPort for SystemGit {
             probe: git,
             path: repository,
         };
-        if !has_head(&repository)? || !head_has_path(&repository, &path)? {
+        if !has_head(&repository)? || !head_has_file(&repository, &path)? {
             return Ok(None);
         }
         let output = run(
@@ -120,7 +120,8 @@ fn has_head(repository: &Folder) -> Result<bool> {
     Ok(output.status.success())
 }
 
-fn head_has_path(repository: &Folder, path: &str) -> Result<bool> {
+/// Whether the commit has a file at `path`: a folder or a submodule there has no text to compare.
+fn head_has_file(repository: &Folder, path: &str) -> Result<bool> {
     let output = run(
         repository,
         [
@@ -132,7 +133,8 @@ fn head_has_path(repository: &Folder, path: &str) -> Result<bool> {
             OsString::from(path),
         ],
     )?;
-    Ok(!output.stdout.is_empty())
+    // `<mode> <type> <object>\t<path>`
+    Ok(output.stdout.split(|byte| *byte == b' ').nth(1) == Some(b"blob"))
 }
 
 /// The relative `path` in git's form, with `/` between its parts on every system. A `\` that is
