@@ -247,7 +247,11 @@ private fun RestartDialog(model: AppModel, paneId: String, target: HarnessChoice
         modifier = dialogModifier(),
         shape = dialogShape,
         title = { Text(target.action + "?", color = roles.ink) },
-        text = { Text(model.harnessChoices?.handover.orEmpty(), color = roles.secondary) },
+        text = {
+            DialogText {
+                Text(model.harnessChoices?.handover.orEmpty(), color = roles.secondary)
+            }
+        },
         confirmButton = { TextButton({ dismiss(); model.switchHarness(paneId, target.id) }) { Text(target.action, color = roles.accent) } },
         dismissButton = { TextButton(dismiss) { Text(model.harnessChoices?.cancelText.orEmpty(), color = roles.secondary) } },
     )

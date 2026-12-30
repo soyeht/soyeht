@@ -302,16 +302,23 @@ mod tests {
     }
 
     #[test]
-    fn untracked_file_is_an_all_added_diff_without_blame() {
+    fn a_file_the_commit_does_not_have_is_an_all_added_diff_without_blame() {
         let root = temporary("untracked");
-        fs::create_dir_all(&root).unwrap();
-        command(&root, &["init", "-q"]);
+        fs::create_dir_all(root.join("notes")).unwrap();
+        fs::write(root.join("notes/a.txt"), "one\n").unwrap();
         let service = Service::new(Box::new(SystemGit(Probe::system)));
-        let result = service
-            .inspect(&root, Path::new("new.rs"), "new\n")
-            .unwrap();
-        assert_eq!(result.hunks[0].lines[0].kind, LineKind::Added);
-        assert!(result.blame.is_empty());
+        let all_added = |file: &str| {
+            let result = service.inspect(&root, Path::new(file), "new\n").unwrap();
+            assert_eq!(result.hunks[0].lines[0].kind, LineKind::Added, "{file}");
+            assert!(result.blame.is_empty(), "{file}");
+        };
+        command(&root, &["init", "-q"]);
+        all_added("new.rs");
+        // The commit has a folder where the file is now.
+        commit_baseline(&root);
+        fs::remove_dir_all(root.join("notes")).unwrap();
+        fs::write(root.join("notes"), "new\n").unwrap();
+        all_added("notes");
         fs::remove_dir_all(root).unwrap();
     }
 
