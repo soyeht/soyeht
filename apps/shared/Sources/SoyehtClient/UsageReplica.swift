@@ -161,9 +161,7 @@ public final class UsageReplica: ClientReplica {
   }
 
   private func activeRefresh(for provider: UsageProvider?) -> InFlightRefresh? {
-    if let all = refreshes["all"] { return all }
-    if let provider { return refreshes[provider.rawValue] }
-    return refreshes.values.first
+    provider.flatMap { refreshes[$0.rawValue] } ?? refreshes["all"]
   }
 }
 

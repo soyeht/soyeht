@@ -135,10 +135,11 @@ impl Planner {
                 Err(failure) => {
                     self.remember_failure(source.as_ref(), &failure, trigger, now_sec);
                     let continues = source.falls_back(&failure);
-                    // A source that answered with no usage yet is the answer: a later source
-                    // that is missing or fails must not turn it into a tool or login error.
-                    let answered_empty = matches!(last, Some((_, Failure::NoData)));
-                    if failure.attempted() && !answered_empty {
+                    // A source that answered with no usage yet is the answer, and so is one that
+                    // found no network: a later source that is missing or fails must not turn it
+                    // into a tool or login error, nor stop the quick tries after an outage.
+                    let settled = matches!(last, Some((_, Failure::NoData | Failure::Network)));
+                    if failure.attempted() && !settled {
                         last = Some((id, failure));
                     }
                     if !continues {
