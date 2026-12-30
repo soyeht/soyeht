@@ -538,9 +538,13 @@ pub(crate) mod testing {
 
     /// Adds a machine reached by `ssh`, which a replayed set runs and does not save.
     pub(super) fn add_ssh(set: &mut Set) -> MachineId {
+        add_ssh_named(set, "box")
+    }
+
+    pub(crate) fn add_ssh_named(set: &mut Set, name: &str) -> MachineId {
         let target = Target::parse("ana@box").unwrap();
         match set.add(
-            "box",
+            name,
             Route::Ssh {
                 target: target.clone(),
             },
@@ -550,10 +554,30 @@ pub(crate) mod testing {
                 let (engine, unreached) = Engine::start(PathBuf::from("no-engine.sock"));
                 std::mem::forget(unreached);
                 let (_, events) = async_channel::unbounded();
-                set.replay_beside("box", Route::Ssh { target }, (engine, events))
+                set.replay_beside(name, Route::Ssh { target }, (engine, events))
             }
             Err(refused) => panic!("{refused:?}"),
         }
+    }
+
+    /// A window with a remote machine named `name` in view.
+    pub(crate) fn named_remote_window(
+        cx: &mut gpui::TestAppContext,
+        name: &str,
+    ) -> gpui::Entity<Workbench> {
+        use gpui::AppContext;
+        let mut set = replayed();
+        let ssh = add_ssh_named(&mut set, name);
+        let workbench = cx.new(|cx| {
+            let mut workbench = Workbench::new(set, cx);
+            workbench.machines.listeners.clear();
+            workbench
+        });
+        workbench.update(cx, |this, cx| {
+            switch(this, &ssh, cx);
+            tell(this, vec![Event::Connected(snapshot("terminal"))], cx);
+        });
+        workbench
     }
 
     /// The engines of this computer and of the machine in view are known as `e-this` and

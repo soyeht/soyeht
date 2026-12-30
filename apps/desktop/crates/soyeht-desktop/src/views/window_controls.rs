@@ -243,8 +243,10 @@ pub fn controls(
 
 #[cfg_attr(target_os = "windows", allow(unused_variables))]
 fn button(control: Control, palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyElement {
+    let key = id("window", control.name());
     let button = top_bar_button(radius::PILL, layout::TOP_BAR_CONTROL_HEIGHT)
-        .id(id("window", control.name()))
+        .id(key.clone())
+        .debug_selector(move || key.to_string())
         .cursor_pointer()
         .hover_fill(palette)
         .window_control_area(control.area())

@@ -38,8 +38,10 @@ fn header_chip(chip: SharedString, tooltip: String, palette: &'static Palette) -
     row()
         .id(chip)
         .tooltip(hint(tooltip, palette))
+        .min_w_0()
         .max_w(px(pane_layout::HEADER_MODE_CHIP_WIDTH))
         .h(px(pane_layout::HEADER_HEIGHT))
+        .overflow_hidden()
         .gap(px(space::X4))
         .px(px(space::X6))
         .rounded(px(radius::COMPACT))
@@ -91,7 +93,7 @@ pub(super) fn header_mode_chip(
         palette.secondary
     };
     let frame = header_chip(id("pane-mode", &pane.pane_id), chip.help.clone(), palette);
-    let button = toggles_menu(frame.flex_none(), enabled, palette, menu, cx)
+    let button = toggles_menu(frame, enabled, palette, menu, cx)
         .child(icon(
             if chip.full_access {
                 Icon::ShieldAlert
@@ -106,9 +108,9 @@ pub(super) fn header_mode_chip(
                 text.opacity(pane_interior::DISABLED_OPACITY)
             }),
         );
-    div()
+    row()
         .relative()
-        .flex_none()
+        .min_w_0()
         .child(button)
         .children(rows.map(|rows| {
             super::menus::popup(

@@ -4,21 +4,21 @@
 
 use super::{
     cards::Role,
-    composer::{ControlChip, card_frame},
+    composer::{ControlChip, card_frame, composer_max_height},
     conflict::keyboard_button,
     harness_menu::{Pick, Picker},
     menus,
     sheet::role_button,
     ui::{
-        caption, folder_refusal_line, folder_row, icon, logo, pane_card_shell, pressable, question,
-        row, ui_text,
+        PaneScroll, caption, folder_refusal_line, folder_row, icon, logo, pane_card_shell,
+        pressable, question, row, ui_text,
     },
 };
 use crate::assets::{self, Icon};
 use crate::{
     composer_field::focus_on_press,
     open_menu::Menu,
-    theme::{Palette, composer, desktop, type_scale},
+    theme::{Palette, composer, desktop, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -94,10 +94,14 @@ impl Workbench {
         palette: &'static Palette,
     ) -> Option<AnyElement> {
         let form = self.start_form_now(cx)?;
-        let field = self.start.as_ref()?.field.clone();
+        let (field, scroll) = {
+            let start = self.start.as_ref()?;
+            (start.field.clone(), start.scroll.clone())
+        };
         let keys = self.start_keys(cx);
-        field.update(cx, |field, _| {
+        let field_scroll = field.update(cx, |field, _| {
             field.style(palette, "Describe what you want to make");
+            field.scroll_handle()
         });
         let blocker = form.blocker(self.state.harnesses());
         let can_start = self.state.connection == Connection::Connected && blocker.is_none();
@@ -108,30 +112,36 @@ impl Workbench {
         let refusal = self.folder_refusal();
         let card = focus_on_press(
             card_frame(palette)
+                .debug_selector(|| "start-card".to_owned())
                 .w_full()
                 .max_w(px(desktop::START_FORM_WIDTH)),
             &field,
         )
         .child(
             div()
+                .id("start-prompt-scroll")
                 .min_h(px(desktop::START_PROMPT_MIN_HEIGHT))
+                .max_h(px(composer_max_height()))
+                .pane_scroll_overflow(&field_scroll)
                 .child(field),
         )
         .child(
             row()
+                .min_w_0()
                 .gap(px(composer::CONTROL_SPACING))
                 .child(folder)
                 .children(machine.map(|name| {
                     let selector = format!("start-machine-{name}");
                     caption(palette)
                         .debug_selector(move || selector)
+                        .min_w_0()
                         .max_w(px(desktop::CHIP_MAX_WIDTH))
                         .truncate()
                         .child(name)
                 }))
                 .child(agent)
                 .child(div().flex_1())
-                .child(caption(palette).child("Enter"))
+                .child(caption(palette).flex_none().child("Enter"))
                 .child(start_button(can_start, &keys.start, palette, cx)),
         );
         let note = match refusal.filter(|_| form.directory.is_empty()) {
@@ -144,7 +154,7 @@ impl Workbench {
         };
         let cancel = pressable(
             keyboard_button(
-                row().id("start-cancel").cursor_pointer(),
+                row().id("start-cancel").flex_none().cursor_pointer(),
                 (&keys.cancel, "start-cancel"),
                 palette,
             ),
@@ -161,14 +171,29 @@ impl Workbench {
             .w_full()
             .max_w(px(desktop::START_FORM_WIDTH))
             .justify_between()
-            .child(note)
+            .gap(px(space::X12))
+            .child(note.min_w_0())
             .child(cancel);
+        let content = question(palette, "What do you want to make?", DETAIL)
+            .w_full()
+            .min_w_0()
+            .min_h_full()
+            .py(px(space::X12))
+            .child(card)
+            .child(footer);
         Some(
             pane_card_shell(palette)
+                .debug_selector(|| "start-pane".to_owned())
                 .child(
-                    question(palette, "What do you want to make?", DETAIL)
-                        .child(card)
-                        .child(footer),
+                    div()
+                        .id("start-scroll")
+                        .flex()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .pane_scroll_y()
+                        .track_scroll(&scroll)
+                        .child(content),
                 )
                 .into_any_element(),
         )
@@ -269,16 +294,20 @@ fn start_chip(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
-    keyboard_button(div().id(key).child(inner), (handle, key), palette)
-        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-            if matches!(event, ClickEvent::Keyboard(_)) {
-                this.toggle_menu(menu.clone(), cx);
-                if let Some(keys) = &mut this.start_keys {
-                    keys.menu_by_key = this.menus.is_open(&menu);
-                }
+    keyboard_button(
+        div().id(key).flex().min_w_0().child(inner),
+        (handle, key),
+        palette,
+    )
+    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+        if matches!(event, ClickEvent::Keyboard(_)) {
+            this.toggle_menu(menu.clone(), cx);
+            if let Some(keys) = &mut this.start_keys {
+                keys.menu_by_key = this.menus.is_open(&menu);
             }
-        }))
-        .into_any_element()
+        }
+    }))
+    .into_any_element()
 }
 
 /// The button that starts the agent: the one primary button of the stage, dimmed while the form is
@@ -289,11 +318,11 @@ fn start_button(
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
-    let button = role_button(palette, "start-agent".into(), Role::Primary);
+    let button = role_button(palette, "start-agent".into(), Role::Primary).flex_none();
     let button = if enabled {
         keyboard_button(button, (handle, "start-agent"), palette)
     } else {
-        button
+        button.debug_selector(|| "start-agent".to_owned())
     };
     pressable(button, enabled, cx, |this, cx| this.submit_start(cx))
         .child("Start")
