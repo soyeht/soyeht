@@ -345,6 +345,21 @@ import Testing
   #expect(engine.shown.first == "line 200")
 }
 
+@MainActor @Test func aReconnectionKeepsTheReviewWhileItsRevisionMatches() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  try engine.review(["change"], at: 1)
+
+  engine.client.disconnect()
+  try await engine.connect()
+  #expect(engine.reviewed == ["change"])
+
+  engine.client.disconnect()
+  engine.changeOnDisk(["two"])
+  try await engine.connect()
+  #expect(engine.reviewed == nil)
+}
+
 @MainActor @Test func aFileThatChangedWithNothingTypedIsReadAgainWhereItWas() async throws {
   let engine = FakeFileEngine(lines: (0..<500).map { "line \($0)" })
   try await engine.open(from: 200)

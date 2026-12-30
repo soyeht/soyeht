@@ -2,7 +2,8 @@
 //! engine's own dispatch.
 
 use super::{
-    code_tests::{Rig, code_of, decide, key, kind, pair_with, phone_address, prove_params},
+    code_tests::{Rig, decide, key, kind, phone_address},
+    test_device::{code_of, pair_with, prove_params},
     *,
 };
 use crate::{

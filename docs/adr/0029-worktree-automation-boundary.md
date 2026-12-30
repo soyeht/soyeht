@@ -33,6 +33,14 @@ Dispatch records `reserved`, `worktree_created`, `pane_opened`, and
 delivery use stable identities, so replaying the first unrecorded step has the
 same result rather than creating a second worktree, pane, or prompt.
 
+Changed since: 2026-12-29: new task branches include up to the first 8
+lowercased ASCII alphanumeric characters of the workspace ID after the task ID,
+while tasks with a recorded worktree keep their existing branch. 2026-12-29:
+when a listed worktree is prunable and its folder no longer exists, preparation
+prunes the stale registration with `remove --no-delete-branch` before switching
+without `--create`, and cleanup skips cleanliness and process checks to prune
+it with the same command.
+
 ## Consequences
 
 The engine does not parse human-readable tables or implement Git worktree

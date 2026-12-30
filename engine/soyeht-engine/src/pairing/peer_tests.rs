@@ -2,10 +2,8 @@
 //! The listeners, the interfaces and Tailscale are answered by `FixturePeers`, so these run on
 //! every system; the real ones are checked natively on Linux.
 
-use super::code_tests::{
-    Answer, Device, Rig, begin, code_of, decide, key, kind, pair_result, pair_with, phone_address,
-    prove_params, text,
-};
+use super::code_tests::{Answer, Rig, begin, decide, key, kind, pair_result, phone_address, text};
+use super::test_device::{Device, code_of, pair_with, prove, prove_params};
 use super::*;
 use crate::{
     dispatch::Outcome,
@@ -25,6 +23,8 @@ use std::{
     },
 };
 
+/// Replaying `pair.begin` after approval when the phone disconnected before `pair.result`.
+mod replay_tests;
 /// What a connection still carries once its device revoked itself.
 mod revoked_tests;
 
@@ -88,7 +88,12 @@ fn device_hello(rig: &mut Rig, connection: &str, seed: u8, token: &str) -> Answe
 /// A device paired from the phone's node, as its token and id.
 async fn paired(rig: &mut Rig, app: &str, window: &str, seed: u8) -> (String, String) {
     let device: Device = pair_with(rig, window, seed, "Test phone");
-    let code = code_of(&device);
+    approved(rig, app, &device).await
+}
+
+/// The token and the id of `device` once the person typed its code.
+async fn approved(rig: &mut Rig, app: &str, device: &Device) -> (String, String) {
+    let code = code_of(device);
     rig.notifications(&device.connection).await;
     decide(rig, app, &device.request, Some(&code)).unwrap();
     let result = pair_result(rig, &device.connection).await;
@@ -319,24 +324,15 @@ async fn a_window_named_by_its_id_pairs_with_the_persons_code() {
     assert_eq!(rig.peers.asked(), 0);
     let named = begin(&auth::pair_code_id(&window));
     let begun = rig.call(&phone, "pair.begin", named.clone()).unwrap();
-    let proof = prove_params(&window, 23, "Test phone", &begun);
-    let proved = rig.call(&phone, "pair.prove", proof).unwrap();
-    let device = Device {
-        connection: phone,
-        request: begun["requestId"].as_str().unwrap().to_owned(),
-        proved,
-        prove_params: Value::Null,
-    };
-    let code = code_of(&device);
-    decide(&mut rig, &app, &device.request, Some(&code)).unwrap();
-    assert_eq!(
-        pair_result(&mut rig, &device.connection).await["approved"],
-        true
-    );
-    // The window is consumed and stays held, so the same call passes the check for a window and
-    // is refused by what refuses it with the code: the node is a device now.
+    let device = prove(&mut rig, phone, &window, "Test phone", 23, &begun);
+    approved(&mut rig, &app, &device).await;
+    // The window is consumed and stays held: the replay succeeds, while a new call passes the
+    // window check and is refused because the node is a device now.
     let again = tailnet_peer(&mut rig, &phone_address().to_string());
-    refused_with(&rig.call(&again, "pair.begin", named), Refusal::DeviceNode);
+    assert_eq!(rig.call(&again, "pair.begin", named).unwrap(), begun);
+    let mut fresh = begin(&auth::pair_code_id(&window));
+    fresh["idempotencyKey"] = json!("begin-23-new");
+    refused_with(&rig.call(&again, "pair.begin", fresh), Refusal::DeviceNode);
 }
 
 #[tokio::test]
