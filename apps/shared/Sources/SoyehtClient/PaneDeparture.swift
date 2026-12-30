@@ -122,6 +122,7 @@ extension EngineClient {
       editorWorkspace.refusals[closing.workspaceId] = nil
     }
     drafts.discard(paneId)
+    paneFaces.forget(paneId)
     discardTerminalPane(paneId)
     // Only a pane that is gone ends its input: a view going away (a tab or workspace switch)
     // does not cut off a paste that is still on its way.
