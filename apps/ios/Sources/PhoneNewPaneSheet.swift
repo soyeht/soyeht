@@ -53,6 +53,9 @@ struct PhoneNewPaneSheet: View {
       })
   }
 
+  private var canCreate: Bool {
+    client.connected && form.canCreate(harnesses: client.harnesses, submitting: creating)
+  }
   private var blocker: NewPaneBlocker? { form.blocker(harnesses: client.harnesses) }
   private var catalogue: AgentCatalogue? { client.agentCatalogues[form.harness] }
   private var permissionModes: AgentPermissionModes? {
@@ -94,9 +97,8 @@ struct PhoneNewPaneSheet: View {
         }
       }
       .phoneCreatePage(
-        title: "New pane",
-        canCreate: form.canCreate(harnesses: client.harnesses, submitting: creating),
-        submitting: creating, identifier: "new-pane-create", create: create
+        title: "New pane", canCreate: canCreate, submitting: creating,
+        identifier: "new-pane-create", create: create
       )
       .phoneFolderDestinations(client: client, selected: form.directory) { chosen in
         form.directory = chosen
@@ -110,16 +112,17 @@ struct PhoneNewPaneSheet: View {
     .foregroundStyle(PhonePalette.ink)
     .interactiveDismissDisabled(keepsSheetOpen)
     .onAppear(perform: prepare)
+    .onChange(of: client.connected) { _, connected in
+      if connected { prepare() }
+    }
     .onChange(of: HarnessPickerModel.availabilityKeys(client.harnesses)) {
       form.keepOrChooseHarness(in: client.harnesses, preferredId: client.preferredHarnessId)
     }
     .onChange(of: section) {
       if case .writing = form.kind { form.kind = .writing(section) }
     }
-    .onChange(of: form.harness) {
-      if client.harness(id: form.harness)?.available == true {
-        client.refreshCatalogue(harness: form.harness)
-      }
+    .onChange(of: form.availableHarness(in: client.harnesses)) { _, harness in
+      if let harness { client.refreshCatalogue(harness: harness) }
     }
   }
 
@@ -221,8 +224,8 @@ struct PhoneNewPaneSheet: View {
   }
 
   private func create() {
+    guard canCreate else { return }
     let request = form
-    guard request.canCreate(harnesses: client.harnesses, submitting: creating) else { return }
     creating = true
     failure = nil
     Task { @MainActor in

@@ -88,6 +88,12 @@ impl Followed {
         self.fixture.notifications().await;
     }
 
+    /// The system lost events and says only that something changed.
+    fn rescan(&self) {
+        let rescan = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        self.events.send(Ok(rescan)).unwrap();
+    }
+
     /// Sends one event for `relative` paths of the project, as the operating
     /// system reports them (under the canonical root).
     pub(super) fn emit(&self, kind: EventKind, relative: &[&str]) {
@@ -166,6 +172,52 @@ async fn writing_a_file_in_place_leaves_every_listing_alone() {
 }
 
 #[tokio::test]
+async fn editing_an_ignore_file_reports_the_watched_folders_at_or_below_it() {
+    let fixture = EditorFixture::new(&[
+        ("src/deep/x.rs", "x\n"),
+        ("src2/y.rs", "y\n"),
+        ("README.md", "r\n"),
+    ])
+    .await;
+    let project = fixture.project();
+    fs::write(project.join(".gitignore"), "").unwrap();
+    fs::write(project.join(".ignore"), "").unwrap();
+    fs::write(project.join("src/.gitignore"), "").unwrap();
+    fs::create_dir_all(project.join(".git/info")).unwrap();
+    fs::write(project.join(".git/info/exclude"), "").unwrap();
+    let mut followed = Followed::attach(fixture);
+    let workspace_id = followed.workspace_id.clone();
+    let all = ["", "src", "src/deep", "src2"];
+    followed.watch(&all).await;
+
+    for root_ignore in [".gitignore", ".ignore", ".git/info/exclude"] {
+        fs::write(project.join(root_ignore), "*.log\n").unwrap();
+        followed.emit(WRITTEN, &[root_ignore]);
+        assert_eq!(followed.changes().await, changed(&workspace_id, &all));
+        assert!(followed.changes().await.is_empty());
+    }
+
+    fs::write(project.join("src/.gitignore"), "*.tmp\n").unwrap();
+    followed.emit(WRITTEN, &["src/.gitignore"]);
+    assert_eq!(
+        followed.changes().await,
+        changed(&workspace_id, &["src", "src/deep"])
+    );
+    assert!(followed.changes().await.is_empty());
+
+    // The system may say only that something changed somewhere.
+    fs::write(project.join(".gitignore"), "*.log\n*.tmp\n").unwrap();
+    followed.rescan();
+    assert_eq!(followed.changes().await, changed(&workspace_id, &all));
+
+    let reads = followed.fixture.core.project_watches.reads();
+    fs::write(project.join("README.md"), "edited\n").unwrap();
+    followed.emit(WRITTEN, &["README.md"]);
+    assert!(followed.changes().await.is_empty());
+    assert_eq!(followed.fixture.core.project_watches.reads(), reads + 1);
+}
+
+#[tokio::test]
 async fn a_burst_of_changes_becomes_one_notification() {
     let mut followed = Followed::watching(&["src"]).await;
     let workspace_id = followed.workspace_id.clone();
@@ -216,8 +268,7 @@ async fn a_rescan_request_or_a_watcher_error_reads_every_watched_folder() {
     let workspace_id = followed.workspace_id.clone();
     fs::write(followed.fixture.project().join("src/a.rs"), "").unwrap();
     fs::write(followed.fixture.project().join("b.rs"), "").unwrap();
-    let rescan = Event::new(EventKind::Other).set_flag(Flag::Rescan);
-    followed.events.send(Ok(rescan)).unwrap();
+    followed.rescan();
     assert_eq!(
         followed.changes().await,
         changed(&workspace_id, &["", "src"])
