@@ -121,6 +121,13 @@ fn three_empty(pane: &str) -> (String, Value) {
     )
 }
 
+pub(crate) fn explicit_off(pane: &str) -> (String, Value) {
+    (
+        event::LOOP_STOPPED.into(),
+        json!({"paneId":pane,"reason":"explicit_off"}),
+    )
+}
+
 /// The end of the loop of `pane`, once it lost `lost` tasks one after the other because it could not
 /// start for them: rounds that did nothing. Whatever the loop stops for, one with no limit of rounds
 /// would otherwise take the task and lose it for ever.
@@ -129,9 +136,17 @@ pub(super) fn end_after_lost_tasks(
     pane: &str,
     lost: u32,
 ) -> Result<Option<TaskLoopChange>> {
+    if lost < EMPTY_ROUNDS {
+        return Ok(None);
+    }
+    turned_off(core, pane)
+}
+
+/// The change that turns off the loop of `pane`, when one is on.
+pub(crate) fn turned_off(core: &Core, pane: &str) -> Result<Option<TaskLoopChange>> {
     let saved = core.store.loop_config(pane).map_err(errors::storage)?;
     Ok(saved
-        .filter(|(config, _)| config.enabled && lost >= EMPTY_ROUNDS)
+        .filter(|(config, _)| config.enabled)
         .map(|(mut config, next_tick_ms)| {
             config.enabled = false;
             TaskLoopChange {
@@ -161,10 +176,7 @@ impl Core {
         let mutation = self.mutate(connection, method::LOOP_SET, raw, move |change| {
             change.save_loop_config(&pane_id, &config, next_tick_ms)?;
             let events = if stopped {
-                vec![(
-                    event::LOOP_STOPPED.into(),
-                    json!({"paneId":pane_id,"reason":"explicit_off"}),
-                )]
+                vec![explicit_off(&pane_id)]
             } else {
                 Vec::new()
             };

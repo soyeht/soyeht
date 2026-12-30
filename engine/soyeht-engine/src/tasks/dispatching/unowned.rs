@@ -4,7 +4,6 @@ use super::worktree_step::persist_worktree_checkpoint;
 use crate::{
     core::Core,
     errors::{self, Result},
-    model,
     tasks::{api, next_version},
 };
 use soyeht_protocol::{Task, TaskWorktree};
@@ -34,7 +33,14 @@ pub(super) fn end(
     let Some(branch) = branch.filter(|_| asks) else {
         return finish(core, workspace, task_id, pane_id, &checkpoint, None);
     };
-    let repository = PathBuf::from(model::workspace(&core.store, workspace)?.path);
+    let Some(repository) = core
+        .store
+        .workspace(workspace)
+        .map_err(errors::storage)?
+        .map(|workspace| PathBuf::from(workspace.path))
+    else {
+        return finish(core, workspace, task_id, pane_id, &checkpoint, None);
+    };
     let worktrees = core.worktrees.clone();
     let job = format!("task_unowned_worktree:{workspace}:{task_id}");
     let [workspace, task_id, pane_id] = [workspace, task_id, pane_id].map(str::to_owned);
@@ -57,20 +63,27 @@ pub(super) fn end(
     )
 }
 
-/// Closes or starts the pane, unless it has the task again, then ends the row that is still
-/// `expected` and records the folder that was `found` on a task that has none.
-fn finish(
+/// Closes or starts the pane `pane_id` when the unfinished dispatch of `task` made it.
+pub(in crate::tasks) fn release_pane_of_taken_back(
     core: &mut Core,
-    workspace: &str,
-    task_id: &str,
+    task: &Task,
     pane_id: &str,
-    expected: &DispatchCheckpoint,
-    found: Option<TaskWorktree>,
 ) -> Result<()> {
-    let task = api::task(&core.store, workspace, task_id)?;
-    if task.owner_pane_id.as_deref() == Some(pane_id) {
-        return Ok(());
+    let row = core
+        .store
+        .dispatch_checkpoint(&task.workspace_id, &task.task_id)
+        .map_err(errors::storage)?;
+    let waits = row.is_some_and(|row| {
+        row.stage != "prompt_accepted" && row.pane_id.as_deref() == Some(pane_id)
+    });
+    if waits {
+        release_pane(core, pane_id)?;
     }
+    Ok(())
+}
+
+/// Closes a pane that did nothing, and starts one that never ran and holds a message of a person.
+fn release_pane(core: &mut Core, pane_id: &str) -> Result<()> {
     let open = core
         .panes
         .get(pane_id)
@@ -86,6 +99,24 @@ fn finish(
         let begun = core.spawn(pane_id);
         core.spawn_begun(pane_id, begun);
     }
+    Ok(())
+}
+
+/// Closes or starts the pane, unless it has the task again, then ends the row that is still
+/// `expected` and records the folder that was `found` on a task that has none.
+fn finish(
+    core: &mut Core,
+    workspace: &str,
+    task_id: &str,
+    pane_id: &str,
+    expected: &DispatchCheckpoint,
+    found: Option<TaskWorktree>,
+) -> Result<()> {
+    let task = api::task(&core.store, workspace, task_id)?;
+    if task.owner_pane_id.as_deref() == Some(pane_id) {
+        return Ok(());
+    }
+    release_pane(core, pane_id)?;
     let row = core.store.dispatch_checkpoint(workspace, task_id);
     if row.map_err(errors::storage)?.as_ref() != Some(expected) {
         // The task was dispatched again meanwhile, to another pane.

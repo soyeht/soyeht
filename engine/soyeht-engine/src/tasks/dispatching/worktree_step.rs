@@ -199,6 +199,9 @@ pub(super) fn request(
     let Some(reserved) = Step::Worktree.waiting(core, workspace, task_id)? else {
         return Ok(None);
     };
+    if api::task(&core.store, workspace, task_id)?.owner_pane_id != reserved.pane_id {
+        return Ok(None); // taken back: `unowned` ends it
+    }
     let branch = reserved
         .branch
         .clone()

@@ -5,6 +5,7 @@ use crate::{
     core::Core,
     errors::{self, Result},
     model::StoredPane,
+    tasks::looping,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{PaneState, PromptItem, TurnStopReason};
@@ -69,6 +70,10 @@ pub(crate) fn prepare(
         setup_unaffected: true,
         ..Changes::default()
     };
+    changes.task_loop = looping::turned_off(core, pane)?;
+    if changes.task_loop.is_some() {
+        changes.events.push(looping::explicit_off(pane));
+    }
     failures::settle_what_is_open(core, pane, &mut state, &mut changes)?;
     failures::refuse_operation(
         &mut state,
