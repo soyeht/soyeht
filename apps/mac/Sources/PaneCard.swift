@@ -88,7 +88,7 @@ struct PaneCard: View {
     )
     .dropTarget(of: PaneDragTransfer.acceptedTypes, delegate: dropDelegate)
     .overlay(alignment: .topLeading) {
-      if let interaction, let dropTargetSize {
+      if let interaction, interaction.paneSource != nil, let dropTargetSize {
         PaneDropZonesOverlay(
           paneId: pane.paneId, size: dropTargetSize,
           selected: interaction.dropTarget?.paneId == pane.paneId
