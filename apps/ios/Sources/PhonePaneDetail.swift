@@ -372,7 +372,6 @@ struct PhoneWebPane: View {
 
   var body: some View {
     VStack(spacing: 20) {
-      Spacer()
       Image(systemName: "macbook.and.iphone")
         .font(.system(size: 42, weight: .light))
         .foregroundStyle(PhonePalette.accent)
@@ -400,9 +399,9 @@ struct PhoneWebPane: View {
         .foregroundStyle(PhonePalette.secondary)
         .multilineTextAlignment(.center)
         .frame(maxWidth: 300)
-      Spacer()
     }
     .padding(28)
+    .phoneCenteredScroll()
   }
 
   private func openOnMac() {

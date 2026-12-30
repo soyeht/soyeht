@@ -147,31 +147,26 @@ struct PhoneHome: View {
     }
   }
   private func pairingView(_ session: PairingSession) -> some View {
-    GeometryReader { proxy in
-      ScrollView {
-        VStack(spacing: 22) {
-          ProgressView()
-          Text(
-            session.approvalCode == nil ? "Confirm on the computer" : ClientPolicy.pairingCodeTitle
-          )
-          .font(.system(.title2, design: .rounded, weight: .bold)).multilineTextAlignment(.center)
-          Text(session.status).multilineTextAlignment(.center)
-          if let code = session.approvalCode {
-            pairingCode(code).accessibilityIdentifier("pairing-approval-code")
-            pairingNote(ClientPolicy.pairingCodeInstruction)
-            Text(session.comparisonCode).font(.system(.body, design: .monospaced))
-            pairingNote(ClientPolicy.pairingCodeMismatch)
-          } else {
-            pairingNote(PairingCopy.compareOnDevice)
-            pairingCode(session.comparisonCode)
-          }
-          Button("Cancel", role: .cancel) { model.cancelPairing() }
-        }
-        .padding(28)
-        .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+    VStack(spacing: 22) {
+      ProgressView()
+      Text(
+        session.approvalCode == nil ? "Confirm on the computer" : ClientPolicy.pairingCodeTitle
+      )
+      .font(.system(.title2, design: .rounded, weight: .bold)).multilineTextAlignment(.center)
+      Text(session.status).multilineTextAlignment(.center)
+      if let code = session.approvalCode {
+        pairingCode(code).accessibilityIdentifier("pairing-approval-code")
+        pairingNote(ClientPolicy.pairingCodeInstruction)
+        Text(session.comparisonCode).font(.system(.body, design: .monospaced))
+        pairingNote(ClientPolicy.pairingCodeMismatch)
+      } else {
+        pairingNote(PairingCopy.compareOnDevice)
+        pairingCode(session.comparisonCode)
       }
-      .scrollBounceBehavior(.basedOnSize)
+      Button("Cancel", role: .cancel) { model.cancelPairing() }
     }
+    .padding(28)
+    .phoneCenteredScroll()
   }
   private func pairingNote(_ text: String) -> some View {
     Text(text).font(.footnote).foregroundStyle(PhonePalette.secondary)
@@ -233,7 +228,9 @@ private struct PhoneComputerStatus: View {
       }
       Button("Forget this computer") { asking = true }
         .confirmsForget(isPresented: $asking, forget: forget)
-    }.padding(28)
+    }
+    .padding(28)
+    .phoneCenteredScroll()
   }
 
   private func explanation(_ text: String) -> some View {
@@ -265,6 +262,16 @@ extension View {
     frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(PhonePalette.canvas).foregroundStyle(PhonePalette.ink)
       .modifier(HomeTitleStyle())
+  }
+
+  /// Centers a card vertically when it fits and scrolls when text or landscape makes it taller.
+  func phoneCenteredScroll() -> some View {
+    GeometryReader { proxy in
+      ScrollView {
+        self.frame(maxWidth: .infinity, minHeight: proxy.size.height)
+      }
+      .scrollBounceBehavior(.basedOnSize)
+    }
   }
 }
 
