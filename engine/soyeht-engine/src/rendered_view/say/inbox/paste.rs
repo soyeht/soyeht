@@ -1,7 +1,9 @@
 //! `pane.message.paste`: the person has a stored message pasted, framed as the engine types it and
 //! with no Enter, into a harness that the engine may not type into by itself (contract 29, R18).
 
-use super::{by_hand, commit_typing, is_being_written, record, revert_to_queued, told_by_hooks};
+use super::{
+    by_hand, commit_typing, is_being_written, is_for_front, record, revert_to_queued, told_by_hooks,
+};
 use crate::{
     agents::peer,
     core::Core,
@@ -44,6 +46,7 @@ pub(crate) fn paste(core: &mut Core, connection: &str, params: &Value) -> Result
         }
         _ => return Err(not_queued()),
     }
+    check_recipient(core, &message)?;
     pane_size::computer_acted(core, connection, &asked.pane_id);
     if told_by_hooks(core, &asked.pane_id) {
         return write_unless_asked(core, message, None);
@@ -53,7 +56,7 @@ pub(crate) fn paste(core: &mut Core, connection: &str, params: &Value) -> Result
     let pane_id = asked.pane_id.clone();
     Ok(by_hand::with_front(&pane_id, scan, move |core, front| {
         let front = front.ok_or_else(no_harness)?;
-        check_pane(core, &asked.pane_id)?;
+        check_recipient(core, &message)?;
         write_unless_asked(core, message, Some(front.pid))
     }))
 }
@@ -79,7 +82,7 @@ fn write_unless_asked(
         look::ANSWER_DEADLINE,
         move || Ok(sight.read(ShownPrompt::asks)),
         move |core, seen| {
-            check_pane(core, &pane_id)?;
+            check_recipient(core, &message)?;
             match seen? {
                 Seen::Shown => Err(waits_on_a_question()),
                 Seen::NotShown if look::now_at(core, &pane_id) == Some(at) => {
@@ -95,6 +98,18 @@ fn write_unless_asked(
 
 fn waits_on_a_question() -> errors::Error {
     errors::harness_busy("The harness waits on a question")
+}
+
+/// Why `message` may not be pasted now: its pane takes nothing, or runs another harness than the
+/// one it was sent to (contract 29, H5).
+fn check_recipient(core: &Core, message: &TerminalMessage) -> Result<()> {
+    check_pane(core, &message.accepted.recipient.pane_id)?;
+    if is_for_front(core, message) {
+        return Ok(());
+    }
+    Err(errors::terminal_only(
+        "Another harness than the one it was sent to runs in this terminal",
+    ))
 }
 
 /// Why nothing may be pasted into `pane_id` now.

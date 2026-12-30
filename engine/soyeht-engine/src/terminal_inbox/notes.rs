@@ -243,9 +243,11 @@ fn deliver_to_terminal(
         return Ok(());
     }
     let now_ms = core.now_ms();
-    let ahead = terminal_messages::oldest_queued(&core.store, &target.pane_id)
+    let recipient = core.peer_source(target)?;
+    let ahead = terminal_messages::queue_heads(&core.store, &target.pane_id)
         .map_err(errors::storage)?
-        .is_some()
+        .iter()
+        .any(|head| head.accepted.recipient.harness == recipient.harness)
         || inbox::is_in_flight(core, &target.pane_id);
     let (delivery, reason) = arrival(core, target, ahead);
     let (id, message_id) = peer::fresh_ids(|id| {
@@ -254,7 +256,7 @@ fn deliver_to_terminal(
     let note = NewTerminalMessage {
         id: id.clone(),
         message_id,
-        recipient: core.peer_source(target)?,
+        recipient,
         source: None,
         idempotency_key: None,
         text,

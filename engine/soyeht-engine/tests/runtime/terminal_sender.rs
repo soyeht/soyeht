@@ -345,9 +345,9 @@ fn a_message_to_a_harness_in_a_terminal_pane_is_stored_and_survives_an_engine_re
     assert_eq!(sent["reason"], "by_hand", "{sent}");
     let waiting = |rig: &Rig| {
         let store = Store::open(&rig.path).unwrap();
-        soyeht_store::terminal_messages::oldest_queued(&store, &scene.terminal)
+        soyeht_store::terminal_messages::queue_heads(&store, &scene.terminal)
             .unwrap()
-            .unwrap()
+            .remove(0)
     };
     let before = waiting(&rig);
     assert_eq!(before.accepted.id, sent["promptId"].as_str().unwrap());
@@ -365,7 +365,8 @@ fn a_message_to_a_harness_in_a_terminal_pane_is_stored_and_survives_an_engine_re
     assert_eq!(again, sent);
     assert_eq!(waiting(&rig), before);
     let store = Store::open(&rig.path).unwrap();
-    let open = soyeht_store::terminal_messages::open_of(&store, &scene.terminal, &scene.first, 0);
+    let open =
+        soyeht_store::terminal_messages::open_of(&store, &scene.terminal, &scene.first, 0, "");
     assert_eq!(open.unwrap().total, 1);
 }
 
