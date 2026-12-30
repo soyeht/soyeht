@@ -1,6 +1,6 @@
 //! Keys, the clipboard and the wheel, for the pane in front.
 
-use super::{Paste, Workbench, quit};
+use super::{Modal, Paste, Workbench, quit};
 use crate::{
     agent_keys::{pane_ring, plain_key, scroll_transcript, step_focus},
     composer_field::{chord_with_text, edit_of},
@@ -60,22 +60,6 @@ impl Workbench {
         self.paste_terminal(&pane_id, cx);
     }
 
-    /// Gives the key to the sheet the window keeps that takes all of them, "Move to..." or the
-    /// folder picker, and says whether one did. "Move to..." is drawn over the picker, so it is
-    /// asked first; its close button hides a running move.
-    fn window_sheet_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
-        if crate::move_ui::has_keys(self) {
-            if crate::move_ui::closes(self, &keystroke.key) {
-                crate::move_ui::act(self, crate::move_ui::Act::Close, cx);
-            }
-        } else if self.folder_choice.is_some() {
-            crate::folder_flow::key(self, keystroke, cx);
-        } else {
-            return false;
-        }
-        true
-    }
-
     /// Gives the key to the open menu, and says whether it took it: Escape closes it, and the
     /// others move in it while no field holds the keyboard.
     fn menu_key(&mut self, key: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
@@ -98,46 +82,41 @@ impl Workbench {
         if self.rename.is_some() {
             return;
         }
-        // Escape closes an open menu, as on the Mac, and is not typed into the terminal. A menu
-        // opens over a sheet; Preferences lie under one, so they wait until the sheets had the key.
-        if !self.prefs_open() && self.menu_key(keystroke, window, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        if self.uninstall_takes_key(&keystroke.key, cx) {
-            return;
-        }
-        // While "Trust this folder?" is shown the keys are the sheet's: Escape closes it like its
-        // close button (the question is put off and the folder stays restricted), and the others
-        // reach no pane.
-        if self.state.trust_prompt().is_some() {
-            if trust_sheet_key(&keystroke.key) == SheetKey::Defer {
-                self.defer_trust_prompt(cx);
-            }
-            cx.stop_propagation();
-            return;
-        }
-        if self.window_sheet_key(keystroke, cx) {
-            cx.stop_propagation();
-            return;
-        }
-        // The avatar screen closes an open choice or upload form first on Escape, else the sheet.
-        if crate::avatar_settings_ui::shown(self)
-            && crate::avatar_settings_ui::closes_sheet(&keystroke.key)
-        {
-            crate::avatar_settings_ui::escape(self, cx);
-            cx.stop_propagation();
-            return;
-        }
-        // The pairing sheet owns the keys: Escape closes it, and none reaches a pane under it
-        // (`keys_target` gives the pane none while it is shown). The others are left to
-        // propagate, never stopped here: a stopped key never reaches the text input of the field
-        // the code is typed in. A shortcut they trigger is an action, and no action that changes
-        // a pane or a workspace runs while the sheet is shown (`sheet_is_modal`).
-        if self.state.pairing.shown() {
-            if crate::pairing_ui::closes_sheet(&keystroke.key) {
-                crate::pairing_ui::close(self, cx);
-                cx.stop_propagation();
+        if let Some(modal) = self.front_modal() {
+            match modal {
+                Modal::Quit | Modal::AddMachine => {}
+                Modal::Menu => {
+                    if self.menu_key(keystroke, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }
+                Modal::AvatarSettings => {
+                    if crate::avatar_settings_ui::closes_sheet(&keystroke.key) {
+                        crate::avatar_settings_ui::escape(self, cx);
+                        cx.stop_propagation();
+                    }
+                }
+                // Left to propagate, never stopped: a stopped key never reaches the text input of
+                // the field that the pairing code is typed in.
+                Modal::Pairing => {
+                    if crate::pairing_ui::closes_sheet(&keystroke.key) {
+                        crate::pairing_ui::close(self, cx);
+                        cx.stop_propagation();
+                    }
+                }
+                Modal::Uninstall | Modal::Trust => {
+                    self.question_sheet_key(modal, event, window, cx);
+                }
+                Modal::Move => {
+                    if crate::move_ui::closes(self, &keystroke.key) {
+                        crate::move_ui::act(self, crate::move_ui::Act::Close, cx);
+                    }
+                    cx.stop_propagation();
+                }
+                Modal::FolderPicker => {
+                    crate::folder_flow::key(self, keystroke, cx);
+                    cx.stop_propagation();
+                }
             }
             return;
         }
@@ -145,6 +124,8 @@ impl Workbench {
         let escape = keystroke.key == "escape";
         if self.menu_key(keystroke, window, cx)
             || (escape && self.escape_start(cx))
+            || (plain_key(event) == Some("tab")
+                && self.tab_start_form(keystroke.modifiers.shift, window, cx))
             || focus_conflict_choices(self, event, window, cx)
             || (escape && self.escape_ends_zoom(window, cx))
         {
@@ -163,11 +144,12 @@ impl Workbench {
         }
         // A copy with an agent pane in front takes what is selected in its transcript, when the
         // composer had no selection of its own; in a terminal the key is the program's.
-        if self
+        if let Some(pane_id) = self
             .stage_focused_pane()
-            .is_some_and(|pane| pane.mode == PaneMode::Agent)
+            .filter(|pane| pane.mode == PaneMode::Agent)
+            .map(|pane| pane.pane_id.clone())
         {
-            if self.handle_agent_key(event, window, cx) {
+            if self.handle_agent_key(&pane_id, event, window, cx) {
                 cx.stop_propagation();
                 return;
             }
@@ -187,35 +169,25 @@ impl Workbench {
 
     /// Handles Tab, Shift+Tab, Escape (from a button), and PageUp/PageDown (in the composer) for
     /// the stage-focused agent pane. Returns whether the key was handled.
-    pub(crate) fn handle_agent_key(
+    fn handle_agent_key(
         &mut self,
+        pane_id: &str,
         event: &KeyDownEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(pane_id) = self
-            .stage_focused_pane()
-            .filter(|pane| pane.mode == PaneMode::Agent)
-            .map(|pane| pane.pane_id.clone())
-        else {
-            return false;
-        };
         let Some(key) = plain_key(event) else {
             return false;
         };
         match key {
             "tab" => {
-                let ring = pane_ring(self, &pane_id, cx);
-                if ring.len() <= 1 || !ring.iter().any(|h| h.is_focused(window)) {
-                    return false;
-                }
-                let refs: Vec<&FocusHandle> = ring.iter().collect();
-                step_focus(&refs, event.keystroke.modifiers.shift, window, cx);
-                cx.notify();
-                true
+                let ring = pane_ring(self, pane_id, cx);
+                ring.len() > 1
+                    && ring.iter().any(|h| h.is_focused(window))
+                    && step_ring(&ring, event.keystroke.modifiers.shift, window, cx)
             }
             "escape" => {
-                let ring = pane_ring(self, &pane_id, cx);
+                let ring = pane_ring(self, pane_id, cx);
                 if ring.iter().skip(1).any(|h| h.is_focused(window)) {
                     window.focus(&ring[0], cx);
                     cx.notify();
@@ -224,11 +196,11 @@ impl Workbench {
                 false
             }
             "pageup" | "pagedown" if !event.keystroke.modifiers.shift => {
-                let field = self.composer_field(&pane_id, cx);
+                let field = self.composer_field(pane_id, cx);
                 if !field.focus_handle(cx).is_focused(window) || field.read(cx).scrolls() {
                     return false;
                 }
-                scroll_transcript(self, &pane_id, key == "pageup");
+                scroll_transcript(self, pane_id, key == "pageup");
                 cx.notify();
                 true
             }
@@ -264,17 +236,44 @@ impl Workbench {
         }
     }
 
-    /// Whether the uninstall question is shown, and so takes the key: Escape is its Cancel, and no
-    /// key reaches a pane under it.
-    fn uninstall_takes_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        if !self.uninstall.shown() {
-            return false;
-        }
-        if trust_sheet_key(key) == SheetKey::Defer {
-            uninstall_ui::act(self, crate::views::UninstallAct::Cancel, cx);
+    /// Handles a key while the uninstall or trust question sheet is in front: Escape closes it,
+    /// Tab/Left/Right walk its buttons, and every other key is swallowed.
+    fn question_sheet_key(
+        &mut self,
+        modal: Modal,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((buttons, _)) = self.question_sheet_focus(cx) else {
+            return;
+        };
+        if trust_sheet_key(&event.keystroke.key) == SheetKey::Defer {
+            if modal == Modal::Uninstall {
+                uninstall_ui::act(self, crate::views::UninstallAct::Cancel, cx);
+            } else {
+                self.defer_trust_prompt(cx);
+            }
+        } else if let Some(key) = plain_key(event)
+            && matches!(key, "tab" | "left" | "right")
+        {
+            let back = key == "left" || (key == "tab" && event.keystroke.modifiers.shift);
+            step_ring(&buttons, back, window, cx);
         }
         cx.stop_propagation();
-        true
+    }
+
+    /// Handles Tab and Shift+Tab inside the "Start with an agent" form.
+    fn tab_start_form(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.start_shown() || self.menus.any_open() {
+            return false;
+        }
+        let ring = self.start_ring(cx);
+        let on_form = ring.len() > 1
+            && window
+                .focused(cx)
+                .is_none_or(|held| held == self.focus || ring.contains(&held));
+        on_form && step_ring(&ring, back, window, cx)
     }
 
     /// Whether the form that starts an agent is open in this place.
@@ -331,6 +330,19 @@ impl Workbench {
             }
         }
     }
+}
+
+/// Steps keyboard focus through `ring` and notifies the view.
+fn step_ring(
+    ring: &[FocusHandle],
+    back: bool,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) -> bool {
+    let refs: Vec<&FocusHandle> = ring.iter().collect();
+    step_focus(&refs, back, window, cx);
+    cx.notify();
+    true
 }
 
 /// Whether the keyboard is with the pane in front rather than with a field of a form: nothing

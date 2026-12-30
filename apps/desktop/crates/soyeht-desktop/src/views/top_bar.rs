@@ -760,7 +760,7 @@ fn reconnecting_note(palette: &'static Palette, text: &'static str) -> AnyElemen
 
 /// Asks for another frame once this one is drawn: the window ignores a notification that a view
 /// makes while it is being drawn.
-pub(super) fn notify_after_draw(cx: &mut Context<Workbench>) {
+pub(crate) fn notify_after_draw(cx: &mut Context<Workbench>) {
     let workbench = cx.entity();
     cx.defer(move |cx| workbench.update(cx, |_, cx| cx.notify()));
 }

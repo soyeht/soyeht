@@ -5,6 +5,7 @@
 use super::{
     cards::Role,
     composer::{ControlChip, card_frame},
+    conflict::keyboard_button,
     harness_menu::{Pick, Picker},
     menus,
     sheet::role_button,
@@ -20,7 +21,10 @@ use crate::{
     theme::{Palette, composer, desktop, type_scale},
     workbench::Workbench,
 };
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, px, rgb};
+use gpui::{
+    AnyElement, ClickEvent, Context, FocusHandle, Focusable, FontWeight, SharedString,
+    StatefulInteractiveElement, div, px, rgb,
+};
 use gpui::{InteractiveElement, IntoElement, ParentElement, Styled};
 use soyeht_client::{Connection, machines::scrub, new_agent::NewAgent, state::name_of};
 use std::rc::Rc;
@@ -28,7 +32,62 @@ use std::rc::Rc;
 const DETAIL: &str = "Pick a folder and an agent, then describe it. An app, a presentation, a \
                       study, a script: the agent works in the folder.";
 
+/// Focus handles for the controls of the "Start with an agent" form.
+#[derive(Clone)]
+pub(crate) struct StartKeys {
+    pub(crate) folder: FocusHandle,
+    pub(crate) agent: FocusHandle,
+    pub(crate) start: FocusHandle,
+    pub(crate) cancel: FocusHandle,
+    /// Whether the open menu of a chip was opened with the keyboard, which gets the chip back.
+    pub(crate) menu_by_key: bool,
+}
+
+impl StartKeys {
+    pub(crate) fn owns(&self, handle: &FocusHandle) -> bool {
+        self.folder == *handle
+            || self.agent == *handle
+            || self.start == *handle
+            || self.cancel == *handle
+    }
+}
+
 impl Workbench {
+    pub(crate) fn start_keys(&mut self, cx: &mut Context<Self>) -> StartKeys {
+        self.start_keys
+            .get_or_insert_with(|| StartKeys {
+                folder: cx.focus_handle(),
+                agent: cx.focus_handle(),
+                start: cx.focus_handle(),
+                cancel: cx.focus_handle(),
+                menu_by_key: false,
+            })
+            .clone()
+    }
+
+    /// Controls of the "Start with an agent" form in drawn order, omitting a disabled Start button.
+    pub(crate) fn start_ring(&mut self, cx: &mut Context<Self>) -> Vec<FocusHandle> {
+        let Some(field) = self
+            .start
+            .as_ref()
+            .filter(|start| start.shown)
+            .map(|start| start.field.focus_handle(cx))
+        else {
+            return Vec::new();
+        };
+        let can_start = self.state.connection == Connection::Connected
+            && self
+                .start_form_now(cx)
+                .is_some_and(|form| form.blocker(self.state.harnesses()).is_none());
+        let keys = self.start_keys(cx);
+        let mut ring = vec![field, keys.folder, keys.agent];
+        if can_start {
+            ring.push(keys.start);
+        }
+        ring.push(keys.cancel);
+        ring
+    }
+
     pub(super) fn start_form(
         &mut self,
         cx: &mut Context<Self>,
@@ -36,12 +95,13 @@ impl Workbench {
     ) -> Option<AnyElement> {
         let form = self.start_form_now(cx)?;
         let field = self.start.as_ref()?.field.clone();
+        let keys = self.start_keys(cx);
         field.update(cx, |field, _| {
             field.style(palette, "Describe what you want to make");
         });
         let blocker = form.blocker(self.state.harnesses());
         let can_start = self.state.connection == Connection::Connected && blocker.is_none();
-        let (folder, agent) = self.start_chips(&form, palette, cx);
+        let (folder, agent) = self.start_chips(&form, &keys, palette, cx);
         // Another machine's form names it, and with no folder says why none can be chosen.
         let machine = (!self.machines.in_view_is_local())
             .then(|| SharedString::from(scrub(&self.machines.in_view_name())));
@@ -72,7 +132,7 @@ impl Workbench {
                 .child(agent)
                 .child(div().flex_1())
                 .child(caption(palette).child("Enter"))
-                .child(start_button(can_start, palette, cx)),
+                .child(start_button(can_start, &keys.start, palette, cx)),
         );
         let note = match refusal.filter(|_| form.directory.is_empty()) {
             Some(words) => folder_refusal_line(palette, words),
@@ -83,7 +143,11 @@ impl Workbench {
             )),
         };
         let cancel = pressable(
-            row().id("start-cancel").cursor_pointer(),
+            keyboard_button(
+                row().id("start-cancel").cursor_pointer(),
+                (&keys.cancel, "start-cancel"),
+                palette,
+            ),
             true,
             cx,
             |this, cx| this.close_start(cx),
@@ -115,6 +179,7 @@ impl Workbench {
     fn start_chips(
         &mut self,
         form: &NewAgent,
+        keys: &StartKeys,
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> (AnyElement, AnyElement) {
@@ -175,23 +240,62 @@ impl Workbench {
             menu: Menu::StartAgent,
             popup: agent_popup,
         };
-        (folder.build(palette, cx), agent.build(palette, cx))
+        let folder = start_chip(
+            "start-folder-key",
+            &keys.folder,
+            Menu::StartFolder,
+            folder.build(palette, cx),
+            palette,
+            cx,
+        );
+        let agent = start_chip(
+            "start-agent-key",
+            &keys.agent,
+            Menu::StartAgent,
+            agent.build(palette, cx),
+            palette,
+            cx,
+        );
+        (folder, agent)
     }
+}
+
+/// Wraps a chip of the start form so Tab reaches it and Enter or Space opens its menu.
+fn start_chip(
+    key: &'static str,
+    handle: &FocusHandle,
+    menu: Menu,
+    inner: AnyElement,
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+) -> AnyElement {
+    keyboard_button(div().id(key).child(inner), (handle, key), palette)
+        .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+            if matches!(event, ClickEvent::Keyboard(_)) {
+                this.toggle_menu(menu.clone(), cx);
+                if let Some(keys) = &mut this.start_keys {
+                    keys.menu_by_key = this.menus.is_open(&menu);
+                }
+            }
+        }))
+        .into_any_element()
 }
 
 /// The button that starts the agent: the one primary button of the stage, dimmed while the form is
 /// not ready.
 fn start_button(
     enabled: bool,
+    handle: &FocusHandle,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
-    pressable(
-        role_button(palette, "start-agent".into(), Role::Primary),
-        enabled,
-        cx,
-        |this, cx| this.submit_start(cx),
-    )
-    .child("Start")
-    .into_any_element()
+    let button = role_button(palette, "start-agent".into(), Role::Primary);
+    let button = if enabled {
+        keyboard_button(button, (handle, "start-agent"), palette)
+    } else {
+        button
+    };
+    pressable(button, enabled, cx, |this, cx| this.submit_start(cx))
+        .child("Start")
+        .into_any_element()
 }

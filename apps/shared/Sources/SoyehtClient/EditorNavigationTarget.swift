@@ -79,3 +79,49 @@ extension EditorNavigationTarget {
     return "Go to line \(line + 1)"
   }
 }
+
+/// Which row of the editor navigation palette is highlighted across its three drawn sections
+/// (commands, then symbols, then matches), and how arrow steps and new results move it.
+public struct EditorPaletteSelection: Equatable, Sendable {
+  /// The highlighted row inside one of the palette's three sections.
+  public enum Row: Equatable, Sendable {
+    case command(Int)
+    case symbol(Int)
+    case match(Int)
+  }
+
+  private var commands = 0
+  private var symbols = 0
+  private var matches = 0
+  /// The highlighted row in drawn order, or `nil` when there is none.
+  public private(set) var index: Int?
+
+  public init(commands: Int = 0, symbols: Int = 0, matches: Int = 0) {
+    reset(commands: commands, symbols: symbols, matches: matches)
+  }
+
+  private var count: Int { commands + symbols + matches }
+
+  /// The highlighted row, as its section counts it.
+  public var row: Row? {
+    guard let index else { return nil }
+    if index < commands { return .command(index) }
+    if index < commands + symbols { return .symbol(index - commands) }
+    return .match(index - commands - symbols)
+  }
+
+  /// Moves the highlight by `step` rows, never past either end.
+  public mutating func move(by step: Int) {
+    index = FloatingMenuHighlight.moved(from: index, by: step, count: count)
+  }
+
+  /// Takes the sizes of a new result. What was searched for comes before the commands that share
+  /// its words, so the highlight starts on the first symbol or match when there is one.
+  public mutating func reset(commands: Int, symbols: Int, matches: Int) {
+    self.commands = commands
+    self.symbols = symbols
+    self.matches = matches
+    index = FloatingMenuHighlight.initial(
+      chosen: symbols + matches > 0 ? commands : 0, count: count)
+  }
+}
