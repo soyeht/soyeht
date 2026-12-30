@@ -43,7 +43,7 @@ struct ScreenplayViewport: WritingScrollViewport {
       let firstLine: UInt32
       let structureKey: String
       let assumedKinds: ScreenplayAssumedKinds
-      let activeLine: UInt32
+      let activeLine: UInt32?
       let focusMode: Bool
       let theme: TerminalColorTheme
     }
@@ -166,7 +166,9 @@ struct ScreenplayViewport: WritingScrollViewport {
       guard !applying, let position = placeCaret() else { return }
       if parent.activeLine != position.line {
         parent.activeLine = position.line
-        restyle(selection: textView.selectedRange(), activeLine: position.line)
+        if parent.document.focusMode {
+          restyle(selection: textView.selectedRange(), activeLine: position.line)
+        }
       }
       publishElementMenuAnchor()
     }
@@ -200,7 +202,7 @@ struct ScreenplayViewport: WritingScrollViewport {
     private func styleKey(activeLine: UInt32, theme: TerminalColorTheme) -> StyleKey {
       StyleKey(
         source: text.source, firstLine: text.firstLine, structureKey: structureKey,
-        assumedKinds: assumedKinds, activeLine: activeLine,
+        assumedKinds: assumedKinds, activeLine: parent.document.focusMode ? activeLine : nil,
         focusMode: parent.document.focusMode, theme: theme)
     }
 
