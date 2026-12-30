@@ -22,7 +22,10 @@ struct WritingPageGeometry: Equatable {
   /// Takes the place of `page`. Whether its average has to be measured: a page read again after
   /// a key keeps the one it had, so that the scroll bar stays while the person types.
   mutating func place(_ page: FileReadResult) -> Bool {
-    fileId = page.file.fileId
+    if fileId != page.file.fileId {
+      fileId = page.file.fileId
+      (measuredFrom, measuredLines, lineHeight) = (nil, 0, 0)
+    }
     (firstLine, pageLines) = (page.fromLine, page.toLine - min(page.toLine, page.fromLine))
     totalLines = page.file.lineCount
     return firstLine != measuredFrom || pageLines / 2 > measuredLines
