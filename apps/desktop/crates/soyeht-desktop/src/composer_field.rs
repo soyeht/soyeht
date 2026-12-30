@@ -189,6 +189,9 @@ impl ComposerField {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // An input method owns the keys while it composes.
         if self.draft.is_composing() {
+            if matches!(event.keystroke.key.as_str(), "escape" | "enter" | "tab") {
+                cx.stop_propagation();
+            }
             return;
         }
         if self.prose.is_some() && self.prose_key(&event.keystroke, cx) {

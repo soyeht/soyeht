@@ -11,29 +11,186 @@ use crate::{
     workbench::Workbench,
 };
 use gpui::{
-    Anchor, Anchored, AnyElement, App, ClickEvent, Context, Div, FontWeight, Global, Pixels, Point,
-    ScrollHandle, SharedString, Stateful, Svg, anchored, deferred, div, point, prelude::*, px, rgb,
+    Anchor, Anchored, AnyElement, App, Bounds, ClickEvent, Context, Div, ElementId, FontWeight,
+    Global, KeyboardClickEvent, Keystroke, Pixels, Point, ScrollHandle, SharedString, Stateful,
+    Svg, anchored, canvas, deferred, div, point, prelude::*, px, rgb,
 };
+use std::{cell::Cell, rc::Rc};
 
-/// What the popups of a frame know of the window: how tall it is, and where the control of the
+type RowPick = dyn Fn(&mut Workbench, &ClickEvent, &mut Context<Workbench>);
+
+thread_local! {
+    /// Whether the frame being drawn has a keyboard-navigable popup menu open.
+    static KEYBOARD_MENU: Cell<bool> = const { Cell::new(false) };
+}
+
+struct Row {
+    id: ElementId,
+    action: Rc<RowPick>,
+    bounds: Bounds<Pixels>,
+}
+
+/// What the popups of a frame know of the window: how tall it is, where the control of the
 /// popup that is open was laid out (a popup reports it from its first frame, and the window
-/// draws the next with it).
+/// draws the next with it), and the active row of the open menu while the keyboard owns it.
 #[derive(Default)]
 struct Frame {
     window_height: Option<f32>,
     control: Option<Extent>,
+    hover: Option<u32>,
+    active: Option<ElementId>,
+    in_popup: bool,
+    scroll: ScrollHandle,
+    painted_scroll_y: Pixels,
+    rows: Vec<Row>,
+    #[cfg(test)]
+    outside_rows: usize,
+}
+
+impl Frame {
+    /// The place of the active row among the rows of the menu.
+    fn active_row(&self) -> Option<usize> {
+        let active = self.active.as_ref()?;
+        self.rows.iter().position(|row| row.id == *active)
+    }
+
+    fn reset(&mut self) {
+        self.active = None;
+        self.in_popup = false;
+        self.scroll = ScrollHandle::new();
+        self.painted_scroll_y = px(0.0);
+        self.rows.clear();
+        #[cfg(test)]
+        {
+            self.outside_rows = 0;
+        }
+    }
 }
 
 impl Global for Frame {}
 
 /// Tells the popups how tall the window is. Called by every frame of the window.
 pub fn window_measured(height: f32, cx: &mut App) {
-    cx.default_global::<Frame>().window_height = Some(height);
+    let frame = cx.default_global::<Frame>();
+    frame.window_height = Some(height);
+    frame.in_popup = false;
+    frame.rows.clear();
+    #[cfg(test)]
+    {
+        frame.outside_rows = 0;
+    }
+    KEYBOARD_MENU.set(frame.hover.is_some());
 }
 
 /// Forgets where the control of the last popup was: the next popup is of another control.
 pub fn control_forgotten(cx: &mut App) {
-    cx.default_global::<Frame>().control = None;
+    let frame = cx.default_global::<Frame>();
+    frame.control = None;
+    frame.reset();
+}
+
+/// Sets whether the open menu takes keyboard navigation, with the theme's hover fill.
+pub(crate) fn set_keyboard(hover: Option<u32>, cx: &mut App) {
+    let frame = cx.default_global::<Frame>();
+    frame.hover = hover;
+    KEYBOARD_MENU.set(hover.is_some());
+    if hover.is_none() {
+        frame.reset();
+    }
+}
+
+/// Handles a key for the open popup menu: Up, Down, Home and End move the active row; Return
+/// and Space pick it. Returns whether the menu took the key.
+pub(crate) fn key(
+    workbench: &mut Workbench,
+    keystroke: &Keystroke,
+    cx: &mut Context<Workbench>,
+) -> bool {
+    let m = &keystroke.modifiers;
+    if m.control || m.alt || m.platform || m.shift {
+        return false;
+    }
+    let frame = cx.default_global::<Frame>();
+    if frame.hover.is_none() || frame.rows.is_empty() {
+        return false;
+    }
+    match keystroke.key.as_str() {
+        "up" | "down" | "home" | "end" => {
+            let next = step_active(frame.active_row(), frame.rows.len(), &keystroke.key);
+            frame.active = next.map(|index| frame.rows[index].id.clone());
+            reveal_active(frame);
+            cx.notify();
+            true
+        }
+        "enter" | "space" => {
+            let action = frame
+                .active_row()
+                .map(|index| Rc::clone(&frame.rows[index].action));
+            let Some(action) = action else {
+                return false;
+            };
+            let click = ClickEvent::Keyboard(KeyboardClickEvent::default());
+            action(workbench, &click, cx);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn step_active(current: Option<usize>, count: usize, key: &str) -> Option<usize> {
+    let next = match key {
+        "home" => 0,
+        "end" => count - 1,
+        "down" => current.map_or(0, |p| (p + 1) % count),
+        "up" => current.map_or(count - 1, |p| (p + count - 1) % count),
+        _ => return current,
+    };
+    Some(next)
+}
+
+fn reveal_active(frame: &Frame) {
+    let Some(index) = frame.active_row() else {
+        return;
+    };
+    let row = &frame.rows[index];
+    let viewport = frame.scroll.bounds();
+    if viewport.size.height <= px(0.0) {
+        return;
+    }
+    let offset = frame.scroll.offset();
+    let delta = offset.y - frame.painted_scroll_y;
+    let top = row.bounds.top() + delta;
+    let bottom = row.bounds.bottom() + delta;
+    let pad = px(menu::PADDING);
+    let next_y = if index == 0 {
+        px(0.0)
+    } else if top < viewport.top() + pad {
+        (offset.y + viewport.top() + pad - top).min(px(0.0))
+    } else if bottom > viewport.bottom() - pad {
+        offset.y + viewport.bottom() - pad - bottom
+    } else {
+        offset.y
+    };
+    if next_y != offset.y {
+        frame.scroll.set_offset(point(offset.x, next_y));
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn active_row(cx: &App) -> Option<usize> {
+    cx.try_global::<Frame>().and_then(Frame::active_row)
+}
+
+#[cfg(test)]
+pub(crate) fn scroll_y(cx: &App) -> f32 {
+    cx.try_global::<Frame>()
+        .map_or(0.0, |frame| f32::from(frame.scroll.offset().y))
+}
+
+#[cfg(test)]
+pub(crate) fn outside_rows(cx: &App) -> usize {
+    cx.try_global::<Frame>()
+        .map_or(0, |frame| frame.outside_rows)
 }
 
 /// `body` opened below or beside the element it is placed in, as tall as the Mac's popover at
@@ -81,6 +238,7 @@ pub fn popup_list(
     scroll: &ScrollHandle,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
+    cx.default_global::<Frame>().scroll = scroll.clone();
     popup_anchored(
         anchor,
         offset,
@@ -160,9 +318,21 @@ fn float(
 }
 
 fn float_card(place: Anchored, card: Stateful<Div>) -> Div {
+    let probe = canvas(
+        |_, _, cx| {
+            let frame = cx.default_global::<Frame>();
+            frame.in_popup = true;
+            frame.painted_scroll_y = frame.scroll.offset().y;
+            frame.rows.clear();
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_0();
     div().absolute().top_0().left_0().child(deferred(
         place
             .snap_to_window_with_margin(px(popup_fit::MARGIN))
+            .child(probe)
             .child(card),
     ))
 }
@@ -237,7 +407,10 @@ fn card(
     body: Div,
     cx: &mut Context<Workbench>,
 ) -> Stateful<Div> {
-    card_frame(palette, max_height, cx).child(body)
+    let scroll = cx.default_global::<Frame>().scroll.clone();
+    card_frame(palette, max_height, cx)
+        .track_scroll(&scroll)
+        .child(body)
 }
 
 /// The frame of a row of a menu: `height` tall, rounded, filled with the hover color under the
@@ -260,8 +433,12 @@ pub(super) fn row_frame(
         .chosen_weight(checked)
         .text_color(rgb(palette.ink))
         .when(enabled, |row| {
-            row.cursor_pointer()
-                .hover(|style| style.bg(rgb(palette.hover)))
+            let row = row.cursor_pointer();
+            if KEYBOARD_MENU.get() {
+                row
+            } else {
+                row.hover(|style| style.bg(rgb(palette.hover)))
+            }
         })
         .when(!enabled, |row| row.opacity(pane_interior::DISABLED_OPACITY))
 }
@@ -455,6 +632,26 @@ pub fn list(items: Vec<AnyElement>) -> Div {
     stack(items).max_w(px(menu::MAX_WIDTH - 2.0 * menu::PADDING))
 }
 
+/// Tells the frame of a row of the open menu, in the order the rows are laid out. A row behind
+/// the menu is not one of them. It takes no room and draws nothing.
+fn row_probe(id: ElementId, action: Rc<RowPick>) -> impl IntoElement {
+    canvas(
+        move |bounds, _, cx| {
+            let frame = cx.default_global::<Frame>();
+            #[cfg(test)]
+            if !frame.in_popup {
+                frame.outside_rows += 1;
+            }
+            if frame.in_popup {
+                frame.rows.push(Row { id, action, bounds });
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .inset_0()
+}
+
 /// Runs `on_pick` when the item is clicked, then closes nothing itself: the handler decides.
 pub fn on_pick(
     item: Stateful<Div>,
@@ -470,8 +667,28 @@ pub fn on_click(
     cx: &mut Context<Workbench>,
     handler: impl Fn(&mut Workbench, &ClickEvent, &mut Context<Workbench>) + 'static,
 ) -> AnyElement {
-    item.own_press()
-        .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| handler(this, click, cx)))
+    let action: Rc<RowPick> = Rc::new(handler);
+    let record = Rc::clone(&action);
+    let mut item = item
+        .own_press()
+        .on_click(cx.listener(move |this, click: &ClickEvent, _, cx| action(this, click, cx)));
+    let frame = cx.default_global::<Frame>();
+    let (Some(hover), Some(id)) = (frame.hover, item.interactivity().element_id.clone()) else {
+        return item.into_any_element();
+    };
+    let active = frame.active.as_ref() == Some(&id);
+    let hovered_id = id.clone();
+    item.when(active, |item| item.bg(rgb(hover)))
+        .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
+            let frame = cx.default_global::<Frame>();
+            let active = frame.active.as_ref() == Some(&hovered_id);
+            if *hovered == active || !frame.rows.iter().any(|row| row.id == hovered_id) {
+                return;
+            }
+            frame.active = hovered.then(|| hovered_id.clone());
+            cx.notify();
+        }))
+        .child(row_probe(id, record))
         .into_any_element()
 }
 
