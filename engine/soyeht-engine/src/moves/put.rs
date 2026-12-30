@@ -7,7 +7,7 @@
 //! against the manifest's hash, and one that does not match is dropped, so the carrier is told
 //! which parts to send again. Writing, reading and hashing run off the Core lock.
 
-use super::{stage, status};
+use super::stage;
 use crate::{core::Core, dispatch::Outcome, offload::Offload};
 use crate::{
     errors::{self, Result},
@@ -165,13 +165,7 @@ fn settle(
         )?;
         return Err(errors::not_found("Move not found"));
     }
-    let complete = held.missing.is_empty();
-    let events = if complete && row.state == MoveState::Receiving {
-        row.state = MoveState::Received;
-        vec![status::updated(&row, false)?]
-    } else {
-        Vec::new()
-    };
+    let events = stage::mark_received(&mut row, &held.missing)?;
     row.updated_unix = core.now_unix();
     let result = model::to_value(&MovePartPutResult {
         received: held.count,
