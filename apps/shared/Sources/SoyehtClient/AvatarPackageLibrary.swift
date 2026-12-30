@@ -61,6 +61,8 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   /// Bumped whenever an avatar's kept face package changes, so observers like the watch relay
   /// republish the workspace list.
   private var faceVersions: [String: UInt64] = [:]
+  /// The package hash whose download failed for good, per avatar, until retried or replaced.
+  private var failed: [String: String] = [:]
   @ObservationIgnored private var running: [String: Running] = [:]
   /// The fetches that are queued, running or waiting to retry, by avatar and package: a newer
   /// package of an avatar is a fetch of its own.
@@ -83,6 +85,8 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   @ObservationIgnored var isLocal = true
 
   func faceVersion(for avatarId: String) -> UInt64 { faceVersions[avatarId, default: 0] }
+  /// Whether bringing the face package of `avatarId` to this device failed for good.
+  func fetchFailed(for avatarId: String) -> Bool { failed[avatarId] != nil }
   /// Where a pane draws the face from: none for a remote engine's avatars.
   var drawnFaces: AvatarFaces? { isLocal ? faces() : nil }
   private var store: AvatarPackageStore { AvatarPackageStore(faces: faces()) }
@@ -162,9 +166,23 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     }
     guard client.engineOffers(.avatars) else { return }
     sweepOnce()
-    if listed { forget(keeping: Set(client.avatars.avatars.map(\.avatarId))) }
+    if listed {
+      failed.removeAll()
+      forget(keeping: Set(client.avatars.avatars.map(\.avatarId)))
+    }
     reconcile(
       avatars: client.avatars.avatars, bindings: Array(client.avatars.bindings.values),
+      reader: EnginePackageReader(client))
+  }
+
+  /// Clears a failed download of `avatarId` and tries to bring its package again.
+  func retry(_ avatarId: String) {
+    failed.removeValue(forKey: avatarId)
+    guard let client, isLocal, client.engineOffers(.avatars),
+      let avatar = client.avatars.avatar(avatarId)
+    else { return }
+    reconcile(
+      avatars: [avatar], bindings: Array(client.avatars.bindings.values),
       reader: EnginePackageReader(client))
   }
 
@@ -203,8 +221,11 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     let bound = Set(bindings.map(\.avatarId))
     for avatar in avatars where bound.contains(avatar.avatarId) {
       guard let hash = avatar.build?.packageHash, avatar.build?.state == Self.ready else {
+        failed.removeValue(forKey: avatar.avatarId)
         continue
       }
+      if failed[avatar.avatarId] == hash { continue }
+      failed.removeValue(forKey: avatar.avatarId)
       let key = avatar.avatarId + "/" + hash
       guard fetching[key] == nil else { continue }
       fetching[key] = Task {
@@ -221,11 +242,17 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     for attempt in 1...max(1, ClientPolicy.packageFetchAttempts) {
       do {
         try await bring(avatar, reader: reader)
+        failed.removeValue(forKey: avatar.avatarId)
         return
       } catch {
+        if Task.isCancelled || error is CancellationError { return }
         ClientDiagnostics.reportOnce(
           "avatar_package_not_fetched", key: avatar.avatarId + hash + String(attempt), error: error)
-        guard Self.mayPass(error), attempt < ClientPolicy.packageFetchAttempts else { return }
+        guard Self.mayPass(error), attempt < ClientPolicy.packageFetchAttempts else {
+          // A package that a newer one took the place of is not missed.
+          if error as? AvatarPackageFetchFailure != .superseded { failed[avatar.avatarId] = hash }
+          return
+        }
         do {
           try await Task.sleep(for: wait)
         } catch {
@@ -245,6 +272,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   @discardableResult
   func forget(keeping library: Set<String>) -> Task<Void, Never> {
     guard isLocal else { return Task {} }
+    failed = failed.filter { library.contains($0.key) }
     let store = store
     return Task { await inTurn { await Self.prune(store, keeping: library) } }
   }
@@ -253,6 +281,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   @discardableResult
   func forget(_ avatarId: String) -> Task<Void, Never> {
     guard isLocal else { return Task {} }
+    failed.removeValue(forKey: avatarId)
     let store = store
     return Task {
       await inTurn {
@@ -301,6 +330,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
       faceVersions[id, default: 0] &+= 1
       onKept?(id)
     }
+    failed.removeValue(forKey: id)
     return hash
   }
 
