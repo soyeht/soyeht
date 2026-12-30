@@ -103,4 +103,20 @@ class PairingGateTest {
         assertEquals("ok", result)
         assertEquals(1, fake.closes)
     }
+
+    @Test
+    fun accessFailureReplacesIdleOrFailedButKeepsOpenPairing() {
+        assertEquals(
+            Pairing.Failed("lost"),
+            pairingAfterAccessFailure(Pairing.Idle, "lost"),
+        )
+        assertEquals(
+            Pairing.Failed("lost"),
+            pairingAfterAccessFailure(Pairing.Failed("old"), "lost"),
+        )
+        val confirm = Pairing.Confirm("soyeht-next://pair?x", "host", replaces = true)
+        assertEquals(confirm, pairingAfterAccessFailure(confirm, "lost"))
+        val working = Pairing.Working("fp", waiting = true)
+        assertEquals(working, pairingAfterAccessFailure(working, "lost"))
+    }
 }
