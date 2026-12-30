@@ -245,11 +245,11 @@ struct PhoneWritingWorkspace: View {
   }
 
   private func pane(withId paneId: String) -> Pane? {
-    client.panes.first { $0.paneId == paneId }
+    client.pane(paneId)
   }
 
   private func layoutPlan(viewport: CGSize) -> PhoneWritingLayoutPlan {
-    let panes = client.panes.filter { $0.workspaceId == workspaceId }
+    let panes = client.panes(in: workspaceId)
     let paneNames = Dictionary(uniqueKeysWithValues: panes.map { ($0.paneId, $0.name) })
     let documents = client.writingDocuments.values.compactMap {
       view -> PhoneWritingDocumentDescriptor? in
@@ -301,7 +301,7 @@ struct PhoneWritingWorkspace: View {
   }
 
   private func beginSplit(leaf: PhoneWritingLeafLayout, axis: PaneLayoutAxis) {
-    let panes = client.panes.filter { $0.workspaceId == workspaceId }
+    let panes = client.panes(in: workspaceId)
     guard let tree = layoutTree(livePanes: panes) else {
       client.problem = "Could not open the split chooser. The layout was not changed."
       return

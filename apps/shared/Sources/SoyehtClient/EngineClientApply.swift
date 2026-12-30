@@ -280,7 +280,8 @@ extension EngineClient {
     } else if connected {
       systemWoke()
     } else if lifecycle != nil, !remote.dialling {
-      (wake.pressed, remote.dialling) = (true, true)
+      remote.dialling = true
+      wake.pressRetry()
     }
   }
 
@@ -292,7 +293,7 @@ extension EngineClient {
   func systemWoke(probe: Duration) {
     guard lifecycle != nil, routeProblem == nil else { return }
     guard connected else {
-      wake.requested = true
+      wake.requestWake()
       return
     }
     // One probe at a time: a path that keeps changing is one question, not one for each change.
@@ -315,7 +316,7 @@ extension EngineClient {
         lane: .priority)
     } catch ClientFailure.requestTimeout {
       if connected, connectionRevision == revision {
-        wake.requested = true
+        wake.requestWake()
         wire?.close()
       }
       return false
@@ -328,16 +329,30 @@ extension EngineClient {
     return true
   }
 
-  /// Waits `wait` before the next dial, in slices so that a wake ends it at once, or as soon as
-  /// the floor allows. `true` when it was woken, which starts the waits over.
+  /// Waits `wait` before the next dial, sleeping once until the wait ends or a wake cancels it
+  /// (or until `WakeState.dialFloor` allows a pending wake). `true` when it was woken, which
+  /// starts the waits over.
   func rest(for wait: Duration) async throws -> Bool {
-    let slice = Duration.milliseconds(50)
     let end = wake.clock.now().advanced(by: wait)
-    while wake.clock.now() < end {
+    while true {
+      let now = wake.clock.now()
+      guard now < end else { return false }
       if wake.takeForcedDial() { return true }
-      try await wake.clock.sleep(min(slice, wake.clock.now().duration(to: end)))
+      let target = wake.wakeDeadline(before: end)
+      // Main-actor isolation prevents a wake between the check above and storing the sleep task.
+      let task = wake.sleep(for: now.duration(to: target))
+      defer { wake.clearRest(task) }
+      try await withTaskCancellationHandler {
+        do {
+          try await task.value
+        } catch is CancellationError {
+          // Only a cancelled lifecycle leaves rest; a wake cancels only `task`.
+          try Task.checkCancellation()
+        }
+      } onCancel: {
+        task.cancel()
+      }
     }
-    return false
   }
 }
 
