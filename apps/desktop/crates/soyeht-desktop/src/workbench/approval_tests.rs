@@ -76,6 +76,25 @@ fn answered_card_blocks_second_press_until_retry_is_allowed() {
     assert!(approvals.may_answer(&target, armed));
 }
 
+#[test]
+fn key_press_requires_armed_non_held_press_for_same_option() {
+    let mut approvals = Approvals::default();
+    let req = Approval::Permission("r1".into());
+    let t0 = Instant::now();
+    draw_frame(&mut approvals, std::slice::from_ref(&req), t0);
+    assert!(!approvals.key_down(&req, "allow", false, t0));
+    assert!(!approvals.take_key_press(&req, "allow"));
+    let armed = t0 + ARMS_AFTER;
+    assert!(approvals.key_down(&req, "allow", false, armed));
+    assert!(!approvals.key_down(&req, "allow", true, armed));
+    assert!(!approvals.take_key_press(&req, "allow"));
+    assert!(approvals.key_down(&req, "allow", false, armed));
+    assert!(!approvals.take_key_press(&req, "deny"));
+    assert!(approvals.key_down(&req, "allow", false, armed));
+    assert!(approvals.take_key_press(&req, "allow"));
+    assert!(!approvals.take_key_press(&req, "allow"));
+}
+
 /// A press on a card that has just appeared sends nothing; two presses later send one answer.
 fn presses_send_once(cx: &mut TestAppContext, window: &Entity<Workbench>, press: Press) {
     testing::draw(cx, window);

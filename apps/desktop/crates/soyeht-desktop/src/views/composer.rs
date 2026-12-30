@@ -6,6 +6,7 @@ use super::{
     agent::notice_line,
     attachments::chip_view,
     chip_menu::toggles_menu,
+    conflict::keyboard_button,
     menus,
     ui::{
         OwnPress, PaneScroll, Typeface, chip_chevron, chip_label, column, hint, icon, id, logo,
@@ -14,6 +15,7 @@ use super::{
     usage_ring::ring_canvas,
 };
 use crate::{
+    agent_keys::{composer_controls, pane_keys, send_tooltip},
     assets::{self, Icon},
     open_menu::Menu,
     theme::{Palette, composer, desktop, layout, pane_interior, pane_layout},
@@ -27,7 +29,6 @@ use gpui::{
 use soyeht_client::{
     agent::{Action, Controls, Menu as ConfigMenu, model_label},
     attachments::{Chip, Staged},
-    composer::can_send,
     harness_picker,
     switch::{self, Phase},
 };
@@ -50,27 +51,8 @@ impl Workbench {
     ) -> AnyElement {
         let pane_id = pane.pane_id.clone();
         let field = self.composer_field(&pane_id, cx);
-        let context = self
-            .state
-            .agent(&pane_id)
-            .and_then(|view| view.context_fraction());
-        let connected = self.state.connection == soyeht_client::Connection::Connected;
-        let harness_name = pane
-            .agent
-            .as_ref()
-            .and_then(|agent| self.state.harness_name(&agent.harness))
-            .map(str::to_owned);
-        let has_draft = !field.read(cx).draft().is_blank();
         let preparing = self.staged(&pane_id).is_some_and(Staged::is_preparing);
-        let switching = self.state.switch_status(&pane_id);
-        let controls = Controls::new(
-            pane,
-            context,
-            harness_name.as_deref(),
-            can_send(has_draft, preparing),
-            connected,
-        )
-        .map(|controls| controls.during_switch(switching.as_ref()));
+        let controls = composer_controls(self, pane, cx);
         let placeholder = controls.as_ref().map_or_else(
             || "Starting the agent\u{2026}".to_owned(),
             |c| c.placeholder.clone(),
@@ -252,16 +234,21 @@ impl Workbench {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let keys = pane_keys(self, pane_id, cx);
         let pane_id = pane_id.to_owned();
         div()
             .relative()
             .flex_none()
             .child(
-                round_frame("attach", Icon::Plus, false, palette)
-                    .tooltip(hint("Attach files", palette))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        this.pick_attachments(&pane_id, cx)
-                    })),
+                keyboard_button(
+                    round_frame("attach", Icon::Plus, false, palette),
+                    (&keys.attach, "composer-attach"),
+                    palette,
+                )
+                .tooltip(hint("Attach files", palette))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.pick_attachments(&pane_id, cx)
+                })),
             )
             .into_any_element()
     }
@@ -320,45 +307,52 @@ impl Workbench {
             .menus
             .is_open(&race)
             .then(|| super::race_popover::popover(self, &pane_id, palette, cx));
+        let keys = pane_keys(self, &pane_id, cx);
+        let focus = if stopping {
+            (&keys.stop, "composer-stop")
+        } else {
+            (&keys.send, "composer-send")
+        };
         div()
             .relative()
             .flex_none()
             .child(
-                ink_button(id("composer-send", &pane_id), enabled, palette)
-                    .own_press()
-                    .on_click(cx.listener({
-                        let pane_id = pane_id.clone();
-                        move |this, _: &ClickEvent, _, cx| {
-                            if enabled {
-                                if stopping {
-                                    this.cancel_turn(&pane_id);
-                                } else {
-                                    this.submit_prompt(&pane_id, cx);
-                                }
+                keyboard_button(
+                    ink_button(id("composer-send", &pane_id), enabled, palette),
+                    focus,
+                    palette,
+                )
+                .own_press()
+                .on_click(cx.listener({
+                    let pane_id = pane_id.clone();
+                    move |this, _: &ClickEvent, _, cx| {
+                        if enabled {
+                            if stopping {
+                                this.cancel_turn(&pane_id);
+                            } else {
+                                this.submit_prompt(&pane_id, cx);
                             }
                         }
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, _, _, cx| {
-                            if let Some(menu) = racing.clone() {
-                                this.toggle_menu(menu, cx);
-                            }
-                        }),
-                    )
-                    .when(can_race, |button| {
-                        button.tooltip(hint("Right-click to race this prompt", palette))
-                    })
-                    .child(if stopping {
-                        div()
-                            .size(px(composer::STOP_SIZE))
-                            .rounded(px(composer::STOP_RADIUS))
-                            .bg(rgb(palette.face))
-                            .into_any_element()
-                    } else {
-                        icon(Icon::ArrowUp, desktop::COMPOSER_GLYPH, palette.face)
-                            .into_any_element()
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        if let Some(menu) = racing.clone() {
+                            this.toggle_menu(menu, cx);
+                        }
                     }),
+                )
+                .tooltip(hint(send_tooltip(stopping, can_race), palette))
+                .child(if stopping {
+                    div()
+                        .size(px(composer::STOP_SIZE))
+                        .rounded(px(composer::STOP_RADIUS))
+                        .bg(rgb(palette.face))
+                        .into_any_element()
+                } else {
+                    icon(Icon::ArrowUp, desktop::COMPOSER_GLYPH, palette.face).into_any_element()
+                }),
             )
             .children(popup.map(|body| {
                 menus::popup(

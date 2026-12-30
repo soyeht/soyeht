@@ -4,11 +4,10 @@
 //! The text stays one string; `Laid` answers, for the whole page, the questions the field asks
 //! of a layout (where an offset is, which offset a point is) in the offsets of that string.
 
-use super::{composing_style, selected_style};
-use crate::theme::{Palette, desktop};
+use crate::theme::{Palette, desktop, pane_interior, space};
 use gpui::{
-    Div, FontWeight, HighlightStyle, ParentElement, Pixels, Point, Styled, StyledText, TextLayout,
-    combine_highlights, div, prelude::FluentBuilder, px, relative, rgb,
+    Div, FontWeight, HighlightStyle, ParentElement, Pixels, Point, SharedString, Styled,
+    StyledText, TextLayout, combine_highlights, div, prelude::FluentBuilder, px, relative, rgb,
 };
 use soyeht_client::{
     editor::text::cluster_end,
@@ -67,6 +66,70 @@ impl DrawnMap {
 
     fn range_to_drawn(&self, range: Range<usize>) -> Range<usize> {
         self.to_drawn(range.start)..self.to_drawn(range.end)
+    }
+}
+
+/// The message line: the placeholder while it is empty, else the text, with the selection
+/// shaded or a block caret while the composer has the keyboard, and the composing text
+/// underlined. The layout comes back to be kept once the line is painted.
+pub(super) fn line(
+    draft: &TextInput,
+    placeholder: &SharedString,
+    block_caret: bool,
+    palette: &Palette,
+    looks: &[(Range<usize>, HighlightStyle)],
+    secret: bool,
+) -> (Div, Option<(TextLayout, DrawnMap)>) {
+    let block = HighlightStyle {
+        background_color: Some(rgb(palette.ink).into()),
+        color: Some(rgb(palette.face).into()),
+        ..HighlightStyle::default()
+    };
+    if draft.text().is_empty() {
+        // With no hint the line still has the height of one.
+        let hint = if placeholder.is_empty() {
+            SharedString::from(" ")
+        } else {
+            placeholder.clone()
+        };
+        let empty = div()
+            .flex()
+            .flex_row()
+            .gap(px(space::X2))
+            // The hint stands where the text will be: a block before it would push it aside.
+            .when(block_caret && placeholder.is_empty(), |row| {
+                row.child(StyledText::new(" ").with_highlights([(0..1, block)]))
+            })
+            .child(div().text_color(rgb(palette.secondary)).child(hint));
+        return (empty, None);
+    }
+    let block = block_caret.then_some(block);
+    let (shown, highlights, map) = prepare_line(draft, palette, looks, secret, block);
+    let styled = StyledText::new(shown).with_highlights(highlights);
+    let layout = styled.layout().clone();
+    (
+        div().text_color(rgb(palette.ink)).child(styled),
+        Some((layout, map)),
+    )
+}
+
+/// How the text being composed by an input method is drawn: underlined.
+fn composing_style(palette: &Palette) -> HighlightStyle {
+    HighlightStyle {
+        underline: Some(gpui::UnderlineStyle {
+            thickness: px(pane_interior::SEPARATOR_WIDTH),
+            color: Some(rgb(palette.ink).into()),
+            wavy: false,
+        }),
+        ..HighlightStyle::default()
+    }
+}
+
+/// How the selected text is drawn: on the selection color.
+fn selected_style(palette: &Palette) -> HighlightStyle {
+    HighlightStyle {
+        background_color: Some(rgb(palette.selection).into()),
+        ..HighlightStyle::default()
     }
 }
 

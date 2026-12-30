@@ -17,6 +17,16 @@ class MainActivity : ComponentActivity() {
         setContent { SoyehtTheme(eink = model.eink) { SoyehtApp(model) } }
     }
 
+    override fun onStart() {
+        super.onStart()
+        model.resume()
+    }
+
+    override fun onStop() {
+        model.pause(isChangingConfigurations)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         offer(intent)

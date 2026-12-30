@@ -480,6 +480,7 @@ class InkTest {
         assertEquals(2, w.paths.size)
         assertEquals("The writing could not be read.", w.notice)
         assertTrue(w.active)
+        assertEquals(listOf("fast", "text", "full"), refresh.calls)
 
         val (_, tapGate) = reader.next()
         w.down(InkPoint(500f, 500f, 70_000L))
@@ -489,5 +490,28 @@ class InkTest {
         clock.advanceUntilIdle()
         assertFalse(w.active)
         assertEquals(3, reader.calls)
+        assertEquals(listOf("fast", "text", "full", "fast", "text", "full"), refresh.calls)
+    }
+
+    @Test
+    fun closingAfterFailedRecognitionIdleDoesNotReleaseTextModeTwice() {
+        val clock = TestClock()
+        val reader = GatedReader()
+        val refresh = Recorder()
+        val w = writing(CoroutineScope(clock), reader, refresh, { TextFieldValue() }, {}, {})
+        val (_, gate) = reader.next()
+        w.down(InkPoint(0f, 0f, 0L))
+        w.up(InkPoint(60f, 20f, 100L))
+        clock.advanceBy(1200L)
+        gate.complete(null)
+        clock.advanceBy(4000L)
+        assertEquals(listOf("fast", "text", "full"), refresh.calls)
+        assertTrue(w.active)
+
+        val (_, closeGate) = reader.next()
+        closeGate.complete(null)
+        w.close()
+        assertFalse(w.active)
+        assertEquals(listOf("fast", "text", "full"), refresh.calls)
     }
 }

@@ -163,10 +163,10 @@ impl Clone for CloneProbe {
 /// Whether the state itself leaves the advance pass nothing to do. Open
 /// requests and the outbox are durable and are checked separately.
 fn has_nothing_to_advance(state: &State) -> bool {
-    state.phase == Phase::Ready
+    matches!(state.phase, Phase::Ready | Phase::NeedsLogin)
         && state.active.is_none()
         && state.operation.is_none()
-        && state.requested_options.is_empty()
+        && (state.phase != Phase::Ready || state.requested_options.is_empty())
         && state.cancel_at_ms.is_none()
         && state.probe_started_ms.is_none()
         && state.login_pane_id.is_none()
@@ -203,7 +203,13 @@ impl Core {
         let Some(agent) = self.agents.get(pane) else {
             return;
         };
-        if agent.state.phase == Phase::Faulted || !self.agent_may_rest(pane) {
+        if agent.state.phase == Phase::Faulted {
+            if self.faulted_agent_has_work(pane) {
+                next.now();
+            }
+            return;
+        }
+        if !self.agent_may_rest(pane) {
             return next.now();
         }
         if let Some(until) = agent.idle.quiet_until_ms {
@@ -215,9 +221,7 @@ impl Core {
             next.at_ms(now, until);
         }
     }
-}
 
-impl Core {
     /// Settles the agent after an advance pass that committed nothing.
     /// `revision` is the agent's revision before the pass.
     pub(crate) fn settle_agent(&mut self, pane: &str, revision: u64) -> Result<()> {
@@ -231,8 +235,11 @@ impl Core {
             .store
             .agent_open_requests(pane)
             .map_err(errors::storage)?;
-        let held_until = agent.state.held_until(self.now_ms());
-        if (agent.state.queued_work() && open.is_empty() && held_until.is_none())
+        let ready = agent.state.phase == Phase::Ready;
+        let held_until = ready
+            .then(|| agent.state.held_until(self.now_ms()))
+            .flatten();
+        if (ready && agent.state.queued_work() && open.is_empty() && held_until.is_none())
             || open
                 .iter()
                 .any(|r| r.method.starts_with("fs/") || r.method.starts_with("terminal/"))
@@ -749,5 +756,43 @@ pub(super) mod tests {
         let mut next = Next::default();
         idle.retired_close_next(&mut next, earlier);
         assert_eq!(next.soonest(), Some(std::time::Duration::ZERO));
+    }
+
+    #[test]
+    fn stopped_and_needs_login_agents_ask_for_no_tick_once_settled() {
+        use soyeht_protocol::PromptOrigin;
+        use std::time::Duration;
+        let (mut core, root) = crate::tick_due::tests::quiet_core();
+        crate::test_panes::insert_workspace(&mut core, "w", &root);
+        crate::test_panes::insert_agent_pane(&mut core, &root, "a", "w");
+        let stored = &mut core.panes.get_mut("a").unwrap().stored;
+        (stored.instance_id, stored.supervisor_id) = (Some("i".into()), Some("answering".into()));
+        let mut state = core.agent_state("a").unwrap();
+        let set = |core: &mut Core, state: &State| {
+            core.replace_agent_state("a", state.clone()).unwrap();
+            poll_due(core, "a")
+        };
+        state.phase = Phase::Faulted;
+        assert_eq!(set(&mut core, &state), Some(Duration::ZERO));
+        (0..4).for_each(|_| core.poll_output().unwrap());
+        assert_eq!(poll_due(&core, "a"), None);
+        assert_eq!(crate::tick_due::wait(&core), crate::tick_due::CEILING);
+        state.login_pane_id = Some("login".into());
+        assert_eq!(set(&mut core, &state), Some(Duration::ZERO));
+        state.login_pane_id = None;
+        assert_eq!(set(&mut core, &state), None);
+        state.phase = Phase::NeedsLogin;
+        state
+            .enqueue("hi".into(), PromptOrigin::Human, "t".into())
+            .unwrap();
+        assert_eq!(set(&mut core, &state), Some(Duration::ZERO));
+        core.watch.pretend_active();
+        (0..4).for_each(|_| core.poll_output().unwrap());
+        assert!(core.agents.agent("a").is_settled(core.now_ms()));
+        assert!(poll_due(&core, "a").unwrap() > Duration::from_secs(3_600));
+        assert!(crate::tick_due::wait(&core) > Duration::from_millis(500));
+        state.phase = Phase::RestartAfterProbe;
+        assert_eq!(set(&mut core, &state), Some(Duration::ZERO));
+        crate::test_paths::remove_after(core, root);
     }
 }

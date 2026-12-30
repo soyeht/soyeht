@@ -2,12 +2,13 @@
 
 use super::{Paste, Workbench, quit};
 use crate::{
+    agent_keys::{pane_ring, plain_key, scroll_transcript, step_focus},
     composer_field::{chord_with_text, edit_of},
     destination::Destination,
     uninstall_ui,
     views::focus_conflict_choices,
 };
-use gpui::{App, Context, Focusable, KeyDownEvent, Keystroke, Window};
+use gpui::{App, Context, FocusHandle, Focusable, KeyDownEvent, Keystroke, Window};
 use soyeht_client::{
     editor::keys::types_text,
     keys::{self, Modifiers},
@@ -166,6 +167,10 @@ impl Workbench {
             .stage_focused_pane()
             .is_some_and(|pane| pane.mode == PaneMode::Agent)
         {
+            if self.handle_agent_key(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
             if edit_of(keystroke) == Some(Edit::Copy) && self.copy_transcript(cx) {
                 cx.stop_propagation();
             }
@@ -175,9 +180,65 @@ impl Workbench {
         if keystroke.modifiers.platform {
             return;
         }
-        let Some(KeyTarget::Terminal(pane_id)) = target else {
-            return;
+        if let Some(KeyTarget::Terminal(pane_id)) = target {
+            self.terminal_key(&pane_id, event, cx);
+        }
+    }
+
+    /// Handles Tab, Shift+Tab, Escape (from a button), and PageUp/PageDown (in the composer) for
+    /// the stage-focused agent pane. Returns whether the key was handled.
+    pub(crate) fn handle_agent_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(pane_id) = self
+            .stage_focused_pane()
+            .filter(|pane| pane.mode == PaneMode::Agent)
+            .map(|pane| pane.pane_id.clone())
+        else {
+            return false;
         };
+        let Some(key) = plain_key(event) else {
+            return false;
+        };
+        match key {
+            "tab" => {
+                let ring = pane_ring(self, &pane_id, cx);
+                if ring.len() <= 1 || !ring.iter().any(|h| h.is_focused(window)) {
+                    return false;
+                }
+                let refs: Vec<&FocusHandle> = ring.iter().collect();
+                step_focus(&refs, event.keystroke.modifiers.shift, window, cx);
+                cx.notify();
+                true
+            }
+            "escape" => {
+                let ring = pane_ring(self, &pane_id, cx);
+                if ring.iter().skip(1).any(|h| h.is_focused(window)) {
+                    window.focus(&ring[0], cx);
+                    cx.notify();
+                    return true;
+                }
+                false
+            }
+            "pageup" | "pagedown" if !event.keystroke.modifiers.shift => {
+                let field = self.composer_field(&pane_id, cx);
+                if !field.focus_handle(cx).is_focused(window) || field.read(cx).scrolls() {
+                    return false;
+                }
+                scroll_transcript(self, &pane_id, key == "pageup");
+                cx.notify();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Encodes a non-text key press and sends it to the focused terminal pane.
+    fn terminal_key(&mut self, pane_id: &str, event: &KeyDownEvent, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
         // What a key types (a dead key, a letter, AltGr) comes through the platform's text input
         // (`text_input`), which composes it. The other keys are the program's.
         if types_text(&chord_with_text(keystroke), event.prefer_character_input) {
@@ -185,7 +246,7 @@ impl Workbench {
         }
         let application_cursor = self
             .state
-            .screen(&pane_id)
+            .screen(pane_id)
             .is_some_and(TerminalScreen::application_cursor);
         let modifiers = Modifiers {
             control: keystroke.modifiers.control,
@@ -198,7 +259,7 @@ impl Workbench {
             modifiers,
             application_cursor,
         ) {
-            self.send_input(&pane_id, bytes, cx);
+            self.send_input(pane_id, bytes, cx);
             cx.stop_propagation();
         }
     }

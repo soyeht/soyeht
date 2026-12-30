@@ -11,6 +11,7 @@ use super::{
     ui::{OwnPress, Typeface, column, header_bar, hint, icon, id, pane_card_shell, row, rule},
 };
 use crate::{
+    agent_keys::{pane_strip_keys, workspace_strip_keys, wrap_question_strip},
     assets::Icon,
     open_menu::Menu,
     pane_ui::PaneUi,
@@ -163,7 +164,10 @@ impl Workbench {
             .panes
             .get(&pane.pane_id)
             .and_then(PaneUi::question)
-            .map(|asked| question_line(&pane.pane_id, asked, palette, cx));
+            .map(|asked| {
+                let keys = pane_strip_keys(self, &pane.pane_id, cx);
+                question_line(&pane.pane_id, asked, keys, palette, cx)
+            });
         let keep_question = race_keep::question(self, &pane.pane_id, cx);
         let received = self
             .state
@@ -198,14 +202,23 @@ impl Workbench {
             self.closing_workspace = None;
             return None;
         };
-        Some(close_question_strip(
-            &format!("workspace-close-{workspace_id}"),
+        let key = format!("workspace-close-{workspace_id}");
+        let keys = workspace_strip_keys(self, cx);
+        let keyed = [
+            (keys.cancel.clone(), "workspace-close-cancel"),
+            (keys.confirm.clone(), "workspace-close-confirm"),
+        ];
+        let strip = close_question_strip(
+            &key,
             &closing,
-            None,
+            Some(keyed),
             palette,
             cx,
             |this, close, cx| this.answer_workspace_close(close, cx),
-        ))
+        );
+        Some(wrap_question_strip(&key, keys, strip, cx, |this, cx| {
+            this.answer_workspace_close(false, cx);
+        }))
     }
 
     /// The header of a terminal, agent or web pane: the state dot and the name, then what the

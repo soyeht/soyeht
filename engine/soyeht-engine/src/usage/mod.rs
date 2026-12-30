@@ -186,8 +186,19 @@ impl Core {
         self.usage_commit_scheduled(before, "usage.stale", &[], &wire)
     }
 
+    /// Whether a person's client is connected. An agent holds a connection of its own all day.
+    fn person_is_here(&self) -> bool {
+        self.clients
+            .values()
+            .filter_map(|client| client.actor.as_ref())
+            .any(|actor| actor.role.is_person())
+    }
+
     /// The providers the background schedule reads now, if any.
     pub(crate) fn usage_automatic_prepare(&mut self) -> Option<PreparedRefresh> {
+        if !self.person_is_here() {
+            return None;
+        }
         let now_sec = nonnegative_time(self.clock.now_unix());
         let timestamp = self.clock.timestamp();
         let hints = self.usage_hints();
@@ -248,28 +259,37 @@ pub async fn schedule(core: Shared) -> Result<()> {
     // A source that stays broken is logged when it starts and when its kind changes, not on
     // every tick.
     let mut failures = Streak::once();
-    // A pane moved to another provider wakes the schedule before its next tick.
+    // A pane moved to another provider, or a client that connects, wakes the schedule before its
+    // next tick. With no person's client it waits for one: nobody would see what it reads.
     let woken = core_lock::with(&core, "usage_schedule", |core| Ok(core.usage.woken())).await?;
+    let mut alone = false;
     loop {
         tokio::select! {
-            _ = ticks.tick() => {}
+            _ = ticks.tick(), if !alone => {}
             () = woken.notified() => {}
         }
         let step = core_lock::with(&core, "usage_schedule", |core| {
             if !core.usage.schedules() {
                 return Ok(None);
             }
+            if !core.person_is_here() {
+                return Ok(Some((true, None, None)));
+            }
             let stale_err = core
                 .usage_expire_stale()
                 .err()
                 .map(|error| error.failure_kind());
             let prepared = core.usage_automatic_prepare();
-            Ok(Some((stale_err, prepared)))
+            Ok(Some((false, stale_err, prepared)))
         })
         .await?;
-        let Some((stale_err, prepared)) = step else {
+        let Some((nobody, stale_err, prepared)) = step else {
             return Ok(());
         };
+        alone = nobody;
+        if alone {
+            continue;
+        }
         if let Some(kind) = stale_err
             && failures.fail(&kind)
         {
