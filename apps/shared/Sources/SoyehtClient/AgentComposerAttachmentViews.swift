@@ -212,57 +212,159 @@ struct AgentAttachmentDropTarget: ViewModifier {
 }
 
 #if os(macOS)
-  /// Command-V in the focused composer. Copied files and images become
-  /// attachments; text is left to the text field. A plain text field cannot take
-  /// an image, so the key is read before AppKit hands it to the field editor.
+  /// Paste into the composer's text field. Command-V, Edit > Paste and the context menu all
+  /// send `paste:` to its field editor: copied files and images become attachments, and text is
+  /// left to AppKit. Other text fields and secret fields pass straight through.
+  ///
+  /// SwiftUI gives no way to put its own field editor under a `TextField`, and AppKit disables
+  /// Paste for an image in a plain field, so the two methods of `NSTextView` are exchanged. They
+  /// do more than AppKit's only while the editor types in the focused composer.
   struct AgentComposerPaste: ViewModifier {
     let isFocused: Bool
     let attachments: AgentComposerAttachments
-    @State private var window = WindowReference()
-    @State private var monitor: Any?
 
     func body(content: Content) -> some View {
-      content
-        .background(HostWindowReader(reference: window))
-        .onChange(of: isFocused, initial: true) { _, focused in
-          focused ? install() : uninstall()
-        }
-        .onChange(of: ObjectIdentifier(attachments)) {
-          // Another pane in the same place: the paste goes to its composer.
-          uninstall()
-          if isFocused { install() }
-        }
-        .onDisappear(perform: uninstall)
+      content.background(PasteTarget(isFocused: isFocused, attachments: attachments))
     }
 
-    static func isPasteKey(characters: String?, modifiers: NSEvent.ModifierFlags) -> Bool {
-      characters?.lowercased() == "v"
-        && modifiers.intersection([.command, .shift, .option, .control]) == .command
+    @MainActor private struct Entry {
+      weak var view: NSView?
+      var isFocused: Bool
+      var attachments: AgentComposerAttachments
     }
 
-    private func install() {
-      guard monitor == nil else { return }
-      let window = window
-      let attachments = attachments
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-        guard
-          Self.isPasteKey(
-            // What the key means with Command held: V also on a keyboard that writes no Latin.
-            characters: event.characters(byApplyingModifiers: .command),
-            modifiers: event.modifierFlags),
-          let source = event.window.map(ObjectIdentifier.init)
-        else { return event }
-        let consumed = MainActor.assumeIsolated {
-          window.takesKey(of: source)
-            && attachments.paste(AgentPasteboardContent(pasteboard: .general))
-        }
-        return consumed ? nil : event
+    @MainActor private static var entries: [Entry] = []
+    /// Swapped in tests for a named pasteboard so tests never touch the system clipboard.
+    @MainActor static var pasteboard: () -> NSPasteboard = { .general }
+
+    private static let installOnce: Void = {
+      exchange(#selector(NSText.paste(_:)), #selector(NSTextView.soyehtComposerPaste(_:)))
+      exchange(
+        #selector(NSTextView.validateUserInterfaceItem(_:)),
+        #selector(NSTextView.soyehtComposerValidateUserInterfaceItem(_:)))
+    }()
+
+    @MainActor static func install() {
+      _ = installOnce
+    }
+
+    @MainActor static func register(
+      _ view: NSView, isFocused: Bool, attachments: AgentComposerAttachments
+    ) {
+      install()
+      unregister(view)
+      entries.append(Entry(view: view, isFocused: isFocused, attachments: attachments))
+    }
+
+    @MainActor static func unregister(_ view: NSView) {
+      entries.removeAll { $0.view == nil || $0.view === view }
+    }
+
+    @MainActor static func paste(in editor: NSTextView) -> Bool {
+      guard let attachments = attachments(for: editor) else { return false }
+      return attachments.paste(AgentPasteboardContent(pasteboard: pasteboard()))
+    }
+
+    @MainActor static func canPasteAttachment(in editor: NSTextView) -> Bool {
+      guard attachments(for: editor) != nil else { return false }
+      let board = pasteboard()
+      if board.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) {
+        return true
+      }
+      let types = board.types ?? []
+      return AgentPasteboardContent.imageTypes.contains {
+        types.contains(NSPasteboard.PasteboardType($0.identifier))
       }
     }
 
-    private func uninstall() {
-      if let monitor { NSEvent.removeMonitor(monitor) }
-      monitor = nil
+    @MainActor private static func attachments(for editor: NSTextView) -> AgentComposerAttachments?
+    {
+      guard editor.isFieldEditor, !(editor.delegate is NSSecureTextField),
+        let window = editor.window, window.panesTakeKeys
+      else { return nil }
+      let typedIn = editor.delegate as? NSView ?? editor.superview ?? editor
+      for entry in entries {
+        guard entry.isFocused, let host = entry.view, host.window === window,
+          !host.isHiddenOrHasHiddenAncestor
+        else { continue }
+        let frame = typedIn.convert(typedIn.bounds, to: host)
+        if host.bounds.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+          return entry.attachments
+        }
+      }
+      return nil
+    }
+
+    private static func exchange(_ original: Selector, _ replacement: Selector) {
+      guard
+        let first = class_getInstanceMethod(NSTextView.self, original),
+        let second = class_getInstanceMethod(NSTextView.self, replacement)
+      else { return }
+      method_exchangeImplementations(first, second)
+    }
+
+    private struct PasteTarget: NSViewRepresentable {
+      let isFocused: Bool
+      let attachments: AgentComposerAttachments
+
+      func makeNSView(context: Context) -> TargetView {
+        TargetView(isFocused: isFocused, attachments: attachments)
+      }
+
+      func updateNSView(_ view: TargetView, context: Context) {
+        view.isFocused = isFocused
+        view.attachments = attachments
+        view.report()
+      }
+
+      static func dismantleNSView(_ view: TargetView, coordinator: ()) {
+        AgentComposerPaste.unregister(view)
+      }
+
+      final class TargetView: NSView {
+        var isFocused: Bool
+        var attachments: AgentComposerAttachments
+
+        init(isFocused: Bool, attachments: AgentComposerAttachments) {
+          self.isFocused = isFocused
+          self.attachments = attachments
+          super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func viewDidMoveToWindow() {
+          super.viewDidMoveToWindow()
+          report()
+        }
+
+        func report() {
+          if window != nil {
+            AgentComposerPaste.register(self, isFocused: isFocused, attachments: attachments)
+          } else {
+            AgentComposerPaste.unregister(self)
+          }
+        }
+      }
+    }
+  }
+
+  extension NSTextView {
+    @objc fileprivate func soyehtComposerPaste(_ sender: Any?) {
+      if AgentComposerPaste.paste(in: self) { return }
+      soyehtComposerPaste(sender)
+    }
+
+    @objc fileprivate func soyehtComposerValidateUserInterfaceItem(
+      _ item: any NSValidatedUserInterfaceItem
+    ) -> Bool {
+      if item.action == #selector(NSText.paste(_:)),
+        isEditable,
+        AgentComposerPaste.canPasteAttachment(in: self)
+      {
+        return true
+      }
+      return soyehtComposerValidateUserInterfaceItem(item)
     }
   }
 

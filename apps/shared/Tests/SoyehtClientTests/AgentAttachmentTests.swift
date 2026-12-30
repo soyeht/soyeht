@@ -272,13 +272,105 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
     #expect(!AgentPasteboardContent(pasteboard: pasteboard).offersAttachments)
   }
 
-  @Test func onlyPlainCommandVIsTheAttachmentPasteKey() {
-    #expect(AgentComposerPaste.isPasteKey(characters: "v", modifiers: .command))
-    #expect(AgentComposerPaste.isPasteKey(characters: "v", modifiers: [.command, .capsLock]))
-    #expect(!AgentComposerPaste.isPasteKey(characters: "v", modifiers: [.command, .shift]))
-    #expect(!AgentComposerPaste.isPasteKey(characters: "v", modifiers: [.command, .option]))
-    #expect(!AgentComposerPaste.isPasteKey(characters: "c", modifiers: .command))
-    #expect(!AgentComposerPaste.isPasteKey(characters: "v", modifiers: []))
+  private final class SpyFieldEditor: NSTextView {
+    var textPasteCount = 0
+    override var isFieldEditor: Bool {
+      get { true }
+      set {}
+    }
+    override func readSelection(from pboard: NSPasteboard) -> Bool {
+      textPasteCount += 1
+      return true
+    }
+  }
+
+  @MainActor @Test func composerFieldEditorPastesAttachmentsAndLeavesTextAndOtherFieldsAlone()
+    async throws
+  {
+    let pasteboard = NSPasteboard(name: NSPasteboard.Name("soyeht-test-\(UUID().uuidString)"))
+    defer { pasteboard.releaseGlobally() }
+
+    let window = hiddenWindow(width: 400, height: 260)
+    defer { window.close() }
+    let content = try #require(window.contentView)
+    let own = NSTextField(frame: NSRect(x: 20, y: 20, width: 300, height: 30))
+    let other = NSTextField(frame: NSRect(x: 20, y: 100, width: 300, height: 30))
+    let secret = NSSecureTextField(frame: NSRect(x: 20, y: 180, width: 300, height: 30))
+    let place = NSView(frame: own.frame)
+    for view in [place, own, other, secret] { content.addSubview(view) }
+
+    let composer = AgentComposerAttachments(linkHostFiles: true)
+    // The composer of a hidden pane in the same place, which has no keyboard.
+    let behind = NSView(frame: own.frame)
+    content.addSubview(behind)
+    let hidden = AgentComposerAttachments(linkHostFiles: true)
+    AgentComposerPaste.register(behind, isFocused: false, attachments: hidden)
+    AgentComposerPaste.register(place, isFocused: true, attachments: composer)
+    defer { for view in [behind, place] { AgentComposerPaste.unregister(view) } }
+
+    func withPasteboard<T>(_ body: () throws -> T) rethrows -> T {
+      let previous = AgentComposerPaste.pasteboard
+      AgentComposerPaste.pasteboard = { pasteboard }
+      defer { AgentComposerPaste.pasteboard = previous }
+      return try body()
+    }
+
+    let pasteItem = NSMenuItem(
+      title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    let png = try picture(width: 24, height: 24, as: .png)
+    pasteboard.clearContents()
+    pasteboard.setData(png, forType: .png)
+
+    #expect(window.makeFirstResponder(own))
+    let editor = try #require(own.currentEditor() as? NSTextView)
+    try withPasteboard {
+      #expect(editor.validateUserInterfaceItem(pasteItem))
+      #expect(editor.validateMenuItem(pasteItem))
+      editor.paste(pasteItem)
+    }
+    try await waitForAttachments(composer, count: 1)
+    #expect(composer.items.map(\.kind) == [.image])
+    #expect(editor.string.isEmpty)
+
+    let file = try temporaryFile("pasted.txt", contents: Data("hello".utf8))
+    pasteboard.clearContents()
+    pasteboard.writeObjects([file as NSURL])
+    pasteboard.setString("pasted.txt", forType: .string)
+    withPasteboard { editor.paste(pasteItem) }
+    try await waitForAttachments(composer, count: 2)
+    #expect(composer.items.last?.name == "pasted.txt")
+    #expect(editor.string.isEmpty)
+
+    let spy = SpyFieldEditor(frame: own.bounds)
+    own.addSubview(spy)
+    pasteboard.clearContents()
+    pasteboard.setString("plain words", forType: .string)
+    withPasteboard { spy.paste(pasteItem) }
+    #expect(spy.textPasteCount == 1)
+    #expect(composer.items.count == 2)
+
+    pasteboard.clearContents()
+    pasteboard.setData(png, forType: .png)
+    withPasteboard { spy.paste(pasteItem) }
+    try await waitForAttachments(composer, count: 3)
+    #expect(spy.textPasteCount == 1)
+
+    for field in [other, secret] {
+      #expect(window.makeFirstResponder(field))
+      let fieldEditor = try #require(field.currentEditor() as? NSTextView)
+      withPasteboard {
+        #expect(!AgentComposerPaste.canPasteAttachment(in: fieldEditor))
+        #expect(!AgentComposerPaste.paste(in: fieldEditor))
+      }
+    }
+    let plainView = NSTextView(frame: own.frame)
+    content.addSubview(plainView)
+    withPasteboard {
+      #expect(!AgentComposerPaste.canPasteAttachment(in: plainView))
+      #expect(!AgentComposerPaste.paste(in: plainView))
+    }
+    #expect(composer.items.count == 3)
+    #expect(hidden.items.isEmpty)
   }
 
   @MainActor @Test func composerPasteAddsChipsAndTakeEmptiesIt() async throws {
