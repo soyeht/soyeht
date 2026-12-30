@@ -75,7 +75,8 @@ pub(super) fn role_button(palette: &Palette, key: SharedString, role: Role) -> g
         Role::Secondary => hairline_box(palette).text_color(rgb(palette.ink)),
         Role::Destructive => hairline_box(palette).text_color(rgb(palette.danger())),
     };
-    base.id(key)
+    let button = base
+        .id(key)
         .h(px(control::HEIGHT))
         .flex()
         .flex_row()
@@ -86,7 +87,14 @@ pub(super) fn role_button(palette: &Palette, key: SharedString, role: Role) -> g
         .rounded(px(control::RADIUS))
         .ui_semibold(type_scale::CAPTION)
         .cursor_pointer()
-        .own_press()
+        .own_press();
+    match role {
+        Role::Primary => super::ui::tab_stop(button, true, palette),
+        Role::Secondary => super::ui::focus_ring(button, true, palette),
+        Role::Destructive => {
+            super::ui::refuse_key_repeat(super::ui::focus_ring(button, true, palette))
+        }
+    }
 }
 
 /// A button of a sheet's footer, whose content the caller adds: the primary one or a secondary one.

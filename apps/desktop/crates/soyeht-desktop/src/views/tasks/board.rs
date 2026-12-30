@@ -3,11 +3,15 @@
 
 use super::chips::{
     CARD_GLYPH, comment_count, count_pill, muted_mono, owner_chip, priority_tag, status_row,
-    tab_stop, task_title,
+    task_title,
 };
 use crate::{
     theme::{Palette, layout, pane_interior, space, type_scale},
-    views::{ground::Ground, prelude::*, ui::fade_frame},
+    views::{
+        ground::Ground,
+        prelude::*,
+        ui::{fade_frame, tab_stop},
+    },
 };
 use gpui::{AppContext, Render, Window};
 use soyeht_client::tasks::{self};
@@ -181,7 +185,8 @@ impl Workbench {
                     .children(comments.map(|count| comment_count(count, palette))),
             )
             .when(selected, |card| card.bg(rgb(palette.well)));
-        tab_stop(card, !self.tasks_ui.form_shown(), palette).into_any_element()
+        let reachable = !self.tasks_ui.form_shown() && !self.stage_covered();
+        tab_stop(card, reachable, palette).into_any_element()
     }
 
     /// The name of the pane that owns a task and how many comments it has when its detail was read.

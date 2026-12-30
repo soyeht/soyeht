@@ -1,11 +1,16 @@
 //! The detail of a task: a panel at the side of the surface with what the engine knows of it.
 
-use super::chips::{capsule, owner_chip, priority_chip, role_color, state_chip, tab_stop};
+use super::chips::{capsule, owner_chip, priority_chip, role_color, state_chip};
 use crate::{
     neo::{self, Float},
     theme::{Palette, desktop, layout, menu, pane_interior, radius, space, type_scale},
     views::{
-        controls::flat_block, form_fields::single_line, menus, prelude::*, sheet, ui::pressable,
+        controls::flat_block,
+        form_fields::single_line,
+        menus,
+        prelude::*,
+        sheet,
+        ui::{pressable, tab_stop},
     },
 };
 use soyeht_client::{Connection, tasks};
@@ -121,6 +126,11 @@ impl Workbench {
         self.state.connection == Connection::Connected
     }
 
+    /// Whether the detail panel's controls are reachable by Tab.
+    fn detail_reachable(&self) -> bool {
+        !self.tasks_ui.form_shown() && !self.stage_covered()
+    }
+
     fn task_content(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let detail = self.state.task_detail(&task.workspace_id, &task.task_id);
         let head = self.task_head(task, palette, cx);
@@ -160,6 +170,7 @@ impl Workbench {
                 let key = (task.workspace_id.clone(), task.task_id.clone());
                 let button = pressable(
                     sheet::button(palette, id("task-detail-unblock", &task.task_id), false)
+                        .tab_stop(self.detail_reachable())
                         .debug_selector(|| "task-detail-unblock".to_owned())
                         .child("Unblock"),
                     self.may_change(task),
@@ -203,6 +214,7 @@ impl Workbench {
                     .is_dispatching(&task.workspace_id, &task.task_id);
             pressable(
                 sheet::button(palette, id("task-detail-dispatch", &task.task_id), true)
+                    .tab_stop(self.detail_reachable())
                     .child(icon(Icon::Send, desktop::INLINE_GLYPH, palette.face))
                     .child("Dispatch to pane"),
                 enabled,
@@ -275,7 +287,7 @@ impl Workbench {
             Icon::ChevronDown
         };
         let chip = state_chip(&task.state, palette).id(id("task-state-chip", &task.task_id));
-        let chip = tab_stop(chip, !self.tasks_ui.form_shown(), palette)
+        let chip = tab_stop(chip, self.detail_reachable(), palette)
             .flex()
             .flex_row()
             .items_center()
@@ -303,7 +315,7 @@ impl Workbench {
                 let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
                 let row = tab_stop(
                     menus::item(palette, choice.title, choice.title),
-                    enabled,
+                    enabled && !self.stage_covered(),
                     palette,
                 )
                 .when(!enabled, |item| {
@@ -340,11 +352,9 @@ impl Workbench {
                 .border_color(rgb(palette.well))
                 .child(grow().child(single_line(palette, &field, cx)))
                 .child(pressable(
-                    sheet::button(palette, "task-comment-send".into(), true).child(icon(
-                        Icon::Send,
-                        desktop::INLINE_GLYPH,
-                        palette.face,
-                    )),
+                    sheet::button(palette, "task-comment-send".into(), true)
+                        .tab_stop(self.detail_reachable())
+                        .child(icon(Icon::Send, desktop::INLINE_GLYPH, palette.face)),
                     can_send,
                     cx,
                     |this, cx| this.submit_task_comment(cx),
