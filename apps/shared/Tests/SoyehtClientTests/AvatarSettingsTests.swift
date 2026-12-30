@@ -19,18 +19,19 @@ private struct Echo: SpeechSynthesizing {
 
 private func provider(
   _ id: String, installed: Bool? = nil, cloud: CloudProviderInfo? = nil,
-  commercialUse: Bool = true, availability: DictationAvailability = .available
+  commercialUse: Bool = true, availability: DictationAvailability = .available,
+  voices: [SpeechVoice]? = nil
 ) -> SpeechSynthesisProvider {
-  SpeechSynthesisProvider(
+  let list =
+    voices ?? [
+      SpeechVoice(id: "\(id)-1", name: "One", language: "en-US"),
+      SpeechVoice(id: "\(id)-2", name: "Two", language: "pt-BR"),
+    ]
+  return SpeechSynthesisProvider(
     id: id, name: "Voice \(id)", summary: "Speaks as \(id)",
     platforms: Set(DictationPlatform.allCases),
     license: ProviderLicense(name: "Terms of \(id)", commercialUse: commercialUse),
-    voices: {
-      [
-        SpeechVoice(id: "\(id)-1", name: "One", language: "en-US"),
-        SpeechVoice(id: "\(id)-2", name: "Two", language: "pt-BR"),
-      ]
-    },
+    voices: { list },
     model: installed.map { flag in
       DictationModelInfo(
         sizeDescription: "about 9 MB", licenseName: "Terms of \(id)", install: { _ in },
@@ -69,6 +70,7 @@ private func binding(
   var refuseAssign: ClientFailure?
   var refuseRename: ClientFailure?
   var refuseCreate: ClientFailure?
+  var holdCreate: (() async -> Void)?
   var listed: AvatarListResult?
 }
 
@@ -115,6 +117,7 @@ private func binding(
             avatars: client.avatars.avatars,
             bindings: Array(client.avatars.bindings.values)))
       case .avatarCreate:
+        if let hold = calls.holdCreate { await hold() }
         if let refusal = calls.refuseCreate { throw refusal }
         return try .encoded(
           AvatarCreateResult(avatar: avatar("new", params["name"].string ?? "")))
@@ -536,4 +539,102 @@ private func binding(
   #expect(bench.model.intake.blocker == nil)
   bench.model.intake.name = overName
   #expect(bench.model.intake.blocker != nil)
+}
+
+@Test func mergingDropsDependentEditsWhenRemoteChangedTheirParent() {
+  var base = AvatarSettingsDraft()
+  base.harness = "claude"
+  base.model = "sonnet"
+  base.effort = "medium"
+  base.hearingProvider = "apple"
+  base.hearingLanguage = "en-US"
+  base.voiceProvider = "local"
+  base.voiceId = "local-1"
+
+  let cases:
+    [(
+      name: String, local: (inout AvatarSettingsDraft) -> Void,
+      remote: (inout AvatarSettingsDraft) -> Void
+    )] = [
+      (
+        "harness",
+        {
+          $0.model = "opus"
+          $0.effort = "high"
+        },
+        {
+          $0.harness = "codex"
+          $0.model = "gpt"
+          $0.effort = "low"
+        }
+      ),
+      (
+        "hearing", { $0.hearingLanguage = "pt-BR" },
+        {
+          $0.hearingProvider = "whisper"
+          $0.hearingLanguage = "fr-FR"
+        }
+      ),
+      (
+        "voice", { $0.voiceId = "local-2" },
+        {
+          $0.voiceProvider = "cloud"
+          $0.voiceId = "cloud-1"
+        }
+      ),
+    ]
+
+  for entry in cases {
+    var local = base
+    entry.local(&local)
+    var remote = base
+    entry.remote(&remote)
+    #expect(local.merged(base: base, remote: remote) == remote, "\(entry.name): remote parent")
+    #expect(local.merged(base: base, remote: base) == local, "\(entry.name): same parent")
+  }
+}
+
+@MainActor @Test func aKnownVoiceProviderWithNoVoiceBlocksSaveWhileAnUnknownOneDoesNot() {
+  let emptyCloud = provider(
+    "empty.cloud",
+    cloud: CloudProviderInfo(host: "speech.example.com", sends: [.text], sentUnencrypted: false),
+    voices: [])
+  let bench = Bench(
+    bound: binding(),
+    voices: SpeechSynthesisRegistry(fallback: provider("local"), others: [emptyCloud]))
+  let model = bench.model
+  model.chooseVoiceProvider("empty.cloud")
+  #expect(model.voiceProviderId == "empty.cloud" && model.voiceId.isEmpty)
+  #expect(model.blocker == .voiceNotReady && !model.canSave)
+
+  var elsewhere = binding()
+  elsewhere.voice = AvatarVoice(providerId: "cloud.other", voiceId: "")
+  let otherBench = Bench(bound: elsewhere)
+  #expect(otherBench.model.blocker == nil)
+}
+
+@MainActor @Test func aSecondPictureIsIgnoredWhileTheFirstIsBeingAdded() async {
+  let bench = Bench()
+  let intake = bench.model.intake
+  await intake.choose(data: encodedImage(width: 40, height: 40), suggestedName: "First")
+  var started = false
+  var entered: CheckedContinuation<Void, Never>?
+  var release: CheckedContinuation<Void, Never>?
+  bench.calls.holdCreate = {
+    started = true
+    entered?.resume()
+    entered = nil
+    await withCheckedContinuation { release = $0 }
+  }
+  let adding = Task { await intake.add() }
+  if !started { await withCheckedContinuation { entered = $0 } }
+  #expect(intake.isWorking)
+
+  await intake.choose(data: encodedImage(width: 30, height: 30), suggestedName: "Second")
+  #expect(intake.isWorking && intake.name == "First" && intake.picture?.width == 40)
+
+  release?.resume()
+  let created = await adding.value
+  #expect(created?.name == "First")
+  #expect(!intake.isWorking && intake.picture == nil)
 }
