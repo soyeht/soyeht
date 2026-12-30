@@ -100,7 +100,10 @@ fn a_returned_review_names_why_the_reviewer_stopped_and_an_approved_one_does_not
 
 #[test]
 fn closing_or_losing_the_reviewer_pane_explains_why_the_review_returned() {
-    use super::{CompletionProposal, ReviewStage, tests::seed_review};
+    use super::{
+        ReviewStage,
+        tests::{proposal, seed_review},
+    };
     use crate::{
         ports::StorePort,
         test_panes::{core_with_workspace, insert_agent_pane},
@@ -112,11 +115,6 @@ fn closing_or_losing_the_reviewer_pane_explains_why_the_review_returned() {
     for pane in ["pane-1", "rev"] {
         insert_agent_pane(&mut core, &directory, pane, "ws");
     }
-    let proposal = Some(CompletionProposal {
-        summary: "done".into(),
-        contract_changes: Vec::new(),
-        out_of_scope_edits: Vec::new(),
-    });
     StorePort::mutate(&mut core.store, "test", "rev-closed", "seed", |change| {
         seed_review(
             change,
@@ -125,7 +123,7 @@ fn closing_or_losing_the_reviewer_pane_explains_why_the_review_returned() {
             "pane-1",
             ReviewStage::PromptAccepted,
             Vec::new(),
-            proposal,
+            proposal(),
         );
         Ok((json!({}), Vec::new()))
     })
@@ -148,5 +146,89 @@ fn closing_or_losing_the_reviewer_pane_explains_why_the_review_returned() {
         Some("its pane was closed")
     );
     assert_eq!(core.reviewer_stopped("pane-1"), None);
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn the_review_of_a_task_whose_pane_closed_still_ends() {
+    use super::{
+        ReviewCheckpoint, ReviewStage,
+        tests::{proposal, seed_review},
+    };
+    use crate::{
+        ports::StorePort,
+        tasks::{
+            apply_owner_loss,
+            revision::{ChangedSurface, SurfaceKind},
+            rules::tests::{attempt_fixture, task_fixture},
+        },
+        test_panes::{core_with_workspace, insert_agent_pane},
+    };
+    use serde_json::json;
+    use soyeht_protocol::{AttemptResult, TaskState};
+    use soyeht_store::tasks::TaskReviewRecord;
+
+    let (mut core, directory) = core_with_workspace("ws");
+    for pane in ["pane-1", "rev"] {
+        insert_agent_pane(&mut core, &directory, pane, "ws");
+    }
+    let surface = ChangedSurface {
+        path: "src/lib.rs".into(),
+        name: "f".into(),
+        kind: SurfaceKind::PublicFunction,
+        patch: "+x".into(),
+    };
+    StorePort::mutate(&mut core.store, "test", "unowned-rev", "seed", |change| {
+        for (id, surfaces, completion) in [
+            ("A-1", Vec::new(), proposal()),
+            ("A-2", vec![surface], proposal()),
+            ("A-3", Vec::new(), None),
+        ] {
+            seed_review(
+                change,
+                id,
+                TaskState::InReview,
+                "pane-1",
+                ReviewStage::Classified,
+                surfaces,
+                completion,
+            );
+            let mut task = task_fixture(TaskState::InReview);
+            task.workspace_id = "ws".into();
+            task.task_id = id.into();
+            task.race_id = Some("race-1".into());
+            let lost = apply_owner_loss(&task).unwrap();
+            change.replace_task(&lost, task.version)?;
+            let mut attempt = attempt_fixture(&task);
+            attempt.end = Some("then".into());
+            attempt.result = Some(AttemptResult::Returned);
+            change.replace_attempt("ws", id, &attempt)?;
+        }
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+
+    core.advance_task_reviews().unwrap();
+
+    let approved = core.store.task("ws", "A-1").unwrap().unwrap();
+    assert_eq!(approved.state, TaskState::Completed);
+    let returned = core.store.task("ws", "A-2").unwrap().unwrap();
+    assert_eq!(returned.state, TaskState::Todo);
+    assert_eq!(returned.race_id, None);
+    assert_eq!(returned.review_badge, None);
+    assert_eq!(
+        core.store
+            .task_comments("ws", "A-2", None, 10)
+            .unwrap()
+            .len(),
+        1
+    );
+    let no_proposal = core.store.task("ws", "A-3").unwrap().unwrap();
+    assert_eq!(no_proposal.state, TaskState::InReview);
+    for id in ["A-1", "A-2", "A-3"] {
+        let rec: TaskReviewRecord<ReviewCheckpoint> =
+            core.store.task_review("ws", id, 2).unwrap().unwrap();
+        assert_eq!(rec.stage, ReviewStage::Resolved, "{id}");
+    }
     crate::test_paths::remove_after(core, directory);
 }

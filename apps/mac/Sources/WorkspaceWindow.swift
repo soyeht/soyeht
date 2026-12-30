@@ -324,10 +324,12 @@ struct WorkspaceWindow: View {
       dropNewPane()
       client.leaveWorkspace(workspaceId)
     }
+    let landed = selectedTaskWorkspaceId
     Task { @MainActor in
       let closed = await client.closeWorkspaceReportingFailure(
         workspaceId, answered: question)
-      if !closed, wasSelected, client.workspaces.contains(where: { $0.workspaceId == workspaceId })
+      if !closed, wasSelected, selectedTaskWorkspaceId == landed,
+        client.workspaces.contains(where: { $0.workspaceId == workspaceId })
       {
         selectWorkspace(workspaceId)
       }
@@ -754,15 +756,7 @@ private struct EmptyWorkspaceView: View {
   }
 }
 
-/// What the person chose to close, with the question they were asked: their answer is to that one,
-/// whatever became of the pane while they read it.
-private struct AskedClose {
-  let id: String
-  let question: CloseConfirmation
-}
-
-/// The question a person answers before a pane or a workspace they chose to close goes. It can
-/// also go by itself, and `PendingClose` says what the close becomes then.
+/// The question a person answers before a pane or a workspace they chose to close goes.
 private struct CloseQuestion: ViewModifier {
   @Binding var asked: AskedClose?
   let now: PendingClose?
@@ -775,11 +769,7 @@ private struct CloseQuestion: ViewModifier {
         asked = nil
         if answer == .confirm, let answered { close(answered.id, answered.question) }
       }
-      .onChange(of: now) { _, now in
-        var id = asked?.id
-        now?.settle(&id) { close($0, nil) }
-        if id == nil { asked = nil }
-      }
+      .settlesClose($asked, now: now, close: close)
   }
 }
 

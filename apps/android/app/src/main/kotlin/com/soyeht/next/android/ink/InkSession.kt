@@ -55,6 +55,11 @@ class InkSession(private val unit: Float) {
         }
     }
 
+    /** Puts [strokes] back before any written since, when a reading failed. */
+    internal fun restore(strokes: List<InkStroke>) {
+        written.addAll(0, strokes)
+    }
+
     /** The writing is handed over (recognized or dropped): the session is empty again. */
     fun clear() = written.clear()
 

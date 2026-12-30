@@ -248,25 +248,42 @@ pub(super) fn record(
     } else {
         None
     };
-    let saved_checkpoint = checkpoint.clone();
+    persist_worktree_checkpoint(
+        core,
+        workspace,
+        task_id,
+        "task-worktree-recorded",
+        updated_task,
+        checkpoint.as_ref(),
+    )?;
+    Ok(Ok(checkpoint))
+}
+
+pub(super) fn persist_worktree_checkpoint(
+    core: &mut Core,
+    workspace: &str,
+    task_id: &str,
+    action: &str,
+    updated_task: Option<(u32, Task)>,
+    checkpoint: Option<&DispatchCheckpoint>,
+) -> Result<()> {
     let mutation = StorePort::mutate(
         &mut core.store,
         "engine-dispatch",
         &Uuid::new_v4().to_string(),
-        "task-worktree-recorded",
+        action,
         |change| {
             let mut published = Vec::new();
             if let Some((expected_version, updated)) = &updated_task {
                 change.replace_task(updated, *expected_version)?;
                 published.push(events::updated(updated));
             }
-            if let Some(checkpoint) = &saved_checkpoint {
+            if let Some(checkpoint) = checkpoint {
                 change.save_dispatch_checkpoint(workspace, task_id, checkpoint)?;
             }
             Ok((json!({}), published))
         },
     )
     .map_err(errors::storage)?;
-    core.publish(&mutation.events)?;
-    Ok(Ok(checkpoint))
+    core.publish(&mutation.events)
 }
