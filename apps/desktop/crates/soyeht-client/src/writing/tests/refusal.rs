@@ -216,3 +216,12 @@ fn no_count_of_the_engines_is_shown_beside_an_edit_that_was_dropped() {
     let asked = state.writing_tick(Instant::now());
     assert!(sent_writing(&asked).is_empty(), "{asked:?}");
 }
+
+#[test]
+fn a_refused_write_in_a_writing_pane_drops_a_waiting_undo() {
+    let mut state = typed_hello();
+    assert!(sent_replays(&state.writing_replay("p1", false)).is_empty());
+    let effects = refused(&mut state, Because::Other);
+    assert!(sent_replays(&effects).is_empty(), "{effects:?}");
+    assert!(!state.editors.file_of_pane("p1").unwrap().is_landing());
+}

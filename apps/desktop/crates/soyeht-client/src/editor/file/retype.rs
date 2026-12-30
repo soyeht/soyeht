@@ -72,6 +72,10 @@ impl EditorFile {
         };
         let before = document::text_of(page);
         let Some(change) = document::change_between(&before, after, 0) else {
+            self.selection = Selection::selecting(
+                document::position_of(after, 0, selection.0),
+                document::position_of(after, 0, selection.1),
+            );
             return Ok(Vec::new());
         };
         if !self.takes_keys() {
@@ -84,6 +88,9 @@ impl EditorFile {
             } else {
                 Self::CHOOSING
             });
+        }
+        if self.is_landing() {
+            return Err(Self::REREADING);
         }
         self.writing = true;
         self.closes.typed();
@@ -113,6 +120,7 @@ impl EditorFile {
             }],
         };
         let effects = self.edit(&plan);
+        self.reveal = false;
         self.selection = Selection::selecting(
             document::position_of(after, 0, selection.0),
             document::position_of(after, 0, selection.1),
@@ -120,11 +128,31 @@ impl EditorFile {
         Ok(effects)
     }
 
+    /// Undoes or redoes a writing document's edit through the engine, waiting for any edits still
+    /// on their way.
+    pub fn replay_writing(&mut self, redo: bool) -> Vec<Effect> {
+        if self.compare.is_some()
+            || self.text_may_be_replaced()
+            || self.page.is_none()
+            || self.why_not_editable().is_some()
+        {
+            return Vec::new();
+        }
+        if self.awaited.is_some() {
+            return self.key_refused();
+        }
+        if !self.takes_keys() {
+            return Vec::new();
+        }
+        self.writing = true;
+        self.act(super::Action::Replay { redo })
+    }
+
     /// Formats the part of the text the engine is told of, once the edits before it have arrived.
     pub fn format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
         // Nothing is formatted while the choice may replace the text the range is of, or while
         // the disk text is shown in its place.
-        if self.compare.is_some() || self.text_may_be_replaced() {
+        if self.compare.is_some() || self.text_may_be_replaced() || self.is_landing() {
             return Vec::new();
         }
         // A writing pane that waits for its page says why, if it has a reason to; a paused one

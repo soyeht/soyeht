@@ -102,3 +102,21 @@ fn a_writing_document_drops_what_is_refused_when_no_quit_is_decided() {
     refuse(&mut state);
     assert_eq!(state.editors.unsent(), Vec::new());
 }
+
+#[test]
+fn a_cancelled_quit_after_a_refused_writing_write_does_not_leave_an_undo_waiting() {
+    let mut state = typed("writing");
+    assert!(state.writing_replay("e1", false).is_empty());
+    assert!(state.editors.file_of_pane("e1").unwrap().is_landing());
+    state.editors.send_for_quit();
+    refuse(&mut state);
+    state.editors.end_quit();
+    assert!(!state.editors.file_of_pane("e1").unwrap().is_landing());
+    assert_eq!(writes(&retyped(&mut state, "yxab")), 1);
+    let effects = answer(&mut state, written("main", "e1", 2, 1));
+    assert!(
+        !sent(&effects)
+            .iter()
+            .any(|command| matches!(command, EditorCommand::Replay { .. }))
+    );
+}

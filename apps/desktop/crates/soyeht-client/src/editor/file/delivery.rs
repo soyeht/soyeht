@@ -171,6 +171,7 @@ impl EditorFile {
             let drops = self.writing && *because != Because::FileChanged;
             if drops && self.quitting {
                 self.kept = Some(reason.to_owned());
+                self.give_up_commands();
                 return (Some(Ended::Refused), Vec::new());
             }
             if drops {
@@ -183,6 +184,9 @@ impl EditorFile {
         }
         let mut effects = Vec::new();
         effects.extend(self.give_up_commands().then(|| self.not_done_line()));
+        if *why == Unsent::Disconnected {
+            self.abandoned = false;
+        }
         self.search_held();
         effects.extend(match why {
             Unsent::Late => self.send_after(RETRY),
@@ -219,7 +223,10 @@ impl EditorFile {
         self.deferred.retain(|step| {
             !matches!(
                 step,
-                Deferred::Reload | Deferred::Keep { .. } | Deferred::Format { .. }
+                Deferred::Reload
+                    | Deferred::Replay { .. }
+                    | Deferred::Keep { .. }
+                    | Deferred::Format { .. }
             )
         });
         let mut effects = self.settled();
@@ -233,12 +240,11 @@ impl EditorFile {
         self.pending = None;
         self.replaying = false;
         self.abandon();
-        let mut effects = if self.has_unsent() {
-            Vec::new()
-        } else {
-            self.settled()
-        };
-        effects.extend(self.reload());
+        if self.has_unsent() {
+            return self.reload();
+        }
+        let mut effects = self.settled();
+        effects.extend(self.reread());
         effects
     }
 
@@ -251,8 +257,13 @@ impl EditorFile {
             self.search_held();
         }
         self.queue.stop();
+        self.reading = None;
+        self.pending = None;
+        self.replaying = false;
+        self.abandon();
         self.abandon_choice();
         let gave_up = self.give_up_commands();
+        self.abandoned = false;
         self.discard_not_loaded();
         gave_up
     }

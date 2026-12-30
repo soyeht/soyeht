@@ -13,9 +13,10 @@ use crate::{
 };
 use gpui::{AppContext, Context, Entity, FocusHandle, Focusable};
 use soyeht_client::Effect;
+use soyeht_client::editor::EditorFile;
 use soyeht_client::state::{Companion, problem::kind};
 use soyeht_client::writing::{
-    document::line_start,
+    document::{line_start, offset_of},
     presentation::{self, Show, ShowInput},
     rules::DocumentDraft,
     screenplay::return_advances,
@@ -67,10 +68,22 @@ impl Workbench {
                 this.writing_edited(&owner, cx);
             }
             // The source of a slide is Markdown but has no toolbar or format keys, as on the Mac.
-            ProseEvent::Format(_) if kind == Some(WritingKind::Presentation) => {}
-            ProseEvent::Format(kind) => this.format_selection(&owner, kind.clone(), cx),
-            ProseEvent::Save => this.save_pane_file(&owner, cx),
-            ProseEvent::Advance { tab } => this.screenplay_advance(&owner, *tab, cx),
+            ProseEvent::Format(_) if kind == Some(WritingKind::Presentation) => {
+                this.sync_held(&owner, false, cx);
+            }
+            ProseEvent::Format(kind) => {
+                this.format_selection(&owner, kind.clone(), cx);
+                this.sync_held(&owner, false, cx);
+            }
+            ProseEvent::Save => {
+                this.save_pane_file(&owner, cx);
+                this.sync_held(&owner, false, cx);
+            }
+            ProseEvent::Replay { redo } => this.writing_replay(&owner, *redo, cx),
+            ProseEvent::Advance { tab } => {
+                this.screenplay_advance(&owner, *tab, cx);
+                this.sync_held(&owner, false, cx);
+            }
             ProseEvent::Refused => this.writing_key_refused(&owner, cx),
             ProseEvent::Keep if this.asks_to_discard(&owner) => this.keep_refused_text(&owner, cx),
             ProseEvent::Keep => this.writing_key_refused(&owner, cx),
@@ -137,12 +150,52 @@ impl Workbench {
             Err(reason) => {
                 // What the engine would refuse is not kept: the field shows the document again.
                 self.state.report(kind::WRITING_EDIT_REFUSED, reason);
-                self.sync_writing_field(pane_id, cx);
+                self.load_writing_field(pane_id, cx);
                 false
             }
         };
         cx.notify();
         accepted
+    }
+
+    fn existing_writing_field(&self, pane_id: &str) -> Option<Entity<ComposerField>> {
+        self.panes
+            .get(pane_id)
+            .and_then(|pane| pane.writing.field.as_ref())
+            .cloned()
+    }
+
+    /// Updates whether the writing field holds input or releases what it held.
+    fn sync_held(&self, pane_id: &str, hold_if_landing: bool, cx: &mut Context<Self>) {
+        let Some(field) = self.existing_writing_field(pane_id) else {
+            return;
+        };
+        let landing = self
+            .state
+            .editors
+            .file_of_pane(pane_id)
+            .is_some_and(EditorFile::is_landing);
+        if landing {
+            if hold_if_landing {
+                field.update(cx, |field, _| field.set_holding(true));
+            }
+        } else if field.read(cx).needs_release() {
+            field.update(cx, |field, cx| field.release_held(cx));
+        }
+    }
+
+    /// Undoes or redoes a writing document's edit through the engine.
+    fn writing_replay(&mut self, pane_id: &str, redo: bool, cx: &mut Context<Self>) {
+        if self
+            .existing_writing_field(pane_id)
+            .is_some_and(|field| field.read(cx).draft().is_composing())
+        {
+            return;
+        }
+        let effects = self.state.writing_replay(pane_id, redo);
+        self.run_effects(effects);
+        self.sync_held(pane_id, true, cx);
+        cx.notify();
     }
 
     /// A key was pressed in the field while it takes none.
@@ -226,17 +279,41 @@ impl Workbench {
         true
     }
 
+    /// Loads the page's text into the field when it holds another or the caret moved, without
+    /// playing held input.
+    fn load_writing_field(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        let field = self.writing_field(cx, pane_id);
+        let held = field.read(cx).draft().text().to_owned();
+        if let Some((text, moved)) = self.state.writing_page_to_load(pane_id, &held) {
+            let caret = moved
+                .then(|| self.state.editors.file_of_pane(pane_id))
+                .flatten()
+                .map(|file| offset_of(&text, 0, &file.selection.head));
+            field.update(cx, |field, cx| field.load(&text, caret, cx));
+        }
+    }
+
     /// Makes the field hold the text of the page, when it holds another: the engine changed it
     /// (an agent, a format, another client), or an edit was refused.
     pub(crate) fn sync_writing_field(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        self.load_writing_field(pane_id, cx);
         let field = self.writing_field(cx, pane_id);
-        let held = field.read(cx).draft().text().to_owned();
-        if let Some(text) = self.state.writing_page_to_load(pane_id, &held) {
-            field.update(cx, |field, cx| field.load(&text, cx));
-        }
-        let file = self.state.editors.file_of_pane(pane_id);
-        let locked = file.is_some_and(|file| !file.takes_keys());
-        field.update(cx, |field, _| field.set_locked(locked));
+        let (locked, landing, abandoned) = match self.state.editors.file_of_pane_mut(pane_id) {
+            Some(file) => (!file.takes_keys(), file.is_landing(), file.take_abandoned()),
+            None => (false, false, false),
+        };
+        field.update(cx, |field, cx| {
+            field.set_locked(locked);
+            if abandoned {
+                field.drop_held();
+            }
+            if landing && !locked {
+                // The page on its way takes the place of the text: what is typed now waits.
+                field.set_holding(true);
+            } else if !landing && field.needs_release() {
+                field.release_held(cx);
+            }
+        });
     }
 
     /// Return or Tab in the page of a screenplay: the line stays and the next element starts
@@ -489,281 +566,4 @@ impl Workbench {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use crate::workbench::{Workbench, machines::testing};
-    use gpui::{Entity, TestAppContext, VisualTestContext};
-    use serde_json::json;
-    use soyeht_client::{
-        Command, Event, Snapshot,
-        editor::{Because, EditorEvent, Failure, Unsent},
-        writing::{Command as WritingCommand, WritingEvent, presentation::ShowInput},
-    };
-    use soyeht_protocol::{PaneMode, ScreenplayElementKind, WritingFormatKind, WritingSection};
-
-    /// The engine refused a change of file `f`: it changed on the disk.
-    pub(crate) fn refused_write() -> Event {
-        Event::Editor(EditorEvent::Failed(Failure::Write {
-            file_id: "f".into(),
-            send: 1,
-            why: Unsent::Refused(Because::FileChanged),
-            reason: "No.".into(),
-        }))
-    }
-
-    fn file_json(path: &str, lines: u32) -> serde_json::Value {
-        json!({
-            "fileId": "f", "paneId": "t", "workspaceId": "w", "path": path,
-            "language": "markdown", "revision": "1", "diskRevision": "1", "lineCount": lines,
-            "byteCount": "2", "dirty": false, "conflicted": false, "watching": true
-        })
-    }
-
-    /// A window with a writing pane `t` of `kind` (`"text"`, `"screenplay"`, `"presentation"`)
-    /// showing `lines`, its field with the keyboard.
-    fn open_writing<'a>(
-        cx: &'a mut TestAppContext,
-        kind: &str,
-        lines: &[&str],
-        total_lines: u32,
-        with_other_pane: bool,
-    ) -> (Entity<Workbench>, &'a mut VisualTestContext) {
-        let (section, path) = match kind {
-            "screenplay" => ("screenplays", "screenplays/script.fountain"),
-            "presentation" => ("presentations", "presentations/deck.md"),
-            _ => ("texts", "texts/essay.md"),
-        };
-        let doc_file = file_json(path, total_lines);
-        let workbench = testing::window(cx, false);
-        workbench.update(cx, |this, cx| {
-            let mut snapshot = testing::snapshot("writing");
-            snapshot.panes[0].writing_kind = Some(testing::typed(json!(kind)));
-            if with_other_pane {
-                let mut other = snapshot.panes[0].clone();
-                other.pane_id = "other".into();
-                other.mode = PaneMode::Terminal;
-                other.writing_kind = None;
-                snapshot.panes.push(other);
-            }
-            let connected = Event::Connected(Snapshot {
-                files: vec![testing::typed(doc_file.clone())],
-                writing: vec![testing::typed(json!({
-                    "file": doc_file, "kind": kind, "section": section, "sidecarRevision": "1",
-                    "font": "reading_serif", "focusMode": false, "fullWidth": false
-                }))],
-                ..snapshot
-            });
-            let page_lines: Vec<serde_json::Value> = lines
-                .iter()
-                .enumerate()
-                .map(|(at, text)| json!({ "line": at, "text": text, "highlights": [] }))
-                .collect();
-            let page = Event::Editor(EditorEvent::Page(Box::new(testing::typed(json!({
-                "file": doc_file, "source": "buffer",
-                "fromLine": 0, "toLine": lines.len(), "lines": page_lines
-            })))));
-            testing::tell(this, vec![connected, page], cx);
-        });
-        let window = testing::draw(cx, &workbench);
-        window.update(|window, cx| {
-            window.activate_window();
-            workbench.update(cx, |this, cx| {
-                let focus = this.writing_focus("t", cx).unwrap();
-                window.focus(&focus, cx);
-            });
-        });
-        window.run_until_parked();
-        (workbench, window)
-    }
-
-    /// A window with the writing pane `t` showing `ab`, its field with the keyboard.
-    fn writing(cx: &mut TestAppContext) -> (Entity<Workbench>, &mut VisualTestContext) {
-        open_writing(cx, "text", &["ab"], 1, false)
-    }
-
-    /// The text of the field, and whether the question of a discard is on screen (`None` when
-    /// typing is not paused).
-    fn held(
-        window: &mut VisualTestContext,
-        workbench: &Entity<Workbench>,
-    ) -> (String, Option<bool>) {
-        window.run_until_parked();
-        workbench.update(window, |this, cx| {
-            let field = this.writing_field(cx, "t");
-            let text = field.read(cx).draft().text().to_owned();
-            let file = this.state.editors.file_of_pane("t").unwrap();
-            (text, file.paused().map(|paused| paused.asks))
-        })
-    }
-
-    #[gpui::test]
-    fn a_paused_writing_pane_keeps_its_text_through_every_key_that_would_edit(
-        cx: &mut TestAppContext,
-    ) {
-        let (workbench, window) = writing(cx);
-        window.simulate_keystrokes("secondary-a");
-        window.run_until_parked();
-        assert!(window.debug_bounds("writing-toolbar").is_some());
-        window.simulate_input("x");
-        let typed = held(window, &workbench);
-        assert_eq!(typed.1, None);
-        assert!(typed.0.contains('x'), "{typed:?}");
-        workbench.update(window, |this, cx| {
-            testing::tell(this, vec![refused_write()], cx);
-        });
-        let paused = (typed.0.clone(), Some(false));
-        assert_eq!(held(window, &workbench), paused);
-        assert!(window.debug_bounds("paused-line").is_some());
-        window.simulate_keystrokes("secondary-a");
-        workbench.update(window, |this, cx| {
-            this.format_selection("t", WritingFormatKind::Bold, cx);
-            let field = this.writing_field(cx, "t");
-            assert!(field.read(cx).draft().has_selection());
-        });
-        window.run_until_parked();
-        assert!(window.debug_bounds("writing-toolbar").is_none());
-        window.simulate_input("y");
-        window.simulate_keystrokes("enter tab shift-tab backspace delete ctrl-z ctrl-x");
-        assert_eq!(held(window, &workbench), paused);
-        window.simulate_keystrokes("ctrl-shift-backspace");
-        assert_eq!(held(window, &workbench), (typed.0.clone(), Some(true)));
-        window.simulate_keystrokes("escape");
-        assert_eq!(held(window, &workbench), paused);
-    }
-
-    #[gpui::test]
-    fn screenplay_tab_to_parenthetical_places_caret_inside_parens(cx: &mut TestAppContext) {
-        let (workbench, window) = open_writing(cx, "screenplay", &["Hello there."], 1, false);
-        workbench.update(window, |this, cx| {
-            this.state
-                .writings
-                .assume("t", 0, ScreenplayElementKind::Dialogue);
-            let field = this.writing_field(cx, "t");
-            field.update(cx, |field, cx| field.place_caret("Hello there.".len(), cx));
-        });
-        window.simulate_keystrokes("tab");
-        window.simulate_input("whispering");
-        assert_eq!(held(window, &workbench).0, "Hello there.\n\n(whispering)");
-    }
-
-    #[gpui::test]
-    fn screenplay_tab_over_selection_advances_the_line_of_its_start(cx: &mut TestAppContext) {
-        let (workbench, window) =
-            open_writing(cx, "screenplay", &["INT. ROOM - DAY", "", "@ANA"], 3, false);
-        workbench.update(window, |this, cx| {
-            this.state
-                .writings
-                .assume("t", 0, ScreenplayElementKind::SceneHeading);
-            this.state
-                .writings
-                .assume("t", 2, ScreenplayElementKind::Character);
-            let field = this.writing_field(cx, "t");
-            field.update(cx, |field, cx| field.place_caret(0, cx));
-        });
-        window.simulate_keystrokes("shift-down shift-down shift-right shift-right");
-        workbench.update(window, |this, cx| {
-            let field = this.writing_field(cx, "t");
-            let (anchor, caret) = field.read(cx).selection_ends();
-            assert_eq!(anchor, 0);
-            assert!(caret > "INT. ROOM - DAY\n\n".len());
-        });
-        window.simulate_keystrokes("tab");
-        assert_eq!(held(window, &workbench).0, "INT. ROOM - DAY\n\n\n\n@ANA");
-    }
-
-    #[gpui::test]
-    fn screenplay_enter_splits_a_line_and_replaces_a_selection(cx: &mut TestAppContext) {
-        let (workbench, window) = open_writing(cx, "screenplay", &["first", "second"], 2, false);
-        workbench.update(window, |this, cx| {
-            let field = this.writing_field(cx, "t");
-            field.update(cx, |field, cx| field.place_caret("fir".len(), cx));
-        });
-        window.simulate_keystrokes("enter");
-        assert_eq!(held(window, &workbench).0, "fir\nst\nsecond");
-        window.simulate_keystrokes("secondary-a enter");
-        assert_eq!(held(window, &workbench).0, "\n");
-    }
-
-    #[gpui::test]
-    fn screenplay_refused_advance_keeps_original_element_kind(cx: &mut TestAppContext) {
-        let (workbench, window) = open_writing(cx, "screenplay", &["INT. ROOM"], 5000, false);
-        workbench.update(window, |this, cx| {
-            this.state
-                .writings
-                .assume("t", 0, ScreenplayElementKind::SceneHeading);
-            let field = this.writing_field(cx, "t");
-            field.update(cx, |field, cx| field.load("INT. ROOM", cx));
-            field.update(cx, |field, cx| field.place_caret("INT. ROOM".len(), cx));
-            this.screenplay_advance("t", false, cx);
-            assert_eq!(
-                this.state.writings.kind_at("t", 0),
-                Some(ScreenplayElementKind::SceneHeading)
-            );
-        });
-    }
-
-    #[gpui::test]
-    fn slide_show_leaves_command_shortcuts_unhandled_and_keeps_show_when_presenting_unfocused_pane(
-        cx: &mut TestAppContext,
-    ) {
-        let (workbench, window) =
-            open_writing(cx, "presentation", &["# One", "---", "# Two"], 3, true);
-        workbench.update(window, |this, cx| {
-            let doc_file = file_json("presentations/deck.md", 3);
-            let structure = Event::Writing(WritingEvent::Structure(Box::new(testing::typed(
-                json!({
-                    "document": {
-                        "file": doc_file, "kind": "presentation", "section": "presentations",
-                        "sidecarRevision": "1", "font": "reading_serif",
-                        "focusMode": false, "fullWidth": false
-                    },
-                    "slides": [
-                        {"index": 0, "startLine": 0, "endLine": 1, "heading": "One", "notes": "", "imagePaths": []},
-                        {"index": 1, "startLine": 2, "endLine": 3, "heading": "Two", "notes": "", "imagePaths": []}
-                    ],
-                    "scenes": [], "elements": [], "variants": [], "beats": [],
-                    "wordCount": 2, "truncated": false
-                }),
-            ))));
-            testing::tell(this, vec![structure], cx);
-            // Focus another pane, then click Present on the presentation pane.
-            this.state.focus_pane("other");
-            this.present("t", cx);
-        });
-        window.run_until_parked();
-        workbench.update(window, |this, cx| {
-            assert_eq!(
-                this.state.focused_pane().map(|pane| pane.pane_id.as_str()),
-                Some("t")
-            );
-            assert!(this.panes.of("t").writing.show.is_some());
-            assert!(!this.show_input("t", (ShowInput::Other, true), cx));
-            assert!(this.show_input("t", (ShowInput::RightArrow, false), cx));
-            assert!(this.show_input("t", (ShowInput::Escape, false), cx));
-            assert!(this.panes.of("t").writing.show.is_none());
-        });
-    }
-
-    #[gpui::test]
-    fn switching_workspace_on_a_section_place_loads_the_new_workspaces_list(
-        cx: &mut TestAppContext,
-    ) {
-        let (workbench, window) = writing(cx);
-        workbench.update(window, |this, cx| {
-            this.place_stage(&WritingSection::Texts, "w1", cx);
-            this.place_search(&WritingSection::Texts, cx);
-            this.place_new(&WritingSection::Texts, cx);
-            this.sent.clear();
-            this.place_stage(&WritingSection::Texts, "w2", cx);
-            assert!(this.places.of(&WritingSection::Texts).search.is_none());
-            assert!(this.places.of(&WritingSection::Texts).form.is_none());
-            assert!(this.sent.iter().any(|command| matches!(
-                command,
-                Command::Writing(WritingCommand::List {
-                    workspace_id,
-                    section: WritingSection::Texts,
-                    cursor: None,
-                }) if workspace_id == "w2"
-            )));
-        });
-    }
-}
+pub(crate) mod tests;
