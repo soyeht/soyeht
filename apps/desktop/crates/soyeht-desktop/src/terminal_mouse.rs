@@ -610,4 +610,43 @@ mod tests {
             assert_eq!(this.terminal_selection("t").as_deref(), Some("world"));
         });
     }
+
+    #[gpui::test]
+    fn hiding_the_pane_ends_a_selection_drag_and_stops_edge_scrolling(cx: &mut TestAppContext) {
+        let history: String = (0..40).map(|n| format!("line {n}\r\n")).collect();
+        let workbench = terminal(cx, &history);
+        let none = Modifiers::default();
+        let above = MouseMoveEvent {
+            position: point(px(5.0), px(-30.0)),
+            pressed_button: Some(MouseButton::Left),
+            modifiers: none,
+        };
+        workbench.update(cx, |this, cx| {
+            this.terminal_mouse_down("t", &down(MouseButton::Left, (10, 0), none), cx);
+            this.terminal_drag("t", &above, cx);
+        });
+        cx.run_until_parked();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        let before_hide = workbench.update(cx, |this, cx| {
+            assert!(this.panes.of("t").terminal.dragging);
+            let screen = this.state.screen("t").unwrap();
+            assert!(screen.scrolled_back());
+            let contents = screen.contents();
+            this.select_destination(crate::destination::Destination::Tasks, cx);
+            contents
+        });
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        cx.background_executor
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let this = workbench.read(cx);
+            assert!(!this.panes.get("t").unwrap().terminal.dragging);
+            assert_eq!(this.state.screen("t").unwrap().contents(), before_hide);
+        });
+    }
 }
