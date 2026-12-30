@@ -280,7 +280,11 @@ fn finish_read(core: &mut Core, move_id: &str, unchanged: Result<bool>) -> Resul
 /// under way in an engine that just started, so the carrier is told it is `prepared` again.
 pub(super) fn reconcile(core: &mut Core) -> Result<()> {
     let open = moves::open(&core.store).map_err(errors::storage)?;
-    let held = open.iter().map(|row| row.move_id.clone()).collect();
+    let held = open
+        .iter()
+        .filter(|row| row.state != MoveState::Committed)
+        .map(|row| row.move_id.clone())
+        .collect();
     let data = core.directory.clone();
     let before = std::time::SystemTime::now();
     core.spawn_background(
