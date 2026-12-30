@@ -58,6 +58,25 @@ fn urls_normalize_bare_hosts_and_keep_only_http_schemes() {
 }
 
 #[test]
+fn url_policy_opens_loopback_with_port_80_as_http() {
+    for (input, expected) in [
+        ("localhost:80", "http://localhost/"),
+        ("127.0.0.1:80", "http://127.0.0.1/"),
+        ("[::1]:80", "http://[::1]/"),
+        ("localhost:80/app", "http://localhost/app"),
+        ("localhost:443", "http://localhost:443/"),
+        ("localhost", "https://localhost/"),
+        ("example.com:80", "https://example.com:80/"),
+    ] {
+        assert_eq!(
+            NormalizedUrl::parse(input).unwrap().as_str(),
+            expected,
+            "{input}"
+        );
+    }
+}
+
+#[test]
 fn local_server_scan_is_machine_parsed_sorted_deduplicated_and_bounded() {
     let output = b"p20\0cnode\0n*:5173\0n127.0.0.1:5173\0p10\0cpython\0n[::1]:3000\0";
     let scan = LocalServerScan::parse(

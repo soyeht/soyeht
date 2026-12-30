@@ -205,6 +205,30 @@ func threeRefusalsInARowPauseThePane(changes: Int) async throws {
   #expect(engine.view?.takesEdits == false)
 }
 
+/// A read that cannot be shown keeps the queue's acknowledged edits so a later placing still
+/// compares the text the unacknowledged edit was typed on.
+@MainActor @Test func aRejectedReadKeepsAcknowledgedEditsForPlacing() async throws {
+  let engine = FakeFileEngine(lines: ["one", "two"])
+  try await engine.open()
+  engine.type("!", line: 0, column: 3)
+  await engine.client.settleEditorWrites("file-1")
+  engine.client.invalidateEditorRefresh("file-1")
+
+  engine.unreadableAnswer = ClientFailure.invalidFrame
+  engine.type("?", line: 0, column: 4)
+  await engine.client.settleEditorWrites("file-1")
+
+  engine.dirty = false
+  engine.changeOnDisk(["zero", "one!", "two"])
+  let read = try engine.page(from: 0, count: 10)
+  #expect(engine.client.pageKeepingEdits(read) == nil)
+
+  let queue = try #require(engine.client.editorWriteQueues["file-1"])
+  #expect(queue.acknowledged == 1)
+  let placed = try #require(queue.placed(on: read))
+  #expect(placed.queue.shown(in: read)?.lines.map(\.text) == ["zero", "one!?", "two"])
+}
+
 #if os(macOS)
   /// On a page of a longer file the lines outside it are not known: a line that looks like others is
   /// not taken for one of them.

@@ -15,9 +15,29 @@ extension FileDocument {
   /// Whether this document knows less of the disk than `held`. The engine only counts the disk
   /// version up, and answers a mutation sent again after a reconnect as it answered it first.
   func predates(_ held: FileDocument) -> Bool {
-    guard let mine = UInt64(diskRevision), let theirs = UInt64(held.diskRevision) else {
-      return false
-    }
-    return mine < theirs
+    revisionPredates(diskRevision, held.diskRevision)
   }
+}
+
+extension FileConflictEvent {
+  /// Whether this event is older than `held` or repeats a conflict `held` has already settled.
+  /// The engine moves `diskRevision` up when it records a new conflict, so equal revisions only
+  /// belong to the conflict `held` already shows.
+  func predates(_ held: FileDocument) -> Bool {
+    if revisionPredates(draftRevision, held.revision)
+      || revisionPredates(diskRevision, held.diskRevision)
+    {
+      return true
+    }
+    guard !held.conflicted,
+      let draft = UInt64(draftRevision), let heldDraft = UInt64(held.revision),
+      let disk = UInt64(diskRevision), let heldDisk = UInt64(held.diskRevision)
+    else { return false }
+    return draft == heldDraft && disk == heldDisk
+  }
+}
+
+private func revisionPredates(_ candidate: String, _ held: String) -> Bool {
+  guard let mine = UInt64(candidate), let theirs = UInt64(held) else { return false }
+  return mine < theirs
 }
