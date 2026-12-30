@@ -5,7 +5,7 @@ pub use super::controls::{
 };
 use super::ground::Ground;
 pub use super::hint::hint;
-pub use super::wheel::{PaneScroll, is_turn_down, keep_every_wheel};
+pub use super::wheel::{PaneScroll, is_turn_down};
 use crate::{
     assets::Icon,
     neo,
@@ -617,6 +617,8 @@ pub fn bounds_probe(report: impl Fn(Bounds<Pixels>, &mut App) + 'static) -> impl
         |_, (), _, _| {},
     )
     .absolute()
+    .top_0()
+    .left_0()
     .size_full()
 }
 
@@ -705,13 +707,11 @@ mod tests {
     /// scrolls with it. Only the files that are not panes may scroll down on their own.
     #[test]
     fn a_scroller_in_a_pane_goes_through_pane_scroll() {
-        // `permission.rs` scrolls both ways and keeps every turn with `keep_every_wheel`.
         // `tiles.rs` is the stage itself and `top_bar.rs` the workspace tabs; the sheets (the avatar
         // screen, `sheet.rs`, the trust question) are over the window, not in a pane.
-        const OUTSIDE_PANES: [&str; 14] = [
+        const OUTSIDE_PANES: [&str; 13] = [
             "views/ui.rs",
             "views/wheel.rs",
-            "views/permission.rs",
             "views/tiles.rs",
             "views/top_bar.rs",
             "views/preferences.rs",

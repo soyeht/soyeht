@@ -36,6 +36,8 @@ mod message_flow;
 mod move_cards;
 mod move_sheet;
 mod pane_questions;
+#[cfg(test)]
+mod small_card_tests;
 pub(crate) use conflict::{ConflictKeys, focus_conflict_choices, keyboard_button};
 pub(crate) use markdown::Replies;
 mod avatar_face;
