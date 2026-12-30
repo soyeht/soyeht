@@ -295,8 +295,15 @@ impl Core {
                 .ok_or_else(|| errors::internal("Missing pairing request"))?;
             let pending = self.pending_pair(id)?;
             self.require_begin_node(&pending, admitted)?;
+            if let Some(admitted) = admitted {
+                let own_device = pending.device.as_ref().map(|d| d.device_id.as_str());
+                pairing_gate::check_node_table(self, &admitted.node, own_device)?;
+            }
             self.pairing_client_mut(connection)?.pair_request = Some(id.into());
             return Ok(result);
+        }
+        if let Some(admitted) = admitted {
+            pairing_gate::check_node_table(self, &admitted.node, None)?;
         }
         let open = StorePort::active_pair_windows(&self.store, self.now_unix())
             .map_err(errors::storage)?;
@@ -424,13 +431,17 @@ impl Core {
         model::to_value(&proved)
     }
 
-    /// Records what a tailnet lookup changed and tells live clients when reachability moved.
-    /// Without a tailnet listener, pairing links fall back to the loopback address.
+    /// Records what a tailnet lookup changed and tells live clients when reachability moved or
+    /// the remote pairing address changed. Without a tailnet listener, pairing links fall back to
+    /// the loopback address.
     pub fn apply_tailnet(&mut self, update: TailnetUpdate, loopback: &str) -> Result<()> {
-        self.pairing.address = update
+        let address = update
             .pair_address
             .map_or_else(|| loopback.to_string(), |address| address.to_string());
-        if !self.host.reach(update.reachability) {
+        let address_changed = self.pairing.address != address;
+        self.pairing.address = address;
+        let reach_changed = self.host.reach(update.reachability);
+        if !reach_changed && !(address_changed && self.host.reachability().remote) {
             return Ok(());
         }
         self.transient_event(
@@ -582,5 +593,7 @@ mod devices;
 mod notice_tests;
 #[cfg(test)]
 mod peer_tests;
+#[cfg(test)]
+mod test_device;
 #[cfg(test)]
 mod tests;

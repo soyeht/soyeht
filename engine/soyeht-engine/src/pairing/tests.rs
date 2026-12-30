@@ -195,6 +195,12 @@ async fn tailnet_reachability_reaches_status_pairing_and_live_clients() {
     let tailnet: std::net::SocketAddr = "100.64.0.9:7777".parse().unwrap();
     core.apply_tailnet(update(network::reachable(), Some(tailnet)), &loopback)
         .unwrap();
+    let other_tailnet: std::net::SocketAddr = "100.64.0.10:7777".parse().unwrap();
+    core.apply_tailnet(update(network::reachable(), Some(other_tailnet)), &loopback)
+        .unwrap();
+    // The same address again with the same reachability publishes nothing.
+    core.apply_tailnet(update(network::reachable(), Some(other_tailnet)), &loopback)
+        .unwrap();
     let mut announced = vec![];
     while let Ok(Some(packet)) =
         tokio::time::timeout(std::time::Duration::from_millis(50), receiver.next())
@@ -212,6 +218,7 @@ async fn tailnet_reachability_reaches_status_pairing_and_live_clients() {
         announced,
         [
             json!({"remote":false,"reason":"tailnet_address_not_found"}),
+            json!({"remote":true}),
             json!({"remote":true})
         ]
     );
@@ -224,7 +231,7 @@ async fn tailnet_reachability_reaches_status_pairing_and_live_clients() {
         pair["uri"]
             .as_str()
             .unwrap()
-            .contains("address=100.64.0.9:7777")
+            .contains("address=100.64.0.10:7777")
     );
     drop(core);
     std::fs::remove_dir_all(directory).unwrap();

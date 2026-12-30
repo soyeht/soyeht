@@ -2,6 +2,7 @@
 //! local human, a device that pairs from another connection, and the decision. The mode is chosen
 //! through a hook, so these run on every system.
 
+use super::test_device::{code_of, pair_with, prove_params};
 use super::*;
 use crate::{
     dispatch::Outcome,
@@ -11,8 +12,6 @@ use crate::{
     test_hooks::{FIXTURE_PHONE_ADDRESS, FIXTURE_PHONE_NODE, FixturePeers},
 };
 use ed25519_dalek::SigningKey;
-use hmac::{Hmac, Mac};
-use sha2::{Digest, Sha256};
 use soyeht_protocol::{ErrorKind, Role, frame::Frame};
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
@@ -168,46 +167,6 @@ pub(super) async fn pair_result(rig: &mut Rig, connection: &str) -> Value {
         .clone()
 }
 
-/// A device that has begun a pairing with `window` and proved it, as the answer to `pair.prove`.
-pub(super) struct Device {
-    pub(super) connection: String,
-    pub(super) request: String,
-    pub(super) proved: Value,
-    pub(super) prove_params: Value,
-}
-
-/// The parameters of `pair.prove` for the answer `begun` to a `pair.begin` on `window`.
-pub(super) fn prove_params(window: &str, seed: u8, name: &str, begun: &Value) -> Value {
-    let device_key = key(seed);
-    let derived =
-        Sha256::digest([window.as_bytes(), device_key.verifying_key().as_bytes()].concat());
-    let mut mac = Hmac::<Sha256>::new_from_slice(&derived).unwrap();
-    mac.update(
-        &STANDARD
-            .decode(begun["challenge"].as_str().unwrap())
-            .unwrap(),
-    );
-    mac.update(name.as_bytes());
-    json!({"requestId":begun["requestId"],
-        "proof":STANDARD.encode(mac.finalize().into_bytes()),
-        "idempotencyKey":Uuid::new_v4().to_string()})
-}
-
-pub(super) fn pair_with(rig: &mut Rig, window: &str, seed: u8, name: &str) -> Device {
-    let phone = rig.connect(false, false);
-    let begun = begin(rig, &phone, window, name, seed).unwrap();
-    let prove_params = prove_params(window, seed, name, &begun);
-    let proved = rig
-        .call(&phone, "pair.prove", prove_params.clone())
-        .unwrap();
-    Device {
-        connection: phone,
-        request: begun["requestId"].as_str().unwrap().to_owned(),
-        proved,
-        prove_params,
-    }
-}
-
 pub(super) fn decide(rig: &mut Rig, app: &str, request: &str, code: Option<&str>) -> Answer {
     let mut params = json!({"requestId":request,"approve":true});
     if let Some(code) = code {
@@ -221,10 +180,6 @@ pub(super) fn devices(rig: &mut Rig, app: &str) -> usize {
         .as_array()
         .unwrap()
         .len()
-}
-
-pub(super) fn code_of(device: &Device) -> String {
-    device.proved["approvalCode"].as_str().unwrap().to_owned()
 }
 
 /// The code with a space in the middle, as the phone shows it.
