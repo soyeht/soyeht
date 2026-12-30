@@ -6,6 +6,8 @@ import WebKit
 extension MacWebSession: WKNavigationDelegate, WKUIDelegate {
   func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
     navigationGeneration &+= 1
+    // The end of the navigation this one replaces may have put the capture back.
+    pageObservation.navigationWillStart(to: webView.url)
     loadFailure = nil
     notice = nil
     structuredActions.navigationStarted()
@@ -14,6 +16,7 @@ extension MacWebSession: WKNavigationDelegate, WKUIDelegate {
 
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
     committedURL = webView.url?.absoluteString
+    pageObservation.pageIsShown(webView.url)
     reader.navigationStarted()
   }
 
@@ -41,6 +44,8 @@ extension MacWebSession: WKNavigationDelegate, WKUIDelegate {
   }
 
   private func recordFailure(_ error: any Error) {
+    // While another navigation runs, the page that will be on the screen is not known yet.
+    if !webView.isLoading { pageObservation.pageIsShown(webView.url) }
     let nsError = error as NSError
     let failedURL =
       (nsError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String)
@@ -74,6 +79,10 @@ extension MacWebSession: WKNavigationDelegate, WKUIDelegate {
     }
     let isMainFrame = navigationAction.targetFrame?.isMainFrame == true
     let isSubframe = navigationAction.targetFrame?.isMainFrame == false
+    // A link of the page that asks for a new window is the page leaving, too.
+    let saysRefusal =
+      isMainFrame
+      || (navigationAction.targetFrame == nil && navigationAction.sourceFrame.isMainFrame)
     if isProjectPage {
       // A project page goes only where its own address does; a frame may also load what the
       // page makes itself. A new window (no target frame) is never opened.
@@ -81,11 +90,11 @@ extension MacWebSession: WKNavigationDelegate, WKUIDelegate {
         ProjectPageNavigation.allows(
           isProjectPage: true, pageAddress: projectPageAddress, target: url.absoluteString,
           isMainFrame: isMainFrame, hasTargetFrame: navigationAction.targetFrame != nil)
-      else { return refuse(url, isMainFrame: isMainFrame) }
+      else { return refuse(url, isMainFrame: saysRefusal) }
     } else if !WebNavigationPolicy.allowsRegularNavigation(
       url: url.absoluteString, isSubframe: isSubframe)
     {
-      return refuse(url, isMainFrame: isMainFrame)
+      return refuse(url, isMainFrame: saysRefusal)
     }
     if isMainFrame {
       pageObservation.navigationWillStart(to: url)
@@ -110,6 +119,9 @@ extension MacWebSession: WKNavigationDelegate, WKUIDelegate {
         authenticate: response.value(forHTTPHeaderField: "WWW-Authenticate"))
     {
       notice = WebLoadFailure.passwordRefusedNotice
+    }
+    if navigationResponse.isForMainFrame {
+      pageObservation.navigationWillStart(to: navigationResponse.response.url)
     }
     return .allow
   }

@@ -36,17 +36,20 @@ fun ComposerControlsLine(
     controls: ComposerControls,
     modifier: Modifier = Modifier,
 ) {
-    var restart: HarnessChoice? by remember { mutableStateOf(null) }
+    // Of one pane: when another takes its place on the screen, the question asked about the first goes.
+    var restart: HarnessChoice? by remember(paneId) { mutableStateOf(null) }
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
+    val connected = model.connected
+    val canSwitch = connected && controls.harness.canSwitch
     val menus = listOfNotNull(controls.model, controls.effort, controls.permission)
     // The question is about the harness the pane ran when it was asked; another window can change it.
     LaunchedEffect(controls.harness.id) { restart = null }
-    LaunchedEffect(controls.harness.canSwitch) {
-        if (!controls.harness.canSwitch) restart = null
+    LaunchedEffect(canSwitch) {
+        if (!canSwitch) restart = null
     }
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        HarnessMenu(model, paneId, controls, onChoose = { restart = it })
+        HarnessMenu(model, paneId, controls, enabled = canSwitch, onChoose = { restart = it })
         menus.forEachIndexed { index, menu ->
             key(menu.configId) {
                 Text(
@@ -57,13 +60,13 @@ fun ComposerControlsLine(
                 )
                 ChoiceMenuText(
                     menu,
-                    enabled = !controls.configuring,
+                    enabled = connected && !controls.configuring,
                     last = index == menus.lastIndex,
                 ) { value -> model.choose(paneId, menu.configId, value) }
             }
         }
     }
-    if (controls.harness.canSwitch) {
+    if (canSwitch) {
         restart?.let { target -> RestartDialog(model, paneId, target) { restart = null } }
     }
 }
@@ -161,14 +164,20 @@ private fun ChoiceMenuText(menu: ChoiceMenu, enabled: Boolean, last: Boolean, ch
 }
 
 @Composable
-private fun HarnessMenu(model: AppModel, paneId: String, controls: ComposerControls, onChoose: (HarnessChoice) -> Unit) {
+private fun HarnessMenu(
+    model: AppModel,
+    paneId: String,
+    controls: ComposerControls,
+    enabled: Boolean,
+    onChoose: (HarnessChoice) -> Unit,
+) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     val choices = model.harnessChoices
     var showMore by remember { mutableStateOf(false) }
     MenuText(
         (if (controls.harness.busy) "${controls.harness.title}…" else controls.harness.title) + if (controls.model == null) " ▾" else "",
-        enabled = controls.harness.canSwitch,
+        enabled = enabled,
         onOpen = { model.openHarnessMenu(paneId) },
         onClose = model::closeHarnessMenu,
         logo = controls.harness.icon,

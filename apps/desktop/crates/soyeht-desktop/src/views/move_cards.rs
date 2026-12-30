@@ -96,11 +96,11 @@ pub(super) fn unfinished_banner(
             Action::Finish => ("move-unfinished-finish", MOVE_FINISH),
             _ => ("move-unfinished-cancel", MOVE_CANCEL_MOVE),
         };
-        hairline_button(palette, key.into(), None, text).on_click(cx.listener(
-            move |this, _: &ClickEvent, _, cx| {
+        hairline_button(palette, key.into(), None, text)
+            .tab_stop(!wb.stage_covered())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 move_ui::decide_unfinished(this, &move_id, action, cx);
-            },
-        ))
+            }))
     });
     let buttons = row()
         .flex_none()

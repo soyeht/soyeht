@@ -199,6 +199,9 @@ class InkTest {
         override fun reader(model: InkModel) = reader
     }
 
+    /** What the pane shows under its composer. */
+    private var notice: String? = null
+
     private fun writing(
         scope: CoroutineScope,
         reader: InkReader,
@@ -214,7 +217,7 @@ class InkTest {
         }
         val handwriting = Handwriting(choice, ReadyEngine(reader), { Locale.US }, sdk = 32, CoroutineScope(Dispatchers.Unconfined), Dispatchers.Unconfined)
         handwriting.enable(true)
-        return Writing(handwriting, refresh, scope, unit = 1f, read = read, write = write, focus = focus)
+        return Writing(handwriting, refresh, scope, unit = 1f, read = read, write = write, focus = focus, showNotice = { notice = it })
     }
 
     @Test
@@ -469,7 +472,7 @@ class InkTest {
         assertEquals(2, w.paths.size)
         assertEquals(0f, w.paths[0].first().x)
         assertEquals(100f, w.paths[1].first().x)
-        assertEquals("The writing could not be read.", w.notice)
+        assertEquals("The writing could not be read.", notice)
         assertTrue(w.active)
 
         val (_, secondGate) = reader.next()
@@ -478,19 +481,65 @@ class InkTest {
         clock.advanceBy(60_000L)
         assertEquals(2, reader.calls)
         assertEquals(2, w.paths.size)
-        assertEquals("The writing could not be read.", w.notice)
+        assertEquals("The writing could not be read.", notice)
         assertTrue(w.active)
         assertEquals(listOf("fast", "text", "full"), refresh.calls)
 
         val (_, tapGate) = reader.next()
         w.down(InkPoint(500f, 500f, 70_000L))
-        assertNull(w.notice)
+        assertNull(notice)
         w.up(InkPoint(501f, 500f, 70_010L))
         tapGate.complete(null)
         clock.advanceUntilIdle()
         assertFalse(w.active)
+        // The strokes are gone with the area: the person is told until they write or type again.
+        assertEquals("The writing could not be read.", notice)
         assertEquals(3, reader.calls)
         assertEquals(listOf("fast", "text", "full", "fast", "text", "full"), refresh.calls)
+    }
+
+    @Test
+    fun closingWhileScratchingOutDeletesTheWordBeforeCursor() {
+        val clock = TestClock()
+        var field = TextFieldValue("one two", TextRange(7))
+        val w = writing(
+            CoroutineScope(clock),
+            GatedReader(),
+            Recorder(),
+            { field },
+            { field = it },
+            {},
+        )
+        val scratch = scribble(0f, 0f, 120f, turns = 6).points
+        w.down(scratch.first())
+        for (p in scratch.drop(1)) w.move(p)
+        w.close()
+        clock.advanceUntilIdle()
+        assertFalse(w.active)
+        assertEquals("one ", field.text)
+    }
+
+    @Test
+    fun failedRecognitionAtCloseLeavesNoticeWithoutRestoringStrokes() {
+        val clock = TestClock()
+        val reader = GatedReader()
+        val w = writing(
+            CoroutineScope(clock),
+            reader,
+            Recorder(),
+            { TextFieldValue() },
+            {},
+            {},
+        )
+        val (_, gate) = reader.next()
+        w.down(InkPoint(0f, 0f, 0L))
+        w.up(InkPoint(60f, 20f, 100L))
+        w.close()
+        gate.complete(null)
+        clock.advanceUntilIdle()
+        assertFalse(w.active)
+        assertTrue(w.paths.isEmpty())
+        assertEquals("The writing could not be read.", notice)
     }
 
     @Test

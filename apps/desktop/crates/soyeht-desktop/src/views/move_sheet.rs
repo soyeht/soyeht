@@ -138,7 +138,9 @@ fn choosing_footer(
     let push = card.can_push().then(|| push_button(palette, false, cx));
     let go = sheet::button(palette, "move-go".into(), true)
         .when(!can_move, |button| {
-            button.opacity(pane_interior::DISABLED_OPACITY)
+            button
+                .opacity(pane_interior::DISABLED_OPACITY)
+                .tab_stop(false)
         })
         .on_click(pressed(Act::Start, cx))
         .child(MOVE_BUTTON);
@@ -608,13 +610,11 @@ fn done_button(
 }
 
 fn cancel_button(palette: &'static Palette, cx: &mut Context<Workbench>) -> AnyElement {
-    button(
-        palette,
-        ("move-cancel".into(), "Cancel"),
-        false,
-        Act::Cancel,
-        cx,
-    )
+    sheet::button(palette, "move-cancel".into(), false)
+        .debug_selector(|| "move-cancel".to_owned())
+        .on_click(pressed(Act::Cancel, cx))
+        .child("Cancel")
+        .into_any_element()
 }
 
 /// One of the three answers about a move that stopped half way.

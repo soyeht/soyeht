@@ -695,3 +695,64 @@ fn a_switch_waits_for_a_sign_in_terminal_and_the_old_agent_does_not_restart_unde
     );
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn switching_to_a_harness_with_client_modes_applies_mode_and_holds_ceiling() {
+    use crate::test_panes::{CLAUDE_MODES, agent_with_modes};
+    let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+    arm_switch(&mut core, Instant::now() + SWITCH_TIMEOUT);
+    await_switch_result(&mut core);
+    let chief = agent_with_modes("first", "auto", &CLAUDE_MODES);
+    let mut state = crate::test_panes::ready_agent_state();
+    state.launch.id = "other".into();
+    state.session_id = Some("candidate-session".into());
+    state.mode = Some("allow_all".into());
+    state.mode_ceiling = Some(crate::agents::mode_ceiling::ModeCeiling::of(&chief, false));
+    crate::agents::configuration::open_session(&mut state, Options::default()).unwrap();
+    let mut candidate = candidate_with(
+        core.panes["agent"].stored.clone(),
+        state,
+        CandidatePhase::Opening,
+    );
+    let committed = core
+        .configure_or_continue(
+            "agent",
+            "Other",
+            &mut candidate,
+            vec![("mode".into(), "allow_all".into())],
+        )
+        .unwrap();
+    assert!(committed);
+    let committed_state = &core.agents.agent("agent").state;
+    assert_eq!(committed_state.options.current_mode(), Some("ask"));
+    assert_eq!(committed_state.mode.as_deref(), Some("ask"));
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn switching_harnesses_drops_permission_rules_and_rollback_keeps_them() {
+    let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+    core.agents
+        .get_mut("agent")
+        .unwrap()
+        .state
+        .permission_rules
+        .insert("shell:rm".into(), true);
+    arm_switch(&mut core, Instant::now() + SWITCH_TIMEOUT);
+    await_switch_result(&mut core);
+    let launch = core.agents.switch("agent").unwrap().launch.clone();
+    let (draft, _) = core
+        .draft_switch_candidate("agent", &launch, "digest")
+        .unwrap();
+    assert!(draft.state.permission_rules.is_empty());
+    core.restore_failed_switch("agent", "failed", None).unwrap();
+    assert_eq!(
+        core.agents
+            .agent("agent")
+            .state
+            .permission_rules
+            .get("shell:rm"),
+        Some(&true)
+    );
+    crate::test_paths::remove_after(core, directory);
+}

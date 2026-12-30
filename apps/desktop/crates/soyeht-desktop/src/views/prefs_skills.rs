@@ -6,11 +6,11 @@ use super::{
     form_fields::single_line,
     preferences::{flat_row, hairline_button, page},
     sheet::{self, role_button},
-    ui::{OwnPress, Typeface, column, id, row, ui_text},
+    ui::{Typeface, column, id, pressable, refuse_key_repeat, row, ui_text},
 };
 use crate::{
     composer_field::ComposerField,
-    theme::{Palette, pane_interior, space, type_scale},
+    theme::{Palette, space, type_scale},
     workbench::Workbench,
 };
 use gpui::{
@@ -42,17 +42,12 @@ impl Workbench {
                             .unwrap_or_default(),
                     )),
             )
-            .child(
-                hairline_button(palette, "new-skill".into(), None, "New Skill")
-                    .when(drafting, |button| {
-                        button.opacity(pane_interior::DISABLED_OPACITY)
-                    })
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                        if !drafting {
-                            this.begin_skill(cx);
-                        }
-                    })),
-            );
+            .child(pressable(
+                hairline_button(palette, "new-skill".into(), None, "New Skill"),
+                !drafting,
+                cx,
+                Workbench::begin_skill,
+            ));
         let form = self.skill_form(palette, cx);
         let skills: Vec<AnyElement> = listing
             .iter()
@@ -131,7 +126,7 @@ impl Workbench {
                     })),
             )
             .child(
-                hairline_button(
+                refuse_key_repeat(hairline_button(
                     palette,
                     id("delete-skill", &skill.name),
                     None,
@@ -140,7 +135,7 @@ impl Workbench {
                     } else {
                         "Delete"
                     },
-                )
+                ))
                 .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                     this.delete_skill(&name, event.click_count(), cx)
                 })),
@@ -205,19 +200,12 @@ pub(super) fn form_buttons(
                 .child("Cancel")
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| on_cancel(this, cx))),
         )
-        .child(
-            role_button(palette, send.into(), Role::Primary)
-                .child(label)
-                .when(!ready, |button| {
-                    button.opacity(pane_interior::DISABLED_OPACITY)
-                })
-                .own_press()
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    if ready {
-                        on_send(this, cx);
-                    }
-                })),
-        )
+        .child(pressable(
+            role_button(palette, send.into(), Role::Primary).child(label),
+            ready,
+            cx,
+            on_send,
+        ))
 }
 
 /// What a button of a form does to the window.

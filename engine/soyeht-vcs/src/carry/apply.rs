@@ -41,7 +41,30 @@ pub fn apply(worktree: &Path, rules: &Rules, received: &Received) -> Result<()> 
     git.call(["read-tree", index]).run()?;
     // The index was read from a tree, so it holds no file data; a refresh records it.
     git.call(["update-index", "-q", "--refresh"]).run_any()?;
-    verify(&git, received, work)
+    verify(&git, received, work)?;
+    stage_submodules(&git, index, work)
+}
+
+/// A submodule's folder is never touched, so a newer commit of it that the source had not staged
+/// has no other place to be: it is staged here.
+fn stage_submodules(git: &Git, index: &str, work: &str) -> Result<()> {
+    let changes = git.call(["diff-tree", "-r", "-z", index, work]).text()?;
+    let mut fields = changes.split('\0');
+    let mut input = Vec::new();
+    // `:<old mode> <new mode> <old object> <new object> <kind>`, and then the path.
+    while let (Some(change), Some(path)) = (fields.next(), fields.next()) {
+        let mut parts = change.split(' ').skip(1);
+        if let (Some("160000"), Some(_), Some(commit)) = (parts.next(), parts.next(), parts.next())
+        {
+            input.extend_from_slice(format!("160000 {commit}\t{path}\0").as_bytes());
+        }
+    }
+    if !input.is_empty() {
+        git.call(["update-index", "-z", "--index-info"])
+            .input(input)
+            .run()?;
+    }
+    Ok(())
 }
 
 fn ensure_clean(git: &Git, received: &Received) -> Result<()> {
@@ -77,7 +100,7 @@ fn verify(git: &Git, received: &Received, work: &str) -> Result<()> {
         .index(copy.path())
         .run_any()?;
     let differing = git
-        .call(["diff-files", "--name-only", "-z"])
+        .call(["diff-files", "--name-only", "-z", "--ignore-submodules=all"])
         .index(copy.path())
         .run()?;
     if differing.stdout.is_empty() {

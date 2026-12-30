@@ -9,7 +9,7 @@ use crate::{
     ports::StorePort,
     tasks::{
         api, events, next_version,
-        worktree::{self, PreparedWorktree, WorktreePort},
+        worktree::{self, PreparedWorktree, WorktreePort, is_linked_worktree},
     },
 };
 use serde_json::json;
@@ -25,6 +25,8 @@ use uuid::Uuid;
 pub(super) struct WorktreeRequest {
     repository: PathBuf,
     branch: String,
+    /// Where the task's worktree was when it was last dispatched.
+    existing: Option<PathBuf>,
     pub(super) reserved: DispatchCheckpoint,
     worktrees: SharedPort<dyn WorktreePort>,
 }
@@ -37,9 +39,17 @@ pub(super) struct ReadyWorktree {
 
 impl WorktreeRequest {
     pub(super) fn prepare(&self) -> Result<ReadyWorktree> {
-        let worktree = self
-            .worktrees
-            .with(|port| port.prepare(&self.repository, &self.branch))?;
+        let existing = (self.existing.as_deref())
+            .is_some_and(|folder| is_linked_worktree(&self.repository, folder));
+        let worktree = self.worktrees.with(|port| {
+            if existing && port.locate(&self.repository, &self.branch)?.is_none() {
+                return Err(errors::worktree_unavailable(
+                    "Task worktree is on a detached HEAD or another branch; finish any rebase \
+                     and switch back to the task branch before dispatching",
+                ));
+            }
+            port.prepare(&self.repository, &self.branch)
+        })?;
         let pane_folder = pane_folder(&self.repository, Path::new(&worktree.path));
         Ok(ReadyWorktree {
             worktree,
@@ -196,9 +206,14 @@ pub(super) fn request(
         .branch
         .clone()
         .ok_or_else(|| errors::internal("Dispatch checkpoint has no branch"))?;
+    let existing = api::task(&core.store, workspace, task_id)?
+        .worktree
+        .filter(|wt| wt.branch == branch)
+        .map(|wt| PathBuf::from(wt.path));
     Ok(Some(WorktreeRequest {
         repository: PathBuf::from(model::workspace(&core.store, workspace)?.path),
         branch,
+        existing,
         reserved,
         worktrees: core.worktrees.clone(),
     }))
