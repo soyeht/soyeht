@@ -5,7 +5,7 @@ use super::{
     pending::UserOperation,
     purpose::Purpose,
     responses,
-    state::State,
+    state::{Phase, State},
     transcript,
 };
 use crate::model::{config_failed, pending};
@@ -94,6 +94,23 @@ fn requested_key(option: &ConfigOption) -> &str {
     match option.category.as_deref().unwrap_or(&option.id) {
         "thought_level" => "effort",
         other => other,
+    }
+}
+
+/// Asks a new session for the model and effort of the one it replaces. Only what it offers is
+/// asked, for a refused option holds the queue, and a choice that already waits wins.
+pub(super) fn keep_model_and_effort(state: &mut State, previous: &Options) {
+    for key in ["model", "effort"] {
+        let Some(wanted) = requested_option(previous, key).map(|old| &old.current_value) else {
+            continue;
+        };
+        let offered = requested_option(&state.options, key)
+            .is_some_and(|new| state.options.request("", &new.id, wanted).is_ok());
+        if offered && !state.requested_options.contains_key(key) {
+            state
+                .requested_options
+                .insert(key.to_owned(), wanted.clone());
+        }
     }
 }
 
@@ -333,6 +350,7 @@ pub fn begin(
     let session = state
         .session_id
         .as_deref()
+        .filter(|_| state.phase == Phase::Ready)
         .ok_or_else(|| errors::pane_busy("Agent session is not ready"))?;
     let Some((method, params)) = state
         .options
@@ -511,8 +529,9 @@ impl Core {
 
 #[cfg(test)]
 mod full_access_tests {
-    use crate::core::Core;
-    use soyeht_protocol::Role;
+    use super::*;
+    use crate::{agents::state::Phase, core::Core};
+    use soyeht_protocol::{ErrorKind, Role};
 
     #[test]
     fn only_people_may_request_full_access_for_tasks() {
@@ -543,5 +562,50 @@ mod full_access_tests {
                 .is_ok()
         );
         crate::test_paths::remove_after(core, root);
+    }
+
+    #[test]
+    fn config_change_is_refused_unless_session_is_ready() {
+        let change_in = |phase: Phase| {
+            let mut state = crate::agents::state::tests::state();
+            state.phase = phase;
+            state.session_id = Some("session-1".into());
+            state.options = Options::from_response(&json!({"configOptions": [{"id": "model",
+                "name": "Model", "category": "model", "type": "select", "currentValue": "a",
+                "options": [{"value": "a", "name": "A"}, {"value": "b", "name": "B"}]}]}))
+            .unwrap();
+            let request = ChangeRequest {
+                config: "model",
+                value: ConfigValue::V0("b".into()),
+                user: None,
+                started_at: "now".into(),
+                now_ms: 1,
+            };
+            let mut changes = Changes::default();
+            let answer = begin(&mut state, "agent", request, &mut changes);
+            (answer, state.operation.is_some(), changes.outgoing.len())
+        };
+        for phase in [
+            Phase::Initializing,
+            Phase::ProbeNew,
+            Phase::ProbeList,
+            Phase::ProbeLoad,
+            Phase::ProbeConfig,
+            Phase::RestartAfterProbe,
+            Phase::Opening,
+            Phase::Loading,
+            Phase::NeedsLogin,
+            Phase::Recovering,
+            Phase::Faulted,
+        ] {
+            let (answer, pending, sent) = change_in(phase.clone());
+            let error = answer.unwrap_err();
+            assert_eq!(errors::kind(&error), ErrorKind::PaneBusy, "{phase:?}");
+            assert_eq!(error.to_string(), "Agent session is not ready", "{phase:?}");
+            assert_eq!((pending, sent), (false, 0), "{phase:?}");
+        }
+        let (answer, pending, sent) = change_in(Phase::Ready);
+        assert!(answer.unwrap().is_some());
+        assert_eq!((pending, sent), (true, 1));
     }
 }

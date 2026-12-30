@@ -622,8 +622,8 @@ impl Core {
                 }
             }
         };
-        if open.is_empty() && saved.pane.state == PaneState::WaitingForYou && state.active.is_some()
-        {
+        let human_open = open.iter().any(|r| questions::asks_the_person(&r.method));
+        if !human_open && saved.pane.state == PaneState::WaitingForYou && state.active.is_some() {
             super::show_working(&mut saved.pane);
             self.commit_agent(
                 saved.clone(),
