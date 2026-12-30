@@ -213,6 +213,10 @@ pub(super) fn run_program<T>(
     what: &str,
     read: impl FnOnce(&[u8]) -> Option<T>,
 ) -> std::result::Result<T, BuildError> {
+    // A run before this one may have left its last step there.
+    if let Some((file, _)) = watched {
+        super::remove(file);
+    }
     let stop = AtomicBool::new(false);
     let ran = thread::scope(|scope| {
         let watcher = watched.map(|(file, step)| scope.spawn(|| watch(file, &stop, step)));
@@ -544,6 +548,18 @@ mod tests {
             slow.install_models(&folder, &progress, &|_| ()),
             Err("timed_out")
         );
+    }
+
+    #[test]
+    fn a_stale_progress_file_is_removed_before_each_run() {
+        let folder = scratch();
+        let job = job(&folder);
+        std::fs::write(&job.progress_file, br#"{"stage":"old","done":2,"total":3}"#).unwrap();
+        let seen = Mutex::new(Vec::new());
+        let builder = program(&folder, "exit 1\n");
+        let _err = builder.build(&job, &|step| seen.lock().unwrap().push(step.stage));
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(!job.progress_file.exists());
     }
 
     #[test]

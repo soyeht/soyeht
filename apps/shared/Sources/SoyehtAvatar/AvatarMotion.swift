@@ -132,6 +132,6 @@ struct AvatarRng: Sendable {
 /// `as usize` does. A host may hand over anything, and a trap is not an answer.
 func avatarIndex(_ x: Double) -> Int {
   if x.isNaN || x <= 0 { return 0 }
-  if x >= 9.0e18 { return Int.max }
+  if x >= Double(Int.max) { return Int.max }
   return Int(x)
 }
