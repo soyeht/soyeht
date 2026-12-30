@@ -41,6 +41,23 @@ fn core_waiting_for_a_worktree(
 }
 
 #[test]
+fn closing_a_workspace_with_a_reserved_dispatch_ends_its_checkpoint_cleanly() {
+    let (mut core, directory, _) = core_waiting_for_a_worktree(0);
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    let close = json!({"workspaceId": WORKSPACE, "idempotencyKey": "close-ws"});
+    core.workspace_edit(&person, method::WORKSPACE_CLOSE, &close)
+        .unwrap();
+    // A dispatch request repeated before the next tick makes no worktree and is no failure.
+    let request = super::super::worktree_step::request(&core, WORKSPACE, "A-1");
+    assert!(request.unwrap().is_none());
+
+    try_again(&mut core);
+
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
 fn a_task_whose_worktree_cannot_be_made_goes_back_and_the_pane_made_for_it_closes() {
     let (mut core, directory, started) = core_waiting_for_a_worktree(u32::MAX);
 

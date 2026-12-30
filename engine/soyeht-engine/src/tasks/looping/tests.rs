@@ -345,3 +345,30 @@ fn turning_the_loop_off_manually_writes_no_system_line() {
     assert!(!methods.iter().any(|method| method == event::PANE_UPDATE));
     crate::test_paths::remove_after(core, &directory);
 }
+
+#[test]
+fn closing_a_pane_or_workspace_stops_its_task_loop_and_emits_loop_stopped() {
+    let (mut core, directory) =
+        core_with_two_loops(loop_config("go on".into()), loop_config("other".into()));
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    for (pane, method, mut params) in [
+        ("pane-a", method::PANE_CLOSE, json!({"paneId":"pane-a"})),
+        (
+            "pane-b",
+            method::WORKSPACE_CLOSE,
+            json!({"workspaceId":"workspace-b"}),
+        ),
+    ] {
+        params["idempotencyKey"] = json!(pane);
+        let before = core.store.replay(0).unwrap().0;
+        core.dispatch(
+            &person,
+            json!({"jsonrpc":"2.0","id":pane,"method":method,"params":params}),
+        )
+        .unwrap();
+        assert!(!core.store.loop_config(pane).unwrap().unwrap().0.enabled);
+        let methods = replayed_methods(&mut core, before);
+        assert!(methods.iter().any(|method| method == event::LOOP_STOPPED));
+    }
+    crate::test_paths::remove_after(core, &directory);
+}
