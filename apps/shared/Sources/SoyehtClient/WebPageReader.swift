@@ -153,6 +153,7 @@
           try reader.requireSameSize(size, zoom)
           if index > 0, state.scrollY <= previousOffset + 0.5 { break }
           let tile = try await reader.tile(state.box, zoom: zoom)
+          try checkpoint()
           try reader.requireSamePage(generation: generation)
           try reader.requireSameSize(size, zoom)
           images.append(tile.image)
