@@ -300,11 +300,9 @@ impl Mailbox {
         }
         drop(microphone);
         // What the avatar said before the stop is not spoken after it.
-        self.replies
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .items
-            .clear();
+        let mut pending = self.replies.lock().unwrap_or_else(PoisonError::into_inner);
+        pending.items.clear();
+        pending.announced = false;
     }
 
     /// The microphone that is about to open for a start asked after `stops` stops: the next stop
@@ -348,9 +346,12 @@ impl Mailbox {
         }
     }
 
-    /// What the messages have grown to since the loop last looked.
-    pub(crate) fn take_replies(&self) -> Vec<PendingReply> {
+    /// What the messages have grown to since the loop last looked, unless a stop is still owed.
+    pub(crate) fn take_replies(&self, stops_seen: u64) -> Vec<PendingReply> {
         let mut pending = self.replies.lock().unwrap_or_else(PoisonError::into_inner);
+        if stops_seen < self.stops() {
+            return Vec::new();
+        }
         pending.announced = false;
         std::mem::take(&mut pending.items)
     }
