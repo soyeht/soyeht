@@ -142,8 +142,9 @@ fn pair_call_precheck(core: &Core, connection: &str, method: &str, params: &Valu
     }
 }
 
-/// The rules after the lookups: Tailscale's answer, the tailnet pin and, for `pair.begin`,
-/// the table of the nodes of devices.
+/// The rules after the lookups: Tailscale's answer and the tailnet pin. For `pair.begin`,
+/// [`check_node_table`] runs in `Core::pair_begin` once it is known whether the call is a replay,
+/// and clears the refusal streak only when it passes.
 fn admit_pair_peer(
     core: &mut Core,
     method: &str,
@@ -155,10 +156,9 @@ fn admit_pair_peer(
         .and_then(|observed| admit(observed, peer.address))
         .map_err(|refusal| refused(core, refusal))?;
     check_tailnet_pin(core, &admitted.identity)?;
-    if method == method::PAIR_BEGIN {
-        check_node_table(core, &admitted.node)?;
+    if method != method::PAIR_BEGIN {
+        core.pairing.refusals.succeed();
     }
-    core.pairing.refusals.succeed();
     Ok(admitted)
 }
 
@@ -263,12 +263,20 @@ pub(crate) fn confirm_tailnet(core: &mut Core) -> Result<()> {
 }
 
 /// A node a device connected from is not where another pairing begins, and neither is the
-/// node of a device revoked less than a day ago.
-fn check_node_table(core: &mut Core, node: &Node) -> Result<()> {
+/// node of a device revoked less than a day ago. A replayed `pair.begin` ignores only an
+/// unrevoked use of `replay_device` (the device that request itself created).
+pub(crate) fn check_node_table(
+    core: &mut Core,
+    node: &Node,
+    replay_device: Option<&str>,
+) -> Result<()> {
     let uses = pairing_nodes::uses_of(&core.store, &node.id).map_err(errors::storage)?;
     let now = core.now_unix();
     for used in uses {
         if !used.revoked {
+            if replay_device == Some(used.device_id.as_str()) {
+                continue;
+            }
             return Err(refused(core, Refusal::DeviceNode));
         }
         // A revocation that left no time is treated as recent: any doubt refuses.
@@ -279,6 +287,7 @@ fn check_node_table(core: &mut Core, node: &Node) -> Result<()> {
             return Err(refused(core, Refusal::RevokedNode));
         }
     }
+    core.pairing.refusals.succeed();
     Ok(())
 }
 

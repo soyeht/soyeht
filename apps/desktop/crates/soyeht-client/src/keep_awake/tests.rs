@@ -111,6 +111,40 @@ fn a_pause_at_the_floor_says_the_charge_and_one_for_battery_only_says_so() {
 }
 
 #[test]
+fn a_pause_with_no_agent_working_is_quiet_and_an_unknown_or_missing_reason_says_nothing() {
+    let mut idle = status(PowerState::Paused, true);
+    idle.paused_reason = Some(PowerPauseReason::NoAgentWorking);
+    let view = loaded(idle, 20).view();
+    assert_eq!(
+        (view.look, view.on, view.can_change),
+        (Look::Off, true, true)
+    );
+    assert_eq!(
+        view.line.as_deref(),
+        Some(client_policy::KEEP_AWAKE_AGENT_IDLE)
+    );
+
+    let no_reason = loaded(status(PowerState::Paused, true), 20).view();
+    assert_eq!(
+        (no_reason.look, no_reason.on, no_reason.line),
+        (Look::Waiting, true, None)
+    );
+
+    let future: PowerStatus = serde_json::from_value(json!({
+        "keepAwake": true,
+        "state": "paused",
+        "pausedReason": "some-future-reason",
+        "lidCovered": false
+    }))
+    .unwrap();
+    let unknown = loaded(future, 20).view();
+    assert_eq!(
+        (unknown.look, unknown.on, unknown.line),
+        (Look::Waiting, true, None)
+    );
+}
+
+#[test]
 fn a_failure_reads_as_asked_and_waiting_and_an_unsupported_system_still_lets_the_wish_go_off() {
     let failed = loaded(status(PowerState::Failed, true), 20).view();
     assert_eq!(

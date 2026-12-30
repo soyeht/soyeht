@@ -7,7 +7,7 @@ use soyeht_protocol::{PowerPauseReason, PowerState, PowerStatus};
 /// How the switch looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Look {
-    /// Not asked: the switch reads off.
+    /// Not asked, or paused because no agent is working: the switch reads quiet.
     Off,
     /// Held: the switch reads on.
     On,
@@ -77,19 +77,25 @@ impl View {
             };
         };
         let held = status.state == PowerState::Held;
+        let idle = status.state == PowerState::Paused
+            && status.paused_reason == Some(PowerPauseReason::NoAgentWorking);
         let line = match status.state {
-            PowerState::Paused => Some(match status.paused_reason {
-                Some(PowerPauseReason::BatteryOnly) => text::PAUSED_BATTERY_ONLY.to_owned(),
-                _ => paused_at_floor(status, floor),
-            }),
+            PowerState::Paused => match status.paused_reason {
+                Some(PowerPauseReason::BatteryOnly) => Some(text::PAUSED_BATTERY_ONLY.to_owned()),
+                Some(PowerPauseReason::BatteryFloor) => Some(paused_at_floor(status, floor)),
+                Some(PowerPauseReason::NoAgentWorking) => {
+                    Some(soyeht_protocol::client_policy::KEEP_AWAKE_AGENT_IDLE.to_owned())
+                }
+                _ => None,
+            },
             PowerState::Unsupported => Some(text::UNSUPPORTED.to_owned()),
             PowerState::Failed => Some(text::FAILED.to_owned()),
             _ => None,
         };
-        let look = match (status.keep_awake, held) {
-            (_, true) => Look::On,
-            (true, false) => Look::Waiting,
-            (false, false) => Look::Off,
+        let look = match (status.keep_awake, held, idle) {
+            (_, true, _) => Look::On,
+            (true, false, false) => Look::Waiting,
+            _ => Look::Off,
         };
         // Nothing is held by a system that cannot, so a wish that is off cannot be turned on there.
         let cannot = status.state == PowerState::Unsupported && !status.keep_awake;
