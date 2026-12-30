@@ -71,22 +71,68 @@ fn fake_adapter(executable: &Path, script: &str) -> CommandWorktree {
     CommandWorktree::using(executable.to_string_lossy().into())
 }
 
+/// A fake `wt` that models `list`, `switch`, and `remove`, including a prunable or unprunable
+/// missing worktree directory.
+#[cfg(unix)]
+fn lifecycle_adapter() -> (TestDirectory, CommandWorktree, PathBuf, PathBuf, PathBuf) {
+    let (directory, executable, worktree) = wt_folder();
+    let calls = directory.path().join("calls");
+    let created = directory.path().join("created");
+    let branch_only = directory.path().join("branch_only");
+    let unprunable = directory.path().join("unprunable");
+    let script = format!(
+        "#!/bin/sh\n\
+printf '%s\\n' \"$*\" >> '{calls}'\n\
+case \" $* \" in\n\
+  *\" list \"*)\n\
+    if [ -e '{branch_only}' ]; then\n\
+      printf '%s' '{{\"schema\":2,\"items\":[{{\"branch\":\"task/ws-9\"}}]}}'\n\
+    elif [ -e '{created}' ]; then\n\
+      if [ -d '{tree}' ]; then\n\
+        printf '%s' '{{\"schema\":2,\"items\":[{{\"branch\":\"task/ws-9\",\
+\"head\":{{\"sha\":\"abc\"}},\"worktree\":{{\"path\":\"{tree}\",\
+\"changes\":{{\"staged\":false,\"modified\":false,\"untracked\":false,\
+\"renamed\":false,\"deleted\":false}}}},\
+\"default_branch\":{{\"integration\":{{\"reason\":\"ancestor\"}}}}}}]}}'\n\
+      elif [ -e '{unprunable}' ]; then\n\
+        printf '%s' '{{\"schema\":2,\"items\":[{{\"branch\":\"task/ws-9\",\
+\"head\":{{\"sha\":\"abc\"}},\"worktree\":{{\"path\":\"{tree}\",\"changes\":null}}}}]}}'\n\
+      else\n\
+        printf '%s' '{{\"schema\":2,\"items\":[{{\"branch\":\"task/ws-9\",\
+\"head\":{{\"sha\":\"abc\"}},\"worktree\":{{\"path\":\"{tree}\",\
+\"prunable\":{{\"reason\":\"gitdir file points to non-existent location\"}},\
+\"changes\":null}}}}]}}'\n\
+      fi\n\
+    else\n\
+      printf '%s' '{{\"schema\":2,\"items\":[]}}'\n\
+    fi ;;\n\
+  *\" switch \"*)\n\
+    mkdir -p '{tree}'; touch '{created}'; rm -f '{branch_only}'\n\
+    printf '%s' '{{\"action\":\"created\",\"branch\":\"task/ws-9\",\"path\":\"{tree}\"}}' ;;\n\
+  *\" remove \"*)\n\
+    if [ -d '{tree}' ]; then\n\
+      printf '%s' '{{\"kind\":\"worktree\",\"branch\":\"task/ws-9\",\
+\"path\":\"{tree}\",\"branch_outcome\":\"not_attempted\"}}'\n\
+    else\n\
+      touch '{branch_only}'\n\
+      printf '%s' '[{{\"branch\":\"task/ws-9\",\"branch_checked_out_at\":null,\
+\"branch_outcome\":\"not_attempted\",\"kind\":\"branch_only\",\"pruned\":true}}]'\n\
+    fi ;;\n\
+esac\n",
+        calls = calls.display(),
+        branch_only = branch_only.display(),
+        created = created.display(),
+        tree = worktree.display(),
+        unprunable = unprunable.display(),
+    );
+    let adapter = fake_adapter(&executable, &script);
+    (directory, adapter, worktree, calls, unprunable)
+}
+
 #[cfg(unix)]
 #[test]
 fn command_adapter_uses_machine_output_and_never_deletes_the_branch() {
-    let (directory, executable, worktree) = wt_folder();
-    let calls = directory.path().join("calls");
-    let state = directory.path().join("created");
-    let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\ncase \" $* \" in\n  *\" list \"*) if [ -e '{}' ]; then printf '%s' '{{\"schema\":2,\"items\":[{{\"branch\":\"task/ws-9\",\"head\":{{\"sha\":\"abc\"}},\"worktree\":{{\"path\":\"{}\",\"changes\":{{\"staged\":false,\"modified\":false,\"untracked\":false,\"renamed\":false,\"deleted\":false}}}},\"default_branch\":{{\"integration\":{{\"reason\":\"ancestor\"}}}}}}]}}'; else printf '%s' '{{\"schema\":2,\"items\":[]}}'; fi ;;\n  *\" switch \"*) touch '{}'; printf '%s' '{{\"action\":\"created\",\"branch\":\"task/ws-9\",\"path\":\"{}\"}}' ;;\n  *\" remove \"*) printf '%s' '{{\"kind\":\"worktree\",\"branch\":\"task/ws-9\",\"path\":\"{}\",\"branch_outcome\":\"not_attempted\"}}' ;;\nesac\n",
-        calls.display(),
-        state.display(),
-        worktree.display(),
-        state.display(),
-        worktree.display(),
-        worktree.display(),
-    );
-    let mut adapter = fake_adapter(&executable, &script);
+    let (directory, mut adapter, worktree, calls, _) = lifecycle_adapter();
     let prepared = adapter.prepare(directory.path(), "task/ws-9").unwrap();
     let canonical = soyeht_platform::fs::canonicalize(&worktree).unwrap();
     assert_eq!(prepared.path, canonical.to_string_lossy());
@@ -101,6 +147,71 @@ fn command_adapter_uses_machine_output_and_never_deletes_the_branch() {
     assert!(
         calls.contains("remove --no-delete-branch --no-hooks --foreground --format=json task/ws-9")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn deleted_prunable_worktree_is_pruned_and_recreated_on_prepare() {
+    let (directory, mut adapter, worktree, calls, _) = lifecycle_adapter();
+    let first = adapter.prepare(directory.path(), "task/ws-9").unwrap();
+    fs::remove_dir_all(&worktree).unwrap();
+    fs::write(&calls, "").unwrap();
+
+    let second = adapter.prepare(directory.path(), "task/ws-9").unwrap();
+    assert_eq!(second, first);
+    assert!(worktree.is_dir());
+    let log = fs::read_to_string(calls).unwrap();
+    assert!(
+        log.contains("remove --no-delete-branch --no-hooks --foreground --format=json task/ws-9")
+    );
+    assert!(log.contains("switch --no-cd --no-hooks --format=json task/ws-9"));
+    assert!(!log.contains("--create"));
+}
+
+#[cfg(unix)]
+#[test]
+fn deleted_prunable_worktree_is_cleaned_even_through_a_symlinked_path() {
+    let (directory, mut adapter, worktree, calls, _) = lifecycle_adapter();
+    let prepared = adapter.prepare(directory.path(), "task/ws-9").unwrap();
+    let link_root = TestDirectory::new();
+    let alias = link_root.path().join("alias");
+    std::os::unix::fs::symlink(directory.path(), &alias).unwrap();
+    let alias_tree = alias.join("tree");
+    fs::remove_dir_all(&worktree).unwrap();
+    fs::write(&calls, "").unwrap();
+
+    let outcome = adapter
+        .clean(directory.path(), &alias_tree, "task/ws-9")
+        .unwrap();
+    assert!(outcome.cleaned);
+    assert_eq!(super::named(&alias_tree), PathBuf::from(&prepared.path));
+    let log = fs::read_to_string(calls).unwrap();
+    assert!(
+        log.contains("remove --no-delete-branch --no-hooks --foreground --format=json task/ws-9")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_folder_that_is_not_prunable_is_still_refused() {
+    let (directory, mut adapter, worktree, calls, unprunable) = lifecycle_adapter();
+    let prepared = adapter.prepare(directory.path(), "task/ws-9").unwrap();
+    fs::remove_dir_all(&worktree).unwrap();
+    fs::write(&unprunable, "").unwrap();
+    fs::write(&calls, "").unwrap();
+
+    assert!(adapter.prepare(directory.path(), "task/ws-9").is_err());
+    let outcome = adapter
+        .clean(directory.path(), Path::new(&prepared.path), "task/ws-9")
+        .unwrap();
+    assert!(!outcome.cleaned);
+    assert_eq!(
+        outcome.reason.as_deref(),
+        Some("Worktree cleanliness is unknown")
+    );
+    let log = fs::read_to_string(calls).unwrap();
+    assert!(!log.contains("remove"));
+    assert!(!log.contains("switch"));
 }
 
 /// An engine started at login has the user manager's `PATH`, which lacks the folder a login
@@ -249,4 +360,162 @@ fn rename_probe_restores_an_unused_folder_and_recognizes_in_use_errors() {
 
     // ignored: temporary test directory cleanup
     let _ = std::fs::remove_dir_all(&root);
+}
+
+mod prompt_and_refusal_tests {
+    use super::super::{super::clip::TRUNCATED, *};
+    use serde_json::json;
+
+    fn comment(n: usize, text: String) -> Comment {
+        Comment {
+            comment_id: format!("c{n}"),
+            task_id: "WS-1".into(),
+            author: "you".into(),
+            text,
+            at: "2026-09-11T00:00:00Z".into(),
+        }
+    }
+
+    fn prompt_for(task: &Task, comments: &[Comment]) -> String {
+        let request = DispatchRequest {
+            repository: Path::new("/"),
+            task,
+            subitems: &[],
+            comments,
+            preset: TaskExecutor {
+                workspace_default: true,
+                harness: None,
+                model: None,
+                effort: None,
+                permission_mode: None,
+            },
+            pane_id: "pane-1".into(),
+        };
+        let checkpoint = DispatchCheckpoint {
+            stage: "pane_opened".into(),
+            worktree_path: Some("/work/ws-1".into()),
+            branch: Some("task/ws-1".into()),
+            pane_id: Some("pane-1".into()),
+        };
+        first_prompt(&request, &checkpoint).unwrap()
+    }
+
+    #[test]
+    fn the_instructions_name_both_calls_that_close_a_review() {
+        let text = prompt_for(
+            &crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress),
+            &[],
+        );
+        for call in ["task_request_review", "task_complete"] {
+            assert!(
+                text.ends_with(INSTRUCTIONS) && INSTRUCTIONS.contains(call),
+                "{call}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_small_task_keeps_every_section_and_every_comment() {
+        let task = crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress);
+        let text = prompt_for(
+            &task,
+            &[comment(2, "newer".into()), comment(1, "older".into())],
+        );
+        assert!(
+            text.contains("## Comments\n- you: newer\n- you: older\n\n## Worktree\n/work/ws-1")
+        );
+        assert!(!text.contains("omitted"));
+        assert!(text.ends_with(INSTRUCTIONS));
+    }
+
+    #[test]
+    fn the_first_prompt_stays_within_the_limit_and_keeps_the_newest_comments() {
+        let task = crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress);
+        let comments: Vec<Comment> = (0..210)
+            .rev()
+            .map(|n| comment(n, format!("note {n} {}", "x".repeat(400))))
+            .collect();
+        let text = prompt_for(&task, &comments);
+        assert!(text.len() <= limits::PROMPT_BYTES, "{}", text.len());
+        assert!(text.contains("note 209 "), "the newest comment is kept");
+        assert!(!text.contains("note 0 "), "the oldest comment is left out");
+        let omitted = text
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix("- at least ")?
+                    .strip_suffix(" earlier comments omitted")
+            })
+            .unwrap()
+            .parse::<usize>()
+            .unwrap();
+        assert!(omitted > 0 && omitted < 210);
+        assert_eq!(
+            text.matches("- you: note ").count() + omitted,
+            210,
+            "every comment is either listed or counted"
+        );
+        assert!(text.contains("## Worktree\n/work/ws-1\n\nCreate subitems"));
+    }
+
+    #[test]
+    fn the_omission_line_says_at_least_only_when_more_comments_exist_than_were_loaded() {
+        let task = crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress);
+        let comments = |count: usize| -> Vec<Comment> {
+            (0..count)
+                .rev()
+                .map(|n| comment(n, format!("note {n} {}", "x".repeat(400))))
+                .collect()
+        };
+        // The cap itself: every comment loaded, so the count of those left out is exact.
+        let exact = prompt_for(&task, &comments(PROMPT_COMMENTS));
+        assert!(exact.contains(" earlier comments omitted"));
+        assert!(!exact.contains("at least"));
+        // One more than the cap: there are older comments that were not even loaded.
+        let more = prompt_for(&task, &comments(PROMPT_COMMENTS + 1));
+        assert!(more.contains("- at least "));
+        assert!(more.len() <= limits::PROMPT_BYTES);
+        // Few enough comments to list every one: no line at all.
+        assert!(!prompt_for(&task, &comments(3)).contains("omitted"));
+    }
+
+    #[test]
+    fn oversized_fields_are_cut_on_a_character_boundary_with_a_marker() {
+        let mut task = crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress);
+        let wide = "\u{20ac}".repeat(limits::PROMPT_BYTES);
+        task.title.clone_from(&wide);
+        task.description.clone_from(&wide);
+        task.must_not_change.clone_from(&wide);
+        task.how_to_verify = Some(wide.clone());
+        let huge = [comment(1, wide.clone()), comment(0, wide)];
+        let text = prompt_for(&task, &huge);
+        assert!(text.len() <= limits::PROMPT_BYTES, "{}", text.len());
+        assert!(text.contains(TRUNCATED));
+        assert!(text.ends_with(INSTRUCTIONS));
+    }
+
+    #[test]
+    fn cleanup_refuses_dirty_and_unreachable_worktrees_before_removal() {
+        let path = "/tmp/task-ws-9";
+        let dirty = json!({"schema":2,"items":[{
+            "branch":"task/ws-9","head":{"sha":"abc"},
+            "worktree":{"path":path,"changes":{"staged":false,"modified":true,
+                "untracked":false,"renamed":false,"deleted":false}},
+            "default_branch":{"integration":{"reason":"ancestor"}}
+        }]});
+        assert_eq!(
+            cleanup_refusal(&dirty, "task/ws-9").unwrap().as_deref(),
+            Some("Worktree has uncommitted changes")
+        );
+        let unreachable = json!({"schema":2,"items":[{
+            "branch":"task/ws-9","head":{"sha":"abc"},
+            "worktree":{"path":path,"changes":{"staged":false,"modified":false,
+                "untracked":false,"renamed":false,"deleted":false}}
+        }]});
+        assert_eq!(
+            cleanup_refusal(&unreachable, "task/ws-9")
+                .unwrap()
+                .as_deref(),
+            Some("Worktree HEAD is not reachable from a branch outside the worktree")
+        );
+    }
 }
