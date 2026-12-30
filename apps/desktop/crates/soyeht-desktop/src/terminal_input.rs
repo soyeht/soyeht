@@ -185,7 +185,16 @@ impl Workbench {
         if !ui.dragging || ui.drag_epoch != epoch {
             return false;
         }
-        if let Some(point) = ui.drag_point.filter(|point| point.lines != 0)
+        let point = ui.drag_point;
+        // Off the stage the pane is not painted, and the release of the button never reaches it.
+        let shown = self
+            .stage_focused_pane()
+            .is_some_and(|pane| pane.pane_id == pane_id);
+        if !shown {
+            self.end_terminal_selection(pane_id, cx);
+            return false;
+        }
+        if let Some(point) = point.filter(|point| point.lines != 0)
             && let Some(screen) = self.state.screen_mut(pane_id)
         {
             screen.scroll(point.lines);
