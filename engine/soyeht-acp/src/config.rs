@@ -174,7 +174,12 @@ impl Options {
                 .as_array()
                 .ok_or(Error::ConfigurationOptionsNotArray)?
             {
-                let option = option(value)?;
+                let option = match option(value) {
+                    Ok(option) => option,
+                    // ignored: unknown option types are skipped instead of failing the session.
+                    Err(Error::UnsupportedConfigurationType) => continue,
+                    Err(error) => return Err(error),
+                };
                 if result.values.len() == 64
                     || result
                         .routes
@@ -554,5 +559,37 @@ mod tests {
         let native = announced.adopt(Options::from_response(&json!({"configOptions":[{"id":"mode","name":"Mode","category":"mode","type":"select","currentValue":"x","options":[{"value":"x","name":"X"}]}]})).unwrap()).unwrap();
         assert_eq!(native.route("mode"), Some(&Route::ConfigOption));
         assert_eq!(native.current_mode(), Some("x"));
+    }
+
+    #[test]
+    fn unknown_configuration_types_are_skipped_while_malformed_known_types_fail() {
+        let response = json!({"configOptions":[
+            {"id":"model","name":"Model","category":"model","type":"select",
+                "currentValue":"a","options":[{"value":"a","name":"A"},{"value":"b","name":"B"}]},
+            {"id":"note","name":"Note","type":"text","currentValue":"hi"},
+            {"id":"temp","name":"Temp","type":"number","currentValue":1},
+            {"id":"fast","name":"Fast","type":"boolean","currentValue":false}
+        ]});
+        let options = Options::from_response(&response).unwrap();
+        let ids: Vec<_> = options.values.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids, ["model", "fast"]);
+        assert_eq!(options.route("note"), None);
+        assert!(
+            options
+                .request("s", "note", &ConfigValue::V0("x".into()))
+                .is_err()
+        );
+        let mut updated = response;
+        updated["configOptions"][0]["currentValue"] = json!("b");
+        let confirmed = options
+            .confirmed("model", &ConfigValue::V0("b".into()), &updated)
+            .unwrap();
+        assert_eq!(confirmed.current_model(), Some("b"));
+        assert_eq!(confirmed.values.len(), 2);
+        let bad_bool = json!({"configOptions":[{"id":"f","name":"F","type":"boolean"}]});
+        let bad_select = json!({"configOptions":[
+            {"id":"m","name":"M","type":"select","currentValue":"a"}]});
+        assert!(Options::from_response(&bad_bool).is_err());
+        assert!(Options::from_response(&bad_select).is_err());
     }
 }
