@@ -31,6 +31,27 @@ public struct EditorWorkspaceReplica: Sendable {
     tabsRevision[workspaceId, default: 0] &+= 1
     return tabsRevision[workspaceId, default: 0]
   }
+
+  mutating func retainOnly(_ workspaceIds: Set<String>) {
+    keep { workspaceIds.contains($0) }
+  }
+
+  mutating func forget(_ workspaceId: String) {
+    keep { $0 != workspaceId }
+  }
+
+  /// Every field is by workspace: a new one is pruned here too.
+  private mutating func keep(_ isKept: (String) -> Bool) {
+    tabs = tabs.filter { isKept($0.key) }
+    history = history.filter { isKept($0.key) }
+    trees = trees.filter { isKept($0.key) }
+    refusals = refusals.filter { isKept($0.key) }
+    missingFolders = missingFolders.filter(isKept)
+    watched = watched.filter { isKept($0.key) }
+    tabsConnection = tabsConnection.filter { isKept($0.key) }
+    treeConnection = treeConnection.filter { isKept($0.key) }
+    tabsRevision = tabsRevision.filter { isKept($0.key) }
+  }
 }
 
 extension EngineClient {

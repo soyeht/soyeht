@@ -351,6 +351,7 @@ public final class EngineClient {
       terminalMessageCalls = [:]
       workspaces = []
       paneLayouts.removeAll()
+      editorWorkspace.retainOnly([])
       agentPanes.removeAll()
       messageFlows.removeAll()
       agentWebDrafts = [:]

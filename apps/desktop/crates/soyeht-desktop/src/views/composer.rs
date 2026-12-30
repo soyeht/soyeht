@@ -8,8 +8,8 @@ use super::{
     chip_menu::toggles_menu,
     menus,
     ui::{
-        OwnPress, Typeface, chip_chevron, chip_label, column, hint, icon, id, logo, row,
-        sideways_scroller,
+        OwnPress, PaneScroll, Typeface, chip_chevron, chip_label, column, hint, icon, id, logo,
+        row, sideways_scroller,
     },
     usage_ring::ring_canvas,
 };
@@ -32,6 +32,14 @@ use soyeht_client::{
     switch::{self, Phase},
 };
 use soyeht_protocol::{Pane, client_policy};
+
+/// Greatest number of lines shown in the agent composer before it scrolls, matching the Mac
+/// client's `.lineLimit(1...6)`.
+const MAX_COMPOSER_LINES: f32 = 6.0;
+
+fn composer_max_height() -> f32 {
+    (MAX_COMPOSER_LINES * pane_interior::BODY_POINT_SIZE * desktop::LINE_HEIGHT_UI).ceil()
+}
 
 impl Workbench {
     pub(super) fn composer(
@@ -67,9 +75,10 @@ impl Workbench {
             || "Starting the agent\u{2026}".to_owned(),
             |c| c.placeholder.clone(),
         );
-        field.update(cx, |field, _| {
+        let scroll = field.update(cx, |field, _| {
             field.style(palette, &placeholder);
             field.set_submit_blocked(preparing);
+            field.scroll_handle()
         });
         let focus_id = pane_id.clone();
         let rows = self.slash_rows(&pane_id, cx);
@@ -90,7 +99,13 @@ impl Workbench {
                 cx.listener(move |this, _, window, cx| this.focus_input(&focus_id, window, cx)),
             )
             .children(attachments)
-            .child(field)
+            .child(
+                div()
+                    .id(id("composer-scroll", &pane_id))
+                    .max_h(px(composer_max_height()))
+                    .pane_scroll_overflow(&scroll)
+                    .child(field),
+            )
             .child(controls_row)
             .children(slash_list)
             .into_any_element()

@@ -149,7 +149,10 @@ impl Core {
             .store
             .feedback_state(&task.workspace_id, &task.task_id)
             .map_err(errors::storage)?;
-        let pane = task.owner_pane_id.clone();
+        let pane = task
+            .owner_pane_id
+            .clone()
+            .filter(|pane| self.panes.get(pane).is_some_and(|p| !p.stored.closed));
         let facts = self.feedback_pane_facts(pane.as_deref())?;
         let decision = evaluate(&task, revision, prior.as_ref(), &facts)?;
         let attention = self.feedback_attention(&decision, pane.as_deref())?;
