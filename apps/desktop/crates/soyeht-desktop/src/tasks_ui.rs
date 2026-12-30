@@ -74,6 +74,8 @@ pub(crate) struct CommentDraft {
 
 #[derive(Default)]
 pub(crate) struct TasksUi {
+    /// The height the tasks card was last drawn at: its popovers fit inside it.
+    pub card_height: Option<f32>,
     pub view: TaskView,
     /// The task whose detail is open: its workspace and its id.
     pub selected: Option<(String, String)>,

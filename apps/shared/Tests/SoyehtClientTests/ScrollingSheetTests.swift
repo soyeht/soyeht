@@ -1,5 +1,6 @@
 #if os(macOS)
   import AppKit
+  import SoyehtProtocol
   import SwiftUI
   import Testing
 
@@ -67,5 +68,26 @@
       #expect((plan.heightLimit == nil) == (plan.height != nil), "\(kind)")
       #expect(policy.plan(for: kind, available: nil).heightLimit == nil)
     }
+  }
+
+  @MainActor @Test func harnessRaceSheetCapsHeightToLimitAndGrowsWithoutOne() {
+    let client = PaneInteriorFixture.client()
+    client.harnesses = (1...8).map { index in
+      HarnessInfo(
+        id: "h\(index)", name: "Harness \(index)", available: true, installed: true,
+        capabilities: [], options: [], authMethods: [],
+        setupState: HarnessSetupState(rawValue: "ready"))
+    }
+    func height(limit: Double?) -> CGFloat {
+      let sheet = HarnessRaceSheet(
+        client: client, workspaceId: "w", prompt: "Compare two approaches",
+        style: .standard, heightLimit: limit, started: {})
+      return NSHostingController(rootView: sheet)
+        .sizeThatFits(in: CGSize(width: 400, height: 10_000)).height
+    }
+    let full = height(limit: nil)
+    let capped = height(limit: 300)
+    #expect(full > 350)
+    #expect(capped <= 300.5)
   }
 #endif
