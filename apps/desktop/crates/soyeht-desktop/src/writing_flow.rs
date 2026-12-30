@@ -600,6 +600,9 @@ pub(crate) mod tests {
         cx: &mut TestAppContext,
     ) {
         let (workbench, window) = writing(cx);
+        window.simulate_keystrokes("secondary-a");
+        window.run_until_parked();
+        assert!(window.debug_bounds("writing-toolbar").is_some());
         window.simulate_input("x");
         let typed = held(window, &workbench);
         assert_eq!(typed.1, None);
@@ -616,6 +619,8 @@ pub(crate) mod tests {
             let field = this.writing_field(cx, "t");
             assert!(field.read(cx).draft().has_selection());
         });
+        window.run_until_parked();
+        assert!(window.debug_bounds("writing-toolbar").is_none());
         window.simulate_input("y");
         window.simulate_keystrokes("enter tab shift-tab backspace delete ctrl-z ctrl-x");
         assert_eq!(held(window, &workbench), paused);

@@ -153,13 +153,23 @@
   @Test @MainActor func aTakeoverIsCheckedRightBeforeTheFirstScrollDown() async throws {
     let fixture = await WebPageFixture.loaded()
 
-    // Checks run 1: before going to the top, 2: before the first screen, 3: before scrolling down.
-    let taken = await fixture.read(failingAtCall: 3) {
+    // Checks run 1: before top, 2: before screen 1, 3: after its tile, 4: before scrolling down.
+    let taken = await fixture.read(failingAtCall: 4) {
       throw ClientFailure.webHost(.human_took_over, "taken")
     }
 
     #expect(taken != nil)
     #expect(try await scrollOffset(fixture) == 0)
+  }
+
+  @Test @MainActor func aTakeoverDuringTheLastScreenFailsTheRead() async throws {
+    let fixture = await WebPageFixture.loaded(WebTestPages.tall(blocks: 1))
+
+    let failure = await fixture.read(screens: 1, failingAtCall: 3) {
+      throw ClientFailure.webHost(.human_took_over, "taken")
+    }
+
+    #expect((failure as? ClientFailure)?.localizedDescription == "taken")
   }
 
   @Test @MainActor func aStickyBarTallerThanTheNativeJointLeavesNoBandInThePicture() async throws {
