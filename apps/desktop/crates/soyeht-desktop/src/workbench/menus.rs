@@ -24,7 +24,7 @@ impl Workbench {
                     }
                     _ => {}
                 }
-                if takes_window_focus(&menu) {
+                if takes_window_focus(&menu) && !matches!(menu, Menu::Settings) {
                     self.field_request = Some(self.focus.clone());
                 }
                 self.menu_focus = self.field_request.clone();
@@ -46,6 +46,7 @@ impl Workbench {
     pub(crate) fn escape_menu(&mut self, cx: &mut Context<Self>) -> bool {
         if self.prefs_open() {
             if self.prefs.mode_menu.take().is_some() {
+                self.restore_mode_menu_focus(cx);
                 cx.notify();
                 return true;
             }
@@ -88,6 +89,10 @@ impl Workbench {
         if !self.prefs_open() {
             self.prefs.close();
             crate::cloud_form::forget_keys(self, cx);
+            if closed == Some(Menu::Settings) {
+                // No control of Preferences takes the keyboard any more.
+                self.field_request = None;
+            }
         }
         if !self.menus.is_open(&Menu::Inbox) {
             self.inbox = None;
@@ -136,6 +141,7 @@ impl Workbench {
         let now = Instant::now();
         // A list inside Preferences closes before the panel does.
         if self.prefs_open() && self.prefs.dismiss_mode_menu(now) {
+            self.restore_mode_menu_focus(cx);
             cx.notify();
             return;
         }

@@ -214,6 +214,83 @@ fn missing_folder_that_is_not_prunable_is_still_refused() {
     assert!(!log.contains("switch"));
 }
 
+#[cfg(unix)]
+#[test]
+fn detached_head_worktree_is_refused_while_removed_folder_stays_cleaned() {
+    let dir = TestDirectory::new();
+    let repo = dir.path().join("repo");
+    let wt_dir = dir.path().join("wt-task");
+    fs::create_dir(&repo).unwrap();
+    let run_git = |cwd: &Path, args: &[&str]| {
+        let status = std::process::Command::new("git")
+            .current_dir(cwd)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.invalid")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.invalid")
+            .args(args)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    run_git(&repo, &["init", "-q", "-b", "main"]);
+    fs::write(repo.join("a.txt"), "one\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-q", "-m", "init"]);
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "task/ws-9",
+            wt_dir.to_str().unwrap(),
+        ],
+    );
+    run_git(&wt_dir, &["checkout", "-q", "--detach"]);
+
+    let wt_bin = dir.path().join("fake-wt");
+    let script = format!(
+        "#!/bin/sh\n\
+if [ -d '{wt}' ]; then\n\
+  printf '%s' '{{\"schema\":2,\"items\":[\
+{{\"branch\":null,\"worktree\":{{\"path\":\"{wt}\"}}}},\
+{{\"branch\":\"task/ws-9\"}}]}}'\n\
+else\n\
+  printf '%s' '{{\"schema\":2,\"items\":[{{\"branch\":\"task/ws-9\"}}]}}'\n\
+fi\n",
+        wt = wt_dir.display()
+    );
+    let mut adapter = fake_adapter(&wt_bin, &script);
+
+    // The same folder as the project's own is no worktree of the task.
+    let own = adapter.clean(&wt_dir, &wt_dir, "task/ws-9").unwrap();
+    assert!(own.cleaned);
+
+    let outcome = adapter.clean(&repo, &wt_dir, "task/ws-9").unwrap();
+    assert!(
+        !outcome.cleaned,
+        "detached worktree must not be reported cleaned"
+    );
+    assert!(outcome.reason.is_some());
+    assert!(wt_dir.is_dir());
+
+    run_git(
+        &repo,
+        &["worktree", "remove", "--force", wt_dir.to_str().unwrap()],
+    );
+    let gone = adapter.clean(&repo, &wt_dir, "task/ws-9").unwrap();
+    assert!(gone.cleaned, "removed worktree stays cleaned");
+    // A build that ran on may write its folder again; that is no checkout.
+    fs::create_dir_all(wt_dir.join("target")).unwrap();
+    let leftover = adapter.clean(&repo, &wt_dir, "task/ws-9").unwrap();
+    assert!(
+        leftover.cleaned,
+        "a folder with no checkout holds nothing up"
+    );
+}
+
 /// An engine started at login has the user manager's `PATH`, which lacks the folder a login
 /// shell adds. `wt` is found on the launch `PATH` alone (ADR 0135).
 #[cfg(unix)]

@@ -147,17 +147,14 @@ pub(crate) fn keyboard_button(
     (handle, selector): (&FocusHandle, &'static str),
     palette: &'static Palette,
 ) -> gpui::Stateful<Div> {
-    button
-        .border(px(control::FOCUS_WIDTH))
-        .border_color(transparent_black())
-        .track_focus(handle)
-        .focus(|style| style.border_color(rgb(palette.accent)))
-        .capture_key_down(|event, _, cx| {
-            if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                cx.stop_propagation();
-            }
-        })
-        .debug_selector(move || selector.to_owned())
+    super::ui::refuse_key_repeat(
+        button
+            .border(px(control::FOCUS_WIDTH))
+            .border_color(transparent_black())
+            .track_focus(handle)
+            .focus(|style| style.border_color(rgb(palette.accent))),
+    )
+    .debug_selector(move || selector.to_owned())
 }
 
 /// A keyboard-focusable button of an approval card: Enter or Space answers only when the key went

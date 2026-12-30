@@ -35,6 +35,7 @@ enum Reach {
 enum Key {
     Letter(char),
     Enter,
+    Comma,
 }
 
 #[derive(Clone, Copy)]
@@ -57,6 +58,8 @@ pub(crate) const PROJECT_PANEL: Shortcut = Shortcut::text(Key::Letter('e')).with
 /// Creates the task of the new-task form, and creates and dispatches it.
 pub(crate) const CREATE_TASK: Shortcut = Shortcut::text(Key::Enter);
 pub(crate) const CREATE_AND_DISPATCH_TASK: Shortcut = Shortcut::text(Key::Enter).with_shift();
+/// Opens Preferences.
+pub(crate) const PREFERENCES: Shortcut = Shortcut::text(Key::Comma);
 
 impl Shortcut {
     const fn application(letter: char) -> Self {
@@ -94,8 +97,24 @@ impl Shortcut {
         let key = match self.key {
             Key::Letter(letter) => letter.to_string(),
             Key::Enter => "enter".to_owned(),
+            Key::Comma => ",".to_owned(),
         };
         format!("{command}{shift}-{key}")
+    }
+
+    /// Whether `keystroke` is this shortcut on this platform.
+    pub(crate) fn matches(self, keystroke: &gpui::Keystroke) -> bool {
+        let m = &keystroke.modifiers;
+        let same_key = match self.key {
+            Key::Letter(letter) => {
+                let mut buf = [0_u8; 4];
+                keystroke.key.as_str() == letter.encode_utf8(&mut buf)
+            }
+            Key::Enter => keystroke.key == "enter",
+            Key::Comma => keystroke.key == ",",
+        };
+        let shift_ok = matches!(self.key, Key::Comma) || m.shift == self.shifted();
+        same_key && m.platform == ON_MAC && m.control == !ON_MAC && shift_ok && !m.alt
     }
 
     /// What the interface shows for it: `⌘O` on the Mac, `Ctrl+Shift+O` elsewhere.
@@ -104,6 +123,7 @@ impl Shortcut {
             let key = match self.key {
                 Key::Letter(letter) => letter.to_ascii_uppercase().to_string(),
                 Key::Enter => "\u{21a9}".to_owned(),
+                Key::Comma => ",".to_owned(),
             };
             format!(
                 "{}\u{2318}{key}",
@@ -113,6 +133,7 @@ impl Shortcut {
             let key = match self.key {
                 Key::Letter(letter) => letter.to_ascii_uppercase().to_string(),
                 Key::Enter => "Enter".to_owned(),
+                Key::Comma => ",".to_owned(),
             };
             format!("Ctrl+{}{key}", if self.shifted() { "Shift+" } else { "" })
         }
@@ -168,7 +189,7 @@ mod tests {
     use gpui::Keystroke;
     use soyeht_client::editor::keys::{Action, Chord, action};
 
-    const ALL: [Shortcut; 8] = [
+    const ALL: [Shortcut; 9] = [
         QUIT,
         OPEN_FOLDER,
         NEW_TERMINAL,
@@ -177,6 +198,7 @@ mod tests {
         NEEDS_YOU,
         PROJECT_PANEL,
         CREATE_TASK,
+        PREFERENCES,
     ];
 
     fn pressed(shortcut: Shortcut) -> Keystroke {
@@ -214,6 +236,7 @@ mod tests {
             (PROJECT_PANEL, "\u{21e7}\u{2318}E"),
             (CREATE_TASK, "\u{2318}\u{21a9}"),
             (CREATE_AND_DISPATCH_TASK, "\u{21e7}\u{2318}\u{21a9}"),
+            (PREFERENCES, "\u{2318},"),
         ];
         let elsewhere = [
             (OPEN_FOLDER, "Ctrl+Shift+O"),
@@ -223,6 +246,7 @@ mod tests {
             (PROJECT_PANEL, "Ctrl+Shift+E"),
             (CREATE_TASK, "Ctrl+Enter"),
             (CREATE_AND_DISPATCH_TASK, "Ctrl+Shift+Enter"),
+            (PREFERENCES, "Ctrl+,"),
         ];
         for (shortcut, label) in if ON_MAC { on_mac } else { elsewhere } {
             assert_eq!(shortcut.label(), label);
@@ -251,5 +275,16 @@ mod tests {
             ..held
         }));
         assert!(!command_held(&Modifiers::default()));
+    }
+
+    #[test]
+    fn preferences_shortcut_accepts_shifted_comma_from_non_us_layouts() {
+        let mut comma = pressed(PREFERENCES);
+        comma.modifiers.shift = true;
+        assert!(PREFERENCES.matches(&comma));
+
+        let mut angle = comma;
+        angle.key = "<".into();
+        assert!(!PREFERENCES.matches(&angle));
     }
 }

@@ -206,6 +206,12 @@ impl WorktreePort for CommandWorktree {
         let (listing, location) = self.list(ReadOnlyGit::prepare_with, repository, branch)?;
         let (listed, pruned_missing) = match location {
             BranchLocation::BranchOnly => {
+                if is_linked_worktree(repository, worktree) {
+                    return refused(
+                        "Worktree is on a detached HEAD or another branch; finish any rebase \
+                         and switch back to the task branch before cleaning",
+                    );
+                }
                 return Ok(CleanOutcome {
                     cleaned: true,
                     reason: None,
@@ -329,6 +335,12 @@ fn branch_location(item: &Value) -> BranchLocation {
         path: path.into(),
         prunable,
     }
+}
+
+/// Whether `folder` is still a linked worktree, whichever branch it is on: there `.git` is a file.
+/// The project's own folder is none, and neither is one left behind with other files in it.
+pub(super) fn is_linked_worktree(repository: &Path, folder: &Path) -> bool {
+    folder.join(".git").is_file() && !named(repository).starts_with(named(folder))
 }
 
 fn is_pruned_missing(path: &str, prunable: bool) -> bool {

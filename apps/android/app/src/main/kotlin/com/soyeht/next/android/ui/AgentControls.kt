@@ -36,7 +36,8 @@ fun ComposerControlsLine(
     controls: ComposerControls,
     modifier: Modifier = Modifier,
 ) {
-    var restart: HarnessChoice? by remember { mutableStateOf(null) }
+    // Of one pane: when another takes its place on the screen, the question asked about the first goes.
+    var restart: HarnessChoice? by remember(paneId) { mutableStateOf(null) }
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     val menus = listOfNotNull(controls.model, controls.effort, controls.permission)

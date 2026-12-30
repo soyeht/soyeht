@@ -108,39 +108,11 @@ fn a_repository_inside_the_project() {
 fn a_submodule_with_work_that_only_this_machine_has() {
     let pair = pair();
     let source = &pair.source;
-    let upstream = pair.lab.path("library.git");
-    let seed = pair.lab.path("library");
-    fs::create_dir_all(&seed).unwrap();
-    git(&seed, &["init", "-q", "-b", "main"]);
-    write(&seed, "lib.txt", "lib\n");
-    commit_all(&seed, "lib");
-    git(
-        &pair.lab.root,
-        &[
-            "clone",
-            "-q",
-            "--bare",
-            seed.to_str().unwrap(),
-            upstream.to_str().unwrap(),
-        ],
-    );
-    git(
-        source,
-        &[
-            "submodule",
-            "add",
-            "-q",
-            upstream.to_str().unwrap(),
-            "vendor/library",
-        ],
-    );
-    git(source, &["commit", "-q", "-m", "add the library"]);
-    git(source, &["push", "-q", "origin", "main"]);
+    let inside = add_library(&pair);
     assert!(
         inspect(source, &rules()).is_ok(),
         "a pushed submodule is carried as its pointer"
     );
-    let inside = source.join("vendor/library");
     write(&inside, "lib.txt", "edited\n");
     assert_eq!(
         refusal(source),
@@ -326,4 +298,81 @@ fn left_behind_files_are_listed_and_never_written_into_the_commits() {
         "travels\n"
     );
     assert!(carry::check_paths(&pair.target, &wide, &arrival.received).is_ok());
+}
+
+#[test]
+fn slow_ignored_walk_falls_back_on_timeout_and_unchanged_skips_it() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::OnceLock;
+    use std::time::Duration;
+
+    static WRAPPER_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+    fn wrapped_probe() -> soyeht_platform::git::Probe {
+        let dir = WRAPPER_DIR.get().unwrap();
+        let base = soyeht_platform::git::Probe::system();
+        let paths = std::iter::once(dir.clone()).chain(std::env::split_paths(&base.path));
+        soyeht_platform::git::Probe {
+            path: std::env::join_paths(paths).unwrap(),
+            ..base
+        }
+    }
+
+    let pair = pair();
+    let source = &pair.source;
+    for i in 0..5 {
+        write(source, &format!("build/f{i}.bin"), "ignored\n");
+    }
+    let bin = pair.lab.path("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let ignored_calls = pair.lab.path("ignored-calls");
+    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .unwrap();
+    let wrapper = bin.join("git");
+    fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\n\
+case \" $* \" in\n\
+  *\" --ignored \"*)\n\
+    echo 1 >> '{}'\n\
+    case \" $* \" in\n\
+      *\" --directory \"*) ;;\n\
+      *) sleep 30 ;;\n\
+    esac ;;\n\
+esac\n\
+exec '{}' \"$@\"\n",
+            ignored_calls.display(),
+            real_git.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    WRAPPER_DIR.set(bin).unwrap();
+
+    let mut slow_rules = rules();
+    slow_rules.environment = wrapped_probe;
+    slow_rules.limits.command =
+        soyeht_process::Limits::new(Duration::from_secs(2), 64 * 1024 * 1024);
+
+    let seen = inspect(source, &slow_rules).expect("timeout should fall back to --directory");
+    assert_eq!(seen.left_behind.ignored, 1);
+
+    let bundle = pair.lab.path("slow.bundle");
+    let captured = capture(
+        &CaptureRequest {
+            folder: source,
+            move_id: MOVE_ID,
+            bundle: &bundle,
+        },
+        &slow_rules,
+    )
+    .unwrap();
+    fs::write(&ignored_calls, "").unwrap();
+    assert!(captured.unchanged(source, &slow_rules).unwrap());
+    assert!(
+        fs::read_to_string(&ignored_calls).unwrap().is_empty(),
+        "Capture::unchanged must not walk ignored files"
+    );
 }

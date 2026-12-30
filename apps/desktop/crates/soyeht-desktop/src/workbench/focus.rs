@@ -64,6 +64,15 @@ impl Workbench {
         self.state.connection == soyeht_client::Connection::Connected && !self.sheet_is_modal()
     }
 
+    /// Whether the rail's buttons take the Tab key: no pane, sheet, menu, form or rename holds
+    /// the keyboard.
+    pub(crate) fn rail_reachable(&self) -> bool {
+        !self.stage_covered()
+            && !self.form_open()
+            && self.rename.is_none()
+            && self.focused_pane_shown().is_none()
+    }
+
     /// Runs `act` on the focused pane, when the pane keys act.
     fn on_focused_pane(
         &mut self,
@@ -323,8 +332,12 @@ impl Workbench {
             None => {
                 if std::mem::take(&mut self.sheet_holds_keys) {
                     let owned = self.menu_focus.take();
+                    let in_prefs = self.prefs.contains_focus(window, cx);
                     if window.focused(cx).is_none_or(|held| {
-                        held == self.focus || owned.as_ref() == Some(&held) || on_sheet_button
+                        held == self.focus
+                            || owned.as_ref() == Some(&held)
+                            || on_sheet_button
+                            || in_prefs
                     }) {
                         self.focus_pane_or_window(cx);
                     }
@@ -371,7 +384,7 @@ impl Workbench {
         }
         if self.prefs_open() {
             self.focus_request = None;
-            self.field_request = Some(self.focus.clone());
+            self.focus_prefs_section(cx);
             return;
         }
         if let Some(start) = self.start.as_ref().filter(|start| start.shown) {
