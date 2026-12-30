@@ -71,4 +71,35 @@ class ComposerDraftsTest {
         assertEquals("also", drafts["c"].text)
         assertEquals(generation, drafts.generation)
     }
+
+    @Test
+    fun saveBoundsTotalCharactersKeepingShorterWholeDraftsFirst() {
+        val limit = ComposerDrafts.MAX_SAVED_CHARS
+        val drafts = ComposerDrafts()
+        drafts.set("huge", TextFieldValue("h".repeat(limit + 1)))
+        drafts.set("small", TextFieldValue("short", TextRange(1, 4)))
+        drafts.set("medium", TextFieldValue("m".repeat(limit - 5)))
+
+        val restored = ComposerDrafts()
+        restored.restore(drafts.save())
+
+        assertEquals(TextFieldValue("short", TextRange(1, 4)), restored["small"])
+        assertEquals("m".repeat(limit - 5), restored["medium"].text)
+        assertEquals(TextFieldValue(), restored["huge"])
+        assertEquals(limit + 1, drafts["huge"].text.length)
+    }
+
+    @Test
+    fun saveDropsDraftThatWouldExceedLimitWithoutTruncating() {
+        val half = ComposerDrafts.MAX_SAVED_CHARS / 2
+        val drafts = ComposerDrafts()
+        drafts.set("first", TextFieldValue("a".repeat(half)))
+        drafts.set("second", TextFieldValue("b".repeat(half + 1)))
+
+        val restored = ComposerDrafts()
+        restored.restore(drafts.save())
+
+        assertEquals("a".repeat(half), restored["first"].text)
+        assertEquals(TextFieldValue(), restored["second"])
+    }
 }
