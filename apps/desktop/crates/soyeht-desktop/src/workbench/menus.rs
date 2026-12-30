@@ -174,7 +174,10 @@ impl Workbench {
 
     pub(crate) fn select_destination(&mut self, destination: Destination, cx: &mut Context<Self>) {
         self.hide_start();
-        self.destination = destination;
+        if self.destination != destination {
+            self.destination = destination;
+            self.state.person_moved();
+        }
         self.focus_pane_or_window(cx);
         if destination == Destination::Tasks {
             self.refresh_tasks();

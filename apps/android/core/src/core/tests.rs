@@ -350,19 +350,21 @@ fn permission_requested(request_id: &str) -> Event {
     }
 }
 
-fn ask_permission(core: &Core, request_id: &str) {
+/// The connection of a computer with one agent pane, "a", in `state`.
+fn one_agent(state: &str) -> Event {
     let workspace = serde_json::json!({
         "workspaceId": "w", "name": "w", "path": "/work", "layout": {}
     });
-    let mut replica = lock(&core.replica);
-    replica.take(Event::Connected(soyeht_client::Snapshot {
+    Event::Connected(soyeht_client::Snapshot {
         workspaces: vec![serde_json::from_value(workspace).unwrap()],
-        panes: vec![crate::conversation::tests::agent_pane(
-            "a",
-            "waiting_for_you",
-        )],
+        panes: vec![crate::conversation::tests::agent_pane("a", state)],
         ..soyeht_client::Snapshot::default()
-    }));
+    })
+}
+
+fn ask_permission(core: &Core, request_id: &str) {
+    let mut replica = lock(&core.replica);
+    replica.take(one_agent("waiting_for_you"));
     replica.take(permission_requested(request_id));
     drop(replica);
     assert_eq!(
@@ -551,4 +553,139 @@ fn scrolling_while_disconnected_sends_nothing_and_does_not_fail() {
         }
     );
     assert!(core.overview().problem.is_none());
+}
+
+fn harness_info(id: &str, name: &str) -> soyeht_protocol::HarnessInfo {
+    serde_json::from_value(serde_json::json!({
+        "id": id, "name": name, "available": true, "installed": true,
+        "setupState": "ready", "capabilities": [], "options": [], "authMethods": []
+    }))
+    .unwrap()
+}
+
+/// What ends everything on its way: the connection lost, and made again.
+fn resets() -> [Event; 2] {
+    [
+        Event::Disconnected("lost".to_owned()),
+        Event::Connected(soyeht_client::Snapshot::default()),
+    ]
+}
+
+fn agent_core() -> Arc<Core> {
+    let core = Core::new(Arc::new(Silent));
+    let (engine, _inbox) = Engine::start(PathBuf::from("no-engine.sock"));
+    *lock(&core.engine) = Some(Arc::new(engine));
+    let mut replica = lock(&core.replica);
+    replica.take(one_agent("idle"));
+    replica.take(Event::Harnesses(
+        vec![
+            harness_info("registry.a", "Alpha"),
+            harness_info("registry.b", "Beta"),
+        ],
+        None,
+    ));
+    drop(replica);
+    core
+}
+
+#[test]
+fn a_harness_switch_is_busy_from_the_press_and_ends_on_reply_or_reset() {
+    let switch_event = |name: EventName| Event::Notification {
+        name,
+        params: serde_json::json!({
+            "eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "a",
+            "fromHarness": "registry.a", "toHarness": "registry.b",
+            "newSessionId": "s2", "markerSeq": "2", "reason": "no", "restored": true
+        }),
+    };
+    for end in [
+        switch_event(EventName::PaneHarnessSwitchStarted),
+        switch_event(EventName::PaneHarnessSwitchDone),
+        switch_event(EventName::PaneHarnessSwitchFailed),
+        Event::SwitchRefused {
+            pane_id: "a".to_owned(),
+            cause: "busy".to_owned(),
+            reason: "busy".to_owned(),
+        },
+    ]
+    .into_iter()
+    .chain(resets())
+    {
+        let core = agent_core();
+        core.switch_harness("a".to_owned(), "registry.b".to_owned());
+        let during = core.composer("a".to_owned()).unwrap();
+        assert!(during.harness.busy && !during.harness.can_switch);
+        assert!(
+            composer::switch_command(
+                &lock(&core.replica).state,
+                "a",
+                "registry.b",
+                Some(Pending::Switch),
+            )
+            .is_none()
+        );
+        core.choose_option("a".to_owned(), "model".to_owned(), "m2".to_owned());
+        assert_eq!(lock(&core.replica).pending.get("a"), Some(&Pending::Switch));
+        lock(&core.replica).take(end);
+        assert!(!lock(&core.replica).pending.contains_key("a"));
+    }
+}
+
+#[test]
+fn a_config_change_marks_configuring_blocks_switch_and_ends_on_reply_or_reset() {
+    let config_event = |name: EventName| Event::Notification {
+        name,
+        params: serde_json::json!({
+            "eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "a",
+            "operationId": "o", "configId": "model", "value": "m2", "reason": "no"
+        }),
+    };
+    for end in [
+        config_event(EventName::PaneConfigChanged),
+        config_event(EventName::PaneConfigFailed),
+        problem(ErrorKind::InternalError),
+    ]
+    .into_iter()
+    .chain(resets())
+    {
+        let core = agent_core();
+        core.choose_option("a".to_owned(), "model".to_owned(), "m2".to_owned());
+        let during = core.composer("a".to_owned()).unwrap();
+        assert!(during.configuring && !during.harness.can_switch);
+        core.switch_harness("a".to_owned(), "registry.b".to_owned());
+        assert_eq!(lock(&core.replica).pending.get("a"), Some(&Pending::Config));
+        lock(&core.replica).take(end);
+        assert!(!lock(&core.replica).pending.contains_key("a"));
+    }
+}
+
+#[test]
+fn rescanning_harnesses_shows_loading_at_once_and_ignores_a_second_press() {
+    // A second press while loading is not sent: one reply answers the one read in flight.
+    let core = agent_core();
+    assert!(core.harness_choices("a".to_owned()).unwrap().loaded);
+    // The read of the menu itself was still on its way: its answer does not end the new one.
+    core.load_harnesses(false);
+    core.load_harnesses(true);
+    lock(&core.replica).take(Event::Harnesses(Vec::new(), None));
+    assert!(!core.harness_choices("a".to_owned()).unwrap().loaded);
+    core.load_harnesses(true);
+    lock(&core.replica).take(Event::Harnesses(
+        vec![
+            harness_info("registry.a", "Alpha"),
+            harness_info("registry.c", "Gamma"),
+        ],
+        None,
+    ));
+    let after = core.harness_choices("a".to_owned()).unwrap();
+    assert!(after.loaded);
+    assert_eq!(after.sections[0].items[0].id, "registry.c");
+
+    for end in [Event::HarnessesFailed].into_iter().chain(resets()) {
+        let core = agent_core();
+        core.load_harnesses(true);
+        assert!(!core.harness_choices("a".to_owned()).unwrap().loaded);
+        lock(&core.replica).take(end);
+        assert!(!lock(&core.replica).rescanning_harnesses);
+    }
 }

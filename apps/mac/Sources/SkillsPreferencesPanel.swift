@@ -8,8 +8,12 @@ import SwiftUI
 struct SkillsPreferencesPanel: View {
   @Bindable var client: EngineClient
   @State private var drafting = false
+  /// Why the last thing the person did failed: it stays until they do another.
   @State private var failure: String?
+  /// Why the list did not load: it goes when the list loads.
+  @State private var loadFailure: String?
   @State private var pendingDelete: Skill?
+  @State private var deleting: Set<String> = []
 
   private var listing: SkillsListResult? { client.slashSources.skills[""] }
 
@@ -30,10 +34,13 @@ struct SkillsPreferencesPanel: View {
           Button("Open Folder") { open(listing?.userDirectory) }
             .buttonStyle(.floatingSecondary).disabled(listing == nil)
         }
-        Button("New Skill") { drafting = true }
-          .buttonStyle(.floatingSecondary)
+        Button("New Skill") {
+          failure = nil
+          drafting = true
+        }
+        .buttonStyle(.floatingSecondary)
       }
-      if let failure {
+      if let failure = failure ?? loadFailure {
         Text(failure).font(MacTheme.ui(MacTheme.TypeScale.small))
           .foregroundStyle(MacTheme.danger)
       }
@@ -45,21 +52,35 @@ struct SkillsPreferencesPanel: View {
     }
     .task(id: client.connected) {
       guard client.connected || listing == nil else { return }
-      await run { try await client.loadSkills(workspaceId: nil) }
+      do {
+        try await client.loadSkills(workspaceId: nil)
+        loadFailure = nil
+      } catch {
+        loadFailure = error.localizedDescription
+      }
     }
     .appSheet(isPresented: $drafting) { SkillDraftSheet(client: client, isPresented: $drafting) }
     .questionSheet(
       pendingDelete.map { .deletingSkill(name: $0.name, about: $0.path) }
     ) { answer in
-      if answer == .confirm, let skill = pendingDelete {
-        Task { await run { try await client.deleteSkill(skill) } }
+      if answer == .confirm, let skill = pendingDelete, deleting.insert(skill.path).inserted {
+        failure = nil
+        Task {
+          defer { deleting.remove(skill.path) }
+          do {
+            try await client.deleteSkill(skill)
+          } catch {
+            failure = error.localizedDescription
+          }
+        }
       }
       pendingDelete = nil
     }
   }
 
   private func row(_ skill: Skill) -> some View {
-    HStack(alignment: .top, spacing: MacTheme.Space.x12) {
+    let isDeleting = deleting.contains(skill.path)
+    return HStack(alignment: .top, spacing: MacTheme.Space.x12) {
       VStack(alignment: .leading, spacing: MacTheme.Space.x4) {
         Text(skill.name).font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
         if let problem = skill.problem {
@@ -77,24 +98,21 @@ struct SkillsPreferencesPanel: View {
         Button("Open") { open((skill.path as NSString).appendingPathComponent("SKILL.md")) }
           .buttonStyle(.floatingGhost)
       }
-      Button("Delete") { pendingDelete = skill }.buttonStyle(.floatingDanger)
+      Button(isDeleting ? "Deleting…" : "Delete") {
+        guard !deleting.contains(skill.path) else { return }
+        pendingDelete = skill
+      }
+      .buttonStyle(.floatingDanger)
+      .disabled(isDeleting)
     }
     .padding(.vertical, MacTheme.Space.x8)
     .preferenceRowSurface()
     .accessibilityIdentifier("skill-\(skill.name)")
   }
 
-  private func run(_ action: () async throws -> Void) async {
-    do {
-      try await action()
-      failure = nil
-    } catch {
-      failure = error.localizedDescription
-    }
-  }
-
   private func open(_ path: String?) {
     guard let path, let file = client.hostFile(path) else { return }
+    failure = nil
     NSWorkspace.shared.open(file)
   }
 }

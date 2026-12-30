@@ -18,7 +18,19 @@ use gpui::{
     AnyElement, ClickEvent, Context, FocusHandle, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, div,
 };
-use soyeht_client::pane_close::Closing;
+use soyeht_client::{State, pane_close::Closing};
+
+/// Whether what `action` asks of the engine for this pane is already on its way.
+pub(super) fn on_its_way(action: super::pane::Action, state: &State, pane_id: &str) -> bool {
+    use super::pane::Action;
+    match action {
+        Action::Companion | Action::SplitColumns | Action::SplitRows => {
+            state.split_pending(pane_id)
+        }
+        Action::Close => state.is_closing(pane_id),
+        _ => false,
+    }
+}
 
 /// The question a pane waits on, in a line under its header (`PaneUi::question`), with its
 /// answers going to what asked.

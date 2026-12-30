@@ -59,13 +59,14 @@ fn blank_page(palette: &'static Palette) -> AnyElement {
 fn page_to_open(
     (heading, detail): (&'static str, &'static str),
     (id, label): (gpui::SharedString, &'static str),
+    enabled: bool,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
     open: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
 ) -> gpui::Div {
     let button = super::cards::button(id, super::cards::Role::Primary, label, palette);
     super::ui::empty_state(palette, Some(Icon::Globe), heading, Some(detail.into()))
-        .child(pressable(button, true, cx, open))
+        .child(pressable(button, enabled, cx, open))
 }
 
 /// Whether the pane should draw the web surface instead of the blank or crashed state.
@@ -146,6 +147,7 @@ impl Workbench {
                         "Reload the page to open it again.",
                     ),
                     (super::ui::id("web-reload-crashed", &pane_id), "Reload"),
+                    true,
                     palette,
                     cx,
                     move |this, cx| this.web_step(&owner, WebNavigationAction::Reload, cx),
@@ -463,10 +465,16 @@ impl Workbench {
         cx: &mut Context<Self>,
         palette: &'static Palette,
     ) -> AnyElement {
+        let enabled = self.state.connection == soyeht_client::Connection::Connected
+            && self
+                .state
+                .selected_workspace_id()
+                .is_some_and(|ws| !self.state.web_open_pending(&ws));
         super::ui::pane_card_shell(palette)
             .child(page_to_open(
                 ("Open a page to begin", "Your own login stays in this pane."),
                 (super::ui::id("open-web", "place"), "Open a web pane"),
+                enabled,
                 palette,
                 cx,
                 Workbench::open_web,

@@ -60,7 +60,9 @@ extension EngineClient {
   /// What the "Trust this folder?" sheet shows while `selected` is the workspace on screen; `nil`
   /// when it is not up.
   public func projectTrustSheet(selected: String?) -> ProjectTrustSheetContent? {
-    if let notice = projectTrust.notice { return .notRecorded(notice) }
+    if let notice = projectTrust.notice, notice.workspaceId == selected {
+      return .notRecorded(notice)
+    }
     return projectTrust.promptedWorkspace(
       selected: selected, folder: selected.flatMap { workspaceFolder($0) }
     ).map { .question(workspaceId: $0) }

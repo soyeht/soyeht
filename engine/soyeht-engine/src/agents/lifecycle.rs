@@ -146,9 +146,9 @@ impl Core {
         saved.pane.source = StateSource::Protocol;
         saved.pane.confidence = 1.0;
         let mut changes = Changes::default();
-        if instance.exit_code.is_some() {
+        if let Some(code) = instance.exit_code {
             saved.pane.state = PaneState::Dead;
-            saved.pane.phrase = "Agent process exited".into();
+            saved.pane.phrase = super::failures::exit_reason(Some(i64::from(code)));
         } else if state.initialized.is_none()
             && state.client.pending.is_empty()
             && saved.pane.r#move.is_none()

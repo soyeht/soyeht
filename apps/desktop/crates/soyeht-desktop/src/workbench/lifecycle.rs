@@ -26,6 +26,9 @@ impl Workbench {
     /// The close button of a workspace tab: it asks first when the workspace holds a pane, since
     /// they close with it, as the Mac and the iPhone do (`pane_close::workspace_confirmation`).
     pub(crate) fn request_close_workspace(&mut self, workspace_id: &str, cx: &mut Context<Self>) {
+        if self.state.is_closing(workspace_id) {
+            return;
+        }
         self.close_menu(cx);
         // The files whose edits the close would lose, which the question names.
         let losing = self.state.panes_asked_about(workspace_id);
@@ -67,6 +70,9 @@ impl Workbench {
     /// pane that runs a process (a terminal, an agent) always asks, as the Mac does, and the
     /// rest close at once.
     pub(crate) fn request_close_pane(&mut self, pane_id: &str, cx: &mut Context<Self>) {
+        if self.state.is_closing(pane_id) {
+            return;
+        }
         if self.asks_about_the_file(pane_id, cx) {
             return;
         }

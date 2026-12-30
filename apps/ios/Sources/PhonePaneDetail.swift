@@ -9,17 +9,22 @@ import SwiftUI
 struct PhonePaneDetail: View {
   let client: EngineClient
   let paneId: String
+  @Binding var paneToOpen: String?
   var onReturnToList: () -> Void = {}
+  var onOpenAvatar: (String) -> Void = { _ in }
 
   var body: some View {
     if let pane = client.pane(paneId), pane.mode == .writing {
       PhoneWritingWorkspace(
-        client: client, workspaceId: pane.workspaceId, initialPaneId: pane.paneId
+        client: client, workspaceId: pane.workspaceId, initialPaneId: pane.paneId,
+        paneToOpen: $paneToOpen
       )
       // Each workspace has its own layout and sheets: none is carried into another.
       .id(pane.workspaceId)
     } else {
-      PhonePane(client: client, paneId: paneId, onReturnToList: onReturnToList)
+      PhonePane(
+        client: client, paneId: paneId, onReturnToList: onReturnToList,
+        onOpenAvatar: onOpenAvatar)
     }
   }
 }
@@ -28,7 +33,7 @@ private struct PhonePane: View {
   let client: EngineClient
   let paneId: String
   let onReturnToList: () -> Void
-  @State private var avatarWorkspaceId: String?
+  let onOpenAvatar: (String) -> Void
   @Environment(\.horizontalSizeClass) private var sizeClass
   private let fontStore = TerminalFontSizeStore.shared
   private let sizeModes = TerminalSizeModeStore.shared
@@ -69,7 +74,7 @@ private struct PhonePane: View {
           if let session = client.avatarPanes.session(for: pane, in: client) {
             PhoneAvatarStage(session: session).id(ObjectIdentifier(session))
             AvatarPaneControls(session: session, style: .standard) {
-              avatarWorkspaceId = pane.workspaceId
+              onOpenAvatar(pane.workspaceId)
             }
           }
           AgentConversationView(
@@ -106,16 +111,6 @@ private struct PhonePane: View {
       .navigationBarTitleDisplayMode(.inline)
       .onAppear { client.select(paneId) }
       .modifier(PhoneRenderedViewReading(client: client, paneId: paneId))
-      .sheet(
-        isPresented: Binding(
-          get: { avatarWorkspaceId != nil }, set: { if !$0 { avatarWorkspaceId = nil } })
-      ) {
-        if let avatarWorkspaceId {
-          PhoneAvatarSettingsSheet(client: client, workspaceId: avatarWorkspaceId) {
-            self.avatarWorkspaceId = nil
-          }
-        }
-      }
       .toolbar {
         if let pane = client.pane(paneId), pane.mode == .terminal {
           let face = face(of: pane)

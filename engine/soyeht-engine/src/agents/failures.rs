@@ -34,6 +34,16 @@ const CANCEL_RESEND_MS: i64 = 1000;
 /// The longest reason a stopped pane keeps, in bytes: it is shown to the person and recorded.
 pub(super) const REASON_BYTES: usize = 512;
 
+/// Why an agent process ended, from the exit status the supervisor recorded (`-1` when a signal
+/// ended it, `None` when none was recorded).
+pub(super) fn exit_reason(code: Option<i64>) -> String {
+    match code.map(super::terminals::shown_exit_code) {
+        None | Some(0) => "Agent process exited".into(),
+        Some(-1) => "Agent process was stopped by the system".into(),
+        Some(code) => format!("Agent process exited with code {code}"),
+    }
+}
+
 impl Core {
     /// Settles the result of a step of an agent's poll. A process the supervisor no longer has
     /// is recovered; a failure of the pane alone stops the pane and spares the panes after it; a
@@ -251,7 +261,7 @@ impl Core {
     pub fn check_agent_deadlines(&mut self, pane: &str) -> Result<bool> {
         let mut state = self.agent_state(pane)?;
         let now = self.now_ms();
-        if self.placed_session_overdue(pane, &state, now)? {
+        if self.placed_session_overdue(pane, &state)? {
             return Ok(false);
         }
         if state.cancel_at_ms.is_some_and(|at| {
@@ -314,44 +324,42 @@ impl Core {
     }
 
     /// A session a move placed that the harness does not load in time is one it lost: the pane
-    /// opens a new session from the package and goes on (contract 26, section 6.2). Returns
-    /// whether it did.
-    fn placed_session_overdue(&mut self, pane: &str, state: &State, now: i64) -> Result<bool> {
-        if !state.loads_placed_session() {
+    /// restarts its process to open a new session from the package (contract 26, section 6.2).
+    /// Returns whether it did. During a harness switch the process stays: the switch may come
+    /// back to it.
+    fn placed_session_overdue(&mut self, pane: &str, state: &State) -> Result<bool> {
+        if !state.loads_placed_session() || state.harness_switch.is_some() {
             return Ok(false);
         }
         let allowed = self.hooks.placed_session_load_ms() as i64;
         let load = state
             .client
             .pending
-            .iter()
-            .find(|(_, call)| call.method == "session/load")
-            .map(|(id, call)| (id.clone(), call.sent_at_ms as i64));
-        let Some((request, sent_at_ms)) = load else {
+            .values()
+            .find(|call| call.method == "session/load")
+            .map(|call| call.sent_at_ms as i64);
+        let Some(sent_at_ms) = load else {
             return Ok(false);
         };
         if !self.wait_elapsed(pane, "placed_load", sent_at_ms, allowed) {
             return Ok(false);
         }
-        // The late answer of the load, if it ever comes, belongs to no request.
         let mut state = state.clone();
-        state.client.pending.remove(&request);
         let saved = self.pane(pane)?.stored.clone();
         let mut changes = Changes::default();
         let timestamp = self.timestamp();
-        super::responses::session_lost(
+        super::responses::record_lost(
             &self.store,
-            &super::responses::Runtime {
-                data_directory: &self.directory,
-                now_ms: now,
-                timestamp: &timestamp,
-            },
+            &timestamp,
             &mut state,
             &saved,
             &mut changes,
             "The harness did not load the session in time".into(),
         )?;
-        self.commit_agent_state(pane, &state, changes)?;
+        // The process may still answer the load and replay the session: a new one takes its place.
+        state.phase = Phase::RestartAfterProbe;
+        self.commit_agent(saved, state, changes, None, json!({}))?;
+        self.restart_after_probe(pane)?;
         Ok(true)
     }
 
@@ -500,8 +508,18 @@ pub(super) fn refuse_operation(state: &mut State, changes: &mut Changes, reason:
 
 #[cfg(test)]
 mod pane_failure_tests {
-    use crate::{errors, test_panes};
-    use soyeht_protocol::{ErrorKind, limits};
+    use super::super::{
+        Changes,
+        state::{MovedSession, Phase},
+        transcript,
+    };
+    use super::exit_reason;
+    use crate::{errors, ports::StorePort, test_panes};
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use serde_json::json;
+    use soyeht_protocol::{ErrorKind, PaneState, TranscriptKind, TranscriptRole, limits};
+    use soyeht_ptyd::wire::{Instance, ProcessKind, Request, Response, Spawn};
+    use std::sync::{Arc, Mutex};
 
     /// A pane with no agent, and one that does not exist, fail with a typed error where the
     /// roster once indexed a map and panicked.
@@ -550,13 +568,192 @@ mod pane_failure_tests {
         let (mut core, directory) = test_panes::core_with_agent(&[]);
         let limit = limits::CANCEL_TIMEOUT_SEC as i64 * 1000;
         let mut at = |now_ms, uptime_ms| {
-            core.clock = std::sync::Arc::new(Slept { now_ms, uptime_ms });
+            core.clock = Arc::new(Slept { now_ms, uptime_ms });
             core.wait_elapsed("agent", "cancel", 1_000_000, limit)
         };
         assert!(!at(1_000_000, 50));
         assert!(!at(4_600_000, 150), "the computer slept for an hour");
         assert!(!at(500_000, 49 + limit), "the clock was set back");
         assert!(at(500_000, 50 + limit), "the wait still ends");
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn exit_reason_names_the_code_or_a_signal() {
+        let windows_crash = i64::from(0xC000_0005_u32.cast_signed());
+        for (code, expected) in [
+            (None, "Agent process exited"),
+            (Some(0), "Agent process exited"),
+            (Some(1), "Agent process exited with code 1"),
+            (Some(127), "Agent process exited with code 127"),
+            (Some(-1), "Agent process was stopped by the system"),
+            (
+                Some(windows_crash),
+                "Agent process exited with code 3221225477",
+            ),
+        ] {
+            assert_eq!(exit_reason(code), expected, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn a_pane_whose_agent_exited_with_a_code_reports_it_on_poll_and_adoption() {
+        let (mut core, directory) = test_panes::core_with_agent(&[]);
+        core.link_supervisor(Box::new(test_panes::Answering(test_panes::ended_process(
+            "instance-0",
+            "key",
+            Some(127),
+        ))));
+        core.poll_agent("agent").unwrap();
+        let shown = &core.pane("agent").unwrap().stored.pane;
+        assert_eq!(shown.state, PaneState::Dead);
+        assert_eq!(shown.phrase, "Agent process exited with code 127");
+        let page = core.store.agent_transcript("agent", None, 10).unwrap();
+        assert!(
+            page.items
+                .iter()
+                .any(|item| item.text == "Agent process exited with code 127")
+        );
+        crate::test_paths::remove_after(core, directory);
+
+        let (mut core, directory) = test_panes::core_with_agent(&[]);
+        let mut spawn: Spawn = test_panes::pty_spawn("key");
+        spawn.kind = ProcessKind::PipesAcp;
+        core.adopt_agent(
+            "agent",
+            &Instance {
+                instance_id: "instance-0".into(),
+                supervisor_id: "answering".into(),
+                spawn,
+                pid: 7,
+                closed: false,
+                exit_code: Some(-1),
+            },
+        )
+        .unwrap();
+        let shown = &core.pane("agent").unwrap().stored.pane;
+        assert_eq!(shown.state, PaneState::Dead);
+        assert_eq!(shown.phrase, "Agent process was stopped by the system");
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn an_overdue_placed_session_restarts_its_process_and_ignores_a_late_answer() {
+        let (mut core, directory) = test_panes::core_with_agent(&[]);
+        let mut saved = core.pane("agent").unwrap().stored.clone();
+        saved.supervisor_id = Some("answering".into());
+        let mut state = core.agent_state("agent").unwrap();
+        let mut changes = Changes::default();
+        changes.messages.push(
+            transcript::new_message(
+                &mut state,
+                saved.pane.generation,
+                TranscriptRole::User,
+                TranscriptKind::Message,
+                "carry this message".into(),
+                true,
+            )
+            .unwrap(),
+        );
+        state.phase = Phase::Loading;
+        state.session_id = Some("moved-session".into());
+        state.moved_session = Some(MovedSession {
+            move_id: "move-1".into(),
+            session_id: "moved-session".into(),
+        });
+        let request = state
+            .client
+            .request("session/load", json!({}), "load", 1_000_000)
+            .unwrap();
+        let soyeht_acp::Message::Request { id: load_id, .. } = request else {
+            panic!("expected session/load request");
+        };
+        let late_reply = format!("{}\n", json!({"jsonrpc":"2.0","id":load_id,"result":{}}));
+        core.commit_agent(saved, state, changes, None, json!({}))
+            .unwrap();
+
+        let closed = Arc::new(Mutex::new(Vec::new()));
+        let seen_closed = Arc::clone(&closed);
+        let spawns = Arc::new(Mutex::new(0usize));
+        let count = Arc::clone(&spawns);
+        core.link_supervisor(Box::new(test_panes::Answering(move |request| {
+            Ok(match request {
+                Request::Close { instance_id } => {
+                    seen_closed.lock().unwrap().push(instance_id);
+                    Response::Ok
+                }
+                Request::Spawn(config) => {
+                    let mut n = count.lock().unwrap();
+                    *n += 1;
+                    Response::Instance(Instance {
+                        instance_id: format!("instance-{n}"),
+                        supervisor_id: "answering".into(),
+                        spawn: config,
+                        pid: 10 + *n as u32,
+                        closed: false,
+                        exit_code: None,
+                    })
+                }
+                Request::Drain {
+                    instance_id,
+                    from_seq,
+                } if instance_id == "instance-0" => {
+                    test_panes::read_of(from_seq, late_reply.as_bytes())
+                }
+                Request::Drain { from_seq, .. } => test_panes::quiet_read(from_seq),
+                Request::Input { bytes, .. } => Response::Accepted {
+                    bytes: STANDARD.decode(bytes).unwrap().len(),
+                },
+                _ => Response::Ok,
+            })
+        })));
+
+        let limit = core.hooks.placed_session_load_ms() as i64;
+        core.clock = Arc::new(Slept {
+            now_ms: 1_000_000,
+            uptime_ms: 0,
+        });
+        assert!(core.check_agent_deadlines("agent").unwrap());
+        core.clock = Arc::new(Slept {
+            now_ms: 1_000_000,
+            uptime_ms: limit,
+        });
+        let switch = crate::agents::switching::tests::checkpoint(false);
+        core.agents.get_mut("agent").unwrap().state.harness_switch = Some(switch);
+        core.check_agent_deadlines("agent").unwrap();
+        assert!(closed.lock().unwrap().is_empty(), "a switch keeps it");
+        core.agents.get_mut("agent").unwrap().state.harness_switch = None;
+        assert!(!core.check_agent_deadlines("agent").unwrap());
+
+        assert_eq!(*closed.lock().unwrap(), ["instance-0"]);
+        let stored = &core.pane("agent").unwrap().stored;
+        assert_eq!(stored.instance_id.as_deref(), Some("instance-1"));
+        let state = core.agent_state("agent").unwrap();
+        assert_eq!(state.phase, Phase::Initializing);
+        assert!(state.session_id.is_none());
+        assert_eq!(state.queue.len(), 1);
+        core.poll_agent("agent").unwrap();
+        assert_ne!(
+            core.pane("agent").unwrap().stored.pane.state,
+            PaneState::Dead
+        );
+        assert_eq!(
+            core.agent_state("agent").unwrap().phase,
+            Phase::Initializing
+        );
+
+        // The engine stopped between recording the loss and starting the new process: the late
+        // answer of the old one is not read.
+        let mut saved = core.pane("agent").unwrap().stored.clone();
+        saved.instance_id = Some("instance-0".into());
+        let mut state = core.agent_state("agent").unwrap();
+        state.phase = Phase::RestartAfterProbe;
+        core.commit_agent(saved, state, Changes::default(), None, json!({}))
+            .unwrap();
+        core.poll_agent("agent").unwrap();
+        let stored = &core.pane("agent").unwrap().stored;
+        assert_eq!(stored.instance_id.as_deref(), Some("instance-2"));
+        assert_ne!(stored.pane.state, PaneState::Dead);
         crate::test_paths::remove_after(core, directory);
     }
 }

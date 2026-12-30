@@ -77,6 +77,9 @@ private struct ProjectTrustSheetHost: ViewModifier {
     content.appSheet(isPresented: client.projectTrustPrompt(selected: selectedWorkspaceId)) {
       ProjectTrustSheet(client: client, selectedWorkspaceId: selectedWorkspaceId)
     }
+    .onChange(of: selectedWorkspaceId) { left, _ in
+      if let left { client.projectTrust.leave(left) }
+    }
   }
 }
 

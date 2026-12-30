@@ -13,6 +13,7 @@ struct PhoneWritingLeaf: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.phoneDismissCoversTick) private var dismissCoversTick
   @State private var chromeActivity = WritingChromeActivityState()
   /// The question before the pane closes, while it waits for its answer.
   @State private var closeQuestion: CloseConfirmation?
@@ -22,6 +23,7 @@ struct PhoneWritingLeaf: View {
   @State private var selectedPresentationSlide: UInt32 = 0
   @State private var footnoteHeight = WritingChromeMetrics.standard.headerHeight
   @State private var presentationTask = LatestTask()
+  @State private var toggling = false
 
   private var writing: WritingDocumentView? {
     guard let fileId = leaf.identity.fileId else { return nil }
@@ -105,6 +107,11 @@ struct PhoneWritingLeaf: View {
       }
     }
     .onChange(of: scrollActivityTick) { _, _ in updateChrome(.pointerMoved) }
+    .onChange(of: dismissCoversTick) { _, _ in
+      showingIdeaBoard = false
+      showingScenes = false
+      presentingSlides = false
+    }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { updateChrome(.pointerMoved) }
     }
@@ -507,6 +514,10 @@ struct PhoneWritingLeaf: View {
   }
 
   private func updateChrome(_ event: WritingChromeActivityEvent) {
+    switch event {
+    case .edited, .menuChanged(false): presentationTask.cancel()
+    default: break
+    }
     let before = chromeActivity.visibility
     var updated = chromeActivity
     updated.reduce(event)
@@ -591,6 +602,9 @@ struct PhoneWritingLeaf: View {
 
   private func requestClose() {
     updateChrome(.menuChanged(false))
+    guard !client.actionsInFlight.contains(EngineClient.closePaneKey(leaf.identity.paneId)) else {
+      return
+    }
     closeQuestion = client.closeConfirmation(forPane: leaf.identity.paneId)
     if closeQuestion == nil { closePane(answered: nil) }
   }
@@ -628,8 +642,11 @@ struct PhoneWritingLeaf: View {
   }
 
   private func toggle() {
+    guard !toggling else { return }
+    toggling = true
     updateChrome(.pointerMoved)
     Task { @MainActor in
+      defer { toggling = false }
       if leaf.expanded, let fileId = leaf.identity.fileId {
         await client.flushEditorEdits(fileId: fileId)
       }

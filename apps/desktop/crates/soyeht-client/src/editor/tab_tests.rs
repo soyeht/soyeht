@@ -239,6 +239,8 @@ fn a_file_that_opens_after_the_person_went_elsewhere_does_not_pull_the_window() 
     connected.workspaces.push(workspace("x"));
     state.apply(Event::Connected(connected));
     state.select_workspace("x");
+    // Another file asked for there does not make the first one's answer its own.
+    state.editor_open("x", "other", false);
 
     let effects = state.apply(opened_in_e9());
 
