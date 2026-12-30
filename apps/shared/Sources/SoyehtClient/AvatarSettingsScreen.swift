@@ -60,6 +60,7 @@ struct AvatarSettingsBar: View {
   let model: AvatarSettingsModel
   let style: AgentConversationStyle
   let close: () -> Void
+  @State private var shown = true
 
   var body: some View {
     HStack(spacing: PaneInteriorMetrics.rowSpacing) {
@@ -74,27 +75,31 @@ struct AvatarSettingsBar: View {
       #if os(macOS)
         Button("Cancel", action: close)
           .buttonStyle(.floatingSecondary)
+          .disabled(model.isSaving)
           .accessibilityIdentifier("avatar-settings-cancel")
-        Button("Save") {
-          Task { if await model.save() { close() } }
-        }
-        .buttonStyle(.floatingPrimary)
-        .disabled(!model.canSave)
-        .accessibilityIdentifier("avatar-settings-save")
+        Button("Save", action: save)
+          .buttonStyle(.floatingPrimary)
+          .disabled(!model.canSave)
+          .accessibilityIdentifier("avatar-settings-save")
       #else
         Button("Cancel", action: close)
           .buttonStyle(PanePillButtonStyle(.secondary, style: style))
+          .disabled(model.isSaving)
           .accessibilityIdentifier("avatar-settings-cancel")
-        Button("Save") {
-          Task { if await model.save() { close() } }
-        }
-        .buttonStyle(PanePillButtonStyle(.primary, style: style))
-        .disabled(!model.canSave)
-        .accessibilityIdentifier("avatar-settings-save")
+        Button("Save", action: save)
+          .buttonStyle(PanePillButtonStyle(.primary, style: style))
+          .disabled(!model.canSave)
+          .accessibilityIdentifier("avatar-settings-save")
       #endif
     }
     .padding(PaneInteriorMetrics.cardPadding)
     .background(style.canvas)
+    .onAppear { shown = true }
+    .onDisappear { shown = false }
+  }
+
+  private func save() {
+    Task { if await model.save(), shown { close() } }
   }
 }
 

@@ -713,3 +713,78 @@ fn a_hearing_language_is_named_in_its_own_words_as_the_vector_says() {
         unknown["name"].as_str().unwrap()
     );
 }
+
+#[test]
+fn merging_drops_dependent_edits_when_remote_changed_their_parent() {
+    let base = Draft {
+        harness: "claude".into(),
+        model: "sonnet".into(),
+        effort: "medium".into(),
+        hearing_provider: "whisper".into(),
+        hearing_language: "en".into(),
+        voice_provider: "kokoro".into(),
+        voice_id: "af_heart".into(),
+        ..Draft::default()
+    };
+    type Edit = fn(&mut Draft);
+    let cases: [(&str, Edit, Edit); 3] = [
+        (
+            "harness",
+            |d| {
+                d.model = "opus".into();
+                d.effort = "high".into();
+            },
+            |d| {
+                d.harness = "codex".into();
+                d.model = "gpt".into();
+                d.effort = "low".into();
+            },
+        ),
+        (
+            "hearing",
+            |d| d.hearing_language = "pt-BR".into(),
+            |d| {
+                d.hearing_provider = "cloud.hear".into();
+                d.hearing_language = "fr-FR".into();
+            },
+        ),
+        (
+            "voice",
+            |d| d.voice_id = "bm_george".into(),
+            |d| {
+                d.voice_provider = "cloud.say".into();
+                d.voice_id = "v1".into();
+            },
+        ),
+    ];
+    for (name, local_edit, remote_edit) in cases {
+        let (mut local, mut remote) = (base.clone(), base.clone());
+        local_edit(&mut local);
+        remote_edit(&mut remote);
+        assert_eq!(local.merged(&base, &remote), remote, "{name}: remote won");
+        assert_eq!(local.merged(&base, &base), local, "{name}: same parent");
+    }
+}
+
+#[test]
+fn a_known_voice_provider_with_empty_voice_blocks_save_while_an_unknown_one_does_not() {
+    let mut state = replica(true);
+    let mut list = choices();
+    list.voices.push(VoiceOption {
+        row: row("cloud.empty", true),
+        voices: Vec::new(),
+    });
+    state.open_avatar_settings("w", &list);
+    state.edit_avatar_settings(&list, |sheet, _| {
+        sheet.choose_voice_provider("cloud.empty", &list);
+    });
+    assert!(sheet(&state).draft.voice_id.is_empty());
+    let facts = state.avatar_facts(&list);
+    assert_eq!(sheet(&state).blocker(&facts), Some(Blocker::VoiceNotReady));
+    assert!(!sheet(&state).can_save(&facts));
+
+    state.edit_avatar_settings(&list, |sheet, _| {
+        sheet.draft.voice_provider = "set-up-elsewhere".to_owned();
+    });
+    assert_eq!(sheet(&state).blocker(&state.avatar_facts(&list)), None);
+}

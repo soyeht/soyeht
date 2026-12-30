@@ -12,6 +12,7 @@ struct PhoneNewWorkspaceSheet: View {
   @State private var creating = false
   @State private var failure: String?
 
+  private var canCreate: Bool { client.connected && !path.isEmpty && !creating }
   private var existing: Workspace? {
     WorkspaceFolderPolicy.existingWorkspace(at: path, in: client.workspaces)
   }
@@ -51,7 +52,7 @@ struct PhoneNewWorkspaceSheet: View {
         }
       }
       .phoneCreatePage(
-        title: "New workspace", canCreate: !path.isEmpty && !creating, submitting: creating,
+        title: "New workspace", canCreate: canCreate, submitting: creating,
         identifier: "workspace-create", create: create
       )
       .phoneFolderDestinations(client: client, selected: path) { chosen in
@@ -67,7 +68,7 @@ struct PhoneNewWorkspaceSheet: View {
   }
 
   private func create() {
-    guard !path.isEmpty, !creating else { return }
+    guard canCreate else { return }
     let typedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
     creating = true
     failure = nil

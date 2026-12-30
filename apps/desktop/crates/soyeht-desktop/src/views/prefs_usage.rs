@@ -12,6 +12,7 @@ use crate::{
     theme::{Palette, desktop, radius, space, type_scale},
     workbench::Workbench,
 };
+use chrono::{DateTime, Local};
 use gpui::{
     AnyElement, ClickEvent, Div, FontWeight, SharedString, div, prelude::*, px, relative, rgb,
 };
@@ -224,11 +225,17 @@ fn balloon(reading: &UsageReading, palette: &Palette) -> Div {
                 format!(
                     "Source: {} \u{b7} {}",
                     usage::source_name(&reading.source),
-                    usage::age_text(reading, now)
+                    usage::age_text(reading, now, local_offset_sec)
                 ),
             )
             .truncate(),
         )
+}
+
+fn local_offset_sec(epoch_sec: i64) -> i32 {
+    DateTime::from_timestamp(epoch_sec, 0).map_or(0, |utc| {
+        utc.with_timezone(&Local).offset().local_minus_utc()
+    })
 }
 
 fn micro(palette: &Palette, text: String) -> Div {
