@@ -95,11 +95,18 @@ import SoyehtWatchRelay
 
   /// The client the watches are served from, or nil when the phone is not paired.
   public func attach(_ client: EngineClient?) {
+    if let client, let current = host as? AvatarClientHost, current.client === client { return }
+    if client == nil, host == nil { return }
     (speech as? KitWatchSpeech)?.client = client
     faces = AvatarVoiceKit.installed.faces
     host = client.map { AvatarClientHost($0) }
-    if host == nil { for session in Array(peers.keys) { end(session) } }
+    for session in Array(peers.keys) { end(session) }
     for workspaceId in Array(feeds.keys) { unfollow(workspaceId) }
+    notices.removeAll()
+    outcomes.removeAll()
+    outcomeScopes.removeAll()
+    lastSelected = WatchRecent<String>(capacity: ClientPolicy.watchPeersMax * 4)
+    lastStates.removeAll()
     refresh()
   }
 
@@ -141,6 +148,10 @@ import SoyehtWatchRelay
           self.refresh()
         }
       })
+    if !notices.isEmpty {
+      let open = Set(current.workspaces.map(\.workspaceId))
+      notices = notices.filter { open.contains($0.key) }
+    }
     refollow()
     for (workspaceId, state) in current.states where lastStates[workspaceId] != state {
       broadcast(.state(state), workspaceId: workspaceId)

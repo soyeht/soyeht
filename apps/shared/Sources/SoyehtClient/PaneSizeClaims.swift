@@ -155,7 +155,7 @@ public final class PaneSizeClaims: ClientReplica {
           } else {
             ClientDiagnostics.reportOnce("pane_size_claim_failed", key: paneId, error: error)
           }
-          return
+          if wanted(paneId) != nil { return }
         }
       } else {
         guard claimed[paneId] != nil else { return }
