@@ -118,11 +118,11 @@ import SoyehtClient
   }
 
   @objc func undo(_ sender: Any?) {
-    if takesKeys { inputDelegate?.replayHistory(.undo) }
+    if takesKeys, !hasMarkedText() { inputDelegate?.replayHistory(.undo) }
   }
 
   @objc func redo(_ sender: Any?) {
-    if takesKeys { inputDelegate?.replayHistory(.redo) }
+    if takesKeys, !hasMarkedText() { inputDelegate?.replayHistory(.redo) }
   }
 
   /// Edit > Find menu items reach the engine-backed find bar, never
@@ -165,6 +165,7 @@ import SoyehtClient
     case "d": inputDelegate?.selectNextOccurrence(selectedRanges.map(\.rangeValue))
     case "/": inputDelegate?.toggleComment(selectedRanges.map(\.rangeValue))
     case "z":
+      guard !hasMarkedText() else { return true }
       let redo = flags.contains(.shift)
       inputDelegate?.replayHistory(redo ? .redo : .undo, zoomWhenNothingToRedo: redo)
     // Cmd+Shift+F stays Search Project; Cmd+Option+F opens find with replace.

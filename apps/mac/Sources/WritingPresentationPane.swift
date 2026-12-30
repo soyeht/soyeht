@@ -329,8 +329,34 @@ private struct WritingPresentationViewport: NSViewRepresentable {
       parent.onEditingActivity()
       parent.activeLine =
         change.edit.range.start.line &+ UInt32(clamping: replacement.filter { $0 == "\n" }.count)
-      render(selection: NSRange(location: change.cursor, length: 0))
+      applyEdit(
+        range, replacement: replacement, selection: NSRange(location: change.cursor, length: 0))
       textView.scrollRangeToVisible(textView.selectedRange())
+    }
+
+    private func applyEdit(_ range: NSRange, replacement: String, selection: NSRange) {
+      guard let storage = textView.textStorage else { return }
+      let alreadyApplied = (storage.string as NSString).isEqual(to: text.source)
+      guard alreadyApplied || NSMaxRange(range) <= storage.length else {
+        render(selection: selection)
+        return
+      }
+      applying = true
+      storage.beginEditing()
+      if !alreadyApplied {
+        storage.replaceCharacters(in: range, with: replacement)
+      }
+      if (storage.string as NSString).isEqual(to: text.source) {
+        let edited = NSRange(location: range.location, length: replacement.utf16.count)
+        WritingPresentationStyle.styleLines(covering: edited, in: storage)
+      } else {
+        storage.setAttributedString(WritingPresentationStyle.attributed(text.source))
+      }
+      storage.endEditing()
+      textView.setSelectedRange(text.clamped(selection))
+      textView.needsDisplay = true
+      applying = false
+      showCaretLine(in: parent.$activeLine)
     }
 
     private func render(selection: NSRange) {
@@ -352,31 +378,60 @@ private struct WritingPresentationViewport: NSViewRepresentable {
 
 @MainActor private enum WritingPresentationStyle {
   static func attributed(_ source: String) -> NSAttributedString {
+    let result = NSMutableAttributedString(string: source)
+    styleLines(covering: NSRange(location: 0, length: result.length), in: result)
+    return result
+  }
+
+  static func styleLines(covering edited: NSRange, in storage: NSMutableAttributedString) {
+    let length = storage.length
+    guard length > 0 else { return }
+    let raw = storage.string as NSString
+    let span = lineSpan(covering: edited, in: raw)
+    storage.setAttributes(baseAttributes(), range: span)
+    var lineStart = span.location
+    let spanEnd = NSMaxRange(span)
+    while lineStart <= spanEnd {
+      let search = NSRange(location: lineStart, length: spanEnd - lineStart)
+      let newline = raw.range(of: "\n", options: [], range: search)
+      let lineEnd = newline.location == NSNotFound ? spanEnd : newline.location
+      let lineRange = NSRange(location: lineStart, length: lineEnd - lineStart)
+      let line = raw.substring(with: lineRange)
+      if line.hasPrefix("#") {
+        storage.addAttributes(
+          [.foregroundColor: NSColor(MacTheme.accent), .font: MacTheme.monoNSFont(12, bold: true)],
+          range: lineRange)
+      } else if line.trimmingCharacters(in: .whitespaces) == "---" {
+        storage.addAttribute(.foregroundColor, value: NSColor(MacTheme.muted), range: lineRange)
+      } else if line.trimmingCharacters(in: .whitespaces).hasPrefix("![") {
+        storage.addAttributes(
+          [.foregroundColor: NSColor(MacTheme.success), .backgroundColor: NSColor(MacTheme.well)],
+          range: lineRange)
+      }
+      if newline.location == NSNotFound { break }
+      lineStart = NSMaxRange(newline)
+    }
+  }
+
+  private static func lineSpan(covering range: NSRange, in raw: NSString) -> NSRange {
+    let start = min(max(0, range.location), raw.length)
+    let end = min(max(start, NSMaxRange(range)), raw.length)
+    let before = raw.range(
+      of: "\n", options: .backwards, range: NSRange(location: 0, length: start))
+    let spanStart = before.location == NSNotFound ? 0 : NSMaxRange(before)
+    let after = raw.range(
+      of: "\n", options: [], range: NSRange(location: end, length: raw.length - end))
+    let spanEnd = after.location == NSNotFound ? raw.length : after.location
+    return NSRange(location: spanStart, length: spanEnd - spanStart)
+  }
+
+  private static func baseAttributes() -> [NSAttributedString.Key: Any] {
     let paragraph = NSMutableParagraphStyle()
     paragraph.minimumLineHeight = 23
     paragraph.maximumLineHeight = 23
-    let result = NSMutableAttributedString(
-      string: source,
-      attributes: [
-        .font: MacTheme.monoNSFont(12), .foregroundColor: NSColor(MacTheme.ink),
-        .paragraphStyle: paragraph,
-      ])
-    var location = 0
-    for line in source.components(separatedBy: "\n") {
-      let range = NSRange(location: location, length: line.utf16.count)
-      if line.hasPrefix("#") {
-        result.addAttributes(
-          [.foregroundColor: NSColor(MacTheme.accent), .font: MacTheme.monoNSFont(12, bold: true)],
-          range: range)
-      } else if line.trimmingCharacters(in: .whitespaces) == "---" {
-        result.addAttribute(.foregroundColor, value: NSColor(MacTheme.muted), range: range)
-      } else if line.trimmingCharacters(in: .whitespaces).hasPrefix("![") {
-        result.addAttributes(
-          [.foregroundColor: NSColor(MacTheme.success), .backgroundColor: NSColor(MacTheme.well)],
-          range: range)
-      }
-      location += line.utf16.count + 1
-    }
-    return result
+    return [
+      .font: MacTheme.monoNSFont(12), .foregroundColor: NSColor(MacTheme.ink),
+      .paragraphStyle: paragraph,
+    ]
   }
 }

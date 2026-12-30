@@ -141,7 +141,6 @@ impl Core {
             }
             return Ok(id.clone());
         }
-        let permission = self.web_permission_plan(caller, method, &params)?;
         let pane_live = self.panes.get(&params.pane_id).is_some_and(|running| {
             !running.stored.closed && running.stored.pane.mode == soyeht_protocol::PaneMode::Web
         });
@@ -151,6 +150,7 @@ impl Core {
         if self.web_waiters.len() >= limits::WEB_COMMAND_WAITERS {
             return Err(errors::pane_busy("Web command waiter limit reached"));
         }
+        let permission = self.web_permission_plan(caller, method, &params)?;
         let reverse_id = Uuid::new_v4().to_string();
         let deadline_ms = permission
             .expires_ms

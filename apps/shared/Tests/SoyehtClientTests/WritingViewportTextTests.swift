@@ -29,7 +29,9 @@ private let viewport = WritingViewportText(source: "one\ntwo\n\nfour", firstLine
   #expect(viewport.range(fromLine: 11, throughLine: 11) == NSRange(location: 4, length: 3))
   #expect(viewport.range(fromLine: 10, throughLine: 11) == NSRange(location: 0, length: 7))
   #expect(viewport.range(fromLine: 12, throughLine: 99) == NSRange(location: 8, length: 5))
-  #expect(viewport.range(fromLine: 9, throughLine: 10) == nil)
+  #expect(viewport.range(fromLine: 9, throughLine: 10) == NSRange(location: 0, length: 3))
+  #expect(viewport.range(fromLine: 7, throughLine: 11) == NSRange(location: 0, length: 7))
+  #expect(viewport.range(fromLine: 8, throughLine: 9) == nil)
   #expect(viewport.range(fromLine: 11, throughLine: 10) == nil)
   #expect(viewport.range(fromLine: 14, throughLine: 14) == nil)
 }

@@ -225,10 +225,12 @@ extension EngineClient {
     }
   }
 
-  /// Stores `result` without letting a stale file or sidecar revision overwrite a newer document.
+  /// Stores `result` without letting a stale file or sidecar revision overwrite a newer document
+  /// or structure.
   func acceptWritingStructure(_ result: WritingStructureResult) {
     let fileId = result.document.file.fileId
-    if let existing = writingDocuments[fileId]?.document {
+    if let view = writingDocuments[fileId] {
+      let existing = view.document
       if let current = UInt64(existing.file.revision),
         let arrived = UInt64(result.document.file.revision), arrived < current
       {
@@ -238,6 +240,12 @@ extension EngineClient {
         let current = UInt64(existing.sidecarRevision),
         let arrived = UInt64(result.document.sidecarRevision), arrived < current
       {
+        if let kept = view.structure,
+          kept.document.file.revision == result.document.file.revision,
+          let keptSidecar = UInt64(kept.document.sidecarRevision), arrived < keptSidecar
+        {
+          return
+        }
         writingDocuments[fileId] = WritingDocumentView(document: existing, structure: result)
         return
       }
