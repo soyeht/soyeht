@@ -55,6 +55,11 @@ public enum HarnessRace {
       public let paneId: String?
     }
 
+    var kept: TaskKey { key(of: keptTaskId) }
+    var cancelled: [TaskKey] { others.map { key(of: $0.taskId) } }
+
+    func key(of taskId: String) -> TaskKey { TaskKey(workspaceId: workspaceId, taskId: taskId) }
+
     public var closePaneIds: [String] { others.compactMap(\.paneId) }
 
     /// The question names what the person sees go: the panes that close, or, when none has a

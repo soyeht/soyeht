@@ -14,11 +14,17 @@ object TextEdits {
         return TextFieldValue(inserted, TextRange(start + glued.length))
     }
 
-    /** The field without the word (and the whitespace after it) before the cursor. */
+    /** The field without the selection, or the word (and whitespace after it) before the cursor. */
     fun deleteWordBefore(value: TextFieldValue): TextFieldValue {
-        val cursor = value.selection.min
-        val before = value.text.substring(0, cursor).trimEnd()
+        val start = value.selection.min
+        if (!value.selection.collapsed) {
+            return TextFieldValue(
+                value.text.removeRange(start, value.selection.max),
+                TextRange(start),
+            )
+        }
+        val before = value.text.substring(0, start).trimEnd()
         val keep = before.indexOfLast { it.isWhitespace() } + 1
-        return TextFieldValue(value.text.removeRange(keep, cursor), TextRange(keep))
+        return TextFieldValue(value.text.removeRange(keep, start), TextRange(keep))
     }
 }

@@ -22,6 +22,9 @@ use std::{
 /// Entries the panel never shows, as Zed's default `file_scan_exclusions`.
 const EXCLUDED_NAMES: &[&str] = &[".git", ".hg", ".svn", ".DS_Store"];
 
+/// The files, seen from the folder they rule, that say what a listing leaves out.
+pub(super) const IGNORE_FILES: &[&str] = &[".gitignore", ".ignore", ".git/info/exclude"];
+
 /// Entries the panel never shows or accepts: repository metadata and the
 /// engine's own atomic-save temporary files.
 pub(super) fn is_excluded(name: &OsStr) -> bool {
@@ -240,9 +243,11 @@ impl ProjectRoot {
         Ok(self.read_fingerprint(relative).ok())
     }
 
+    /// What decides a listing: the entries of the folder, and the ignore files at or above it.
     fn read_fingerprint(&self, relative: &str) -> io::Result<u64> {
+        let directory = self.directory(relative)?;
         let mut names = BTreeSet::new();
-        for item in fs::read_dir(self.directory(relative)?)? {
+        for item in fs::read_dir(&directory)? {
             let item = item?;
             if is_excluded(&item.file_name()) {
                 continue;
@@ -251,6 +256,18 @@ impl ProjectRoot {
         }
         let mut hasher = DefaultHasher::new();
         names.hash(&mut hasher);
+        for folder in directory.ancestors() {
+            for name in IGNORE_FILES {
+                // ignored: a folder without this file has no stamp for it
+                let file = fs::metadata(folder.join(name)).ok();
+                // ignored: a file system without times still tells the length
+                let stamp = file.map(|file| (file.len(), file.modified().ok()));
+                stamp.hash(&mut hasher);
+            }
+            if folder == self.root {
+                break;
+            }
+        }
         Ok(hasher.finish())
     }
 

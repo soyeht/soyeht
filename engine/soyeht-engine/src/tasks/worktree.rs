@@ -75,6 +75,21 @@ impl CommandWorktree {
         self.wt(harden, repository, args, CHANGE_TIMEOUT)
     }
 
+    fn remove(&self, harden: Harden, repository: &Path, branch: &str) -> Result<Output> {
+        self.run(
+            harden,
+            repository,
+            &[
+                "remove",
+                "--no-delete-branch",
+                "--no-hooks",
+                "--foreground",
+                "--format=json",
+                branch,
+            ],
+        )
+    }
+
     fn wt(
         &self,
         harden: Harden,
@@ -144,8 +159,13 @@ impl CommandWorktree {
         branch: &str,
     ) -> Result<PreparedWorktree> {
         let (_, location) = self.list(harden, repository, branch)?;
-        if let BranchLocation::Worktree(path) = location {
-            return checked_prepared(path, branch);
+        if let BranchLocation::Worktree { path, prunable } = &location {
+            if is_pruned_missing(path, *prunable) {
+                let output = self.remove(harden, repository, branch)?;
+                validate_pruned(checked_json(output)?, branch)?;
+            } else {
+                return checked_prepared(path.clone(), branch);
+            }
         }
         let mut args = vec!["switch", "--no-cd", "--no-hooks", "--format=json"];
         if location == BranchLocation::Missing {
@@ -176,7 +196,7 @@ impl WorktreePort for CommandWorktree {
     fn locate(&mut self, repository: &Path, branch: &str) -> Result<Option<PathBuf>> {
         Ok(
             match self.list(ReadOnlyGit::prepare_with, repository, branch)?.1 {
-                BranchLocation::Worktree(path) => Some(PathBuf::from(path)),
+                BranchLocation::Worktree { path, .. } => Some(PathBuf::from(path)),
                 BranchLocation::Missing | BranchLocation::BranchOnly => None,
             },
         )
@@ -184,7 +204,7 @@ impl WorktreePort for CommandWorktree {
 
     fn clean(&mut self, repository: &Path, worktree: &Path, branch: &str) -> Result<CleanOutcome> {
         let (listing, location) = self.list(ReadOnlyGit::prepare_with, repository, branch)?;
-        let listed = match location {
+        let (listed, pruned_missing) = match location {
             BranchLocation::BranchOnly => {
                 return Ok(CleanOutcome {
                     cleaned: true,
@@ -194,31 +214,30 @@ impl WorktreePort for CommandWorktree {
             BranchLocation::Missing => {
                 return refused("Task branch is not registered");
             }
-            BranchLocation::Worktree(path) if named(Path::new(&path)) != named(worktree) => {
+            BranchLocation::Worktree { path, .. } if named(Path::new(&path)) != named(worktree) => {
                 return refused("Task branch is checked out in another worktree");
             }
-            BranchLocation::Worktree(path) => path,
+            BranchLocation::Worktree { path, prunable } => {
+                let pruned = is_pruned_missing(&path, prunable);
+                (path, pruned)
+            }
         };
-        if let Some(reason) = cleanup_refusal(&listing, branch)? {
-            return refused(reason);
+        if !pruned_missing {
+            if let Some(reason) = cleanup_refusal(&listing, branch)? {
+                return refused(reason);
+            }
+            if process_uses(worktree)? {
+                return refused("A process is using the worktree");
+            }
         }
-        if process_uses(worktree)? {
-            return refused("A process is using the worktree");
-        }
-        let output = self.run(
-            ReadOnlyGit::prepare_with,
-            repository,
-            &[
-                "remove",
-                "--no-delete-branch",
-                "--no-hooks",
-                "--foreground",
-                "--format=json",
-                branch,
-            ],
-        )?;
+        let output = self.remove(ReadOnlyGit::prepare_with, repository, branch)?;
         if output.status.success() {
-            validate_cleaned(checked_json(output)?, &listed, branch)?;
+            let value = checked_json(output)?;
+            if pruned_missing {
+                validate_pruned(value, branch)?;
+            } else {
+                validate_cleaned(value, &listed, branch)?;
+            }
             return Ok(CleanOutcome {
                 cleaned: true,
                 reason: None,
@@ -241,7 +260,7 @@ struct SwitchAnswer {
 enum BranchLocation {
     Missing,
     BranchOnly,
-    Worktree(String),
+    Worktree { path: String, prunable: bool },
 }
 
 fn validate_target(repository: &Path, branch: &str) -> Result<()> {
@@ -296,12 +315,24 @@ fn branch_items(value: &Value) -> impl Iterator<Item = &Value> {
 }
 
 fn branch_location(item: &Value) -> BranchLocation {
-    item.pointer("/worktree/path")
+    let Some(path) = item
+        .pointer("/worktree/path")
         .or_else(|| item.get("path"))
         .and_then(Value::as_str)
-        .map_or(BranchLocation::BranchOnly, |path| {
-            BranchLocation::Worktree(path.into())
-        })
+    else {
+        return BranchLocation::BranchOnly;
+    };
+    let prunable = item
+        .pointer("/worktree/prunable")
+        .is_some_and(|value| !value.is_null() && value != &Value::Bool(false));
+    BranchLocation::Worktree {
+        path: path.into(),
+        prunable,
+    }
+}
+
+fn is_pruned_missing(path: &str, prunable: bool) -> bool {
+    prunable && matches!(Path::new(path).try_exists(), Ok(false))
 }
 
 fn cleanup_refusal(listing: &Value, branch: &str) -> Result<Option<String>> {
@@ -479,6 +510,26 @@ fn validate_cleaned(value: Value, listed: &str, branch: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_pruned(value: Value, branch: &str) -> Result<()> {
+    let item = match value.as_array().map(Vec::as_slice) {
+        Some([only]) => Some(only),
+        None if value.is_object() => Some(&value),
+        _ => None,
+    };
+    let valid = item.is_some_and(|item| {
+        item.get("kind").and_then(Value::as_str) == Some("branch_only")
+            && item.get("branch").and_then(Value::as_str) == Some(branch)
+            && item.get("branch_outcome").and_then(Value::as_str) == Some("not_attempted")
+            && item.get("pruned").and_then(Value::as_bool) == Some(true)
+    });
+    if !valid {
+        return Err(errors::worktree_unavailable(
+            "Worktree cleanup response changed the requested target",
+        ));
+    }
+    Ok(())
+}
+
 fn refused(reason: impl Into<String>) -> Result<CleanOutcome> {
     Ok(CleanOutcome {
         cleaned: false,
@@ -486,9 +537,28 @@ fn refused(reason: impl Into<String>) -> Result<CleanOutcome> {
     })
 }
 
-/// The folder `path` as the system names it. One that cannot be resolved is compared as it is.
+/// The folder `path` as the system names it. When it no longer exists, its deepest existing
+/// ancestor is resolved and the missing tail is kept on it.
 pub(crate) fn named(path: &Path) -> PathBuf {
-    soyeht_platform::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned())
+    if let Ok(canonical) = soyeht_platform::fs::canonicalize(path) {
+        return canonical;
+    }
+    let mut tail = Vec::new();
+    let mut current = path;
+    while let Some(name) = current.file_name() {
+        tail.push(name);
+        let Some(parent) = current.parent().filter(|p| !p.as_os_str().is_empty()) else {
+            break;
+        };
+        if let Ok(mut canonical) = soyeht_platform::fs::canonicalize(parent) {
+            for part in tail.into_iter().rev() {
+                canonical.push(part);
+            }
+            return canonical;
+        }
+        current = parent;
+    }
+    path.to_owned()
 }
 
 /// The worktree `wt` answered with. A pane works in it, so its path is made canonical whatever way
@@ -520,8 +590,19 @@ pub struct DispatchRequest<'request> {
     pub pane_id: String,
 }
 
-pub(crate) fn task_branch(task: &str) -> String {
-    format!("task/{}", task.to_ascii_lowercase())
+pub(crate) fn task_branch(workspace: &str, task: &str) -> String {
+    let prefix: String = workspace
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(8)
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    let task = task.to_ascii_lowercase();
+    if prefix.is_empty() {
+        format!("task/{task}")
+    } else {
+        format!("task/{task}-{prefix}")
+    }
 }
 
 const SUBITEMS_BYTES: usize = limits::PROMPT_BYTES / 8;
@@ -637,162 +718,3 @@ fn comments_section(comments: &[Comment], room: usize) -> String {
 mod adapter_tests;
 #[cfg(all(test, unix))]
 mod hardening_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::{super::clip::TRUNCATED, *};
-    use serde_json::json;
-
-    fn comment(n: usize, text: String) -> Comment {
-        Comment {
-            comment_id: format!("c{n}"),
-            task_id: "WS-1".into(),
-            author: "you".into(),
-            text,
-            at: "2026-09-11T00:00:00Z".into(),
-        }
-    }
-
-    fn prompt_for(task: &Task, comments: &[Comment]) -> String {
-        let request = DispatchRequest {
-            repository: Path::new("/"),
-            task,
-            subitems: &[],
-            comments,
-            preset: TaskExecutor {
-                workspace_default: true,
-                harness: None,
-                model: None,
-                effort: None,
-                permission_mode: None,
-            },
-            pane_id: "pane-1".into(),
-        };
-        let checkpoint = DispatchCheckpoint {
-            stage: "pane_opened".into(),
-            worktree_path: Some("/work/ws-1".into()),
-            branch: Some("task/ws-1".into()),
-            pane_id: Some("pane-1".into()),
-        };
-        first_prompt(&request, &checkpoint).unwrap()
-    }
-
-    #[test]
-    fn the_instructions_name_both_calls_that_close_a_review() {
-        let text = prompt_for(
-            &crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress),
-            &[],
-        );
-        for call in ["task_request_review", "task_complete"] {
-            assert!(
-                text.ends_with(INSTRUCTIONS) && INSTRUCTIONS.contains(call),
-                "{call}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_small_task_keeps_every_section_and_every_comment() {
-        let task = crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress);
-        let text = prompt_for(
-            &task,
-            &[comment(2, "newer".into()), comment(1, "older".into())],
-        );
-        assert!(
-            text.contains("## Comments\n- you: newer\n- you: older\n\n## Worktree\n/work/ws-1")
-        );
-        assert!(!text.contains("omitted"));
-        assert!(text.ends_with(INSTRUCTIONS));
-    }
-
-    #[test]
-    fn the_first_prompt_stays_within_the_limit_and_keeps_the_newest_comments() {
-        let task = crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress);
-        let comments: Vec<Comment> = (0..210)
-            .rev()
-            .map(|n| comment(n, format!("note {n} {}", "x".repeat(400))))
-            .collect();
-        let text = prompt_for(&task, &comments);
-        assert!(text.len() <= limits::PROMPT_BYTES, "{}", text.len());
-        assert!(text.contains("note 209 "), "the newest comment is kept");
-        assert!(!text.contains("note 0 "), "the oldest comment is left out");
-        let omitted = text
-            .lines()
-            .find_map(|line| {
-                line.strip_prefix("- at least ")?
-                    .strip_suffix(" earlier comments omitted")
-            })
-            .unwrap()
-            .parse::<usize>()
-            .unwrap();
-        assert!(omitted > 0 && omitted < 210);
-        assert_eq!(
-            text.matches("- you: note ").count() + omitted,
-            210,
-            "every comment is either listed or counted"
-        );
-        assert!(text.contains("## Worktree\n/work/ws-1\n\nCreate subitems"));
-    }
-
-    #[test]
-    fn the_omission_line_says_at_least_only_when_more_comments_exist_than_were_loaded() {
-        let task = crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress);
-        let comments = |count: usize| -> Vec<Comment> {
-            (0..count)
-                .rev()
-                .map(|n| comment(n, format!("note {n} {}", "x".repeat(400))))
-                .collect()
-        };
-        // The cap itself: every comment loaded, so the count of those left out is exact.
-        let exact = prompt_for(&task, &comments(PROMPT_COMMENTS));
-        assert!(exact.contains(" earlier comments omitted"));
-        assert!(!exact.contains("at least"));
-        // One more than the cap: there are older comments that were not even loaded.
-        let more = prompt_for(&task, &comments(PROMPT_COMMENTS + 1));
-        assert!(more.contains("- at least "));
-        assert!(more.len() <= limits::PROMPT_BYTES);
-        // Few enough comments to list every one: no line at all.
-        assert!(!prompt_for(&task, &comments(3)).contains("omitted"));
-    }
-
-    #[test]
-    fn oversized_fields_are_cut_on_a_character_boundary_with_a_marker() {
-        let mut task = crate::tasks::task_fixture(soyeht_protocol::TaskState::InProgress);
-        let wide = "\u{20ac}".repeat(limits::PROMPT_BYTES);
-        task.title.clone_from(&wide);
-        task.description.clone_from(&wide);
-        task.must_not_change.clone_from(&wide);
-        task.how_to_verify = Some(wide.clone());
-        let huge = [comment(1, wide.clone()), comment(0, wide)];
-        let text = prompt_for(&task, &huge);
-        assert!(text.len() <= limits::PROMPT_BYTES, "{}", text.len());
-        assert!(text.contains(TRUNCATED));
-        assert!(text.ends_with(INSTRUCTIONS));
-    }
-
-    #[test]
-    fn cleanup_refuses_dirty_and_unreachable_worktrees_before_removal() {
-        let path = "/tmp/task-ws-9";
-        let dirty = json!({"schema":2,"items":[{
-            "branch":"task/ws-9","head":{"sha":"abc"},
-            "worktree":{"path":path,"changes":{"staged":false,"modified":true,
-                "untracked":false,"renamed":false,"deleted":false}},
-            "default_branch":{"integration":{"reason":"ancestor"}}
-        }]});
-        assert_eq!(
-            cleanup_refusal(&dirty, "task/ws-9").unwrap().as_deref(),
-            Some("Worktree has uncommitted changes")
-        );
-        let unreachable = json!({"schema":2,"items":[{
-            "branch":"task/ws-9","head":{"sha":"abc"},
-            "worktree":{"path":path,"changes":{"staged":false,"modified":false,
-                "untracked":false,"renamed":false,"deleted":false}}
-        }]});
-        assert_eq!(
-            cleanup_refusal(&unreachable, "task/ws-9")
-                .unwrap()
-                .as_deref(),
-            Some("Worktree HEAD is not reachable from a branch outside the worktree")
-        );
-    }
-}

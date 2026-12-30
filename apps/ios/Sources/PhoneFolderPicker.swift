@@ -208,6 +208,9 @@ struct PhoneFolderBrowser: View {
     .navigationTitle(browser.name)
     .navigationBarTitleDisplayMode(.inline)
     .task { await load() }
+    .onChange(of: client.connected) { _, connected in
+      if connected, case .failed = listing { Task { await load() } }
+    }
   }
 
   private func load() async {

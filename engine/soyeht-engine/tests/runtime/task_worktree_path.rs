@@ -38,7 +38,8 @@ fn writes_and_is_cleaned(spelling: &str) {
     let note = format!("{folder}/note.txt");
     let reply = agent_file_request(&mut client, pane, "fs-write", &note);
     assert!(!reply.contains("\"error\""), "{reply}");
-    let worktree = repository.join(".test-worktrees/task-ws-1");
+    let mut worktrees = fs::read_dir(repository.join(".test-worktrees")).unwrap();
+    let worktree = worktrees.next().unwrap().unwrap().path();
     let written = fs::read_to_string(worktree.join("note.txt")).unwrap();
     assert_eq!(written, "attacker\n");
     let canonical = soyeht_platform::fs::canonicalize(&worktree).unwrap();
