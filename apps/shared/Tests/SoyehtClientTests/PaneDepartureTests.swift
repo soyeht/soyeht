@@ -1,3 +1,4 @@
+import Foundation
 import SoyehtProtocol
 import Testing
 
@@ -169,4 +170,55 @@ private let notFound = ClientFailure.remote(ErrorKind.not_found.rawValue, "Pane 
   client.resize(paneId: "a", cols: 80, rows: 24)
   try await waitUntil { client.problem == "Engine failed" }
   #expect(client.panes.map(\.paneId) == ["a"])
+}
+
+@MainActor @Test func editorWorkspaceStateIsPrunedOnCloseSnapshotAndPairedDisconnect() throws {
+  func populate(_ replica: inout EditorWorkspaceReplica, _ workspaceId: String) {
+    let tab = EditorTab(
+      paneId: "p-\(workspaceId)", fileId: "f-\(workspaceId)", path: "a.swift", preview: false)
+    replica.setTabs([tab], for: workspaceId)
+    replica.history[workspaceId] = ["p-\(workspaceId)"]
+    replica.trees[workspaceId] = loadedTree()
+    replica.missingFolders.insert(workspaceId)
+    replica.watched[workspaceId] = [""]
+    replica.tabsConnection[workspaceId] = 1
+    replica.treeConnection[workspaceId] = 1
+  }
+
+  func holdsAll(_ replica: EditorWorkspaceReplica, _ workspaceId: String) -> Bool {
+    replica.tabs[workspaceId] != nil && replica.history[workspaceId] != nil
+      && replica.trees[workspaceId] != nil && replica.missingFolders.contains(workspaceId)
+      && replica.watched[workspaceId] != nil && replica.tabsConnection[workspaceId] != nil
+      && replica.treeConnection[workspaceId] != nil && replica.tabsRevision[workspaceId] != nil
+  }
+
+  func holdsNone(_ replica: EditorWorkspaceReplica, _ workspaceId: String) -> Bool {
+    replica.tabs[workspaceId] == nil && replica.history[workspaceId] == nil
+      && replica.trees[workspaceId] == nil && replica.refusals[workspaceId] == nil
+      && !replica.missingFolders.contains(workspaceId) && replica.watched[workspaceId] == nil
+      && replica.tabsConnection[workspaceId] == nil && replica.treeConnection[workspaceId] == nil
+      && replica.tabsRevision[workspaceId] == nil
+  }
+
+  let client = EngineClient(socket: "/tmp/editor-workspace-prune.sock")
+  populate(&client.editorWorkspace, "open")
+  populate(&client.editorWorkspace, "closed")
+  client.applyWorkspaceClosed(.object(["workspaceId": .string("closed")]))
+  #expect(holdsNone(client.editorWorkspace, "closed"))
+  #expect(holdsAll(client.editorWorkspace, "open"))
+
+  populate(&client.editorWorkspace, "gone")
+  client.disconnect()
+  client.retainSnapshot(workspaceIds: ["open"], paneIds: [])
+  #expect(holdsNone(client.editorWorkspace, "gone"))
+  #expect(holdsAll(client.editorWorkspace, "open"))
+
+  let credential = DeviceCredential(
+    engineId: "engine", deviceId: "device",
+    address: try #require(URL(string: "ws://100.64.0.1:8291")),
+    token: "token", key: Data(repeating: 0, count: 32), engineKey: Data(repeating: 1, count: 32))
+  let paired = EngineClient(credential: credential)
+  populate(&paired.editorWorkspace, "open")
+  paired.disconnect()
+  #expect(holdsNone(paired.editorWorkspace, "open"))
 }

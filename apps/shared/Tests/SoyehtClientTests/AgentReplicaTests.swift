@@ -350,3 +350,22 @@ import Testing
     #expect(AgentPaneStatusPresentation.endedNotice(state: state, phrase: reason) == nil)
   }
 }
+
+@MainActor @Test func agentSnapshotPrunesWebDraftsOfMissingPanesAndKeepsOpenOnes() throws {
+  let client = EngineClient(socket: "/tmp/sn-agent-web-drafts/engine.sock")
+  let draft = AgentWebAttachmentDraft(
+    sourcePaneId: "web-1",
+    package: WebElementPackage(url: "https://example.com", title: "Example", elements: []),
+    images: [])
+  client.agentWebDrafts["kept"] = draft
+  client.agentWebDrafts["gone"] = draft
+  let kept = Pane(
+    paneId: "kept", workspaceId: "workspace", name: "Agent", cwd: "/tmp",
+    mode: .agent, state: .idle, source: .protocol, confidence: 1, phrase: "Ready",
+    generation: 1, cols: 80, rows: 24, record: true)
+
+  try client.applyAgentSnapshot([:], panes: [kept])
+
+  #expect(client.agentWebDrafts["gone"] == nil)
+  #expect(client.agentWebDrafts["kept"]?.sourcePaneId == "web-1")
+}
