@@ -281,12 +281,14 @@ pub fn reset_text(resets_at: Option<&str>, now: f64) -> String {
 }
 
 /// How old a reading is: "updated 5m ago" for a current one, "as of" the minute for a stale one.
-pub fn age_text(reading: &UsageReading, now: f64) -> String {
+pub fn age_text(reading: &UsageReading, now: f64, local_offset_sec: impl Fn(i64) -> i32) -> String {
     let Some(fetched) = timestamp::seconds_since_epoch(&reading.fetched_at) else {
         return "time unavailable".to_owned();
     };
     if reading.state == UsageState::Stale {
-        let minutes_of_day = (fetched as i64).rem_euclid(86_400) / 60;
+        let epoch = fetched as i64;
+        let local = epoch.saturating_add(i64::from(local_offset_sec(epoch)));
+        let minutes_of_day = local.rem_euclid(86_400) / 60;
         return format!(
             "as of {:02}:{:02}",
             minutes_of_day / 60,
@@ -431,10 +433,14 @@ mod tests {
         assert_eq!(reset_text(Some("2026-10-09T09:00:00Z"), now), "Reset due");
         assert_eq!(reset_text(None, now), "Reset unavailable");
         let current = reading("claude", "ok", &[("Weekly", 0.1)]);
-        assert_eq!(age_text(&current, now + 300.0), "updated 5m ago");
-        assert_eq!(age_text(&current, now + 5.0), "updated just now");
+        assert_eq!(age_text(&current, now + 300.0, |_| 0), "updated 5m ago");
+        assert_eq!(age_text(&current, now + 5.0, |_| 0), "updated just now");
         let stale = reading("claude", "stale", &[("Weekly", 0.1)]);
-        assert_eq!(age_text(&stale, now + 300.0), "as of 10:00");
+        assert_eq!(age_text(&stale, now + 300.0, |_| 0), "as of 10:00");
+        assert_eq!(age_text(&stale, now + 300.0, |_| -3 * 3600), "as of 07:00");
+        let mut early = stale.clone();
+        early.fetched_at = "2026-10-09T01:30:00Z".to_owned();
+        assert_eq!(age_text(&early, now + 300.0, |_| -3 * 3600), "as of 22:30");
         let no_access = reading("claude", "no_access", &[]);
         assert_eq!(
             Presentation(&no_access).unavailable_message(),
