@@ -127,12 +127,53 @@
   @Test @MainActor func leavingADevelopmentHostTakesTheCaptureOffBeforeTheNextPage() async throws {
     let fixture = await readerFixture(base: "http://localhost:3000/")
     #expect(fixture.observation.isInstalled)
+    _ = try await fixture.pageValue("console.warn('local warning'); return ''")
+    for _ in 0..<20 where fixture.observation.consoleEntries().isEmpty {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(fixture.observation.consoleEntries().count == 1)
 
     await fixture.load(
       WebTestPages.tall(extraScript: detectorScript), baseURL: "https://elsewhere.example/")
     #expect(!fixture.observation.isInstalled)
+    #expect(fixture.observation.consoleEntries().isEmpty)
     let result = try await report(fixture)
     #expect(result.findings.isEmpty, "\(result.findings)")
+  }
+
+  @Test @MainActor func failedOrStoppedExternalNavigationKeepsLocalObservationAndHistory()
+    async throws
+  {
+    let fixture = await readerFixture(base: "http://localhost:3000/")
+    #expect(fixture.observation.isInstalled)
+
+    _ = try await fixture.pageValue("console.warn('before'); return ''")
+    for _ in 0..<20 where fixture.observation.consoleEntries().isEmpty {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(fixture.observation.consoleEntries().map(\.text) == ["before"])
+
+    await fixture.navigate(to: try #require(URL(string: "https://unreachable.invalid/")))
+    #expect(fixture.observation.isInstalled)
+    #expect(fixture.observation.consoleEntries().map(\.text) == ["before"])
+
+    _ = try await fixture.pageValue("console.error('after-fail'); return ''")
+    for _ in 0..<20 where fixture.observation.consoleEntries().count < 2 {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(fixture.observation.consoleEntries().map(\.text) == ["before", "after-fail"])
+
+    fixture.stopsNextNavigation = true
+    await fixture.navigate(to: try #require(URL(string: "https://stopped.invalid/")))
+    #expect(fixture.observation.isInstalled)
+    #expect(fixture.observation.consoleEntries().map(\.text) == ["before", "after-fail"])
+
+    _ = try await fixture.pageValue("console.warn('after-stop'); return ''")
+    for _ in 0..<20 where fixture.observation.consoleEntries().count < 3 {
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    #expect(
+      fixture.observation.consoleEntries().map(\.text) == ["before", "after-fail", "after-stop"])
   }
 
   private func snapshotRef(in snapshot: JsonValue, matching key: String, value: String) -> String? {

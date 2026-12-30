@@ -29,6 +29,8 @@
     private var buffer = WebObservationBuffer()
     private var reportTask: Task<Void, Never>?
     private var installed = false
+    /// Whether the capture was on since the readings were last cleared.
+    private var hasReadings = false
 
     public init(onCountsChanged: @escaping (UInt32, UInt32) async -> Void) {
       self.onCountsChanged = onCountsChanged
@@ -41,10 +43,23 @@
       controller = webView.configuration.userContentController
     }
 
-    /// Call before a main-frame navigation proceeds: the page that loads next either carries the
-    /// capture or carries nothing of ours in its own world.
+    /// Call before a main-frame navigation proceeds, and again when it starts and when its response
+    /// is accepted: the page that loads next either carries the capture or carries nothing of ours
+    /// in its own world.
     public func navigationWillStart(to url: URL?) {
       setInstalled(WebObservationPolicy.observes(url))
+    }
+
+    /// Call when a main-frame navigation has put `url` on the screen, or has failed and left it
+    /// there. A development page that stayed keeps its record and goes on being read. What was
+    /// read from one is not what another site shows: there the readings and the status bar counts
+    /// go.
+    public func pageIsShown(_ url: URL?) {
+      navigationWillStart(to: url)
+      guard !installed, hasReadings else { return }
+      hasReadings = false
+      buffer = WebObservationBuffer()
+      scheduleCountsReport()
     }
 
     public func stop() {
@@ -63,13 +78,10 @@
           WKUserScript(
             source: Self.observerScript.replacingOccurrences(of: "__HANDLER__", with: encodedName),
             injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
+        hasReadings = true
       } else {
         controller.removeScriptMessageHandler(forName: handlerName, contentWorld: .page)
         controller.removeAllUserScripts()
-        // What was read from a development page is not what the next site shows: the readings
-        // and the status bar counts go with the capture.
-        buffer = WebObservationBuffer()
-        scheduleCountsReport()
       }
       installed = wanted
     }
