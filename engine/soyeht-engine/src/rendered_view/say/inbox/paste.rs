@@ -161,10 +161,12 @@ fn write(core: &mut Core, message: TerminalMessage, front: Option<u32>) -> Resul
         move |core, reached| match reached {
             Reached::Nothing => revert_to_queued(core, &pane_id, &id),
             Reached::Part => {
+                super::super::set_left(core, &pane_id, true);
                 record(core, &id, State::Typing, State::NeedsYou);
                 Ok(())
             }
             Reached::Whole => {
+                super::super::set_left(core, &pane_id, true);
                 record(core, &id, State::Typing, State::Pasted);
                 Ok(())
             }

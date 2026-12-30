@@ -1,18 +1,16 @@
 //! Typing stored terminal messages (`agent.message` to a terminal harness) through the same
 //! screen-checked machine as `pane.view.say` (contract 29, R11 to R22).
 
-use super::prompt::show_screen;
+use super::prompt::{kind_of, show_screen};
 use super::say_mail::{Mail, drain, stored, typed_now, with_header};
 use super::say_stand_in::{
-    AT_PROMPT, Terminal, begin, entered, hook_says, input, pasted, started, turn_ends, with_line,
-    work,
+    AT_PROMPT, Terminal, WORKING, begin, entered, hook_says, input, pasted, say, started,
+    turn_ends, with_line, work,
 };
 use super::*;
 use crate::rendered_view::found_running;
+use soyeht_protocol::ErrorKind;
 use soyeht_store::terminal_messages::{self, StateChange, TerminalMessageState as State};
-
-const WORKING: &str =
-    include_str!("../../../../soyeht-transcript/tests/fixtures/claude/prompts/working.txt");
 
 /// A started Claude terminal pane (`Reviews`), an agent sender (`Plans`), its hook connection,
 /// and the stand-in terminal.
@@ -74,6 +72,18 @@ impl Scene {
 
     fn prompt_sent(&mut self) {
         hook_says(&mut self.rig, &self.hook, json!({"promptSent": true}));
+    }
+
+    fn queued_during_turn(&mut self, text: &str, key: &str) -> String {
+        self.send(text, key)["messageId"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn paste_message(&mut self, id: &str, key: &str) {
+        let params = json!({"paneId": self.rig.pane, "messageId": id, "idempotencyKey": key});
+        self.rig.call("pane.message.paste", params).unwrap();
     }
 }
 
@@ -394,4 +404,76 @@ fn a_typed_message_ends_as_unconfirmed_after_the_clock_steps_back() {
 
     clock_steps_back(&mut scene);
     assert_eq!(scene.stored(id).state, State::Unconfirmed);
+}
+
+#[test]
+fn working_screen_look_does_not_delay_delivery_by_quiet_window() {
+    let mut scene = Scene::new();
+    hook_says(&mut scene.rig, &scene.hook, json!({"event": "working"}));
+    let id = scene.queued_during_turn("after work", "k-1");
+    scene.turn_ends_at(WORKING);
+    assert!(scene.untouched(&id));
+
+    show_screen(&mut scene.rig, AT_PROMPT);
+    scene.later(look::LOOK_AFTER_MS);
+    assert_eq!(scene.stored(&id).state, State::Typed);
+}
+
+fn scene_with_pasted_and_queued(room: usize) -> (Scene, String, String) {
+    let mut scene = Scene::new();
+    hook_says(&mut scene.rig, &scene.hook, json!({"event": "working"}));
+    let m1 = scene.queued_during_turn("first", "k-1");
+    let m2 = scene.queued_during_turn("second", "k-2");
+    scene.terminal.left.store(room, Ordering::SeqCst);
+    scene.paste_message(&m1, "p-1");
+    scene.terminal.left.store(usize::MAX, Ordering::SeqCst);
+    (scene, m1, m2)
+}
+
+#[test]
+fn prompt_sent_confirms_pasted_message_during_pre_paste_look_of_next() {
+    let (mut scene, m1, m2) = scene_with_pasted_and_queued(usize::MAX);
+    assert_eq!(scene.stored(&m1).state, State::Pasted);
+    scene.rig.advance(2_000);
+    show_screen(&mut scene.rig, &with_line("first"));
+    turn_ends(&mut scene.rig, &scene.hook);
+    assert!(crate::rendered_view::inbox::is_in_flight(
+        &scene.rig.core,
+        &scene.rig.pane
+    ));
+    input(&mut scene.rig, b"\r", "k-enter");
+    scene.prompt_sent();
+    scene.drain();
+    assert_eq!(scene.stored(&m1).state, State::Delivered);
+    assert_eq!(scene.stored(&m2).state, State::Queued);
+}
+
+#[test]
+fn pasted_message_marks_input_left_until_sent_or_cleared() {
+    let (mut scene, m1, m2) = scene_with_pasted_and_queued(usize::MAX);
+    scene.turn_ends_at(&with_line("first"));
+    assert_eq!(
+        kind_of(say(&mut scene.rig, "phone", "s-1")),
+        ErrorKind::InputLeft
+    );
+
+    input(&mut scene.rig, b"\r", "k-enter");
+    scene.prompt_sent();
+    assert_eq!(scene.stored(&m1).state, State::Delivered);
+    scene.rig.advance(2_000);
+    scene.turn_ends_at(AT_PROMPT);
+    assert_eq!(scene.stored(&m2).state, State::Typed);
+
+    let (mut scene, m1, m2) = scene_with_pasted_and_queued(10);
+    assert_eq!(scene.stored(&m1).state, State::NeedsYou);
+    scene.turn_ends_at(&with_line("first"));
+    assert_eq!(
+        kind_of(say(&mut scene.rig, "phone", "s-2")),
+        ErrorKind::InputLeft
+    );
+
+    input(&mut scene.rig, b"\x15", "k-clear");
+    show_screen(&mut scene.rig, AT_PROMPT);
+    scene.later(2_000);
+    assert_eq!(scene.stored(&m2).state, State::Typed);
 }

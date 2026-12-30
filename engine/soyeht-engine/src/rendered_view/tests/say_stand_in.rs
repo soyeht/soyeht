@@ -14,6 +14,9 @@ pub(super) const CLAUDE: &str = "registry.claude-acp";
 pub(super) const AT_PROMPT: &str =
     include_str!("../../../../soyeht-transcript/tests/fixtures/claude/prompts/start.txt");
 
+pub(super) const WORKING: &str =
+    include_str!("../../../../soyeht-transcript/tests/fixtures/claude/prompts/working.txt");
+
 /// A stand-in terminal: what it was typed, the most bytes it takes of one write, and the most it
 /// takes in all. A message pasted whole it draws into the input line of the prompt, when the test
 /// runs the work that wrote it (`work`) and when the program draws at all.

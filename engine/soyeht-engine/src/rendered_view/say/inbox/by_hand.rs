@@ -55,6 +55,7 @@ pub(crate) fn passed(core: &mut Core, pane_id: &str) -> Option<LiveReport> {
 fn working(core: &mut Core, pane_id: &str, pid: u32, began: bool) {
     let inbox = &mut core.rendered_views_mut().inbox;
     if let Some(run) = inbox.typing.get_mut(pane_id)
+        && run.typing
         && run.by_hand_pid == Some(pid)
     {
         run.confirmed = true;
