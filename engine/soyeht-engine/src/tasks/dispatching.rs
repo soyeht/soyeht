@@ -197,7 +197,7 @@ impl Core {
             change.save_dispatch_checkpoint(
                 &workspace,
                 &task.task_id,
-                &reserved_checkpoint(&branch_pane, &task.task_id),
+                &reserved_checkpoint(&branch_pane, &task),
             )?;
             Ok((
                 json!({"task":task,"empty":false,"willRestartSession":true}),
@@ -266,7 +266,7 @@ impl Core {
             change.save_dispatch_checkpoint(
                 &workspace,
                 &task_id,
-                &reserved_checkpoint(&reserved_pane, &task_id),
+                &reserved_checkpoint(&reserved_pane, &task),
             )?;
             Ok((
                 json!({"task":task,"paneId":reserved_pane,"attempt":task.current_attempt,"resumed":false}),
@@ -419,11 +419,16 @@ fn claimed_move(actor: String, from: TaskState, at: &str) -> TaskMove {
     }
 }
 
-fn reserved_checkpoint(pane: &str, task: &str) -> DispatchCheckpoint {
+fn reserved_checkpoint(pane: &str, task: &Task) -> DispatchCheckpoint {
+    let branch = task
+        .worktree
+        .as_ref()
+        .map(|worktree| worktree.branch.clone())
+        .unwrap_or_else(|| worktree::task_branch(&task.workspace_id, &task.task_id));
     DispatchCheckpoint {
         stage: "reserved".into(),
         worktree_path: None,
-        branch: Some(worktree::task_branch(task)),
+        branch: Some(branch),
         pane_id: Some(pane.into()),
     }
 }
