@@ -175,8 +175,8 @@ private fun PhoneWorkspace(model: AppModel, workspace: WorkspaceRow) {
     val metrics = LocalMetrics.current
     val panes = workspace.panes
     val shown = panes.firstOrNull { it.paneId == model.focusedPaneId } ?: Board.defaultFocus(panes)
+    PresentPanes(model, setOfNotNull(shown?.paneId))
     LaunchedEffect(shown?.paneId) {
-        model.present(setOfNotNull(shown?.paneId))
         shown?.let { model.autoFocus(it.paneId) }
     }
     Column(Modifier.fillMaxSize()) {

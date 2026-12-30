@@ -202,7 +202,7 @@ pub(crate) fn conversation(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -251,6 +251,20 @@ mod tests {
         }
     }
 
+    /// An agent pane of the workspace "w" as a snapshot has it.
+    pub(crate) fn agent_pane(pane_id: &str, state: &str) -> soyeht_protocol::Pane {
+        serde_json::from_value(serde_json::json!({
+            "paneId": pane_id, "workspaceId": "w", "name": "Agent", "cwd": "/work", "mode": "agent",
+            "state": state, "source": "none", "confidence": 0.0, "phrase": "",
+            "generation": 1, "cols": 80, "rows": 24, "record": false,
+            "agent": {
+                "harness": "registry.a", "version": "1", "fingerprint": "f", "options": [],
+                "authMethods": [], "queue": [], "draft": false, "role": "worker", "sessionId": "s"
+            }
+        }))
+        .unwrap()
+    }
+
     #[test]
     fn a_failed_switch_and_the_notice_of_the_session_are_both_said() {
         use serde_json::json;
@@ -258,17 +272,8 @@ mod tests {
         use soyeht_protocol::EventName;
 
         let mut state = State::default();
-        let pane = json!({
-            "paneId": "p", "workspaceId": "w", "name": "Agent", "cwd": "/work", "mode": "agent",
-            "state": "idle", "source": "none", "confidence": 0.0, "phrase": "",
-            "generation": 1, "cols": 80, "rows": 24, "record": false,
-            "agent": {
-                "harness": "registry.a", "version": "1", "fingerprint": "f", "options": [],
-                "authMethods": [], "queue": [], "draft": false, "role": "worker", "sessionId": "s"
-            }
-        });
         state.apply(Event::Connected(Snapshot {
-            panes: vec![serde_json::from_value(pane).unwrap()],
+            panes: vec![agent_pane("p", "idle")],
             ..Snapshot::default()
         }));
         state.apply(Event::Notification {

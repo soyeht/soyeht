@@ -28,6 +28,10 @@ class ComposerDrafts {
         values.remove(paneId)
     }
 
+    fun retain(paneIds: Set<String>) {
+        values.keys.retainAll(paneIds)
+    }
+
     fun clearAll() {
         values.clear()
         generation += 1
