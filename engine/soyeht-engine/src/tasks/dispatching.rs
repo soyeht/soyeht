@@ -179,6 +179,9 @@ impl Core {
         let workspace = params.workspace_id.clone();
         let timestamp = self.timestamp();
         let loop_context = self.task_next_loop(&pane_id)?;
+        let stopped_state = loop_context
+            .as_ref()
+            .and_then(looping::TaskNextLoop::stopped_state);
         let branch_pane = pane_id.clone();
         let actor_name = self.actor_name(&actor)?;
         let mutation = self.mutate(connection, method::TASK_NEXT, raw, move |change| {
@@ -201,6 +204,12 @@ impl Core {
                 events,
             ))
         })?;
+        if !mutation.repeated
+            && mutation.result["empty"] == true
+            && let Some(state) = stopped_state
+        {
+            self.replace_agent_state(&pane_id, state)?;
+        }
         Ok(mutation.result)
     }
 

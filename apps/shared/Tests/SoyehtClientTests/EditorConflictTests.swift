@@ -655,3 +655,48 @@ func aChoiceMadeWhileTheEngineIsFrozenIsNotTakenLater(keep: FileConflictChoice) 
   #expect(engine.conflicted)
   #expect(engine.lines == ["one!"])
 }
+
+/// A conflict event that arrives after the person chose changes nothing, while a newer conflict
+/// on the next disk version is shown.
+@MainActor @Test(arguments: FileConflictChoice.allCases)
+func aLateConflictEventAfterAChoiceChangesNothing(keep: FileConflictChoice) async throws {
+  let engine = ConflictEngine()
+  let client = try client(of: engine)
+
+  try await client.resolveEditorConflict(keeping: keep, of: engine.file)
+  let settled = try #require(client.editorFiles["file-1"]).file
+
+  try client.applyEditorEvent(.fileConflict, conflict(draftRevision: "2", diskRevision: "2"))
+  try client.applyEditorEvent(.fileConflict, conflict(draftRevision: "3", diskRevision: "1"))
+
+  let afterLate = try #require(client.editorFiles["file-1"])
+  #expect(!asks(client))
+  #expect(afterLate.conflict == nil)
+  #expect(afterLate.file.revision == settled.revision)
+  #expect(afterLate.file.diskRevision == settled.diskRevision)
+
+  try client.applyEditorEvent(
+    .fileConflict, conflict(draftRevision: settled.revision, diskRevision: "3"))
+
+  let afterNew = try #require(client.editorFiles["file-1"])
+  #expect(asks(client))
+  #expect(afterNew.file.revision == settled.revision)
+  #expect(afterNew.file.diskRevision == "3")
+  #expect(afterNew.conflict?.diskRevision == "3")
+}
+
+@MainActor @Test func aConflictEventFillsConflictWhenTheFileWasAlreadyReadAsConflicted() throws {
+  let engine = ConflictEngine()
+  let client = EngineClient(socket: "/tmp/editor-conflict.sock")
+  client.editorFiles["file-1"] = EditorFileView(
+    file: engine.file, viewport: page(of: engine.file, from: 0, text: engine.draftText))
+  #expect(asks(client))
+  #expect(client.editorFiles["file-1"]?.conflict == nil)
+
+  try client.applyEditorEvent(.fileConflict, conflict(draftRevision: "2", diskRevision: "2"))
+
+  let view = try #require(client.editorFiles["file-1"])
+  #expect(asks(client))
+  #expect(view.conflict?.draftRevision == "2")
+  #expect(view.conflict?.diskRevision == "2")
+}

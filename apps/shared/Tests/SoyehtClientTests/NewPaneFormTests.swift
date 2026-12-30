@@ -97,6 +97,19 @@ private func harness(_ id: String, name: String? = nil, available: Bool = true) 
   #expect(form.agentLabel(harnesses: harnesses, catalogue: catalogue) == "Model One")
 }
 
+@Test func availableHarnessReportsWhenAChosenAgentBecomesAvailable() {
+  var form = NewPaneForm()
+  #expect(form.availableHarness(in: [harness("a")]) == nil)
+  form.chooseHarness("a")
+  #expect(form.availableHarness(in: [harness("a", available: false)]) == nil)
+  #expect(form.availableHarness(in: [harness("a", available: true)]) == "a")
+  #expect(
+    form.availableHarness(in: [harness("a", available: true), harness("b", available: true)])
+      == "a")
+  form.chooseHarness("b")
+  #expect(form.availableHarness(in: [harness("a"), harness("b")]) == "b")
+}
+
 /// The requests an engine was sent.
 @MainActor private final class Sent {
   var requests: [(RequestMethod, JsonValue)] = []

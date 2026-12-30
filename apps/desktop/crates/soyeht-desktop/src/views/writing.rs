@@ -195,13 +195,19 @@ impl Workbench {
                 .line_styles(pane_id, field.read(cx).draft().text());
             field.update(cx, |field, _| field.set_page(styles));
         }
-        // The toolbar belongs to the pane that has the keyboard: a selection left in another
-        // pane waits there without it.
+        // The toolbar belongs to the pane that has the keyboard and takes edits: a selection left
+        // in another pane, or made to copy while paused, waits there without it.
         let focused = self
             .state
             .focused_pane()
             .is_some_and(|pane| pane.pane_id == pane_id);
-        let selected = focused && !screenplay && field.read(cx).draft().has_selection();
+        let takes_keys = self
+            .state
+            .editors
+            .file_of_pane(pane_id)
+            .is_some_and(EditorFile::takes_keys);
+        let selected =
+            focused && takes_keys && !screenplay && field.read(cx).draft().has_selection();
         let scroll = self.panes.of(pane_id).writing.scroll.clone();
         let toolbar = selected.then(|| self.writing_toolbar(palette, pane_id, cx));
         let column = if screenplay {
@@ -280,6 +286,7 @@ impl Workbench {
             .map(|action| self.toolbar_button(cx, palette, (pane_id, *action), connected))
             .collect();
         neo::floating(palette, neo::Float::Menu, radius::PILL)
+            .debug_selector(|| "writing-toolbar".into())
             .occlude()
             .child(
                 row()

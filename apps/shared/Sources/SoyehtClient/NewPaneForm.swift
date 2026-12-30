@@ -105,6 +105,13 @@ public struct NewPaneForm: Equatable, Sendable {
     chooseHarness(first.id)
   }
 
+  /// The chosen agent when it can run, else `nil`. Watching this loads its options when the
+  /// choice changes and when an already-chosen agent becomes available.
+  public func availableHarness(in harnesses: [HarnessInfo]) -> String? {
+    !harness.isEmpty && harnesses.first(where: { $0.id == harness })?.available == true
+      ? harness : nil
+  }
+
   public var firstPrompt: String { prompt.trimmingCharacters(in: .whitespacesAndNewlines) }
 
   /// What stops the pane from being created, or `nil` when it can be.

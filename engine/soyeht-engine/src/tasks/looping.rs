@@ -2,14 +2,19 @@
 
 use super::{api::parameters, new_loop_config};
 use crate::{
-    agents::{Changes, state::Phase},
+    agents::{
+        Changes,
+        state::{Phase, State},
+        transcript,
+    },
     core::Core,
     errors::{self, Result},
     ports::StorePort,
 };
 use serde_json::{Value, json};
 use soyeht_protocol::{
-    LoopConfig, LoopSetParams, LoopStopWhen, PaneState, PromptOrigin, Role, event, method,
+    LoopConfig, LoopSetParams, LoopStopWhen, PaneState, PromptOrigin, Role, TranscriptKind,
+    TranscriptMessage, TranscriptRole, event, method,
 };
 use soyeht_store::database::Change;
 use uuid::Uuid;
@@ -40,6 +45,37 @@ pub(crate) struct TaskNextLoop {
     pane_id: String,
     config: LoopConfig,
     next_tick_ms: u64,
+    on_empty_stop: Option<(u32, State, TranscriptMessage)>,
+}
+
+impl TaskNextLoop {
+    pub(super) fn stopped_state(&self) -> Option<State> {
+        self.on_empty_stop
+            .as_ref()
+            .map(|(_, state, _)| state.clone())
+    }
+}
+
+fn stopped_message(state: &mut State, generation: u32, text: String) -> Result<TranscriptMessage> {
+    transcript::new_message(
+        state,
+        generation,
+        TranscriptRole::System,
+        TranscriptKind::System,
+        text,
+        true,
+    )
+}
+
+pub(super) fn put_stopped_notice(
+    pane: &str,
+    state: &mut State,
+    generation: u32,
+    text: String,
+    changes: &mut Changes,
+) -> Result<()> {
+    let notice = stopped_message(state, generation, text)?;
+    transcript::put(changes, pane, notice, "system_message")
 }
 
 pub(crate) fn record_task_next(
@@ -63,10 +99,19 @@ pub(crate) fn record_task_next(
         config.enabled = false;
     }
     change.save_loop_config(&context.pane_id, &config, context.next_tick_ms)?;
-    Ok(stopped
-        .then(|| three_empty(&context.pane_id))
-        .into_iter()
-        .collect())
+    let mut events = Vec::new();
+    if stopped {
+        if let Some((generation, state, notice)) = &context.on_empty_stop {
+            soyeht_store::agents::save_runtime(change, &context.pane_id, *generation, state)?;
+            soyeht_store::agents::save_message(change, &context.pane_id, notice)?;
+            events.push((
+                event::PANE_UPDATE.into(),
+                transcript::event(&context.pane_id, notice, "system_message"),
+            ));
+        }
+        events.push(three_empty(&context.pane_id));
+    }
+    Ok(events)
 }
 
 fn three_empty(pane: &str) -> (String, Value) {
@@ -181,7 +226,7 @@ impl Core {
     }
 
     pub(crate) fn task_next_loop(&self, pane: &str) -> Result<Option<TaskNextLoop>> {
-        let state = self.agent_state(pane)?;
+        let mut state = self.agent_state(pane)?;
         if !state
             .active
             .as_ref()
@@ -189,18 +234,32 @@ impl Core {
         {
             return Ok(None);
         }
-        self.store
-            .loop_config(pane)
-            .map_err(errors::storage)
-            .map(|value| {
-                value.and_then(|(config, next_tick_ms)| {
-                    config.enabled.then_some(TaskNextLoop {
-                        pane_id: pane.into(),
-                        config,
-                        next_tick_ms,
-                    })
-                })
-            })
+        let Some((config, next_tick_ms)) = self.store.loop_config(pane).map_err(errors::storage)?
+        else {
+            return Ok(None);
+        };
+        if !config.enabled {
+            return Ok(None);
+        }
+        let stops_if_empty = config.stop_when == LoopStopWhen::ThreeEmpty
+            && config.empty_results.unwrap_or(0).saturating_add(1) >= EMPTY_ROUNDS;
+        let on_empty_stop = if stops_if_empty {
+            let generation = self.pane(pane)?.stored.pane.generation;
+            let notice = stopped_message(
+                &mut state,
+                generation,
+                "The loop stopped: three rounds in a row found nothing to do.".into(),
+            )?;
+            Some((generation, state, notice))
+        } else {
+            None
+        };
+        Ok(Some(TaskNextLoop {
+            pane_id: pane.into(),
+            config,
+            next_tick_ms,
+            on_empty_stop,
+        }))
     }
 
     fn loop_can_dispatch(&self, pane: &str, now: u64) -> Result<bool> {
@@ -256,22 +315,23 @@ impl Core {
                 json!({"paneId":pane,"reason":"round_limit"}),
             ));
         }
+        let max_rounds = config.max_rounds;
         let saved = self.pane(pane)?.stored.clone();
-        self.commit_agent(
-            saved,
-            state,
-            Changes {
-                events,
-                task_loop: Some(TaskLoopChange {
-                    pane_id: pane.into(),
-                    config,
-                    next_tick_ms,
-                }),
-                ..Changes::default()
-            },
-            None,
-            json!({}),
-        )?;
+        let mut changes = Changes {
+            events,
+            task_loop: Some(TaskLoopChange {
+                pane_id: pane.into(),
+                config,
+                next_tick_ms,
+            }),
+            ..Changes::default()
+        };
+        if round_limit {
+            let text =
+                format!("The loop ends with this round: it was round {round} of {max_rounds}.");
+            put_stopped_notice(pane, &mut state, saved.pane.generation, text, &mut changes)?;
+        }
+        self.commit_agent(saved, state, changes, None, json!({}))?;
         Ok(())
     }
 }

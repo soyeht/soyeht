@@ -21,3 +21,23 @@ import Testing
     #expect(checklist.headline == expected["headline"].string, "\(name)")
   }
 }
+
+@Test func missingAgentsStopWarningOnceOneAgentIsReady() {
+  let down = ReadinessChecklist.make(connected: false, result: nil)
+  #expect(down.rows.map(down.warns(for:)) == [true])
+
+  /// What warns of a missing required tool, a missing optional one and two agents.
+  func warnings(firstAgentFound found: Bool) -> [Bool] {
+    let items = [
+      ReadinessItem(id: "git", name: "git", kind: .tool, required: true, found: false),
+      ReadinessItem(id: "opt", name: "opt", kind: .tool, required: false, found: false),
+      ReadinessItem(id: "a", name: "a", kind: .harness, required: false, found: found),
+      ReadinessItem(id: "b", name: "b", kind: .harness, required: false, found: false),
+    ]
+    let result = EngineReadinessResult(system: .macos, items: items)
+    let checklist = ReadinessChecklist.make(connected: true, result: result)
+    return checklist.rows.filter { $0.kind != .engine }.map(checklist.warns(for:))
+  }
+  #expect(warnings(firstAgentFound: false) == [true, false, true, true])
+  #expect(warnings(firstAgentFound: true) == [true, false, false, false])
+}

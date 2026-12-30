@@ -211,9 +211,10 @@ sends the prompt if the pane is idle; if it is in a turn, it waits. Typical
 use: prompt “pull the next task with task_next; if empty, reply 'nothing to do'”.
 Stop when: rounds exhausted, `task_next` returned empty 3 consecutive times,
 or you turned it off. Three tasks in a row that the pane lost because it could not start for them
-(section 5) end the loop too. The prompt is at most the prompt limit (the same bound as a typed
-prompt). A loop that cannot send its prompt is logged and held back for one interval; the
-loops of other panes go on.
+(section 5) end the loop too. When the loop ends by itself, the engine writes a system line to
+the pane's transcript saying why (turning it off yourself writes none). The prompt is at most the
+prompt limit (the same bound as a typed prompt). A loop that cannot send its prompt is logged and
+held back for one interval; the loops of other panes go on.
 Maximum rounds: PENDING Q1 (assumed 10, configurable, 0 = unlimited).
 
 ## 10. Workspace lead agent

@@ -49,14 +49,18 @@ fn has_non_port_scheme(input: &str) -> bool {
 }
 
 fn parse_bare(input: &str) -> Result<Url> {
-    let probe = match Url::parse(&format!("http://{input}")) {
+    let http = match Url::parse(&format!("http://{input}")) {
         Ok(value) => value,
         // ignored: not a bare host: try the input as a full URL.
         Err(_) => return Url::parse(input).map_err(|_| Error::InvalidUrl),
     };
-    let local_with_port = probe.port().is_some() && is_loopback(probe.host());
-    let scheme = if local_with_port { "http" } else { "https" };
-    Url::parse(&format!("{scheme}://{input}")).map_err(|_| Error::InvalidUrl)
+    let https = Url::parse(&format!("https://{input}")).map_err(|_| Error::InvalidUrl)?;
+    let has_port = http.port().is_some() || https.port().is_some();
+    Ok(if has_port && is_loopback(http.host()) {
+        http
+    } else {
+        https
+    })
 }
 
 fn from_url(url: Url) -> Result<NormalizedUrl> {

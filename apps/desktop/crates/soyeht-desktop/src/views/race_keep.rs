@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{theme::type_scale, workbench::Workbench};
 use gpui::{AnyElement, Context, IntoElement, StatefulInteractiveElement, Styled, px};
-use soyeht_client::pane_close::Closing;
+use soyeht_client::{Connection, pane_close::Closing};
 use soyeht_protocol::Pane;
 
 /// The question "Keep this one" asks, in a line under the header, while it waits for the
@@ -25,6 +25,8 @@ pub(super) fn question(
         workbench.race.answered();
         return None;
     };
+    // Without a connection nothing can be cancelled: the question comes back with it.
+    (workbench.state.connection == Connection::Connected).then_some(())?;
     let owner = pane_id.to_owned();
     Some(close_question_strip(
         &format!("race-keep-{pane_id}"),
@@ -49,7 +51,7 @@ pub(super) fn button(
     let (pane_id, palette) = (pane.pane_id.as_str(), workbench.theme.palette());
     workbench.state.race_keep_plan(pane_id)?;
     let pane = pane_id.to_owned();
-    let connected = workbench.state.connection == soyeht_client::Connection::Connected;
+    let connected = workbench.state.connection == Connection::Connected;
     Some(
         pressable(
             button_row(
