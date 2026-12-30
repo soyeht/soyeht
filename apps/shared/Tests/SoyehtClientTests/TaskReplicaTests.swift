@@ -6,13 +6,14 @@ import Testing
 
 private func task(
   workspace: String = "workspace", id: String = "WS-1", phrase: String = "available to claim",
-  state: TaskState = .todo
+  state: TaskState = .todo, ownerPaneId: String? = nil, raceId: String? = nil
 ) -> TaskRecord {
   TaskRecord(
     workspaceId: workspace, taskId: id, title: "Keep the board current",
     description: "Apply task events", mustNotChange: "The engine owns state", state: state,
-    priority: .high, dependencies: [], currentAttempt: 0, prContract: false,
-    createdAt: "2026-09-12T00:00:00Z", createdBy: "you", version: 1, phrase: phrase)
+    priority: .high, ownerPaneId: ownerPaneId, dependencies: [], currentAttempt: 0,
+    prContract: false, createdAt: "2026-09-12T00:00:00Z", createdBy: "you", version: 1,
+    phrase: phrase, raceId: raceId)
 }
 
 private func pane() -> Pane {
@@ -270,4 +271,38 @@ private func pane() -> Pane {
   client.unblockTask(blocked)
   while client.isTaskInFlight(blocked) { await Task.yield() }
   #expect(client.openTaskRefusal != nil)
+}
+
+@MainActor @Test func keepingARacePaneHidesTheOtherPlanWhileWaitingAndRestoresItOnRefusal()
+  async throws
+{
+  let client = EngineClient(socket: "/tmp/sn-race-keep/engine.sock")
+  client.upsertTask(
+    task(id: "WS-1", state: .in_progress, ownerPaneId: "p1", raceId: "r1"))
+  client.upsertTask(
+    task(id: "WS-2", state: .in_progress, ownerPaneId: "p2", raceId: "r1"))
+  let plan1 = try #require(client.raceKeepPlan(for: "p1"))
+  let plan2 = try #require(client.raceKeepPlan(for: "p2"))
+
+  var held: CheckedContinuation<JsonValue, Error>?
+  var methods: [RequestMethod] = []
+  client.requestStub = { method, _ in
+    methods.append(method)
+    return try await withCheckedThrowingContinuation { held = $0 }
+  }
+  let keeping = Task { await client.keepRacePane(plan1) }
+  while held == nil { await Task.yield() }
+
+  #expect(client.raceKeepPlan(for: "p2") == nil)
+  #expect(client.raceKeepPlan(for: "p1") == nil)
+
+  await client.keepRacePane(plan2)
+  #expect(methods == [.taskMove])
+
+  held?.resume(throwing: ClientFailure.invalidFrame)
+  await keeping.value
+
+  #expect(client.raceKeepPlan(for: "p2") == plan2)
+  #expect(client.raceKeepPlan(for: "p1") == plan1)
+  #expect(methods == [.taskMove])
 }

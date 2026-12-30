@@ -101,11 +101,10 @@ func aCommandThatChangesTheTextSendsWhatIsHeldFirst(method: RequestMethod) async
   let command = try #require(engine.commands.first)
   #expect(command.method == method)
   #expect(command.lines == ["one!"])
-  // One made on a version or a hunk the person saw keeps the revision they saw it on, and a
-  // replacement in the project and a plain save name none.
+  // One made on a hunk the person saw keeps the revision they saw it on, and a replacement in
+  // the project and a plain save name none.
   let named: [RequestMethod: String] = [
-    .fileRevert: shown, .editorReviewAccept: shown, .editorReviewReject: shown, .fileSearch: "",
-    .fileSave: "",
+    .editorReviewAccept: shown, .editorReviewReject: shown, .fileSearch: "", .fileSave: "",
   ]
   #expect(command.base == named[method] ?? engine.document.revision)
 }
@@ -210,6 +209,33 @@ func aCommandAFrozenEngineDoesNotAnswerIsNeverDoneLater(method: RequestMethod) a
   #expect(engine.writes.map(\.base) == ["1", "2"])
 }
 
+/// Restoring a version after typing sends the waiting edit first and names the revision it made.
+@MainActor @Test func aRevertAfterTypingUsesTheRevisionAfterWaitingEdits() async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.open()
+  let answer = try #require(engine.client.requestStub)
+  var sentBase: String?
+  engine.client.requestStub = { method, params in
+    guard method == .fileRevert else { return try await answer(method, params) }
+    let request = try params.decoded(FileRevertParams.self)
+    sentBase = request.baseRevision
+    guard request.baseRevision == "\(engine.revision)" else {
+      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "File revision changed")
+    }
+    engine.lines = ["zero"]
+    engine.revision += 1
+    engine.dirty = false
+    return try .encoded(FileRevertResult(file: engine.document))
+  }
+
+  engine.type("!", line: 0, column: 3)
+  _ = try await engine.client.revertEditorFile("file-1", versionId: "v1")
+  #expect(sentBase == "2")
+  #expect(engine.lines == ["zero"])
+  #expect(engine.shown == ["zero"])
+  #expect(engine.view?.file.revision == "3")
+}
+
 /// The stand-in gives most of these an answer that cannot be read, which is after what is asked.
 @MainActor private func run(
   _ method: RequestMethod, on client: EngineClient, shown: String
@@ -223,8 +249,7 @@ func aCommandAFrozenEngineDoesNotAnswerIsNeverDoneLater(method: RequestMethod) a
         fileId: "file-1", pattern: "one!", replacement: "two", everyMatch: true)
     case .fileSave: try await client.saveEditorFile("file-1")
     case .fileFormat: _ = try await client.formatEditorFile("file-1")
-    case .fileRevert:
-      _ = try await client.revertEditorFile("file-1", versionId: "v", baseRevision: shown)
+    case .fileRevert: _ = try await client.revertEditorFile("file-1", versionId: "v")
     case .fileUndo: _ = try await client.replayEditorHistory("file-1", direction: .undo)
     case .fileRedo: _ = try await client.replayEditorHistory("file-1", direction: .redo)
     case .fileReplace:

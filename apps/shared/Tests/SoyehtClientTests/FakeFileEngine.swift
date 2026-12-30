@@ -60,6 +60,26 @@ import SoyehtProtocol
     return engine
   }
 
+  /// The agent changed the file: the parts of its change that wait for the person, one line each.
+  func review(_ hunkIds: [String], at revision: Int) throws {
+    let agent = FileAuthor(
+      actor: Actor(role: .agent, client: "fixture", paneId: "agent-1"), name: "Worker")
+    let hunks = hunkIds.enumerated().map { line, id in
+      DiffHunk(
+        hunkId: id, oldStart: UInt32(line), oldLines: 1, newStart: UInt32(line), newLines: 1,
+        lines: [DiffLine(kind: .added, newLine: UInt32(line), text: id, author: agent)])
+    }
+    try client.applyEditorEvent(
+      .editorReviewRequested,
+      .encoded(
+        EditorReviewRequestedEvent(
+          eventId: "\(revision)", at: "2026-09-12T20:00:09Z", fileId: "file-1",
+          revision: "\(revision)", paneId: "agent-1", hunks: hunks)))
+  }
+
+  /// The parts of an agent's change that the pane shows.
+  var reviewed: [String]? { view?.review?.hunks.map(\.hunkId) }
+
   var document: FileDocument {
     FileDocument(
       fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: path,
