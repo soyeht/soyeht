@@ -356,6 +356,12 @@ fn a_second_cancel_right_after_the_first_takes_nothing_more() {
     office.end();
 }
 
+/// The person has just begun to write.
+fn writes(state: &mut State) {
+    let now = crate::ports::Clock::now_ms(&crate::ports::SystemClock);
+    state.report_draft(true, now);
+}
+
 #[test]
 fn a_cancel_with_no_turn_and_nothing_about_to_start_changes_nothing() {
     type Case = (
@@ -370,7 +376,7 @@ fn a_cancel_with_no_turn_and_nothing_about_to_start_changes_nothing() {
         }),
         ("held by a draft", &["waits"], |state, _| {
             state.queue[0].origin = PromptOrigin::Automatic;
-            state.draft_until_ms = i64::MAX;
+            writes(state);
         }),
         ("waits for sign-in", &["waits"], |state, _| {
             state.phase = Phase::NeedsLogin;
@@ -412,7 +418,7 @@ fn a_cancel_behind_the_package_holds_the_queue_and_takes_nothing_out() {
             }
         }),
         ("a message, while the person writes", |state| {
-            state.draft_until_ms = i64::MAX;
+            writes(state);
         }),
     ];
     for (case, prepare) in cases {
