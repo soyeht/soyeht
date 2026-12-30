@@ -104,11 +104,14 @@ impl Cut {
     /// Whether `rows`, the cursor's line as it is now, is what this cut left.
     fn left(&self, rows: &[Vec<Cell>]) -> bool {
         self.rows.len() == rows.len()
-            && self
-                .rows
-                .iter()
-                .zip(rows)
-                .all(|(whole, shown)| whole.iter().zip(shown).all(|(a, b)| a == b))
+            && self.rows.iter().zip(rows).all(|(whole, shown)| {
+                let last = shown.len().saturating_sub(1);
+                whole
+                    .iter()
+                    .zip(shown)
+                    .enumerate()
+                    .all(|(i, (a, b))| a == b || (i == last && a.is_wide() && is_blank(b)))
+            })
     }
 }
 
@@ -418,6 +421,14 @@ mod tests {
         assert_eq!(cursor(&screen), (1, 35));
         screen.feed(b"echo hi");
         assert_eq!(rows(&screen)[1], format!("{PROMPT}echo hi"));
+
+        // A wide character that falls on the last column of the narrowed pane is also kept.
+        let mut wide = crate::testing::screen(4, 20, "ab\u{4f60}cd$ ");
+        wide.resize(4, 3);
+        assert_eq!(rows(&wide)[0], "ab");
+        wide.resize(4, 20);
+        assert_eq!(rows(&wide)[0], "ab\u{4f60}cd$");
+        assert_eq!(cursor(&wide), (0, 8));
     }
 
     #[test]
@@ -573,6 +584,16 @@ mod tests {
         screen.feed(b"cd");
         let runs = screen.row_runs(0);
         assert_eq!(runs[0].text, "abcd");
+        assert_eq!(runs[0].fg, CellColor::Indexed(1));
+
+        // On the alternate screen, each screen keeps its own pen across a resize.
+        screen.feed(b"\x1b[?1049h\x1b[32m");
+        screen.resize(3, 14);
+        screen.feed(b"alt");
+        assert_eq!(screen.row_runs(0)[0].fg, CellColor::Indexed(2));
+        screen.feed(b"\x1b[?1049lxy");
+        let runs = screen.row_runs(0);
+        assert_eq!(runs[0].text, "abcdxy");
         assert_eq!(runs[0].fg, CellColor::Indexed(1));
     }
 

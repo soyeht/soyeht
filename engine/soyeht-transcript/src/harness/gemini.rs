@@ -112,9 +112,10 @@ fn find(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
     Ok((header["sessionId"].as_str() == Some(session)).then_some(found))
 }
 
-/// A message the decoder has read, and the ids of the items it gave the view.
+/// A message the decoder has read, its fingerprint, and the ids of the items it gave the view.
 struct Held {
     id: String,
+    print: u64,
     items: Vec<String>,
 }
 
@@ -156,12 +157,17 @@ impl Gemini {
         let Some(id) = record["id"].as_str().filter(|_| known) else {
             return known;
         };
+        let print = crate::listing::fingerprint(record);
         let items: Vec<String> = out[from..].iter().filter_map(item_id).collect();
         match self.held.iter_mut().find(|held| held.id == id) {
-            Some(held) => held.items = items,
+            Some(held) => {
+                held.print = print;
+                held.items = items;
+            }
             None => {
                 self.held.push(Held {
                     id: id.to_owned(),
+                    print,
                     items,
                 });
                 if self.held.len() > RENDERED_VIEW_WINDOW_ITEMS {
@@ -172,14 +178,23 @@ impl Gemini {
         true
     }
 
-    /// The conversation is now `messages`. What the decoder holds and the new list share, from the
-    /// start, stays; the rest of what it holds goes, and every message of the list is read again
-    /// (a message with the same id is replaced, so this changes nothing the view already shows).
+    /// The conversation is now `messages`, of which only the newest window matters. What the
+    /// decoder holds is lined up with that window: what matches stays, the rest of what is held
+    /// goes, and only messages that are new or changed are decoded.
     fn replace(&mut self, messages: &[Value], out: &mut Vec<Draft>) {
-        let ids: Vec<&str> = messages
+        let dropped = messages.len().saturating_sub(RENDERED_VIEW_WINDOW_ITEMS);
+        let window = &messages[dropped..];
+        let ids: Vec<&str> = window
             .iter()
             .filter_map(|message| message["id"].as_str())
             .collect();
+        if let Some(shift) = (dropped > 0)
+            .then(|| ids.first())
+            .flatten()
+            .and_then(|first| self.held.iter().position(|held| held.id == *first))
+        {
+            self.held.drain(..shift);
+        }
         let shared = self
             .held
             .iter()
@@ -189,8 +204,14 @@ impl Gemini {
         if shared < self.held.len() {
             self.cut(shared, out);
         }
-        for message in messages {
-            self.read(message, out);
+        for message in window {
+            let print = crate::listing::fingerprint(message);
+            let unchanged = message["id"]
+                .as_str()
+                .is_some_and(|id| self.held.iter().any(|h| h.id == id && h.print == print));
+            if !unchanged {
+                self.read(message, out);
+            }
         }
     }
 

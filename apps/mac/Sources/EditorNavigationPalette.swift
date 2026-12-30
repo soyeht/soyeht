@@ -254,22 +254,25 @@ struct EditorNavigationPalette: View {
     } catch is CancellationError {
       return
     } catch {
-      status = error.localizedDescription
+      if !Task.isCancelled { status = error.localizedDescription }
     }
   }
 
   private func matchingSymbols() async throws -> [FileSymbol] {
     guard let file = client.selectedEditorFile?.file else { return [] }
     let result = try await client.editorSymbols(fileId: file.fileId, revision: file.revision)
+    try Task.checkCancellation()
     return result.items.filter { fuzzyContains($0.name, query) }
   }
 
   private func search(_ workspaceId: String, scope: FileSearchScope) async throws
     -> [FileSearchMatch]
   {
-    try await client.searchEditorFiles(
+    let items = try await client.searchEditorFiles(
       workspaceId: workspaceId, scope: scope, query: query
     ).items
+    try Task.checkCancellation()
+    return items
   }
 
   private func submitPrimary() {

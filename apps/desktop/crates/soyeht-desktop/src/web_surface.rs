@@ -6,7 +6,7 @@
 
 use crate::{
     composer_field::edit_of,
-    picture::{paint_picture, painted, swap_picture},
+    picture::{drop_picture_on_release, paint_picture, painted, swap_picture},
     theme::Palette,
     web_page::WebPage,
     workbench::{CopySelection, Paste},
@@ -117,6 +117,7 @@ impl WebSurface {
         palette: &'static Palette,
         cx: &mut Context<Self>,
     ) -> Self {
+        drop_picture_on_release(cx, |s: &mut Self| s.picture.take(), |(image, _)| image);
         Self {
             page,
             focus: cx.focus_handle(),
