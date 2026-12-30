@@ -190,12 +190,12 @@ struct AgentComposer<HarnessControl: View>: View {
   /// On a paired device Return adds a line to the multi-line prompt, so Command-Return
   /// sends from a hardware keyboard. The Mac keeps Return to send.
   @ViewBuilder private func sendButton(_ controls: AgentComposerControls) -> some View {
-    let button = AgentComposerActionButton(
-      action: controls.action, style: style, send: submitIfReady,
-      stop: { client.cancelAgent(paneId) }
-    )
+    let makeButton = { (action: AgentComposerAction) in
+      AgentComposerActionButton(
+        action: action, style: style, send: submitIfReady, stop: { client.cancelAgent(paneId) })
+    }
     #if os(iOS)
-      button.background {
+      makeButton(controls.touchAction).background {
         // Of two composers side by side, the one that is typed in.
         if focus.wrappedValue {
           Button("Send message", action: submitIfReady)
@@ -206,7 +206,7 @@ struct AgentComposer<HarnessControl: View>: View {
       }
     #else
       // Racing a prompt is the Mac's for now; the phone's composer is unchanged (contract 30).
-      button.contextMenu {
+      makeButton(controls.action).contextMenu {
         Button("Race this prompt…") { showingRace = true }
           .disabled(!controls.canSend)
       }

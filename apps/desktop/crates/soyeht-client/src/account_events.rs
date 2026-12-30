@@ -71,10 +71,12 @@ impl State {
         }
     }
 
-    /// Whether the last read of the harness list failed while connected, even when an earlier
-    /// list is still held.
+    /// Whether the last read of the harness list failed while connected and no newer read is on
+    /// its way, even when an earlier list is still held.
     pub fn harness_refresh_failed(&self) -> bool {
-        matches!(self.connection, Connection::Connected) && self.harness_reads.failed
+        matches!(self.connection, Connection::Connected)
+            && self.harness_reads.unanswered == 0
+            && self.harness_reads.failed
     }
 
     /// What kept the engine from reading the machine's environment, when it listed the
@@ -439,6 +441,9 @@ mod tests {
         // A picker that may not offer the one harness held has nothing else to show.
         assert_eq!(state.harness_list(Some("h1")), HarnessList::Failed);
         assert_eq!(state.harness_environment_issue(), Some(&issue));
+        // Starting a retry hides the failure banner while the read is unanswered.
+        state.harness_read_started();
+        assert!(!state.harness_refresh_failed());
         // A read that found no trouble takes the trouble back.
         state.apply(Event::Harnesses(Vec::new(), None));
         assert!(!state.harness_refresh_failed());

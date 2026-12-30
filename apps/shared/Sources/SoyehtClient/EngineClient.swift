@@ -519,8 +519,7 @@ public final class EngineClient {
     case .paneMessage: try applyPaneMessage(params)
     case .workspaceCreated, .workspaceRenamed, .workspaceLayoutUpdated:
       let workspace = try params["workspace"].decoded(Workspace.self)
-      upsertWorkspace(workspace)
-      synchronizePaneLayout(workspace)
+      if upsertWorkspace(workspace) { synchronizePaneLayout(workspace) }
     case .workspaceClosed: applyWorkspaceClosed(params)
     case .streamReplayStart:
       if let replay = try terminalStreams.start(params.decoded(StreamReplayStartEvent.self)) {
@@ -609,14 +608,15 @@ public final class EngineClient {
     upsertWebPane(pane)
   }
 
-  func upsertWorkspace(_ workspace: Workspace) {
-    closedWorkspaceIds.remove(workspace.workspaceId)
+  @discardableResult func upsertWorkspace(_ workspace: Workspace) -> Bool {
+    guard !closedWorkspaceIds.contains(workspace.workspaceId) else { return false }
     if let index = workspaces.firstIndex(where: { $0.workspaceId == workspace.workspaceId }) {
       workspaces[index] = workspace
     } else {
       workspaces.append(workspace)
     }
     pinWindowWorkspace()
+    return true
   }
   func applySnapshot(_ value: JsonValue) throws {
     let result = try value.decoded(StateSnapshotResult.self)
