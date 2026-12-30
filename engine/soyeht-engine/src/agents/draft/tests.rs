@@ -73,7 +73,7 @@ impl Rig {
         rig
     }
 
-    fn call(&mut self, method: &str, mut params: Value) {
+    fn call_from(&mut self, connection: &str, method: &str, mut params: Value) {
         self.calls += 1;
         params["paneId"] = json!(PANE);
         if method != method::PANE_QUEUE_LIST {
@@ -81,9 +81,14 @@ impl Rig {
         }
         let request = json!({"jsonrpc":"2.0","id":self.calls,"method":method,"params":params});
         assert!(matches!(
-            self.core.dispatch(&self.connection, request).unwrap(),
+            self.core.dispatch(connection, request).unwrap(),
             Outcome::Reply(_)
         ));
+    }
+
+    fn call(&mut self, method: &str, params: Value) {
+        let connection = self.connection.clone();
+        self.call_from(&connection, method, params);
     }
 
     fn draft(&mut self, active: bool) {
@@ -157,6 +162,22 @@ impl Rig {
     fn shows_draft(&self) -> bool {
         let pane = &self.core.panes[PANE].stored.pane;
         pane.agent.as_ref().unwrap().draft
+    }
+
+    /// The person writes, and an automatic prompt waits for them.
+    fn holds_automatic_work(&mut self) {
+        self.draft(true);
+        self.prompt("automatic work", PromptOrigin::Automatic);
+        self.tick();
+        assert_eq!((self.queued(), self.started()), (1, None));
+    }
+
+    /// The hold is over: the next tick starts the automatic prompt.
+    fn lets_automatic_work_go(mut self) {
+        self.tick();
+        assert!(!self.shows_draft());
+        assert_eq!((self.queued(), self.started()), (0, Some("automatic work")));
+        self.end();
     }
 
     fn end(self) {
@@ -415,17 +436,46 @@ fn a_restart_holds_a_stored_draft_for_one_more_period() {
 fn a_clock_step_back_ends_a_draft_hold_instead_of_extending_it() {
     let mut rig = Rig::running();
     rig.pass(3_600_000);
-    rig.draft(true);
-    rig.prompt("automatic work", PromptOrigin::Automatic);
-    rig.tick();
-    assert_eq!((rig.queued(), rig.started()), (1, None));
+    rig.holds_automatic_work();
 
     rig.pass(-3_600_000);
     let mut next = Next::default();
     crate::agents::draft::due(&rig.core, &mut next, rig.clock.now_ms());
     assert_eq!(next.soonest(), Some(Duration::ZERO));
-    rig.tick();
+    rig.lets_automatic_work_go();
+}
+
+#[test]
+fn a_message_of_a_second_client_leaves_the_first_clients_hold() {
+    let mut rig = Rig::running();
+    let (second, _second_notifications) = test_panes::handshaken_connection(&mut rig.core);
+    rig.draft(true);
+    rig.call_from(
+        &second,
+        method::PANE_PROMPT,
+        json!({"text":"from the phone"}),
+    );
+    assert!(rig.shows_draft());
+
+    // The message of the first client ends its own.
+    rig.call(method::PANE_PROMPT, json!({"text":"from the computer"}));
     assert!(!rig.shows_draft());
-    assert_eq!((rig.queued(), rig.started()), (0, Some("automatic work")));
     rig.end();
+}
+
+#[test]
+fn a_second_client_ending_its_draft_does_not_end_the_first_clients_hold() {
+    let mut rig = Rig::running();
+    let (second, _second_notifications) = test_panes::handshaken_connection(&mut rig.core);
+    rig.holds_automatic_work();
+
+    // A second client clearing its own composer leaves the first client's hold intact.
+    rig.call_from(&second, method::PANE_DRAFT, json!({"active": false}));
+    rig.tick();
+    assert!(rig.shows_draft());
+    assert_eq!((rig.queued(), rig.started()), (1, None));
+
+    // Once the first client ends its draft, the hold ends and the automatic prompt starts.
+    rig.draft(false);
+    rig.lets_automatic_work_go();
 }

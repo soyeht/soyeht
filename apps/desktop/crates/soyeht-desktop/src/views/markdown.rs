@@ -9,6 +9,7 @@ use super::{
     ui::{code_well, column, row, rule},
 };
 use crate::{
+    agent_keys::ShowMoreKeys,
     file_open::{Browser, Files},
     theme::{Palette, fonts, pane_interior},
 };
@@ -35,6 +36,8 @@ pub(crate) struct Replies {
     pub(super) dialect: Option<Dialect>,
     /// What the window knows of whether the files that replies name are there.
     pub(crate) probes: Rc<RefCell<Probes>>,
+    /// The keyboard handles of the "Show more" buttons of the pane being drawn.
+    pub(super) show_more: Rc<RefCell<ShowMoreKeys>>,
 }
 
 impl Replies {

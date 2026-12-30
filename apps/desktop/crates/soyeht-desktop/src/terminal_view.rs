@@ -108,6 +108,20 @@ fn within(span: Option<(u16, u16)>, columns: u16) -> Option<(u16, u16)> {
         .map(|(from, to)| (from, to.min(columns)))
 }
 
+/// The cursor, its text and its width in columns, when its row is shown and all its columns fit
+/// in a view of `rows` by `cols`.
+fn visible_cursor(screen: &TerminalScreen, rows: u16, cols: u16) -> Option<(Cursor, String, u16)> {
+    let cursor = screen.cursor()?;
+    let (screen_rows, screen_cols) = screen.size();
+    let columns = screen.cell_columns(cursor.row, cursor.column);
+    if cursor.row >= screen_rows.min(rows)
+        || u32::from(cursor.column) + u32::from(columns) > u32::from(screen_cols.min(cols))
+    {
+        return None;
+    }
+    Some((cursor, screen.text_at(cursor.row, cursor.column), columns))
+}
+
 /// A canvas that gathers what a frame draws from the app, then draws it. `gather` runs while the
 /// frame is laid out and may change the app; `draw` only paints.
 pub fn frame_canvas<F: 'static>(
@@ -160,15 +174,7 @@ pub fn surface(
                 rows: (0..shown_rows)
                     .map(|row| screen.row_runs_within(row, cols))
                     .collect(),
-                cursor: screen
-                    .cursor()
-                    .filter(|cursor| cursor.row < rows && cursor.column < cols)
-                    .map(|cursor| {
-                        let columns = screen
-                            .cell_columns(cursor.row, cursor.column)
-                            .min(cols - cursor.column);
-                        (cursor, screen.text_at(cursor.row, cursor.column), columns)
-                    }),
+                cursor: visible_cursor(screen, rows, cols),
                 selected: (0..shown_rows)
                     .map(|row| within(screen.selection_columns(row), cols))
                     .collect(),
@@ -502,5 +508,22 @@ mod tests {
             preedit_left(px(85.0), px(120.0), px(10.0), px(100.0)),
             px(10.0)
         );
+    }
+
+    #[test]
+    fn cursor_is_omitted_when_its_row_or_wide_columns_do_not_fit() {
+        let mut screen = TerminalScreen::new(3, 6);
+        screen.feed("a\u{4f60}b\x1b[1;2H".as_bytes());
+        assert_eq!(
+            visible_cursor(&screen, 3, 3),
+            Some((Cursor { row: 0, column: 1 }, "\u{4f60}".to_owned(), 2))
+        );
+        assert_eq!(visible_cursor(&screen, 3, 2), None);
+        screen.feed(b"\x1b[3;1Hx");
+        assert_eq!(
+            visible_cursor(&screen, 3, 6),
+            Some((Cursor { row: 2, column: 1 }, " ".to_owned(), 1))
+        );
+        assert_eq!(visible_cursor(&screen, 2, 6), None);
     }
 }

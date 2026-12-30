@@ -237,5 +237,8 @@ impl Agents {
             waiters.retain(|waiter| waiter.connection != id);
             !waiters.is_empty()
         });
+        for running in self.running.values_mut() {
+            running.draft_holders.remove(id);
+        }
     }
 }

@@ -358,7 +358,7 @@ fn a_second_cancel_right_after_the_first_takes_nothing_more() {
 
 /// The person has just begun to write, at the fixed time of `test_panes::core_with_agent`.
 fn writes(state: &mut State) {
-    state.report_draft(true, 1_000_000);
+    state.draft_until_ms = 1_010_000;
 }
 
 #[test]

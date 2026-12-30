@@ -34,6 +34,13 @@ impl<'a> Person<'a> {
         person
     }
 
+    fn agent(state: &str, cx: &'a mut TestAppContext) -> Self {
+        let mut person = Self::at(testing::agent_window(cx), cx);
+        person.is_told(Event::Connected(agent_snapshot(state)));
+        person.types_in(composer);
+        person
+    }
+
     fn does<R>(
         &mut self,
         act: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) -> R,
@@ -43,12 +50,27 @@ impl<'a> Person<'a> {
         made
     }
 
+    fn is_at_the_tasks(&mut self) {
+        self.does(|this, _, cx| {
+            this.destination = Destination::Tasks;
+            cx.notify();
+        });
+    }
+
     fn escapes(&mut self) {
         self.keys("escape");
     }
 
     fn keys(&mut self, keystrokes: &str) {
         self.window.simulate_keystrokes(keystrokes);
+        self.window.run_until_parked();
+    }
+
+    fn activates(&mut self, key: &str) {
+        self.window.simulate_keystrokes(key);
+        self.window.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+        });
         self.window.run_until_parked();
     }
 
@@ -436,4 +458,315 @@ fn overflow_closing_itself_and_sheets_over_add_machine_restore_focus(cx: &mut Te
     person.types_in(window_itself);
     person.escapes();
     person.types_in(|_, _| target);
+}
+
+fn agent_snapshot(state: &str) -> Snapshot {
+    let mut shot = testing::snapshot("agent");
+    shot.panes[0].state = testing::typed(serde_json::json!(state));
+    shot.panes[0].agent = Some(testing::typed(serde_json::json!({
+        "harness": "a",
+        "version": "1.0",
+        "fingerprint": "f",
+        "sessionId": "s1",
+        "options": [],
+        "authMethods": [],
+        "queue": [],
+        "commands": [],
+        "draft": false,
+        "role": "worker"
+    })));
+    shot
+}
+
+fn asks_to_close_workspace(this: &mut Workbench, cx: &mut Context<Workbench>) {
+    this.closing_workspace = Some(("w".into(), vec!["t".into()]));
+    cx.notify();
+}
+
+fn permission_request(id: &str) -> Event {
+    Event::Notification {
+        name: EventName::PanePermissionRequested,
+        params: serde_json::json!({
+            "eventId": id, "at": "2026-01-01T00:00:00Z", "requestId": id,
+            "paneId": "t", "generation": 1, "promptId": "p1",
+            "title": "Run command", "detail": "",
+            "options": [
+                {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "deny", "name": "Deny", "kind": "reject_once"}
+            ],
+            "expiresAt": "2099-01-01T00:00:00Z"
+        }),
+    }
+}
+
+#[gpui::test]
+fn tab_walks_agent_buttons_stops_turn_and_leaves_hidden_pane(cx: &mut TestAppContext) {
+    use crate::agent_keys::{pane_keys, send_tooltip};
+
+    assert_eq!(send_tooltip(true, false), "Stop agent");
+    assert_eq!(send_tooltip(false, false), "Send message");
+    assert!(send_tooltip(false, true).starts_with("Send message"));
+
+    let mut person = Person::agent("working", cx);
+    let attach =
+        |this: &mut Workbench, cx: &mut Context<Workbench>| pane_keys(this, "t", cx).attach;
+
+    person.keys("tab");
+    person.types_in(attach);
+    person.keys("tab");
+    person.types_in(|this, cx| pane_keys(this, "t", cx).stop);
+    person.keys("shift-tab");
+    person.types_in(attach);
+    person.keys("tab");
+
+    let before = person.does(|this, _, _| this.sent.len());
+    person.activates("space");
+    person.sees(|this| {
+        this.sent.len() == before + 1 && format!("{:?}", this.sent.last()).contains("Cancel")
+    });
+
+    // When the turn ends, Stop goes away and focus returns to the composer.
+    person.is_told(Event::Connected(agent_snapshot("idle")));
+    person.types_in(composer);
+
+    // Focus never stays on a control of a hidden pane.
+    person.keys("tab");
+    person.types_in(attach);
+    person.does(|this, _, cx| this.select_destination(Destination::Tasks, cx));
+    person.types_in(window_itself);
+}
+
+#[gpui::test]
+fn permission_card_takes_tab_only_guards_arming_and_ignores_auto_repeat(cx: &mut TestAppContext) {
+    use crate::{agent_keys::permission_handle, workbench::approval::ARMS_AFTER};
+    use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
+
+    let mut person = Person::agent("working", cx);
+    person.does(|this, _, cx| {
+        let field = this.composer_field("t", cx);
+        field.update(cx, |field, cx| field.insert("hello", cx));
+    });
+    person.is_told(permission_request("r1"));
+    person.types_in(composer);
+
+    // Return in the composer submits nothing to the permission card.
+    person.does(|this, _, _| this.sent.clear());
+    person.activates("enter");
+    person.sees(|this| {
+        !this
+            .sent
+            .iter()
+            .any(|cmd| format!("{cmd:?}").contains("r1"))
+    });
+
+    // Tab reaches Allow; an unarmed press held across ARMS_AFTER and released answers nothing.
+    person.keys("tab");
+    person.types_in(|this, cx| permission_handle(this, "t", "r1", "allow", cx));
+    person.does(|this, _, _| this.sent.clear());
+    let enter = Keystroke::parse("enter").unwrap();
+    let press = |window: &mut VisualTestContext, is_held: bool| {
+        window.simulate_event(KeyDownEvent {
+            keystroke: enter.clone(),
+            is_held,
+            prefer_character_input: false,
+        });
+    };
+    let release_answers_nothing = |person: &mut Person| {
+        person.window.simulate_event(KeyUpEvent {
+            keystroke: enter.clone(),
+        });
+        person.window.run_until_parked();
+        person.sees(|this| this.sent.is_empty());
+    };
+    press(person.window, false);
+    press(person.window, true);
+    person.window.executor().advance_clock(ARMS_AFTER);
+    person.window.run_until_parked();
+    release_answers_nothing(&mut person);
+
+    // After arming, a fresh press that is held down until auto-repeat also answers nothing.
+    press(person.window, false);
+    press(person.window, true);
+    release_answers_nothing(&mut person);
+
+    // A key that goes down elsewhere ends the press: released back on Allow it answers nothing.
+    press(person.window, false);
+    person.keys("tab");
+    press(person.window, true);
+    person.keys("shift-tab");
+    person.types_in(|this, cx| permission_handle(this, "t", "r1", "allow", cx));
+    release_answers_nothing(&mut person);
+
+    person.activates("enter");
+    person.activates("enter");
+    person.sees(|this| {
+        let sent = format!("{:?}", this.sent);
+        this.sent.len() == 1 && sent.contains("r1") && sent.contains("allow")
+    });
+
+    // When the question goes away, focus returns to the composer and permission handles are gone.
+    person.is_told(Event::Connected(agent_snapshot("working")));
+    person.types_in(composer);
+    person.sees(|this| {
+        this.panes
+            .get("t")
+            .and_then(|ui| ui.agent_keys.as_ref())
+            .is_some_and(|keys| !keys.has_permissions())
+    });
+}
+
+#[gpui::test]
+fn page_keys_scroll_transcript_and_tab_reaches_show_more_and_load_earlier(cx: &mut TestAppContext) {
+    use crate::agent_keys::{pane_keys, show_more_key};
+
+    let mut person = Person::agent("idle", cx);
+    let limit = person.does(|this, _, _| this.transcript_limit("t"));
+    let total = limit + 5;
+    let long = "paragraph line\n\n".repeat(400);
+    let events: Vec<Event> = (1..=total)
+        .map(|i| {
+            let text = if i == total {
+                long.clone()
+            } else {
+                format!("message {i}\nline two\nline three")
+            };
+            Event::Notification {
+                name: EventName::PaneUpdate,
+                params: serde_json::json!({
+                    "eventId": i.to_string(), "at": "now", "paneId": "t",
+                    "kind": "agent_message_chunk", "generation": 1, "seq": i.to_string(),
+                    "localId": format!("m{i}"), "text": text, "complete": true
+                }),
+            }
+        })
+        .collect();
+    person.does(|this, _, cx| testing::tell(this, events, cx));
+    person.types_in(composer);
+
+    let scroll_y = |p: &mut Person| {
+        p.does(|this, _, _| {
+            let count = this.state.agent("t").map_or(0, |v| v.messages().len());
+            f32::from(this.transcript_scroll("t", count).0.offset().y)
+        })
+    };
+    let at_bottom = scroll_y(&mut person);
+    assert!(at_bottom < 0.0, "transcript must overflow: {at_bottom}");
+    person.keys("pageup");
+    let after_up = scroll_y(&mut person);
+    assert!(after_up > at_bottom, "{after_up} > {at_bottom}");
+    person.keys("pagedown");
+    let after_down = scroll_y(&mut person);
+    assert!(after_down < after_up, "{after_down} < {after_up}");
+
+    let load_earlier = person.does(|this, _, cx| pane_keys(this, "t", cx).load_earlier);
+    let more_id = format!("m{total}");
+    let show_more = person.does(|this, _, _| show_more_key(this, "t", &more_id).unwrap());
+    let (mut saw_earlier, mut saw_more) = (false, false);
+    for _ in 0..8 {
+        person.keys("tab");
+        let focused = person.does(|_, window, cx| window.focused(cx));
+        saw_earlier |= focused == Some(load_earlier.clone());
+        if focused == Some(show_more.clone()) {
+            saw_more = true;
+            break;
+        }
+    }
+    assert!(saw_earlier, "Tab must reach Load earlier");
+    assert!(saw_more, "Tab must reach Show more");
+
+    // Expanding a reply until "Show more" vanishes returns focus to the composer.
+    for _ in 0..8 {
+        if person.does(|this, _, _| show_more_key(this, "t", &more_id).is_none()) {
+            break;
+        }
+        person.activates("enter");
+    }
+    person.sees(|this| show_more_key(this, "t", &more_id).is_none());
+    person.types_in(composer);
+}
+
+#[gpui::test]
+fn close_question_strips_focus_cancel_escape_cancels_and_restores_focus(cx: &mut TestAppContext) {
+    use crate::agent_keys::{pane_strip_keys, permission_handle, workspace_strip_keys};
+
+    let mut person = Person::agent("working", cx);
+
+    person.presses(ClosePane);
+    person.sees(closing);
+    person.types_in(|this, cx| pane_strip_keys(this, "t", cx).cancel);
+    person.keys("tab");
+    person.types_in(|this, cx| pane_strip_keys(this, "t", cx).confirm);
+    person.escapes();
+    person.sees(|this| !closing(this));
+    person.types_in(composer);
+
+    // The button the keyboard was on went away while the strip was open: the composer gets it.
+    person.is_told(permission_request("r1"));
+    person.keys("tab");
+    person.types_in(|this, cx| permission_handle(this, "t", "r1", "allow", cx));
+    person.presses(ClosePane);
+    person.is_told(Event::Connected(agent_snapshot("working")));
+    person.escapes();
+    person.types_in(composer);
+
+    // Leaving a destination while a pane close strip is open never focuses the hidden composer.
+    person.presses(ClosePane);
+    person.types_in(|this, cx| pane_strip_keys(this, "t", cx).cancel);
+    person.is_at_the_tasks();
+    person.types_in(window_itself);
+    person.does(|this, _, cx| {
+        this.select_destination(Destination::Agents, cx);
+        this.answer_close("t", false, cx);
+    });
+    person.types_in(composer);
+
+    // Opening and closing a menu while a strip is open preserves open_strip and does not steal.
+    person.presses(ClosePane);
+    person.does(|this, window, cx| this.focus_input("t", window, cx));
+    person.opens(Menu::NewPane);
+    person.escapes();
+    person.types_in(composer);
+    person.does(|this, _, cx| this.answer_close("t", false, cx));
+
+    // A workspace close strip never steals focus from a rename field or a Tasks form, and
+    // cancelling it from another destination never focuses the hidden composer.
+    person.does(|this, window, cx| {
+        this.begin_rename(RenameTarget::Workspace("w".into()), "w", window, cx);
+        asks_to_close_workspace(this, cx);
+    });
+    person.types_in(|this, cx| this.rename.as_ref().unwrap().field.focus_handle(cx));
+    person.does(|this, _, cx| this.cancel_rename(cx));
+    person.types_in(|this, cx| workspace_strip_keys(this, cx).cancel);
+    person.keys("tab");
+    person.types_in(|this, cx| workspace_strip_keys(this, cx).confirm);
+    person.is_at_the_tasks();
+    person.escapes();
+    person.sees(|this| this.closing_workspace.is_none());
+    person.types_in(window_itself);
+
+    person.does(|this, _, cx| {
+        this.open_new_task(cx);
+        asks_to_close_workspace(this, cx);
+    });
+    person.sees(|this| this.form_open());
+    let strip_cancel = person.does(|this, _, cx| workspace_strip_keys(this, cx).cancel);
+    assert_ne!(
+        person.does(|_, window, cx| window.focused(cx)),
+        Some(strip_cancel)
+    );
+    person.does(|this, _, cx| {
+        this.close_new_task(cx);
+        this.closing_workspace = None;
+        this.select_destination(Destination::Agents, cx);
+        cx.notify();
+    });
+
+    // After a pane closes, nothing of its handles is left.
+    person.sees(|this| {
+        this.panes
+            .get("t")
+            .is_some_and(|ui| ui.agent_keys.is_some() && ui.strip_keys.is_some())
+    });
+    person.is_told(Event::Connected(Snapshot::default()));
+    person.sees(|this| this.panes.get("t").is_none());
 }

@@ -137,15 +137,20 @@ struct AgentTickerLine: View {
     }
   }
 
+  @ViewBuilder
   private var rotating: some View {
-    TimelineView(.periodic(from: .now, by: AgentTickerMetrics.rotation)) { timeline in
-      let index =
-        items.isEmpty
-        ? 0
-        : Int(timeline.date.timeIntervalSinceReferenceDate / AgentTickerMetrics.rotation)
+    if items.count <= 1 || paused {
+      if let first = items.first {
+        entry(first).lineLimit(1).truncationMode(.tail)
+      }
+    } else {
+      TimelineView(.periodic(from: .now, by: AgentTickerMetrics.rotation)) { timeline in
+        let index =
+          Int(timeline.date.timeIntervalSinceReferenceDate / AgentTickerMetrics.rotation)
           % items.count
-      if items.indices.contains(index) {
-        entry(items[paused ? 0 : index]).lineLimit(1).truncationMode(.tail)
+        if items.indices.contains(index) {
+          entry(items[index]).lineLimit(1).truncationMode(.tail)
+        }
       }
     }
   }

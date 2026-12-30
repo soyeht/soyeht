@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SoyehtProtocol
 import Testing
 
@@ -47,6 +48,25 @@ private typealias Fixture = RenderedViewFixture
   _ = try replica.apply(Fixture.page(items: [Fixture.item("a", seq: 1)]))
   _ = try replica.apply(Fixture.page(items: [], lastSeq: 4))
   #expect(try #require(replica.nextRead(of: "p")).afterSeq == "4")
+}
+
+@MainActor @Test func anEmptyPagePublishesAChangeOnlyWhenSomethingDiffers() throws {
+  let (replica, _) = shown()
+  _ = try replica.apply(Fixture.page(items: [Fixture.item("a", seq: 1)]))
+
+  func publishes(_ page: PaneViewPage) throws -> Bool {
+    nonisolated(unsafe) var changed = false
+    withObservationTracking {
+      _ = replica.view(of: "p")
+    } onChange: {
+      changed = true
+    }
+    #expect(try replica.apply(page) == .done)
+    return changed
+  }
+
+  #expect(try !publishes(Fixture.page(items: [], lastSeq: 1)))
+  #expect(try publishes(Fixture.page(state: .unreadable, items: [], lastSeq: 1)))
 }
 
 @MainActor @Test func aPageThatSaysMoreWithNoItemsCannotKeepTheReaderLooping() throws {

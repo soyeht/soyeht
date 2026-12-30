@@ -36,7 +36,7 @@ mod message_flow;
 mod move_cards;
 mod move_sheet;
 mod pane_questions;
-pub(crate) use conflict::{ConflictKeys, focus_conflict_choices};
+pub(crate) use conflict::{ConflictKeys, focus_conflict_choices, keyboard_button};
 pub(crate) use markdown::Replies;
 mod avatar_face;
 mod avatar_settings;
@@ -143,6 +143,7 @@ impl Render for Workbench {
             .track_focus(&self.focus)
             // Escape cancels the drag of a pane before the pane in front takes the key.
             .capture_key_down(cx.listener(Self::pane_drag_key))
+            .capture_key_down(cx.listener(|this, _, _, _| this.approvals.forget_key_press()))
             .on_key_down(cx.listener(Self::key_down))
             .on_key_down(cx.listener(Self::tasks_key))
             .on_mouse_up(MouseButton::Left, pane_drag::ended(cx))
