@@ -17,7 +17,7 @@ use soyeht_pane_state::{EngineBuild, HarnessIdentity, ObservationPaneKind, Recor
 use soyeht_protocol::{Actor, Pane, PaneMode, Role, Workspace};
 use soyeht_ptyd::{
     Error as PtydError,
-    wire::{Instance, ProcessKind, Request, Response, Spawn},
+    wire::{Instance, Output, ProcessKind, Request, Response, Spawn},
     wire_kind,
 };
 use std::{
@@ -230,6 +230,35 @@ impl<F: FnMut(Request) -> soyeht_ptyd::Result<Response> + Send> SupervisorPort f
     }
 }
 
+/// Answers for one process that ended with `exit_code` (the wire's) and has no output left.
+pub(crate) fn ended_process(
+    instance_id: &'static str,
+    key: &'static str,
+    exit_code: Option<i32>,
+) -> impl FnMut(Request) -> soyeht_ptyd::Result<Response> + Send {
+    move |request| {
+        Ok(match request {
+            Request::Drain { from_seq, .. } => Response::Output(Output {
+                from_seq,
+                next_seq: from_seq,
+                end_seq: from_seq,
+                bytes: String::new(),
+                gap: None,
+                exited: true,
+            }),
+            Request::List => Response::Instances(vec![Instance {
+                instance_id: instance_id.into(),
+                supervisor_id: "answering".into(),
+                spawn: pty_spawn(key),
+                pid: 7,
+                closed: false,
+                exit_code,
+            }]),
+            _ => Response::Ok,
+        })
+    }
+}
+
 /// How long a [`Gate`] is waited at before the wait is called a hang. No test proves anything by
 /// it. It is shorter than the time the engine gives a request to the supervisor
 /// (`supervisor_handle::DEADLINE`), so a caller that waits for a held request is found even
@@ -343,7 +372,7 @@ pub(crate) fn quiet_read(from_seq: u64) -> Response {
 /// The answer of a supervisor whose process printed `bytes` since `from_seq`, and nothing more.
 pub(crate) fn read_of(from_seq: u64, bytes: &[u8]) -> Response {
     let next_seq = from_seq + bytes.len() as u64;
-    Response::Output(soyeht_ptyd::wire::Output {
+    Response::Output(Output {
         from_seq,
         next_seq,
         end_seq: next_seq,
