@@ -543,17 +543,18 @@ extension EngineClient {
   /// page then stays.
   func pageKeepingEdits(_ read: FileReadResult) -> FileReadResult? {
     let fileId = read.file.fileId
-    guard editorWriteQueues[fileId] != nil else { return read }
-    editorWriteQueues[fileId]?.drop(upTo: read.file.revision)
-    guard let queue = editorWriteQueues[fileId], !queue.batches.isEmpty else {
+    guard var queue = editorWriteQueues[fileId] else { return read }
+    queue.drop(upTo: read.file.revision)
+    guard !queue.batches.isEmpty else {
       editorWriteQueues[fileId] = nil
       return read
     }
     guard queue.continues(from: read.file.revision), let page = queue.shown(in: read) else {
       return nil
     }
-    editorWriteQueues[fileId]?.shown = queue.batches.count
-    editorWriteQueues[fileId]?.page = read
+    queue.shown = queue.batches.count
+    queue.page = read
+    editorWriteQueues[fileId] = queue
     return page
   }
 
@@ -567,13 +568,13 @@ extension EngineClient {
   }
 
   /// The connection is up, after its snapshot: sends what waited for it, and reads again the
-  /// pages that are not of the revision the engine has, or have an edit it refused.
+  /// pages that are not of the revision the engine has, have an edit it refused, or are dirty.
   func resumeEditorWrites() {
     for (fileId, view) in editorFiles {
       noteEditorCommand(fileId, nil)
       releaseEditorWrites(fileId)
       if !hasUnacknowledgedEdits(fileId), let page = view.viewport,
-        view.awaitedPage != nil || page.file.revision != view.file.revision
+        view.awaitedPage != nil || page.file.revision != view.file.revision || view.file.dirty
       {
         scheduleEditorReload(fileId)
       }

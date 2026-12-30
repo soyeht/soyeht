@@ -419,10 +419,7 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   await client.settleEditorWrites("file-1")
 }
 
-/// The choice was taken and the read after it was refused, so the page on screen is still the
-/// draft. A key typed on it is refused and held, never put in the disk text: the person discards
-/// it, which reads that text, and the next one is taken.
-@MainActor @Test func aDiskChoiceWhoseReadFailsLetsNoKeyIntoTheDiskText() async throws {
+@MainActor private func diskChoiceWhoseReadFails() async throws -> (ConflictEngine, EngineClient) {
   let engine = ConflictEngine()
   let client = try client(of: engine)
   engine.refusedReads = 1
@@ -430,6 +427,14 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   try await client.resolveEditorConflict(keeping: .disk, of: engine.file)
   // Whoever asked may be gone with the question, so the client says what was not read.
   #expect(client.problem?.isEmpty == false)
+  return (engine, client)
+}
+
+/// The choice was taken and the read after it was refused, so the page on screen is still the
+/// draft. A key typed on it is refused and held, never put in the disk text: the person discards
+/// it, which reads that text, and the next one is taken.
+@MainActor @Test func aDiskChoiceWhoseReadFailsLetsNoKeyIntoTheDiskText() async throws {
+  let (engine, client) = try await diskChoiceWhoseReadFails()
   #expect(!asks(client))
   #expect(client.editorFiles["file-1"]?.viewport?.lines.first?.text == engine.draftText)
 
@@ -442,6 +447,15 @@ func theChoiceMadeByOneClientEndsTheQuestionOfBoth(
   await type("y", into: client)
   await client.editorRefreshTasks["file-1"]?.value
   #expect(engine.draftText == "ydraft")
+}
+
+@MainActor @Test func aDiskChoiceWhoseReadFailsSchedulesAReload() async throws {
+  let (engine, client) = try await diskChoiceWhoseReadFails()
+  let reload = try #require(client.editorRefreshTasks["file-1"])
+  await reload.value
+
+  expectDiskTextShown(client, of: engine)
+  #expect(client.editorFiles["file-1"]?.file.revision == engine.file.revision)
 }
 
 /// A connection lost after a write was done sends it again, and the answer is the first one,
