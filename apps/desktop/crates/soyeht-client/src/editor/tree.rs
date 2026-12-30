@@ -3,7 +3,10 @@
 //! which of them are open, and the selected entry. It holds no I/O.
 
 use soyeht_protocol::{ProjectEntryKind, ProjectTreeListResult};
-use std::collections::{BTreeSet, HashMap};
+use std::{
+    cell::OnceCell,
+    collections::{BTreeSet, HashMap},
+};
 
 /// The empty path names the workspace root.
 pub const ROOT: &str = "";
@@ -35,12 +38,14 @@ pub enum Key {
     Last,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct ProjectTree {
     children: HashMap<String, Vec<Node>>,
     expanded: BTreeSet<String>,
     pub selection: Option<String>,
     show_ignored: bool,
+    /// The rows as last drawn, empty once what they are made of changed.
+    rows: OnceCell<Vec<Row>>,
 }
 
 impl Default for ProjectTree {
@@ -50,6 +55,7 @@ impl Default for ProjectTree {
             expanded: BTreeSet::from([ROOT.to_owned()]),
             selection: None,
             show_ignored: false,
+            rows: OnceCell::new(),
         }
     }
 }
@@ -63,11 +69,17 @@ impl ProjectTree {
         self.show_ignored
     }
 
+    fn invalidate_rows(&mut self) {
+        self.rows.take();
+    }
+
     /// The rows in display order: each open, listed folder's entries follow it, one level deeper.
-    pub fn rows(&self) -> Vec<Row> {
-        let mut rows = Vec::new();
-        self.visit(ROOT, 0, &mut rows);
-        rows
+    pub fn rows(&self) -> &[Row] {
+        self.rows.get_or_init(|| {
+            let mut rows = Vec::new();
+            self.visit(ROOT, 0, &mut rows);
+            rows
+        })
     }
 
     fn visit(&self, directory: &str, depth: usize, rows: &mut Vec<Row>) {
@@ -150,27 +162,36 @@ impl ProjectTree {
                 ignored: entry.ignored,
             })
             .collect();
-        let gone: Vec<String> = self
-            .children
-            .get(&listing.path)
-            .into_iter()
-            .flatten()
-            .filter(|old| {
-                !nodes
+        let gone: Vec<String> = match self.children.get(&listing.path) {
+            Some(previous) => {
+                let present: HashMap<&str, bool> = nodes
                     .iter()
-                    .any(|node| node.path == old.path && (!old.is_directory || node.is_directory))
-            })
-            .map(|old| old.path.clone())
-            .collect();
+                    .map(|node| (node.path.as_str(), node.is_directory))
+                    .collect();
+                previous
+                    .iter()
+                    .filter(|old| {
+                        !present
+                            .get(old.path.as_str())
+                            .is_some_and(|&is_directory| !old.is_directory || is_directory)
+                    })
+                    .map(|old| old.path.clone())
+                    .collect()
+            }
+            None => Vec::new(),
+        };
         for path in gone {
             self.forget(&path);
         }
         self.children.insert(listing.path.clone(), nodes);
+        self.invalidate_rows();
     }
 
     /// Opens a folder and says whether it still has to be listed.
     pub fn expand(&mut self, directory: &str) -> bool {
-        self.expanded.insert(directory.to_owned());
+        if self.expanded.insert(directory.to_owned()) {
+            self.invalidate_rows();
+        }
         !self.children.contains_key(directory)
     }
 
@@ -184,6 +205,7 @@ impl ProjectTree {
         let prefix = format!("{directory}/");
         self.children
             .retain(|path, _| path != directory && !path.starts_with(&prefix));
+        self.invalidate_rows();
     }
 
     /// Opens a closed folder (and says whether it needs a listing), closes an open one.
@@ -200,20 +222,26 @@ impl ProjectTree {
         if show != self.show_ignored {
             self.show_ignored = show;
             self.children.clear();
+            self.invalidate_rows();
         }
     }
 
     /// Forgets every listing, as after a new connection: the open folders are listed again.
     pub fn forget_listings(&mut self) {
         self.children.clear();
+        self.invalidate_rows();
     }
 
     /// Opens every folder above `path` and selects it.
     pub fn reveal(&mut self, path: &str) {
         let mut directory = parent_of(path);
+        let mut changed = false;
         while directory != ROOT {
-            self.expanded.insert(directory.to_owned());
+            changed |= self.expanded.insert(directory.to_owned());
             directory = parent_of(directory);
+        }
+        if changed {
+            self.invalidate_rows();
         }
         self.selection = Some(path.to_owned());
     }
@@ -229,21 +257,29 @@ impl ProjectTree {
             .selection
             .as_ref()
             .and_then(|path| rows.iter().position(|row| &row.node.path == path));
-        let select = |tree: &mut Self, at: usize| {
-            tree.selection = rows.get(at).map(|row| row.node.path.clone());
-        };
         match key {
-            Key::First => select(self, 0),
-            Key::Last => select(self, rows.len() - 1),
-            Key::Up => select(self, index.unwrap_or(rows.len()).saturating_sub(1)),
-            Key::Down => select(self, index.map_or(0, |at| (at + 1).min(rows.len() - 1))),
+            Key::First => {
+                self.selection = rows.first().map(|row| row.node.path.clone());
+            }
+            Key::Last => {
+                self.selection = rows.last().map(|row| row.node.path.clone());
+            }
+            Key::Up => {
+                let at = index.unwrap_or(rows.len()).saturating_sub(1);
+                self.selection = rows.get(at).map(|row| row.node.path.clone());
+            }
+            Key::Down => {
+                let at = index.map_or(0, |at| (at + 1).min(rows.len() - 1));
+                self.selection = rows.get(at).map(|row| row.node.path.clone());
+            }
             Key::Right => {
                 let row = rows.get(index?)?;
                 if !row.node.is_directory {
                     return None;
                 }
                 if !row.expanded {
-                    return self.expand(&row.node.path).then(|| row.node.path.clone());
+                    let path = row.node.path.clone();
+                    return self.expand(&path).then_some(path);
                 }
                 if let Some(next) = rows.get(index? + 1).filter(|next| next.depth > row.depth) {
                     self.selection = Some(next.node.path.clone());
@@ -252,7 +288,8 @@ impl ProjectTree {
             Key::Left => {
                 let row = rows.get(index?)?;
                 if row.expanded {
-                    self.collapse(&row.node.path);
+                    let path = row.node.path.clone();
+                    self.collapse(&path);
                 } else {
                     let parent = parent_of(&row.node.path);
                     if parent != ROOT {
@@ -277,6 +314,7 @@ impl ProjectTree {
         {
             self.selection = None;
         }
+        self.invalidate_rows();
     }
 }
 
@@ -287,7 +325,10 @@ mod tests {
     use serde_json::Value;
 
     fn paths(tree: &ProjectTree) -> Vec<String> {
-        tree.rows().into_iter().map(|row| row.node.path).collect()
+        tree.rows()
+            .iter()
+            .map(|row| row.node.path.clone())
+            .collect()
     }
 
     fn loaded() -> ProjectTree {
@@ -435,5 +476,105 @@ mod tests {
                 assert_eq!(paths(&tree), wanted(&step["rows"]), "{step}");
             }
         }
+    }
+
+    #[test]
+    fn replacing_a_large_folder_listing_forgets_only_vanished_and_retyped_entries() {
+        let mut tree = ProjectTree::default();
+        let names: Vec<String> = (0..1_000).map(|i| format!("entry-{i}")).collect();
+        let initial: Vec<(&str, bool)> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.as_str(), i < 3))
+            .collect();
+        tree.apply(&listing("", &initial));
+        tree.expand("entry-0");
+        tree.apply(&listing("entry-0", &[("kept.rs", false)]));
+        tree.expand("entry-1");
+        tree.apply(&listing("entry-1", &[("retyped.rs", false)]));
+        tree.expand("entry-2");
+        tree.apply(&listing("entry-2", &[("gone.rs", false)]));
+        tree.selection = Some("entry-1/retyped.rs".into());
+
+        // entry-0 stays a folder, entry-1 becomes a file, entry-2 vanishes, entry-3 becomes a dir.
+        let updated: Vec<(&str, bool)> = names
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != 2)
+            .map(|(i, name)| (name.as_str(), i == 0 || i == 3))
+            .collect();
+        tree.apply(&listing("", &updated));
+
+        assert_eq!(tree.watched_directories(), [ROOT, "entry-0"]);
+        assert_eq!(tree.selection, None);
+        assert_eq!(tree.rows().len(), 1_000);
+        assert_eq!(tree.rows()[1].node.path, "entry-0/kept.rs");
+    }
+
+    #[test]
+    fn rows_are_reused_until_the_tree_changes_and_updated_after_each_change() {
+        let mut tree = loaded();
+        let first = tree.rows();
+        let second = tree.rows();
+        assert!(std::ptr::eq(first, second));
+        let ptr = first.as_ptr();
+
+        // Moving the selection does not rebuild the cached rows.
+        tree.handle(Key::Down);
+        assert_eq!(tree.rows().as_ptr(), ptr);
+
+        // apply
+        tree.apply(&listing(
+            "src",
+            &[("ui", true), ("lib.rs", false), ("a.rs", false)],
+        ));
+        assert_eq!(
+            paths(&tree),
+            ["src", "src/ui", "src/lib.rs", "src/a.rs", "README.md"]
+        );
+
+        // expand
+        tree.expand("src/ui");
+        assert!(tree.rows()[1].expanded);
+        tree.apply(&listing("src/ui", &[("view.rs", false)]));
+        assert_eq!(
+            paths(&tree),
+            [
+                "src",
+                "src/ui",
+                "src/ui/view.rs",
+                "src/lib.rs",
+                "src/a.rs",
+                "README.md"
+            ]
+        );
+
+        // collapse
+        tree.collapse("src/ui");
+        assert_eq!(
+            paths(&tree),
+            ["src", "src/ui", "src/lib.rs", "src/a.rs", "README.md"]
+        );
+
+        // toggle
+        tree.toggle("src");
+        assert_eq!(paths(&tree), ["src", "README.md"]);
+        tree.toggle("src");
+        assert!(tree.rows()[0].expanded);
+
+        // reveal
+        tree.collapse("src");
+        tree.reveal("src/ui/view.rs");
+        assert!(tree.rows()[0].expanded);
+
+        // set_show_ignored
+        tree.set_show_ignored(true);
+        assert!(tree.rows().is_empty());
+
+        // forget_listings
+        tree.apply(&listing("", &[("README.md", false)]));
+        assert_eq!(paths(&tree), ["README.md"]);
+        tree.forget_listings();
+        assert!(tree.rows().is_empty());
     }
 }

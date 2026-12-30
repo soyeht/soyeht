@@ -121,6 +121,8 @@ pub struct Workbench {
     /// Whether the window holds the keyboard for a sheet, or for a menu that a click has just
     /// closed (`hold_sheet_keys`).
     pub(crate) sheet_holds_keys: bool,
+    /// The focus handle the open menu took, so a click outside knows it was still the menu's.
+    pub(crate) menu_focus: Option<FocusHandle>,
     /// Where a request to quit stands.
     pub(crate) quit: quit::QuitUi,
     /// The picker of another machine's folders while it is open.
@@ -253,6 +255,7 @@ impl Workbench {
             focus_request: None,
             field_request: None,
             sheet_holds_keys: false,
+            menu_focus: None,
             quit: quit::QuitUi::default(),
             folder_choice: None,
             closing_workspace: None,
