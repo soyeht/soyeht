@@ -89,6 +89,7 @@ impl Workbench {
                     .child(field),
             )
             .child(controls_row)
+            .child(super::slash::composer_top_probe(cx.entity(), pane_id))
             .children(slash_list)
             .into_any_element()
     }
