@@ -372,3 +372,26 @@ fn new_workspaces_ws_1_gets_its_own_branch_and_recorded_worktrees_keep_theirs() 
         Some("task/ws-1")
     );
 }
+
+/// The task after its pane was closed while the engine did not know whether git made the folder.
+fn taken_back_with(failures: u32) -> Task {
+    let (mut core, directory, _) = core_waiting_for_a_worktree(failures);
+    take_back(&mut core, method::PANE_CLOSE, json!({"paneId":"pane-1"}));
+    try_again(&mut core);
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+    let task = claimed(&core);
+    crate::test_paths::remove_after(core, directory);
+    task
+}
+
+#[test]
+fn a_dispatch_taken_back_before_its_folder_was_recorded_asks_git_for_it_once() {
+    assert_eq!(
+        taken_back_with(0).worktree,
+        Some(TaskWorktree {
+            path: "/work/task".into(),
+            branch: "task/work".into(),
+        })
+    );
+    assert_eq!(taken_back_with(1).worktree, None, "git did not answer");
+}
