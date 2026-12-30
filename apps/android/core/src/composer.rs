@@ -3,7 +3,7 @@
 //! is which, how harnesses are grouped and when a switch may start are `soyeht-client`'s rules, the
 //! ones the Mac and the desktop follow (`contracts/vectors/harness-picker.json`, `harness-switch.json`).
 
-use crate::usage;
+use crate::{core::Pending, usage};
 use soyeht_client::{
     Command, HarnessList, State,
     agent::{Controls, Menu},
@@ -121,7 +121,11 @@ fn choice(harness: &HarnessInfo) -> HarnessChoice {
     }
 }
 
-pub(crate) fn composer(state: &State, pane_id: &str) -> Option<ComposerControls> {
+pub(crate) fn composer(
+    state: &State,
+    pane_id: &str,
+    pending: Option<Pending>,
+) -> Option<ComposerControls> {
     let pane = state.pane(pane_id)?;
     let connected = state.connection == Connection::Connected;
     let controls = Controls::new(pane, None, None, false, connected)?;
@@ -144,18 +148,23 @@ pub(crate) fn composer(state: &State, pane_id: &str) -> Option<ComposerControls>
             title,
             icon: UsageProvider::for_harness(&agent.harness)
                 .map(|provider| usage::icon_key(&provider).to_owned()),
-            busy,
-            can_switch: switch::can_switch(connected, Some(agent), view.harness_switch.as_ref()),
+            busy: busy || pending == Some(Pending::Switch),
+            can_switch: pending.is_none()
+                && switch::can_switch(connected, Some(agent), view.harness_switch.as_ref()),
         },
         model: controls.model.map(menu),
         effort: controls.effort.map(menu),
         permission: controls.permission.map(menu),
         // A change of configuration is being applied; the menus wait for it.
-        configuring: agent.operation.is_some(),
+        configuring: agent.operation.is_some() || pending == Some(Pending::Config),
     })
 }
 
-pub(crate) fn harness_choices(state: &State, pane_id: &str) -> Option<HarnessChoices> {
+pub(crate) fn harness_choices(
+    state: &State,
+    pane_id: &str,
+    rescanning: bool,
+) -> Option<HarnessChoices> {
     let running = state.pane(pane_id)?.agent.as_ref()?.harness.as_str();
     let layout = harness_picker::layout(state.harnesses(), "", Some(running));
     let list = state.harness_list(Some(running));
@@ -178,7 +187,7 @@ pub(crate) fn harness_choices(state: &State, pane_id: &str) -> Option<HarnessCho
             .collect(),
         more_title: harness_picker::MORE_TITLE.to_owned(),
         more: layout.more.into_iter().map(choice).collect(),
-        loaded: list != HarnessList::Loading,
+        loaded: !rescanning && list != HarnessList::Loading,
         problem,
         loading_text: client_policy::HARNESSES_LOADING.to_owned(),
         none_text: none_text.to_owned(),
@@ -190,21 +199,27 @@ pub(crate) fn harness_choices(state: &State, pane_id: &str) -> Option<HarnessCho
 /// The request that switches a pane to `harness`, when it may be sent now: connected, no
 /// configuration change in flight, no switch running, and the harness is one the engine lists as
 /// able to start. A switch the views let through by mistake is refused here, never sent.
-pub(crate) fn switch_command(state: &State, pane_id: &str, harness: &str) -> Option<Command> {
+pub(crate) fn switch_command(
+    state: &State,
+    pane_id: &str,
+    harness: &str,
+    pending: Option<Pending>,
+) -> Option<Command> {
     let pane = state.pane(pane_id)?;
     let agent = pane.agent.as_ref()?;
     let connected = state.connection == Connection::Connected;
     let view = state.agent(pane_id)?;
     let startable = switch::startable(state.harnesses(), Some(&agent.harness), harness);
-    (startable && switch::can_switch(connected, Some(agent), view.harness_switch.as_ref())).then(
-        || Command::SwitchHarness {
-            pane_id: pane_id.to_owned(),
-            harness: harness.to_owned(),
-            acknowledged: state.acknowledged_package(harness),
-            model: None,
-            effort: None,
-        },
-    )
+    (startable
+        && pending.is_none()
+        && switch::can_switch(connected, Some(agent), view.harness_switch.as_ref()))
+    .then(|| Command::SwitchHarness {
+        pane_id: pane_id.to_owned(),
+        harness: harness.to_owned(),
+        acknowledged: state.acknowledged_package(harness),
+        model: None,
+        effort: None,
+    })
 }
 
 #[cfg(test)]
@@ -270,7 +285,7 @@ mod tests {
         let mut state = state(json!({}));
         state.apply(Event::Harnesses(Vec::new(), None));
         state.apply(Event::HarnessesFailed);
-        let choices = harness_choices(&state, "a").unwrap();
+        let choices = harness_choices(&state, "a", false).unwrap();
         assert!(choices.loaded);
         assert_eq!(choices.none_text, client_policy::HARNESSES_LOAD_FAILED);
     }
@@ -279,7 +294,7 @@ mod tests {
     fn a_rescan_that_fails_keeps_the_listed_harnesses_and_reports_the_failure() {
         let mut state = state(json!({}));
         state.apply(Event::HarnessesFailed);
-        let choices = harness_choices(&state, "a").unwrap();
+        let choices = harness_choices(&state, "a", false).unwrap();
         assert!(!choices.sections.is_empty());
         assert_eq!(
             choices.problem.as_deref(),
@@ -294,7 +309,7 @@ mod tests {
             selector("effort", "thought_level", "low", &["low", "high"]),
             selector("mode", "mode", "ask", &["ask", "auto"]),
         ]});
-        let shown = composer(&state(options), "a").unwrap();
+        let shown = composer(&state(options), "a", None).unwrap();
         let model = shown.model.unwrap();
         assert_eq!(
             (model.config_id.as_str(), model.label.as_str()),
@@ -308,14 +323,14 @@ mod tests {
 
     #[test]
     fn a_session_without_a_selector_has_no_menu_for_it() {
-        let shown = composer(&state(json!({})), "a").unwrap();
+        let shown = composer(&state(json!({})), "a", None).unwrap();
         assert!(shown.model.is_none() && shown.effort.is_none() && shown.permission.is_none());
-        assert!(composer(&State::default(), "missing").is_none());
+        assert!(composer(&State::default(), "missing", None).is_none());
     }
 
     #[test]
     fn the_chip_names_the_harness_the_pane_runs_by_the_catalogue() {
-        let shown = composer(&state(json!({})), "a").unwrap();
+        let shown = composer(&state(json!({})), "a", None).unwrap();
         assert_eq!(shown.harness.title, "Claude");
         assert!(!shown.harness.busy && shown.harness.can_switch);
     }
@@ -325,13 +340,13 @@ mod tests {
         let operation = json!({"operation": {
             "operationId": "o", "configId": "model", "value": "m2", "startedAt": "2026-10-01T00:00:00Z",
         }});
-        let shown = composer(&state(operation), "a").unwrap();
+        let shown = composer(&state(operation), "a", None).unwrap();
         assert!(shown.configuring && !shown.harness.can_switch);
     }
 
     #[test]
     fn the_choices_leave_out_the_running_harness_and_group_the_rest_by_how_ready_they_are() {
-        let choices = harness_choices(&state(json!({})), "a").unwrap();
+        let choices = harness_choices(&state(json!({})), "a", false).unwrap();
         let ready: Vec<_> = choices
             .sections
             .iter()
@@ -370,7 +385,7 @@ mod tests {
     fn a_switch_is_sent_to_a_harness_that_can_start_and_to_no_other() {
         let state = state(json!({}));
         assert_eq!(
-            switch_command(&state, "a", "registry.codex-acp"),
+            switch_command(&state, "a", "registry.codex-acp", None),
             Some(Command::SwitchHarness {
                 pane_id: "a".into(),
                 harness: "registry.codex-acp".into(),
@@ -380,18 +395,18 @@ mod tests {
             })
         );
         assert_eq!(
-            switch_command(&state, "a", "registry.gemini"),
+            switch_command(&state, "a", "registry.gemini", None),
             None,
             "not installed"
         );
         assert_eq!(
-            switch_command(&state, "a", "registry.claude-acp"),
+            switch_command(&state, "a", "registry.claude-acp", None),
             None,
             "already running"
         );
-        assert_eq!(switch_command(&state, "a", "unknown"), None);
+        assert_eq!(switch_command(&state, "a", "unknown", None), None);
         assert_eq!(
-            switch_command(&state, "missing", "registry.codex-acp"),
+            switch_command(&state, "missing", "registry.codex-acp", None),
             None
         );
     }
@@ -400,12 +415,15 @@ mod tests {
     fn a_switch_waits_for_a_connection_and_for_a_change_in_flight() {
         let mut offline = state(json!({}));
         offline.apply(Event::Disconnected("gone".into()));
-        assert_eq!(switch_command(&offline, "a", "registry.codex-acp"), None);
+        assert_eq!(
+            switch_command(&offline, "a", "registry.codex-acp", None),
+            None
+        );
         let configuring = state(json!({"operation": {
             "operationId": "o", "configId": "model", "value": "m2", "startedAt": "2026-10-01T00:00:00Z",
         }}));
         assert_eq!(
-            switch_command(&configuring, "a", "registry.codex-acp"),
+            switch_command(&configuring, "a", "registry.codex-acp", None),
             None
         );
     }
@@ -477,7 +495,7 @@ mod tests {
                     case["name"]
                 );
             }
-            let can = composer(&state, "a").is_some_and(|shown| shown.harness.can_switch);
+            let can = composer(&state, "a", None).is_some_and(|shown| shown.harness.can_switch);
             assert_eq!(
                 can,
                 case["canSwitch"].as_bool().unwrap(),

@@ -81,11 +81,13 @@ public final class ProjectTrustReplica: ClientReplica {
     entries[workspaceId] == .undecided && !deferred.contains(workspaceId)
   }
 
-  /// The workspace to ask about while `selected` is the one on screen: the one the person asked
-  /// to review, else `selected` when it needs a decision and no answer about its `folder` failed.
+  /// The workspace to ask about while `selected` is the one on screen: `selected`, when the person
+  /// asked to review it or it needs a decision and no answer about its `folder` failed. A review
+  /// of another workspace waits for that one: a second window may show it.
   public func promptedWorkspace(selected: String?, folder: String?) -> String? {
-    if let requested { return requested }
-    guard let selected, needsDecision(selected) else { return nil }
+    guard let selected else { return nil }
+    if requested == selected { return selected }
+    guard needsDecision(selected) else { return nil }
     if let folder, unrecordedFolders.contains(folder) { return nil }
     return selected
   }
@@ -114,6 +116,13 @@ public final class ProjectTrustReplica: ClientReplica {
   /// The person closed the sheet that said an answer was not recorded.
   public func closeNotice() {
     notice = nil
+  }
+
+  /// A window went from `workspaceId` to another one: a review or a failure left on screen there
+  /// does not come back when the person returns.
+  public func leave(_ workspaceId: String) {
+    if requested == workspaceId { requested = nil }
+    if notice?.workspaceId == workspaceId { notice = nil }
   }
 
   /// "Not now": the sheet closes and the folder is not asked about again until relaunch.

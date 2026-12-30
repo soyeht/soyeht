@@ -191,6 +191,46 @@ private let phoneSafeArea = PhoneWritingViewportInsets(top: 50, bottom: 34)
     ])
 }
 
+@Test func openingAChosenDocumentInAVisitedWorkspaceExpandsItAndKeepsSiblings() throws {
+  let first = phonePolicy.layout(request(tree: writingFixtureTree(), selectedPaneId: "text"))
+  let visited = phonePolicy.layout(
+    request(
+      tree: writingFixtureTree(), selectedPaneId: "presentation", localState: first.localState))
+  let opened = try #require(visited.opening(paneId: "presentation"))
+
+  #expect(opened.settled)
+  let after = phonePolicy.layout(
+    request(tree: writingFixtureTree(), selectedPaneId: "presentation", localState: opened.state))
+  #expect(after.leaves.map(\.expanded) == [true, false, true])
+
+  let companion = try #require(after.opening(paneId: "screenplay-agent"))
+  #expect(companion.settled)
+  let withAgent = phonePolicy.layout(
+    request(tree: writingFixtureTree(), localState: companion.state))
+  #expect(withAgent.leaves.map(\.expanded) == [true, true, true])
+  #expect(withAgent.leaves[1].activeTab == .agent)
+  #expect(after.opening(paneId: "terminal") == nil)
+}
+
+@Test func openingALoadingDocumentRemainsUnsettledUntilItsFileIdArrives() throws {
+  let tree = writingFixtureTree()
+  let loading = phonePolicy.layout(
+    PhoneWritingLayoutRequest(
+      tree: tree, documents: [], selectedPaneId: "presentation",
+      localState: PhoneWritingLocalState(),
+      viewport: PaneLayoutSize(width: 375, height: 812), safeArea: phoneSafeArea))
+  let pending = try #require(loading.opening(paneId: "presentation"))
+  #expect(!pending.settled)
+
+  let loaded = phonePolicy.layout(
+    request(tree: tree, selectedPaneId: "presentation", localState: pending.state))
+  let settled = try #require(loaded.opening(paneId: "presentation"))
+  #expect(settled.settled)
+  let final = phonePolicy.layout(
+    request(tree: tree, selectedPaneId: "presentation", localState: settled.state))
+  #expect(final.leaves.map(\.expanded) == [false, false, true])
+}
+
 @Test func aChangedFileIdentityStartsCollapsedWithoutBorrowingTheOldDocumentState() {
   let tree = PaneLayoutTree.leaf(PaneLayoutLeaf(paneId: "text", kind: .text))
   let old = PhoneWritingLocalState(
