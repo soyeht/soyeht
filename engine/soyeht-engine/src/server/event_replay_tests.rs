@@ -141,6 +141,24 @@ async fn small_events_subscribe_queues_reply_before_later_live_events() {
 }
 
 #[tokio::test]
+async fn a_client_that_missed_nothing_gets_no_old_event_however_full_its_queue_is() {
+    let folder = test_paths::scratch_folder("event-replay-nothing-missed");
+    let mut core = Core::open(&folder).unwrap();
+    let (last, _) = core.store.replay(0).unwrap();
+    let (tx, _rx) = outbox::channel_of(core.marks().clone());
+    let conn = core.connect(true, true, tx.clone()).unwrap();
+    let hello = json!({"jsonrpc":"2.0","id":1,"method":method::HELLO,"params":{"client":"test","clientVersion":"1","protocolVersion":1}});
+    core.dispatch(&conn, hello).unwrap();
+    assert!(tx.send(Frame::Json(vec![b' '; crate::replay::ROOM_LEVEL])));
+    let params = json!({"since": last.to_string()});
+    let sub = json!({"jsonrpc":"2.0","id":2,"method":method::EVENTS_SUBSCRIBE,"params":params});
+    assert!(matches!(
+        core.dispatch(&conn, sub).unwrap(),
+        Outcome::Queued
+    ));
+}
+
+#[tokio::test]
 async fn a_replay_whose_answer_cannot_be_queued_fails() {
     let folder = test_paths::scratch_folder("event-replay-final-fail");
     let mut core = Core::open(&folder).unwrap();
