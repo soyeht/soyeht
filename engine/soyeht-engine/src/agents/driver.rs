@@ -344,6 +344,9 @@ impl Core {
 
     pub fn poll_agent(&mut self, pane: &str) -> Result<()> {
         if self.agents.require(pane)?.state.phase == Phase::Faulted {
+            if !self.faulted_agent_has_work(pane) {
+                return Ok(());
+            }
             // A sign-in can finish after its agent stopped; the person's
             // completed sign-in must still bring the agent back.
             self.poll_agent_authentication(pane)?;

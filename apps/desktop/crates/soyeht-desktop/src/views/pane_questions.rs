@@ -8,7 +8,12 @@ use super::{
     editor::strip,
     ui::{OwnPress, grow, id},
 };
-use crate::{pane_ui::Asked, theme::Palette, workbench::Workbench};
+use crate::{
+    agent_keys::{StripKeys, wrap_question_strip},
+    pane_ui::Asked,
+    theme::Palette,
+    workbench::Workbench,
+};
 use gpui::{
     AnyElement, ClickEvent, Context, FocusHandle, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, div,
@@ -20,6 +25,7 @@ use soyeht_client::pane_close::Closing;
 pub(super) fn question_line(
     pane_id: &str,
     (question, asked): (Closing, Asked),
+    keys: StripKeys,
     palette: &'static Palette,
     cx: &mut Context<Workbench>,
 ) -> AnyElement {
@@ -29,18 +35,19 @@ pub(super) fn question_line(
         Asked::StartOver => format!("new-conversation-{pane_id}"),
         Asked::SignOut => format!("sign-out-{pane_id}"),
     };
-    close_question_strip(
-        &key,
-        &question,
-        None,
-        palette,
-        cx,
-        move |this, yes, cx| match asked {
-            Asked::Close => this.answer_close(&owner, yes, cx),
-            Asked::StartOver => this.answer_start_over(&owner, yes, cx),
-            Asked::SignOut => this.answer_sign_out(&owner, yes, cx),
-        },
-    )
+    let keyed = [
+        (keys.cancel.clone(), "pane-question-cancel"),
+        (keys.confirm.clone(), "pane-question-confirm"),
+    ];
+    let answer = move |this: &mut Workbench, yes: bool, cx: &mut Context<Workbench>| match asked {
+        Asked::Close => this.answer_close(&owner, yes, cx),
+        Asked::StartOver => this.answer_start_over(&owner, yes, cx),
+        Asked::SignOut => this.answer_sign_out(&owner, yes, cx),
+    };
+    let strip = close_question_strip(&key, &question, Some(keyed), palette, cx, answer.clone());
+    wrap_question_strip(&key, keys, strip, cx, move |this, cx| {
+        answer(this, false, cx)
+    })
 }
 
 /// The line that asks `closing` and takes Cancel or the close word for an answer; `answer`

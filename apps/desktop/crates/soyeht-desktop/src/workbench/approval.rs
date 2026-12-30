@@ -29,6 +29,8 @@ struct Entry {
 pub(crate) struct Approvals {
     entries: HashMap<Approval, Entry>,
     seen: HashSet<Approval>,
+    /// The option whose Enter or Space went down after its card armed, with no key pressed since.
+    pressed: Option<(Approval, String)>,
 }
 
 impl Approvals {
@@ -56,6 +58,33 @@ impl Approvals {
         self.entries.get(target).is_some_and(|entry| {
             !entry.answered && now.saturating_duration_since(entry.shown_at) >= ARMS_AFTER
         })
+    }
+
+    /// Forgets the press under way: any key that goes down, or repeats, anywhere in the window
+    /// ends it, so a key held down answers nothing wherever it is released.
+    pub(crate) fn forget_key_press(&mut self) {
+        self.pressed = None;
+    }
+
+    /// Records Enter or Space going down on `option` of `target`. Returns whether it may answer:
+    /// it is a new press and the card was armed before it.
+    pub(crate) fn key_down(
+        &mut self,
+        target: &Approval,
+        option: &str,
+        is_held: bool,
+        now: Instant,
+    ) -> bool {
+        let armed = !is_held && self.may_answer(target, now);
+        self.pressed = armed.then(|| (target.clone(), option.to_owned()));
+        armed
+    }
+
+    /// Takes the press under way and says whether it is of `option` of `target`.
+    pub(crate) fn take_key_press(&mut self, target: &Approval, option: &str) -> bool {
+        self.pressed
+            .take()
+            .is_some_and(|(card, pressed)| card == *target && pressed == option)
     }
 
     /// Blocks further answers for `target` after an answer has been queued for the engine.

@@ -5,6 +5,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod agent_actions;
+mod agent_keys;
 mod alert_locks;
 mod alerts;
 mod app;
