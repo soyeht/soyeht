@@ -16,7 +16,10 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -93,8 +96,12 @@ private fun Block(block: MarkdownBlock, copy: CodeCopy, ink: Color) {
         is MarkdownBlock.Paragraph ->
             Text(annotate(block.runs, RunLook(roles.accent, roles.well), open), color = ink, fontSize = metrics.body.sp)
         // Headings are bold at body size (ADR 0087).
-        is MarkdownBlock.Heading ->
-            Text(annotate(block.runs, RunLook(roles.accent, roles.well, bold = true), open), color = ink, fontSize = metrics.body.sp)
+        is MarkdownBlock.Heading -> Text(
+            annotate(block.runs, RunLook(roles.accent, roles.well, bold = true), open),
+            color = ink,
+            fontSize = metrics.body.sp,
+            modifier = Modifier.semantics { heading() },
+        )
         is MarkdownBlock.Code -> CodeBlock(block.text, copy, ink)
         is MarkdownBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp)) {
             Box(Modifier.fillMaxHeight().width(PaneInterior.tightSpacing.dp).background(line, RoundedCornerShape(Radius.compact.dp)))
@@ -142,8 +149,8 @@ private fun CodeBlock(text: String, copy: CodeCopy, ink: Color) {
         Box(
             Modifier
                 .defaultMinSize(minWidth = metrics.touchTarget.dp, minHeight = metrics.touchTarget.dp)
-                .semantics { contentDescription = if (copied) copy.copied else copy.label }
-                .clickable {
+                .semantics { liveRegion = LiveRegionMode.Polite }
+                .clickable(role = Role.Button) {
                     clipboard.setText(AnnotatedString(text))
                     copied = true
                     copies += 1

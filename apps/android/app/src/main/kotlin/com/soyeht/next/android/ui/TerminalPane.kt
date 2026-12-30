@@ -27,6 +27,11 @@ import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.*
@@ -73,6 +78,14 @@ fun TerminalBody(model: AppModel, row: PaneRow, focused: Boolean, modifier: Modi
                 .weight(1f)
                 .fillMaxWidth()
                 .panel(roles.terminalWell, RoundedCornerShape(Radius.compact.dp))
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Terminal"
+                    onClick(label = "Show keyboard") {
+                        model.focus(row.paneId)
+                        keyboardRequests += 1
+                        true
+                    }
+                }
                 .pointerInput(row.paneId) {
                     detectTapGestures {
                         model.focus(row.paneId)
@@ -161,6 +174,7 @@ private fun KeyCatcher(
         modifier = Modifier
             .size(1.dp)
             .alpha(0f)
+            .semantics { contentDescription = "Terminal keyboard input" }
             .focusRequester(focus)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -293,7 +307,14 @@ private fun KeyRow(model: AppModel, paneId: String, control: Boolean, typed: () 
     ) {
         val fit = Modifier.weight(1f)
         val size = LocalMetrics.current.paneMonoSmall
-        Pill("Ctrl", { setControl(!control) }, fit, tone = if (control) Tone.Primary else Tone.Neutral, padding = 0f, textSize = size)
+        Pill(
+            "Ctrl",
+            { setControl(!control) },
+            fit.semantics { toggleableState = ToggleableState(control) },
+            tone = if (control) Tone.Primary else Tone.Neutral,
+            padding = 0f,
+            textSize = size,
+        )
         keys.forEach { (label, key) ->
             val press = {
                 typed()
