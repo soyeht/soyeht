@@ -356,10 +356,9 @@ fn a_second_cancel_right_after_the_first_takes_nothing_more() {
     office.end();
 }
 
-/// The person has just begun to write.
+/// The person has just begun to write, at the fixed time of `test_panes::core_with_agent`.
 fn writes(state: &mut State) {
-    let now = crate::ports::Clock::now_ms(&crate::ports::SystemClock);
-    state.report_draft(true, now);
+    state.report_draft(true, 1_000_000);
 }
 
 #[test]
