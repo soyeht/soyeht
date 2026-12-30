@@ -208,6 +208,7 @@ private struct AppRailButton: View {
         ? "\(label), \(AgentAttentionPolicy.waitingLabel(count: badgeCount))"
         : isWorking ? "\(label), agents working" : hasUpdate ? "\(label), update available" : label
     )
+    .accessibilityAddTraits(selected ? .isSelected : [])
     .accessibilityIdentifier("app-bar-\(label.lowercased())")
   }
 

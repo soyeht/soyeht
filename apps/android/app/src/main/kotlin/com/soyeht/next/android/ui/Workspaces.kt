@@ -13,6 +13,10 @@ import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 
@@ -60,8 +64,19 @@ fun ConnectionNotice(model: AppModel) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(PaneInterior.rowSpacing.dp),
     ) {
+        val region = if (overview?.link is Link.AccessRefused) {
+            LiveRegionMode.Assertive
+        } else {
+            LiveRegionMode.Polite
+        }
         StateDot(if (overview?.link is Link.AccessRefused) PaneDot.WARNING else PaneDot.SECONDARY)
-        Text(text, color = roles.secondary, fontFamily = Faces.mono, fontSize = metrics.paneMonoSmall.sp, modifier = Modifier.weight(1f))
+        Text(
+            text,
+            color = roles.secondary,
+            fontFamily = Faces.mono,
+            fontSize = metrics.paneMonoSmall.sp,
+            modifier = Modifier.weight(1f).semantics { liveRegion = region },
+        )
     }
 }
 
@@ -86,7 +101,7 @@ private fun WorkspaceList(model: AppModel) {
                 fontFamily = Faces.chrome,
                 fontWeight = FontWeight.Bold,
                 fontSize = metrics.title.sp,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).semantics { heading() },
             )
             SquareButton(Icon.More, model::openSettings, "Settings")
         }

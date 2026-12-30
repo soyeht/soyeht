@@ -89,7 +89,7 @@ struct PhoneNewPaneSheet: View {
         case .writing: documentSections
         }
         if let failure {
-          Section { Text(failure).foregroundStyle(PhonePalette.danger) }
+          Section { Text(failure).foregroundStyle(PhonePalette.danger).announced(failure) }
             .listRowBackground(PhonePalette.face)
         } else if let blocker, form.kind != .agent || !form.harness.isEmpty {
           Section { Text(blocker.explanation).foregroundStyle(PhonePalette.secondary) }

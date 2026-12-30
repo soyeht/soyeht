@@ -1,17 +1,20 @@
 //! Bounded undo and redo for one document, independent of any client view.
 //!
 //! Every write is recorded as a step holding the edits that were sent and the
-//! edits that restore the text they replaced. Steps that arrive within
-//! [`GROUP_MS`] of each other form one transaction, so a burst of typing undoes
-//! as one unit. The history is pinned to the document revision it last saw: any
-//! change it did not record (a disk reload, an agent review, a revert) makes the
-//! stored positions meaningless, so the history is dropped instead of replayed.
+//! edits that restore the text they replaced. Contiguous single-line typing or
+//! deleting steps that arrive within [`GROUP_MS`] of each other form one
+//! transaction, so a burst of typing undoes as one unit. The history is pinned
+//! to the document revision it last saw: any change it did not record (a disk
+//! reload, an agent review, a revert) makes the stored positions meaningless,
+//! so the history is dropped instead of replayed.
 
 use crate::{AppliedEdit, Result, TextBuffer};
 use soyeht_protocol::{TextEdit, TextPosition, TextRange};
 
-/// Writes closer together than this join the previous undo transaction.
+/// Writes closer together than this join the previous undo transaction when
+/// they continue in the same place on one line.
 pub const GROUP_MS: i64 = 300;
+const MAX_GROUP_CHARS: usize = 16;
 const MAX_TRANSACTIONS: usize = 200;
 const MAX_BYTES: usize = 16 << 20;
 
@@ -57,6 +60,38 @@ impl EditStep {
         self.forward
             .iter()
             .all(|edit| edit.text.is_empty() && edit.range.start == edit.range.end)
+    }
+
+    /// Whether `next` goes on with the typing or the deleting of this step: one edit each, right
+    /// where this one ended, with no line break and nothing long enough to be a paste.
+    fn continues_into(&self, next: &Self) -> bool {
+        let ([before], [undone], [after], [taken]) = (
+            self.forward.as_slice(),
+            self.inverse.as_slice(),
+            next.forward.as_slice(),
+            next.inverse.as_slice(),
+        ) else {
+            return false;
+        };
+        let by_keys = |edit: &TextEdit| {
+            !edit.text.contains(['\n', '\r']) && edit.text.chars().count() <= MAX_GROUP_CHARS
+        };
+        if self.standalone || next.standalone || !by_keys(before) || !by_keys(after) {
+            return false;
+        }
+        match (before.text.is_empty(), after.text.is_empty()) {
+            (false, false) => {
+                after.range.start == after.range.end && after.range.start == undone.range.end
+            }
+            // Backspace takes what is before the caret, Delete what is after it.
+            (true, true) => {
+                by_keys(undone)
+                    && by_keys(taken)
+                    && (after.range.end == undone.range.start
+                        || after.range.start == undone.range.start)
+            }
+            _ => false,
+        }
     }
 }
 
@@ -104,10 +139,13 @@ impl EditHistory {
         self.bytes += bytes;
         match self.undo.last_mut() {
             Some(top)
-                if !step.standalone
+                if top
+                    .last_ms
+                    .is_some_and(|last| (0..=GROUP_MS).contains(&(now_ms - last)))
                     && top
-                        .last_ms
-                        .is_some_and(|last| (0..=GROUP_MS).contains(&(now_ms - last))) =>
+                        .steps
+                        .last()
+                        .is_some_and(|prev| prev.continues_into(&step)) =>
             {
                 top.steps.push(step);
                 top.bytes += bytes;
@@ -176,6 +214,10 @@ impl EditHistory {
         if let Some(mut transaction) = from.pop() {
             transaction.last_ms = None;
             to.push(transaction);
+        }
+        // What is typed next starts a step: it does not join the one an undo uncovered.
+        if let Some(top) = self.undo.last_mut() {
+            top.last_ms = None;
         }
         self.revision = Some(next_revision);
     }
