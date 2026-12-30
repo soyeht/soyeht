@@ -362,3 +362,11 @@ private func vectorHarnesses(_ vector: JsonValue, _ item: JsonValue) throws -> [
   keyboard.handle(.choose)
   #expect(chosen == ["new-b", "only"])
 }
+
+@Test func theShortcutOfTheModeIsNoPaneCommand() {
+  let shortcut = NewPaneForm.modeSwitchShortcut
+  #expect(
+    !PaneShortcut.allCases.contains {
+      EditorShortcut(key: String($0.keyEquivalent.character), shift: true) == shortcut
+    })
+}

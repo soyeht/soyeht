@@ -1,3 +1,4 @@
+import AppKit
 import SoyehtClient
 import SoyehtProtocol
 import SwiftUI
@@ -58,10 +59,12 @@ struct ProjectTrustSheet: View, ProjectTrustLook {
     }
     HStack {
       Spacer()
-      Button(ClientPolicy.ok) { failed.close() }
-        .buttonStyle(.floatingPrimary)
-        .keyboardShortcut(.defaultAction)
-        .accessibilityIdentifier("project-trust-close")
+      Button(ClientPolicy.ok) {
+        if !NSEvent.currentIsRepeatedReturn { failed.close() }
+      }
+      .buttonStyle(.floatingPrimary)
+      .keyboardShortcut(.defaultAction)
+      .accessibilityIdentifier("project-trust-close")
     }
   }
 }

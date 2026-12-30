@@ -432,6 +432,7 @@ mod tests {
             Workbench,
             machines::{form, testing},
             quit,
+            sheet_keys_tests::ask_to_uninstall,
         },
     };
     use gpui::{Context, TestAppContext};
@@ -439,7 +440,6 @@ mod tests {
         Event,
         r#move::{Held, Sheet},
         quit_rule::Quit,
-        uninstall::{Uninstall, Way},
         web_host::PersonInput,
     };
     use soyeht_protocol::{ProjectTrust, WebNavigationAction};
@@ -462,10 +462,7 @@ mod tests {
             ),
             (
                 "uninstall",
-                |this, _| {
-                    this.uninstall = Uninstall::of(Way::Ask { afterwards: None });
-                    this.uninstall.ask();
-                },
+                |this, _| ask_to_uninstall(this),
                 |this, _| this.uninstall.cancel(),
             ),
             (

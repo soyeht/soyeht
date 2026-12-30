@@ -13,6 +13,20 @@ use soyeht_client::{
 };
 use soyeht_protocol::{PaneMode, WorkspacePaneLayoutAxis as Axis};
 
+/// The modal sheet or popup menu currently in front, in the z-order `views/mod.rs` draws them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Modal {
+    Quit,
+    Menu,
+    AvatarSettings,
+    AddMachine,
+    Pairing,
+    Uninstall,
+    Move,
+    Trust,
+    FolderPicker,
+}
+
 impl Workbench {
     pub(crate) fn focus_pane(
         &mut self,
@@ -192,30 +206,153 @@ impl Workbench {
         }
     }
 
-    /// The "Trust this folder?" sheet, the uninstall one, the folder picker, the sheet of
-    /// "Move to..." and the question before a quit own the keyboard while they are shown: the window
-    /// takes it from a composer or a page, so nothing under them receives a key. When they go, the
-    /// start form's message line or the pane in front gets the keyboard back. Called at the start of
-    /// each frame, before `apply_focus_request`.
+    pub(crate) fn uninstall_keys(&mut self, cx: &mut Context<Self>) -> crate::views::UninstallKeys {
+        self.uninstall_keys
+            .get_or_insert_with(|| crate::views::UninstallKeys::new(cx))
+            .clone()
+    }
+
+    /// Which modal sheet or popup menu is in front, matching the draw order in `views/mod.rs`.
+    pub(crate) fn front_modal(&self) -> Option<Modal> {
+        if self.quit.asks() {
+            Some(Modal::Quit)
+        } else if self.menus.any_open() && !self.prefs_open() {
+            Some(Modal::Menu)
+        } else if crate::avatar_settings_ui::shown(self) {
+            Some(Modal::AvatarSettings)
+        } else if self.machines.adding().is_some() {
+            Some(Modal::AddMachine)
+        } else if self.state.pairing.shown() {
+            Some(Modal::Pairing)
+        } else if self.uninstall.shown() {
+            Some(Modal::Uninstall)
+        } else if self.moving.as_ref().is_some_and(|held| held.shown) {
+            Some(Modal::Move)
+        } else if self.state.trust_prompt().is_some() {
+            Some(Modal::Trust)
+        } else if self.folder_choice.is_some() {
+            Some(Modal::FolderPicker)
+        } else {
+            None
+        }
+    }
+
+    /// The enabled buttons and initial button of the frontmost uninstall or trust question sheet.
+    pub(crate) fn question_sheet_focus(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Option<(Vec<FocusHandle>, FocusHandle)> {
+        match self.front_modal()? {
+            Modal::Uninstall => {
+                let keys = self.uninstall_keys(cx);
+                Some((keys.buttons(&self.uninstall), keys.cancel))
+            }
+            Modal::Trust => {
+                let workspace_id = self.state.trust_prompt()?.workspace_id.clone();
+                let keys = self.trust_keys(&workspace_id, cx);
+                Some((vec![keys.trust, keys.restrict.clone()], keys.restrict))
+            }
+            _ => None,
+        }
+    }
+
+    fn focus_window_if_other(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_none_or(|held| held != self.focus) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    /// Holds keyboard focus on the frontmost modal sheet that owns all keys, restores focus when
+    /// it closes, and settles Start form focus off a button that is no longer drawn.
     pub(crate) fn hold_sheet_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.quit.asks()
-            || self.state.trust_prompt().is_some()
-            || self.uninstall.shown()
-            || self.folder_choice.is_some()
-            || crate::move_ui::has_keys(self)
-        {
-            if window.focused(cx).is_none_or(|held| held != self.focus) {
-                window.focus(&self.focus, cx);
+        let on_sheet_button = window.focused(cx).is_some_and(|held| {
+            self.trust_keys
+                .as_ref()
+                .is_some_and(|keys| keys.owns(&held))
+                || self
+                    .uninstall_keys
+                    .as_ref()
+                    .is_some_and(|keys| keys.owns(&held))
+        });
+        if self.state.trust_prompt().is_none() {
+            self.trust_keys = None;
+        }
+        match self.front_modal() {
+            Some(Modal::Quit | Modal::Move | Modal::FolderPicker) => {
+                self.field_request = None;
+                self.focus_window_if_other(window, cx);
+                self.sheet_holds_keys = true;
             }
-            self.sheet_holds_keys = true;
-        } else if std::mem::take(&mut self.sheet_holds_keys) && !self.menus.any_open() {
-            let owned = self.menu_focus.take();
-            if window
-                .focused(cx)
-                .is_none_or(|held| held == self.focus || owned.as_ref() == Some(&held))
-            {
-                self.focus_pane_or_window(cx);
+            Some(Modal::Uninstall | Modal::Trust) => {
+                self.field_request = None;
+                if let Some((buttons, default)) = self.question_sheet_focus(cx)
+                    && window
+                        .focused(cx)
+                        .is_none_or(|held| !buttons.contains(&held))
+                {
+                    window.focus(&default, cx);
+                }
+                self.sheet_holds_keys = true;
             }
+            Some(Modal::Menu) => {
+                self.sheet_holds_keys = false;
+                if on_sheet_button && self.field_request.is_none() {
+                    if self
+                        .menus
+                        .current()
+                        .is_some_and(super::menus::takes_window_focus)
+                    {
+                        window.focus(&self.focus, cx);
+                    } else {
+                        self.focus_pane_or_window(cx);
+                    }
+                }
+            }
+            Some(Modal::AvatarSettings) => {
+                self.sheet_holds_keys = false;
+                if on_sheet_button && self.field_request.is_none() {
+                    window.focus(&self.focus, cx);
+                }
+            }
+            Some(Modal::AddMachine | Modal::Pairing) => {
+                self.sheet_holds_keys = false;
+                if on_sheet_button && self.field_request.is_none() {
+                    self.focus_pane_or_window(cx);
+                }
+            }
+            None => {
+                if std::mem::take(&mut self.sheet_holds_keys) {
+                    let owned = self.menu_focus.take();
+                    if window.focused(cx).is_none_or(|held| {
+                        held == self.focus || owned.as_ref() == Some(&held) || on_sheet_button
+                    }) {
+                        self.focus_pane_or_window(cx);
+                    }
+                }
+                self.settle_start_keys(window, cx);
+            }
+        }
+    }
+
+    /// Moves focus off a Start form button that is no longer drawn.
+    fn settle_start_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs_open() {
+            return;
+        }
+        let Some(held) = window.focused(cx) else {
+            return;
+        };
+        let owned = self
+            .start_keys
+            .as_ref()
+            .is_some_and(|keys| keys.owns(&held));
+        if !owned || self.start_ring(cx).contains(&held) {
+            return;
+        }
+        if let Some(start) = self.start.as_ref().filter(|start| start.shown) {
+            window.focus(&start.field.focus_handle(cx), cx);
+        } else {
+            self.focus_pane_or_window(cx);
         }
     }
 

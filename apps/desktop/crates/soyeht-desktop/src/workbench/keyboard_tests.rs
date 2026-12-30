@@ -2,6 +2,7 @@
 
 use super::{
     ClosePane, NewTerminal, OpenNewPane, Workbench,
+    approval::ARMS_AFTER,
     input::KeyTarget,
     machines::{self, testing},
 };
@@ -9,7 +10,10 @@ use crate::{
     composer_field::ComposerField, destination::Destination, open_menu::Menu, pairing_ui,
     prefs::Section, rename::RenameTarget,
 };
-use gpui::{Context, Entity, FocusHandle, Focusable, TestAppContext, VisualTestContext, Window};
+use gpui::{
+    Context, Entity, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
+    VisualTestContext, Window,
+};
 use soyeht_client::{
     Event, Snapshot,
     machines::MachineId,
@@ -18,13 +22,13 @@ use soyeht_client::{
 use soyeht_protocol::{ErrorKind, EventName};
 
 /// A person at a window whose front pane is `t`. Each act is followed by the frames it asks for.
-struct Person<'a> {
-    workbench: Entity<Workbench>,
-    window: &'a mut VisualTestContext,
+pub(super) struct Person<'a> {
+    pub(super) workbench: Entity<Workbench>,
+    pub(super) window: &'a mut VisualTestContext,
 }
 
 impl<'a> Person<'a> {
-    fn at(workbench: Entity<Workbench>, cx: &'a mut TestAppContext) -> Self {
+    pub(super) fn at(workbench: Entity<Workbench>, cx: &'a mut TestAppContext) -> Self {
         let window = testing::draw(cx, &workbench);
         let mut person = Self { workbench, window };
         person.does(|this, window, cx| {
@@ -34,14 +38,14 @@ impl<'a> Person<'a> {
         person
     }
 
-    fn agent(state: &str, cx: &'a mut TestAppContext) -> Self {
+    pub(super) fn agent(state: &str, cx: &'a mut TestAppContext) -> Self {
         let mut person = Self::at(testing::agent_window(cx), cx);
         person.is_told(Event::Connected(agent_snapshot(state)));
         person.types_in(composer);
         person
     }
 
-    fn does<R>(
+    pub(super) fn does<R>(
         &mut self,
         act: impl FnOnce(&mut Workbench, &mut Window, &mut Context<Workbench>) -> R,
     ) -> R {
@@ -57,19 +61,19 @@ impl<'a> Person<'a> {
         });
     }
 
-    fn escapes(&mut self) {
+    pub(super) fn escapes(&mut self) {
         self.keys("escape");
     }
 
-    fn keys(&mut self, keystrokes: &str) {
+    pub(super) fn keys(&mut self, keystrokes: &str) {
         self.window.simulate_keystrokes(keystrokes);
         self.window.run_until_parked();
     }
 
-    fn activates(&mut self, key: &str) {
+    pub(super) fn activates(&mut self, key: &str) {
         self.window.simulate_keystrokes(key);
-        self.window.simulate_event(gpui::KeyUpEvent {
-            keystroke: gpui::Keystroke::parse(key).unwrap(),
+        self.window.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
         });
         self.window.run_until_parked();
     }
@@ -79,16 +83,46 @@ impl<'a> Person<'a> {
         self.window.run_until_parked();
     }
 
-    fn opens(&mut self, menu: Menu) {
+    pub(super) fn presses_down(&mut self, keystroke: &Keystroke, is_held: bool) {
+        self.window.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held,
+            prefer_character_input: false,
+        });
+    }
+
+    #[track_caller]
+    pub(super) fn lets_go_for_nothing(&mut self, keystroke: &Keystroke) {
+        self.window.simulate_event(KeyUpEvent {
+            keystroke: keystroke.clone(),
+        });
+        self.window.run_until_parked();
+        self.sees(|this| this.sent.is_empty());
+    }
+
+    /// A press held until the key repeats answers nothing.
+    #[track_caller]
+    pub(super) fn holds_for_nothing(&mut self, keystroke: &Keystroke) {
+        self.presses_down(keystroke, false);
+        self.presses_down(keystroke, true);
+        self.lets_go_for_nothing(keystroke);
+    }
+
+    pub(super) fn waits_to_arm(&mut self) {
+        self.window.executor().advance_clock(ARMS_AFTER);
+        self.window.run_until_parked();
+    }
+
+    pub(super) fn opens(&mut self, menu: Menu) {
         self.does(|this, _, cx| this.toggle_menu(menu, cx));
     }
 
-    fn is_told(&mut self, event: Event) {
+    pub(super) fn is_told(&mut self, event: Event) {
         self.does(|this, _, cx| testing::tell(this, vec![event], cx));
     }
 
     #[track_caller]
-    fn types_in(
+    pub(super) fn types_in(
         &mut self,
         what: impl FnOnce(&mut Workbench, &mut Context<Workbench>) -> FocusHandle,
     ) {
@@ -97,8 +131,17 @@ impl<'a> Person<'a> {
     }
 
     #[track_caller]
-    fn sees(&mut self, what: impl FnOnce(&Workbench) -> bool) {
+    pub(super) fn sees(&mut self, what: impl FnOnce(&Workbench) -> bool) {
         assert!(self.does(|this, _, _| what(this)));
+    }
+
+    #[track_caller]
+    pub(super) fn leaves_prefs(&mut self) {
+        self.sees(Workbench::prefs_open);
+        self.types_in(window_itself);
+        self.escapes();
+        self.sees(|this| !this.prefs_open());
+        self.types_in(composer);
     }
 
     #[track_caller]
@@ -108,11 +151,11 @@ impl<'a> Person<'a> {
     }
 }
 
-fn window_itself(this: &mut Workbench, _: &mut Context<Workbench>) -> FocusHandle {
+pub(super) fn window_itself(this: &mut Workbench, _: &mut Context<Workbench>) -> FocusHandle {
     this.focus.clone()
 }
 
-fn composer(this: &mut Workbench, cx: &mut Context<Workbench>) -> FocusHandle {
+pub(super) fn composer(this: &mut Workbench, cx: &mut Context<Workbench>) -> FocusHandle {
     this.input_focus("t", cx)
 }
 
@@ -151,11 +194,8 @@ fn escape_closes_what_is_on_top_of_preferences_first(cx: &mut TestAppContext) {
     person.does(|this, _, cx| pairing_ui::open(this, cx));
     person.types_in(code("r"));
     person.escapes();
-    person.sees(|this| !this.state.pairing.shown() && this.prefs_open());
-    person.types_in(window_itself);
-    person.escapes();
-    person.sees(|this| !this.prefs_open());
-    person.types_in(composer);
+    person.sees(|this| !this.state.pairing.shown());
+    person.leaves_prefs();
 }
 
 #[gpui::test]
@@ -538,8 +578,7 @@ fn tab_walks_agent_buttons_stops_turn_and_leaves_hidden_pane(cx: &mut TestAppCon
 
 #[gpui::test]
 fn permission_card_takes_tab_only_guards_arming_and_ignores_auto_repeat(cx: &mut TestAppContext) {
-    use crate::{agent_keys::permission_handle, workbench::approval::ARMS_AFTER};
-    use gpui::{KeyDownEvent, KeyUpEvent, Keystroke};
+    use crate::agent_keys::permission_handle;
 
     let mut person = Person::agent("working", cx);
     person.does(|this, _, cx| {
@@ -564,38 +603,21 @@ fn permission_card_takes_tab_only_guards_arming_and_ignores_auto_repeat(cx: &mut
     person.types_in(|this, cx| permission_handle(this, "t", "r1", "allow", cx));
     person.does(|this, _, _| this.sent.clear());
     let enter = Keystroke::parse("enter").unwrap();
-    let press = |window: &mut VisualTestContext, is_held: bool| {
-        window.simulate_event(KeyDownEvent {
-            keystroke: enter.clone(),
-            is_held,
-            prefer_character_input: false,
-        });
-    };
-    let release_answers_nothing = |person: &mut Person| {
-        person.window.simulate_event(KeyUpEvent {
-            keystroke: enter.clone(),
-        });
-        person.window.run_until_parked();
-        person.sees(|this| this.sent.is_empty());
-    };
-    press(person.window, false);
-    press(person.window, true);
-    person.window.executor().advance_clock(ARMS_AFTER);
-    person.window.run_until_parked();
-    release_answers_nothing(&mut person);
+    person.presses_down(&enter, false);
+    person.presses_down(&enter, true);
+    person.waits_to_arm();
+    person.lets_go_for_nothing(&enter);
 
     // After arming, a fresh press that is held down until auto-repeat also answers nothing.
-    press(person.window, false);
-    press(person.window, true);
-    release_answers_nothing(&mut person);
+    person.holds_for_nothing(&enter);
 
     // A key that goes down elsewhere ends the press: released back on Allow it answers nothing.
-    press(person.window, false);
+    person.presses_down(&enter, false);
     person.keys("tab");
-    press(person.window, true);
+    person.presses_down(&enter, true);
     person.keys("shift-tab");
     person.types_in(|this, cx| permission_handle(this, "t", "r1", "allow", cx));
-    release_answers_nothing(&mut person);
+    person.lets_go_for_nothing(&enter);
 
     person.activates("enter");
     person.activates("enter");

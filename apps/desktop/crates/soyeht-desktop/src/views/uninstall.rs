@@ -3,11 +3,15 @@
 //! the buttons do is `uninstall_ui`. Removing the data is not the primary answer, and the project
 //! folders go only when the person ticks them.
 
-use super::{cards::Role, preferences::hairline_button, prelude::*, sheet, ui::section};
+use super::{
+    cards::Role, conflict::keyboard_button, preferences::hairline_button, prelude::*, sheet,
+    ui::section,
+};
 use crate::{
     theme::{Palette, desktop, pane_interior, space, type_scale},
     uninstall_ui,
 };
+use gpui::{Div, FocusHandle, Stateful};
 use soyeht_client::uninstall::{Projects, Uninstall};
 use soyeht_protocol::client_policy::{
     CANCEL, UNINSTALL_DELETE, UNINSTALL_DELETE_PROJECTS, UNINSTALL_DELETE_PROJECTS_NOTE,
@@ -43,6 +47,47 @@ fn sentence(text: impl Into<SharedString>, color: u32) -> Div {
         .child(text.into())
 }
 
+/// Focus handles for the controls of the uninstall question sheet.
+#[derive(Clone)]
+pub(crate) struct UninstallKeys {
+    pub(crate) projects: FocusHandle,
+    pub(crate) cancel: FocusHandle,
+    pub(crate) delete: FocusHandle,
+    pub(crate) keep: FocusHandle,
+}
+
+impl UninstallKeys {
+    pub(crate) fn new<V: 'static>(cx: &mut Context<V>) -> Self {
+        Self {
+            projects: cx.focus_handle(),
+            cancel: cx.focus_handle(),
+            delete: cx.focus_handle(),
+            keep: cx.focus_handle(),
+        }
+    }
+
+    pub(crate) fn owns(&self, handle: &FocusHandle) -> bool {
+        self.projects == *handle
+            || self.cancel == *handle
+            || self.delete == *handle
+            || self.keep == *handle
+    }
+
+    /// The enabled controls of the sheet, in the order they are drawn.
+    pub(crate) fn buttons(&self, state: &Uninstall) -> Vec<FocusHandle> {
+        let mut buttons = Vec::new();
+        if state.asks() && !state.busy() && state.projects().is_some() {
+            buttons.push(self.projects.clone());
+        }
+        buttons.push(self.cancel.clone());
+        if state.asks() && !state.busy() {
+            buttons.push(self.delete.clone());
+            buttons.push(self.keep.clone());
+        }
+        buttons
+    }
+}
+
 /// The sheet while the question is open, drawn over the whole window. `act` carries what the
 /// person pressed to the view that holds `state`.
 pub(super) fn question<V: 'static>(
@@ -51,6 +96,7 @@ pub(super) fn question<V: 'static>(
     state: &Uninstall,
     sessions: usize,
     window: (f32, f32),
+    keys: &UninstallKeys,
     act: fn(&mut V, Act, &mut Context<V>),
 ) -> Option<AnyElement> {
     let extent = super::trust_prompt::sheet_extent(window);
@@ -60,9 +106,16 @@ pub(super) fn question<V: 'static>(
     let busy = state.busy();
     let press =
         |act_of: Act| cx.listener(move |this: &mut V, _: &ClickEvent, _, cx| act(this, act_of, cx));
-    let answer = |key: &'static str, label: &'static str, role, delete_data| {
-        sheet::role_button(palette, key.into(), role)
-            .debug_selector(move || key.into())
+    let keyed = |control: Stateful<Div>, handle, selector: &'static str| {
+        if busy {
+            control.debug_selector(move || selector.into())
+        } else {
+            keyboard_button(control, (handle, selector), palette)
+        }
+    };
+    let answer = |key: &'static str, label: &'static str, role, delete_data, handle| {
+        let button = sheet::role_button(palette, key.into(), role);
+        keyed(button, handle, key)
             .when(busy, |button| {
                 button.opacity(pane_interior::DISABLED_OPACITY)
             })
@@ -74,10 +127,13 @@ pub(super) fn question<V: 'static>(
             .child(label)
     };
     let close = close_button("uninstall-close", palette).on_click(press(Act::Cancel));
-    let back = sheet::role_button(palette, "uninstall-cancel".into(), Role::Secondary)
-        .debug_selector(|| "uninstall-cancel".into())
-        .child(CANCEL)
-        .on_click(press(Act::Cancel));
+    let back = keyboard_button(
+        sheet::role_button(palette, "uninstall-cancel".into(), Role::Secondary),
+        (&keys.cancel, "uninstall-cancel"),
+        palette,
+    )
+    .child(CANCEL)
+    .on_click(press(Act::Cancel));
     let mut footer = sheet::footer().child(back);
     let mut card = sheet::panel(palette, "uninstall", extent).child(sheet::header(
         palette,
@@ -95,8 +151,12 @@ pub(super) fn question<V: 'static>(
             .child(sentence(UNINSTALL_KEEP_SUMMARY, palette.secondary))
             .child(sentence(UNINSTALL_DELETE_SUMMARY, palette.secondary));
         if let Some(projects) = state.projects() {
-            let choice = choice(palette, state.deletes_projects(), busy)
-                .when(!busy, |row| row.on_click(press(Act::ToggleProjects)));
+            let choice = keyed(
+                choice(palette, state.deletes_projects(), busy),
+                &keys.projects,
+                "uninstall-projects",
+            )
+            .when(!busy, |row| row.on_click(press(Act::ToggleProjects)));
             card = card
                 .children(projects_lines(palette, projects))
                 .child(choice);
@@ -115,12 +175,14 @@ pub(super) fn question<V: 'static>(
                 UNINSTALL_DELETE,
                 Role::Destructive,
                 true,
+                &keys.delete,
             ))
             .child(answer(
                 "uninstall-keep",
                 UNINSTALL_KEEP,
                 Role::Primary,
                 false,
+                &keys.keep,
             ));
     }
     let message = state.message().map(|(text, problem)| {
