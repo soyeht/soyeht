@@ -190,9 +190,160 @@
       ]
     },
     {
-      "name": "a reference after a non-ASCII directory name is not one",
+      "name": "a reference with a non-ASCII directory name",
       "text": "é/a.rs:2",
-      "references": []
+      "references": [
+        {
+          "label": "é/a.rs:2",
+          "path": "é/a.rs",
+          "line": 1,
+          "column": null
+        }
+      ]
+    },
+    {
+      "name": "paths with letters outside ASCII",
+      "text": "src/café/app.rs:10 docs/relatório.md:5 src/café_main.rs:12 src/日本/a.rs:3",
+      "references": [
+        {
+          "label": "src/café/app.rs:10",
+          "path": "src/café/app.rs",
+          "line": 9,
+          "column": null
+        },
+        {
+          "label": "docs/relatório.md:5",
+          "path": "docs/relatório.md",
+          "line": 4,
+          "column": null
+        },
+        {
+          "label": "src/café_main.rs:12",
+          "path": "src/café_main.rs",
+          "line": 11,
+          "column": null
+        },
+        {
+          "label": "src/日本/a.rs:3",
+          "path": "src/日本/a.rs",
+          "line": 2,
+          "column": null
+        }
+      ]
+    },
+    {
+      "name": "a decomposed combining accent belongs to a path",
+      "text": "src/cafe\u0301/app.rs:10 src/cafe\u0301_main.rs:12 cafe\u0301/a.rs:2",
+      "references": [
+        {
+          "label": "src/cafe\u0301/app.rs:10",
+          "path": "src/cafe\u0301/app.rs",
+          "line": 9,
+          "column": null
+        },
+        {
+          "label": "src/cafe\u0301_main.rs:12",
+          "path": "src/cafe\u0301_main.rs",
+          "line": 11,
+          "column": null
+        },
+        {
+          "label": "cafe\u0301/a.rs:2",
+          "path": "cafe\u0301/a.rs",
+          "line": 1,
+          "column": null
+        }
+      ]
+    },
+    {
+      "name": "a digit of another script belongs to a path",
+      "text": "src/v٢/a.rs:3 docs/chap३.md:5",
+      "references": [
+        {
+          "label": "src/v٢/a.rs:3",
+          "path": "src/v٢/a.rs",
+          "line": 2,
+          "column": null
+        },
+        {
+          "label": "docs/chap३.md:5",
+          "path": "docs/chap३.md",
+          "line": 4,
+          "column": null
+        }
+      ]
+    },
+    {
+      "name": "an emoji is not a path character",
+      "text": "😀src/a.rs:1 src/😀/b.rs:2 src/c.rs:3😀",
+      "references": [
+        {
+          "label": "src/a.rs:1",
+          "path": "src/a.rs",
+          "line": 0,
+          "column": null
+        },
+        {
+          "label": "src/c.rs:3",
+          "path": "src/c.rs",
+          "line": 2,
+          "column": null
+        }
+      ]
+    },
+    {
+      "name": "unspaced Chinese and Japanese words before a path do not swallow it",
+      "text": "查看src/main.rs:10 エラーはdocs/relatório.md:5です 参考README.md:18 見る./a.rs:3 打开src/日本/a.rs:3",
+      "references": [
+        {
+          "label": "src/main.rs:10",
+          "path": "src/main.rs",
+          "line": 9,
+          "column": null
+        },
+        {
+          "label": "docs/relatório.md:5",
+          "path": "docs/relatório.md",
+          "line": 4,
+          "column": null
+        },
+        {
+          "label": "README.md:18",
+          "path": "README.md",
+          "line": 17,
+          "column": null
+        },
+        {
+          "label": "./a.rs:3",
+          "path": "a.rs",
+          "line": 2,
+          "column": null
+        },
+        {
+          "label": "src/日本/a.rs:3",
+          "path": "src/日本/a.rs",
+          "line": 2,
+          "column": null
+        }
+      ]
+    },
+    {
+      "name": "a path starting with Chinese or Japanese characters",
+      "text": "日本/a.rs:3 日本.rs:4 日本_main.rs:5",
+      "references": [
+        {
+          "label": "日本/a.rs:3",
+          "path": "日本/a.rs",
+          "line": 2,
+          "column": null
+        },
+        {
+          "label": "日本.rs:4",
+          "path": "日本.rs",
+          "line": 3,
+          "column": null
+        }
+      ]
     },
     {
       "name": "tabs and line ends around references",
@@ -302,6 +453,33 @@
       ],
       "text": "C:\\identifier:2",
       "references": []
+    },
+    {
+      "name": "a drive path after at or plus or unspaced text",
+      "dialects": [
+        "windows"
+      ],
+      "text": "@C:\\work\\main.rs:10 +D:/src/app.rs:4:2 查看C:\\work\\lib.rs:7",
+      "references": [
+        {
+          "label": "C:\\work\\main.rs:10",
+          "path": "C:/work/main.rs",
+          "line": 9,
+          "column": null
+        },
+        {
+          "label": "D:/src/app.rs:4:2",
+          "path": "D:/src/app.rs",
+          "line": 3,
+          "column": 1
+        },
+        {
+          "label": "C:\\work\\lib.rs:7",
+          "path": "C:/work/lib.rs",
+          "line": 6,
+          "column": null
+        }
+      ]
     },
     {
       "name": "a drive letter at the end of a word is not a drive",
@@ -471,14 +649,14 @@
       ]
     },
     {
-      "name": "a quoted name of another script",
+      "name": "a quoted name of another script and one word is found without its quotes",
       "dialects": [
         "windows"
       ],
       "text": "\"ação\\a.rs:3\"",
       "references": [
         {
-          "label": "\"ação\\a.rs:3\"",
+          "label": "ação\\a.rs:3",
           "path": "ação/a.rs",
           "line": 2,
           "column": null

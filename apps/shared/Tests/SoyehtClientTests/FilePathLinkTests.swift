@@ -52,6 +52,20 @@ import Testing
   #expect(segments.count == 5)
 }
 
+@Test func filePathLinksHandleNonAsciiDecomposedAndUnspacedText() {
+  let decomposed = "src/cafe\u{0301}_main.rs:12"
+  #expect(
+    FilePathReference.parse(decomposed, dialect: .posix)
+      == FilePathReference(path: "src/cafe\u{0301}_main.rs", line: 11))
+  #expect(FilePathReference.parse("src/😀/a.rs:1", dialect: .posix) == nil)
+  let segments = FilePathLinks.segments(in: "查看src/café/app.rs:10", dialect: .posix)
+  #expect(
+    segments == [
+      .plain("查看"),
+      .reference("src/café/app.rs:10", FilePathReference(path: "src/café/app.rs", line: 9)),
+    ])
+}
+
 /// The cases of `contracts/vectors/file-paths.json`, which the desktop client passes as well:
 /// each case is read by the dialects it names, or by both.
 @Test func filePathLinksPassTheSharedVectorCases() throws {
