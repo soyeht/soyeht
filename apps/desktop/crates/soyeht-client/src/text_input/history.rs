@@ -86,6 +86,18 @@ impl History {
         self.open = None;
     }
 
+    /// Drops the top undo step when the state is again the one it saved.
+    pub(super) fn drop_if_unchanged(&mut self, text: &str, anchor: usize, head: usize) {
+        if self
+            .undo
+            .last()
+            .is_some_and(|top| top.text == text && top.anchor == anchor && top.head == head)
+        {
+            self.undo.pop();
+            self.open = None;
+        }
+    }
+
     /// The state to go back to, with `current` kept for redo.
     pub(super) fn undo(&mut self, current: Snapshot) -> Option<Snapshot> {
         let previous = self.undo.pop()?;

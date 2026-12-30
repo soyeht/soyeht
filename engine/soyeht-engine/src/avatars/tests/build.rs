@@ -141,10 +141,13 @@ impl AvatarBuilder for StandIn {
         }
         step(at(2));
         assert!(job.frames.is_dir() && job.source.is_file());
+        let unfinished = |name| std::fs::create_dir_all(job.out.with_file_name(name)).unwrap();
         if let Some(kind) = self.fails {
+            unfinished(".package.building-x");
             return Err(kind.into());
         }
         if let Some((kind, frame)) = self.refusals.lock().unwrap().pop_front() {
+            unfinished(".package.building-y");
             return Err(BuildError {
                 kind,
                 frame: frame.map(str::to_owned),
@@ -776,4 +779,17 @@ fn a_replayed_build_request_does_not_start_a_second_job() {
     assert_eq!(replay, first);
     assert_eq!(stand_in.builds.load(Ordering::Relaxed), 2);
     assert_eq!(stand_in.framed.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_failed_or_timed_out_build_sweeps_hidden_building_folders() {
+    let mut rig = Rig::new();
+    let avatar = rig.avatar("Sabio").avatar_id;
+    let folder = rig.directory.join("avatars").join(&avatar);
+    for kind in ["no_face", "timed_out"] {
+        rig.builds(Some(kind), vec![1; 10]);
+        rig.build(&avatar).unwrap();
+        rig.assert_failed(&avatar, kind);
+        assert_eq!(names_in(&folder), ["source.png"], "{kind}");
+    }
 }

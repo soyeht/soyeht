@@ -319,6 +319,7 @@ impl TerminalScreen {
     fn refit(&mut self, rows: u16, cols: u16, kept: Alternate) {
         let screen = self.parser.screen();
         let alternate = screen.alternate_screen();
+        let alt_pen = alternate.then(|| screen.attributes_formatted());
         let drawn = match kept {
             Alternate::Kept if alternate => reflow::rows_in_place(screen, rows, cols),
             _ => Vec::new(),
@@ -332,13 +333,14 @@ impl TerminalScreen {
         let pen = old.screen().attributes_formatted();
         let view = old.screen().scrollback();
         let (mut next, cut) = reflow::rebuilt(&mut old, (rows, cols), self.cut.take());
-        if alternate {
+        next.process(&pen);
+        if let Some(alt_pen) = alt_pen {
             next.process(b"\x1b[?1049h");
             next.process(&drawn);
+            next.process(&alt_pen);
         } else {
             next.screen_mut().set_scrollback(view);
         }
-        next.process(&pen);
         std::mem::swap(self.parser.screen_mut(), next.screen_mut());
         self.cut = cut;
         self.scroll_remainder = 0.0;

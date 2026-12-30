@@ -232,7 +232,7 @@ pub(super) fn update(
         before.persona != binding.persona || before.avatar_id != binding.avatar_id
     });
     let mut state = core.agent_state(pane_id)?;
-    let mut changed = !switches && request_options(&mut state, &binding);
+    let mut changed = !switches && request_options(&mut state, before.as_ref(), &binding);
     if persona_changed {
         crate::agents::persona::owe(&mut state);
         changed = true;
@@ -262,11 +262,29 @@ pub(super) fn update(
 /// selector the session announces now is asked for: the engine stops the pane's queue while it holds
 /// a request for a selector the session does not offer, so a value for one that is not there (the
 /// model the session has now offers no effort) stays in the binding and is not asked for.
-fn request_options(state: &mut State, binding: &AvatarBinding) -> bool {
+/// What the binding `before` asked for and still waits is forgotten; a value the person chose in
+/// the pane stays.
+fn request_options(
+    state: &mut State,
+    before: Option<&AvatarBinding>,
+    binding: &AvatarBinding,
+) -> bool {
     let mut changed = false;
-    for (key, wanted) in [("model", &binding.model), ("effort", &binding.effort)] {
+    let before = |of: fn(&AvatarBinding) -> &Option<String>| {
+        let value = before.and_then(|before| of(before).clone());
+        value.map(ConfigValue::V0)
+    };
+    for (key, wanted, before) in [
+        ("model", &binding.model, before(|binding| &binding.model)),
+        ("effort", &binding.effort, before(|binding| &binding.effort)),
+    ] {
+        let wanted = wanted.clone().map(ConfigValue::V0);
+        let waiting = state.requested_options.get(key);
+        if waiting.is_some() && waiting != wanted.as_ref() && waiting == before.as_ref() {
+            state.requested_options.remove(key);
+            changed = true;
+        }
         let Some(wanted) = wanted else { continue };
-        let wanted = ConfigValue::V0(wanted.clone());
         let current = requested_option(&state.options, key).map(|option| &option.current_value);
         let differs = current.is_some_and(|current| current != &wanted);
         if differs && state.requested_options.get(key) != Some(&wanted) {
