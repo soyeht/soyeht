@@ -77,7 +77,7 @@ struct PhoneNewPaneSheet: View {
           Picker("Open", selection: choice) {
             ForEach(PhonePaneChoice.allCases) { Text($0.title).tag($0) }
           }
-          .pickerStyle(.segmented)
+          .phoneSegmentedPicker(optionCount: PhonePaneChoice.allCases.count)
           .listRowBackground(Color.clear)
           .accessibilityIdentifier("new-pane-kind")
         }
@@ -200,7 +200,7 @@ struct PhoneNewPaneSheet: View {
       Picker("Kind", selection: $section) {
         ForEach(WritingSection.allCases, id: \.self) { Text($0.singularTitle.capitalized).tag($0) }
       }
-      .pickerStyle(.segmented)
+      .phoneSegmentedPicker(optionCount: WritingSection.allCases.count)
       TextField("Title", text: $form.title)
         .accessibilityIdentifier("new-pane-title")
     } header: {

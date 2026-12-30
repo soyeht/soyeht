@@ -71,14 +71,15 @@ struct PhoneFolderLabel: View {
   let name: String
   let path: String
   var chosen = false
+  @Environment(\.dynamicTypeSize) private var typeSize
 
   var body: some View {
     HStack(spacing: DesignTokens.Space.x10) {
       Image(systemName: "folder").foregroundStyle(PhonePalette.accent)
       VStack(alignment: .leading, spacing: DesignTokens.Space.x2) {
-        Text(name).font(.headline).lineLimit(1)
+        Text(name).font(.headline)
         Text(path).font(.caption).foregroundStyle(PhonePalette.secondary)
-          .lineLimit(1).truncationMode(.middle)
+          .lineLimit(typeSize.isAccessibilitySize ? nil : 1).truncationMode(.middle)
       }
       Spacer(minLength: 0)
       if chosen { Image(systemName: "checkmark").foregroundStyle(PhonePalette.accent) }

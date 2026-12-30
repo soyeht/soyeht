@@ -1,5 +1,6 @@
 #if os(macOS)
   import Foundation
+  import os
   import Testing
 
   @testable import SoyehtClient
@@ -143,6 +144,26 @@
       client.systemWoke()
       #expect(await settles(within: 10000) { asked == 2 && answer != nil })
       answer?.resume()
+    }
+
+    @Test func aLongWaitIsOneSleepThatAWakeEnds() async throws {
+      let client = EngineClient(socket: "")
+      client.lifecycle = Task {}
+      let sleeps = OSAllocatedUnfairLock<[Duration]>(initialState: [])
+      let now = ContinuousClock.now
+      client.wake.clock = RestClock(
+        now: { now },
+        sleep: { wait in
+          sleeps.withLock { $0.append(wait) }
+          // Ends only when it is cancelled.
+          try await Task.sleep(for: .seconds(86400))
+        })
+      let resting = Task { try await client.rest(for: .seconds(10)) }
+      #expect(await settles(within: 10000) { sleeps.withLock { !$0.isEmpty } })
+      client.systemWoke()
+      #expect(try await resting.value)
+      #expect(sleeps.withLock { $0 } == [.seconds(10)])
+      client.lifecycle = nil
     }
   }
 #endif

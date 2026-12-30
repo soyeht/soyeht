@@ -5,6 +5,7 @@ import SwiftUI
 /// shown while the pane is.
 struct PhoneAvatarStage: View {
   let session: AvatarPaneSession
+  @Environment(\.scenePhase) private var phase
   @State private var viewer = UUID()
   @State private var shownSession: AvatarPaneSession?
 
@@ -13,6 +14,9 @@ struct PhoneAvatarStage: View {
       .onAppear { show(session) }
       .onChange(of: ObjectIdentifier(session)) { _, _ in
         if shownSession != nil { show(session) }
+      }
+      .onChange(of: phase) { _, phase in
+        shownSession?.setStageShown(phase == .active, viewer: viewer)
       }
       .onDisappear {
         shownSession?.setStageShown(false, viewer: viewer)
@@ -25,6 +29,6 @@ struct PhoneAvatarStage: View {
       previous.setStageShown(false, viewer: viewer)
     }
     shownSession = next
-    next.setStageShown(true, viewer: viewer)
+    next.setStageShown(phase == .active, viewer: viewer)
   }
 }

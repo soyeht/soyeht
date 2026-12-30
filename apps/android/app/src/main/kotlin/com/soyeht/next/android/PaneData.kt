@@ -6,7 +6,6 @@ import androidx.compose.runtime.setValue
 import uniffi.soyeht_android.ComposerControls
 import uniffi.soyeht_android.Conversation
 import uniffi.soyeht_android.TerminalFrame
-import uniffi.soyeht_android.UsageGauge
 
 /** What the rail goes to: the agents page shows every pane of the workspace, the others one kind of pane. */
 enum class Destination(val label: String) {
@@ -20,9 +19,6 @@ enum class Destination(val label: String) {
 class PaneData {
     var terminal: TerminalFrame? by mutableStateOf(null)
     var conversation: Conversation? by mutableStateOf(null)
-
-    /** The usage of the meter that reads the pane's harness. */
-    var usage: UsageGauge? by mutableStateOf(null)
 
     /** The harness chip and the model, effort and permission menus of an agent pane. */
     var composer: ComposerControls? by mutableStateOf(null)

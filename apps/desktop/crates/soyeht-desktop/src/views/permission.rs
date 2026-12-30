@@ -4,7 +4,7 @@
 
 use super::{
     agent::pill,
-    conflict::keyboard_button,
+    conflict::approval_button,
     ui::{Typeface, column, icon, id, row},
 };
 use crate::{
@@ -14,8 +14,8 @@ use crate::{
     workbench::{Workbench, approval::Approval},
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px, rgb,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, div, px, rgb,
 };
 use soyeht_client::permission_preview::{self, Kind};
 use soyeht_protocol::{
@@ -54,34 +54,18 @@ pub(super) fn card(wb: &mut Workbench, req: &PermissionRequest, cx: Cx<'_, '_>) 
             let (fill, ink) = tones(&option.kind, palette);
             let key = id("permission", &format!("{request_id}-{}", option.option_id));
             let handle = permission_handle(wb, &pane_id, &request_id, &option_id, cx);
-            let (down_req, down_opt) = (request_id.clone(), option_id.clone());
-            let button = pill(key, fill, ink).capture_key_down(cx.listener(
-                move |this, event: &KeyDownEvent, _, cx| {
-                    if matches!(event.keystroke.key.as_str(), "enter" | "space")
-                        && !this.approvals.key_down(
-                            &Approval::Permission(down_req.clone()),
-                            &down_opt,
-                            event.is_held,
-                            cx.background_executor().now(),
-                        )
-                    {
-                        cx.stop_propagation();
-                    }
-                },
-            ));
-            keyboard_button(button, (&handle, "permission-option"), palette)
-                .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                    if matches!(event, ClickEvent::Keyboard(_))
-                        && !this
-                            .approvals
-                            .take_key_press(&Approval::Permission(request_id.clone()), &option_id)
-                    {
-                        return;
-                    }
-                    this.answer_permission(&pane_id, &request_id, &option_id, cx)
-                }))
-                .child(SharedString::from(option.name.clone()))
-                .into_any_element()
+            let target = Approval::Permission(request_id.clone());
+            let answer_opt = option_id.clone();
+            approval_button(
+                pill(key, fill, ink),
+                (&handle, "permission-option"),
+                (target, option_id),
+                palette,
+                cx,
+                move |this, cx| this.answer_permission(&pane_id, &request_id, &answer_opt, cx),
+            )
+            .child(SharedString::from(option.name.clone()))
+            .into_any_element()
         })
         .collect();
     column()

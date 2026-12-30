@@ -118,7 +118,7 @@ struct PhoneAgentChoiceView: View {
         Image(systemName: HarnessPickerModel.statusSymbol(state))
           .foregroundStyle(statusColor(state))
         VStack(alignment: .leading, spacing: DesignTokens.Space.x2) {
-          Text(item.name).font(.headline).lineLimit(1)
+          Text(item.name).font(.headline)
           Text(HarnessPickerModel.statusLabel(for: item))
             .font(.caption).foregroundStyle(PhonePalette.secondary)
         }
@@ -160,21 +160,14 @@ struct PhoneAgentChoiceView: View {
       .listRowBackground(PhonePalette.face)
     if let choices = client.effortOption(harness: form.harness)?.options, !choices.isEmpty {
       Section("Effort") {
-        // A few levels fit in a row; more open as a list of their own.
-        if choices.count < 4 {
-          effortPicker(choices).pickerStyle(.segmented)
-        } else {
-          effortPicker(choices).pickerStyle(.navigationLink)
+        // Default adds one segment to the harness's effort levels.
+        Picker("Effort", selection: $form.effort) {
+          Text("Default").tag("")
+          ForEach(choices, id: \.value) { Text($0.name).tag($0.value) }
         }
+        .phoneSegmentedPicker(optionCount: choices.count + 1)
       }
       .listRowBackground(PhonePalette.face)
-    }
-  }
-
-  private func effortPicker(_ choices: [ConfigChoice]) -> some View {
-    Picker("Effort", selection: $form.effort) {
-      Text("Default").tag("")
-      ForEach(choices, id: \.value) { Text($0.name).tag($0.value) }
     }
   }
 
@@ -213,6 +206,27 @@ struct PhoneAgentChoiceView: View {
         )
         .font(.footnote).foregroundStyle(PhonePalette.warning)
       }
+    }
+  }
+}
+
+extension View {
+  /// Uses a segmented row when the options fit at standard text sizes, and a pushed list
+  /// when there are too many options or accessibility text sizes are active.
+  func phoneSegmentedPicker(optionCount: Int) -> some View {
+    modifier(PhoneSegmentedPickerStyle(optionCount: optionCount))
+  }
+}
+
+private struct PhoneSegmentedPickerStyle: ViewModifier {
+  let optionCount: Int
+  @Environment(\.dynamicTypeSize) private var typeSize
+
+  func body(content: Content) -> some View {
+    if !typeSize.isAccessibilitySize && optionCount <= 3 {
+      content.pickerStyle(.segmented)
+    } else {
+      content.pickerStyle(.navigationLink)
     }
   }
 }
