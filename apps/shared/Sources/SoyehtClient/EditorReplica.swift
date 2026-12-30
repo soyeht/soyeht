@@ -152,6 +152,7 @@ extension EngineClient {
     case .fileConflict:
       let event = try params.decoded(FileConflictEvent.self)
       updateEditor(event.fileId) {
+        guard !event.predates($0.file) else { return }
         $0.file.revision = event.draftRevision
         $0.file.diskRevision = event.diskRevision
         $0.file.conflicted = true
