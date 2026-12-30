@@ -243,8 +243,8 @@ public struct WritingViewportText: Sendable {
   private func range(
     fromLine start: UInt32, throughLine end: UInt32, in bounds: [(start: Int, end: Int)]
   ) -> NSRange? {
-    guard start >= firstLine, end >= start else { return nil }
-    let localStart = Int(start - firstLine)
+    guard end >= start, end >= firstLine else { return nil }
+    let localStart = Int(max(start, firstLine) - firstLine)
     let localEnd = Int(end - firstLine)
     guard localStart < bounds.count else { return nil }
     let clampedEnd = min(localEnd, bounds.count - 1)
