@@ -125,6 +125,7 @@ struct ScreenplayViewport: WritingScrollViewport {
         }
       }
       textView.hoverHandler = { [weak self] point in self?.hover(at: point) }
+      textView.hoverEnded = { [weak self] in self?.parent.hoveredLine = nil }
       publishElementMenuAnchor(deferred: true)
       if text.holds(parent.view) { pager.drew(viewport) }
       pager.needsPage()
@@ -338,7 +339,12 @@ struct ScreenplayViewport: WritingScrollViewport {
       let containerPoint = NSPoint(
         x: point.x - textView.textContainerOrigin.x,
         y: point.y - textView.textContainerOrigin.y)
-      guard layout.usedRect(for: container).contains(containerPoint) else { return }
+      // Beside the text is still on the line: that is where its mark is, for the person to click.
+      let used = layout.usedRect(for: container)
+      guard used.minY <= containerPoint.y, containerPoint.y < used.maxY else {
+        parent.hoveredLine = nil
+        return
+      }
       let glyph = layout.glyphIndex(for: containerPoint, in: container)
       let character = layout.characterIndexForGlyph(at: glyph)
       guard let position = text.position(utf16Offset: character),
@@ -350,7 +356,7 @@ struct ScreenplayViewport: WritingScrollViewport {
       let rect = layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
       parent.hoveredLine = position.line
       parent.hoverY =
-        rect.midY + textView.textContainerOrigin.y - visibleText.minY
+        (rect.midY + textView.textContainerOrigin.y - visibleText.minY) * CGFloat(parent.scale)
     }
 
     @objc private func viewportDidScroll(_ notification: Notification) {
@@ -458,12 +464,15 @@ struct ScreenplayViewport: WritingScrollViewport {
 
 @MainActor final class ScreenplayTextView: WritingDocumentTextView {
   var hoverHandler: ((NSPoint) -> Void)?
+  var hoverEnded: (() -> Void)?
   private var hoverArea: NSTrackingArea?
 
   override func updateTrackingAreas() {
     if let hoverArea { removeTrackingArea(hoverArea) }
     let area = NSTrackingArea(
-      rect: bounds, options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved], owner: self)
+      rect: bounds,
+      options: [.activeInKeyWindow, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
+      owner: self)
     addTrackingArea(area)
     hoverArea = area
     super.updateTrackingAreas()
@@ -472,6 +481,12 @@ struct ScreenplayViewport: WritingScrollViewport {
   override func mouseMoved(with event: NSEvent) {
     hoverHandler?(convert(event.locationInWindow, from: nil))
     super.mouseMoved(with: event)
+  }
+
+  /// Over a mark drawn on the page the pointer has not left the page.
+  override func mouseExited(with event: NSEvent) {
+    if !visibleRect.contains(convert(event.locationInWindow, from: nil)) { hoverEnded?() }
+    super.mouseExited(with: event)
   }
 }
 

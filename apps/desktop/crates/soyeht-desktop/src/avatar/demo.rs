@@ -64,7 +64,7 @@ pub fn run_stage(folder: PathBuf, theme: ThemeName) {
     };
     application().run(move |cx: &mut App| {
         open_centered(cx, WINDOW, move |_, cx| {
-            cx.new(|_| AvatarStage::new(avatar, Script { clock: 0.0 }, 1, theme.palette()))
+            cx.new(|cx| AvatarStage::new(avatar, Script { clock: 0.0 }, 1, theme.palette(), cx))
         });
     });
 }

@@ -32,12 +32,13 @@ mod system;
 mod system;
 
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     fmt,
     fs::File,
     io::{self, Read, Write},
     marker::PhantomData,
     process::{Command, ExitStatus},
+    rc::Rc,
     sync::{
         Mutex, MutexGuard, PoisonError, TryLockError,
         mpsc::{self, Receiver, RecvTimeoutError, Sender},
@@ -80,6 +81,7 @@ static SPAWN_LOCK: Mutex<()> = Mutex::new(());
 
 thread_local! {
     static LOCK_HOLDER: Cell<Option<&'static str>> = const { Cell::new(None) };
+    static CANCEL: RefCell<Option<Rc<dyn Fn() -> bool>>> = const { RefCell::new(None) };
 }
 
 /// The deadline and output budget of one command.
@@ -141,6 +143,9 @@ pub enum Error {
         program: String,
         after: Duration,
     },
+    Cancelled {
+        program: String,
+    },
     OutputTooLarge {
         program: String,
     },
@@ -171,6 +176,7 @@ impl soyeht_platform::log::Failure for Error {
             Self::Read { source, .. } => format!("read:{:?}", source.kind()),
             Self::Write { source, .. } => format!("write:{:?}", source.kind()),
             Self::TimedOut { .. } => "timed_out".to_owned(),
+            Self::Cancelled { .. } => "cancelled".to_owned(),
             Self::OutputTooLarge { .. } => "output_too_large".to_owned(),
             Self::UnderLock { .. } => "under_lock".to_owned(),
             Self::GitUnavailable => "git_not_started".to_owned(),
@@ -207,6 +213,7 @@ impl fmt::Display for Error {
                 "{program} timed out after {} ms and was killed",
                 after.as_millis()
             ),
+            Self::Cancelled { program } => write!(formatter, "{program} was cancelled"),
             Self::OutputTooLarge { program } => {
                 write!(formatter, "{program} output exceeds its byte budget")
             }
@@ -236,6 +243,24 @@ pub fn forbid(holder: &'static str) -> Forbidden {
         previous: LOCK_HOLDER.replace(Some(holder)),
         _thread_bound: PhantomData,
     }
+}
+
+/// Runs `work` with `cancelled` as the stop check for commands on this thread: a command that
+/// starts or runs while `cancelled()` is true is killed and fails with [`Error::Cancelled`].
+pub fn with_cancel<T>(cancelled: impl Fn() -> bool + 'static, work: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Rc<dyn Fn() -> bool>>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            CANCEL.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = CANCEL.with(|slot| slot.borrow_mut().replace(Rc::new(cancelled)));
+    let _reset = Reset(previous);
+    work()
+}
+
+fn is_cancelled() -> bool {
+    CANCEL.with(|slot| slot.borrow().as_ref().is_some_and(|check| check()))
 }
 
 /// The lock the current thread holds, if it is marked.
@@ -277,22 +302,31 @@ fn lock_starts() -> MutexGuard<'static, ()> {
     SPAWN_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// [`starting`], unless another start keeps the lock until `deadline`: the time a command
-/// queues behind other starts counts against its own timeout.
-fn starting_before<T>(deadline: Instant, start: impl FnOnce() -> T) -> Option<T> {
+enum WaitOutcome<T> {
+    Ready(T),
+    TimedOut,
+    Cancelled,
+}
+
+/// [`starting`], unless another start keeps the lock until `deadline` or the thread is cancelled:
+/// the time a command queues behind other starts counts against its own timeout.
+fn starting_before<T>(deadline: Instant, start: impl FnOnce() -> T) -> WaitOutcome<T> {
     let mut pause = FIRST_POLL;
     loop {
+        if is_cancelled() {
+            return WaitOutcome::Cancelled;
+        }
         match SPAWN_LOCK.try_lock() {
-            Ok(_starting) => return Some(start()),
+            Ok(_starting) => return WaitOutcome::Ready(start()),
             Err(TryLockError::Poisoned(poisoned)) => {
                 let _starting = poisoned.into_inner();
-                return Some(start());
+                return WaitOutcome::Ready(start());
             }
             Err(TryLockError::WouldBlock) => {}
         }
         let now = Instant::now();
         if now >= deadline {
-            return None;
+            return WaitOutcome::TimedOut;
         }
         thread::sleep(pause.min(deadline - now));
         pause = (pause * 2).min(LONGEST_POLL);
@@ -349,27 +383,36 @@ fn execute(
         program: program.clone(),
         after: limits.timeout,
     };
-    let mut running = starting_before(deadline, || Running::spawn(command, input.is_some(), leads))
-        .ok_or_else(timed_out)?
-        .map_err(|source| Error::Spawn {
-            program: program.clone(),
-            source,
-        })?;
+    let mut running =
+        match starting_before(deadline, || Running::spawn(command, input.is_some(), leads)) {
+            WaitOutcome::Ready(spawned) => spawned.map_err(|source| Error::Spawn {
+                program: program.clone(),
+                source,
+            })?,
+            WaitOutcome::TimedOut => return Err(timed_out()),
+            WaitOutcome::Cancelled => return Err(Error::Cancelled { program }),
+        };
     let streams = running.take_streams();
     let written = input.map(|input| write_in_background(streams.input, input));
     let pipes = Pipes::start((streams.output, streams.error), limits);
     let exited = match wait_until(&mut running, deadline) {
-        Ok(exited) => exited,
+        Ok(WaitOutcome::Ready(status)) => {
+            running.release();
+            Some(status)
+        }
+        Ok(WaitOutcome::TimedOut) => {
+            running.kill();
+            None
+        }
+        Ok(WaitOutcome::Cancelled) => {
+            running.kill();
+            return Err(Error::Cancelled { program });
+        }
         Err(source) => {
             running.kill();
             return Err(Error::Wait { program, source });
         }
     };
-    if exited.is_none() {
-        running.kill();
-    } else {
-        running.release();
-    }
     let grace = Instant::now() + PIPE_GRACE;
     let collected = pipes
         .collect(if limits.streams_until_timeout {
@@ -427,15 +470,18 @@ fn input_delivered(
     }
 }
 
-fn wait_until(child: &mut Running, deadline: Instant) -> io::Result<Option<ExitStatus>> {
+fn wait_until(child: &mut Running, deadline: Instant) -> io::Result<WaitOutcome<ExitStatus>> {
     let mut pause = FIRST_POLL;
     loop {
         if let Some(status) = child.try_wait()? {
-            return Ok(Some(status));
+            return Ok(WaitOutcome::Ready(status));
+        }
+        if is_cancelled() {
+            return Ok(WaitOutcome::Cancelled);
         }
         let now = Instant::now();
         if now >= deadline {
-            return Ok(None);
+            return Ok(WaitOutcome::TimedOut);
         }
         thread::sleep(pause.min(deadline - now));
         pause = (pause * 2).min(LONGEST_POLL);
