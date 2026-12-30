@@ -97,7 +97,7 @@ struct AgentComposer<HarnessControl: View>: View {
         if let workspaceId = pane?.workspaceId {
           HarnessRaceSheet(
             client: client, workspaceId: workspaceId, prompt: prompt, style: style,
-            started: { prompt = "" })
+            heightLimit: raceSheetHeightLimit, started: { prompt = "" })
         }
       }
     #endif
@@ -212,6 +212,16 @@ struct AgentComposer<HarnessControl: View>: View {
       }
     #endif
   }
+
+  #if os(macOS)
+    private var raceSheetHeightLimit: Double? {
+      guard let window = caret.fieldPlace?.window ?? NSApp.mainWindow else { return nil }
+      let usable =
+        Double(window.contentLayoutRect.size.height)
+        - 2 * MacSheetLayoutMetrics.standard.windowInset
+      return usable > 0 ? usable : nil
+    }
+  #endif
 
   private func submitIfReady() {
     guard !attachments.isPreparing else { return }

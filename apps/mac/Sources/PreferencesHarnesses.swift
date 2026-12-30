@@ -357,45 +357,53 @@ private struct CustomHarnessEditor: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x14) {
-      PreferenceSheetHeader(
-        title: original == nil ? "Add custom agent" : "Edit custom agent",
-        summary: "Use an installed ACP-compatible command. No install command is ever run.",
-        canCancel: !submitting
-      ) { requestClose() }
-      PreferenceSheetField(
-        client, "Display name · required", text: $fields.name, prompt: "My agent")
-      PreferenceSheetField(
-        client, "Command · required", text: $fields.command, prompt: "agent-command")
-      PreferenceSheetField(
-        client, "Version · required", text: $fields.version, prompt: "custom")
-      PreferenceSheetField(
-        client, "Arguments · one per line", text: $fields.arguments,
-        prompt: "acp\n--optional-flag", lines: true)
-      PreferenceSheetField(
-        client, "Environment · key=value per line", text: $fields.environment,
-        prompt: "OPTION=value", lines: true)
-      if parsedEnvironment == nil {
-        Text("Each line needs NAME=value")
-          .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
-          .foregroundStyle(MacTheme.danger)
-      }
-      Text(
-        "The command inherits your login environment. PATH, HOME, USER and Soyeht profile variables cannot be overridden."
-      )
-      .font(MacTheme.ui(MacTheme.TypeScale.small))
-      .foregroundStyle(MacTheme.muted)
-      PreferenceSheetFailure(text: failure)
-      HStack {
-        Spacer()
-        Button(original == nil ? "Add agent" : "Save changes") { save() }
-          .buttonStyle(.floatingPrimary)
-          .keyboardShortcut(.defaultAction)
-          .disabled(!valid || submitting)
+    let pad = MacTheme.Space.x24
+    MacSheetSurface(kind: .harnessEditor) { plan in
+      ScrollingSheet(
+        heightLimit: plan.heightLimit, spacing: MacTheme.Space.x14,
+        insets: EdgeInsets(top: pad, leading: pad, bottom: pad, trailing: pad)
+      ) {
+        PreferenceSheetHeader(
+          title: original == nil ? "Add custom agent" : "Edit custom agent",
+          summary: "Use an installed ACP-compatible command. No install command is ever run.",
+          canCancel: !submitting
+        ) { requestClose() }
+      } fields: {
+        PreferenceSheetField(
+          client, "Display name · required", text: $fields.name, prompt: "My agent")
+        PreferenceSheetField(
+          client, "Command · required", text: $fields.command, prompt: "agent-command")
+        PreferenceSheetField(
+          client, "Version · required", text: $fields.version, prompt: "custom")
+        PreferenceSheetField(
+          client, "Arguments · one per line", text: $fields.arguments,
+          prompt: "acp\n--optional-flag", lines: true)
+        PreferenceSheetField(
+          client, "Environment · key=value per line", text: $fields.environment,
+          prompt: "OPTION=value", lines: true)
+        if parsedEnvironment == nil {
+          Text("Each line needs NAME=value")
+            .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
+            .foregroundStyle(MacTheme.danger)
+        }
+        Text(
+          "The command inherits your login environment. PATH, HOME, USER and Soyeht profile "
+            + "variables cannot be overridden."
+        )
+        .font(MacTheme.ui(MacTheme.TypeScale.small))
+        .foregroundStyle(MacTheme.muted)
+      } footer: {
+        PreferenceSheetFailure(text: failure)
+        HStack {
+          Spacer()
+          Button(original == nil ? "Add agent" : "Save changes") { save() }
+            .buttonStyle(.floatingPrimary)
+            .keyboardShortcut(.defaultAction)
+            .disabled(!valid || submitting)
+        }
       }
     }
-    .padding(MacTheme.Space.x24)
-    .macSheetSurface(.harnessEditor)
+    .background(MacTheme.face)
     .foregroundStyle(MacTheme.ink)
     .confirmsDiscardOnClose(
       "custom-harness", hasChanges: hasChanges, canClose: !submitting, asking: $askingToDiscard

@@ -260,7 +260,7 @@
     /// A request keeps the room it had: what asks for an answer comes before what is only read.
     @Test func aRequestTakesTheRoomItNeedsFirst() {
       let asks = AgentConversationLayout(messageRoom: 77)
-      let minimum = AgentConversationLayout.waitingMinimum
+      let minimum = AgentConversationLayout.requestMinimum
       #expect(heights(asks, room: 150, waiting: 200) == [0, 0, 150])
       #expect(heights(asks, room: 150, waiting: 100) == [50, 0, 100])
       #expect(heights(asks, room: 10, notice: false, waiting: 200) == [0, 0, minimum])

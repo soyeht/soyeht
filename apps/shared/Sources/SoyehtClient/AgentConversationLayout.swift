@@ -19,11 +19,19 @@ import SwiftUI
 /// drawn, and its smallest form when it is offered no height (`AgentPaneSlotLayout`).
 struct AgentConversationLayout: Layout {
   /// What the waiting rows keep when the pane is short: a button as tall as a finger presses, the
-  /// padding of its card under it and the row spacing, so a request's Allow and Deny are inside
-  /// the pane (`PaneContentFloorTests`).
+  /// padding of its card under it and the row spacing.
   static let waitingMinimum =
     PaneInteriorMetrics.touchTarget + PaneInteriorMetrics.cardPadding
     + PaneInteriorMetrics.rowSpacing
+
+  /// What they keep when one asks for an answer: two lines of buttons, so a request's Allow and
+  /// Deny are inside the pane when they do not fit in one line (`PaneContentFloorTests`).
+  static let requestMinimum =
+    2 * (2 * PaneInteriorMetrics.pillVerticalPadding + PaneInteriorMetrics.bodyPointSize)
+    + PaneInteriorMetrics.compactSpacing + PaneInteriorMetrics.cardPadding
+    + PaneInteriorMetrics.rowSpacing
+
+  private var minimum: CGFloat { asksForAnswer ? Self.requestMinimum : Self.waitingMinimum }
 
   /// The room the transcript keeps for its newest message; none when it has no message.
   var messageRoom: CGFloat = 0
@@ -42,7 +50,7 @@ struct AgentConversationLayout: Layout {
   /// or in one `row`) and the waiting rows.
   func heights(room: CGFloat, notice: (whole: CGFloat, row: CGFloat), waiting: CGFloat) -> Heights {
     let kept = (asksForAnswer ? 0 : messageRoom) + (noticeStays ? notice.row : 0)
-    let rows = min(waiting, max(room - kept, min(waiting, Self.waitingMinimum)))
+    let rows = min(waiting, max(room - kept, min(waiting, minimum)))
     let left = room - rows - messageRoom
     let shown =
       if notice.whole <= left {
@@ -66,7 +74,7 @@ struct AgentConversationLayout: Layout {
   /// What the rows above the composer cannot go below: the waiting rows' minimum, or their own
   /// height when it is less, and as much while the notice is all there is.
   private func floor(_ subviews: Subviews, width: CGFloat) -> CGFloat {
-    let waiting = min(height(subviews[2], width: width), Self.waitingMinimum)
+    let waiting = min(height(subviews[2], width: width), minimum)
     let row = height(subviews[1], width: width, offered: 0)
     return max(waiting + (noticeStays ? row : 0), row > 0 ? Self.waitingMinimum : 0)
   }

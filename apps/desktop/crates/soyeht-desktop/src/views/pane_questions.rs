@@ -5,8 +5,8 @@
 use super::{
     cards::{Role, button},
     conflict::keyboard_button,
-    editor::strip,
-    ui::{OwnPress, grow, id},
+    editor::stacked_strip,
+    ui::{OwnPress, id},
 };
 use crate::{
     agent_keys::{StripKeys, wrap_question_strip},
@@ -90,8 +90,10 @@ pub(super) fn close_question_strip(
             },
         )));
     }
-    strip(palette)
-        .child(grow().child(SharedString::from(format!("{title} {message}"))))
-        .children(answers)
-        .into_any_element()
+    stacked_strip(
+        palette,
+        div().child(SharedString::from(format!("{title} {message}"))),
+        answers,
+    )
+    .into_any_element()
 }

@@ -8,6 +8,7 @@ struct HarnessRaceSheet: View {
   let workspaceId: String
   let prompt: String
   let style: AgentConversationStyle
+  var heightLimit: Double? = nil
   /// Told once the race has started, so the composer can clear what it sent.
   let started: () -> Void
   @Environment(\.dismiss) private var dismiss
@@ -21,12 +22,18 @@ struct HarnessRaceSheet: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: PaneInteriorMetrics.stackSpacing) {
+    let pad = PaneInteriorMetrics.cardPadding
+    ScrollingSheet(
+      heightLimit: heightLimit, spacing: PaneInteriorMetrics.stackSpacing,
+      insets: EdgeInsets(top: pad, leading: pad, bottom: pad, trailing: pad)
+    ) {
       Text("Race this prompt").font(style.headingFont).foregroundStyle(style.ink)
+    } fields: {
       Text(HarnessRace.label(for: prompt))
         .font(style.monoSmallFont).foregroundStyle(style.secondary).lineLimit(1)
       Text(
-        "Pick \(ClientPolicy.raceMinHarnesses) to \(ClientPolicy.raceMaxHarnesses) harnesses. Each works on it side by side in its own worktree, and you keep the one you like."
+        "Pick \(ClientPolicy.raceMinHarnesses) to \(ClientPolicy.raceMaxHarnesses) harnesses. "
+          + "Each works on it side by side in its own worktree, and you keep the one you like."
       )
       .font(style.captionFont).foregroundStyle(style.secondary)
       .fixedSize(horizontal: false, vertical: true)
@@ -37,6 +44,7 @@ struct HarnessRaceSheet: View {
       VStack(spacing: PaneInteriorMetrics.tightSpacing) {
         ForEach(candidates, id: \.id) { harness in row(harness) }
       }
+    } footer: {
       HStack(spacing: PaneInteriorMetrics.rowSpacing) {
         Spacer()
         Button("Cancel") { if !starting { dismiss() } }
@@ -48,7 +56,6 @@ struct HarnessRaceSheet: View {
           .accessibilityIdentifier("harness-race-start")
       }
     }
-    .padding(PaneInteriorMetrics.cardPadding)
     .frame(minWidth: DesignTokens.Layout.raceSheetMinWidth)
     .background(style.face)
     .interactiveDismissDisabled(starting)

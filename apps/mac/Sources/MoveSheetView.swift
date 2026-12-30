@@ -13,12 +13,20 @@ struct MoveSheetView: View {
   private var sheet: MoveSheet { model.sheet }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
-      header
-      page
+    let pad = MacTheme.Space.x18
+    MacSheetSurface(kind: .moveSession) { plan in
+      ScrollingSheet(
+        heightLimit: plan.heightLimit, spacing: MacTheme.Space.x12,
+        insets: EdgeInsets(top: pad, leading: pad, bottom: pad, trailing: pad)
+      ) {
+        header
+      } fields: {
+        pageFields
+      } footer: {
+        pageFooter
+      }
     }
-    .padding(MacTheme.Space.x18)
-    .macSheetSurface(.moveSession)
+    .background(MacTheme.face)
     .closesOnEscape(close)
     .interactiveDismissDisabled(!sheet.canDismiss)
     .task { model.check() }
@@ -47,12 +55,25 @@ struct MoveSheetView: View {
     }
   }
 
-  @ViewBuilder private var page: some View {
+  @ViewBuilder private var pageFields: some View {
     switch sheet.stage {
     case .choosing: choosing
-    case .pushing: progress(ClientPolicy.movePushing, cancellable: false)
-    case .moving: progress(sheet.progress ?? "", cancellable: true)
-    case .ended(let ended): endedPage(ended)
+    case .pushing: progressBody(ClientPolicy.movePushing)
+    case .moving: progressBody(sheet.progress ?? "")
+    case .ended(let ended): endedFields(ended)
+    }
+  }
+
+  @ViewBuilder private var pageFooter: some View {
+    switch sheet.stage {
+    case .choosing: footer
+    case .pushing: EmptyView()
+    case .moving:
+      HStack {
+        Spacer()
+        button(ClientPolicy.cancel, id: "move-cancel", primary: false, action: model.cancel)
+      }
+    case .ended(let ended): endedFooter(ended)
     }
   }
 
@@ -72,7 +93,6 @@ struct MoveSheetView: View {
       facts(checked)
       switches
     }
-    footer
   }
 
   private func computerRow(_ index: Int, _ candidate: MoveCandidate) -> AnyView {
@@ -184,21 +204,15 @@ struct MoveSheetView: View {
 
   // MARK: Progress and the end
 
-  private func progress(_ text: String, cancellable: Bool) -> some View {
+  private func progressBody(_ text: String) -> some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x8) {
       Text(verbatim: text).font(MacTheme.ui(MacTheme.TypeScale.body, weight: .semibold))
       if let silent = sheet.silent { caption(silent) }
       if let waiting = sheet.waiting { caption(waiting) }
-      if cancellable {
-        HStack {
-          Spacer()
-          button(ClientPolicy.cancel, id: "move-cancel", primary: false, action: model.cancel)
-        }
-      }
     }
   }
 
-  @ViewBuilder private func endedPage(_ ended: MoveEnded) -> some View {
+  @ViewBuilder private func endedFields(_ ended: MoveEnded) -> some View {
     let machine = sheet.candidate?.name ?? ""
     switch ended {
     case .moved(let arrival):
@@ -206,9 +220,18 @@ struct MoveSheetView: View {
       MoveSheetLines(
         [MoveWords.fill(ClientPolicy.moveDone, [("machine", machine)])]
           + arrival.warnings.map { MoveWords.warning($0, names) }.filter { !$0.isEmpty })
-      buttons { closeButton(primary: true) }
-    case .refused(let found, let turnRunning, let tooLarge):
+    case .refused(let found, _, _), .stopped(let found, _):
       MoveSheetLines(found)
+    case .paused:
+      MovePausedPageView(model: model, close: close)
+    }
+  }
+
+  @ViewBuilder private func endedFooter(_ ended: MoveEnded) -> some View {
+    switch ended {
+    case .moved:
+      buttons { closeButton(primary: true) }
+    case .refused(_, let turnRunning, let tooLarge):
       buttons {
         closeButton(primary: false)
         if tooLarge && !sheet.pushed {
@@ -221,15 +244,15 @@ struct MoveSheetView: View {
           button(ClientPolicy.moveTryAgain, id: "move-again", primary: true, action: model.tryAgain)
         }
       }
-    case .stopped(let found, let tryAgain):
-      MoveSheetLines(found)
+    case .stopped(_, let tryAgain):
       buttons {
         closeButton(primary: !tryAgain)
         if tryAgain {
           button(ClientPolicy.moveTryAgain, id: "move-again", primary: true, action: model.tryAgain)
         }
       }
-    case .paused: MovePausedPageView(model: model, close: close)
+    case .paused:
+      EmptyView()
     }
   }
 

@@ -75,8 +75,13 @@ impl State {
     /// its way, even when an earlier list is still held.
     pub fn harness_refresh_failed(&self) -> bool {
         matches!(self.connection, Connection::Connected)
-            && self.harness_reads.unanswered == 0
+            && !self.is_reading_harnesses()
             && self.harness_reads.failed
+    }
+
+    /// Whether a read of the harness list is on its way.
+    pub fn is_reading_harnesses(&self) -> bool {
+        self.harness_reads.unanswered > 0
     }
 
     /// What kept the engine from reading the machine's environment, when it listed the

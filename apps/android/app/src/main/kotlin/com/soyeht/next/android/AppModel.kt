@@ -623,19 +623,22 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     /** "Check agents again": the engine reads the machine's environment afresh. */
     fun rescanHarnesses() {
         if (!connected) return
-        useCore { it.loadHarnesses(true) }
+        core.use { it.loadHarnesses(true) } ?: return
+        refresh()
     }
 
     /** Chooses a value of the model, effort or permission menu. */
     fun choose(paneId: String, configId: String, value: String) {
         if (!connected) return
-        useCore { it.chooseOption(paneId, configId, value) }
+        core.use { it.chooseOption(paneId, configId, value) } ?: return
+        refresh()
     }
 
     /** Restarts the pane on another harness, handing the conversation over. The core refuses a switch that may not start. */
     fun switchHarness(paneId: String, harnessId: String) {
         if (!connected) return
-        useCore { it.switchHarness(paneId, harnessId) }
+        core.use { it.switchHarness(paneId, harnessId) } ?: return
+        refresh()
     }
 
     fun type(paneId: String, text: String) = useCore { it.typeText(paneId, text) }
