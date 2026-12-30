@@ -61,15 +61,20 @@ public enum AgentAttachmentStaging {
     let name = accessed.lastPathComponent
     let scoped = accessed.startAccessingSecurityScopedResource()
     defer { if scoped { accessed.stopAccessingSecurityScopedResource() } }
-    let resolved = accessed.resolvingSymlinksInPath()
-    let values: URLResourceValues
-    do {
-      values = try resolved.resourceValues(forKeys: [
-        .isDirectoryKey, .isRegularFileKey, .fileSizeKey, .contentTypeKey,
-      ])
-    } catch {
-      throw .unreadable(name: name)
-    }
+    var resolved = accessed.resolvingSymlinksInPath()
+    var values = try resourceValues(at: resolved, name: name)
+    #if os(macOS)
+      if values.isAliasFile == true, values.isSymbolicLink != true {
+        do {
+          resolved = try URL(
+            resolvingAliasFileAt: resolved, options: [.withoutUI, .withoutMounting]
+          ).resolvingSymlinksInPath()
+        } catch {
+          throw .unreadable(name: name)
+        }
+        values = try resourceValues(at: resolved, name: name)
+      }
+    #endif
     if values.isDirectory == true { throw .folder(name: name) }
     // Never open a pipe, socket or device: check that it is a regular file first.
     guard values.isRegularFile == true else { throw .unreadable(name: name) }
@@ -103,6 +108,19 @@ public enum AgentAttachmentStaging {
     let data = try readWithinLimit(from: handle, name: name)
     guard !data.isEmpty else { throw .empty(name: name) }
     return plain(data, name: name, type: type, kind: kind)
+  }
+
+  private static func resourceValues(at url: URL, name: String)
+    throws(AgentAttachmentRejection) -> URLResourceValues
+  {
+    do {
+      return try url.resourceValues(forKeys: [
+        .isDirectoryKey, .isRegularFileKey, .isAliasFileKey, .isSymbolicLinkKey,
+        .fileSizeKey, .contentTypeKey,
+      ])
+    } catch {
+      throw .unreadable(name: name)
+    }
   }
 
   private static func plain(_ data: Data, name: String, type: UTType, kind: PromptAttachmentKind)

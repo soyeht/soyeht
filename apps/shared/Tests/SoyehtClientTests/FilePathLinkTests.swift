@@ -1,3 +1,4 @@
+import Foundation
 import SoyehtProtocol
 import SwiftTerm
 import Testing
@@ -64,6 +65,44 @@ import Testing
       .plain("查看"),
       .reference("src/café/app.rs:10", FilePathReference(path: "src/café/app.rs", line: 9)),
     ])
+}
+
+@Test func filePathLinksDoNotSplitInsideACharacter() {
+  let leadingKeycap = "1\u{FE0F}\u{20E3}/a.txt:1"
+  let trailingKeycap = "foo.swift:1\u{FE0F}\u{20E3} bar.swift:2"
+  for dialect in FilePathDialect.allCases {
+    let first = FilePathLinks.segments(in: leadingKeycap, dialect: dialect)
+    #expect(first == [.plain(leadingKeycap)])
+    let second = FilePathLinks.segments(in: trailingKeycap, dialect: dialect)
+    #expect(
+      second == [
+        .plain("foo.swift:1\u{FE0F}\u{20E3} "),
+        .reference("bar.swift:2", FilePathReference(path: "bar.swift", line: 1)),
+      ])
+    for (text, segments) in [(leadingKeycap, first), (trailingKeycap, second)] {
+      let joined = segments.map {
+        switch $0 {
+        case .plain(let value), .reference(let value, _): value
+        }
+      }.joined()
+      #expect(joined == text)
+      #expect(
+        segments.reduce(0) { total, segment in
+          switch segment {
+          case .plain(let value), .reference(let value, _): total + value.count
+          }
+        } == text.count)
+    }
+    let linkedFirst = FilePathText.attributedText(
+      AttributedString(leadingKeycap), dialect: dialect, linkWeb: true)
+    #expect(linkedFirst.runs.allSatisfy { $0.link == nil })
+    let linkedSecond = FilePathText.attributedText(
+      AttributedString(trailingKeycap), dialect: dialect, linkWeb: true)
+    let linkedLabels = linkedSecond.runs.compactMap { run -> String? in
+      run.link == nil ? nil : String(linkedSecond[run.range].characters)
+    }
+    #expect(linkedLabels == ["bar.swift:2"])
+  }
 }
 
 /// The cases of `contracts/vectors/file-paths.json`, which the desktop client passes as well:

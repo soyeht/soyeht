@@ -14,6 +14,29 @@ use std::{
     time::Duration,
 };
 
+/// Checks that count in `calls` and find nothing new, but for the one numbered `failed`.
+fn failing(
+    failed: usize,
+    calls: &Arc<AtomicUsize>,
+) -> impl Fn(u64) -> Result<Checked, Failure> + Send + Sync + 'static {
+    let calls = Arc::clone(calls);
+    move |_| match calls.fetch_add(1, Ordering::Relaxed) {
+        made if made == failed => Err(Failure::Unreachable),
+        made => Ok(Checked {
+            sequence: made as u64 + 1,
+            outcome: Outcome::UpToDate,
+        }),
+    }
+}
+
+/// How many checks were made once `seconds` more went by.
+fn made_after(cx: &TestAppContext, seconds: u64, calls: &AtomicUsize) -> usize {
+    cx.background_executor
+        .advance_clock(Duration::from_secs(seconds));
+    cx.background_executor.run_until_parked();
+    calls.load(Ordering::Relaxed)
+}
+
 #[gpui::test]
 fn unreadable_preferences_leave_automatic_update_checks_off(cx: &mut TestAppContext) {
     let dir = std::env::temp_dir().join(format!("soyeht-upd-bad-{}", std::process::id()));
@@ -33,7 +56,6 @@ fn a_failed_check_retries_after_an_hour_and_a_succeeded_one_waits_a_day(cx: &mut
     // Held to the end: the checks stop with the window.
     let workbench = testing::agent_window(cx);
     let calls = Arc::new(AtomicUsize::new(0));
-    let count = Arc::clone(&calls);
     let offer = Offer {
         version: "0.2.0".into(),
         required: false,
@@ -51,28 +73,33 @@ fn a_failed_check_retries_after_an_hour_and_a_succeeded_one_waits_a_day(cx: &mut
             sequence: 1,
             outcome: Outcome::Available(offer),
         }));
-        this.spawn_update_loop(cx, move |_| {
-            if count.fetch_add(1, Ordering::Relaxed) == 0 {
-                Err(Failure::Unreachable)
-            } else {
-                Ok(Checked {
-                    sequence: 2,
-                    outcome: Outcome::UpToDate,
-                })
-            }
-        });
+        this.spawn_update_loop(cx, failing(0, &calls));
     });
-    cx.background_executor.run_until_parked();
-    assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(made_after(cx, 0, &calls), 1);
     let rest = CHECK_INTERVAL_SECONDS - CHECK_RETRY_SECONDS;
     for (seconds, made) in [
         (CHECK_RETRY_SECONDS, 2),
         (CHECK_RETRY_SECONDS, 2),
         (rest, 3),
     ] {
-        cx.background_executor
-            .advance_clock(Duration::from_secs(seconds));
-        cx.background_executor.run_until_parked();
-        assert_eq!(calls.load(Ordering::Relaxed), made);
+        assert_eq!(made_after(cx, seconds, &calls), made);
     }
+}
+
+#[gpui::test]
+fn a_failed_manual_check_is_made_again_after_an_hour_too(cx: &mut TestAppContext) {
+    let workbench = testing::agent_window(cx);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let ask = |cx: &mut TestAppContext, enabled: bool| {
+        workbench.update(cx, |this, cx| {
+            this.preferences = None;
+            this.updates = Updates::new(enabled, 0);
+            this.spawn_update_loop(cx, failing(1, &calls));
+        });
+        made_after(cx, 0, &calls)
+    };
+    assert_eq!(ask(cx, true), 1);
+    assert_eq!(ask(cx, true), 2);
+    assert_eq!(made_after(cx, CHECK_RETRY_SECONDS, &calls), 3);
+    assert_eq!(ask(cx, false), 3);
 }
