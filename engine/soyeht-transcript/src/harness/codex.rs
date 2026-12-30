@@ -139,7 +139,7 @@ impl Decoder for Codex {
         let kind = payload["type"].as_str().unwrap_or("");
         match record["type"].as_str().unwrap_or("") {
             "response_item" => item(offset, at, kind, payload, out),
-            "event_msg" => event(at, kind, payload, out),
+            "event_msg" => event(offset, at, kind, payload, out),
             other => BOOKKEEPING.contains(&other),
         }
     }
@@ -209,8 +209,16 @@ fn message(offset: u64, at: Option<String>, payload: &Value, out: &mut Vec<Draft
     true
 }
 
-fn event(at: Option<String>, kind: &str, payload: &Value, out: &mut Vec<Draft>) -> bool {
-    let turn = payload["turn_id"].as_str().unwrap_or("turn");
+fn event(
+    offset: u64,
+    at: Option<String>,
+    kind: &str,
+    payload: &Value,
+    out: &mut Vec<Draft>,
+) -> bool {
+    let turn = payload["turn_id"]
+        .as_str()
+        .map_or_else(|| format!("o{offset}"), str::to_owned);
     match kind {
         "task_complete" => out.push(Draft::TurnEnd {
             id: format!("{turn}#end"),

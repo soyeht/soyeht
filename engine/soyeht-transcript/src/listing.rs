@@ -262,7 +262,7 @@ fn follows(seen: &[(String, u64)], listed: &[(String, u64)]) -> bool {
         .all(|(id, _)| listed.iter().any(|(listed_id, _)| listed_id == id))
 }
 
-fn fingerprint(message: &Value) -> u64 {
+pub(crate) fn fingerprint(message: &Value) -> u64 {
     let mut hasher = DefaultHasher::new();
     message.to_string().hash(&mut hasher);
     hasher.finish()
