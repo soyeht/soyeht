@@ -89,13 +89,15 @@ private let linkKey = "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc"
   #expect(failed == nil)
 }
 
-private func pairStartPayload() -> JsonValue {
+private func pairStartPayload(remote: Bool? = nil) -> JsonValue {
   let uri =
     "soyeht-next://pair?engineId=\(engine)&address=100.64.0.9:47321"
     + "&code=\(code)&engineKey=\(linkKey)"
-  return .object([
+  var fields: [String: JsonValue] = [
     "code": .string(code), "uri": .string(uri), "expiresAt": .string("2026-11-07T00:10:00Z"),
-  ])
+  ]
+  if let remote { fields["reachability"] = .object(["remote": .bool(remote)]) }
+  return .object(fields)
 }
 
 @MainActor private final class FakeExpiry {
@@ -229,4 +231,33 @@ private func pairStartPayload() -> JsonValue {
   client.closePairingSheet()
   client.disconnect()
   #expect(!client.pairCodeExpired && client.pairingStart.notice == nil)
+}
+
+@MainActor @Test func aRemoteReachabilityEventReplacesAnyShownCodeAndIgnoresAClosedSheet()
+  async throws
+{
+  let client = EngineClient(socket: "/tmp/pairing-reachability-refresh.sock")
+  client.waitForPairingExpiry = { _ in false }
+  var starts = 0
+  client.requestStub = { method, _ in
+    guard method == .devicePairStart else { throw ClientFailure.invalidFrame }
+    starts += 1
+    return pairStartPayload(remote: true)
+  }
+
+  try client.applyReachability(.encoded(EngineReachability(remote: true)))
+  #expect(starts == 0)
+
+  await client.beginPairing().value
+  #expect(starts == 1)
+  #expect(client.pairCode?.reachability?.remote == true)
+
+  try client.applyReachability(
+    .encoded(EngineReachability(remote: false, reason: .tailnet_address_not_found)))
+  #expect(starts == 1)
+
+  try client.applyReachability(.encoded(EngineReachability(remote: true)))
+  while starts < 2 || client.pairCode == nil { await Task.yield() }
+  #expect(starts == 2)
+  #expect(client.pairCode != nil)
 }

@@ -695,10 +695,8 @@ impl State {
             | EventName::DevicePaired
             | EventName::DeviceRevoked
             | EventName::DevicePairTailnetChanged
-            | EventName::PairResult => {
-                self.pairing.notified(&name, params)?;
-                Vec::new()
-            }
+            | EventName::PairResult
+            | EventName::EngineReachabilityChanged => self.pairing_notification(&name, params)?,
             EventName::AvatarChanged => self.avatar_changed(params)?,
             EventName::AvatarBuildProgress => self.avatar_build_progress(params)?,
             EventName::AvatarModelsChanged => self.avatar_models_changed(params)?,

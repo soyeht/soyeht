@@ -31,6 +31,8 @@ private struct PhoneWorkspaceActions: ViewModifier {
   /// Set to the pane a new pane or workspace opened, so the split shows it once it arrives.
   @Binding var requestedPaneId: String?
   @State private var newName = ""
+  @State private var paneToClose: AskedClose?
+  @State private var workspaceToClose: AskedClose?
 
   func body(content: Content) -> some View {
     content
@@ -48,16 +50,8 @@ private struct PhoneWorkspaceActions: ViewModifier {
           EmptyView()
         }
       }
-      .alert(
-        closePrompt?.confirmation.title ?? "", isPresented: asking, presenting: closePrompt
-      ) { prompt in
-        Button("Cancel", role: .cancel) {}
-        Button(prompt.confirmation.confirmTitle, role: .destructive) {
-          carryOut(prompt.action, answered: prompt.confirmation)
-        }
-      } message: { prompt in
-        Text(prompt.confirmation.message)
-      }
+      .closeAlert($paneToClose, now: pendingPaneClose, close: closePane)
+      .closeAlert($workspaceToClose, now: pendingWorkspaceClose, close: closeWorkspace)
       .alert("Rename workspace", isPresented: renaming, presenting: workspaceToRename) {
         workspace in
         TextField("Name", text: $newName)
@@ -70,17 +64,25 @@ private struct PhoneWorkspaceActions: ViewModifier {
         Text(client.problem ?? "")
       }
       .onChange(of: action) { _, next in
-        if let next, confirmation == nil { carryOutAtOnce(next) }
-        if case .renameWorkspace = next {
+        switch next {
+        case .closePane(let id):
+          action = nil
+          askToClosePane(id)
+        case .closeWorkspace(let id):
+          action = nil
+          askToCloseWorkspace(id)
+        case .renameWorkspace:
           if let workspace = workspaceToRename {
             newName = workspace.name
           } else {
             action = nil
           }
+        case .newPane, .newWorkspace, .avatar, nil:
+          break
         }
       }
-      .onChange(of: alertOpen) { wasOpen, isOpen in
-        if wasOpen, !isOpen { clearIfAlert() }
+      .onChange(of: workspaceToRename != nil) { wasOpen, isOpen in
+        if wasOpen, !isOpen { clearIfRenaming() }
       }
   }
 
@@ -103,23 +105,12 @@ private struct PhoneWorkspaceActions: ViewModifier {
     }
   }
 
-  private struct ClosePrompt {
-    let action: PhoneWorkspaceAction
-    let confirmation: CloseConfirmation
+  private var pendingPaneClose: PendingClose? {
+    paneToClose.map { client.pendingClose(forPane: $0.id) }
   }
 
-  /// The question the close action asks first, or nil when it closes at once.
-  private var confirmation: CloseConfirmation? {
-    switch action {
-    case .closePane(let id): client.closeConfirmation(forPane: id)
-    case .closeWorkspace(let id): client.closeConfirmation(forWorkspace: id)
-    default: nil
-    }
-  }
-
-  private var closePrompt: ClosePrompt? {
-    guard let action, let confirmation else { return nil }
-    return ClosePrompt(action: action, confirmation: confirmation)
+  private var pendingWorkspaceClose: PendingClose? {
+    workspaceToClose.map { client.pendingClose(forWorkspace: $0.id) }
   }
 
   private var workspaceToRename: Workspace? {
@@ -127,21 +118,16 @@ private struct PhoneWorkspaceActions: ViewModifier {
     return client.workspaces.first { $0.workspaceId == id }
   }
 
-  private var alertOpen: Bool { closePrompt != nil || workspaceToRename != nil }
-
-  private var asking: Binding<Bool> {
-    Binding(get: { closePrompt != nil }, set: { if !$0 { clearIfAlert() } })
+  private var alertOpen: Bool {
+    paneToClose != nil || workspaceToClose != nil || workspaceToRename != nil
   }
 
   private var renaming: Binding<Bool> {
-    Binding(get: { workspaceToRename != nil }, set: { if !$0 { clearIfAlert() } })
+    Binding(get: { workspaceToRename != nil }, set: { if !$0 { clearIfRenaming() } })
   }
 
-  private func clearIfAlert() {
-    switch action {
-    case .closePane, .closeWorkspace, .renameWorkspace: action = nil
-    default: break
-    }
+  private func clearIfRenaming() {
+    if case .renameWorkspace = action { action = nil }
   }
 
   /// A problem waits for the alert or the sheet that is up: only one can be on screen.
@@ -151,25 +137,28 @@ private struct PhoneWorkspaceActions: ViewModifier {
       set: { if !$0 { client.problem = nil } })
   }
 
-  private func carryOutAtOnce(_ next: PhoneWorkspaceAction) {
-    switch next {
-    case .closePane, .closeWorkspace: carryOut(next)
-    default: break
+  private func askToClosePane(_ paneId: String) {
+    if let question = client.closeConfirmation(forPane: paneId) {
+      paneToClose = AskedClose(id: paneId, question: question)
+    } else {
+      closePane(paneId, answered: nil)
     }
   }
 
-  private func carryOut(
-    _ next: PhoneWorkspaceAction?, answered question: CloseConfirmation? = nil
-  ) {
-    action = nil
-    switch next {
-    case .closePane(let id):
-      Task { await client.closePaneSavingEdits(id, answered: question) }
-    case .closeWorkspace(let id):
-      Task { await client.closeWorkspaceReportingFailure(id, answered: question) }
-    default:
-      break
+  private func askToCloseWorkspace(_ workspaceId: String) {
+    if let question = client.closeConfirmation(forWorkspace: workspaceId) {
+      workspaceToClose = AskedClose(id: workspaceId, question: question)
+    } else {
+      closeWorkspace(workspaceId, answered: nil)
     }
+  }
+
+  private func closePane(_ paneId: String, answered question: CloseConfirmation?) {
+    Task { await client.closePaneSavingEdits(paneId, answered: question) }
+  }
+
+  private func closeWorkspace(_ workspaceId: String, answered question: CloseConfirmation?) {
+    Task { await client.closeWorkspaceReportingFailure(workspaceId, answered: question) }
   }
 
   private func rename(_ workspace: Workspace) {
@@ -251,5 +240,26 @@ struct PhoneWorkspaceHeader: View {
       .accessibilityLabel("\(workspace.name) actions")
       .accessibilityIdentifier("workspace-actions-\(workspace.workspaceId)")
     }
+  }
+}
+
+extension View {
+  /// The question a person answers before a pane or a workspace they chose to close goes.
+  fileprivate func closeAlert(
+    _ asked: Binding<AskedClose?>, now: PendingClose?,
+    close: @escaping (String, CloseConfirmation?) -> Void
+  ) -> some View {
+    alert(
+      asked.wrappedValue?.question.title ?? "",
+      isPresented: Binding(
+        get: { asked.wrappedValue != nil }, set: { if !$0 { asked.wrappedValue = nil } }),
+      presenting: asked.wrappedValue
+    ) { shown in
+      Button("Cancel", role: .cancel) {}
+      Button(shown.question.confirmTitle, role: .destructive) { close(shown.id, shown.question) }
+    } message: {
+      Text($0.question.message)
+    }
+    .settlesClose(asked, now: now, close: close)
   }
 }
