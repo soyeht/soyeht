@@ -68,6 +68,20 @@ struct HarnessLoadStateRow: View {
   }
 }
 
+/// The retry row shown above an existing harness list when a refresh failed.
+struct HarnessRefreshFailureRow: View {
+  let client: EngineClient
+  var surface = HarnessLoadStateRow.Surface.preference
+
+  var body: some View {
+    if client.connected, !client.harnesses.isEmpty, let reason = client.loadFailure(.harnesses) {
+      HarnessLoadStateRow(
+        state: .failed(BackgroundLoad.harnesses.failureText), surface: surface, detail: reason,
+        retry: { client.refreshHarnesses() })
+    }
+  }
+}
+
 /// The Harnesses list's load states: the placeholder while the list is empty, and a retry
 /// row for each side list that failed to load while the engine is connected.
 struct HarnessListLoadRows: View {
