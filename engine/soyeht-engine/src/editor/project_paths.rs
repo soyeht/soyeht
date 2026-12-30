@@ -620,7 +620,7 @@ mod tests {
                 assert!(refused.contains("Core lock is held"), "{refused}");
             }
             assert!(sandbox.root.join("README.md").exists());
-            let accepted = accept(Accepted::WatchedFolder, || project.fingerprint(""));
+            let accepted = accept(Accepted::Replacement, || project.fingerprint(""));
             assert!(accepted.unwrap().is_some());
             assert!(project.fingerprint("").is_err(), "accepted for one walk");
         }

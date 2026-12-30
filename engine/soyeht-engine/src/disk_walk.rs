@@ -9,9 +9,6 @@ use std::{cell::Cell, io};
 /// The walks ADR 0079 accepts under the lock ("What still runs under the lock").
 #[derive(Clone, Copy)]
 pub(crate) enum Accepted {
-    /// One level of a folder the project panel shows, read again after a file event, or once a
-    /// second where the system gives no events.
-    WatchedFolder,
     /// The project's files, listed by the plan of a replacement: the buffers, the disk and the
     /// journal have to agree.
     Replacement,
