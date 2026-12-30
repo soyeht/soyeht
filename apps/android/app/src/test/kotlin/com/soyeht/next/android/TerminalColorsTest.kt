@@ -2,14 +2,24 @@ package com.soyeht.next.android
 
 import android.view.KeyCharacterMap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import com.soyeht.next.android.theme.Palettes
 import com.soyeht.next.android.theme.resolve
+import com.soyeht.next.android.ui.SOFT_INPUT_FILLER
+import com.soyeht.next.android.ui.SOFT_INPUT_LIMIT
+import com.soyeht.next.android.ui.SoftInputDiff
 import com.soyeht.next.android.ui.SoftInputKind
 import com.soyeht.next.android.ui.TerminalInput
+import com.soyeht.next.android.ui.releasesArmedControl
+import com.soyeht.next.android.ui.softBuffer
+import com.soyeht.next.android.ui.softInputDiff
 import com.soyeht.next.android.ui.softTerminalInput
 import com.soyeht.next.android.ui.terminalKeyInput
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.soyeht_android.TermColor
 import uniffi.soyeht_android.TerminalKey
@@ -122,5 +132,109 @@ class TerminalColorsTest {
         assertEquals(SoftInputKind.Enter, softTerminalInput("\n", control = false))
         assertEquals(SoftInputKind.Paste, softTerminalInput("first\nsecond", control = false))
         assertEquals(SoftInputKind.Paste, softTerminalInput("first\rsecond", control = true))
+    }
+
+    @Test
+    fun softInputDiffHandlesTypingRapidEditsBackspacesWordReplacementEmojiAndCursorMoves() {
+        val start = softBuffer()
+
+        // A single letter, then a second edit containing the first.
+        val first = softInputDiff(start, softBuffer("${SOFT_INPUT_FILLER}a"), control = false)
+        assertEquals(
+            SoftInputDiff(0, "a", SoftInputKind.Type, softBuffer("${SOFT_INPUT_FILLER}a")),
+            first,
+        )
+        val second = softInputDiff(
+            first.held,
+            softBuffer("${SOFT_INPUT_FILLER}ab"),
+            control = false,
+        )
+        assertEquals(
+            SoftInputDiff(0, "b", SoftInputKind.Type, softBuffer("${SOFT_INPUT_FILLER}ab")),
+            second,
+        )
+
+        // Backspace on typed text.
+        val back = softInputDiff(
+            second.held,
+            softBuffer("${SOFT_INPUT_FILLER}a"),
+            control = false,
+        )
+        assertEquals(
+            SoftInputDiff(1, "", null, softBuffer("${SOFT_INPUT_FILLER}a")),
+            back,
+        )
+
+        // Backspace on the filler alone sends one Backspace and restores the filler.
+        val fillerBack = softInputDiff(start, TextFieldValue("", TextRange(0)), control = false)
+        assertEquals(SoftInputDiff(1, "", null, start), fillerBack)
+
+        // A word replaced sends Backspaces first, then the replacement suffix.
+        val replaced = softInputDiff(
+            softBuffer("${SOFT_INPUT_FILLER}teh"),
+            softBuffer("${SOFT_INPUT_FILLER}the"),
+            control = false,
+        )
+        assertEquals(
+            SoftInputDiff(2, "he", SoftInputKind.Type, softBuffer("${SOFT_INPUT_FILLER}the")),
+            replaced,
+        )
+
+        // Deleting a supplementary code point (emoji above U+FFFF) sends one Backspace.
+        val emojiBack = softInputDiff(
+            softBuffer("${SOFT_INPUT_FILLER}😀"),
+            start,
+            control = false,
+        )
+        assertEquals(SoftInputDiff(1, "", null, start), emojiBack)
+
+        // Replacing an emoji sharing a high surrogate keeps surrogate pairs intact.
+        val emojiSwap = softInputDiff(
+            softBuffer("${SOFT_INPUT_FILLER}😀"),
+            softBuffer("${SOFT_INPUT_FILLER}😁"),
+            control = false,
+        )
+        assertEquals(
+            SoftInputDiff(1, "😁", SoftInputKind.Type, softBuffer("${SOFT_INPUT_FILLER}😁")),
+            emojiSwap,
+        )
+
+        // A line break, paste, or exceeding the buffer limit resets to the filler alone.
+        val enter = softInputDiff(
+            softBuffer("${SOFT_INPUT_FILLER}ls"),
+            softBuffer("${SOFT_INPUT_FILLER}ls\n"),
+            control = false,
+        )
+        assertEquals(SoftInputDiff(0, "\n", SoftInputKind.Enter, start), enter)
+
+        val paste = softInputDiff(
+            softBuffer("${SOFT_INPUT_FILLER}a"),
+            softBuffer("${SOFT_INPUT_FILLER}a1\n2"),
+            control = false,
+        )
+        assertEquals(SoftInputDiff(0, "1\n2", SoftInputKind.Paste, start), paste)
+
+        val overLimit = softInputDiff(
+            softBuffer(SOFT_INPUT_FILLER + "a".repeat(SOFT_INPUT_LIMIT - 1)),
+            softBuffer(SOFT_INPUT_FILLER + "a".repeat(SOFT_INPUT_LIMIT)),
+            control = false,
+        )
+        assertEquals(SoftInputDiff(0, "a", SoftInputKind.Type, start), overLimit)
+
+        // Moving only the cursor sends nothing and puts the cursor back at the end.
+        val cursorMoved = softInputDiff(
+            second.held,
+            second.held.copy(selection = TextRange(1)),
+            control = false,
+        )
+        assertEquals(SoftInputDiff(0, "", null, second.held), cursorMoved)
+    }
+
+    @Test
+    fun anAccentAndAnIgnoredKeyLeaveTheControlOfTheKeyRowOn() {
+        assertTrue(releasesArmedControl(TerminalInput.Press(TerminalKey.Enter, control = true)))
+        assertTrue(releasesArmedControl(TerminalInput.Type('@'.code)))
+        assertFalse(releasesArmedControl(TerminalInput.Accent('^'.code)))
+        assertFalse(releasesArmedControl(null))
     }
 }
