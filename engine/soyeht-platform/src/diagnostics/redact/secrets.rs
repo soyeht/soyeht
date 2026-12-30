@@ -123,9 +123,18 @@ pub(super) fn without_secret_fields(text: &str) -> String {
     let mut at = 0;
     // The end of the name before this one, and its last word.
     let mut before: Option<(usize, String)> = None;
-    while let Some(start) = text[at..].find(is_name_char).map(|offset| at + offset) {
+    while let Some(mut start) = text[at..].find(is_name_char).map(|offset| at + offset) {
         let end = find_from(text, start, |c| !is_name_char(c));
         at = end;
+        // The letter of an escape before the name, unless the name with it is one of a secret.
+        if super::after_escape(text[..start + 1].chars())
+            && classify(&name_words(&text[start..end]), None) == Secret::No
+        {
+            start += 1;
+            if start == end {
+                continue;
+            }
+        }
         if start < skip_to {
             continue;
         }
@@ -139,11 +148,13 @@ pub(super) fn without_secret_fields(text: &str) -> String {
         if kind == Secret::No {
             continue;
         }
-        let value_start = find_from(text, end, |c| !matches!(c, '"' | '\'' | ' ' | ':' | '='));
         let bearer = words.last().is_some_and(|word| word == "bearer");
-        let separated = text[end..value_start].contains([':', '=']);
+        let (value_start, separated, quote) = value_start(text, end, bearer);
         let span = if separated || bearer {
-            Some(value_end(text, value_start))
+            Some(match quote {
+                Some(quote) => (value_start, quoted_value_end(text, value_start, quote)),
+                None => value_end(text, value_start),
+            })
         } else if kind == Secret::Number {
             number_after(text, end)
         } else {
@@ -158,6 +169,95 @@ pub(super) fn without_secret_fields(text: &str) -> String {
     }
     out.push_str(&text[copied..]);
     out
+}
+
+/// A quote that opens a value, with the backslashes before it: none in plain text, one in JSON
+/// inside a JSON string, three in JSON inside that.
+#[derive(Clone, Copy)]
+struct Quote {
+    mark: u8,
+    slashes: usize,
+}
+
+fn slashes_at(text: &str, from: usize) -> usize {
+    let slashes = text.as_bytes()[from..].iter();
+    slashes.take_while(|byte| **byte == b'\\').count()
+}
+
+impl Quote {
+    /// How many backslashes one backslash of the text inside this quote is written as.
+    fn depth(self) -> usize {
+        2 * (self.slashes + 1)
+    }
+}
+
+/// The quote at `from`, and where the text after it starts.
+fn quote_at(text: &str, from: usize) -> Option<(Quote, usize)> {
+    let slashes = slashes_at(text, from);
+    let mark = *text.as_bytes().get(from + slashes)?;
+    let quote = Quote { mark, slashes };
+    let is_quote = matches!(mark, b'"' | b'\'') && (slashes + 1).is_power_of_two();
+    is_quote.then_some((quote, from + slashes + 1))
+}
+
+/// Whether the quote at `at` ends a text that its line opened before, as in
+/// `msg="missing password: " ok`: an odd number of the same quotes stands before it.
+fn closes_text(text: &str, at: usize, quote: Quote) -> bool {
+    let bytes = text.as_bytes();
+    let line = text[..at].rfind(['\n', '\r']).map_or(0, |index| index + 1);
+    let word = |index: usize| bytes.get(index).is_some_and(u8::is_ascii_alphanumeric);
+    let mut same = 0;
+    let mut from = line;
+    while from < at {
+        let slashes = slashes_at(text, from);
+        let mark = from + slashes;
+        // The one of `don't` is no quote.
+        let apostrophe = mark > 0 && word(mark - 1) && word(mark + 1);
+        let ends = slashes % quote.depth() == quote.slashes;
+        if mark < at && bytes[mark] == quote.mark && ends && !apostrophe {
+            same += 1;
+        }
+        from = mark + 1;
+    }
+    same % 2 == 1 && !word(at + quote.slashes + 1)
+}
+
+/// Scans between a field name and its value: the closing quote of the name, `:` or `=` with blanks
+/// around it, and the opening quote of the value. Says whether there was a `:` or a `=`.
+fn value_start(text: &str, end: usize, bearer: bool) -> (usize, bool, Option<Quote>) {
+    let named = quote_at(text, end).map_or(end, |(_, next)| next);
+    let value = find_from(text, named, |c| !matches!(c, ' ' | ':' | '='));
+    let separated = text[named..value].contains([':', '=']);
+    match quote_at(text, value).filter(|_| separated || bearer) {
+        Some((quote, next)) if closes_text(text, value, quote) => {
+            let after = |c: char| !matches!(c, '"' | '\'' | ' ' | ':' | '=');
+            (find_from(text, next, after), separated, None)
+        }
+        Some((quote, next)) => (next, separated, Some(quote)),
+        None => (value, separated, None),
+    }
+}
+
+/// The end of the quoted secret that starts at `start`: its closing quote, or the end of the line.
+fn quoted_value_end(text: &str, start: usize, quote: Quote) -> usize {
+    let bytes = text.as_bytes();
+    let mut at = start;
+    while at < bytes.len() && !matches!(bytes[at], b'\n' | b'\r') {
+        let slashes = slashes_at(text, at);
+        let mark = at + slashes;
+        if bytes.get(mark) != Some(&quote.mark) {
+            at = mark.max(at + 1);
+            continue;
+        }
+        // A quote of the value has the backslashes of one written backslash more than its own; any
+        // other number ends a text around the value.
+        match slashes % quote.depth() {
+            own if own == quote.slashes => return mark - quote.slashes,
+            inner if inner == 2 * quote.slashes + 1 => at = mark + 1,
+            _ => return at,
+        }
+    }
+    at
 }
 
 /// The value that starts at `start`, as `(start, end)`: a word, or for `Authorization: Bearer x`
@@ -286,9 +386,11 @@ fn stands_alone(chars: &[char], start: usize, length: usize) -> bool {
 }
 
 pub(super) fn without_tokens(text: &str) -> String {
-    super::replace_spans(text, |chars, index| {
-        let starts_run =
-            is_token_char(chars[index]) && (index == 0 || !is_token_char(chars[index - 1]));
+    super::replace_after_escapes(text, |chars, index| {
+        let starts_run = is_token_char(chars[index])
+            && (index == 0
+                || !is_token_char(chars[index - 1])
+                || super::after_escape(chars[..index].iter().copied()));
         starts_run.then(|| {
             let end = index
                 + chars[index..]
@@ -335,11 +437,17 @@ pub(super) fn without_emails(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find('@') {
-        let start = rest[..at]
+        let mut start = rest[..at]
             .rfind(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '_' | '-' | '+')))
             .map_or(0, |index| {
                 index + rest[index..].chars().next().map_or(1, char::len_utf8)
             });
+        if start < at
+            && rest.is_char_boundary(start + 1)
+            && super::is_escape(rest[..start + 1].chars())
+        {
+            start += 1;
+        }
         let tail = &rest[at + 1..];
         let length = tail
             .find(|c: char| !(c.is_alphanumeric() || matches!(c, '.' | '-')))
