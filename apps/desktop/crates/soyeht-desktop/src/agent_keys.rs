@@ -4,6 +4,7 @@
 use crate::{
     pane_ui::{Asked, PaneUi},
     theme::{desktop, pane_interior},
+    views::notify_after_draw,
     workbench::Workbench,
 };
 use gpui::{
@@ -243,8 +244,7 @@ pub(crate) fn after_agent_body(this: &mut Workbench, pane_id: &str, cx: &mut Con
         state.vanished.extend(dropped);
     }
     if state.drawn != state.previous {
-        let workbench = cx.entity();
-        cx.defer(move |cx| workbench.update(cx, |_, cx| cx.notify()));
+        notify_after_draw(cx);
     }
 }
 

@@ -48,9 +48,12 @@ mod menus;
 mod pane_keys;
 pub(crate) mod quit;
 #[cfg(test)]
+mod sheet_keys_tests;
+#[cfg(test)]
 mod silent_failure_tests;
 mod text_input;
 mod web;
+pub(crate) use focus::Modal;
 pub(crate) use pane_keys::{
     ClosePane, FocusDown, FocusLeft, FocusNext, FocusPrevious, FocusRight, FocusUp, OpenNewPane,
     SplitDown, SplitRight, ZoomPane, bindings as pane_key_bindings, handlers as pane_key_handlers,
@@ -133,6 +136,12 @@ pub struct Workbench {
     pub(crate) workspace_strip_keys: Option<crate::agent_keys::StripKeys>,
     /// The close-question strip currently holding focus, to restore focus when it closes.
     pub(crate) open_strip: Option<crate::agent_keys::OpenStrip>,
+    /// Focus handles for the "Trust this folder?" sheet.
+    pub(crate) trust_keys: Option<crate::views::TrustKeys>,
+    /// Focus handles for the uninstall question sheet.
+    pub(crate) uninstall_keys: Option<crate::views::UninstallKeys>,
+    /// Focus handles for the "Start with an agent" form.
+    pub(crate) start_keys: Option<crate::views::StartKeys>,
     /// The name of a workspace or pane being edited in place.
     pub(crate) rename: Option<Rename>,
     /// What each workspace's editor place keeps of its project panel.
@@ -264,6 +273,9 @@ impl Workbench {
             closing_workspace: None,
             workspace_strip_keys: None,
             open_strip: None,
+            trust_keys: None,
+            uninstall_keys: None,
+            start_keys: None,
             rename: None,
             panels: ProjectPanels::default(),
             alerts: Alerts::new(),

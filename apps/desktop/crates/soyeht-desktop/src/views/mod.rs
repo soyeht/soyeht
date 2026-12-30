@@ -73,6 +73,7 @@ mod settings;
 mod sheet;
 mod slash;
 mod start;
+pub(crate) use start::StartKeys;
 mod switch_popover;
 mod tasks;
 mod terminal_harness;
@@ -81,14 +82,16 @@ mod terminal_messages;
 mod theme_swatch;
 mod tiles;
 mod trust_prompt;
+pub(crate) use trust_prompt::TrustKeys;
 mod uninstall;
-pub(crate) use uninstall::Act as UninstallAct;
+pub(crate) use uninstall::{Act as UninstallAct, UninstallKeys};
 mod web;
 
 pub(crate) use tiles::sizing;
 pub(crate) use ui::is_turn_down;
 
 mod top_bar;
+pub(crate) use top_bar::notify_after_draw;
 mod top_bar_popup;
 mod ui;
 mod updates;
@@ -171,6 +174,7 @@ impl Render for Workbench {
             self.new_pane_enabled(),
             cx,
         );
+        let uninstall_keys = self.uninstall_keys(cx);
         let screen = root
             .relative()
             .size_full()
@@ -213,6 +217,7 @@ impl Render for Workbench {
                 &self.uninstall,
                 soyeht_client::uninstall::open_sessions(self.state.panes()),
                 (self.window.width, self.window.height),
+                &uninstall_keys,
                 crate::uninstall_ui::act,
             ))
             .children(pairing::pairing_sheet(self, cx, palette))

@@ -26,12 +26,14 @@ fn act(harness: &mut Harness, act: Act, cx: &mut Context<Harness>) {
 impl Render for Harness {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let palette = ThemeName::DEFAULT.palette();
+        let keys = UninstallKeys::new(cx);
         div().size_full().children(question(
             palette,
             cx,
             &self.state,
             self.sessions,
             (900.0, 800.0),
+            &keys,
             act,
         ))
     }

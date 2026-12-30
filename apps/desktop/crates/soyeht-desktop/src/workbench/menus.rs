@@ -2,16 +2,17 @@
 
 use super::Workbench;
 use crate::{destination::Destination, open_menu::Menu};
-use gpui::Context;
+use gpui::{Context, FocusHandle};
 use soyeht_client::{Command, Connection, new_terminal};
 use std::time::Instant;
 
 impl Workbench {
     pub(crate) fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
+        let closed = self.menus.current().cloned();
         if self.menus.toggle(menu.clone(), Instant::now()) {
             // The popup of another control is measured again.
             crate::views::menus::control_forgotten(cx);
-            self.on_menu_changed(true, cx);
+            self.on_menu_changed(closed, true, cx);
             if self.menus.is_open(&menu) {
                 match &menu {
                     Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
@@ -33,8 +34,9 @@ impl Workbench {
     }
 
     pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
+        let closed = self.menus.current().cloned();
         if self.menus.close() {
-            self.on_menu_changed(true, cx);
+            self.on_menu_changed(closed, true, cx);
             cx.notify();
         }
     }
@@ -82,7 +84,7 @@ impl Workbench {
 
     /// Drops state that belongs only to a menu once that menu is no longer open: the transient
     /// popups and secret keys of Preferences and the harness switch draft.
-    fn on_menu_changed(&mut self, restore: bool, cx: &mut Context<Self>) {
+    fn on_menu_changed(&mut self, closed: Option<Menu>, restore: bool, cx: &mut Context<Self>) {
         if !self.prefs_open() {
             self.prefs.close();
             crate::cloud_form::forget_keys(self, cx);
@@ -106,9 +108,27 @@ impl Workbench {
         if restore {
             self.menu_focus = None;
         }
+        let chip = self.start_chip_for(closed.as_ref());
         if restore && !self.menus.any_open() {
-            self.focus_pane_or_window(cx);
+            if let Some(chip) = chip.filter(|_| self.start_shown() && !self.sheet_is_modal()) {
+                self.focus_request = None;
+                self.field_request = Some(chip);
+            } else {
+                self.focus_pane_or_window(cx);
+            }
         }
+    }
+
+    /// The chip of the start form the keyboard opened `closed` from. A person who used the mouse
+    /// goes on typing in the message instead.
+    fn start_chip_for(&mut self, closed: Option<&Menu>) -> Option<FocusHandle> {
+        let keys = self.start_keys.as_mut()?;
+        let chip = match closed? {
+            Menu::StartFolder => &keys.folder,
+            Menu::StartAgent => &keys.agent,
+            _ => return None,
+        };
+        std::mem::take(&mut keys.menu_by_key).then(|| chip.clone())
     }
 
     /// A click outside the open menu closed it.
@@ -119,8 +139,9 @@ impl Workbench {
             cx.notify();
             return;
         }
+        let closed = self.menus.current().cloned();
         if self.menus.dismiss(now) {
-            self.on_menu_changed(false, cx);
+            self.on_menu_changed(closed, false, cx);
             // What was clicked may take the keyboard; the next frame gives it back if nothing did.
             self.sheet_holds_keys = true;
             cx.notify();
@@ -157,11 +178,8 @@ impl Workbench {
 }
 
 /// Menus without a field of their own take the keyboard from any pane behind them while open.
-fn takes_window_focus(menu: &Menu) -> bool {
-    !matches!(
-        menu,
-        Menu::Harness(_) | Menu::Inbox | Menu::StartFolder | Menu::StartAgent
-    )
+pub(super) fn takes_window_focus(menu: &Menu) -> bool {
+    !matches!(menu, Menu::Harness(_) | Menu::Inbox)
 }
 
 #[cfg(test)]
