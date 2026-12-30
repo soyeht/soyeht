@@ -192,15 +192,25 @@ private func firstUpdateCase() throws -> (
   #expect(updates.status == .unknown && updates.offer == nil)
 }
 
-@Test @MainActor func aFailedCheckRetriesSoonerEvenWhileKeepingAnOffer() async throws {
+/// A checker whose every check finds the first release, but for the ones `fails` names by number.
+@MainActor private func offeringChecker(
+  asked: AskedCounter, fails: @escaping @Sendable (Int) -> Bool, interval: Duration,
+  retry: Duration,
+  sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+) throws -> UpdateChecker {
   let sample = try firstUpdateCase()
-  let asked = AskedCounter()
-  let updates = UpdateChecker(
+  return UpdateChecker(
     build: updateTestBuild("0.1.0"), keys: [sample.key], preferences: MemoryPreferenceStore(),
     fetch: { _ in
       await asked.add()
-      return await asked.count == 2 ? .failure(.unreachable) : .success(sample.text)
-    }, interval: .seconds(3600), retry: .milliseconds(10), now: { sample.at })
+      return fails(await asked.count) ? .failure(.unreachable) : .success(sample.text)
+    }, interval: interval, retry: retry, now: { sample.at }, sleep: sleep)
+}
+
+@Test @MainActor func aFailedCheckRetriesSoonerEvenWhileKeepingAnOffer() async throws {
+  let asked = AskedCounter()
+  let updates = try offeringChecker(
+    asked: asked, fails: { $0 == 2 }, interval: .seconds(3600), retry: .milliseconds(10))
   await updates.checkNow()
   #expect(updates.offer?.version == "0.2.0")
   updates.start()
@@ -208,8 +218,56 @@ private func firstUpdateCase() throws -> (
   #expect(updates.offer?.version == "0.2.0")
 }
 
+@Test @MainActor func aFailedManualOrReenabledCheckRestartsTheLoopWithRetryDelay() async throws {
+  let asked = AskedCounter()
+  let sleeper = FakeSleeper()
+  let updates = try offeringChecker(
+    asked: asked, fails: { $0 > 1 }, interval: .seconds(86400), retry: .seconds(3600),
+    sleep: { try await sleeper.sleep($0) })
+  updates.start()
+  while await sleeper.delays.count < 1 { await Task.yield() }
+  #expect(await sleeper.delays == [.seconds(86400)])
+  await updates.checkNow()
+  while await sleeper.delays.count < 2 { await Task.yield() }
+  #expect(await sleeper.delays == [.seconds(86400), .seconds(3600)])
+  updates.setEnabled(false)
+  await updates.checkNow()
+  for _ in 0..<20 { await Task.yield() }
+  #expect(await asked.count == 2)
+  #expect(await sleeper.delays.count == 2)
+  updates.setEnabled(true)
+  while await sleeper.delays.count < 3 { await Task.yield() }
+  #expect(await sleeper.delays == [.seconds(86400), .seconds(3600), .seconds(3600)])
+}
+
 private actor AskedCounter {
   private(set) var addresses: [String] = []
   var count: Int { addresses.count }
   func add(_ address: String = "") { addresses.append(address) }
+}
+
+private actor FakeSleeper {
+  private(set) var delays: [Duration] = []
+  private var waiting: [UUID: CheckedContinuation<Void, any Error>] = [:]
+
+  func sleep(_ delay: Duration) async throws {
+    let id = UUID()
+    delays.append(delay)
+    try await withTaskCancellationHandler {
+      try await withCheckedThrowingContinuation {
+        (continuation: CheckedContinuation<Void, any Error>) in
+        if Task.isCancelled {
+          continuation.resume(throwing: CancellationError())
+        } else {
+          waiting[id] = continuation
+        }
+      }
+    } onCancel: {
+      Task { await self.cancel(id) }
+    }
+  }
+
+  private func cancel(_ id: UUID) {
+    waiting.removeValue(forKey: id)?.resume(throwing: CancellationError())
+  }
 }

@@ -126,9 +126,10 @@ public final class UpdateChecker {
   @ObservationIgnored private let retry: Duration
   /// The clock a manifest's expiry is read against.
   @ObservationIgnored private let now: @Sendable () -> Date
+  @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
   @ObservationIgnored private var loop: Task<Void, Never>?
   /// A check is running, whatever the switch did meanwhile: one at a time.
-  @ObservationIgnored private var inFlight = false
+  @ObservationIgnored private var inFlight: Task<Void, Never>?
   /// The failure the log last said, so a check that fails the same way each day says it once.
   @ObservationIgnored private var logged: UpdateFailure?
 
@@ -144,9 +145,11 @@ public final class UpdateChecker {
     build: UpdateBuild?, keys: [UpdatePublicKey], preferences: any ClientPreferenceStore,
     fetch: @escaping UpdateFetch, interval: Duration,
     retry: Duration = .seconds(UpdatePolicy.checkRetrySeconds),
-    now: @escaping @Sendable () -> Date = Date.init
+    now: @escaping @Sendable () -> Date = Date.init,
+    sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) {
     self.now = now
+    self.sleep = sleep
     self.build = build
     self.keys = keys
     self.preferences = preferences
@@ -173,13 +176,25 @@ public final class UpdateChecker {
   /// Starts the daily check; the first one runs at once. Calling it again does nothing.
   public func start() {
     guard loop == nil else { return }
-    let interval = interval
-    let retry = retry
+    restartLoop(checkFirst: true)
+  }
+
+  private func restartLoop(checkFirst: Bool) {
+    loop?.cancel()
+    guard enabled else {
+      loop = nil
+      return
+    }
+    let (interval, retry, sleep) = (self.interval, self.retry, self.sleep)
     loop = Task { [weak self] in
-      while self != nil {
-        await self?.checkNow()
-        guard let delay = self.map({ $0.logged == nil ? interval : retry }) else { break }
-        do { try await Task.sleep(for: delay) } catch { break }
+      var shouldCheck = checkFirst
+      while !Task.isCancelled, self != nil {
+        if shouldCheck { await self?.performCheck() }
+        shouldCheck = true
+        // Not held while it sleeps: the loop ends with its owner.
+        guard !Task.isCancelled, self?.enabled == true else { break }
+        let delay = self?.logged == nil ? interval : retry
+        do { try await sleep(delay) } catch { break }
       }
     }
   }
@@ -188,9 +203,11 @@ public final class UpdateChecker {
     self.enabled = enabled
     preferences.set(enabled, forKey: Self.enabledKey)
     if enabled {
-      if inFlight, !hasOffer { status = .checking }
-      Task { await checkNow() }
+      if inFlight != nil, !hasOffer { status = .checking }
+      restartLoop(checkFirst: true)
     } else {
+      loop?.cancel()
+      loop = nil
       status = .unknown
       logged = nil
     }
@@ -198,17 +215,41 @@ public final class UpdateChecker {
 
   /// Asks now, unless the check is off or one is already running.
   public func checkNow() async {
-    guard enabled, !inFlight else { return }
+    guard enabled, inFlight == nil else { return }
+    let hadLoop = loop != nil
+    loop?.cancel()
+    loop = nil
+    await performCheck()
+    if hadLoop, enabled, loop == nil {
+      restartLoop(checkFirst: false)
+    }
+  }
+
+  private func performCheck() async {
+    if let running = inFlight {
+      await running.value
+      return
+    }
+    guard enabled else { return }
     guard let build else {
       status = .failed(.unknownBuild)
       return
     }
-    inFlight = true
     if !hasOffer { status = .checking }
     let floor = UInt64(max(preferences.integer(forKey: Self.sequenceKey) ?? 0, 0))
-    let result = await Self.read(
-      build: build, keys: keys, floor: floor, now: UpdateCheck.seconds(now()), fetch: fetch)
-    inFlight = false
+    let (keys, now, fetch) = (self.keys, self.now, self.fetch)
+    let task = Task { @MainActor [weak self] in
+      let result = await Self.read(
+        build: build, keys: keys, floor: floor, now: UpdateCheck.seconds(now()), fetch: fetch)
+      guard let self else { return }
+      self.inFlight = nil
+      self.finish(result, floor: floor)
+    }
+    inFlight = task
+    await task.value
+  }
+
+  private func finish(_ result: Result<UpdateChecked, UpdateFailure>, floor: UInt64) {
     guard enabled else { return }
     switch result {
     case .success(let checked):

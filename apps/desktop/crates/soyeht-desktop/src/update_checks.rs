@@ -32,38 +32,45 @@ impl Workbench {
         check: impl Fn(u64) -> Result<Checked, Failure> + Send + Sync + 'static,
     ) {
         let check = Arc::new(check);
+        let first = {
+            let check = Arc::clone(&check);
+            self.start_update_check(cx, move |floor| check(floor))
+        };
+        let Some(first) = first else {
+            return;
+        };
         self.update_loop = Some(cx.spawn(async move |this, cx| {
+            let mut task = first;
             loop {
-                let Ok(task) = this.update(cx, |this, cx| {
-                    let check = Arc::clone(&check);
-                    this.start_update_check(cx, move |floor| check(floor))
-                }) else {
-                    break;
-                };
-                if let Some(task) = task {
-                    task.await;
-                }
-                let Ok(seconds) = this.update(cx, |this, _| {
-                    if this.updates.last_failed() {
-                        CHECK_RETRY_SECONDS
-                    } else {
-                        CHECK_INTERVAL_SECONDS
-                    }
+                task.await;
+                let Ok(Some(seconds)) = this.update(cx, |this, _| {
+                    this.updates
+                        .enabled()
+                        .then_some(if this.updates.last_failed() {
+                            CHECK_RETRY_SECONDS
+                        } else {
+                            CHECK_INTERVAL_SECONDS
+                        })
                 }) else {
                     break;
                 };
                 cx.background_executor()
                     .timer(Duration::from_secs(seconds))
                     .await;
+                let Ok(Some(next)) = this.update(cx, |this, cx| {
+                    let check = Arc::clone(&check);
+                    this.start_update_check(cx, move |floor| check(floor))
+                }) else {
+                    break;
+                };
+                task = next;
             }
         }));
     }
 
     /// Asks now, unless the check is off or one is already running.
     pub(crate) fn run_update_check(&mut self, cx: &mut Context<Self>) {
-        if let Some(task) = self.start_update_check(cx, update::check) {
-            task.detach();
-        }
+        self.spawn_update_loop(cx, update::check);
     }
 
     fn start_update_check(
