@@ -1,7 +1,11 @@
 package com.soyeht.next.android
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.TextRange
 import com.soyeht.next.android.eink.OutputBurst
 import com.soyeht.next.android.eink.ScreenRefresh
 import com.soyeht.next.android.eink.SharedRefresh
@@ -10,11 +14,10 @@ import com.soyeht.next.android.theme.MINIMUM_CONTRAST
 import com.soyeht.next.android.theme.Palettes
 import com.soyeht.next.android.theme.contrast
 import com.soyeht.next.android.theme.legible
+import com.soyeht.next.android.ui.caretBrush
 import com.soyeht.next.android.ui.fitTextSize
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertTrue
+import com.soyeht.next.android.ui.staticCaret
+import org.junit.Assert.*
 import org.junit.Test
 
 /** An e-ink panel that notes what it is asked. */
@@ -161,5 +164,40 @@ class EinkTest {
         // Ensuring text mode while fast mode is held does not undo fast mode.
         shared.ensureTextMode()
         assertEquals(listOf("text", "fast", "text", "full", "text", "fast"), recorder.calls)
+    }
+
+    @Test
+    fun einkDisablesBuiltInBlinkAndDrawsAStillCaretWhenFocused() {
+        val accent = Color(0xFF0055FF)
+        assertEquals(SolidColor(accent), caretBrush(eink = false, color = accent))
+        assertEquals(SolidColor(Color.Unspecified), caretBrush(eink = true, color = accent))
+
+        val rects = mapOf(
+            0 to Rect(0f, 2f, 0f, 22f),
+            3 to Rect(30f, 2f, 30f, 22f),
+            5 to Rect(100f, 2f, 100f, 22f),
+        )
+        val lookup: (Int) -> Rect = { rects.getValue(it) }
+
+        // Off e-ink, unfocused, or with a range selected: no still caret is drawn.
+        assertNull(staticCaret(false, true, TextRange(0), 5, 100f, 4f, lookup))
+        assertNull(staticCaret(true, false, TextRange(0), 5, 100f, 4f, lookup))
+        assertNull(staticCaret(true, true, TextRange(1, 3), 5, 100f, 4f, lookup))
+
+        // At column 0 the stroke is shifted inward by half its width so it is not clipped.
+        assertEquals(
+            Offset(2f, 2f) to Offset(2f, 22f),
+            staticCaret(true, true, TextRange(0), 5, 100f, 4f, lookup),
+        )
+        // Inside the field it sits at the cursor rect.
+        assertEquals(
+            Offset(30f, 2f) to Offset(30f, 22f),
+            staticCaret(true, true, TextRange(3), 5, 100f, 4f, lookup),
+        )
+        // At the right edge (and for an out-of-range offset) it clamps inside the field.
+        assertEquals(
+            Offset(98f, 2f) to Offset(98f, 22f),
+            staticCaret(true, true, TextRange(9), 5, 100f, 4f, lookup),
+        )
     }
 }

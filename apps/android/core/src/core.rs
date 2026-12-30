@@ -421,14 +421,9 @@ impl Core {
         conversation::conversation(&replica.state, &replica.answered, &pane_id)
     }
 
-    /// Asks the engine for the usage of every provider. The answer reaches `usage_gauge` through the replica.
+    /// Asks the engine for the usage of every provider. The answer reaches `usage_gauges` through the replica.
     pub fn load_usage(&self) {
         self.send(Command::LoadUsage);
-    }
-
-    /// The usage ring of an agent pane: the meter of the provider that reads its harness.
-    pub fn usage_gauge(&self, pane_id: String) -> Option<UsageGauge> {
-        usage::gauge(&lock(&self.replica).state, &pane_id)
     }
 
     /// The usage ring of every provider the engine meters: the rings of the app rail.

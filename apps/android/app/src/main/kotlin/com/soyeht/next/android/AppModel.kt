@@ -12,8 +12,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.properties.ReadWriteProperty
-import kotlin.reflect.KProperty
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import com.soyeht.next.android.ink.Handwriting
@@ -126,172 +124,32 @@ internal fun savedAccessState(result: SealedLoad): SavedAccessOutcome = when (re
 }
 
 /**
- * Per-computer state: kept across brief disconnects and process death (in [saved]), and cleared
- * together when forgetting a computer or pairing another.
+ * Where the connection is while the activity is stopped: kept for a while, then let go, so a phone
+ * in a pocket does no work for the computer. A rotation is not a stop.
  */
-internal class ComputerState(private val saved: SavedStateHandle = SavedStateHandle()) {
-    private fun <T> persisted(
-        key: String,
-        read: (Any?) -> T,
-        write: (T) -> Any? = { it },
-    ): ReadWriteProperty<Any?, T> = object : ReadWriteProperty<Any?, T> {
-        private var state by mutableStateOf(read(saved.get<Any?>(key)))
+internal class ActivityLink {
+    @Volatile
+    var stopped = false
+        private set
+    var rested = false
+        private set
 
-        override fun getValue(thisRef: Any?, property: KProperty<*>): T = state
-
-        override fun setValue(thisRef: Any?, property: KProperty<*>, value: T) {
-            state = value
-            saved[key] = write(value)
-        }
-    }
-
-    var overview: Overview? by mutableStateOf(null)
-    var rings: List<UsageGauge> by mutableStateOf(emptyList())
-    var workspaceId: String? by persisted(KEY_WORKSPACE, { it as? String })
-    var phoneWorkspaceId: String? by persisted(KEY_PHONE_WORKSPACE, { it as? String })
-    var focusedPaneId: String? by persisted(KEY_FOCUSED_PANE, { it as? String })
-    var destination: Destination by persisted(
-        KEY_DESTINATION,
-        { name -> Destination.entries.firstOrNull { it.name == name } ?: Destination.Agents },
-        { it.name },
-    )
-    var appBarOpen: Boolean by persisted(KEY_APP_BAR_OPEN, { it as? Boolean ?: true })
-    var showingSettings by mutableStateOf(false)
-    var confirmingForget by mutableStateOf(false)
-    var keyboardWithheld by mutableStateOf(false)
-    var cameraProblem: CameraProblem? by mutableStateOf(null)
-    var harnessChoices: HarnessChoices? by mutableStateOf(null)
-    var choosingHarness: String? = null
-    private val presented = LinkedHashMap<Any, Set<String>>()
-    var shown: Set<String> = emptySet()
-    var usageAsked = false
-    val data = HashMap<String, PaneData>()
-    val drafts = ComposerDrafts()
-
-    fun present(paneIds: Set<String>, owner: Any = this): Boolean {
-        if (paneIds.isEmpty()) presented.remove(owner) else presented[owner] = paneIds
-        val next = presented.values.flatten().toSet()
-        val changed = next != shown
-        shown = next
-        // When one board takes the place of another the first leaves before the second says what it
-        // shows, and the second already draws from this data.
-        if (shown.isNotEmpty()) data.keys.retainAll(shown)
-        return changed
-    }
-
-    fun selectWorkspace(id: String) {
-        if (workspaceId == id) return
-        workspaceId = id
-        phoneWorkspaceId = id
-        focusedPaneId = null
-        keyboardWithheld = false
-    }
-
-    fun keepWhenNarrow(id: String) {
-        if (workspaceId == null) workspaceId = id
-        phoneWorkspaceId = id
-    }
-
-    fun enterWorkspace(id: String?) {
-        phoneWorkspaceId = id
-        if (id != null) workspaceId = id
-        focusedPaneId = null
-        keyboardWithheld = false
-    }
-
-    fun selectDestination(next: Destination) {
-        destination = next
-        keyboardWithheld = false
-    }
-
-    /** The person chose a pane: release any withheld keyboard and report whether focus moved. */
-    fun chooseFocus(paneId: String): Boolean {
-        keyboardWithheld = false
-        return autoFocus(paneId)
-    }
-
-    /** Focus picked automatically after a board or overview change: keeps [keyboardWithheld] untouched. */
-    fun autoFocus(paneId: String): Boolean {
-        if (focusedPaneId == paneId) return false
-        focusedPaneId = paneId
+    fun stop(changingConfigurations: Boolean): Boolean {
+        if (changingConfigurations || stopped) return false
+        stopped = true
         return true
     }
 
-    fun closeSettings() {
-        showingSettings = false
-        cameraProblem = null
+    fun rest() {
+        rested = stopped
     }
 
-    fun clear() {
-        overview = null
-        rings = emptyList()
-        workspaceId = null
-        phoneWorkspaceId = null
-        focusedPaneId = null
-        destination = Destination.Agents
-        appBarOpen = true
-        closeSettings()
-        confirmingForget = false
-        keyboardWithheld = false
-        presented.clear()
-        shown = emptySet()
-        usageAsked = false
-        data.clear()
-        drafts.clearAll()
-        harnessChoices = null
-        choosingHarness = null
-    }
-
-    /**
-     * Applies a new overview snapshot, keeping workspace and pane selection while disconnected
-     * and requesting usage again after a disconnect. Returns true when usage should be loaded.
-     */
-    fun applyOverview(current: Overview): Boolean {
-        overview = current
-        val loadUsage = if (current.link != Link.Connected) {
-            usageAsked = false
-            false
-        } else if (!usageAsked) {
-            usageAsked = true
-            true
-        } else {
-            false
-        }
-        val rows = current.workspaces.flatMap { it.panes }
-        val paneIds = rows.map { it.paneId }.toSet()
-        if (current.link == Link.Connected) {
-            drafts.retain(paneIds)
-            if (workspaceId != null && current.workspaces.none { it.workspaceId == workspaceId }) {
-                workspaceId = null
-            }
-            val missingPhone = current.workspaces.none { it.workspaceId == phoneWorkspaceId }
-            if (phoneWorkspaceId != null && missingPhone) {
-                phoneWorkspaceId = null
-            }
-            val shownWorkspace = current.workspaces.firstOrNull { it.workspaceId == workspaceId }
-                ?: current.workspaces.firstOrNull()
-            // Hold the keyboard when another window closed the focused pane or moved it out of the workspace on screen.
-            val focusLost = focusedPaneId != null &&
-                (shownWorkspace == null || shownWorkspace.panes.none { it.paneId == focusedPaneId })
-            if (focusLost) {
-                focusedPaneId = null
-                keyboardWithheld = true
-            }
-        }
-        if (choosingHarness != null && rows.none { it.paneId == choosingHarness }) {
-            choosingHarness = null
-            harnessChoices = null
-        }
-        data.keys.retainAll(paneIds)
-        return loadUsage
-    }
-
-    private companion object {
-        const val KEY_WORKSPACE = "workspaceId"
-        const val KEY_PHONE_WORKSPACE = "phoneWorkspaceId"
-        const val KEY_FOCUSED_PANE = "focusedPaneId"
-        const val KEY_DESTINATION = "destination"
-        const val KEY_APP_BAR_OPEN = "appBarOpen"
+    /** The activity is back: whether the connection was let go and has to be made again. */
+    fun start(): Boolean {
+        val again = rested
+        stopped = false
+        rested = false
+        return again
     }
 }
 
@@ -340,6 +198,12 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     private val credentials = CredentialStore(application)
     private val main = Handler(Looper.getMainLooper())
     private val pending = AtomicBoolean(false)
+    private val activityLink = ActivityLink()
+    private val refreshTask = Runnable {
+        pending.set(false)
+        refresh()
+    }
+    private val restTask = Runnable(::rest)
     // Keeps pairing start, cancel, and save atomic so a late cancel never diverges screen and disk.
     private val pairingGate = PairingGate()
     private val computer = ComputerState(savedState)
@@ -445,9 +309,35 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
         val outcome = savedAccessState(credentials.load())
         accessUnreadable = outcome.unreadable
         outcome.failure?.let { pairing = Pairing.Failed(it) }
-        val credential = outcome.credential ?: return
-        paired = true
-        connect(credential)
+        val credential = outcome.credential
+        paired = credential != null
+        if (credential != null) connect(credential)
+    }
+
+    /** The activity stopped: nothing is drawn, and the connection is let go after [REST_MS]. */
+    fun pause(changingConfigurations: Boolean) {
+        if (!activityLink.stop(changingConfigurations)) return
+        main.removeCallbacks(refreshTask)
+        pending.set(false)
+        main.postDelayed(restTask, REST_MS)
+    }
+
+    private fun rest() {
+        activityLink.rest()
+        computer.pause()
+        core.use {
+            drainReturnedPrompts(it)
+            it.disconnect()
+        }
+    }
+
+    /** The activity is back: what changed is drawn, over a new connection when it was let go. */
+    fun resume() {
+        if (!activityLink.stopped) return
+        main.removeCallbacks(restTask)
+        val again = activityLink.start()
+        if (!paired) return
+        if (again) loadSavedAccess() else refresh()
     }
 
     private fun connect(credential: String) {
@@ -467,23 +357,29 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     /** At most one redraw is queued, however fast the core reports: a terminal can change a hundred times a second. */
     private fun refreshSoon() {
-        if (core.isClosed) return
+        if (core.isClosed || activityLink.stopped) return
         if (pending.compareAndSet(false, true)) {
-            main.postDelayed({
-                pending.set(false)
-                refresh()
-            }, if (eink) Eink.redrawIntervalMs.toLong() else REDRAW_MS)
+            main.postDelayed(
+                refreshTask,
+                if (eink) Eink.redrawIntervalMs.toLong() else REDRAW_MS,
+            )
+        }
+    }
+
+    private fun drainReturnedPrompts(core: Core) {
+        for (returned in core.takeReturnedPrompts()) {
+            val typed = drafts[returned.paneId]
+            val merged = returnedText(returned.text, typed.text)
+            drafts.set(returned.paneId, ComposerDrafts.withTextBefore(typed, merged))
         }
     }
 
     private fun refresh() {
+        if (activityLink.stopped) return
         core.use { core ->
-            for (returned in core.takeReturnedPrompts()) {
-                val typed = drafts[returned.paneId]
-                val merged = returnedText(returned.text, typed.text)
-                drafts.set(returned.paneId, ComposerDrafts.withTextBefore(typed, merged))
-            }
+            drainReturnedPrompts(core)
             val current = core.overview()
+            if (computer.holdWhileResuming(current)) return@use
             if (computer.applyOverview(current)) {
                 core.loadUsage()
                 // The core starts empty with each connection: it learns again where the person is.
@@ -498,7 +394,6 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
                     PaneKind.TERMINAL -> pane.terminal = core.terminal(row.paneId)
                     PaneKind.AGENT -> {
                         pane.conversation = core.conversation(row.paneId)
-                        pane.usage = core.usageGauge(row.paneId)
                         pane.composer = core.composer(row.paneId)
                     }
                     else -> Unit
@@ -641,7 +536,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
                         else -> current
                     }
                     computer.clear()
-                    connect(credential)
+                    if (!activityLink.rested) connect(credential)
                 }
             } catch (failure: CoreException.Cancelled) {
                 // The person stopped it: nothing to tell.
@@ -777,6 +672,8 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     }
 
     fun answer(paneId: String, requestId: String, optionId: String) {
+        // The question stays, to be answered once the computer is there to hear it.
+        if (overview?.link != Link.Connected) return
         core.use { it.answerPermission(paneId, requestId, optionId) } ?: return
         // The question is shown as answered at once, before the computer says anything.
         refresh()
@@ -793,5 +690,11 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     private companion object {
         const val REDRAW_MS = 16L
+
+        /**
+         * Longer than the time a request has to be answered: a message sent as the phone is put away
+         * is taken by the computer, or comes back to its field, before the connection goes.
+         */
+        const val REST_MS = 15_000L
     }
 }
