@@ -3,9 +3,9 @@ import Testing
 
 @testable import SoyehtClient
 
-private func listing(_ path: String, _ entries: [(String, Bool)], ignored: Set<String> = [])
-  -> ProjectTreeListResult
-{
+private func listing(
+  _ path: String, _ entries: [(String, Bool)], ignored: Set<String> = [], truncated: Bool = false
+) -> ProjectTreeListResult {
   ProjectTreeListResult(
     workspaceId: "workspace-1", path: path,
     entries: entries.map { name, folder in
@@ -13,7 +13,7 @@ private func listing(_ path: String, _ entries: [(String, Bool)], ignored: Set<S
         name: name, path: EditorProjectTree.join(path, name),
         kind: folder ? .directory : .file, ignored: ignored.contains(name))
     },
-    truncated: false)
+    truncated: truncated)
 }
 
 /// root: src/ (lib.rs, ui/ (view.swift)), README.md
@@ -135,4 +135,49 @@ private func paths(_ tree: EditorProjectTree) -> [String] { tree.rows.map(\.node
   #expect(tree.node(at: "src")?.creationDirectory == "src")
   #expect(tree.node(at: "src/lib.rs")?.creationDirectory == "src")
   #expect(tree.node(at: "README.md")?.creationDirectory == EditorProjectTree.root)
+}
+
+@Test func truncatedFoldersPlaceAMarkerAfterTheirLastVisibleChildAndRoot() {
+  var tree = EditorProjectTree()
+  tree.apply(listing("", [("src", true), ("README.md", false)], truncated: true))
+  tree.expand("src")
+  tree.apply(listing("src", [("ui", true), ("lib.rs", false)], truncated: true))
+  tree.expand("src/ui")
+  tree.apply(listing("src/ui", [("view.swift", false)]))
+
+  let labels = tree.displayRows.map { row -> String in
+    switch row {
+    case .entry(let entry): "\(entry.depth):\(entry.node.path)"
+    case .truncated(let directory, let depth): "\(depth):truncated(\(directory))"
+    }
+  }
+  #expect(
+    labels == [
+      "0:src",
+      "1:src/ui",
+      "2:src/ui/view.swift",
+      "1:src/lib.rs",
+      "1:truncated(src)",
+      "0:README.md",
+      "0:truncated()",
+    ])
+  #expect(paths(tree) == ["src", "src/ui", "src/ui/view.swift", "src/lib.rs", "README.md"])
+
+  tree.collapse("src")
+  #expect(
+    tree.displayRows.map(\.id) == ["src", "README.md", "/truncated/"])
+  tree.expand("src")
+  #expect(
+    tree.displayRows.map(\.id) == ["src", "README.md", "/truncated/"])
+}
+
+@Test func renameTargetKeepsSpacesAndComparesUtf8Bytes() {
+  #expect(EditorProjectTree.renameTarget(for: " a.txt ", to: " a.txt ") == nil)
+  #expect(EditorProjectTree.renameTarget(for: "dir/ a.txt ", to: " a.txt ") == nil)
+  #expect(EditorProjectTree.renameTarget(for: "dir/ a.txt ", to: "a.txt") == "dir/a.txt")
+  let nfc = "dir/caf\u{00E9}.txt"
+  let nfdName = "cafe\u{0301}.txt"
+  #expect(EditorProjectTree.renameTarget(for: nfc, to: "caf\u{00E9}.txt") == nil)
+  let renamed = EditorProjectTree.renameTarget(for: nfc, to: nfdName)
+  #expect(renamed?.utf8.elementsEqual("dir/\(nfdName)".utf8) == true)
 }

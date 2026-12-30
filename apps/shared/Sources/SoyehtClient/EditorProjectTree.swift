@@ -24,6 +24,18 @@ public struct EditorProjectTree: Equatable, Sendable {
     public var id: String { node.path }
   }
 
+  public enum DisplayRow: Identifiable, Equatable, Sendable {
+    case entry(Row)
+    case truncated(directory: String, depth: Int)
+
+    public var id: String {
+      switch self {
+      case .entry(let row): row.id
+      case .truncated(let directory, _): "/truncated/\(directory)"
+      }
+    }
+  }
+
   /// Keys the tree answers the way Zed's project panel does.
   public enum Key: Sendable {
     case up, down, left, right, first, last
@@ -31,6 +43,7 @@ public struct EditorProjectTree: Equatable, Sendable {
 
   /// The empty path names the workspace root.
   public static let root = ""
+  public static let truncatedMessage = "Only the first entries are shown."
 
   public private(set) var children: [String: [Node]] = [:]
   public private(set) var expanded: Set<String> = [root]
@@ -40,19 +53,29 @@ public struct EditorProjectTree: Equatable, Sendable {
 
   public init() {}
 
-  /// Visible rows in display order: each expanded, listed folder's children
-  /// follow it, one level deeper.
-  public var rows: [Row] {
-    var rows: [Row] = []
+  /// Visible rows in display order, with a trailing marker after each truncated folder.
+  public var displayRows: [DisplayRow] {
+    var result: [DisplayRow] = []
     func visit(_ directory: String, depth: Int) {
       for node in children[directory] ?? [] {
         let open = node.isDirectory && expanded.contains(node.path)
-        rows.append(Row(node: node, depth: depth, expanded: open))
+        result.append(.entry(Row(node: node, depth: depth, expanded: open)))
         if open { visit(node.path, depth: depth + 1) }
+      }
+      if truncated.contains(directory) {
+        result.append(.truncated(directory: directory, depth: depth))
       }
     }
     visit(Self.root, depth: 0)
-    return rows
+    return result
+  }
+
+  /// Visible entry rows in display order: each expanded, listed folder's children
+  /// follow it, one level deeper.
+  public var rows: [Row] {
+    displayRows.compactMap {
+      if case .entry(let row) = $0 { row } else { nil }
+    }
   }
 
   /// Folders whose listing is on screen; the client watches exactly these.
@@ -108,6 +131,7 @@ public struct EditorProjectTree: Equatable, Sendable {
     expanded.remove(directory)
     let prefix = directory + "/"
     children = children.filter { $0.key != directory && !$0.key.hasPrefix(prefix) }
+    truncated = truncated.filter { $0 != directory && !$0.hasPrefix(prefix) }
   }
 
   @discardableResult
@@ -198,6 +222,13 @@ public struct EditorProjectTree: Equatable, Sendable {
     directory.isEmpty ? name : "\(directory)/\(name)"
   }
 
+  /// Where `path` goes when it is renamed to `name` as typed, or nil when it already has that name.
+  /// Names are compared by their bytes: two forms of one accented letter are two names on a disk.
+  public static func renameTarget(for path: String, to name: String) -> String? {
+    let target = join(parent(of: path), name)
+    return target.utf8.elementsEqual(path.utf8) ? nil : target
+  }
+
   /// The folder new entries go into: the selected folder, or the folder of the
   /// selected file, or the root.
   public var creationDirectory: String {
@@ -220,6 +251,7 @@ public struct EditorProjectTree: Equatable, Sendable {
     let prefix = path + "/"
     expanded = expanded.filter { $0 != path && !$0.hasPrefix(prefix) }
     children = children.filter { $0.key != path && !$0.key.hasPrefix(prefix) }
+    truncated = truncated.filter { $0 != path && !$0.hasPrefix(prefix) }
     if let selection, selection == path || selection.hasPrefix(prefix) { self.selection = nil }
   }
 }
