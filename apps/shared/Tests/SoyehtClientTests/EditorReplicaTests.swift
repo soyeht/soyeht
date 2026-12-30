@@ -160,6 +160,48 @@ import Testing
   #expect(client.editorNavigationTarget == nil)
 }
 
+/// The engine tells of the parts that are left before it answers the rejection.
+@MainActor @Test func rejectingOnePartOfAnAgentsChangeKeepsTheOthers() async throws {
+  let engine = FakeFileEngine(lines: ["one", "two"])
+  engine.revision = 9
+  try await engine.open()
+  try engine.review(["first", "second"], at: 9)
+  let answer = try #require(engine.client.requestStub)
+  engine.client.requestStub = { method, params in
+    guard method == .editorReviewReject else { return try await answer(method, params) }
+    engine.revision = 10
+    try engine.review(["second"], at: 10)
+    return try .encoded(EditorReviewResult(file: engine.document, hunkId: "first"))
+  }
+
+  _ = try await engine.client.rejectEditorReview(
+    fileId: "file-1", hunkId: "first", baseRevision: "9")
+  #expect(engine.view?.file.revision == "10")
+  #expect(engine.reviewed == ["second"])
+
+  try engine.review(["first"], at: 9)
+  #expect(engine.reviewed == ["second"])
+}
+
+@MainActor @Test func aPartSettledOnAnotherDeviceLeavesTheScreenWhenItIsAnswered() async throws {
+  let engine = FakeFileEngine(lines: ["one", "two"])
+  try await engine.open()
+  try engine.review(["first", "second"], at: 1)
+  let answer = try #require(engine.client.requestStub)
+  engine.client.requestStub = { method, params in
+    guard method == .editorReviewAccept else { return try await answer(method, params) }
+    throw ClientFailure.remote(ErrorKind.not_found.rawValue, "Agent review not found")
+  }
+
+  for left in [["second"], nil] {
+    await #expect(throws: ClientFailure.self) {
+      _ = try await engine.client.acceptEditorReview(
+        fileId: "file-1", hunkId: left == nil ? "second" : "first", baseRevision: "1")
+    }
+    #expect(engine.reviewed == left)
+  }
+}
+
 private func editorPane() -> Pane {
   Pane(
     paneId: "editor-pane", workspaceId: "workspace-1", name: "main.swift", cwd: "/repo",
