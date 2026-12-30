@@ -14,12 +14,14 @@ private struct UninstallSheetHost: ViewModifier {
       isPresented: Binding(
         get: { uninstall.isPresented }, set: { if !$0 { uninstall.cancel() } })
     ) {
-      UninstallSheetView(
-        uninstall: uninstall, openSessions: AppUninstall.openSessions(client.panes),
-        leaving: { await machines.leavePairedMachines() }
-      )
-      .padding(MacTheme.Space.x18)
-      .macSheetSurface(.uninstall)
+      MacSheetSurface(kind: .uninstall) { plan in
+        UninstallSheetView(
+          uninstall: uninstall, openSessions: AppUninstall.openSessions(client.panes),
+          heightLimit: plan.heightLimit,
+          leaving: { await machines.leavePairedMachines() }
+        )
+      }
+      .background(MacTheme.face)
       .accessibilityElement(children: .contain)
       .accessibilityIdentifier("uninstall-sheet")
     }
