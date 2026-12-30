@@ -1,6 +1,6 @@
 //! Shared agent-close preparation used by both `pane.close` and `workspace.close`.
 
-use super::{AgentPersistence, Changes, failures, reset, state::State};
+use super::{AgentPersistence, Changes, early_rows::EarlyRows, failures, reset, state::State};
 use crate::{
     core::Core,
     errors::{self, Result},
@@ -9,7 +9,7 @@ use crate::{
 use serde_json::{Value, json};
 use soyeht_protocol::{PaneState, PromptItem, TurnStopReason};
 use soyeht_store::database::Change;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 pub(crate) struct PreparedAgentClose {
     pub(crate) saved: StoredPane,
@@ -79,6 +79,7 @@ pub(crate) fn prepare(
     reset::end_active_turn(pane, &mut state, &mut changes, TurnStopReason::Cancelled)?;
     state.release_held_updates();
     state.phase = super::state::Phase::Faulted;
+    drop_closed_state(&mut state);
     saved.pane.state = PaneState::Dead;
     saved.pane.phrase = "Agent pane closed".into();
     saved.pane.agent = Some(state.public(core.now_ms()));
@@ -141,4 +142,18 @@ pub(crate) fn finish_with_workspace(
             .map(crate::panes::PaneProcess::Unrecorded),
     );
     (processes, failure)
+}
+
+/// Drops runtime state a closed agent can never serve again while keeping the metadata and
+/// terminal process keys still read by catalog lookups and supervisor reconciliation.
+fn drop_closed_state(state: &mut State) {
+    for terminal in state.terminals.values_mut() {
+        terminal.bytes = String::new();
+    }
+    state.commands = Vec::new();
+    state.queue = VecDeque::new();
+    state.carried = Vec::new();
+    state.subagents = BTreeMap::new();
+    state.early_rows = EarlyRows::default();
+    state.folded_waits = VecDeque::new();
 }

@@ -255,3 +255,47 @@ fn an_unchecked_harness_is_not_listed_for_a_new_pane_but_still_resolves_for_a_bo
     assert_eq!(all.len(), registry::builtin_entries().unwrap().len() + 1);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn closed_agent_phase_does_not_mark_harness_setup_failed_while_keeping_options() {
+    let (mut core, root) = crate::test_panes::core_with_agent(&[]);
+    let launch = crate::test_panes::ready_agent_state().launch;
+    registry::create_custom(&root, launch.clone()).unwrap();
+    let entry = registry::listed_entries(&root)
+        .unwrap()
+        .into_iter()
+        .find(|entry| entry.launch.id == "test")
+        .unwrap();
+    let agent = core.agents.get_mut("agent").unwrap();
+    agent.state.phase = Phase::Faulted;
+    agent.state.options = soyeht_acp::config::Options::from_response(&json!({"configOptions":[{
+        "id":"model","name":"Model","category":"model","type":"select","currentValue":"m1",
+        "options":[{"value":"m1","name":"M1"}]
+    }]}))
+    .unwrap();
+    core.panes.get_mut("agent").unwrap().stored.closed = true;
+
+    let prepared = PreparedHarness {
+        entry: entry.clone(),
+        resolved: Some(launch.clone()),
+        prepared: Some((launch, "digest".into())),
+        installed_without_success: true,
+        installed_with_success: true,
+        starts_in_terminal: false,
+    };
+    let item = harness_info(&core, prepared, false).unwrap();
+    assert_eq!(item["setupState"], json!(HarnessSetupState::NotChecked));
+    assert_eq!(item["setupReason"], json!(HarnessSetupReason::NeverStarted));
+    assert_eq!(item["options"].as_array().unwrap().len(), 1);
+
+    let probe = SetupProbe {
+        entry,
+        resolved: true,
+        installed: (true, true),
+    };
+    assert_eq!(
+        core.setup_state_of(&probe).unwrap(),
+        HarnessSetupState::NotChecked
+    );
+    crate::test_paths::remove_after(core, root);
+}
