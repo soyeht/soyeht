@@ -9,8 +9,8 @@ use crate::{
     theme::{Palette, pane_interior},
 };
 use gpui::{
-    App, ClickEvent, ClipboardItem, Div, InteractiveElement, IntoElement, ParentElement,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
+    App, ClickEvent, ClipboardItem, Div, Entity, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Task, Window,
 };
 use soyeht_protocol::client_policy::{COPIED_CODE, COPIED_FEEDBACK_MS};
 use std::time::Duration;
@@ -28,10 +28,28 @@ struct CopyButton {
     palette: &'static Palette,
 }
 
+/// Puts `text` on the clipboard and holds the check mark until the newest timer ends.
+fn trigger_copy(copied: &Entity<Option<Task<()>>>, text: String, cx: &mut App) {
+    cx.write_to_clipboard(ClipboardItem::new_string(text));
+    let weak = copied.downgrade();
+    let timer = cx.spawn(async move |cx| {
+        cx.background_executor().timer(COPIED_FOR).await;
+        // ignored: once the window is gone nobody waits for the check.
+        let _ = weak.update(cx, |state, cx| {
+            *state = None;
+            cx.notify();
+        });
+    });
+    copied.update(cx, |state, cx| {
+        *state = Some(timer);
+        cx.notify();
+    });
+}
+
 impl RenderOnce for CopyButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let copied = window.use_keyed_state(self.key.clone(), cx, |_, _| false);
-        let done = *copied.read(cx);
+        let copied = window.use_keyed_state(self.key.clone(), cx, |_, _| None::<Task<()>>);
+        let done = copied.read(cx).is_some();
         let (glyph, tip, color) = if done {
             (Icon::Check, COPIED_CODE, self.palette.success())
         } else {
@@ -40,21 +58,7 @@ impl RenderOnce for CopyButton {
         let text = self.text;
         icon_button(id("copy", &self.key), glyph, color, tip, self.palette).on_click(
             move |_: &ClickEvent, _, cx: &mut App| {
-                cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
-                copied.update(cx, |state, cx| {
-                    *state = true;
-                    cx.notify();
-                });
-                let copied = copied.clone();
-                cx.spawn(async move |cx| {
-                    cx.background_executor().timer(COPIED_FOR).await;
-                    // Once the window is gone the update fails, and nobody waits for the check.
-                    copied.update(cx, |state, cx| {
-                        *state = false;
-                        cx.notify();
-                    })
-                })
-                .detach();
+                trigger_copy(&copied, text.to_string(), cx);
             },
         )
     }
@@ -89,4 +93,29 @@ pub(super) fn copyable(
             .group_hover(group, |style| style.opacity(1.0))
             .child(button),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext, TestAppContext};
+
+    #[gpui::test]
+    fn second_copy_extends_check_past_first_timer(cx: &mut TestAppContext) {
+        let copied = cx.new(|_| None::<Task<()>>);
+        let step = COPIED_FOR / 2;
+        let checked_after = |cx: &mut TestAppContext, time| {
+            cx.executor().advance_clock(time);
+            cx.run_until_parked();
+            copied.read_with(cx, |state, _| state.is_some())
+        };
+
+        cx.update(|cx| trigger_copy(&copied, "first".into(), cx));
+        assert!(checked_after(cx, step));
+        cx.update(|cx| trigger_copy(&copied, "second".into(), cx));
+        assert!(checked_after(cx, step + Duration::from_millis(20)));
+        let text = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(text.as_deref(), Some("second"));
+        assert!(!checked_after(cx, step));
+    }
 }

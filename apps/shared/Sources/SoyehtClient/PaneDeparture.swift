@@ -73,8 +73,7 @@ extension EngineClient {
     guard let workspaceId else { return }
     closedWorkspaceIds.insert(workspaceId)
     paneLayouts.remove(workspaceId: workspaceId)
-    editorWorkspace.refusals[workspaceId] = nil
-    editorWorkspace.missingFolders.remove(workspaceId)
+    editorWorkspace.forget(workspaceId)
     projectTrust.forget(workspaceId)
     avatars.forget(workspaceId)
     workspaceReturns.forget(workspaceId: workspaceId)
@@ -96,6 +95,7 @@ extension EngineClient {
   func retainSnapshot(workspaceIds: Set<String>, paneIds: Set<String>) {
     paneStore.retainWorkspaces(workspaceIds)
     attentionTracker.retainWorkspaces(workspaceIds)
+    editorWorkspace.retainOnly(workspaceIds)
     slashSources.retainOnly(workspaceIds: workspaceIds, paneIds: paneIds)
     for key in taskCommentDrafts.keys where !workspaceIds.contains(key.workspaceId) {
       taskCommentDrafts.removeValue(forKey: key)
@@ -122,6 +122,7 @@ extension EngineClient {
       editorWorkspace.refusals[closing.workspaceId] = nil
     }
     drafts.discard(paneId)
+    paneFaces.forget(paneId)
     discardTerminalPane(paneId)
     // Only a pane that is gone ends its input: a view going away (a tab or workspace switch)
     // does not cut off a paste that is still on its way.

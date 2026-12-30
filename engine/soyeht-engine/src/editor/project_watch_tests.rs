@@ -9,9 +9,11 @@
 
 use super::{
     project_paths::ProjectRoot,
-    project_watch::{Plan, Source, prepare_watch},
+    project_watch::{Plan, Source, WATCH_WORK, prepare_watch},
     test_fixture::EditorFixture,
+    test_support::Gate,
 };
+use crate::{hooks::Hooks, offload::Background};
 use notify::{
     Event, EventKind,
     event::{CreateKind, DataChange, Flag, ModifyKind, RemoveKind, RenameMode},
@@ -19,7 +21,11 @@ use notify::{
 use serde_json::{Value, json};
 use std::{
     fs,
-    sync::mpsc::{self, Sender},
+    sync::{
+        Arc,
+        mpsc::{self, Sender},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -501,4 +507,150 @@ async fn real_file_events_reach_the_engine() {
         told = fixture.notifications().await;
     }
     assert_eq!(told, changed(&workspace_id, &["src"]));
+}
+
+struct WatchGate(Arc<Gate>);
+
+impl Hooks for WatchGate {
+    fn before_disk_work(&self, work: &str) {
+        if work == WATCH_WORK {
+            self.0.pass();
+        }
+    }
+}
+
+impl Followed {
+    /// Watches `src` with every read of the folders held at the gate.
+    async fn gated() -> (Self, Arc<Gate>) {
+        let mut followed = Self::watching(&["src"]).await;
+        let gate = Arc::new(Gate::default());
+        gate.arm();
+        followed.fixture.core.hooks = Arc::new(WatchGate(Arc::clone(&gate)));
+        followed.fixture.core.background = Background::default();
+        (followed, gate)
+    }
+
+    /// Makes a file on the disk, with its event.
+    fn create(&self, relative: &str) {
+        fs::write(self.fixture.project().join(relative), "").unwrap();
+        self.emit(CREATED, &[relative]);
+    }
+
+    /// Takes the events, and reads the folders once they are quiet.
+    fn settle(&mut self) {
+        self.step(0);
+        self.step(TURN_MS);
+    }
+}
+
+fn wait_for_background(followed: &mut Followed, predicate: impl Fn(&Followed) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !predicate(followed) {
+        assert!(Instant::now() < deadline, "background watch job timed out");
+        followed.fixture.core.apply_background();
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+async fn told_by_the_end_of_the_job(followed: &mut Followed) -> Vec<Value> {
+    wait_for_background(followed, |f| {
+        f.fixture.core.background.alone_jobs().next().is_none()
+    });
+    followed.fixture.notifications().await
+}
+
+#[tokio::test]
+async fn watched_folder_reads_run_off_lock_one_at_a_time_and_queue_new_changes() {
+    let (mut followed, gate) = Followed::gated().await;
+    let workspace_id = followed.workspace_id.clone();
+
+    followed.create("src/first.rs");
+    {
+        let _held = soyeht_process::forbid("Core");
+        followed.settle();
+    }
+    gate.wait_for_visitors(1);
+
+    // A change arriving while the job runs starts no second job yet.
+    followed.create("src/second.rs");
+    followed.settle();
+    assert_eq!(gate.visitors(), 1);
+
+    gate.release();
+    let reads_before = followed.fixture.core.project_watches.reads();
+    wait_for_background(&mut followed, |f| {
+        f.fixture.core.project_watches.reads() > reads_before
+    });
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &["src"])
+    );
+
+    // The queued change runs in one follow-up job on the next turn.
+    fs::write(followed.fixture.project().join("src/third.rs"), "").unwrap();
+    let reads_after_first = followed.fixture.core.project_watches.reads();
+    followed.step(0);
+    wait_for_background(&mut followed, |f| {
+        f.fixture.core.project_watches.reads() > reads_after_first
+    });
+    assert_eq!(gate.visitors(), 2);
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &["src"])
+    );
+}
+
+#[tokio::test]
+async fn an_ended_or_replaced_watch_publishes_nothing_stale_from_an_in_flight_job() {
+    let (mut followed, gate) = Followed::gated().await;
+
+    // Ending a watch while its job runs publishes nothing.
+    followed.create("src/a.rs");
+    followed.settle();
+    gate.wait_for_visitors(1);
+    followed.watch(&[]).await;
+    gate.release();
+    assert!(told_by_the_end_of_the_job(&mut followed).await.is_empty());
+
+    // Replacing a watch while its job runs publishes nothing stale from the older job.
+    followed.watch(&["src"]).await;
+    gate.hold_again();
+    followed.create("src/b.rs");
+    followed.settle();
+    gate.wait_for_visitors(2);
+    fs::write(followed.fixture.project().join("src/c.rs"), "").unwrap();
+    followed.watch(&["src"]).await;
+    fs::remove_file(followed.fixture.project().join("src/c.rs")).unwrap();
+    gate.release();
+    assert!(told_by_the_end_of_the_job(&mut followed).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_read_is_made_again_and_a_lost_project_ends_only_the_watches_of_its_job() {
+    let mut followed = Followed::watching(&["src"]).await;
+    let workspace_id = followed.workspace_id.clone();
+    let apply = |followed: &mut Followed, started_at, result| {
+        let core = &mut followed.fixture.core;
+        core.apply_folder_fingerprints(&workspace_id, started_at, None, result)
+    };
+
+    fs::write(followed.fixture.project().join("src/a.rs"), "").unwrap();
+    let failed = Err(crate::errors::internal("the disk did not answer"));
+    assert!(apply(&mut followed, u64::MAX, failed).is_err());
+    assert_eq!(followed.changes().await, changed(&workspace_id, &["src"]));
+
+    apply(&mut followed, 0, Ok(None)).unwrap();
+    followed.create("src/b.rs");
+    assert_eq!(followed.changes().await, changed(&workspace_id, &["src"]));
+
+    followed.emit(CREATED, &["src/b.rs"]);
+    followed.step(0);
+    apply(&mut followed, u64::MAX, Ok(None)).unwrap();
+    followed.step(TURN_MS);
+    let watches = &followed.fixture.core.project_watches;
+    assert_eq!(
+        watches.next_due_ms(),
+        None,
+        "the tick has nothing to wait for"
+    );
 }

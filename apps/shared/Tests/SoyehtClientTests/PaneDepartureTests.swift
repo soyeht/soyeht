@@ -1,3 +1,4 @@
+import Observation
 import SoyehtProtocol
 import Testing
 
@@ -169,4 +170,33 @@ private let notFound = ClientFailure.remote(ErrorKind.not_found.rawValue, "Pane 
   client.resize(paneId: "a", cols: 80, rows: 24)
   try await waitUntil { client.problem == "Engine failed" }
   #expect(client.panes.map(\.paneId) == ["a"])
+}
+
+@MainActor @Test func missingPanesLeaveNoEmptyBoxesAndAreObservedWhenTheyArrive() {
+  let store = PaneStore()
+  store.update("gone") { $0.name = "changed" }
+  store.remove("gone")
+  #expect(store.boxes.isEmpty && store.outlineBoxes.isEmpty)
+
+  final class Flag: @unchecked Sendable { var hit = false }
+  let paneNotified = Flag()
+  let outlineNotified = Flag()
+  withObservationTracking {
+    #expect(store.pane("soon") == nil)
+  } onChange: {
+    paneNotified.hit = true
+  }
+  withObservationTracking {
+    #expect(store.outline(of: "soon") == nil)
+  } onChange: {
+    outlineNotified.hit = true
+  }
+  #expect(store.boxes.isEmpty && store.outlineBoxes.isEmpty)
+
+  store.upsert(agentPane("soon"))
+  #expect(paneNotified.hit && outlineNotified.hit)
+  #expect(store.pane("soon")?.paneId == "soon" && store.outline(of: "soon")?.paneId == "soon")
+
+  store.replaceAll([agentPane("other")])
+  #expect(Set(store.boxes.keys) == ["other"] && store.outlineBoxes.isEmpty)
 }

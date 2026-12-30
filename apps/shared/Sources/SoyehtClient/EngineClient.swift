@@ -163,6 +163,7 @@ public final class EngineClient {
   public internal(set) var machineName: String?
   public internal(set) var remote = RemoteMachineState()
   public internal(set) var drafts: AgentPromptDrafts = .shared
+  @ObservationIgnored var paneFaces: PaneFaceStore = .shared
   public internal(set) var engineCapabilities: Set<String> = []
   /// What the engine offered when it last greeted this client, kept when the connection drops;
   /// none while it has not answered.
@@ -350,6 +351,7 @@ public final class EngineClient {
       terminalMessageCalls = [:]
       workspaces = []
       paneLayouts.removeAll()
+      editorWorkspace.retainOnly([])
       agentPanes.removeAll()
       messageFlows.removeAll()
       agentWebDrafts = [:]
@@ -628,6 +630,7 @@ public final class EngineClient {
     self.devices = try (sections["devices"] ?? []).map { try $0.decoded(Device.self) }.filter {
       !$0.revoked
     }
+    let previousPaneIds = Set(paneStore.allUntracked.map(\.paneId))
     self.panes = panes
     closedPaneIds.removeAll()
     closedWorkspaceIds.removeAll()
@@ -663,6 +666,9 @@ public final class EngineClient {
     try openMoves.load(sections)
     applyWebSnapshot(panes: panes)
     drafts.retainOnly(paneIds)
+    for paneId in previousPaneIds where !paneIds.contains(paneId) {
+      paneFaces.forget(paneId)
+    }
     pairRequests = requests
     cursor = UInt64(result.cursor)!
     settleWindowWorkspace(previousOrder: previousOrder, engineFocus: result.focus?.paneId)

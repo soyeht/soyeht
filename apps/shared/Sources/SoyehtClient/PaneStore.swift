@@ -62,10 +62,10 @@ final class PaneStore {
   /// The whole list. Kept apart from the property that readers follow, so making a box or a slice
   /// inside a view does not make that view follow every pane.
   @ObservationIgnored private var list: [Pane] = []
-  @ObservationIgnored private var boxes: [String: PaneBox] = [:]
+  @ObservationIgnored private(set) var boxes: [String: PaneBox] = [:]
   @ObservationIgnored private var byWorkspace: [String: PaneSlice] = [:]
   @ObservationIgnored private var byMode: [PaneMode: PaneSlice] = [:]
-  @ObservationIgnored private var outlineBoxes: [String: PaneOutlineBox] = [:]
+  @ObservationIgnored private(set) var outlineBoxes: [String: PaneOutlineBox] = [:]
   @ObservationIgnored private var outlines: [String: OutlineSlice] = [:]
   /// Told before one pane is replaced, with what it was and what it becomes. A snapshot, which
   /// replaces every pane, is not told here: it is existing state and no change anybody saw.
@@ -88,7 +88,9 @@ final class PaneStore {
 
   func pane(_ paneId: String?) -> Pane? {
     guard let paneId else { return nil }
-    return box(paneId).pane
+    if let box = boxes[paneId] { return box.pane }
+    access(keyPath: \.all)
+    return nil
   }
 
   func panes(in workspaceId: String) -> [Pane] {
@@ -103,8 +105,12 @@ final class PaneStore {
   func outline(of paneId: String?) -> PaneOutline? {
     guard let paneId else { return nil }
     if let box = outlineBoxes[paneId] { return box.value }
+    guard let pane = list.first(where: { $0.paneId == paneId }) else {
+      access(keyPath: \.all)
+      return nil
+    }
     let box = PaneOutlineBox()
-    box.value = list.first { $0.paneId == paneId }.map(PaneOutline.init)
+    box.value = PaneOutline(pane)
     outlineBoxes[paneId] = box
     return box.value
   }
@@ -121,14 +127,15 @@ final class PaneStore {
 
   /// Every pane replaced: all readers are told.
   func replaceAll(_ panes: [Pane]) {
-    let before = list
     setAll(panes)
     let ids = Set(panes.map(\.paneId))
     for pane in panes {
       box(pane.paneId).pane = pane
       setOutline(of: pane)
     }
-    for gone in before where !ids.contains(gone.paneId) { forget(gone.paneId) }
+    for paneId in Set(boxes.keys).union(outlineBoxes.keys) where !ids.contains(paneId) {
+      forget(paneId)
+    }
     for (workspaceId, slice) in byWorkspace {
       slice.panes = panes.filter { $0.workspaceId == workspaceId }
     }
@@ -159,13 +166,13 @@ final class PaneStore {
 
   /// One pane changed in place; nothing happens for a pane the client does not hold.
   func update(_ paneId: String, _ change: (inout Pane) -> Void) {
-    guard var pane = box(paneId).pane else { return }
+    guard var pane = list.first(where: { $0.paneId == paneId }) else { return }
     change(&pane)
     upsert(pane)
   }
 
   func remove(_ paneId: String) {
-    guard let removed = box(paneId).pane else { return }
+    guard let removed = list.first(where: { $0.paneId == paneId }) else { return }
     setAll(list.filter { $0.paneId != paneId })
     forget(paneId)
     refreshSlices(for: removed)
