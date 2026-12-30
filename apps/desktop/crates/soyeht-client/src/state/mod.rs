@@ -540,7 +540,6 @@ impl State {
         let open = |ws: &str| self.workspaces.iter().any(|w| w.workspace_id == ws);
         self.race_closing.retain(|(ws, _), _| open(ws));
         self.confirmed_layouts.retain(|ws, _| open(ws));
-        self.skills.retain(|ws, _| ws.is_empty() || open(ws));
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
         self.forget_unlisted_returns();

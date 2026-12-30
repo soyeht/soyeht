@@ -489,9 +489,9 @@ mod tests {
     }
 
     #[test]
-    fn adopt_prunes_closed_workspace_skills_layouts_and_editor_maps() {
+    fn adopt_prunes_the_layouts_and_editor_maps_of_a_closed_workspace() {
         use crate::editor::{EditorEvent, Failure, refusal::Refusal};
-        use soyeht_protocol::{EditorTabsListResult, FileDocument, SkillsListResult};
+        use soyeht_protocol::{EditorTabsListResult, FileDocument};
 
         let doc = |file: &str, pane_id: &str, ws: &str| -> FileDocument {
             serde_json::from_value(json!({
@@ -501,9 +501,6 @@ mod tests {
                 "conflicted": false, "watching": true
             }))
             .unwrap()
-        };
-        let empty_skills = || -> SkillsListResult {
-            serde_json::from_value(json!({"items": [], "userDirectory": "skills"})).unwrap()
         };
         let tabs_event = |ws: &str, pane_id: &str, file_id: &str| {
             let tabs: EditorTabsListResult = serde_json::from_value(json!({
@@ -529,15 +526,7 @@ mod tests {
             files: vec![doc("f1", "e1", "keep"), doc("f2", "e2", "gone")],
             ..Snapshot::default()
         }));
-        state.apply(Event::Skills {
-            workspace_id: None,
-            listing: empty_skills(),
-        });
         for (ws, pane_id, file_id) in [("keep", "e1", "f1"), ("gone", "e2", "f2")] {
-            state.apply(Event::Skills {
-                workspace_id: Some(ws.into()),
-                listing: empty_skills(),
-            });
             state.apply(tabs_event(ws, pane_id, file_id));
             state.focus_pane(pane_id);
             state.apply(refused_event(ws));
@@ -557,8 +546,6 @@ mod tests {
             files: vec![doc("f1", "e1", "keep")],
             ..Snapshot::default()
         }));
-        assert!(state.skills.contains_key("") && state.skills.contains_key("keep"));
-        assert!(!state.skills.contains_key("gone"));
         assert!(state.confirmed_layouts.contains_key("keep"));
         assert!(!state.confirmed_layouts.contains_key("gone"));
         assert_eq!(
