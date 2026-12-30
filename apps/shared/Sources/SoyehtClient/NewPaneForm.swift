@@ -140,6 +140,8 @@ public struct NewPaneForm: Equatable, Sendable {
   }
 
   public static let creatingText = "Creating…"
+  /// Switches the Mac new-pane form between terminal and agent.
+  public static let modeSwitchShortcut = EditorShortcut(key: "m", shift: true)
 
   /// What the form says while it cannot create the pane, or `nil` when it can: Return and the send
   /// button answer with these words, never with nothing.

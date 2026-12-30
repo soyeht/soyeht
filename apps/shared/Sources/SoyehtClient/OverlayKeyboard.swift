@@ -68,6 +68,18 @@
     }
   }
 
+  extension NSEvent {
+    /// Whether this event is an auto-repeated Return or Enter key press.
+    @MainActor public var isRepeatedReturn: Bool {
+      type == .keyDown && isARepeat && OverlayKeyboardView.isReturn(self)
+    }
+
+    /// Whether the application's current event is an auto-repeated Return or Enter key press.
+    @MainActor public static var currentIsRepeatedReturn: Bool {
+      NSApp.currentEvent?.isRepeatedReturn == true
+    }
+  }
+
   extension NSWindow {
     /// Whether a key of this window may reach a pane of it. A window without overlays has no rule.
     var panesTakeKeys: Bool {

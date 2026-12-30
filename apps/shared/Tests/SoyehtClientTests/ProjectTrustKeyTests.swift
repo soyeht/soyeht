@@ -24,6 +24,22 @@
       #expect(pressed == 1)
     }
 
+    @Test func autoRepeatedReturnIsRecognizedAndFreshOrOtherKeysAreNot() throws {
+      func key(_ type: NSEvent.EventType, code: UInt16, repeat isRepeat: Bool) throws -> NSEvent {
+        try #require(
+          NSEvent.keyEvent(
+            with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+            context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
+            isARepeat: isRepeat, keyCode: code))
+      }
+      #expect(try key(.keyDown, code: 36, repeat: true).isRepeatedReturn)
+      #expect(try key(.keyDown, code: 76, repeat: true).isRepeatedReturn)
+      #expect(try !key(.keyDown, code: 36, repeat: false).isRepeatedReturn)
+      #expect(try !key(.keyDown, code: 76, repeat: false).isRepeatedReturn)
+      #expect(try !key(.keyDown, code: 49, repeat: true).isRepeatedReturn)
+      #expect(try !key(.keyUp, code: 36, repeat: true).isRepeatedReturn)
+    }
+
     /// Hosts `view` in a window that is never shown and gives it a Return, as AppKit would: to
     /// the key equivalents first, then as a key press.
     private func sendReturn(to view: some View) {
