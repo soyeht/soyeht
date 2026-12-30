@@ -12,7 +12,7 @@ use super::{
     composer::round_frame,
     editor_find::find_status,
     top_bar::{name_label, tab_titles},
-    ui::{column, control_band, pane_card_shell, row},
+    ui::{bounds_probe, column, control_band, pane_card_shell, row},
 };
 use crate::{
     assets::Icon,
@@ -22,7 +22,7 @@ use crate::{
 use gpui::{
     AnyElement, AnyView, AppContext, Bounds, Context, Entity, InteractiveElement, IntoElement,
     ParentElement, Pixels, Render, ScrollHandle, Styled, TestAppContext, VisualTestContext, Window,
-    canvas, div, point, px, size,
+    div, point, px, size,
 };
 use serde_json::json;
 use soyeht_client::{
@@ -38,16 +38,9 @@ type Seen = Rc<RefCell<BTreeMap<&'static str, Bounds<Pixels>>>>;
 /// Records where the parent was laid out, under `name`, when it is painted.
 fn probe(name: &'static str, seen: &Seen) -> AnyElement {
     let seen = Rc::clone(seen);
-    canvas(
-        move |bounds, _, _| {
-            seen.borrow_mut().insert(name, bounds);
-        },
-        |_, (), _, _| {},
-    )
-    .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    bounds_probe(move |bounds, _| {
+        seen.borrow_mut().insert(name, bounds);
+    })
     .into_any_element()
 }
 
@@ -77,7 +70,7 @@ fn lay_out(width: f32, height: f32, build: impl Fn() -> AnyElement + 'static) {
     );
 }
 
-fn lies_in(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+pub(super) fn lies_in(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
     let slack = px(0.5);
     inner.left() >= outer.left() - slack
         && inner.top() >= outer.top() - slack
@@ -363,14 +356,18 @@ fn draw_at(
 }
 
 /// A window whose engine said `events`.
-fn told(cx: &mut TestAppContext, events: Vec<Event>) -> Entity<Workbench> {
+pub(super) fn told(cx: &mut TestAppContext, events: Vec<Event>) -> Entity<Workbench> {
     let workbench = testing::window(cx, false);
     workbench.update(cx, |this, cx| testing::tell(this, events, cx));
     workbench
 }
 
 /// Fails unless everything `names` tags is drawn, and inside what `frame` tags.
-fn assert_inside(window: &mut VisualTestContext, frame: &'static str, names: &[&'static str]) {
+pub(super) fn assert_inside(
+    window: &mut VisualTestContext,
+    frame: &'static str,
+    names: &[&'static str],
+) {
     let mut drawn = |name| window.debug_bounds(name).expect(name);
     let around = drawn(frame);
     for name in names {

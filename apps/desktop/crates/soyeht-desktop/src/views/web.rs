@@ -150,9 +150,18 @@ impl Workbench {
                     cx,
                     move |this, cx| this.web_step(&owner, WebNavigationAction::Reload, cx),
                 )
+                .min_h_0()
+                .overflow_hidden()
                 .into_any_element()
             } else if !show_surface {
-                blank_page(palette)
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_col()
+                    .child(blank_page(palette))
+                    .into_any_element()
             } else {
                 div()
                     .flex_1()

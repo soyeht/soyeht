@@ -167,7 +167,14 @@ impl Workbench {
                 .map(|card| lane(card).into_any_element()),
         );
         if let Some(request) = &permission {
-            cards.push(lane(super::permission::card(self, request, cx)).into_any_element());
+            cards.push(
+                column()
+                    .min_h_0()
+                    .px(px(pane_interior::CARD_PADDING))
+                    .pb(px(pane_interior::ROW_SPACING))
+                    .child(super::permission::card(self, request, cx))
+                    .into_any_element(),
+            );
         }
         if let Some(request) = &state.elicitation {
             cards.push(lane(self.elicitation_card(request, palette, cx)).into_any_element());
