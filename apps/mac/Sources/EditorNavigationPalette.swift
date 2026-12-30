@@ -44,6 +44,7 @@ struct EditorNavigationPalette: View {
   @State private var replacing = false
   @State private var actionTask = LatestTask()
   @State private var replaceTask = LatestTask()
+  @State private var selection = EditorPaletteSelection()
   @FocusState private var queryFocused: Bool
 
   var body: some View {
@@ -54,6 +55,8 @@ struct EditorNavigationPalette: View {
         .floatingField(focused: queryFocused)
         .focused($queryFocused)
         .onSubmit { submitPrimary() }
+        .onKeyPress(.upArrow) { moveSelection(by: -1) }
+        .onKeyPress(.downArrow) { moveSelection(by: 1) }
         .keepsHostPathsOut(of: $query, for: client)
       if activeMode == .project { replacementField }
       resultList
@@ -65,6 +68,10 @@ struct EditorNavigationPalette: View {
     .padding(MacTheme.Space.x14).frame(maxWidth: .infinity).frame(maxHeight: 520)
     .floatingSurface(.sheet)
     .macCover(.editorPalette)
+    .onChange(of: resultKeys, initial: true) { _, _ in
+      selection.reset(
+        commands: filteredCommands.count, symbols: symbols.count, matches: matches.count)
+    }
     .task(id: searchKey) { await updateResults() }
     .onDisappear {
       actionTask.cancel()
@@ -96,6 +103,7 @@ struct EditorNavigationPalette: View {
     HStack(spacing: MacTheme.Space.x8) {
       TextField("Replace with", text: $replacement)
         .textFieldStyle(.plain).floatingField()
+        .onSubmit { replaceAll() }
         .keepsHostPathsOut(of: $replacement, for: client)
       Button("Replace all") { replaceAll() }
         .buttonStyle(.floatingPrimary).disabled(query.isEmpty || replacing).fixedSize()
@@ -103,36 +111,55 @@ struct EditorNavigationPalette: View {
   }
 
   @ViewBuilder private var resultList: some View {
-    ScrollView {
-      LazyVStack(spacing: MacTheme.Space.x4) {
-        if activeMode == .commands || activeMode == .everywhere {
-          ForEach(filteredCommands) { command in
-            commandRow(command)
+    let commands = filteredCommands
+    let (symbols, matches) = (symbols, matches)
+    let matchStart = commands.count + symbols.count
+    ScrollViewReader { proxy in
+      ScrollView {
+        LazyVStack(spacing: MacTheme.Space.x4) {
+          // A row's place among all of them is its id: `scrollTo` finds a row not drawn yet by it.
+          ForEach(commands.indices, id: \.self) { index in
+            commandRow(commands[index], index: index)
+          }
+          ForEach(commands.count..<matchStart, id: \.self) { index in
+            symbolRow(symbols[index - commands.count], index: index)
+          }
+          ForEach(matchStart..<(matchStart + matches.count), id: \.self) { index in
+            matchRow(matches[index - matchStart], index: index)
+          }
+          // A line number has no result list to be empty; async modes wait for a finished search.
+          if activeMode != .line && commands.isEmpty && symbols.isEmpty && matches.isEmpty
+            && !query.isEmpty && (activeMode == .commands || completedSearchKey == searchKey)
+          {
+            Text("No matches")
+              .font(MacTheme.ui(MacTheme.TypeScale.caption))
+              .foregroundStyle(MacTheme.secondary).padding(.vertical, MacTheme.Space.x18)
           }
         }
-        ForEach(Array(symbols.enumerated()), id: \.offset) { _, symbol in
-          symbolRow(symbol)
-        }
-        ForEach(matches, id: \.paletteId) { match in
-          matchRow(match)
-        }
-        // A line number has no result list to be empty; async modes wait for a finished search.
-        if activeMode != .line && filteredCommands.isEmpty && symbols.isEmpty && matches.isEmpty
-          && !query.isEmpty && (activeMode == .commands || completedSearchKey == searchKey)
-        {
-          Text("No matches")
-            .font(MacTheme.ui(MacTheme.TypeScale.caption))
-            .foregroundStyle(MacTheme.secondary).padding(.vertical, MacTheme.Space.x18)
-        }
+      }
+      .frame(minHeight: 80, maxHeight: 350)
+      .onChange(of: selection.index) { _, index in
+        if let index { proxy.scrollTo(index) }
       }
     }
-    .frame(minHeight: 80, maxHeight: 350)
   }
 
-  private func commandRow(_ command: EditorCommand) -> some View {
-    Button {
+  private func paletteRow<Content: View>(
+    index: Int, action: @escaping () -> Void, @ViewBuilder content: () -> Content
+  ) -> some View {
+    Button(action: action) {
+      content()
+        .padding(.horizontal, MacTheme.Space.x10).frame(height: 46)
+        .background(
+          selection.index == index ? MacTheme.hover : MacTheme.face,
+          in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
+    }
+  }
+
+  private func commandRow(_ command: EditorCommand, index: Int) -> some View {
+    paletteRow(index: index) {
       run(command)
-    } label: {
+    } content: {
       HStack(spacing: MacTheme.Space.x10) {
         Image(systemName: command.icon).font(.system(size: 13, weight: .medium))
           .frame(width: 20).foregroundStyle(MacTheme.accent)
@@ -148,15 +175,13 @@ struct EditorNavigationPalette: View {
             .foregroundStyle(MacTheme.muted).fixedSize()
         }
       }
-      .padding(.horizontal, MacTheme.Space.x10).frame(height: 46)
-      .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     }
   }
 
-  private func matchRow(_ match: FileSearchMatch) -> some View {
-    Button {
+  private func matchRow(_ match: FileSearchMatch, index: Int) -> some View {
+    paletteRow(index: index) {
       open(match)
-    } label: {
+    } content: {
       HStack(spacing: MacTheme.Space.x10) {
         Image(systemName: "doc.text").font(.system(size: 13, weight: .medium))
           .frame(width: 20).foregroundStyle(MacTheme.secondary)
@@ -169,20 +194,19 @@ struct EditorNavigationPalette: View {
           }
         }
         Spacer()
-        Text(
-          "\(identifier: UInt64(match.range.start.line) + 1):\(identifier: UInt64(match.range.start.column) + 1)"
-        )
-        .font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted).fixedSize()
+        let line = UInt64(match.range.start.line) + 1
+        let col = UInt64(match.range.start.column) + 1
+        Text("\(identifier: line):\(identifier: col)")
+          .font(MacTheme.mono(MacTheme.TypeScale.small))
+          .foregroundStyle(MacTheme.muted).fixedSize()
       }
-      .padding(.horizontal, MacTheme.Space.x10).frame(height: 46)
-      .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     }
   }
 
-  private func symbolRow(_ symbol: FileSymbol) -> some View {
-    Button {
+  private func symbolRow(_ symbol: FileSymbol, index: Int) -> some View {
+    paletteRow(index: index) {
       open(symbol)
-    } label: {
+    } content: {
       HStack(spacing: MacTheme.Space.x10) {
         Image(systemName: symbolIcon(symbol.kind)).font(.system(size: 13, weight: .medium))
           .frame(width: 20).foregroundStyle(MacTheme.accent)
@@ -196,13 +220,20 @@ struct EditorNavigationPalette: View {
         Text("\(identifier: UInt64(symbol.selectionRange.start.line) + 1)")
           .font(MacTheme.mono(MacTheme.TypeScale.small)).foregroundStyle(MacTheme.muted).fixedSize()
       }
-      .padding(.horizontal, MacTheme.Space.x10).frame(height: 46)
-      .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     }
   }
 
   private var activeMode: EditorPaletteMode { mode ?? .commands }
   private var searchKey: String { "\(activeMode.rawValue):\(query)" }
+
+  private var resultKeys: [String] {
+    [activeMode.rawValue]
+      + filteredCommands.map(\.rawValue)
+      + symbols.map {
+        "s:\($0.name):\($0.selectionRange.start.line):\($0.selectionRange.start.column)"
+      }
+      + matches.map { "m:\($0.paletteId)" }
+  }
 
   /// Where Return will go from a Go to Line entry.
   private var linePreview: String? {
@@ -275,15 +306,26 @@ struct EditorNavigationPalette: View {
     return items
   }
 
+  private func moveSelection(by step: Int) -> KeyPress.Result {
+    guard selection.index != nil else { return .ignored }
+    selection.move(by: step)
+    return .handled
+  }
+
   private func submitPrimary() {
-    if let command = filteredCommands.first, symbols.isEmpty, matches.isEmpty {
-      run(command)
-    } else if let symbol = symbols.first {
-      open(symbol)
-    } else if let match = matches.first {
-      open(match)
-    } else if activeMode == .line {
+    if activeMode == .line {
       goToLine()
+      return
+    }
+    switch selection.row {
+    case .command(let i) where filteredCommands.indices.contains(i):
+      run(filteredCommands[i])
+    case .symbol(let i) where symbols.indices.contains(i):
+      open(symbols[i])
+    case .match(let i) where matches.indices.contains(i):
+      open(matches[i])
+    default:
+      break
     }
   }
 
