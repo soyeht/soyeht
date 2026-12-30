@@ -109,11 +109,12 @@ pub(super) fn unfinished_banner(
     Some(
         notice_row()
             .id("move-unfinished")
+            .debug_selector(|| "move-unfinished".to_owned())
+            .items_start()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
                     .text_size(px(type_scale::CAPTION))
                     .text_color(rgb(palette.ink))
                     .child(SharedString::from(open.text)),
