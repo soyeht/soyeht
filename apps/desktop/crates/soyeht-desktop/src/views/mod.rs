@@ -94,6 +94,7 @@ mod ui;
 mod updates;
 mod usage_ring;
 mod welcome;
+mod wheel;
 mod window_controls;
 mod writing;
 
