@@ -203,21 +203,47 @@ impl Core {
         self.close_agent_processes(pane)
     }
 
+    /// Whether the short wait `key`, which began at `stamp_ms`, has lasted `limit_ms`. From the
+    /// moment it is first seen, which is the next tick, it is measured with the time the engine was awake, so that a sleep
+    /// of the computer does not end it and a clock set back does not hold it.
+    pub(super) fn wait_elapsed(
+        &mut self,
+        pane: &str,
+        key: &'static str,
+        stamp_ms: i64,
+        limit_ms: i64,
+    ) -> bool {
+        let up = self.clock.uptime_ms();
+        let already = self.now_ms().saturating_sub(stamp_ms).max(0);
+        let Some(agent) = self.agents.get_mut(pane) else {
+            return false;
+        };
+        let wait = agent.idle.waits.entry(key).or_insert((i64::MIN, 0));
+        if wait.0 != stamp_ms {
+            *wait = (stamp_ms, up.saturating_sub(already));
+        }
+        up.saturating_sub(wait.1) >= limit_ms
+    }
+
     pub fn check_agent_deadlines(&mut self, pane: &str) -> Result<bool> {
         let mut state = self.agent_state(pane)?;
         let now = self.now_ms();
         if self.placed_session_overdue(pane, &state, now)? {
             return Ok(false);
         }
-        if state
-            .cancel_at_ms
-            .is_some_and(|at| now - at >= limits::CANCEL_TIMEOUT_SEC as i64 * 1000)
-        {
+        if state.cancel_at_ms.is_some_and(|at| {
+            self.wait_elapsed(pane, "cancel", at, limits::CANCEL_TIMEOUT_SEC as i64 * 1000)
+        }) {
             self.fail_agent(pane, "Agent did not confirm cancellation within 10 seconds")?;
             return Ok(false);
         }
         if let Some(at) = state.cancel_at_ms
-            && now - state.cancel_sent_ms.unwrap_or(at) >= CANCEL_RESEND_MS
+            && self.wait_elapsed(
+                pane,
+                "cancel_resend",
+                state.cancel_sent_ms.unwrap_or(at),
+                CANCEL_RESEND_MS,
+            )
             && let Some(session) = state.session_id.clone()
         {
             // An agent that was still starting the turn when the cancel reached it drops the
@@ -234,10 +260,19 @@ impl Core {
         }
         if let Some(operation) = state.operation.clone()
             && !state.operation_timed_out
-            && state.client.pending.values().any(|request| {
-                request.context == operation.operation_id
-                    && now - request.sent_at_ms as i64 >= limits::NO_SIGNAL_SEC as i64 * 1000
-            })
+            && let Some(sent_at_ms) = state
+                .client
+                .pending
+                .values()
+                .filter(|request| request.context == operation.operation_id)
+                .map(|request| request.sent_at_ms as i64)
+                .min()
+            && self.wait_elapsed(
+                pane,
+                "config",
+                sent_at_ms,
+                limits::NO_SIGNAL_SEC as i64 * 1000,
+            )
         {
             let reason = "Configuration confirmation timed out; the session remains open and the pending request is retained";
             state.operation_timed_out = true;
@@ -263,17 +298,18 @@ impl Core {
             return Ok(false);
         }
         let allowed = self.hooks.placed_session_load_ms() as i64;
-        let Some(request) = state
+        let load = state
             .client
             .pending
             .iter()
-            .find(|(_, call)| {
-                call.method == "session/load" && now - call.sent_at_ms as i64 >= allowed
-            })
-            .map(|(id, _)| id.clone())
-        else {
+            .find(|(_, call)| call.method == "session/load")
+            .map(|(id, call)| (id.clone(), call.sent_at_ms as i64));
+        let Some((request, sent_at_ms)) = load else {
             return Ok(false);
         };
+        if !self.wait_elapsed(pane, "placed_load", sent_at_ms, allowed) {
+            return Ok(false);
+        }
         // The late answer of the load, if it ever comes, belongs to no request.
         let mut state = state.clone();
         state.client.pending.remove(&request);
@@ -442,7 +478,7 @@ pub(super) fn refuse_operation(state: &mut State, changes: &mut Changes, reason:
 #[cfg(test)]
 mod pane_failure_tests {
     use crate::{errors, test_panes};
-    use soyeht_protocol::ErrorKind;
+    use soyeht_protocol::{ErrorKind, limits};
 
     /// A pane with no agent, and one that does not exist, fail with a typed error where the
     /// roster once indexed a map and panicked.
@@ -467,6 +503,37 @@ mod pane_failure_tests {
         assert!(error.is_some_and(|error| errors::kind(&error) == ErrorKind::InternalError));
         assert!(!core.panes[&shell].stored.closed);
         assert_eq!(core.panes[&shell].stored.instance_id, before.instance_id);
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    /// A clock whose time of day and whose time awake part.
+    struct Slept {
+        now_ms: i64,
+        uptime_ms: i64,
+    }
+
+    impl crate::ports::Clock for Slept {
+        fn now_ms(&self) -> i64 {
+            self.now_ms
+        }
+
+        fn uptime_ms(&self) -> i64 {
+            self.uptime_ms
+        }
+    }
+
+    #[test]
+    fn a_short_wait_counts_neither_a_sleep_nor_a_step_of_the_clock() {
+        let (mut core, directory) = test_panes::core_with_agent(&[]);
+        let limit = limits::CANCEL_TIMEOUT_SEC as i64 * 1000;
+        let mut at = |now_ms, uptime_ms| {
+            core.clock = std::sync::Arc::new(Slept { now_ms, uptime_ms });
+            core.wait_elapsed("agent", "cancel", 1_000_000, limit)
+        };
+        assert!(!at(1_000_000, 50));
+        assert!(!at(4_600_000, 150), "the computer slept for an hour");
+        assert!(!at(500_000, 49 + limit), "the clock was set back");
+        assert!(at(500_000, 50 + limit), "the wait still ends");
         crate::test_paths::remove_after(core, directory);
     }
 }

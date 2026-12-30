@@ -385,13 +385,23 @@ impl Core {
         }
     }
 
-    pub(super) fn file_work_of(&self, pane: &str) -> Result<FileWork> {
-        let work = &self.agents.require(pane)?.files_under_way;
-        Ok(match work {
-            None => FileWork::Idle,
-            Some(work) if self.now_ms() - work.since_ms < FILE_WAIT_MS => FileWork::Running,
-            Some(_) => FileWork::Stuck,
-        })
+    pub(super) fn file_work_of(&mut self, pane: &str) -> Result<FileWork> {
+        let Some(since_ms) = self
+            .agents
+            .require(pane)?
+            .files_under_way
+            .as_ref()
+            .map(|work| work.since_ms)
+        else {
+            return Ok(FileWork::Idle);
+        };
+        Ok(
+            if self.wait_elapsed(pane, "files", since_ms, FILE_WAIT_MS) {
+                FileWork::Stuck
+            } else {
+                FileWork::Running
+            },
+        )
     }
 
     /// Answers a file request that the disk keeps waiting. A write that is out can still end: the
