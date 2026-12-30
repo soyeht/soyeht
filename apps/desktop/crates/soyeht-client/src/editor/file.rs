@@ -441,6 +441,13 @@ impl EditorFile {
         if !plan.apply(page) {
             return Vec::new();
         }
+        if let Some(caret) = plan.carets.last() {
+            self.selection = Selection::caret(caret.clone());
+        }
+        self.reveal = true;
+        if plan.edits.is_empty() {
+            return Vec::new();
+        }
         self.search.keep_caret();
         let delta: i64 = plan
             .replacements
@@ -448,11 +455,7 @@ impl EditorFile {
             .map(|made| added_lines(&made.text, made.range.end.line - made.range.start.line))
             .sum();
         self.lines = u32::try_from((i64::from(self.lines) + delta).max(1)).unwrap_or(u32::MAX);
-        if let Some(caret) = plan.carets.last() {
-            self.selection = Selection::caret(caret.clone());
-        }
         self.doc.dirty = true;
-        self.reveal = true;
         self.closes.start_over();
         // What was refused during a quit goes again with what is typed now.
         self.kept = None;
@@ -460,11 +463,9 @@ impl EditorFile {
         // chosen on the text as it stood.
         self.deferred
             .retain(|step| !matches!(step, Deferred::Format { .. }));
-        if !plan.edits.is_empty() {
-            // Typed on the text of the page, whatever the document has moved to since.
-            self.queue
-                .push(&plan.edits, &page.revision, &self.doc.disk_revision);
-        }
+        // Typed on the text of the page, whatever the document has moved to since.
+        self.queue
+            .push(&plan.edits, &page.revision, &self.doc.disk_revision);
         self.flush()
     }
 

@@ -11,6 +11,7 @@
 
 use super::unowned;
 use crate::{
+    agents::Changes,
     core::Core,
     errors::{self, Error, Result},
     ports::StorePort,
@@ -271,6 +272,25 @@ fn release(core: &mut Core, pane: &str, reason: &str) -> Result<()> {
     };
     let ended = looping::end_after_lost_tasks(core, pane, lost)?;
     if let Some(loss) = core.task_owner_loss(pane, reason)? {
+        if let Some(ended) = ended {
+            let saved = core.pane(pane)?.stored.clone();
+            let mut state = core.agent_state(pane)?;
+            let mut changes = Changes {
+                events: vec![ended.ended()],
+                task_owner_loss: Some(loss),
+                task_loop: Some(ended),
+                ..Changes::default()
+            };
+            looping::put_stopped_notice(
+                pane,
+                &mut state,
+                saved.pane.generation,
+                "The loop stopped: three tasks in a row could not start.".into(),
+                &mut changes,
+            )?;
+            core.commit_agent(saved, state, changes, None, json!({}))?;
+            return Ok(());
+        }
         let mutation = StorePort::mutate(
             &mut core.store,
             "engine-dispatch",
@@ -278,12 +298,7 @@ fn release(core: &mut Core, pane: &str, reason: &str) -> Result<()> {
             "task-pane-not-started",
             |change| {
                 loss.persist(change)?;
-                let mut events = loss.events();
-                if let Some(ended) = &ended {
-                    ended.persist(change)?;
-                    events.push(ended.ended());
-                }
-                Ok((json!({}), events))
+                Ok((json!({}), loss.events()))
             },
         )
         .map_err(errors::storage)?;

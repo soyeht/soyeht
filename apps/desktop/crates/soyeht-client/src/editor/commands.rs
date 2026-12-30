@@ -169,7 +169,7 @@ pub enum Failure {
     },
     /// An undo or redo that did not come through: the page is read again.
     Replay(String),
-    /// A read or a save, of the page that starts at `from_line`: nothing waits for it any more.
+    /// A read of the page that starts at `from_line`: nothing waits for it any more.
     /// `reason` is what the pane shows when it holds no page.
     Read {
         file_id: String,
@@ -554,12 +554,6 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
             ask: *ask,
         },
         EditorCommand::Read(PageRequest {
-            file_id,
-            from_line,
-            attempt,
-            ..
-        })
-        | EditorCommand::Save(PageRequest {
             file_id,
             from_line,
             attempt,

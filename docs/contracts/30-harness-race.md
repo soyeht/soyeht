@@ -60,7 +60,8 @@ race, or whose race has no other open task, shows no button.
 
 A task that goes back to todo (its pane closed by hand, or released by its executor) leaves the race: the
 engine clears its `raceId`. An agent that claims it later is an ordinary one, and "Keep this one" on a
-sibling never closes its pane. A cancelled or completed task is out of the race by its state.
+sibling never closes its pane. A cancelled or completed task is out of the race by its state, as is a task
+being cancelled.
 
 ## 4. Who may race
 
