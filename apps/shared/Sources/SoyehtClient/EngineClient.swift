@@ -79,6 +79,19 @@ public final class EngineClient {
   @ObservationIgnored public private(set) lazy var paneSizes = PaneSizeClaims(control: self)
   /// Terminal panes whose `pane.size.release` is on its way from a click on the computer.
   var releasingPaneSizes: Set<String> = []
+  /// Keys of window actions waiting on the engine (pane split, workspace close, web link).
+  public private(set) var actionsInFlight: Set<String> = []
+
+  /// Runs `work` once for `key` while it has no answer; returns false if already in flight.
+  @discardableResult
+  public func runOnce(_ key: String, _ work: @escaping @MainActor () async -> Void) -> Bool {
+    guard actionsInFlight.insert(key).inserted else { return false }
+    Task { @MainActor in
+      defer { self.actionsInFlight.remove(key) }
+      await work()
+    }
+    return true
+  }
   /// In-flight Paste/Dismiss call and failure notice per terminal pane.
   var terminalMessageCalls: [String: TerminalMessageCallState] = [:]
   /// The conversations with the avatars, one per avatar pane.
