@@ -18,10 +18,10 @@ use super::{
 };
 use crate::{
     core::Core,
-    disk_walk::{Accepted, accept},
     errors::{self, Result},
     file_events::{Burst, EventStream},
     model,
+    tick_due::Next,
 };
 use soyeht_protocol::{ProjectTreeChangedEvent, event};
 use std::{
@@ -34,18 +34,32 @@ use std::{
 
 /// The fallback reads every watched folder at this period.
 const POLL_INTERVAL_MS: i64 = 1_000;
+/// What the background job and disk hook call a watched-folder read.
+pub(super) const WATCH_WORK: &str = "project.watch";
+
+fn job_key(workspace_id: &str) -> String {
+    format!("{WATCH_WORK}:{workspace_id}")
+}
 
 type Folders = BTreeMap<String, Option<u64>>;
+type Fingerprints = Vec<(String, Option<u64>)>;
 type Dirty = BTreeMap<String, Option<Touched>>;
+
+pub(super) struct Watch {
+    generation: u64,
+    fingerprints: Folders,
+}
 
 /// Folders each connection shows, with the fingerprint last seen, and the
 /// event source of each watched workspace.
 #[derive(Default)]
 pub struct Watches {
-    pub(super) folders: BTreeMap<(String, String), Folders>,
+    pub(super) folders: BTreeMap<(String, String), Watch>,
     sources: BTreeMap<String, Source>,
     /// Workspace → what events touched; `None` means every folder.
     dirty: Dirty,
+    /// Settled changes waiting for a workspace's background read to finish.
+    pending: Dirty,
     burst: Burst,
     poll_due_ms: i64,
     /// Raised by the event streams it starts, so the tick reads what they report.
@@ -55,6 +69,9 @@ pub struct Watches {
     /// Counts the turns that took events out of `dirty` or dropped a source. A request that
     /// listed its folders off the lock while one happened may have missed an event.
     epoch: u64,
+    /// Incremented whenever a watch is installed or replaced, so an in-flight read publishes
+    /// nothing stale to a newer watch.
+    generation: u64,
     #[cfg(test)]
     pub(super) force_polling: bool,
 }
@@ -192,6 +209,43 @@ impl Watches {
         }
         self.dirty
             .retain(|workspace, _| watched.contains(workspace));
+        self.pending
+            .retain(|workspace, _| watched.contains(workspace));
+        if self.dirty.is_empty() {
+            self.burst.end();
+        }
+    }
+
+    fn queue_pending(&mut self, workspace: String, touched: Option<Touched>) {
+        match (self.pending.get_mut(&workspace), touched) {
+            (Some(None), _) => {}
+            (Some(Some(existing)), Some(incoming)) => existing.merge(incoming),
+            (_, touched) => {
+                self.pending.insert(workspace, touched);
+            }
+        }
+    }
+
+    /// Ends the watches of a project that were set up to `generation`; the next
+    /// [`Watches::prune`] drops what only they used.
+    fn end_watches(&mut self, workspace_id: &str, generation: u64) {
+        self.folders
+            .retain(|(_, ws), watch| ws != workspace_id || watch.generation > generation);
+    }
+
+    fn touched_paths(&self, workspace_id: &str, touched: Option<&Touched>) -> Vec<String> {
+        let mut paths = BTreeSet::new();
+        for ((_, ws), watch) in &self.folders {
+            if ws != workspace_id {
+                continue;
+            }
+            for path in watch.fingerprints.keys() {
+                if touched.is_none_or(|touched| touched.reaches(path)) {
+                    paths.insert(path.clone());
+                }
+            }
+        }
+        paths.into_iter().collect()
     }
 
     /// Moves queued events into `dirty`; true when any arrived.
@@ -271,8 +325,24 @@ impl Watches {
 }
 
 impl Core {
-    /// Reads the folders that changed since the last call and tells each
-    /// connection that shows one of them. Without events it does nothing.
+    /// When the tick must look at watched folders again. A workspace whose read runs kicks the
+    /// tick when its job ends.
+    pub(crate) fn project_watches_due(&self, next: &mut Next, now: i64) {
+        if let Some(due) = self.project_watches.next_due_ms() {
+            next.at_ms(now, due);
+        }
+        if self
+            .project_watches
+            .pending
+            .keys()
+            .any(|workspace| self.background.accepts(&job_key(workspace)))
+        {
+            next.now();
+        }
+    }
+
+    /// Starts background reads for folders that changed since the last call. Without events it
+    /// does nothing.
     pub(crate) fn advance_project_tree(&mut self) -> Result<()> {
         let now = self.now_ms();
         let clients = &self.clients;
@@ -281,62 +351,115 @@ impl Core {
         self.project_watches.drain_events(now);
         let polled = self.project_watches.poll(now);
         let dirty = self.project_watches.take_settled(now, polled);
-        if dirty.is_empty() {
+        for (workspace, touched) in dirty {
+            self.project_watches.queue_pending(workspace, touched);
+        }
+        let ready = self
+            .project_watches
+            .pending
+            .keys()
+            .filter(|workspace| self.background.accepts(&job_key(workspace)))
+            .cloned()
+            .collect::<Vec<_>>();
+        for workspace_id in ready {
+            let Some(touched) = self.project_watches.pending.remove(&workspace_id) else {
+                continue;
+            };
+            self.start_project_watch_job(workspace_id, touched)?;
+        }
+        Ok(())
+    }
+
+    fn start_project_watch_job(
+        &mut self,
+        workspace_id: String,
+        touched: Option<Touched>,
+    ) -> Result<()> {
+        let paths = self
+            .project_watches
+            .touched_paths(&workspace_id, touched.as_ref());
+        if paths.is_empty() {
             return Ok(());
         }
+        let Ok(workspace) = model::workspace(&self.store, &workspace_id) else {
+            self.project_watches.end_watches(&workspace_id, u64::MAX);
+            return Ok(());
+        };
+        let root = PathBuf::from(workspace.path);
+        let started_at = self.project_watches.generation;
+        let key = job_key(&workspace_id);
+        let hooks = Arc::clone(&self.hooks);
+        let (applied, read) = (workspace_id.clone(), touched.clone());
+        self.background.run_alone(&key);
+        let started = self.spawn_background(
+            key,
+            move || {
+                hooks.before_disk_work(WATCH_WORK);
+                read_folder_fingerprints(&root, &paths)
+            },
+            move |core, result| core.apply_folder_fingerprints(&applied, started_at, read, result),
+        );
+        if let Err(error) = started {
+            self.project_watches.queue_pending(workspace_id, touched);
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    /// Tells what the job that read the folders of `touched` found. What a failed job was to
+    /// read waits for the next one.
+    pub(super) fn apply_folder_fingerprints(
+        &mut self,
+        workspace_id: &str,
+        started_at: u64,
+        touched: Option<Touched>,
+        result: Result<Option<Fingerprints>>,
+    ) -> Result<()> {
+        let fingerprints = match result {
+            Ok(Some(fingerprints)) => fingerprints,
+            Ok(None) => {
+                self.project_watches.end_watches(workspace_id, started_at);
+                return Ok(());
+            }
+            Err(error) => {
+                self.project_watches
+                    .queue_pending(workspace_id.to_owned(), touched);
+                return Err(error);
+            }
+        };
+        self.project_watches.reads += fingerprints.len() as u64;
         let keys = self
             .project_watches
             .folders
-            .keys()
-            .filter(|(_, workspace)| dirty.contains_key(workspace))
-            .cloned()
+            .iter()
+            .filter(|((connection, ws), watch)| {
+                ws == workspace_id
+                    && watch.generation <= started_at
+                    && self.clients.contains_key(connection)
+            })
+            .map(|(key, _)| key.clone())
             .collect::<Vec<_>>();
-        let mut fingerprints = BTreeMap::<(String, String), Option<u64>>::new();
-        for (connection, workspace_id) in keys {
-            let Ok(project) = self.project_root(&workspace_id) else {
-                self.project_watches
-                    .folders
-                    .remove(&(connection, workspace_id));
-                continue;
-            };
-            let touched = &dirty[&workspace_id];
-            let key = (connection.clone(), workspace_id.clone());
-            let paths = self.project_watches.folders[&key]
-                .keys()
-                .filter(|path| touched.as_ref().is_none_or(|touched| touched.reaches(path)))
-                .cloned()
-                .collect::<Vec<_>>();
+        for (connection, ws) in keys {
             let mut changed = Vec::new();
-            for path in paths {
-                let current = match fingerprints.get(&(workspace_id.clone(), path.clone())) {
-                    Some(current) => *current,
-                    None => {
-                        self.project_watches.record_read();
-                        let current =
-                            accept(Accepted::WatchedFolder, || project.fingerprint(&path))
-                                .map_err(project_error)?;
-                        fingerprints.insert((workspace_id.clone(), path.clone()), current);
-                        current
+            if let Some(watch) = self
+                .project_watches
+                .folders
+                .get_mut(&(connection.clone(), ws.clone()))
+            {
+                for (path, current) in &fingerprints {
+                    if let Some(seen) = watch.fingerprints.get_mut(path)
+                        && *current != *seen
+                    {
+                        *seen = *current;
+                        changed.push(path.clone());
                     }
-                };
-                let Some(seen) = self
-                    .project_watches
-                    .folders
-                    .get_mut(&key)
-                    .and_then(|folders| folders.get_mut(&path))
-                else {
-                    continue;
-                };
-                if current != *seen {
-                    *seen = current;
-                    changed.push(path);
                 }
             }
             if changed.is_empty() {
                 continue;
             }
             let event = serde_json::to_value(ProjectTreeChangedEvent {
-                workspace_id,
+                workspace_id: ws,
                 paths: changed,
             })
             .map_err(|_| errors::internal("Project change serialization failed"))?;
@@ -366,14 +489,39 @@ impl Core {
             .project_watches
             .adopt(&key.1, prepared.source, prepared.epoch, now);
         drop_off_lock(surplus);
-        let mut folders = BTreeMap::new();
+        let mut fingerprints = BTreeMap::new();
         for (path, fingerprint) in prepared.fingerprints {
             self.project_watches.record_read();
-            folders.insert(path, fingerprint);
+            fingerprints.insert(path, fingerprint);
         }
-        self.project_watches.folders.insert(key, folders);
+        self.project_watches.generation += 1;
+        let generation = self.project_watches.generation;
+        self.project_watches.folders.insert(
+            key,
+            Watch {
+                generation,
+                fingerprints,
+            },
+        );
         Ok(())
     }
+}
+
+/// What the folders of a project hold now, or none when the project itself cannot be opened.
+fn read_folder_fingerprints(root: &Path, paths: &[String]) -> Result<Option<Fingerprints>> {
+    let Ok(project) = ProjectRoot::open(root) else {
+        return Ok(None);
+    };
+    paths
+        .iter()
+        .map(|path| {
+            Ok((
+                path.clone(),
+                project.fingerprint(path).map_err(project_error)?,
+            ))
+        })
+        .collect::<Result<_>>()
+        .map(Some)
 }
 
 /// Stops a watcher that is not kept on a thread of its own: dropping one can take
@@ -433,8 +581,8 @@ pub(super) fn prepare_watch(root: &Path, paths: &[String], plan: Plan) -> Result
 }
 
 /// What file events touched in one workspace.
-#[derive(Default)]
-struct Touched {
+#[derive(Clone, Default)]
+pub(super) struct Touched {
     /// Folders whose listing a change can alter: the folder that holds the
     /// changed path, and the path itself when it is a watched folder that
     /// appeared, vanished or was replaced.
@@ -447,6 +595,12 @@ struct Touched {
 }
 
 impl Touched {
+    fn merge(&mut self, other: Self) {
+        self.folders.extend(other.folders);
+        self.paths.extend(other.paths);
+        self.ignore_roots.extend(other.ignore_roots);
+    }
+
     fn add(&mut self, root: &Path, path: &Path) {
         let Ok(relative) = path.strip_prefix(root) else {
             return;

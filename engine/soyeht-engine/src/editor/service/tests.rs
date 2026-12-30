@@ -291,6 +291,8 @@ fn a_file_that_cannot_be_text_is_refused_with_its_own_code() {
     fs::create_dir(&root).unwrap();
     let binary = root.join("blob.bin");
     fs::write(&binary, [0xff, 0xfe, 0x00, 0x9f]).unwrap();
+    let nul = root.join("nul.txt");
+    fs::write(&nul, b"h\0i\0").unwrap();
     let large = root.join("large.txt");
     fs::write(
         &large,
@@ -303,6 +305,7 @@ fn a_file_that_cannot_be_text_is_refused_with_its_own_code() {
         Err(error) => Some(errors::wire(error).data.kind),
     };
     assert_eq!(kind(&binary), Some(ErrorKind::FileNotText));
+    assert_eq!(kind(&nul), Some(ErrorKind::FileNotText));
     assert_eq!(kind(&large), Some(ErrorKind::FileTooLarge));
     assert_eq!(kind(&root), Some(ErrorKind::InvalidParams));
     fs::remove_dir_all(root).unwrap();

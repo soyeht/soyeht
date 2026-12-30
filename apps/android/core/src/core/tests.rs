@@ -334,6 +334,45 @@ fn send_prompt_answers_false_with_no_connection() {
     assert!(!core.send_prompt("a".to_owned(), "  \n".to_owned()));
 }
 
+fn permission_requested(request_id: &str) -> Event {
+    let allow = serde_json::to_value(soyeht_protocol::PermissionOptionKind::AllowOnce).unwrap();
+    let params = serde_json::json!({
+        "eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "a", "generation": 1,
+        "requestId": request_id, "promptId": "p1", "title": "Run", "detail": "ls",
+        "domain": "tool", "expiresAt": "2026-10-01T00:05:00Z",
+        "options": [{"optionId": "allow", "name": "Allow", "kind": allow}]
+    });
+    let _: soyeht_protocol::PanePermissionRequestedEvent =
+        serde_json::from_value(params.clone()).unwrap();
+    Event::Notification {
+        name: soyeht_protocol::EventName::PanePermissionRequested,
+        params,
+    }
+}
+
+fn ask_permission(core: &Core, request_id: &str) {
+    let workspace = serde_json::json!({
+        "workspaceId": "w", "name": "w", "path": "/work", "layout": {}
+    });
+    let mut replica = lock(&core.replica);
+    replica.take(Event::Connected(soyeht_client::Snapshot {
+        workspaces: vec![serde_json::from_value(workspace).unwrap()],
+        panes: vec![crate::conversation::tests::agent_pane(
+            "a",
+            "waiting_for_you",
+        )],
+        ..soyeht_client::Snapshot::default()
+    }));
+    replica.take(permission_requested(request_id));
+    drop(replica);
+    assert_eq!(
+        core.conversation("a".to_owned())
+            .and_then(|conv| conv.question)
+            .map(|q| q.request_id),
+        Some(request_id.to_owned())
+    );
+}
+
 #[test]
 fn a_question_can_be_answered_again_after_a_failure_or_a_new_snapshot() {
     let core = Core::new(Arc::new(Silent));
@@ -346,12 +385,18 @@ fn a_question_can_be_answered_again_after_a_failure_or_a_new_snapshot() {
         Event::Disconnected("lost".to_owned()),
         Event::Connected(soyeht_client::Snapshot::default()),
     ] {
+        ask_permission(&core, "req");
         lock(&core.replica).answered.insert("req".to_owned());
         lock(&core.replica).take(Event::Harnesses(Vec::new(), None));
         assert!(waiting(&core));
         lock(&core.replica).take(reset);
         assert!(!waiting(&core));
     }
+    // Once a question is no longer asked about, its id is not kept.
+    ask_permission(&core, "req");
+    lock(&core.replica).answered.insert("req".to_owned());
+    lock(&core.replica).take(permission_requested("req2"));
+    assert!(!waiting(&core));
 }
 
 fn enter_key() -> KeyPress {

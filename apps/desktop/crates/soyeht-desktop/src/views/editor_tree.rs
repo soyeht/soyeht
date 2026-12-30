@@ -44,13 +44,6 @@ impl Workbench {
         pane_id: Option<&str>,
         workspace_id: &str,
     ) -> AnyElement {
-        let trees = &self.state.editors.trees;
-        let rows = trees.rows(workspace_id);
-        let selected = trees.selection(workspace_id).map(str::to_owned);
-        let shows_ignored = trees.show_ignored(workspace_id);
-        let active = pane_id
-            .and_then(|pane| self.state.editors.file_of_pane(pane))
-            .map(|file| file.doc.path.clone());
         let scroll = match pane_id {
             Some(pane) => self.panes.of(pane).editor.tree_scroll.clone(),
             None => self
@@ -60,6 +53,13 @@ impl Workbench {
                 .or_default()
                 .clone(),
         };
+        let trees = &self.state.editors.trees;
+        let rows = trees.rows(workspace_id);
+        let selected = trees.selection(workspace_id).map(str::to_owned);
+        let shows_ignored = trees.show_ignored(workspace_id);
+        let active = pane_id
+            .and_then(|pane| self.state.editors.file_of_pane(pane))
+            .map(|file| file.doc.path.clone());
         // Only the rows in view are built, between two spacers that keep the scroll the size of
         // the whole tree.
         let height = f32::from(scroll.bounds().size.height);
@@ -157,7 +157,7 @@ impl Workbench {
     }
 
     fn tree_row(
-        &mut self,
+        &self,
         entry: &Entry,
         palette: &'static Palette,
         cx: &mut Context<Self>,

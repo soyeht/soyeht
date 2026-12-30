@@ -10,6 +10,7 @@ import com.soyeht.next.android.ui.workspaceSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.soyeht_android.HarnessChoices
@@ -375,5 +376,55 @@ class BoardTest {
         assertEquals("1 pane · 1 needs you", workspaceSummary(panes = 1, waiting = 1))
         assertEquals("2 panes · 1 needs you", workspaceSummary(panes = 2, waiting = 1))
         assertEquals("3 panes · 2 need you", workspaceSummary(panes = 3, waiting = 2))
+    }
+
+    @Test
+    fun presenting_panes_drops_hidden_data_and_ignores_a_late_clear_from_an_older_board() {
+        val state = ComputerState()
+        val first = Any()
+        val second = Any()
+        state.data["p1"] = PaneData()
+        state.data["p2"] = PaneData()
+
+        assertTrue(state.present(setOf("p1"), first))
+        assertEquals(setOf("p1"), state.shown)
+        assertEquals(setOf("p1"), state.data.keys)
+
+        state.data["p2"] = PaneData()
+        assertTrue(state.present(setOf("p1", "p2"), second))
+        assertEquals(setOf("p1", "p2"), state.shown)
+        assertEquals(setOf("p1", "p2"), state.data.keys)
+
+        assertFalse(state.present(emptySet(), first))
+        assertEquals(setOf("p1", "p2"), state.shown)
+        assertEquals(setOf("p1", "p2"), state.data.keys)
+
+        assertTrue(state.present(emptySet(), second))
+        assertTrue(state.shown.isEmpty())
+        val drawn = state.data["p2"]
+        assertTrue(state.present(setOf("p2"), Any()))
+        assertSame(drawn, state.data["p2"])
+        assertEquals(setOf("p2"), state.data.keys)
+    }
+
+    @Test
+    fun drafts_of_closed_panes_are_dropped_only_when_connected() {
+        val state = ComputerState()
+        state.drafts.set("p1", TextFieldValue("still open"))
+        state.drafts.set("p2", TextFieldValue("will close"))
+
+        for (link in listOf(Link.Connecting, Link.Disconnected("lost"), Link.AccessRefused("no"))) {
+            state.applyOverview(Overview(link, emptyList(), null))
+            assertEquals("still open", state.drafts["p1"].text)
+            assertEquals("will close", state.drafts["p2"].text)
+        }
+
+        val open = WorkspaceRow("w1", "One", listOf(pane("p1", PaneKind.AGENT)))
+        state.applyOverview(Overview(Link.Connected, listOf(open), null))
+        assertEquals("still open", state.drafts["p1"].text)
+        assertEquals("", state.drafts["p2"].text)
+
+        state.applyOverview(Overview(Link.Connected, emptyList(), null))
+        assertEquals("", state.drafts["p1"].text)
     }
 }

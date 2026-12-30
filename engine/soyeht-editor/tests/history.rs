@@ -2,8 +2,8 @@
 
 mod support;
 
-use soyeht_editor::{EditHistory, EditStep, GROUP_MS, HistoryDirection, TextBuffer};
-use soyeht_protocol::{TextEdit, TextPosition};
+use soyeht_editor::{EditHistory, EditStep, Error, GROUP_MS, HistoryDirection, TextBuffer};
+use soyeht_protocol::{TextEdit, TextPosition, TextRange};
 use support::{edit, position};
 
 /// One open document as the engine holds it: text, revision and history.
@@ -229,4 +229,128 @@ fn what_is_typed_after_an_undo_starts_a_step() {
     doc.write(&[edit((0, 1), (0, 1), "b")], 100);
     doc.replay(HistoryDirection::Undo);
     assert_eq!(doc.text(), "a");
+}
+
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0 as usize
+    }
+
+    fn below(&mut self, bound: usize) -> usize {
+        if bound == 0 { 0 } else { self.next() % bound }
+    }
+}
+
+#[test]
+fn batch_edits_match_one_by_one_over_seeded_random_edits() {
+    let pieces = ["a", "bc", "é", "😀", "\n", "\r\n", " "];
+    let replacements = ["", "x", "😀", "a\nb", "\r\n", "é\n😀\n"];
+    let mut rng = Rng(0x5EED_CAFE_1234_5678);
+
+    for _ in 0..40 {
+        let mut original = String::new();
+        for _ in 0..(5 + rng.below(40)) {
+            original.push_str(pieces[rng.below(pieces.len())]);
+        }
+        let boundaries: Vec<usize> = original
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain(std::iter::once(original.len()))
+            .collect();
+        let template = TextBuffer::new(original.as_str());
+        let mut sorted = Vec::new();
+        let mut cursor = 0;
+        for _ in 0..(1 + rng.below(12)) {
+            if cursor >= boundaries.len() {
+                break;
+            }
+            let start_idx = cursor + rng.below((boundaries.len() - cursor).min(4));
+            let end_idx = start_idx + rng.below((boundaries.len() - start_idx).min(4));
+            let start = template.position_at_byte(boundaries[start_idx]).unwrap();
+            let end = template.position_at_byte(boundaries[end_idx]).unwrap();
+            sorted.push(TextEdit {
+                range: TextRange { start, end },
+                text: replacements[rng.below(replacements.len())].into(),
+            });
+            // Each begins after the last one began, so their order is the same however they come.
+            cursor = end_idx.max(start_idx + 1);
+        }
+        let mut shuffled = sorted.clone();
+        for i in (1..shuffled.len()).rev() {
+            let j = rng.below(i + 1);
+            shuffled.swap(i, j);
+        }
+
+        let mut ordered = shuffled.clone();
+        ordered.sort_by_key(|item| template.byte_at(&item.range.start).unwrap());
+        let mut single = TextBuffer::new(original.as_str());
+        let mut expected_applied = Vec::with_capacity(ordered.len());
+        for item in ordered.iter().rev() {
+            expected_applied.push(single.apply(item).unwrap());
+        }
+        expected_applied.reverse();
+
+        let mut batch = Doc::new(&original);
+        let recorded = EditStep::record(&mut batch.buffer, &shuffled).unwrap();
+        assert_eq!(batch.text(), single.text());
+        assert_eq!(batch.buffer.line_count(), single.line_count());
+        for line in 0..single.line_count() {
+            assert_eq!(batch.buffer.line(line).unwrap(), single.line(line).unwrap());
+        }
+        assert_eq!(recorded.applied, expected_applied);
+
+        batch.history.record(1, 2, recorded.step, 100);
+        batch.revision = 2;
+        let edited = batch.text();
+        if edited != original {
+            batch.replay(HistoryDirection::Undo);
+            assert_eq!(batch.text(), original);
+            batch.replay(HistoryDirection::Redo);
+            assert_eq!(batch.text(), edited);
+        }
+    }
+
+    let mut buffer = TextBuffer::new("abc\ndef");
+    assert_eq!(
+        buffer.apply_all(&[edit((0, 0), (0, 2), "x"), edit((0, 1), (0, 3), "y")]),
+        Err(Error::OverlappingEdits)
+    );
+    assert_eq!(
+        buffer.apply_all(&[edit((9, 0), (9, 0), "x")]),
+        Err(Error::InvalidPosition)
+    );
+    assert_eq!(buffer.text(), "abc\ndef");
+}
+
+#[test]
+fn ten_thousand_edits_apply_and_undo_cleanly() {
+    let lines = 10_000;
+    let original: String = (0..lines).map(|i| format!("line {i}\n")).collect();
+    let edits: Vec<TextEdit> = (0..lines)
+        .map(|i| edit((i as u32, 0), (i as u32, 4), "LINE"))
+        .collect();
+    let mut doc = Doc::new(&original);
+    let step = EditStep::record_command(&mut doc.buffer, &edits)
+        .unwrap()
+        .step;
+    doc.history.record(1, 2, step, 100);
+    doc.revision = 2;
+
+    let expected: String = (0..lines).map(|i| format!("LINE {i}\n")).collect();
+    assert_eq!(doc.buffer.line_count(), lines + 1);
+    assert_eq!(doc.text(), expected);
+
+    let steps = [
+        (HistoryDirection::Undo, &original),
+        (HistoryDirection::Redo, &expected),
+    ];
+    for (direction, text) in steps {
+        doc.replay(direction);
+        assert_eq!(doc.text(), *text);
+    }
 }

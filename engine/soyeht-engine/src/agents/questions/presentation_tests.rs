@@ -386,3 +386,132 @@ fn presentation_options_and_title_escape_bidi_and_controls_and_enforce_limits_af
     });
     assert!(permission(&expanded, None, &PaneNames::new()).is_err());
 }
+
+fn active_turn_state(cancel_at_ms: Option<i64>) -> (State, StoredPane) {
+    let mut state = crate::agents::idle::tests::ready_state();
+    state.active = Some(crate::agents::state::tests::active_prompt("p1"));
+    state.cancel_at_ms = cancel_at_ms;
+    let mut pane = crate::test_panes::pane("agent", "w", soyeht_protocol::PaneMode::Agent, "/tmp");
+    if cancel_at_ms.is_some() {
+        pane.state = PaneState::Cancelling;
+        pane.phrase = "Cancelling agent turn".into();
+    } else {
+        pane.state = PaneState::Working;
+        pane.phrase = "Agent is working".into();
+    }
+    let saved = StoredPane {
+        pane,
+        closed: false,
+        instance_key: "k".into(),
+        instance_id: Some("i".into()),
+        supervisor_id: Some("s".into()),
+        sequence_base: 0,
+    };
+    (state, saved)
+}
+
+#[test]
+fn questions_arriving_while_cancelling_are_cancelled_silently_even_with_allow_all() {
+    let permission_params = json!({
+        "sessionId": "session",
+        "toolCall": {"kind": "edit", "title": "Edit note.txt",
+            "locations": [{"path": "/tmp/note.txt"}]},
+        "options": [{"optionId": "yes", "kind": "allow_once", "name": "Yes"}]
+    });
+    let form_params = json!({
+        "sessionId": "session",
+        "mode": "form",
+        "message": "Continue?",
+        "requestedSchema": {"type": "object", "properties": {"ok": {"type": "boolean"}}}
+    });
+    for (method, params) in [
+        ("session/request_permission", permission_params),
+        ("elicitation/create", form_params),
+    ] {
+        let (mut state, mut saved) = active_turn_state(Some(500));
+        state.mode = Some(crate::agents::configuration::ALLOW_ALL.into());
+        crate::agents::configuration::open_session(&mut state, Default::default()).unwrap();
+        let mut changes = Changes::default();
+        receive(
+            &mut state,
+            &mut saved,
+            Incoming {
+                source_seq: 1,
+                native_id: json!(42),
+                method,
+                params,
+                now_ms: 1_000,
+                timestamp: "now",
+                pane_names: &PaneNames::new(),
+                tracked_tool: None,
+            },
+            &mut changes,
+        )
+        .unwrap();
+        assert_eq!(saved.pane.state, PaneState::Cancelling, "{method}");
+        assert_eq!(saved.pane.phrase, "Cancelling agent turn", "{method}");
+        assert!(changes.events.is_empty(), "{method}");
+        assert_eq!(changes.received.len(), 1, "{method}");
+        assert_eq!(changes.answers.len(), 1, "{method}");
+        assert_eq!(changes.answers[0].1["receipt"]["result"], "cancelled");
+        assert_eq!(changes.outgoing.len(), 1, "{method}");
+    }
+}
+
+#[test]
+fn agent_answer_ignores_non_human_requests_and_does_not_overwrite_cancelling() {
+    let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+    let (connection, _receiver) = crate::test_panes::handshaken_connection(&mut core);
+    let after_the_answer = |core: &mut Core, sequence: u64, cancelling: bool| {
+        let (mut state, mut saved) = active_turn_state(None);
+        saved.pane.workspace_id = "workspace".into();
+        let mut changes = Changes::default();
+        let incoming = Incoming {
+            source_seq: sequence,
+            native_id: json!(sequence),
+            method: "session/request_permission",
+            params: json!({"sessionId": "session", "toolCall": {"kind": "edit", "title": "Edit"},
+                "options": [{"optionId": "yes", "kind": "allow_once", "name": "Yes"}]}),
+            now_ms: core.now_ms(),
+            timestamp: "now",
+            pane_names: &PaneNames::new(),
+            tracked_tool: None,
+        };
+        receive(&mut state, &mut saved, incoming, &mut changes).unwrap();
+        assert_eq!(saved.pane.state, PaneState::WaitingForYou);
+        let request = changes.received[0].request_id.clone();
+        // A command of the agent still runs: the engine answers that one, not the person.
+        let wait = "terminal/wait_for_exit".into();
+        let (native, now) = (json!(sequence + 1), core.now_ms());
+        let running =
+            crate::agents::effects::receive("agent", 1, sequence + 1, native, wait, json!({}), now);
+        changes.received.push(running);
+        if cancelling {
+            state.cancel_at_ms = Some(now);
+            saved.pane.state = PaneState::Cancelling;
+        }
+        core.commit_agent(saved, state, changes, None, json!({}))
+            .unwrap();
+        let answer = json!({"paneId": "agent", "requestId": request, "optionId": "yes",
+            "idempotencyKey": format!("answer-{sequence}")});
+        core.agent_answer(&connection, method::PANE_PERMISSION_ANSWER, &answer)
+            .unwrap();
+        core.panes["agent"].stored.pane.state.clone()
+    };
+    assert_eq!(after_the_answer(&mut core, 1, false), PaneState::Working);
+    assert_eq!(after_the_answer(&mut core, 3, true), PaneState::Cancelling);
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn a_permission_option_of_a_kind_the_engine_does_not_know_is_refused() {
+    let offered = |kind: &str| {
+        native_options(&json!({"options": [{"optionId": "a", "name": "Allow", "kind": kind}]}))
+    };
+    assert_eq!(offered("allow_once").unwrap().len(), 1);
+    let refused = offered("allow_everything").unwrap_err();
+    let crate::errors::Error::InvalidParams(text) = refused else {
+        panic!("expected invalid params, got {refused:?}");
+    };
+    assert_eq!(text, "Invalid native permission options");
+}
