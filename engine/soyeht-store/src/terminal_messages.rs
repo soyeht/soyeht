@@ -175,14 +175,25 @@ pub struct OpenMessages {
     pub ahead: bool,
 }
 
-/// The open messages of `pane` that were accepted after `since_ms`, and how many `sender` sent.
-pub fn open_of(store: &Store, pane: &str, sender: &str, since_ms: i64) -> Result<OpenMessages> {
+/// The open messages of `pane` that were accepted after `since_ms`, how many `sender` sent, and
+/// whether one is ahead of a new message to `harness`: any that is in flight, or one that waits for
+/// the same harness.
+pub fn open_of(
+    store: &Store,
+    pane: &str,
+    sender: &str,
+    since_ms: i64,
+    harness: &str,
+) -> Result<OpenMessages> {
     let (total, from_sender, ahead): (u32, u32, u32) = store
         .connection()
         .prepare_cached(&format!(
-            "SELECT COUNT(source_pane_id), COALESCE(SUM(source_pane_id=?2),0), COALESCE(SUM(state<>'needs_you'),0) FROM terminal_messages WHERE pane_id=?1 AND state IN {OPEN} AND accepted_ms>?3"
+            "SELECT COUNT(source_pane_id), COALESCE(SUM(source_pane_id=?2),0), \
+             COALESCE(SUM(state IN ('typing','typed','handed') OR \
+             (state='queued' AND json_extract(recipient,'$.harness')=?4)),0) \
+             FROM terminal_messages WHERE pane_id=?1 AND state IN {OPEN} AND accepted_ms>?3"
         ))?
-        .query_row(params![pane, sender, since_ms], |row| {
+        .query_row(params![pane, sender, since_ms, harness], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?;
     Ok(OpenMessages {
@@ -270,9 +281,25 @@ pub fn sent(store: &Store, pane: &str, idempotency_key: &str) -> Result<Option<T
     )
 }
 
-/// The message of `pane` to type next: the one accepted first of those still `queued`.
-pub fn oldest_queued(store: &Store, pane: &str) -> Result<Option<TerminalMessage>> {
-    first(store, "pane_id=?1 AND state='queued' ORDER BY seq", [pane])
+/// The message of `pane` to type next for each harness it was sent to: the one accepted first of
+/// those still `queued`. A message for a harness that left holds up none for the next (R21).
+pub fn queue_heads(store: &Store, pane: &str) -> Result<Vec<TerminalMessage>> {
+    select(
+        store,
+        "seq IN (SELECT MIN(seq) FROM terminal_messages WHERE pane_id=?1 AND state='queued' \
+         GROUP BY json_extract(recipient,'$.harness')) ORDER BY seq",
+        [pane],
+    )
+}
+
+/// Whether any message of `pane` is currently `typing`.
+pub fn has_typing(store: &Store, pane: &str) -> Result<bool> {
+    Ok(store
+        .connection()
+        .prepare_cached(
+            "SELECT 1 FROM terminal_messages WHERE pane_id=?1 AND state='typing' LIMIT 1",
+        )?
+        .exists([pane])?)
 }
 
 /// The oldest `pasted` message of `pane`.
@@ -546,13 +573,15 @@ mod tests {
     }
 
     fn next(store: &Store, pane: &str) -> Option<String> {
-        oldest_queued(store, pane)
+        queue_heads(store, pane)
             .unwrap()
+            .into_iter()
+            .next()
             .map(|message| message.accepted.id)
     }
 
     fn open(store: &Store, sender: &str, since_ms: i64) -> (usize, usize, bool) {
-        let open = open_of(store, "shell", sender, since_ms).unwrap();
+        let open = open_of(store, "shell", sender, since_ms, "Test").unwrap();
         (open.total, open.from_sender, open.ahead)
     }
 
@@ -579,7 +608,7 @@ mod tests {
             attempts: 0,
             input_key: None,
         };
-        assert_eq!(oldest_queued(&store, "shell").unwrap().unwrap(), first);
+        assert_eq!(queue_heads(&store, "shell").unwrap().remove(0), first);
         // The sender's request finds it too, and nobody else's does.
         assert_eq!(sent(&store, "plans", "key of b").unwrap().unwrap(), first);
         assert_eq!(sent(&store, "reviews", "key of b").unwrap(), None);
@@ -667,7 +696,7 @@ mod tests {
         assert!(!step(&mut store, "a", typing.0, typing.1, Some("input-2")));
         // Nothing was typed after all: it waits again, with its attempt and key on record.
         assert!(step(&mut store, "a", State::Typing, State::Queued, None));
-        let waiting = oldest_queued(&store, "shell").unwrap().unwrap();
+        let waiting = queue_heads(&store, "shell").unwrap().remove(0);
         assert_eq!(waiting.attempts, 1);
         assert_eq!(waiting.input_key.as_deref(), Some("input-1"));
         assert_eq!((waiting.changed_ms, waiting.reason), (1, None));

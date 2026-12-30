@@ -505,8 +505,9 @@ touched.
 
 **R20. Order.** One queue per recipient, in the order the engine accepted the messages under the
 Core lock, whoever sent them. One message is in flight per recipient, and the next is typed when
-the harness waits again, so two senders take turns by arrival, one per turn of the recipient. The
-engine does not poll: it tries at a turn-end hook, a prompt hook, a report or a bind, and for the
+the harness waits again, so two senders take turns by arrival, one per turn of the recipient. In a
+shell, a queued message for a harness that left (`not_running`, H5) holds up none for the harness
+that runs there now. The engine does not poll: it tries at a turn-end hook, a prompt hook, a report or a bind, and for the
 screen witness on the existing tick, at most one look a tick, while a message waits.
 
 **R21. States.**

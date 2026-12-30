@@ -137,8 +137,28 @@ fn commit_state(core: &mut Core, id: &str, step: &StateChange<'_>) -> Result<boo
     Ok(changed)
 }
 
+fn open_panes_logged(core: &Core) -> Option<Vec<(String, bool)>> {
+    match terminal_messages::open_panes(&core.store).map_err(errors::storage) {
+        Ok(panes) => Some(panes),
+        Err(error) => {
+            errors::log_if_failed("engine.terminal_message_restart_failed", Err(error));
+            None
+        }
+    }
+}
+
 /// Reconciles messages left in flight across an engine restart and loads waiting panes once.
 pub(crate) fn reconcile_on_restart(core: &mut Core) {
+    // What the senders were told is read first, and the messages of a pane that is gone end before
+    // the others are recovered: each of those has one note, that the pane closed.
+    terminal_inbox::on_restart(core);
+    if let Some(panes) = open_panes_logged(core) {
+        for (pane_id, _) in panes {
+            if instance_of(core, &pane_id).is_none() {
+                close_pane(core, &pane_id);
+            }
+        }
+    }
     let now = core.now_ms();
     let mut needs_you = Vec::new();
     let recovered = StorePort::mutate(
@@ -156,24 +176,17 @@ pub(crate) fn reconcile_on_restart(core: &mut Core) {
         "engine.terminal_message_restart_failed",
         recovered.map(drop),
     );
-    terminal_inbox::on_restart(core, &needs_you);
-    let panes = match terminal_messages::open_panes(&core.store).map_err(errors::storage) {
-        Ok(panes) => panes,
-        Err(error) => {
-            errors::log_if_failed("engine.terminal_message_restart_failed", Err(error));
-            return;
-        }
+    terminal_inbox::on_ended(core, &needs_you);
+    let Some(panes) = open_panes_logged(core) else {
+        return;
     };
     for (pane_id, queued) in panes {
-        match instance_of(core, &pane_id) {
-            Some(terminal) => {
-                let inbox = &mut core.rendered_views_mut().inbox;
-                if queued {
-                    inbox.waiting.insert(pane_id.clone());
-                }
-                inbox.open.insert(pane_id, terminal);
+        if let Some(terminal) = instance_of(core, &pane_id) {
+            let inbox = &mut core.rendered_views_mut().inbox;
+            if queued {
+                inbox.waiting.insert(pane_id.clone());
             }
-            None => close_pane(core, &pane_id),
+            inbox.open.insert(pane_id, terminal);
         }
     }
 }
@@ -189,7 +202,7 @@ pub(crate) fn message_accepted(core: &mut Core, pane_id: &str) {
     try_type(core, pane_id);
 }
 
-/// Whether `pane_id` has a queued message waiting to be typed.
+/// Whether `pane_id` has a queued message waiting to be typed, for whatever harness.
 pub(crate) fn has_waiting(core: &Core, pane_id: &str) -> bool {
     core.rendered_views().inbox.waiting.contains(pane_id)
 }
@@ -202,13 +215,18 @@ pub(crate) fn has_open(core: &Core) -> bool {
 /// Whether a message is being typed into `pane_id`, or its confirmation is waited for.
 pub(crate) fn is_in_flight(core: &Core, pane_id: &str) -> bool {
     let inbox = &core.rendered_views().inbox;
-    inbox.typing.contains_key(pane_id) || inbox.typed.contains_key(pane_id)
+    inbox.typing.contains_key(pane_id)
+        || inbox.typed.contains_key(pane_id)
+        || is_being_written(core, pane_id)
 }
 
 /// Whether the bytes of a message are being written into `pane_id`, and its Enter is still owed.
+/// One the person pastes has no run: only its stored state tells of it, however the paste ends.
 fn is_being_written(core: &Core, pane_id: &str) -> bool {
     let runs = &core.rendered_views().inbox.typing;
+    // ignored: a store that cannot be read refuses the write itself.
     runs.get(pane_id).is_some_and(|run| run.typing)
+        || terminal_messages::has_typing(&core.store, pane_id).unwrap_or(false)
 }
 
 /// Forgets `pane_id`, whose last message has ended.
@@ -329,13 +347,21 @@ fn next_for(core: &mut Core, pane_id: &str) -> Option<(TerminalMessage, Terminal
     Some((oldest(core, pane_id)?, instance_of(core, pane_id)?))
 }
 
-/// The message of `pane_id` to type next; a pane with none waits no more.
+/// Whether the harness of its pane is the one `message` was sent to.
+fn is_for_front(core: &Core, message: &TerminalMessage) -> bool {
+    let to = &message.accepted.recipient;
+    harness_matches(core, &to.pane_id, &to.harness)
+}
+
+/// The message to type next into the harness of `pane_id`; a pane with none for any harness waits
+/// no more.
 fn oldest(core: &mut Core, pane_id: &str) -> Option<TerminalMessage> {
-    match terminal_messages::oldest_queued(&core.store, pane_id).map_err(errors::storage) {
-        Ok(Some(message)) => Some(message),
-        Ok(None) => {
-            core.rendered_views_mut().inbox.waiting.remove(pane_id);
-            None
+    match terminal_messages::queue_heads(&core.store, pane_id).map_err(errors::storage) {
+        Ok(heads) => {
+            if heads.is_empty() {
+                core.rendered_views_mut().inbox.waiting.remove(pane_id);
+            }
+            heads.into_iter().find(|head| is_for_front(core, head))
         }
         Err(error) => {
             errors::log_if_failed("engine.terminal_message_read_failed", Err(error));
@@ -344,11 +370,11 @@ fn oldest(core: &mut Core, pane_id: &str) -> Option<TerminalMessage> {
     }
 }
 
+/// Whether a message may be typed into `pane_id`. One that waits only for a harness that left asks
+/// for no look at the screen, or the tick would come back for it at once, again and again.
 fn eligible_pane(core: &Core, pane_id: &str) -> bool {
-    let inbox = &core.rendered_views().inbox;
-    if !inbox.waiting.contains(pane_id)
-        || inbox.typing.contains_key(pane_id)
-        || inbox.typed.contains_key(pane_id)
+    if !has_waiting(core, pane_id)
+        || is_in_flight(core, pane_id)
         || core.rendered_views().prompts.contains_key(pane_id)
     {
         return false;
@@ -357,6 +383,9 @@ fn eligible_pane(core: &Core, pane_id: &str) -> bool {
         !running.stored.closed
             && running.stored.pane.state != PaneState::Dead
             && terminal_inbox::held(core, &running.stored.pane).is_none()
+            // ignored: a store that cannot be read has nothing to type.
+            && terminal_messages::queue_heads(&core.store, pane_id)
+                .is_ok_and(|heads| heads.iter().any(|head| is_for_front(core, head)))
     })
 }
 

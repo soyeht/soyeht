@@ -85,7 +85,7 @@ impl Rig {
     }
 
     fn waiting(&self) -> usize {
-        let open = terminal_messages::open_of(&self.core.store, "Reviews-pane", "sender", 0);
+        let open = terminal_messages::open_of(&self.core.store, "Reviews-pane", "sender", 0, "");
         open.unwrap().total
     }
 
@@ -148,9 +148,9 @@ async fn a_message_by_name_or_id_is_stored_reduced_with_its_sender_and_is_not_a_
     assert_ne!(first.message_id, second.message_id);
     assert_eq!(rig.waiting(), 2);
 
-    let stored = terminal_messages::oldest_queued(&rig.core.store, "Reviews-pane")
+    let stored = terminal_messages::queue_heads(&rig.core.store, "Reviews-pane")
         .unwrap()
-        .unwrap();
+        .remove(0);
     assert_eq!(stored.accepted.id, first.prompt_id);
     assert_eq!(
         first.message_id,
@@ -483,8 +483,8 @@ async fn the_message_past_a_bound_is_refused_with_the_count_and_an_expired_one_m
         fill(&mut rig.core, &format!("own-{at}"), "sender", now_ms);
     }
     rig.message_reviews("the last one of this sender").unwrap();
-    let oldest = terminal_messages::oldest_queued(&rig.core.store, "Reviews-pane").unwrap();
-    assert_eq!(oldest.unwrap().accepted.id, "own-1");
+    let oldest = terminal_messages::queue_heads(&rig.core.store, "Reviews-pane").unwrap();
+    assert_eq!(oldest[0].accepted.id, "own-1");
     refused(&mut rig, "10 of your messages already wait");
 
     for at in limits::TERMINAL_MESSAGES_PER_SENDER..limits::TERMINAL_MESSAGES_PENDING {

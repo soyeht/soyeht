@@ -258,16 +258,21 @@ pub(crate) fn accept(
             text.len()
         )));
     }
+    let (from, to) = (core.peer_source(sender)?, core.peer_source(target)?);
     let expired_ms = window.now_ms.saturating_sub(TTL_MS);
-    let open =
-        terminal_messages::open_of(&core.store, &target.pane_id, &sender.pane_id, expired_ms)
-            .map_err(errors::storage)?;
+    let open = terminal_messages::open_of(
+        &core.store,
+        &target.pane_id,
+        &sender.pane_id,
+        expired_ms,
+        &to.harness,
+    )
+    .map_err(errors::storage)?;
     admit(&open, &target.name)?;
     let (delivery, reason) = arrival(core, target, open.ahead);
     let (id, message_id) = peer::fresh_ids(|id| {
         terminal_messages::has_message_id(&core.store, id).map_err(errors::storage)
     })?;
-    let (from, to) = (core.peer_source(sender)?, core.peer_source(target)?);
     if !terminal_harness::started(core, target).is_some_and(terminal_harness::tells_turns) {
         let header = peer::header(&from.name, &to.name, &message_id);
         admit_by_hand(&(header + &answer_line(core, target, &message_id)), &text)?;
