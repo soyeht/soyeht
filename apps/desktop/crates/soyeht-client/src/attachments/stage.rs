@@ -46,14 +46,16 @@ pub fn stage_path(path: &Path, link_host_files: bool) -> Result<Draft, Rejection
     }
     if link_host_files {
         let canonical = soyeht_platform::fs::canonicalize(path).map_err(|_| unreadable())?;
-        return Ok(Draft::new(
-            kind,
-            name,
-            mime_type,
-            size,
-            Source::HostFile(canonical.to_string_lossy().into_owned()),
-            None,
-        ));
+        if let Some(host_path) = canonical.to_str() {
+            return Ok(Draft::new(
+                kind,
+                name,
+                mime_type,
+                size,
+                Source::HostFile(host_path.to_owned()),
+                None,
+            ));
+        }
     }
     if size > PROMPT_ATTACHMENT_BYTES {
         return Err(Rejection::TooLarge { name });
@@ -327,6 +329,20 @@ mod tests {
                 assert_eq!(draft.kind, PromptAttachmentKind::File, "{name} link={link}");
                 assert_eq!(draft.name, name);
             }
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_path_is_sent_as_bytes_even_when_linking_host_files() {
+        use std::os::unix::ffi::OsStrExt;
+        let folder = temp_dir("non-utf8");
+        let path = folder.join(std::ffi::OsStr::from_bytes(b"note-\xff.txt"));
+        // APFS on macOS refuses non-UTF-8 file names; assert where the disk allows them.
+        if std::fs::write(&path, b"hello").is_ok() {
+            let draft = stage_path(&path, true).unwrap();
+            assert_eq!(draft.source, Source::Bytes(b"hello".to_vec()));
         }
         std::fs::remove_dir_all(&folder).unwrap();
     }
