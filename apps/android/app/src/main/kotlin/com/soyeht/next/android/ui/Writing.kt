@@ -56,6 +56,10 @@ class Writing(
     var active by mutableStateOf(false)
         private set
 
+    /** Shown near the field when a reading failed, until the next stroke. */
+    internal var notice by mutableStateOf<String?>(null)
+        private set
+
     /** Changes with every point, so the drawing redraws and nothing else does. */
     var drawn by mutableIntStateOf(0)
         private set
@@ -80,6 +84,7 @@ class Writing(
 
     fun down(point: InkPoint) {
         timer?.cancel()
+        notice = null
         if (!active) {
             active = true
             refresh.fastMode()
@@ -89,11 +94,13 @@ class Writing(
     }
 
     fun move(point: InkPoint) {
+        if (live.isEmpty()) return
         live.add(point)
         drawn += 1
     }
 
     fun up(point: InkPoint) {
+        if (live.isEmpty()) return
         live.add(point)
         finishLive()
     }
@@ -102,6 +109,7 @@ class Writing(
     fun cancel() = finishLive(lifted = false)
 
     private fun finishLive(lifted: Boolean = true) {
+        if (live.isEmpty()) return
         val stroke = InkStroke(live.toList())
         live = mutableListOf()
         drawn += 1
@@ -116,7 +124,9 @@ class Writing(
             }
             InkOutcome.DeleteWord -> {
                 wrote = true
-                write(TextEdits.deleteWordBefore(read()))
+                reading = scope.launch {
+                    handwriting.inTurn { write(TextEdits.deleteWordBefore(read())) }
+                }
                 waitThenRecognize()
             }
             InkOutcome.Tapped -> {
@@ -137,6 +147,7 @@ class Writing(
         timer = scope.launch {
             delay(PAUSE_MILLIS)
             readStrokes()?.join()
+            if (!session.isEmpty) return@launch
             delay(IDLE_MILLIS)
             end(openKeyboard = false)
         }
@@ -152,8 +163,20 @@ class Writing(
             handwriting.inTurn {
                 val field = read()
                 val before = field.text.substring(0, field.selection.min)
-                val text = handwriting.recognize(strokes, before, area.width.toFloat(), area.height.toFloat())
-                if (text != null) write(TextEdits.insert(read(), text))
+                val text = handwriting.recognize(
+                    strokes,
+                    before,
+                    area.width.toFloat(),
+                    area.height.toFloat(),
+                )
+                if (text != null) {
+                    notice = null
+                    write(TextEdits.insert(read(), text))
+                } else if (active) {
+                    session.restore(strokes)
+                    notice = UNREADABLE
+                    drawn += 1
+                }
             }
         }
         return reading
@@ -192,7 +215,7 @@ fun Modifier.stylusWriting(writing: Writing): Modifier = pointerInput(writing) {
         while (true) {
             val first = awaitPointerEvent(PointerEventPass.Initial)
             val down = first.changes.firstOrNull { it.type == PointerType.Stylus && it.pressed && !it.previousPressed }
-            if (down == null || !writing.enabled) continue
+            if (down == null || (!writing.enabled && !writing.active)) continue
             down.consume()
             writing.down(writing.point(down.position, down.uptimeMillis))
             while (true) {
@@ -234,3 +257,4 @@ fun Modifier.inkStrokes(writing: Writing, color: Color, width: Float): Modifier 
 /** The least pause with the pen up before the writing is read, and how long the ink area waits for more. */
 private const val PAUSE_MILLIS = 1200L
 private const val IDLE_MILLIS = 4000L
+private const val UNREADABLE = "The writing could not be read."

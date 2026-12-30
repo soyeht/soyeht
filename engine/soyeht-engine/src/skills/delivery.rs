@@ -5,6 +5,7 @@
 //! registers their `.agents/skills` as extra skill roots.
 
 use serde_json::{Value, json};
+use soyeht_platform::log;
 use soyeht_skills::home;
 use std::path::{Path, PathBuf};
 
@@ -22,11 +23,13 @@ pub(crate) fn session_directories(
     };
     // A folder that cannot be prepared is left out; the session still opens.
     let mut directories = Vec::new();
-    if home::prepare_user_home(data_directory).is_ok() {
-        directories.push(home::user_home(data_directory));
+    match home::prepare_user_home(data_directory) {
+        Ok(()) => directories.push(home::user_home(data_directory)),
+        Err(error) => log::failure("engine.user_skills_not_delivered", &error),
     }
-    if let Ok(Some(bridge)) = home::workspace_bridge(data_directory, &cwd) {
-        directories.push(bridge);
+    match home::workspace_bridge(data_directory, &cwd) {
+        Ok(bridge) => directories.extend(bridge),
+        Err(error) => log::failure("engine.workspace_skills_not_delivered", &error),
     }
     let directories: Vec<&str> = directories
         .iter()

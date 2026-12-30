@@ -361,6 +361,9 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
                 },
             )
         }
+        writing.notice?.let {
+            Text(it, color = roles.secondary, fontSize = metrics.paneCaption.sp)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (controls != null) {
                 // A line longer than the room scrolls under the finger; the send button keeps its place.

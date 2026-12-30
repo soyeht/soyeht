@@ -168,10 +168,16 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
     val drafts = ComposerDrafts()
 
     fun selectWorkspace(id: String) {
+        if (workspaceId == id) return
         workspaceId = id
         phoneWorkspaceId = id
         focusedPaneId = null
         keyboardWithheld = false
+    }
+
+    fun keepWhenNarrow(id: String) {
+        if (workspaceId == null) workspaceId = id
+        phoneWorkspaceId = id
     }
 
     fun enterWorkspace(id: String?) {
@@ -462,9 +468,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     fun selectWorkspace(id: String) = computer.selectWorkspace(id)
 
     /** The workspace a wide screen shows is the one a phone is in once it is turned. */
-    fun keepWhenNarrow(id: String) {
-        computer.phoneWorkspaceId = id
-    }
+    fun keepWhenNarrow(id: String) = computer.keepWhenNarrow(id)
 
     fun selectDestination(next: Destination) = computer.selectDestination(next)
 

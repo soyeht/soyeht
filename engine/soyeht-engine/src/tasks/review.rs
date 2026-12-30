@@ -402,15 +402,18 @@ impl Core {
         } else {
             apply_review_return(&current, &params)?
         };
-        let mut attempt = self.open_attempt(&current)?;
-        if decision.approved {
+        let attempt = if decision.approved && current.owner_pane_id.is_some() {
+            let mut attempt = self.open_attempt(&current)?;
             attempt.end = Some(self.timestamp());
             attempt.result = Some(AttemptResult::Completed);
             attempt.summary = Some(proposal.summary.clone());
-        }
+            Some(attempt)
+        } else {
+            None
+        };
         let comment = review_comment(&current, &decision, &self.timestamp());
         let movement = review_movement(&current, &updated, &decision, &self.timestamp());
-        let executor = (!decision.approved)
+        let executor = (!decision.approved && current.owner_pane_id.is_some())
             .then(|| self.return_prompt(&current, &decision.comment))
             .transpose()?;
         self.commit_review_resolution(ReviewResolution {
@@ -508,7 +511,7 @@ struct ReturnedExecutor {
 struct ReviewResolution {
     current: Task,
     updated: Task,
-    attempt: soyeht_protocol::Attempt,
+    attempt: Option<soyeht_protocol::Attempt>,
     review_version: u32,
     checkpoint: ReviewCheckpoint,
     comment: Comment,
@@ -523,12 +526,8 @@ impl ReviewResolution {
         events: Vec<(String, Value)>,
     ) -> soyeht_store::Result<(Value, Vec<(String, Value)>)> {
         change.replace_task(&self.updated, self.current.version)?;
-        if self.attempt.end.is_some() {
-            change.replace_attempt(
-                &self.current.workspace_id,
-                &self.current.task_id,
-                &self.attempt,
-            )?;
+        if let Some(attempt) = &self.attempt {
+            change.replace_attempt(&self.current.workspace_id, &self.current.task_id, attempt)?;
         }
         change.insert_move(
             &self.current.workspace_id,
@@ -608,9 +607,11 @@ fn with_stop_cause(mut decision: DriftDecision, stopped: Option<&str>) -> DriftD
 }
 
 fn review_obsolete(task: &Task, attempt: u32, checkpoint: &ReviewCheckpoint) -> bool {
-    task.state != TaskState::InReview
-        || task.current_attempt != attempt
-        || task.owner_pane_id.as_deref() != Some(&checkpoint.executor_pane_id)
+    let owner_ok = match task.owner_pane_id.as_deref() {
+        Some(pane) => pane == checkpoint.executor_pane_id,
+        None => checkpoint.completion.is_some(),
+    };
+    task.state != TaskState::InReview || task.current_attempt != attempt || !owner_ok
 }
 
 fn malformed_finding() -> DriftFinding {
@@ -636,6 +637,14 @@ mod tests {
         test_panes::{core_with_workspace, insert_agent_pane},
     };
     use soyeht_protocol::{DriftLabel, TaskCheckState, TaskReviewState};
+
+    pub(super) fn proposal() -> Option<CompletionProposal> {
+        Some(CompletionProposal {
+            summary: "done".into(),
+            contract_changes: Vec::new(),
+            out_of_scope_edits: Vec::new(),
+        })
+    }
 
     pub(super) fn seed_review(
         change: &Change<'_>,
@@ -709,13 +718,6 @@ mod tests {
                 patch: "+x".into(),
             })
             .collect();
-        let proposal = || {
-            Some(CompletionProposal {
-                summary: "done".into(),
-                contract_changes: Vec::new(),
-                out_of_scope_edits: Vec::new(),
-            })
-        };
         StorePort::mutate(&mut core.store, "test", "rev", "seed-reviews", |change| {
             let one = vec![many[0].clone()];
             seed_review(

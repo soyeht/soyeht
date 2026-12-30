@@ -341,3 +341,57 @@ fn a_subfolder_workspace_opens_its_pane_in_that_subfolder_of_the_worktree_when_p
     // ignored: temporary test directory cleanup
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn new_workspaces_ws_1_gets_its_own_branch_and_recorded_worktrees_keep_theirs() {
+    let mut first = task_fixture(TaskState::Todo);
+    first.workspace_id = "3FA2b1c0-9999-4000-8000-000000000001".into();
+    first.task_id = "WS-1".into();
+    first.worktree = None;
+
+    let mut second = first.clone();
+    second.workspace_id = "9bb01234-9999-4000-8000-000000000002".into();
+
+    let first_branch = super::super::reserved_checkpoint("pane-1", &first).branch;
+    let second_branch = super::super::reserved_checkpoint("pane-1", &second).branch;
+    assert_eq!(first_branch.as_deref(), Some("task/ws-1-3fa2b1c0"));
+    assert_eq!(second_branch.as_deref(), Some("task/ws-1-9bb01234"));
+    assert_ne!(first_branch, second_branch);
+
+    assert_eq!(worktree::task_branch("---éé", "WS-1"), "task/ws-1");
+    assert_eq!(worktree::task_branch("é-A1_b2", "WS-1"), "task/ws-1-a1b2");
+
+    first.worktree = Some(TaskWorktree {
+        path: "/work/old".into(),
+        branch: "task/ws-1".into(),
+    });
+    assert_eq!(
+        super::super::reserved_checkpoint("pane-1", &first)
+            .branch
+            .as_deref(),
+        Some("task/ws-1")
+    );
+}
+
+/// The task after its pane was closed while the engine did not know whether git made the folder.
+fn taken_back_with(failures: u32) -> Task {
+    let (mut core, directory, _) = core_waiting_for_a_worktree(failures);
+    take_back(&mut core, method::PANE_CLOSE, json!({"paneId":"pane-1"}));
+    try_again(&mut core);
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+    let task = claimed(&core);
+    crate::test_paths::remove_after(core, directory);
+    task
+}
+
+#[test]
+fn a_dispatch_taken_back_before_its_folder_was_recorded_asks_git_for_it_once() {
+    assert_eq!(
+        taken_back_with(0).worktree,
+        Some(TaskWorktree {
+            path: "/work/task".into(),
+            branch: "task/work".into(),
+        })
+    );
+    assert_eq!(taken_back_with(1).worktree, None, "git did not answer");
+}

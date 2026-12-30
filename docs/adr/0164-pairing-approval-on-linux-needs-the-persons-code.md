@@ -547,3 +547,7 @@ Tests:
   code, denial, expiry, refusals); sends `approvalCode` only with the capability. Swift:
   `PairingSession` with and without the field, the vector file, the notice. Contract:
   `generate.py --check`, `check_doc_names.py`.
+
+Changed since: a replayed `pair.begin` from the node that began the request ignores only the
+unrevoked node record of the device that request created, so a disconnected phone can replay to
+collect `pair.result`.

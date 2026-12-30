@@ -10,6 +10,8 @@ use rusqlite::{OptionalExtension, params};
 /// A device that was seen on a node.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NodeUse {
+    /// The device that was seen on the node.
+    pub device_id: String,
     /// The device has been revoked.
     pub revoked: bool,
     /// When it was revoked, for a revoked device whose revocation recorded the time.
@@ -26,12 +28,13 @@ pub struct PinnedTailnet {
 /// Every device seen on `node`.
 pub fn uses_of(store: &Store, node: &str) -> Result<Vec<NodeUse>> {
     let mut statement = store.connection().prepare(
-        "SELECT devices.revoked, device_nodes.revoked_unix FROM device_nodes JOIN devices ON devices.id = device_nodes.device_id WHERE device_nodes.node_id = ?1",
+        "SELECT device_nodes.device_id, devices.revoked, device_nodes.revoked_unix FROM device_nodes JOIN devices ON devices.id = device_nodes.device_id WHERE device_nodes.node_id = ?1",
     )?;
     let rows = statement.query_map([node], |row| {
         Ok(NodeUse {
-            revoked: row.get::<_, i64>(0)? != 0,
-            revoked_unix: row.get(1)?,
+            device_id: row.get(0)?,
+            revoked: row.get::<_, i64>(1)? != 0,
+            revoked_unix: row.get(2)?,
         })
     })?;
     rows.collect::<std::result::Result<Vec<_>, _>>()
@@ -125,6 +128,7 @@ mod tests {
         assert_eq!(
             uses_of(&store, "n1").unwrap(),
             [NodeUse {
+                device_id: "phone".into(),
                 revoked: false,
                 revoked_unix: None
             }]
@@ -151,6 +155,7 @@ mod tests {
         assert_eq!(
             uses_of(&store, "n1").unwrap(),
             [NodeUse {
+                device_id: "phone".into(),
                 revoked: true,
                 revoked_unix: Some(30)
             }]

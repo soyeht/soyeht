@@ -17,13 +17,21 @@ import com.soyeht.next.android.ink.StrokeShapes
 import com.soyeht.next.android.ink.TextEdits
 import com.soyeht.next.android.ui.Writing
 import java.util.Locale
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -325,5 +333,161 @@ class InkTest {
         assertEquals(listOf("fast", "text"), refresh.calls)
         assertEquals("hello", written.await().text)
         assertEquals(1, reader.calls)
+    }
+
+    @Test
+    fun scratchingOutWithSelectionDeletesTheSelection() {
+        val forward = TextEdits.deleteWordBefore(TextFieldValue("one two three", TextRange(4, 7)))
+        assertEquals("one  three", forward.text)
+        assertEquals(TextRange(4), forward.selection)
+        val reversed = TextEdits.deleteWordBefore(TextFieldValue("one two three", TextRange(7, 4)))
+        assertEquals("one  three", reversed.text)
+        assertEquals(TextRange(4), reversed.selection)
+    }
+
+    @OptIn(InternalCoroutinesApi::class)
+    private class TestClock : CoroutineDispatcher(), Delay {
+        private var now = 0L
+        private val ready = ArrayDeque<Runnable>()
+        private val timers = mutableListOf<Pair<Long, CancellableContinuation<Unit>>>()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            ready.addLast(block)
+        }
+
+        override fun scheduleResumeAfterDelay(
+            timeMillis: Long,
+            continuation: CancellableContinuation<Unit>,
+        ) {
+            val entry = (now + timeMillis) to continuation
+            timers += entry
+            continuation.invokeOnCancellation { timers.remove(entry) }
+        }
+
+        fun runCurrent() {
+            while (ready.isNotEmpty()) ready.removeFirst().run()
+        }
+
+        fun advanceBy(millis: Long) {
+            val target = now + millis
+            advanceTo(target)
+            now = target
+            runCurrent()
+        }
+
+        fun advanceUntilIdle() = advanceTo(Long.MAX_VALUE)
+
+        private fun advanceTo(limit: Long) {
+            while (true) {
+                runCurrent()
+                val next = timers.filter { it.first <= limit }.minByOrNull { it.first } ?: break
+                timers.remove(next)
+                now = next.first
+                if (next.second.isActive) next.second.resume(Unit)
+            }
+        }
+    }
+
+    @Test
+    fun closingWhilePenIsDownIgnoresTheRestOfThatGesture() {
+        val clock = TestClock()
+        val refresh = Recorder()
+        val reader = GatedReader()
+        var focused = false
+        val w = writing(
+            CoroutineScope(clock),
+            reader,
+            refresh,
+            read = { TextFieldValue() },
+            write = {},
+            focus = { focused = true },
+        )
+        w.down(InkPoint(0f, 0f, 0L))
+        w.close()
+        w.cancel()
+        assertFalse(w.active)
+        assertTrue(w.paths.isEmpty())
+
+        w.down(InkPoint(0f, 0f, 10L))
+        w.close()
+        w.move(InkPoint(50f, 10f, 20L))
+        w.up(InkPoint(60f, 10f, 30L))
+        clock.advanceUntilIdle()
+        assertFalse(w.active)
+        assertTrue(w.paths.isEmpty())
+        assertFalse(focused)
+        assertEquals(0, reader.calls)
+        assertEquals(listOf("fast", "text", "fast", "text"), refresh.calls)
+    }
+
+    @Test
+    fun scratchingOutDuringRecognitionWaitsForItAndBeforeEnding() {
+        val clock = TestClock()
+        val reader = GatedReader()
+        val refresh = Recorder()
+        var field = TextFieldValue("one", TextRange(3))
+        val w = writing(CoroutineScope(clock), reader, refresh, { field }, { field = it }, {})
+        val (entered, gate) = reader.next()
+        w.down(InkPoint(0f, 0f, 0L))
+        w.up(InkPoint(60f, 20f, 100L))
+        clock.advanceBy(1200L)
+        assertTrue(entered.isCompleted)
+
+        val scratch = scribble(0f, 0f, 120f, turns = 6).points
+        w.down(scratch.first())
+        for (p in scratch.drop(1).dropLast(1)) w.move(p)
+        w.up(scratch.last())
+        w.down(InkPoint(500f, 500f, 2000L))
+        w.up(InkPoint(501f, 500f, 2010L))
+        clock.runCurrent()
+        assertEquals("one", field.text)
+        assertTrue(w.active)
+
+        gate.complete("two")
+        clock.advanceUntilIdle()
+        assertEquals("one ", field.text)
+        assertFalse(w.active)
+    }
+
+    @Test
+    fun failedRecognitionRestoresStrokesShowsNoticeAndTapStillCloses() {
+        val clock = TestClock()
+        val reader = GatedReader()
+        val refresh = Recorder()
+        var field = TextFieldValue()
+        val w = writing(CoroutineScope(clock), reader, refresh, { field }, { field = it }, {})
+        val (_, firstGate) = reader.next()
+        w.down(InkPoint(0f, 0f, 0L))
+        w.up(InkPoint(60f, 20f, 100L))
+        clock.advanceBy(1200L)
+        assertEquals(1, reader.calls)
+
+        w.down(InkPoint(100f, 0f, 1300L))
+        w.up(InkPoint(160f, 20f, 1400L))
+        firstGate.complete(null)
+        clock.runCurrent()
+        assertEquals(2, w.paths.size)
+        assertEquals(0f, w.paths[0].first().x)
+        assertEquals(100f, w.paths[1].first().x)
+        assertEquals("The writing could not be read.", w.notice)
+        assertTrue(w.active)
+
+        val (_, secondGate) = reader.next()
+        clock.advanceBy(1200L)
+        secondGate.complete(null)
+        clock.advanceBy(60_000L)
+        assertEquals(2, reader.calls)
+        assertEquals(2, w.paths.size)
+        assertEquals("The writing could not be read.", w.notice)
+        assertTrue(w.active)
+
+        val (_, tapGate) = reader.next()
+        w.down(InkPoint(500f, 500f, 70_000L))
+        assertNull(w.notice)
+        w.up(InkPoint(501f, 500f, 70_010L))
+        tapGate.complete(null)
+        clock.advanceUntilIdle()
+        assertFalse(w.active)
+        assertEquals(3, reader.calls)
     }
 }
