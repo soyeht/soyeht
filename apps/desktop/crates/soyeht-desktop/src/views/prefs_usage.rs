@@ -4,7 +4,7 @@
 
 use super::{
     preferences::{hairline_button, page},
-    ui::{Typeface, column, hairline_box, id, logo, row, ui_text},
+    ui::{Typeface, column, hairline_box, id, logo, row, tab_stop, ui_text},
     usage_ring::band_color,
 };
 use crate::{
@@ -89,7 +89,7 @@ impl Workbench {
                 let name = reading.provider.display_name();
                 let chosen = selected == Some(&reading.provider);
                 let provider = reading.provider.clone();
-                row()
+                let item = row()
                     .id(id("usage-provider", name))
                     .h(px(desktop::USAGE_PROVIDER_ROW_HEIGHT))
                     .px(px(space::X12))
@@ -116,8 +116,8 @@ impl Workbench {
                     .child(
                         ui_text(FontWeight::SEMIBOLD, type_scale::CONTROL)
                             .child(shown.percentage()),
-                    )
-                    .into_any_element()
+                    );
+                tab_stop(item, true, palette).into_any_element()
             })
             .collect();
         hairline_box(palette)

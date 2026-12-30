@@ -8,7 +8,7 @@ use super::preferences::hairline_button;
 use super::prefs_skills::{WorkbenchAct, form_buttons, well_field, wells};
 use super::prefs_voice::{caption, card, heading, voice_group};
 use super::sheet::role_button;
-use super::ui::{acting, column, id, owned, row, switch, ui_text};
+use super::ui::{acting, column, id, owned, row, switch, tab_stop, ui_text};
 use crate::cloud_form::{self, Act, CloudForm, KeyForm};
 use crate::cloud_providers::{Provider, Test};
 use crate::theme::{Palette, space, type_scale};
@@ -249,17 +249,22 @@ fn form_card(
         (&form.voices, "Voices, separated by commas"),
     ];
     let wells = wells(fields, palette, cx);
-    let needs_key = row()
-        .id("cloud-requires-key")
-        .gap(px(space::X8))
-        .items_center()
-        .cursor_pointer()
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| cloud_form::toggle_key(this, cx)))
-        .child(switch(form.requires_key, palette))
-        .child(
-            ui_text(FontWeight::NORMAL, type_scale::BODY)
-                .child(SharedString::from("The server needs a key")),
-        );
+    let needs_key = tab_stop(
+        row()
+            .id("cloud-requires-key")
+            .gap(px(space::X8))
+            .items_center()
+            .rounded(px(crate::theme::control::RADIUS))
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| cloud_form::toggle_key(this, cx)))
+            .child(switch(form.requires_key, palette))
+            .child(
+                ui_text(FontWeight::NORMAL, type_scale::BODY)
+                    .child(SharedString::from("The server needs a key")),
+            ),
+        true,
+        palette,
+    );
     card(palette, "cloud-form".into())
         .child(heading("Add provider".to_owned()))
         .children(wells)

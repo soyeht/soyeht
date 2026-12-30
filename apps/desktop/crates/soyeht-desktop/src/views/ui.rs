@@ -3,6 +3,7 @@
 pub use super::controls::{
     field_box, field_row, hairline_box, pickable_segment, segment, segments_box, select_box, switch,
 };
+pub(crate) use super::controls::{focus_ring, refuse_key_repeat, tab_stop};
 use super::ground::Ground;
 pub use super::hint::hint;
 pub use super::wheel::{PaneScroll, is_turn_down};
@@ -280,7 +281,9 @@ pub fn pressable(
 ) -> gpui::Stateful<Div> {
     control
         .when(!enabled, |control| {
-            control.opacity(pane_interior::DISABLED_OPACITY)
+            control
+                .opacity(pane_interior::DISABLED_OPACITY)
+                .tab_stop(false)
         })
         .own_press()
         .on_click(cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {

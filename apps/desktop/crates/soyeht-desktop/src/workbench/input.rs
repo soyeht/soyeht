@@ -64,7 +64,8 @@ impl Workbench {
     /// others move in it while no field holds the keyboard.
     fn menu_key(&mut self, key: &Keystroke, window: &Window, cx: &mut Context<Self>) -> bool {
         (key.key == "escape" && self.escape_menu(cx))
-            || (window.focused(cx).is_none_or(|h| h == self.focus)
+            || ((self.prefs.mode_menu.is_some()
+                || window.focused(cx).is_none_or(|h| h == self.focus))
                 && crate::views::menus::key(self, key, cx))
     }
 
@@ -120,12 +121,20 @@ impl Workbench {
             }
             return;
         }
+        if crate::shortcuts::PREFERENCES.matches(keystroke) {
+            if !self.prefs_open() {
+                self.toggle_menu(crate::open_menu::Menu::Settings, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
         // F6 goes to the choices of a conflict. A terminal gets every Escape; others leave the zoom.
         let escape = keystroke.key == "escape";
+        let plain = plain_key(event);
         if self.menu_key(keystroke, window, cx)
+            || plain.is_some_and(|key| self.prefs_key(key, keystroke.modifiers.shift, window, cx))
             || (escape && self.escape_start(cx))
-            || (plain_key(event) == Some("tab")
-                && self.tab_start_form(keystroke.modifiers.shift, window, cx))
+            || (plain == Some("tab") && self.tab_start_form(keystroke.modifiers.shift, window, cx))
             || focus_conflict_choices(self, event, window, cx)
             || (escape && self.escape_ends_zoom(window, cx))
         {
@@ -164,6 +173,38 @@ impl Workbench {
         }
         if let Some(KeyTarget::Terminal(pane_id)) = target {
             self.terminal_key(&pane_id, event, cx);
+        } else if self.rail_reachable() && plain == Some("tab") {
+            step_tab(None, keystroke.modifiers.shift, window, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// Handles keyboard navigation inside Preferences: Tab and Shift+Tab move through the section
+    /// rows and page controls; Up and Down move among the section rows when one has focus.
+    fn prefs_key(
+        &mut self,
+        key: &str,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.prefs_open() {
+            return false;
+        }
+        if self.prefs.mode_menu.is_some() {
+            return true;
+        }
+        match key {
+            "tab" => {
+                let scope = self.prefs.sheet_focus(cx);
+                step_tab(Some(&scope), shift, window, cx);
+                true
+            }
+            "up" | "down" if !shift && self.prefs.section_has_focus(window) => {
+                let handles = self.prefs.section_handles(cx);
+                step_ring(&handles, key == "up", window, cx)
+            }
+            _ => false,
         }
     }
 
@@ -330,6 +371,29 @@ impl Workbench {
             }
         }
     }
+}
+
+/// Moves keyboard focus to the next or previous tab stop, staying inside `scope` when given.
+fn step_tab(
+    scope: Option<&FocusHandle>,
+    back: bool,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) {
+    let start = window.focused(cx);
+    for _ in 0..256 {
+        if back {
+            window.focus_prev(cx);
+        } else {
+            window.focus_next(cx);
+        }
+        if scope.is_none_or(|scope| scope.contains_focused(window, cx))
+            || window.focused(cx) == start
+        {
+            break;
+        }
+    }
+    cx.notify();
 }
 
 /// Steps keyboard focus through `ring` and notifies the view.

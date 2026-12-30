@@ -48,6 +48,8 @@ mod menus;
 mod pane_keys;
 pub(crate) mod quit;
 #[cfg(test)]
+mod rail_prefs_tests;
+#[cfg(test)]
 mod sheet_keys_tests;
 #[cfg(test)]
 mod silent_failure_tests;
