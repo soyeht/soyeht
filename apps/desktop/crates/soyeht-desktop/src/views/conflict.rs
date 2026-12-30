@@ -16,6 +16,7 @@ use super::{
 use crate::{
     agent_keys::{plain_key, step_focus},
     theme::{Palette, control, space},
+    workbench::approval::Approval,
 };
 use gpui::{FocusHandle, KeyDownEvent, UniformListScrollHandle, Window, transparent_black};
 use soyeht_client::{
@@ -157,6 +158,41 @@ pub(crate) fn keyboard_button(
             }
         })
         .debug_selector(move || selector.to_owned())
+}
+
+/// A keyboard-focusable button of an approval card: Enter or Space answers only when the key went
+/// down fresh after the card armed, and was not held or interrupted before release.
+pub(crate) fn approval_button(
+    button: gpui::Stateful<Div>,
+    (handle, selector): (&FocusHandle, &'static str),
+    (target, option): (Approval, String),
+    palette: &'static Palette,
+    cx: &mut Context<Workbench>,
+    on_answer: impl Fn(&mut Workbench, &mut Context<Workbench>) + 'static,
+) -> gpui::Stateful<Div> {
+    let (down_target, down_opt) = (target.clone(), option.clone());
+    let button = button.capture_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+        if matches!(event.keystroke.key.as_str(), "enter" | "space")
+            && !this.approvals.key_down(
+                &down_target,
+                &down_opt,
+                event.is_held,
+                cx.background_executor().now(),
+            )
+        {
+            cx.stop_propagation();
+        }
+    }));
+    keyboard_button(button, (handle, selector), palette).on_click(cx.listener(
+        move |this, event: &ClickEvent, _, cx| {
+            if matches!(event, ClickEvent::Keyboard(_))
+                && !this.approvals.take_key_press(&target, &option)
+            {
+                return;
+            }
+            on_answer(this, cx);
+        },
+    ))
 }
 
 /// The banner of the pane's file, when it is in a conflict.
