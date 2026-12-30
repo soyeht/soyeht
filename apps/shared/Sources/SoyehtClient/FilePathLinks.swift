@@ -60,26 +60,50 @@ public enum FilePathTextSegment: Equatable, Sendable {
 }
 
 public enum FilePathLinks {
-  static let posixMatcher = try? NSRegularExpression(
-    pattern:
-      #"(?<![A-Za-z0-9_./-])((?:\./)?(?:(?:[A-Za-z0-9_@+.-]+/)+[A-Za-z0-9_@+.-]+|[A-Za-z0-9_@+.-]+\.[A-Za-z0-9_@+.-]+)):([1-9][0-9]*)(?::([1-9][0-9]*))?(?![A-Za-z0-9_:])"#
-  )
+  private static let cjk =
+    #"\u3041-\u3096\u3099-\u309A\u309D-\u309F\u30A1-\u30FA\u30FC-\u30FF\u31F0-\u31FF"#
+    + #"\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF66-\uFF9F\U00020000-\U000323AF"#
+  private static let word = #"\p{L}\p{N}\p{M}"#
+  private static let name = #"[\#(word)_@+.\-&&[^\uFE00-\uFE0F]]+"#
+  private static let nonCjkBefore = #"[\#(word)_./\-&&[^\#(cjk)\uFE00-\uFE0F]]"#
+  private static let anyBefore = #"[\#(word)_./\-&&[^\uFE00-\uFE0F]]"#
+
+  static let posixMatcher: NSRegularExpression? = {
+    let lead = #"(?:(?<!\#(nonCjkBefore))(?!_|[\#(cjk)])|(?<!\#(anyBefore))(?=_))"#
+    let nonCjk = #"\#(lead)(?:\./)?(?:(?:\#(name)/)+\#(name)|\#(name)\.\#(name))"#
+    let cjkStart =
+      #"(?<!\#(anyBefore))(?:[\#(cjk)]+/(?:\#(name)/)*\#(name)|[\#(cjk)]+\.\#(name))"#
+    do {
+      return try NSRegularExpression(
+        pattern: #"(\#(nonCjk)|\#(cjkStart)):([1-9][0-9]*)(?::([1-9][0-9]*))?(?![A-Za-z0-9_:])"#
+      )
+    } catch {
+      assertionFailure("The posix file pattern does not compile: \(error)")
+      return nil
+    }
+  }()
 
   /// The windows dialect: a quoted path (groups 1 to 4: quote, path, line, column) or an
   /// unquoted one (groups 5 to 9: path, line, column, and the MSVC line and column).
   static let windowsMatcher: NSRegularExpression? = {
-    let name = "[A-Za-z0-9_@+.-]+"
     let separator = #"[\\/]"#
     let root =
       #"(?:[A-Za-z]:\#(separator)|\\\\\#(name)\#(separator)\#(name)\#(separator)|\.\#(separator))"#
+    let nonCjkBeforeWin = #"[\#(word)_./\\\-&&[^\#(cjk)\uFE00-\uFE0F]]"#
+    let anyBeforeWin = #"[\#(word)_./\\\-&&[^\uFE00-\uFE0F]]"#
+    let lead = #"(?:(?<!\#(nonCjkBeforeWin))(?!_|[\#(cjk)])|(?<!\#(anyBeforeWin))(?=_))"#
+    let nonCjk = #"\#(lead)\#(root)?(?:(?:\#(name)\#(separator))+\#(name)|\#(name)\.\#(name))"#
+    let cjkStart =
+      #"(?<!\#(anyBeforeWin))(?:[\#(cjk)]+\#(separator)(?:\#(name)\#(separator))*\#(name)"#
+      + #"|[\#(cjk)]+\.\#(name))"#
     let unquoted =
-      #"(?<![A-Za-z0-9_./\\-])(\#(root)?(?:(?:\#(name)\#(separator))+\#(name)|\#(name)\.\#(name)))"#
+      #"(\#(nonCjk)|\#(cjkStart))"#
       + #"(?::([1-9][0-9]*)(?::([1-9][0-9]*))?(?![A-Za-z0-9_:])|\(([1-9][0-9]*)(?:,([1-9][0-9]*))?\))"#
     let part = #"[^"'<>|*?:\\/\p{Cc}]+"#
     let quotedRoot =
       #"(?:[A-Za-z]:\#(separator)|\\\\\#(part)\#(separator)\#(part)\#(separator)|\.\#(separator))"#
     let quoted =
-      #"(?<![A-Za-z0-9_./\\-])(["'])(?=[^"'\p{Cc}]*?[^A-Za-z0-9_@+.\\/:"'\p{Cc}-])"#
+      #"(?<!\#(nonCjkBeforeWin))(["'])(?=[^"'\p{Cc}]*?[^\#(word)_@+.\\/:"'\p{Cc}-])"#
       + #"(\#(quotedRoot)?(?:(?:\#(part)\#(separator))+\#(part)|\#(part)\.\#(part))):([1-9][0-9]*)(?::([1-9][0-9]*))?\1"#
     do {
       return try NSRegularExpression(pattern: "\(quoted)|\(unquoted)")

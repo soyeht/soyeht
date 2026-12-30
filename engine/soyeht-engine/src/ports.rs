@@ -23,6 +23,13 @@ use soyeht_store::{
 pub trait Clock: Send + Sync {
     fn now_ms(&self) -> i64;
 
+    /// The time that passed for the engine, from a start of its own: a step of the clock does not
+    /// move it, and where the system says so a sleep does not either. Short waits are measured
+    /// with it. A clock that has only one time answers that one.
+    fn uptime_ms(&self) -> i64 {
+        self.now_ms()
+    }
+
     fn now_unix(&self) -> i64 {
         self.now_ms().div_euclid(1_000)
     }
@@ -38,6 +45,12 @@ pub struct SystemClock;
 impl Clock for SystemClock {
     fn now_ms(&self) -> i64 {
         chrono::Utc::now().timestamp_millis()
+    }
+
+    fn uptime_ms(&self) -> i64 {
+        static START: std::sync::LazyLock<std::time::Instant> =
+            std::sync::LazyLock::new(std::time::Instant::now);
+        i64::try_from(START.elapsed().as_millis()).unwrap_or(i64::MAX)
     }
 }
 

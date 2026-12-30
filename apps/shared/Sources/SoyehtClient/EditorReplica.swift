@@ -4,14 +4,14 @@ import SoyehtProtocol
 public struct EditorFileView: Sendable {
   public var file: FileDocument
   public var viewport: FileReadResult?
-  public var changedLines: [UInt32]
+  public var changedLines: [UInt32] = []
   public var lastSavedBy: FileAuthor?
   public var conflict: FileConflictEvent?
   /// Why the engine could not save the file, when it could not.
   public var saveStatus = EditorSaveStatus()
-  public var diagnostics: [FileDiagnostic]
+  public var diagnostics: [FileDiagnostic] = []
   public var diagnosticRevision: String?
-  public var agentCursors: [String: EditorAgentCursorEvent]
+  public var agentCursors: [String: EditorAgentCursorEvent] = [:]
   public var review: EditorReviewRequestedEvent?
   /// Said when a selection to an end of the file holds less than the keys asked for.
   public var selectionNotice: EditorSelectionNotice?
@@ -44,14 +44,6 @@ public struct EditorFileView: Sendable {
   public init(file: FileDocument, viewport: FileReadResult? = nil) {
     self.file = file
     self.viewport = viewport
-    changedLines = []
-    lastSavedBy = nil
-    conflict = nil
-    diagnostics = []
-    diagnosticRevision = nil
-    agentCursors = [:]
-    review = nil
-    viewportRequestedLines = nil
   }
 
   /// `file` as a snapshot gives it, with the page `held` has: a view that stays on screen keeps
@@ -88,15 +80,9 @@ public struct EditorFileView: Sendable {
 
 /// Which end of the engine-owned edit history a replay walks.
 public enum EditorHistoryDirection: Sendable {
-  case undo
-  case redo
+  case undo, redo
 
-  var method: RequestMethod {
-    switch self {
-    case .undo: .fileUndo
-    case .redo: .fileRedo
-    }
-  }
+  var method: RequestMethod { self == .undo ? .fileUndo : .fileRedo }
 }
 
 extension EngineClient {
@@ -446,28 +432,36 @@ extension EngineClient {
     return result
   }
 
-  /// Undoes or redoes the newest edit transaction the engine recorded for this
-  /// file, then reloads the page holding the restored text and places the cursor
-  /// there. The history is engine-owned, so every paired client shares it.
+  /// Undoes or redoes the newest edit transaction the engine recorded for this file, then
+  /// reloads the page holding the restored text and places the cursor there.
   @discardableResult
   public func replayEditorHistory(
     _ fileId: String, direction: EditorHistoryDirection
   ) async throws -> FileUndoResult {
     try await takeEditorCommand(fileId)
-    // The read that waited after a write is still owed when nothing is undone.
     var owed = editorRefreshTasks[fileId] != nil
     defer { if owed { scheduleEditorReload(fileId) } }
     invalidateEditorRefresh(fileId)
-    guard let revision = editorFiles[fileId]?.file.revision else {
-      throw ClientFailure.invalidSnapshot
+    guard let view = editorFiles[fileId] else { throw ClientFailure.invalidSnapshot }
+    let revision = view.textRevision ?? view.file.revision
+    let result: FileUndoResult
+    do {
+      result = try await sendEditorCommand(
+        direction.method,
+        FileUndoParams(fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString),
+        of: fileId
+      ).decoded(FileUndoResult.self)
+    } catch {
+      guard error.isStaleVersion else { throw error }
+      // Somebody else has just changed the file: the person sees that before anything is undone.
+      // Not read here: a key that waited for this command is still for the text on screen.
+      owed = true
+      throw ClientFailure.editorCommand(
+        "The file has just changed, so nothing was undone or redone. Try again.")
     }
-    let result = try await sendEditorCommand(
-      direction.method,
-      FileUndoParams(fileId: fileId, baseRevision: revision, idempotencyKey: UUID().uuidString),
-      of: fileId
-    ).decoded(FileUndoResult.self)
     upsertEditor(result.file) { $0.changedLines = result.changedLines }
     guard result.applied else { return result }
+    owed = true
     try await reloadEditorPage(fileId, showing: result.cursor?.line)
     owed = false
     if let cursor = result.cursor {

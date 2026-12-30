@@ -23,11 +23,22 @@ use soyeht_platform::log::{self, Failure as _};
 /// How long one report holds the queue.
 const HOLD_MS: i64 = 10_000;
 
+/// Whether a draft deadline is still running at `now_ms`: past it, or further away than one hold,
+/// is over.
+fn held(until_ms: i64, now_ms: i64) -> bool {
+    until_ms != 0 && until_ms > now_ms && until_ms.saturating_sub(now_ms) <= HOLD_MS
+}
+
 impl State {
+    /// Whether a draft hold is still running at `now_ms`.
+    pub(crate) fn draft_held(&self, now_ms: i64) -> bool {
+        held(self.draft_until_ms, now_ms)
+    }
+
     /// Applies a report of the person's draft. Whether what clients see changes.
     pub(crate) fn report_draft(&mut self, active: bool, now_ms: i64) -> bool {
         let told = if active {
-            self.draft_until_ms > now_ms
+            held(self.draft_until_ms, now_ms)
         } else {
             self.draft_until_ms != 0
         };
@@ -37,7 +48,7 @@ impl State {
 
     /// Ends the hold of a draft whose reports stopped. Whether there was one to end.
     pub(super) fn expire_draft(&mut self, now_ms: i64) -> bool {
-        let expired = self.draft_until_ms != 0 && self.draft_until_ms <= now_ms;
+        let expired = self.draft_until_ms != 0 && !held(self.draft_until_ms, now_ms);
         if expired {
             self.draft_until_ms = 0;
         }
@@ -67,7 +78,7 @@ fn holds(core: &Core) -> impl Iterator<Item = (&String, i64, &super::idle::Retry
 /// The tick must run when a hold runs out.
 pub(crate) fn due(core: &Core, next: &mut Next, now_ms: i64) {
     for (_, until, retry) in holds(core) {
-        if until > now_ms {
+        if held(until, now_ms) {
             next.at_ms(now_ms, until);
         } else {
             retry.due(next, now_ms);
@@ -79,7 +90,7 @@ pub(crate) fn due(core: &Core, next: &mut Next, now_ms: i64) {
 pub(crate) fn expire(core: &mut Core) -> Result<()> {
     let now = core.now_ms();
     let expired: Vec<String> = holds(core)
-        .filter(|(_, until, retry)| *until <= now && retry.is_due(now))
+        .filter(|(_, until, retry)| !held(*until, now) && retry.is_due(now))
         .map(|(pane, _, _)| pane.clone())
         .collect();
     let mut result = Ok(());

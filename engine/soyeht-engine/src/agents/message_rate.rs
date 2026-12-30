@@ -45,14 +45,16 @@ pub(crate) fn admit_message(core: &Core, sender: &str, target: &str) -> Result<W
 }
 
 fn retry_after(times: &[i64], now_ms: i64) -> Option<u32> {
-    if times.len() < limits::AGENT_MESSAGES_PER_WINDOW {
+    let mut past = times.iter().copied().filter(|&time| time <= now_ms);
+    let oldest = past.next()?;
+    if 1 + past.count() < limits::AGENT_MESSAGES_PER_WINDOW {
         return None;
     }
     let window_ms = (limits::AGENT_MESSAGE_WINDOW_SEC as i64) * 1000;
-    let wait_ms = times[0]
+    let wait_ms = oldest
         .saturating_add(window_ms)
         .saturating_sub(now_ms)
-        .max(1);
+        .clamp(1, window_ms);
     Some((wait_ms.saturating_add(999) / 1000).min(u32::MAX as i64) as u32)
 }
 
@@ -83,5 +85,22 @@ mod tests {
         let sent = pairs.get_mut(&("a", "b")).unwrap();
         sent.retain(|time| *time > cutoff);
         assert_eq!(retry_after(sent, later.now_ms()), None);
+    }
+
+    #[test]
+    fn future_stamps_are_ignored_and_wait_never_exceeds_window() {
+        let now = 1_000_000;
+        let future = vec![now + 3_600_000; limits::AGENT_MESSAGES_PER_WINDOW];
+        assert_eq!(retry_after(&future, now), None);
+
+        let mut mixed = vec![now; limits::AGENT_MESSAGES_PER_WINDOW - 1];
+        mixed.push(now + 3_600_000);
+        assert_eq!(retry_after(&mixed, now), None);
+
+        let full = vec![now; limits::AGENT_MESSAGES_PER_WINDOW];
+        assert_eq!(
+            retry_after(&full, now),
+            Some(limits::AGENT_MESSAGE_WINDOW_SEC as u32)
+        );
     }
 }

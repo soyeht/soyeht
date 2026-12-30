@@ -5,8 +5,10 @@
 //! `contracts/vectors/file-paths.json`. A reference is a path of the workspace, with a directory
 //! or a dot in its name, then `:line` and optionally `:column`, counted from 1 in the text and
 //! from 0 in a [`Reference`]. The posix pattern is the Mac's, character for character: the path is
-//! made of letters, digits and `_ @ + . - /`, the character before it is not one of
-//! `A-Z a-z 0-9 _ . / -`, and the character after the numbers is not a letter, a digit, `_` or `:`.
+//! made of letters, digits, combining marks and `_ @ + . - /`, the character before it is not one
+//! of those letters, digits, marks or `_ . / -` (except unspaced Chinese and Japanese words before
+//! a path of another script), and the character after the numbers is not an ASCII letter, digit,
+//! `_` or `:`.
 //! A path that is absolute or has an empty, `.` or `..` component is text, not a reference.
 //!
 //! The text of a Windows workspace is read by the windows [`Dialect`] (the module `windows`
@@ -216,7 +218,7 @@ fn next_match(dialect: Dialect, characters: &[char], from: usize) -> Option<Matc
     // The end of the run of path characters that holds the start being tried.
     let mut run_end = 0;
     for start in from..characters.len() {
-        if start > 0 && before_path(dialect, characters[start - 1]) {
+        if start > 0 && before_path(dialect, characters[start - 1], characters[start]) {
             continue;
         }
         if dialect.windows() && windows::is_quote(characters[start]) {
@@ -225,8 +227,9 @@ fn next_match(dialect: Dialect, characters: &[char], from: usize) -> Option<Matc
             }
             continue;
         }
-        if start >= run_end {
-            let body = start + windows::drive_length(dialect, &characters[start..]);
+        let drive = windows::drive_length(dialect, &characters[start..]);
+        if start >= run_end || drive > 0 {
+            let body = start + drive;
             run_end = characters[body..]
                 .iter()
                 .position(|&character| !in_path(dialect, character))
@@ -247,7 +250,7 @@ fn match_at(dialect: Dialect, characters: &[char], start: usize, run_end: usize)
     }
     let place = place_after(dialect, characters, run_end)?;
     let path = &characters[start..run_end];
-    if !path_shape(dialect, path) {
+    if cjk_prefix_joins_other(dialect, path) || !path_shape(dialect, path) {
         return None;
     }
     Some(Match {
@@ -351,17 +354,83 @@ fn path_shape(dialect: Dialect, path: &[char]) -> bool {
     inner(&rest) || rest.starts_with(&['.', '/']) && inner(&rest[2..])
 }
 
+/// Whether `path` starts with Chinese or Japanese text that runs straight into another script
+/// before the first separator (or before the dot of a bare name), as in `查看src/main.rs:10`.
+fn cjk_prefix_joins_other(dialect: Dialect, path: &[char]) -> bool {
+    if !path.first().is_some_and(|&character| is_cjk(character)) {
+        return false;
+    }
+    let is_sep = |character: char| character == '/' || dialect.windows() && character == '\\';
+    let has_sep = path.iter().any(|&character| is_sep(character));
+    let stop = |character: char| has_sep && is_sep(character) || !has_sep && character == '.';
+    path.iter()
+        .take_while(|&&character| !stop(character))
+        .any(|&character| !is_cjk(character))
+}
+
 fn in_path(dialect: Dialect, character: char) -> bool {
-    character.is_ascii_alphanumeric()
+    is_word_char(character)
         || "_@+.-/".contains(character)
         || dialect.windows() && character == '\\'
 }
 
 /// A character that, right before a path, makes it the tail of a longer word.
-fn before_path(dialect: Dialect, character: char) -> bool {
-    character.is_ascii_alphanumeric()
-        || "_./-".contains(character)
-        || dialect.windows() && character == '\\'
+fn before_path(dialect: Dialect, previous: char, next: char) -> bool {
+    if is_cjk(previous) {
+        return is_cjk(next) || next == '_';
+    }
+    is_word_char(previous) || "_./-".contains(previous) || dialect.windows() && previous == '\\'
+}
+
+fn is_word_char(character: char) -> bool {
+    character.is_alphanumeric() || is_combining_mark(character)
+}
+
+fn is_combining_mark(character: char) -> bool {
+    matches!(
+        character,
+        '\u{0300}'..='\u{036F}'
+            | '\u{0483}'..='\u{0489}'
+            | '\u{0591}'..='\u{05BD}'
+            | '\u{05BF}'
+            | '\u{05C1}'..='\u{05C2}'
+            | '\u{05C4}'..='\u{05C5}'
+            | '\u{05C7}'
+            | '\u{0610}'..='\u{061A}'
+            | '\u{064B}'..='\u{065F}'
+            | '\u{0670}'
+            | '\u{06D6}'..='\u{06DC}'
+            | '\u{06DF}'..='\u{06E4}'
+            | '\u{06E7}'..='\u{06E8}'
+            | '\u{06EA}'..='\u{06ED}'
+            | '\u{0900}'..='\u{0903}'
+            | '\u{093A}'..='\u{094F}'
+            | '\u{0951}'..='\u{0957}'
+            | '\u{0962}'..='\u{0963}'
+            | '\u{1AB0}'..='\u{1AFF}'
+            | '\u{1DC0}'..='\u{1DFF}'
+            | '\u{20D0}'..='\u{20FF}'
+            | '\u{3099}'..='\u{309A}'
+            | '\u{FE20}'..='\u{FE2F}'
+    )
+}
+
+/// A character of a script written with no gap between words (Chinese and Japanese).
+fn is_cjk(character: char) -> bool {
+    matches!(
+        character,
+        '\u{3041}'..='\u{3096}'
+            | '\u{3099}'..='\u{309A}'
+            | '\u{309D}'..='\u{309F}'
+            | '\u{30A1}'..='\u{30FA}'
+            | '\u{30FC}'..='\u{30FF}'
+            | '\u{31F0}'..='\u{31FF}'
+            | '\u{3400}'..='\u{4DBF}'
+            | '\u{4E00}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FF66}'..='\u{FF9F}'
+            | '\u{20000}'..='\u{323AF}'
+    )
 }
 
 fn after_numbers(character: char) -> bool {

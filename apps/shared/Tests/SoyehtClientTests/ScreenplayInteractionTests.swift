@@ -190,6 +190,16 @@ private func screenplayFile(paused: Bool) -> EditorFileView {
   #expect(text.variantRanges(in: screenplayStructure()) == [NSRange(location: 24, length: 12)])
   let later = WritingViewportText(source: "ANA\nHello there.", firstLine: 2)
   #expect(later.elementRanges(in: screenplayStructure()).map(\.kind) == [.character])
+
+  var continuing = screenplayStructure()
+  continuing.elements.append(
+    ScreenplayElement(
+      elementId: "e3", kind: .dialogue, startLine: 3, endLine: 6,
+      text: "Hello there.", sceneId: "scene-1"))
+  let midDialogue = WritingViewportText(source: "Second line.\nThird line.", firstLine: 5)
+  let styled = midDialogue.elementRanges(in: continuing)
+  #expect(styled.map(\.kind) == [.dialogue])
+  #expect(styled.map(\.range) == [NSRange(location: 0, length: 24)])
 }
 
 @Test func screenplayReturnSplitsMidLineAndReplacesSelection() throws {

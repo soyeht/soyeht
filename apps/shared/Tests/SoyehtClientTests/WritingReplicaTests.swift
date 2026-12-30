@@ -225,6 +225,20 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
   #expect(kept.document.focusMode == true)
   #expect(kept.document.fullWidth == true)
   #expect(kept.structure?.wordCount == 42)
+
+  var newerStructure = writingStructure(newer)
+  newerStructure.wordCount = 99
+  client.acceptWritingStructure(newerStructure)
+  client.acceptWritingStructure(structure)
+  let afterStale = try #require(client.writingDocuments[fileId])
+  #expect(afterStale.structure?.document.sidecarRevision == "3")
+  #expect(afterStale.structure?.wordCount == 99)
+
+  client.writingDocuments[fileId] = WritingDocumentView(document: newer, structure: nil)
+  client.acceptWritingStructure(structure)
+  let whenEmpty = try #require(client.writingDocuments[fileId])
+  #expect(whenEmpty.document.sidecarRevision == "3")
+  #expect(whenEmpty.structure?.wordCount == 42)
 }
 
 #if os(macOS)

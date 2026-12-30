@@ -3,7 +3,9 @@
 //! section 3).
 
 use super::poll_ms;
-use crate::{agents::environment::launch_search_path, core::Core, streak::Streak};
+use crate::{
+    agents::environment::launch_search_path, core::Core, streak::Streak, tick_due::within_ms,
+};
 use soyeht_protocol::{
     PaneState,
     limits::{RENDERED_VIEW_IDLE_POLL_MS, RENDERED_VIEW_SERVED_IDLE_MS, RENDERED_VIEW_WATCH_SEC},
@@ -105,19 +107,45 @@ impl Record {
         }
     }
 
+    /// The longest pause between two steps of this record.
+    fn max_wait_ms(&self) -> i64 {
+        match self {
+            Self::File(_) => RENDERED_VIEW_IDLE_POLL_MS as i64,
+            Self::Served { .. } => {
+                (RENDERED_VIEW_SERVED_IDLE_MS as i64).max((RENDERED_VIEW_WATCH_SEC as i64) * 1000)
+            }
+        }
+    }
+
     /// The earliest time the next step is worth taking: `next_step_ms`, except for a served
-    /// conversation of a pane that has written nothing since it was last listed. A harness draws
-    /// what its conversation gains, so such a pane waits for the slow interval, and one that sits
-    /// idle on a screen costs a process only that often.
-    pub(super) fn due_ms(&self, next_step_ms: i64, looked: Option<Looked>, output: u64) -> i64 {
-        match (self, looked) {
+    /// conversation of a pane that has written nothing since it was last listed. A deadline
+    /// further away than the longest pause (the clock went back) is due now.
+    pub(super) fn due_ms(
+        &self,
+        next_step_ms: i64,
+        looked: Option<Looked>,
+        output: u64,
+        now: i64,
+    ) -> i64 {
+        let at = match (self, looked) {
             (Self::Served { .. }, Some(looked)) if looked.output == output => next_step_ms.max(
                 looked
                     .at_ms
                     .saturating_add(RENDERED_VIEW_SERVED_IDLE_MS as i64),
             ),
             _ => next_step_ms,
+        };
+        let max = self.max_wait_ms();
+        if within_ms(now, at.saturating_sub(max), max) {
+            at
+        } else {
+            now
         }
+    }
+
+    /// Whether a file record is due for a step at `now`.
+    pub(super) fn file_due(&self, next_step_ms: i64, now: i64) -> bool {
+        matches!(self, Self::File(_)) && now >= self.due_ms(next_step_ms, None, 0, now)
     }
 
     /// The streak of the failures to read it. A file is looked at again at the interval of its
