@@ -51,6 +51,7 @@ class Writing(
     private var timer: Job? = null
     private var reading: Job? = null
     private var wrote = false
+    private var fast = false
 
     /** The ink area is open. */
     var active by mutableStateOf(false)
@@ -85,8 +86,9 @@ class Writing(
     fun down(point: InkPoint) {
         timer?.cancel()
         notice = null
-        if (!active) {
-            active = true
+        if (!active) active = true
+        if (!fast) {
+            fast = true
             refresh.fastMode()
         }
         live = mutableListOf(point)
@@ -141,15 +143,14 @@ class Writing(
         }
     }
 
-    /** After a pause with the pen up the writing is recognized; a longer one closes the ink area. */
+    /** After a pause the writing is read; a longer one ends fast mode (and closes when empty). */
     private fun waitThenRecognize() {
         timer?.cancel()
         timer = scope.launch {
             delay(PAUSE_MILLIS)
             readStrokes()?.join()
-            if (!session.isEmpty) return@launch
             delay(IDLE_MILLIS)
-            end(openKeyboard = false)
+            if (session.isEmpty) end(openKeyboard = false) else leaveFastMode(full = true)
         }
     }
 
@@ -182,14 +183,20 @@ class Writing(
         return reading
     }
 
+    private fun leaveFastMode(full: Boolean) {
+        if (!fast) return
+        fast = false
+        refresh.textMode()
+        if (full) refresh.fullRefresh()
+    }
+
     private fun end(openKeyboard: Boolean) {
         timer?.cancel()
         session.clear()
         wrote = false
         active = false
         drawn += 1
-        refresh.textMode()
-        refresh.fullRefresh()
+        leaveFastMode(full = true)
         // A tap on an empty ink area is a tap on the field: it takes the keyboard.
         if (openKeyboard) focus()
     }
@@ -204,7 +211,7 @@ class Writing(
         readStrokes()
         wrote = false
         active = false
-        refresh.textMode()
+        leaveFastMode(full = false)
     }
 }
 

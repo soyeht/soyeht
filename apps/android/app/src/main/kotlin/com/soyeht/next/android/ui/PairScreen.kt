@@ -1,18 +1,17 @@
 package com.soyeht.next.android.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.*
 import com.soyeht.next.android.*
 import com.soyeht.next.android.theme.*
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.window.DialogProperties
 import uniffi.soyeht_android.ApprovalCode
 
@@ -28,11 +27,15 @@ fun PairScreen(model: AppModel) {
     val roles = LocalRoles.current
     val metrics = LocalMetrics.current
     // Not saved with the state of the screen: the link is the pairing code.
-    var link by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf(TextFieldValue()) }
     val startScan = rememberStartScan(model)
     val hasCamera = rememberHasCamera()
     val paste = rememberPasteLink { pasted ->
-        if (pasted.isEmpty()) model.offer(pasted) else link = pasted
+        if (pasted.isEmpty()) {
+            model.offer(pasted)
+        } else {
+            link = TextFieldValue(pasted, TextRange(pasted.length))
+        }
     }
     Column(Modifier.fillMaxSize().padding(PaneLayout.screenPadding.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -54,22 +57,24 @@ fun PairScreen(model: AppModel) {
                 color = roles.secondary,
                 fontSize = metrics.paneBody.sp,
             )
-            BasicTextField(
+            TextField(
                 value = link,
                 onValueChange = { link = it },
                 textStyle = TextStyle(color = roles.ink, fontSize = metrics.paneBody.sp),
-                cursorBrush = SolidColor(roles.accent),
                 modifier = Modifier
                     .fillMaxWidth()
                     .panel(roles.canvas, RoundedCornerShape(PaneInterior.composerRadius.dp))
                     .padding(PaneInterior.cardPadding.dp),
-                decorationBox = { inner ->
-                    if (link.isEmpty()) Text("soyeht-next://pair?…", color = roles.muted, fontFamily = Faces.mono, fontSize = metrics.paneBody.sp)
-                    inner()
-                },
-            )
+            ) {
+                Text(
+                    "soyeht-next://pair?…",
+                    color = roles.muted,
+                    fontFamily = Faces.mono,
+                    fontSize = metrics.paneBody.sp,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(PaneInterior.compactSpacing.dp)) {
-                Pill("Pair", { model.pair(link) }, tone = Tone.Primary)
+                Pill("Pair", { model.pair(link.text) }, tone = Tone.Primary)
                 if (hasCamera) Pill("Scan QR code", startScan) else Pill("Paste the pairing link", paste)
             }
             if (model.accessUnreadable) {

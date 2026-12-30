@@ -427,4 +427,62 @@ class BoardTest {
         state.applyOverview(Overview(Link.Connected, emptyList(), null))
         assertEquals("", state.drafts["p1"].text)
     }
+
+    @Test
+    fun a_connection_is_made_again_only_after_it_was_let_go() {
+        val link = ActivityLink()
+        assertFalse(link.stop(changingConfigurations = true))
+        assertFalse(link.stopped)
+
+        // Back before the connection was let go: it is still there.
+        assertTrue(link.stop(changingConfigurations = false))
+        assertFalse(link.stop(changingConfigurations = false))
+        assertFalse(link.start())
+        assertFalse(link.stopped)
+
+        assertTrue(link.stop(changingConfigurations = false))
+        link.rest()
+        assertTrue(link.rested)
+        assertTrue(link.start())
+        assertFalse(link.stopped)
+        assertFalse(link.start())
+    }
+
+    @Test
+    fun pause_keeps_the_screen_while_reconnecting_and_reloads_usage_when_connected() {
+        val state = ComputerState()
+        val workspace = WorkspaceRow("w1", "One", listOf(pane("p1", PaneKind.AGENT)))
+        val connected = Overview(Link.Connected, listOf(workspace), problem = null)
+        state.applyOverview(connected)
+        state.data["p1"] = PaneData()
+        state.drafts.set("p1", TextFieldValue("draft"))
+
+        state.pause()
+        assertFalse(state.usageAsked)
+        // The workspaces stay on screen, which says that it is connecting.
+        assertTrue(state.holdWhileResuming(Overview(Link.Connecting, emptyList(), null)))
+        assertEquals(connected.copy(link = Link.Connecting), state.overview)
+        // A pane that is left meanwhile keeps what it showed: nothing could fill it anew.
+        state.present(setOf("p2"))
+        assertTrue("p1" in state.data)
+        assertEquals("draft", state.drafts["p1"].text)
+
+        // Connected ends the hold and asks for usage again.
+        assertFalse(state.holdWhileResuming(connected))
+        assertTrue(state.applyOverview(connected))
+        assertEquals("draft", state.drafts["p1"].text)
+
+        // A real failure after pause is not hidden.
+        state.pause()
+        val failed = Overview(Link.Disconnected("unreachable"), emptyList(), null)
+        assertFalse(state.holdWhileResuming(failed))
+        state.applyOverview(failed)
+        assertEquals(failed, state.overview)
+        assertEquals("draft", state.drafts["p1"].text)
+
+        // Clearing (forget / pair another) drops the resuming hold.
+        state.pause()
+        state.clear()
+        assertFalse(state.holdWhileResuming(Overview(Link.Connecting, emptyList(), null)))
+    }
 }

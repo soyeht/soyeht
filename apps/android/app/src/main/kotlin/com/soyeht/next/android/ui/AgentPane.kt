@@ -7,9 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.shape.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -17,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -352,23 +349,21 @@ private fun MessageComposer(model: AppModel, row: PaneRow, working: Boolean) {
                 .stylusWriting(writing)
                 .inkStrokes(writing, roles.ink, PaneInterior.separatorWidth * 2 * density),
         ) {
-            BasicTextField(
-                value = field,
-                onValueChange = { model.drafts.set(paneId, it) },
-                textStyle = TextStyle(color = roles.ink, fontSize = metrics.paneBody.sp),
-                cursorBrush = SolidColor(roles.accent),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                decorationBox = { inner ->
-                    if (field.text.isEmpty()) {
-                        Text(
-                            if (working) "Queue a message for $agent…" else "Message $agent…",
-                            color = roles.muted,
-                            fontSize = metrics.paneBody.sp,
-                        )
-                    }
-                    inner()
-                },
-            )
+            // Scrolled here, not inside the field: the still caret of e-ink moves with its text.
+            Box(Modifier.verticalScroll(rememberScrollState(), flingBehavior = flingBehavior())) {
+                TextField(
+                    value = field,
+                    onValueChange = { model.drafts.set(paneId, it) },
+                    textStyle = TextStyle(color = roles.ink, fontSize = metrics.paneBody.sp),
+                    modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                ) {
+                    Text(
+                        if (working) "Queue a message for $agent…" else "Message $agent…",
+                        color = roles.muted,
+                        fontSize = metrics.paneBody.sp,
+                    )
+                }
+            }
         }
         writing.notice?.let {
             Text(
