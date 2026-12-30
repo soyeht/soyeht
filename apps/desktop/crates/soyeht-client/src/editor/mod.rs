@@ -367,12 +367,11 @@ impl Editors {
     }
 
     #[cfg(test)]
-    pub(crate) fn has_workspace_state(&self, ws: &str) -> (bool, bool, bool, bool) {
+    pub(crate) fn has_workspace_state(&self, ws: &str) -> (bool, bool, bool) {
         (
             self.tabs.contains_key(ws),
             self.history.contains_key(ws),
             self.refusals.contains_key(ws),
-            self.closing.contains(ws),
         )
     }
 

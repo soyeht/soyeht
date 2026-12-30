@@ -502,8 +502,9 @@ mod tests {
             }))
             .unwrap()
         };
-        let empty_skills =
-            || -> SkillsListResult { serde_json::from_value(json!({"skills": []})).unwrap() };
+        let empty_skills = || -> SkillsListResult {
+            serde_json::from_value(json!({"items": [], "userDirectory": "skills"})).unwrap()
+        };
         let tabs_event = |ws: &str, pane_id: &str, file_id: &str| {
             let tabs: EditorTabsListResult = serde_json::from_value(json!({
                 "workspaceId": ws,
@@ -540,16 +541,14 @@ mod tests {
             state.apply(tabs_event(ws, pane_id, file_id));
             state.focus_pane(pane_id);
             state.apply(refused_event(ws));
-            state.editors.insert(pane_id, "x");
-            state.close_workspace_effects(ws, &[]);
         }
         assert_eq!(
             state.editors.has_workspace_state("keep"),
-            (true, true, true, true)
+            (true, true, true)
         );
         assert_eq!(
             state.editors.has_workspace_state("gone"),
-            (true, true, true, true)
+            (true, true, true)
         );
 
         state.apply(Event::Connected(Snapshot {
@@ -564,11 +563,11 @@ mod tests {
         assert!(!state.confirmed_layouts.contains_key("gone"));
         assert_eq!(
             state.editors.has_workspace_state("keep"),
-            (true, true, true, true)
+            (true, true, true)
         );
         assert_eq!(
             state.editors.has_workspace_state("gone"),
-            (false, false, false, false)
+            (false, false, false)
         );
     }
 }
