@@ -84,6 +84,15 @@ private func expectNames(_ found: [SlashSuggestion], of item: JsonValue) {
   }
 }
 
+@MainActor @Test func aListClosedWithEscapeOpensAgainForTheSameWordsLater() {
+  let state = SlashCompletionState()
+  state.dismissed = SlashCatalog.query(in: "/rev")
+  state.typed("/rev")
+  #expect(state.dismissed == "rev")
+  state.typed("")
+  #expect(state.dismissed == nil)
+}
+
 @Test func slashSharedCasesSendTheSamePrompt() throws {
   let vector = try ContractVector.load("slash-completion")
   let cases = ContractVector.cases(vector, "prompts")
