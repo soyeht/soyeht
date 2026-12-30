@@ -138,23 +138,56 @@ struct Planned {
     document: Document,
 }
 
+/// Starts a materialization step off the lock, or fails the move if the job cannot be started.
+pub(super) fn spawn<T: Send + 'static>(
+    core: &mut Core,
+    move_id: &str,
+    step: &str,
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+    apply: impl FnOnce(&mut Core, Result<T>) -> Result<()> + Send + 'static,
+) -> Result<()> {
+    let key = work_key(move_id, step);
+    let started = if core.background.accepts(&key) {
+        core.spawn_background(key, work, apply)
+    } else {
+        Err(errors::internal(
+            "The materialization step could not be started",
+        ))
+    };
+    match started {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let Some(row) = materializing(core, move_id)? else {
+                return Ok(());
+            };
+            fail(core, row, &error)
+        }
+    }
+}
+
 pub(super) fn begin(
     core: &mut Core,
     row: &MoveRow,
     repository: PathBuf,
     trust: bool,
 ) -> Result<()> {
+    let manifest = match errors::required(row.manifest.clone(), "The move has no manifest") {
+        Ok(manifest) => manifest,
+        Err(error) => return fail(core, row.clone(), &error),
+    };
     let job = Arc::new(Job {
         data: core.directory.clone(),
         move_id: row.move_id.clone(),
-        manifest: errors::required(row.manifest.clone(), "The move has no manifest")?,
+        manifest,
         repository,
         worktrees: core.worktrees.clone(),
     });
     let id = row.move_id.clone();
     let step = Arc::clone(&job);
-    core.spawn_background(
-        work_key(&id, "commits"),
+    spawn(
+        core,
+        &row.move_id,
+        "commits",
         move || plan(&step),
         move |core, planned| {
             let Some(mut row) = materializing(core, &id)? else {
@@ -194,8 +227,10 @@ fn prepare(
 ) -> Result<()> {
     let id = row.move_id.clone();
     let (step, name) = (Arc::clone(&job), planned.plan.name.clone());
-    core.spawn_background(
-        work_key(&id, "worktree"),
+    spawn(
+        core,
+        &row.move_id,
+        "worktree",
         move || checkout(&step.worktrees, &step.repository, &name),
         move |core, prepared| {
             let Some(mut row) = materializing(core, &id)? else {
@@ -226,11 +261,14 @@ fn write(
     trust: bool,
 ) -> Result<()> {
     let id = job.move_id.clone();
+    let move_id = id.clone();
     let subfolder = job.manifest.subfolder.clone();
     let delay = core.hooks.move_files_delay();
     let directory = core.directory.clone();
-    core.spawn_background(
-        work_key(&id, "files"),
+    spawn(
+        core,
+        &move_id,
+        "files",
         move || {
             std::thread::sleep(delay);
             let worktree = Path::new(&prepared.path);
@@ -424,4 +462,45 @@ pub(super) fn reconcile(core: &mut Core) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{offload::Background, test_panes::core_with_agent};
+    use serde_json::json;
+
+    #[test]
+    fn a_materializing_step_that_fails_to_begin_cancels_the_move_and_cleans_its_files() {
+        for (move_id, step, clone) in [
+            ("move-commits", "commits", false),
+            ("move-clone", "clone", true),
+        ] {
+            let (mut core, directory) = core_with_agent(&[]);
+            core.background = Background::inline();
+            let mut row = super::super::receive::test_row(move_id);
+            row.manifest = Some(super::super::receive::test_manifest(move_id));
+            if !clone {
+                row.workspace_id = Some("workspace".into());
+                row.repository = Some(directory.to_string_lossy().into_owned());
+            }
+            stage::save_engine_row(&mut core, &row, json!({}), Vec::new()).unwrap();
+            let kind = MoveArtifactKind::Transcript;
+            let folder = stage::store_part(&directory, move_id, &kind, 0, b"part").unwrap();
+            assert!(folder.exists());
+
+            // Without a manifest, or when the background job cannot start, the move must fail.
+            core.background.busy(&work_key(move_id, step));
+            if clone {
+                super::super::clone::begin(&mut core, &row, true).unwrap();
+            } else {
+                begin(&mut core, &row, directory.clone(), false).unwrap();
+            }
+            let saved = moves::get(&core.store, move_id).unwrap().unwrap();
+            assert_eq!(saved.state, MoveState::Cancelled, "{move_id}");
+            assert_eq!(saved.reason.as_deref(), Some("failed"), "{move_id}");
+            assert!(!folder.exists(), "{move_id} left staged files behind");
+            crate::test_paths::remove_after(core, directory);
+        }
+    }
 }

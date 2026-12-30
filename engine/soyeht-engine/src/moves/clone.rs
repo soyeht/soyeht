@@ -167,7 +167,10 @@ fn left_over(held: Option<&MoveRow>) -> bool {
 /// takes the project's name only when it is whole, in the same change that makes the project
 /// (`adopt`): a name is never free while git may still write under it.
 pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
-    let manifest = errors::required(row.manifest.clone(), "The move has no manifest")?;
+    let manifest = match errors::required(row.manifest.clone(), "The move has no manifest") {
+        Ok(manifest) => manifest,
+        Err(error) => return materialize::fail(core, row.clone(), &error),
+    };
     let mut row = row.clone();
     let id = row.move_id.clone();
     let root = match project_folder::projects_root(&core.directory) {
@@ -177,7 +180,9 @@ pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
     let staging = staging_of(&root, &id);
     row.repository = Some(staging.to_string_lossy().into_owned());
     row.updated_unix = core.now_unix();
-    stage::save_engine_row(core, &row, json!({}), Vec::new())?;
+    if let Err(error) = stage::save_engine_row(core, &row, json!({}), Vec::new()) {
+        return materialize::fail(core, row, &error);
+    }
     let (origin, protocols) = (
         manifest.origin.clone(),
         protocols(core.hooks.clone_local_origins()),
@@ -188,8 +193,10 @@ pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
     // A clone may take as long as its deadline: a thread of its own, not one of the four workers
     // the terminal's flushes also need.
     core.background.run_alone(&key);
-    core.spawn_background(
-        key,
+    materialize::spawn(
+        core,
+        &row.move_id,
+        "clone",
         move || place(&origin, &staging, protocols, whole),
         move |core, cloned| {
             let Some(mut row) = materializing(core, &id)? else {
@@ -434,27 +441,7 @@ mod tests {
 
     #[test]
     fn a_folder_no_workspace_owns_is_the_one_the_row_names_before_the_project_exists() {
-        let mut row = MoveRow {
-            move_id: "m".into(),
-            side: soyeht_protocol::MoveSide::Target,
-            state: soyeht_protocol::MoveState::Materializing,
-            pane_id: None,
-            workspace_id: None,
-            peer: soyeht_protocol::MovePeer {
-                engine_id: "e".into(),
-                name: "n".into(),
-            },
-            reason: None,
-            branch: None,
-            repository: None,
-            worktree: None,
-            head: None,
-            manifest: None,
-            commit_seq: None,
-            committed_unix: None,
-            created_unix: 0,
-            updated_unix: 0,
-        };
+        let mut row = super::super::receive::test_row("m");
         assert_eq!(abandoned(&row), None, "nothing is made before the folder");
         row.repository = Some("/data/projects/origin".into());
         assert_eq!(

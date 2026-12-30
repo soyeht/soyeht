@@ -93,7 +93,11 @@ fn info(row: &MoveRow, with_manifest: bool) -> MoveInfo {
         peer: Some(row.peer.clone()),
         reason: row.reason.clone(),
         commit_seq: row.commit_seq.map(|seq| seq.to_string()),
-        branch: row.branch.clone(),
+        branch: row.branch.clone().or_else(|| {
+            row.manifest
+                .as_ref()
+                .map(|manifest| manifest.branch.clone())
+        }),
         // The session continues with the harness's own memory when the source sent its files
         // and the target placed them: the move has no reason for the package (section 6.2).
         continuation: (row.side == MoveSide::Target && row.state == MoveState::Started).then(
