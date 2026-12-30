@@ -28,7 +28,7 @@ pub struct Inspection {
 /// refusals that git decides). It changes nothing in the folder or its repository.
 pub fn inspect(folder: &Path, rules: &Rules) -> Result<Inspection> {
     let source = Source::open(folder, rules)?;
-    let files = plan(&source, rules)?;
+    let files = plan(&source, rules, true)?;
     Ok(Inspection {
         branch: source.branch.clone(),
         head: source.head.clone(),

@@ -444,8 +444,9 @@ def a_message_is_typed_when_the_harness_waits(rig):
     for pane in rig.panes:
         answer = rig.message(sender, pane)
         if not pane.harness.tells_turns:
-            # What it said before the restart is not known, so the message waits for its next turn.
-            require((answer["delivery"], answer["reason"]) == ("held", "unverified"),
+            # What it said before the restart is not known, so the message waits for its next turn
+            # (contract 29, H5: no live report).
+            require((answer["delivery"], answer["reason"]) == ("held", "by_hand"),
                     f"a message to {pane.harness.key} after the restart is {answer}")
             rig.prompt(pane).release()
         arrives(rig, pane, answer["messageId"], taken)
