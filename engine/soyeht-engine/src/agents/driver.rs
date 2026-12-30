@@ -354,12 +354,15 @@ impl Core {
         }
         let shown = &self.pane(pane)?.stored.pane;
         let state = &self.agents.require(pane)?.state;
-        if shown.state == PaneState::Dead && state.phase == Phase::RestartAfterProbe {
-            if shown.r#move.is_some() || state.harness_switch.is_some() {
+        if state.phase == Phase::RestartAfterProbe {
+            // Nothing the replaced process still says is read: it may be the late answer to a
+            // request the pane gave up on.
+            if shown.r#move.is_none() && state.harness_switch.is_none() {
+                return self.restart_after_probe(pane);
+            }
+            if shown.state == PaneState::Dead {
                 return Ok(());
             }
-            // Nothing is left to read of an agent that had stopped.
-            return self.restart_after_probe(pane);
         }
         // An idle agent that said nothing is read at a slower pace (see `read_ahead`).
         let owner = crate::read_ahead::agent(pane);
@@ -384,7 +387,7 @@ impl Core {
         let seq = self.pane(pane)?.screen.next_offset() - sequence_base;
         // The read waits for the supervisor off the lock (ADR 0119): with none ready the agent
         // waits for the next tick.
-        let Some(read) = self.take_read(&owner, &instance_id, seq, false)? else {
+        let Some(read) = self.take_read(&owner, &instance_id, seq, true)? else {
             return Ok(());
         };
         let output = read.output;
@@ -393,9 +396,9 @@ impl Core {
         let quiet = output.from_seq == seq && output.next_seq == seq && !output.exited;
         if quiet && self.agents.require(pane)?.is_settled(self.now_ms()) {
             self.pause_reads(&owner);
-        } else {
+        } else if !(output.exited && output.next_seq == output.end_seq) {
             let next = self.pane(pane)?.screen.next_offset() - sequence_base;
-            self.start_read(&owner, &instance_id, next, false)?;
+            self.start_read(&owner, &instance_id, next, true)?;
         }
         self.decode_agent_log(pane)?;
         // A flush that could not be made is asked for again here.
@@ -410,7 +413,8 @@ impl Core {
                 return Ok(());
             }
             if self.agents.require(pane)?.state.phase != Phase::RestartAfterProbe {
-                return self.fail_agent(pane, "Agent process exited");
+                let reason = super::failures::exit_reason(read.exit_code);
+                return self.fail_agent(pane, &reason);
             }
         }
         self.advance_if_due(pane)
