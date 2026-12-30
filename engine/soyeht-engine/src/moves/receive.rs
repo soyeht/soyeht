@@ -129,28 +129,7 @@ fn begin(
         }
         None => target::clone_refusal(probe, total)?,
     }
-    let now = core.now_unix();
-    let row = MoveRow {
-        move_id: request.move_id.clone(),
-        side: MoveSide::Target,
-        state: MoveState::Receiving,
-        pane_id: None,
-        workspace_id: request.workspace_id.clone(),
-        peer: MovePeer {
-            engine_id: request.peer.engine_id.clone(),
-            name: crate::text_reduction::name(&request.peer.name),
-        },
-        reason: None,
-        branch: Some(request.manifest.branch.clone()),
-        repository: None,
-        worktree: None,
-        head: Some(request.manifest.head.clone()),
-        manifest: Some(request.manifest.clone()),
-        commit_seq: None,
-        committed_unix: None,
-        created_unix: now,
-        updated_unix: now,
-    };
+    let row = target_row(&request, core.now_unix());
     let result = model::to_value(&MoveReceiveResult {
         state: MoveState::Receiving,
         missing: every_part(&request.manifest),
@@ -193,10 +172,11 @@ fn again(
     let folder = super::artifacts::directory(&core.directory, &request.move_id);
     let (connection, params, request) = (connection.to_owned(), params.clone(), request.clone());
     let manifest = request.manifest.clone();
+    let receiving = held.state == MoveState::Receiving;
     Ok(Outcome::Offload(Offload::new(
         "Reading the parts of the move timed out",
         DEADLINE,
-        move || Ok(stage::held(Path::new(&folder), &manifest)),
+        move || held_and_verified(Path::new(&folder), &manifest, receiving),
         move |core, held_parts| {
             let held = moves::get(&core.store, &request.move_id)
                 .map_err(errors::storage)?
@@ -204,6 +184,24 @@ fn again(
             answer_with(core, &connection, &params, held, held_parts?.missing).map(Outcome::Reply)
         },
     )))
+}
+
+/// Reads what parts the folder holds, and when a receiving move lacks nothing, verifies every
+/// whole artifact as the last part does (dropping any that do not match so they are resent).
+fn held_and_verified(folder: &Path, manifest: &MoveManifest, verify: bool) -> Result<stage::Held> {
+    let held = stage::held(folder, manifest);
+    if !verify || !held.missing.is_empty() {
+        return Ok(held);
+    }
+    let mut dropped = false;
+    for artifact in &manifest.artifacts {
+        dropped |= stage::verify_whole(folder, artifact)?;
+    }
+    Ok(if dropped {
+        stage::held(folder, manifest)
+    } else {
+        held
+    })
 }
 
 /// The answer of a move held already, when it needs no read of the folder.
@@ -237,6 +235,7 @@ fn answer_with(
     if !matches!(held.state, MoveState::Receiving | MoveState::Received) {
         return result_of(&held, Vec::new());
     }
+    let events = stage::mark_received(&mut held, &missing)?;
     held.updated_unix = core.now_unix();
     let result = result_of(&held, missing)?;
     stage::save_row(
@@ -244,7 +243,7 @@ fn answer_with(
         (connection, method::MOVE_RECEIVE, params),
         &held,
         result,
-        Vec::new(),
+        events,
     )
 }
 
@@ -256,4 +255,200 @@ fn same_move(held: &MoveRow, request: &MoveReceiveParams) -> Result<()> {
     Err(errors::idempotency_conflict(
         "The move id belongs to another move",
     ))
+}
+
+/// The initial target row of a move: `branch` stays empty until `materialize` makes the move's own.
+fn target_row(request: &MoveReceiveParams, now: i64) -> MoveRow {
+    MoveRow {
+        move_id: request.move_id.clone(),
+        side: MoveSide::Target,
+        state: MoveState::Receiving,
+        pane_id: None,
+        workspace_id: request.workspace_id.clone(),
+        peer: MovePeer {
+            engine_id: request.peer.engine_id.clone(),
+            name: crate::text_reduction::name(&request.peer.name),
+        },
+        reason: None,
+        branch: None,
+        repository: None,
+        worktree: None,
+        head: Some(request.manifest.head.clone()),
+        manifest: Some(request.manifest.clone()),
+        commit_seq: None,
+        committed_unix: None,
+        created_unix: now,
+        updated_unix: now,
+    }
+}
+
+/// The row of a move whose files are being prepared here, before anything is made.
+#[cfg(test)]
+pub(super) fn test_row(move_id: &str) -> MoveRow {
+    MoveRow {
+        move_id: move_id.into(),
+        side: MoveSide::Target,
+        state: MoveState::Materializing,
+        pane_id: None,
+        workspace_id: None,
+        peer: MovePeer {
+            engine_id: "other".into(),
+            name: "Studio".into(),
+        },
+        reason: None,
+        branch: None,
+        repository: None,
+        worktree: None,
+        head: None,
+        manifest: None,
+        commit_seq: None,
+        committed_unix: None,
+        created_unix: 0,
+        updated_unix: 0,
+    }
+}
+
+#[cfg(test)]
+pub(super) fn test_manifest(move_id: &str) -> MoveManifest {
+    let bytes = br#"{"version":1,"messages":[],"queue":[]}"#;
+    let hash = crate::immutable_file::hex_digest(bytes);
+    let empty = || soyeht_protocol::MoveFileList {
+        names: Vec::new(),
+        count: 0,
+    };
+    MoveManifest {
+        move_id: move_id.into(),
+        repo_key: "example.invalid/repo".into(),
+        origin: "https://example.invalid/repo.git".into(),
+        branch: "feature".into(),
+        head: "0".repeat(40),
+        subfolder: None,
+        artifacts: vec![soyeht_protocol::MoveArtifact {
+            kind: soyeht_protocol::MoveArtifactKind::Transcript,
+            bytes: bytes.len().to_string(),
+            sha256: hash.clone(),
+            parts: 1,
+            part_hashes: vec![hash],
+        }],
+        pane: soyeht_protocol::MovePaneSpec {
+            name: "Agent".into(),
+            harness: "harness".into(),
+            model: None,
+            effort: None,
+            mode: None,
+        },
+        harness_version: None,
+        harness_fingerprint: None,
+        left_behind: soyeht_protocol::MoveLeftBehind {
+            ignored: 0,
+            large: empty(),
+            secret: empty(),
+        },
+        source_name: "Studio".into(),
+        at: "2026-01-01T00:00:00Z".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        offload::Background,
+        test_panes::{core_with_agent, handshaken_connection},
+    };
+    use serde_json::json;
+    use soyeht_protocol::MoveArtifactKind;
+
+    const MOVE: &str = "move-one";
+    const TRANSCRIPT: &[u8] = br#"{"version":1,"messages":[],"queue":[]}"#;
+
+    fn manifest() -> MoveManifest {
+        test_manifest(MOVE)
+    }
+
+    fn receive_params(manifest: &MoveManifest) -> (Value, MoveReceiveParams) {
+        let params = json!({
+            "moveId": MOVE,
+            "workspaceId": "workspace",
+            "peer": {"engineId": "other", "name": "Studio"},
+            "manifest": manifest,
+            "idempotencyKey": "receive-1",
+        });
+        let request = model::typed_params(&params).unwrap();
+        (params, request)
+    }
+
+    #[test]
+    fn target_row_leaves_branch_empty_until_planned_while_status_shows_manifest_branch() {
+        let (mut core, directory) = core_with_agent(&[]);
+        core.background = Background::inline();
+        let (_, request) = receive_params(&manifest());
+        let mut row = target_row(&request, core.now_unix());
+        assert!(row.branch.is_none());
+        row.state = MoveState::Materializing;
+        row.repository = Some(directory.to_string_lossy().into_owned());
+        stage::save_engine_row(&mut core, &row, json!({}), Vec::new()).unwrap();
+
+        // Status, snapshot and event still report the manifest's branch.
+        let query = json!({"moveId": MOVE});
+        let Outcome::Reply(listed) = status::status(&core, &query).unwrap() else {
+            panic!("status did not reply");
+        };
+        assert_eq!(listed["moves"][0]["branch"], "feature");
+        assert_eq!(status::snapshot(&core).unwrap()[0]["branch"], "feature");
+        assert_eq!(status::updated(&row, false).unwrap().1["branch"], "feature");
+
+        // Before the move makes its own branch, cleanup must not touch any worktree.
+        assert!(super::super::clean::of(&row).is_none());
+
+        // Once the move records its own branch (before worktree is recorded), cleanup finds it.
+        row.branch = Some("soyeht/move/feature/move-one".into());
+        assert!(super::super::clean::of(&row).is_some());
+        assert_eq!(
+            status::updated(&row, false).unwrap().1["branch"],
+            "soyeht/move/feature/move-one"
+        );
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn repeated_receive_verifies_complete_parts_and_marks_move_received() {
+        let (mut core, directory) = core_with_agent(&[]);
+        core.background = Background::inline();
+        let (conn, _events) = handshaken_connection(&mut core);
+        let manifest = manifest();
+        let (params, request) = receive_params(&manifest);
+        let row = target_row(&request, core.now_unix());
+        stage::save_engine_row(&mut core, &row, json!({}), Vec::new()).unwrap();
+        let before = core.store.snapshot().unwrap().cursor;
+
+        // Corrupt bytes on disk are dropped by whole-artifact verification and reported missing.
+        let kind = MoveArtifactKind::Transcript;
+        let folder = stage::store_part(&directory, MOVE, &kind, 0, b"bad").unwrap();
+        let held = held_and_verified(&folder, &manifest, true).unwrap();
+        assert_eq!(held.missing.len(), 1);
+        let still = answer_with(&mut core, &conn, &params, row.clone(), held.missing).unwrap();
+        assert_eq!(still["state"], "receiving");
+        assert_eq!(still["missing"][0]["indexes"], json!([0]));
+        assert_eq!(core.store.snapshot().unwrap().cursor, before);
+
+        // Valid bytes on disk transition the move to `received` and emit `move.updated`.
+        stage::store_part(&directory, MOVE, &kind, 0, TRANSCRIPT).unwrap();
+        let held = held_and_verified(&folder, &manifest, true).unwrap();
+        assert!(held.missing.is_empty());
+        let retry = json!({
+            "moveId": MOVE,
+            "workspaceId": "workspace",
+            "peer": {"engineId": "other", "name": "Studio"},
+            "manifest": manifest,
+            "idempotencyKey": "receive-2",
+        });
+        let done = answer_with(&mut core, &conn, &retry, row, held.missing).unwrap();
+        assert_eq!(done["state"], "received");
+        assert_eq!(done["missing"], json!([]));
+        let saved = moves::get(&core.store, MOVE).unwrap().unwrap();
+        assert_eq!(saved.state, MoveState::Received);
+        assert_eq!(core.store.snapshot().unwrap().cursor, before + 1);
+        crate::test_paths::remove_after(core, directory);
+    }
 }

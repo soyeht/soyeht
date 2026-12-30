@@ -362,3 +362,32 @@ fn the_repair_is_offered_only_while_the_registration_is_partial() {
     assert!(!failed.needs_repair());
     assert_eq!(failed.message(), Some((text::FAILED, true)));
 }
+
+#[test]
+fn a_failed_change_restores_the_earlier_switch_value() {
+    let fail = || Failure::Run("denied".to_owned());
+
+    let mut partial = LoginStart::new(false);
+    partial.checked(Ok(Registration::Partial));
+    assert!(partial.begin_change(false));
+    partial.changed(false, Err(fail()));
+    assert!(!partial.is_on());
+
+    let mut failed_on = LoginStart::new(false);
+    failed_on.checked(Ok(Registration::Full));
+    assert!(failed_on.begin_change(false));
+    failed_on.changed(false, Err(fail()));
+    assert!(failed_on.is_on());
+    assert!(failed_on.begin_change(true));
+    failed_on.changed(true, Err(fail()));
+    assert!(failed_on.is_on());
+
+    let mut failed_off = LoginStart::new(false);
+    failed_off.checked(Ok(Registration::None));
+    assert!(failed_off.begin_change(true));
+    failed_off.changed(true, Err(fail()));
+    assert!(!failed_off.is_on());
+    assert!(failed_off.begin_change(false));
+    failed_off.changed(false, Err(fail()));
+    assert!(!failed_off.is_on());
+}

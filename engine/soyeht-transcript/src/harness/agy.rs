@@ -19,7 +19,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::TurnStopReason;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     io,
     path::{Path, PathBuf},
 };
@@ -91,12 +91,19 @@ fn find(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
     }))
 }
 
+struct Answered {
+    step: u64,
+    call: String,
+    open: bool,
+}
+
 #[derive(Default)]
 struct Agy {
     /// The calls seen and not yet answered, oldest first.
     waiting: VecDeque<String>,
-    /// The call each answering step stood for, so a step written again is the same answer.
-    answered: HashMap<u64, String>,
+    /// The call each answering step stood for, oldest first, so a step written again is the same
+    /// answer.
+    answered: VecDeque<Answered>,
 }
 
 impl Decoder for Agy {
@@ -138,7 +145,7 @@ impl Agy {
                 summary: summary(name, &call["args"]),
             });
             // A call written again is not one more to answer.
-            if !self.waiting.contains(&id) && !self.answered.values().any(|held| *held == id) {
+            if !self.waiting.contains(&id) && !self.answered.iter().any(|held| held.call == id) {
                 self.waiting.push_back(id);
             }
         }
@@ -165,21 +172,36 @@ impl Agy {
     /// The step that answers the oldest call not yet answered. A call that has not ended (it runs
     /// in the background) takes its answer's place and stays open.
     fn answer(&mut self, step: u64, record: &Value, out: &mut Vec<Draft>) {
-        let call = match self.answered.get(&step) {
-            Some(call) => call.clone(),
+        let status = record["status"].as_str().unwrap_or("DONE");
+        let open = OPEN.contains(&status);
+        let call = match self.answered.iter_mut().find(|held| held.step == step) {
+            Some(held) => {
+                held.open = open;
+                held.call.clone()
+            }
             None => {
                 let Some(call) = self.waiting.pop_front() else {
                     return;
                 };
                 if self.answered.len() >= HELD {
-                    self.answered.clear();
+                    match self.answered.iter().position(|held| !held.open) {
+                        Some(index) => {
+                            self.answered.remove(index);
+                        }
+                        None => {
+                            self.answered.pop_front();
+                        }
+                    }
                 }
-                self.answered.insert(step, call.clone());
+                self.answered.push_back(Answered {
+                    step,
+                    call: call.clone(),
+                    open,
+                });
                 call
             }
         };
-        let status = record["status"].as_str().unwrap_or("DONE");
-        if OPEN.contains(&status) {
+        if open {
             return;
         }
         let failed =

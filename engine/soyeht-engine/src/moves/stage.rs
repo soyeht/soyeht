@@ -131,6 +131,19 @@ pub(super) fn expected_size(artifact: &MoveArtifact, index: u32) -> Result<u64> 
     Ok(limits_of::part_size(limits_of::bytes_of(artifact)?, index))
 }
 
+/// Marks a receiving move as `received` once nothing is lacking, with the event clients read.
+pub(super) fn mark_received(
+    row: &mut MoveRow,
+    missing: &[MoveMissing],
+) -> Result<Vec<(String, serde_json::Value)>> {
+    if missing.is_empty() && row.state == MoveState::Receiving {
+        row.state = MoveState::Received;
+        Ok(vec![status::updated(row, false)?])
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 /// Saves the row and the answer as one commit under the request's key, and tells the clients.
 pub(super) fn save_row(
     core: &mut Core,
