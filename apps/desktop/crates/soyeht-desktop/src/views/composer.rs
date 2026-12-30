@@ -103,8 +103,7 @@ impl Workbench {
                 div()
                     .id(id("composer-scroll", &pane_id))
                     .max_h(px(composer_max_height()))
-                    .pane_scroll_y()
-                    .track_scroll(&scroll)
+                    .pane_scroll_overflow(&scroll)
                     .child(field),
             )
             .child(controls_row)

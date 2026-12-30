@@ -1,5 +1,6 @@
 use crate::{Error, Result};
 use soyeht_protocol::{TextEdit, TextPosition, TextRange, shared_text::SharedText};
+use std::collections::VecDeque;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -168,11 +169,31 @@ impl TextBuffer {
         if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
             return Err(Error::OverlappingEdits);
         }
-        let mut applied = Vec::with_capacity(ranges.len());
-        for (_, _, edit) in ranges.into_iter().rev() {
-            applied.push(self.apply_one(edit)?);
+        if ranges.is_empty() {
+            return Ok(Vec::new());
         }
-        applied.reverse();
+        let applied = ranges
+            .iter()
+            .map(|&(start, end, edit)| {
+                let (start_line, start_column) = self.point_at_byte(start)?;
+                let (old_end_line, old_end_column_bytes) = self.point_at_byte(end)?;
+                let (new_end_line, new_end_column_bytes) =
+                    replacement_end(start_line, start_column, &edit.text);
+                Ok(AppliedEdit {
+                    start_byte: start,
+                    old_end_byte: end,
+                    new_end_byte: start + edit.text.len(),
+                    start_line,
+                    start_column_bytes: start_column,
+                    old_end_line,
+                    old_end_column_bytes,
+                    new_end_line,
+                    new_end_column_bytes,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        self.replace_pieces(&ranges);
+        self.replace_lines(&ranges);
         Ok(applied)
     }
 
@@ -189,36 +210,49 @@ impl TextBuffer {
         &[]
     }
 
-    fn apply_one(&mut self, edit: &TextEdit) -> Result<AppliedEdit> {
-        let (start, end) = self.byte_range(&edit.range)?;
-        let (start_line, start_column) = self.point_at_byte(start)?;
-        let (old_end_line, old_end_column_bytes) = self.point_at_byte(end)?;
-        let added_start = self.added.len();
-        self.added.push_str(&edit.text);
-        let mut next = self.slice_pieces(0, start);
-        if !edit.text.is_empty() {
-            next.push(Piece {
-                source: Source::Added,
-                start: added_start,
-                len: edit.text.len(),
-            });
+    /// Puts the text of each edit in place of its range. The ranges are in order.
+    fn replace_pieces(&mut self, ranges: &[(usize, usize, &TextEdit)]) {
+        let mut old = VecDeque::from(std::mem::take(&mut self.pieces));
+        let mut next = Vec::with_capacity(old.len() + ranges.len() * 2);
+        let mut at = 0;
+        for &(start, end, edit) in ranges {
+            next.extend(take_front(&mut old, start - at));
+            take_front(&mut old, end - start);
+            if !edit.text.is_empty() {
+                next.push(Piece {
+                    source: Source::Added,
+                    start: self.added.len(),
+                    len: edit.text.len(),
+                });
+                self.added.push_str(&edit.text);
+            }
+            at = end;
         }
-        next.extend(self.slice_pieces(end, self.byte_len()));
+        next.extend(old);
         self.pieces = merge_adjacent(next);
-        self.update_lines(start, end, &edit.text);
-        let (new_end_line, new_end_column_bytes) =
-            replacement_end(start_line, start_column, &edit.text);
-        Ok(AppliedEdit {
-            start_byte: start,
-            old_end_byte: end,
-            new_end_byte: start + edit.text.len(),
-            start_line,
-            start_column_bytes: start_column,
-            old_end_line,
-            old_end_column_bytes,
-            new_end_line,
-            new_end_column_bytes,
-        })
+    }
+
+    /// The line starts once each range, in order, holds the text of its edit. Those before the
+    /// first range stay where they are.
+    fn replace_lines(&mut self, ranges: &[(usize, usize, &TextEdit)]) {
+        let first = ranges.first().map_or(0, |range| range.0);
+        let kept = self.line_starts.partition_point(|line| *line <= first);
+        let mut old = self.line_starts.split_off(kept).into_iter().peekable();
+        let (mut added, mut removed) = (0, 0);
+        for &(start, end, edit) in ranges {
+            while let Some(line) = old.next_if(|line| *line <= start) {
+                self.line_starts.push(line - removed + added);
+            }
+            while old.next_if(|line| *line <= end).is_some() {}
+            let new_start = start - removed + added;
+            let inserted = edit.text.match_indices('\n');
+            self.line_starts
+                .extend(inserted.map(|(offset, _)| new_start + offset + 1));
+            added += edit.text.len();
+            removed += end - start;
+        }
+        self.line_starts
+            .extend(old.map(|line| line - removed + added));
     }
 
     pub(crate) fn byte_range(&self, range: &TextRange) -> Result<(usize, usize)> {
@@ -264,27 +298,6 @@ impl TextBuffer {
         output
     }
 
-    fn slice_pieces(&self, start: usize, end: usize) -> Vec<Piece> {
-        let mut output = Vec::new();
-        let mut offset = 0;
-        for piece in &self.pieces {
-            let from = start.saturating_sub(offset).min(piece.len);
-            let to = end.saturating_sub(offset).min(piece.len);
-            if from < to {
-                output.push(Piece {
-                    start: piece.start + from,
-                    len: to - from,
-                    ..*piece
-                });
-            }
-            offset += piece.len;
-            if offset >= end {
-                break;
-            }
-        }
-        output
-    }
-
     fn piece_text(&self, piece: Piece) -> &str {
         let source = match piece.source {
             Source::Original => self.original.as_str(),
@@ -292,20 +305,29 @@ impl TextBuffer {
         };
         &source[piece.start..piece.start + piece.len]
     }
+}
 
-    fn update_lines(&mut self, start: usize, end: usize, replacement: &str) {
-        // The starts are in order, so those of the replaced text are one run, and only those after
-        // it move.
-        let first = self.line_starts.partition_point(|line| *line <= start);
-        let after = self.line_starts.partition_point(|line| *line <= end);
-        for line in &mut self.line_starts[after..] {
-            *line = *line - end + start + replacement.len();
+/// Takes the first `len` bytes off `pieces`.
+fn take_front(pieces: &mut VecDeque<Piece>, mut len: usize) -> Vec<Piece> {
+    let mut front = Vec::new();
+    while len > 0
+        && let Some(piece) = pieces.pop_front()
+    {
+        let taken = piece.len.min(len);
+        if taken < piece.len {
+            pieces.push_front(Piece {
+                start: piece.start + taken,
+                len: piece.len - taken,
+                ..piece
+            });
         }
-        let inserted = replacement
-            .match_indices('\n')
-            .map(|(index, _)| start + index + 1);
-        self.line_starts.splice(first..after, inserted);
+        front.push(Piece {
+            len: taken,
+            ..piece
+        });
+        len -= taken;
     }
+    front
 }
 
 /// The pieces of a buffer whose text is `original` as it is.

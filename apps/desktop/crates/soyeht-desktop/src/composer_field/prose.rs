@@ -518,6 +518,7 @@ mod tests {
             cx.new(|cx| ComposerField::prose(palette, |_, _| Vec::new(), ScrollHandle::new(), cx));
         field.update(cx, |field, cx| {
             field.insert("one\ntwo\nthree", cx);
+            field.reveal = false;
             field.dragging = true;
             field.drag_to(
                 &MouseMoveEvent {

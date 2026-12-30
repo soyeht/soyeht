@@ -1,3 +1,4 @@
+import SoyehtProtocol
 import Testing
 
 @testable import SoyehtClient
@@ -60,4 +61,25 @@ import Testing
     keys: nil, message: .olderEngine, sending: false, waiting: false, draftIsEmpty: true,
     turnRunning: true)
   #expect(older.stops && older.notice == .olderEngine)
+}
+
+@MainActor @Test func closingAPaneForgetsItsFaceChoiceWithoutTouchingDisconnectOrOtherMachines()
+  throws
+{
+  let defaults = UserDefaultsClientPreferenceStore(defaults: scratchDefaults("pane-face-forget"))
+  let faces = PaneFaceStore(preferences: defaults)
+  let client = EngineClient(socket: "/tmp/pane-face.sock")
+  client.paneFaces = faces
+  client.upsertPane(PaneLayoutFixture.pane("mine", workspace: "w", mode: .terminal))
+  faces.setPrefersTerminal(true, for: "mine")
+  faces.setPrefersTerminal(true, for: "other-mac")
+
+  client.disconnect()
+  #expect(faces.prefersTerminal("mine") && faces.prefersTerminal("other-mac"))
+
+  try client.applyPaneEvent(.paneClosed, .object(["paneId": .string("mine")]))
+  #expect(!faces.prefersTerminal("mine"))
+  #expect(!PaneFaceStore(preferences: defaults).prefersTerminal("mine"))
+  #expect(faces.prefersTerminal("other-mac"))
+  #expect(PaneFaceStore(preferences: defaults).prefersTerminal("other-mac"))
 }
