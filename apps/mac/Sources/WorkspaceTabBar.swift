@@ -714,7 +714,10 @@ private struct NeedsYouButton: View {
     }
     .paletteFocusRing(Circle())
     .help("Needs you")
-    .accessibilityLabel("Needs you")
+    .accessibilityLabel(
+      count > 0
+        ? "Needs you, \(AgentAttentionPolicy.waitingLabel(count: count))" : "Needs you"
+    )
     .accessibilityIdentifier("needs-you")
   }
 }

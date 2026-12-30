@@ -271,7 +271,9 @@ struct AgentHarnessPicker: View {
               .frame(maxWidth: .infinity).padding(.vertical, MacTheme.Space.x6)
               .background(
                 effort == choice.value ? MacTheme.hover : .clear,
-                in: RoundedRectangle(cornerRadius: DesignTokens.Menu.rowRadius))
+                in: RoundedRectangle(cornerRadius: DesignTokens.Menu.rowRadius)
+              )
+              .accessibilityAddTraits(effort == choice.value ? .isSelected : [])
           }
         }
         .padding(MacTheme.Space.x2)

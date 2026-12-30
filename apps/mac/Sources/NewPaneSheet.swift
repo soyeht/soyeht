@@ -57,6 +57,7 @@ struct NewPaneSheet: View {
           Image(systemName: "xmark")
         }
         .help("Close new pane")
+        .accessibilityLabel("Close new pane")
         .disabled(submitting)
       }
       .font(MacTheme.ui(MacTheme.TypeScale.control)).foregroundStyle(MacTheme.secondary)
@@ -94,6 +95,7 @@ struct NewPaneSheet: View {
                     .foregroundStyle(MacTheme.muted)
                     .padding(.trailing, hintRoom ?? 0)
                     .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
                 HStack {
                   Spacer()
@@ -130,7 +132,9 @@ struct NewPaneSheet: View {
                 Image(systemName: "plus")
                   .font(.system(size: PaneLayoutContentMetrics.newPaneAddGlyphSize))
               }
-              .help(directoryHelp).disabled(!client.sharesHostFiles)
+              .help(directoryHelp)
+              .accessibilityLabel(directoryHelp)
+              .disabled(!client.sharesHostFiles)
               if mode == .agent {
                 Button {
                   showsAgentPicker.toggle()
@@ -160,6 +164,7 @@ struct NewPaneSheet: View {
               }
               .buttonStyle(.plain)
               .disabled(!canCreate)
+              .accessibilityLabel(mode == .agent ? "Open an agent" : "Open a terminal")
               .overlayShortcut(EditorShortcut(key: "\r", shift: true), action: create)
             }
           }
