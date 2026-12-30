@@ -195,6 +195,7 @@ fn a_sign_out_keeps_the_last_reading_and_an_expired_plan_clears_it_at_once() {
     ]));
     host.record_opencode(LocalUsageRead::NoDatabase);
     let (mut core, directory) = open_core(host.clone(), 100_000_000);
+    let _client = crate::test_panes::human_client(&mut core);
 
     // First refresh gets a good Codex reading and stores it.
     run_background(&mut core);
@@ -276,6 +277,7 @@ fn a_current_reading_that_passes_the_age_limit_is_published_as_stale_once() {
 
     let host = Arc::new(ScriptedHost::new(vec![usage_answer(40), usage_answer(50)]));
     let (mut core, directory) = open_core(host, 100_000_000);
+    let _client = crate::test_panes::human_client(&mut core);
 
     run_background(&mut core);
     assert_eq!(core.usage_list().unwrap()["providers"][1]["state"], "ok");
@@ -343,4 +345,73 @@ fn a_panicking_reader_shows_its_kept_reading_as_stale_after_fifteen_minutes() {
         service.shown(&UsageProvider::Codex, later).state,
         UsageState::Stale
     );
+}
+
+#[tokio::test]
+async fn automatic_refresh_waits_for_a_client_wakes_on_first_hello_and_then_runs_as_before() {
+    use crate::ports::testing::FixedClock;
+
+    let host = Arc::new(ScriptedHost::new(vec![usage_answer(15), usage_answer(30)]));
+    let (mut core, directory) = open_core(host, 100_000_000);
+    // Neither zero connections nor a pre-handshake connection counts as a client.
+    assert!(core.usage_automatic_prepare().is_none());
+    crate::test_panes::connect_as(&mut core, soyeht_protocol::Role::Agent, None);
+    assert!(
+        core.usage_automatic_prepare().is_none(),
+        "an agent is not a person"
+    );
+    let (outbox, _receiver) = crate::outbox::channel();
+    core.connect(true, false, outbox).unwrap();
+    assert!(core.usage_automatic_prepare().is_none());
+
+    let shared = Arc::new(std::sync::Mutex::new(core));
+    let task = tokio::spawn(super::schedule(Arc::clone(&shared)));
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    {
+        let core = shared.lock().unwrap();
+        assert_eq!(
+            core.usage_list().unwrap()["providers"][1]["state"],
+            "unavailable"
+        );
+    }
+
+    // The first client that says hello wakes the schedule and gets a read at once.
+    let _first = crate::test_panes::handshaken_connection(&mut shared.lock().unwrap());
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        let ready = {
+            let core = shared.lock().unwrap();
+            core.usage_list().unwrap()["providers"][1]["state"] == "ok"
+        };
+        if ready {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "first client did not trigger a usage read"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    task.abort();
+    // ignored: the background schedule task was aborted after completing the wake check.
+    let _ = task.await;
+    {
+        let mut core = shared.lock().unwrap();
+        assert_eq!(
+            core.usage_list().unwrap()["providers"][1]["primary"]["used"],
+            0.15
+        );
+        // With a client connected, the five-minute schedule runs as before.
+        core.clock = Arc::new(FixedClock(100_299_000));
+        assert!(core.usage_automatic_prepare().is_none());
+        core.clock = Arc::new(FixedClock(100_300_000));
+        run_background(&mut core);
+        assert_eq!(
+            core.usage_list().unwrap()["providers"][1]["primary"]["used"],
+            0.3
+        );
+    }
+    drop(shared);
+    std::fs::remove_dir_all(directory).unwrap();
 }
