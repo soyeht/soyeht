@@ -5,6 +5,7 @@ import SwiftUI
 struct PhoneSettings: View {
   @Bindable var client: EngineClient
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
   @State private var selectedProvider: UsageProvider?
   @State private var refreshNotice: String?
   @State private var scrolledTo: String?
@@ -64,7 +65,11 @@ struct PhoneSettings: View {
       .onChange(of: selectedProvider) { _, _ in refreshNotice = nil }
       .onChange(of: selectedReading?.fetchedAt) { _, _ in refreshNotice = nil }
       .onChange(of: client.connected) { _, connected in if connected { refreshNotice = nil } }
-      .task { await refreshPeriodically() }
+      // Not `.active`: the notification centre over the app is no reason to read again.
+      .task(id: phase != .background && client.connected) {
+        guard phase != .background, client.connected else { return }
+        await refreshPeriodically()
+      }
     }
     .tint(PhonePalette.accent)
   }

@@ -20,6 +20,7 @@ struct WakeState {
   var probing = false
   var clock = RestClock()
   private var forced: ContinuousClock.Instant?
+  private var restTask: Task<Void, any Error>?
 
   /// Whether a wake or a press may dial now. A wake that comes before the floor is over waits
   /// for it; the person's press does not.
@@ -29,6 +30,34 @@ struct WakeState {
     if !pressed, let forced, forced.duration(to: now) < Self.dialFloor { return false }
     (requested, pressed, forced) = (false, false, now)
     return true
+  }
+
+  /// The earliest instant a pending wake may dial before `end`, or `end` itself.
+  func wakeDeadline(before end: ContinuousClock.Instant) -> ContinuousClock.Instant {
+    guard requested, let forced else { return end }
+    return min(end, forced.advanced(by: Self.dialFloor))
+  }
+
+  mutating func requestWake() {
+    guard !requested else { return }
+    requested = true
+    restTask?.cancel()
+  }
+
+  mutating func pressRetry() {
+    pressed = true
+    restTask?.cancel()
+  }
+
+  mutating func sleep(for duration: Duration) -> Task<Void, any Error> {
+    let sleep = clock.sleep
+    let task = Task { try await sleep(duration) }
+    restTask = task
+    return task
+  }
+
+  mutating func clearRest(_ task: Task<Void, any Error>) {
+    if restTask == task { restTask = nil }
   }
 }
 

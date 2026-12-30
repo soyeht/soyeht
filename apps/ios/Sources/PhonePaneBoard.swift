@@ -117,7 +117,7 @@ struct PhonePaneBoardView: View {
   }
 
   @ViewBuilder private func card(_ paneId: String, colors: SoyehtThemeColorSet) -> some View {
-    if let pane = client.panes.first(where: { $0.paneId == paneId }) {
+    if let pane = client.pane(paneId) {
       PhonePaneBoardCard(
         client: client, pane: pane, isFocused: focusedPaneId == paneId, colors: colors,
         onClose: { action = .closePane(paneId) }, onFocus: { select(paneId) }
@@ -158,7 +158,7 @@ private struct PhonePaneTabStrip: View {
     ScrollView(.horizontal, showsIndicators: false) {
       HStack(spacing: PaneInteriorMetrics.compactSpacing) {
         ForEach(paneIds, id: \.self) { paneId in
-          if let pane = client.panes.first(where: { $0.paneId == paneId }) {
+          if let pane = client.pane(paneId) {
             tab(pane)
           }
         }

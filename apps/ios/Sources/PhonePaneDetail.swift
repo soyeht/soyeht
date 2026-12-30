@@ -203,23 +203,29 @@ struct PhoneTerminalPane: View {
 /// Stands for one screen that reads a pane's view or holds its size.
 @MainActor private final class PhoneScreenOwner {}
 
-/// Reads a terminal pane's rendered view while its screen is up, whichever face it shows: the view
-/// is what says which face there is.
+/// Reads a terminal pane's rendered view while its screen is up and the app is not in the
+/// background, whichever face it shows: the view is what says which face there is.
 struct PhoneRenderedViewReading: ViewModifier {
   let client: EngineClient
   let paneId: String
   @State private var owner = PhoneScreenOwner()
+  @Environment(\.scenePhase) private var phase
 
-  private var isTerminal: Bool { client.pane(paneId)?.mode == .terminal }
+  private var reads: Bool { client.pane(paneId)?.mode == .terminal && phase != .background }
 
   func body(content: Content) -> some View {
     content
-      .onAppear { if isTerminal { client.showRenderedView(paneId, owner: owner) } }
-      .onChange(of: isTerminal) { _, terminal in
-        // The pane list arrives after a new connection.
-        if terminal { client.showRenderedView(paneId, owner: owner) }
-      }
-      .onDisappear { client.hideRenderedView(paneId, owner: owner) }
+      .onAppear { apply(reads) }
+      .onChange(of: reads) { _, reads in apply(reads) }
+      .onDisappear { apply(false) }
+  }
+
+  private func apply(_ reads: Bool) {
+    if reads {
+      client.showRenderedView(paneId, owner: owner)
+    } else {
+      client.hideRenderedView(paneId, owner: owner)
+    }
   }
 }
 

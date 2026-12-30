@@ -15,7 +15,7 @@ struct PhoneHarnessMenu: View {
   @State private var accountSwitch: AgentAccountItem?
   @State private var asked: AgentAccountItem?
 
-  private var current: String? { client.panes.first { $0.paneId == paneId }?.agent?.harness }
+  private var current: String? { client.pane(paneId)?.agent?.harness }
   private var switchState: AgentHarnessSwitchView? { client.agentPanes[paneId]?.harnessSwitch }
 
   var body: some View {
@@ -104,7 +104,7 @@ struct PhoneHarnessMenu: View {
     } label: {
       Label("Check agents again", systemImage: "arrow.clockwise")
     }
-    if let pane = client.panes.first(where: { $0.paneId == paneId }),
+    if let pane = client.pane(paneId),
       let actions = AgentAccountActions(
         agent: pane.agent, paneState: pane.state, connected: client.connected)
     {
@@ -150,7 +150,7 @@ struct PhoneHarnessMenu: View {
   private func control(current: String) -> HarnessSwitchControl {
     HarnessSwitchModel.control(
       current: current, switchState: switchState, requested: submission.requested,
-      harnesses: client.harnesses, paneName: client.panes.first { $0.paneId == paneId }?.name)
+      harnesses: client.harnesses, paneName: client.pane(paneId)?.name)
   }
 
   private func switchHarness(to item: HarnessInfo) {
