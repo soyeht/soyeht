@@ -6,7 +6,7 @@
       "kind": "user_message",
       "localId": "u1",
       "order": "1",
-      "seq": "11",
+      "seq": "8",
       "text": "First question."
     },
     {
@@ -14,7 +14,7 @@
       "kind": "assistant_text",
       "localId": "g1",
       "order": "2",
-      "seq": "12",
+      "seq": "9",
       "text": "First answer."
     },
     {
@@ -22,7 +22,7 @@
       "kind": "tool_call",
       "localId": "call_1",
       "order": "3",
-      "seq": "14",
+      "seq": "10",
       "tool": {
         "kind": "read_file",
         "locations": [],
@@ -35,24 +35,24 @@
       "at": "2026-12-03T10:00:06.000Z",
       "kind": "user_message",
       "localId": "u3",
-      "order": "15",
-      "seq": "15",
+      "order": "11",
+      "seq": "11",
       "text": "Third question."
     },
     {
       "at": "2026-12-03T10:00:07.000Z",
       "kind": "assistant_text",
       "localId": "g3",
-      "order": "16",
-      "seq": "16",
+      "order": "12",
+      "seq": "12",
       "text": "Third answer."
     },
     {
       "at": "2026-12-03T10:00:08.000Z",
       "kind": "user_message",
       "localId": "u4",
-      "order": "17",
-      "seq": "17",
+      "order": "13",
+      "seq": "13",
       "text": "Fourth question."
     }
   ]

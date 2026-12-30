@@ -169,7 +169,16 @@ public struct AvatarPaneStage: View {
           .id(ObjectIdentifier(model))
         if let text = model.failureText { caption(text) }
       } else {
-        caption(session.faceCaption)
+        VStack(spacing: PaneInteriorMetrics.compactSpacing) {
+          caption(session.faceCaption)
+          if session.canRetryFace {
+            Button(AvatarFaceState.tryAgainButton, action: session.retryFace)
+              .font(style.controlFont)
+              .foregroundStyle(.tint)
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("avatar-face-retry")
+          }
+        }
       }
     }
     .modifier(AvatarStageFrame(docked: docked, background: background))

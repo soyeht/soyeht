@@ -306,6 +306,8 @@ public enum VoiceLoopError: LocalizedError, Equatable {
         stopPlayback()
         dropReplies()
       }
+    } else if startingSentence, phase == .waitingReply || phase == .probingWait {
+      stopPlayback()
     }
     send(.interrupt)
   }
@@ -622,6 +624,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   /// state, the mouth, the sentence shown) from the moment the system has started it, so never for
   /// one that did not start.
   private func play(_ speech: SynthesizedSpeech, saying sentence: String) async throws -> Bool {
+    let epoch = speechEpoch
     startingSentence = true
     gaveWay = false
     defer {
@@ -633,7 +636,9 @@ public enum VoiceLoopError: LocalizedError, Equatable {
       currentSentence = nil
     }
     do {
-      try await audio.play(speech) { [weak self] in self?.started(speech, saying: sentence) }
+      try await audio.play(speech) { [weak self] in
+        self?.started(speech, saying: sentence, epoch: epoch)
+      }
     } catch {
       try Task.checkCancellation()
       playbackFailure = error
@@ -643,10 +648,10 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     return !gaveWay
   }
 
-  private func started(_ speech: SynthesizedSpeech, saying sentence: String) {
+  private func started(_ speech: SynthesizedSpeech, saying sentence: String, epoch: Int) {
     startingSentence = false
-    // The person began to talk while the system was starting the speaker.
-    guard Self.mayPlay.contains(machine.phase) else {
+    // The person began to talk or stopped playback while the system was starting the speaker.
+    guard speechEpoch == epoch, Self.mayPlay.contains(machine.phase) else {
       gaveWay = true
       audio.stopPlayback()
       return

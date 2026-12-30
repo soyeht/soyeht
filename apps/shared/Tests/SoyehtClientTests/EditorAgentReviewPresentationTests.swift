@@ -31,3 +31,30 @@ import Testing
   #expect(presentation.hunks[0].summary == "old")
   #expect(presentation.hunks[1].authorName == "Fallback")
 }
+
+@Test func agentReviewMarksEveryChangedLineAndClampsTrailingDeletion() {
+  let author = FileAuthor(
+    actor: Actor(role: .agent, client: "fixture", paneId: "agent-1"), name: "Worker")
+  let event = EditorReviewRequestedEvent(
+    eventId: "2", at: "2026-09-13T04:01:00Z", fileId: "file-1", revision: "8",
+    paneId: "agent-1",
+    hunks: [
+      DiffHunk(
+        hunkId: "multi", oldStart: 1, oldLines: 2, newStart: 1, newLines: 3,
+        lines: [
+          DiffLine(kind: .removed, oldLine: 1, text: "a", author: author),
+          DiffLine(kind: .added, newLine: 1, text: "a1", author: author),
+          DiffLine(kind: .added, newLine: 2, text: "a2", author: author),
+          DiffLine(kind: .added, newLine: 3, text: "a3", author: author),
+        ]),
+      DiffHunk(
+        hunkId: "tail-delete", oldStart: 6, oldLines: 1, newStart: 6, newLines: 0,
+        lines: [DiffLine(kind: .removed, oldLine: 6, text: "last", author: author)]),
+    ])
+
+  let presentation = EditorAgentReviewPresentation(event)
+
+  #expect(presentation.lines == Set([1, 2, 3, 6]))
+  #expect(presentation.gutterLines(lineCount: 6) == Set([1, 2, 3, 5]))
+  #expect(presentation.gutterLines(lineCount: 0).isEmpty)
+}

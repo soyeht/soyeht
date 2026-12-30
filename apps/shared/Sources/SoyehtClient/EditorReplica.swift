@@ -174,6 +174,7 @@ extension EngineClient {
       updateEditor(event.fileId) {
         guard isRevision(event.revision, atLeast: $0.file.revision) else { return }
         $0.review = event.hunks.isEmpty ? nil : event
+        if event.hunks.isEmpty { $0.agentCursors[event.paneId] = nil }
       }
     case .editorTabsUpdated, .projectEntryRenamed, .projectTreeChanged:
       try applyEditorWorkspaceEvent(eventName, params)
@@ -738,7 +739,9 @@ extension EngineClient {
       view.diagnostics = []
       view.diagnosticRevision = nil
     }
-    if view.review?.revision != file.revision { view.review = nil }
+    if let review = view.review, !isRevision(review.revision, atLeast: file.revision) {
+      (view.agentCursors[review.paneId], view.review) = (nil, nil)
+    }
     view.keepTextRevision(before: file.revision)
     view.file = file
     if !file.conflicted { view.conflict = nil }
@@ -768,20 +771,22 @@ extension EngineClient {
     method: RequestMethod, fileId: String, hunkId: String, baseRevision: String
   ) async throws -> EditorReviewResult {
     try await takeEditorCommand(fileId)
+    var owed = editorRefreshTasks[fileId] != nil
+    defer { if owed { scheduleEditorReload(fileId) } }
+    invalidateEditorRefresh(fileId)
     let answer: JsonValue
     do {
-      answer = try await sendEditorCommand(
-        method,
-        EditorReviewParams(
-          fileId: fileId, hunkId: hunkId, baseRevision: baseRevision,
-          idempotencyKey: UUID().uuidString),
-        of: fileId)
+      let params = EditorReviewParams(
+        fileId: fileId, hunkId: hunkId, baseRevision: baseRevision,
+        idempotencyKey: UUID().uuidString)
+      answer = try await sendEditorCommand(method, params, of: fileId)
     } catch {
       if Self.isNotFound(error) {
         // Settled on another device while this one was not connected.
         updateEditor(fileId) {
           $0.review?.hunks.removeAll { $0.hunkId == hunkId }
-          if $0.review?.hunks.isEmpty == true { $0.review = nil }
+          guard let review = $0.review, review.hunks.isEmpty else { return }
+          ($0.agentCursors[review.paneId], $0.review) = (nil, nil)
         }
       }
       throw error
@@ -789,6 +794,7 @@ extension EngineClient {
     let result = try answer.decoded(EditorReviewResult.self)
     upsertEditor(result.file)
     try await refreshEditorFile(fileId)
+    owed = false
     return result
   }
 }

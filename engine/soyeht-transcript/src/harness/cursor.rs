@@ -10,8 +10,9 @@
 //! question").
 
 use serde_json::Value;
-use soyeht_protocol::TurnStopReason;
+use soyeht_protocol::{TurnStopReason, limits::RENDERED_VIEW_WINDOW_ITEMS};
 use std::{
+    collections::VecDeque,
     io,
     path::{Path, PathBuf},
 };
@@ -51,7 +52,7 @@ fn find_chat(home: &Path, session: &str) -> io::Result<Option<PathBuf>> {
 /// The calls of the turn that has not ended: the record never says one finished.
 #[derive(Default)]
 struct Chat {
-    open: Vec<String>,
+    open: VecDeque<String>,
 }
 
 impl Decoder for Chat {
@@ -87,6 +88,7 @@ impl Chat {
         match (role, block["type"].as_str()) {
             ("user", Some("text")) => {
                 if let Some(text) = typed(block["text"].as_str().unwrap_or("")) {
+                    self.settle(true, out);
                     out.push(Draft::User { id, at: None, text });
                 }
             }
@@ -102,7 +104,10 @@ impl Chat {
             }
             ("assistant", Some("tool_use")) => {
                 let name = block["name"].as_str().unwrap_or("tool");
-                self.open.push(id.clone());
+                self.open.push_back(id.clone());
+                while self.open.len() > RENDERED_VIEW_WINDOW_ITEMS {
+                    self.open.pop_front();
+                }
                 out.push(Draft::Tool {
                     id,
                     at: None,
@@ -118,12 +123,7 @@ impl Chat {
     /// The turn is over: its calls ended with it, as the status says, and so did the turn.
     fn end(&mut self, offset: u64, status: Option<&str>, out: &mut Vec<Draft>) {
         let done = status == Some(SUCCESS);
-        for call in self.open.drain(..) {
-            out.push(Draft::ToolResult {
-                call_id: call,
-                failed: !done,
-            });
-        }
+        self.settle(!done, out);
         out.push(Draft::TurnEnd {
             id: format!("o{offset}"),
             at: None,
@@ -133,6 +133,12 @@ impl Chat {
                 TurnStopReason::Cancelled
             },
         });
+    }
+
+    fn settle(&mut self, failed: bool, out: &mut Vec<Draft>) {
+        for call_id in self.open.drain(..) {
+            out.push(Draft::ToolResult { call_id, failed });
+        }
     }
 }
 

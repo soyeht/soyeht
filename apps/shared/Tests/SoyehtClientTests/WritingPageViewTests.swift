@@ -28,12 +28,16 @@
       page = WritingPageView(holding: textView, in: scroll, followsWidth: true)
     }
 
-    func show(from: UInt32, landing: NSRange? = nil) {
-      let to = min(from + 2_000, UInt32(lines.count))
-      var viewport = largeFilePage(total: UInt32(lines.count), from: from)
+    func show(
+      from: UInt32, landing: NSRange? = nil, fileId: String? = nil, lines: [String]? = nil
+    ) {
+      let source = lines ?? self.lines
+      let to = min(from + 2_000, UInt32(source.count))
+      var viewport = largeFilePage(total: UInt32(source.count), from: from)
+      if let fileId { viewport.file.fileId = fileId }
       viewport.toLine = to
       viewport.lines = (from..<to).map {
-        EditorLine(line: $0, text: lines[Int($0)], highlights: [])
+        EditorLine(line: $0, text: source[Int($0)], highlights: [])
       }
       page.replaceText(with: viewport, landing: landing) {
         textView.string = EditorEditing.viewportText(viewport.lines)
@@ -159,6 +163,19 @@
     sheet.show(from: 2_000)
     sheet.scroll.setFrameSize(NSSize(width: 400, height: 300))
     #expect(try sheet.top().text.hasPrefix("line 2000"))
+  }
+
+  @MainActor @Test func anotherDocumentInTheSamePaneMeasuresItsOwnLines() {
+    let short = (0..<6_000).map { "line \($0)" }
+    let fresh = Sheet(short)
+    fresh.show(from: 0, fileId: "doc-b")
+
+    let reused = Sheet(uneven(6_000))
+    reused.show(from: 0, fileId: "doc-a")
+    #expect(reused.page.frame.height > fresh.page.frame.height + 1_000)
+
+    reused.show(from: 0, fileId: "doc-b", lines: short)
+    #expect(abs(reused.page.frame.height - fresh.page.frame.height) < 1)
   }
 
   /// How far the scroll bar moves by itself when a page of a long screenplay comes: the number in

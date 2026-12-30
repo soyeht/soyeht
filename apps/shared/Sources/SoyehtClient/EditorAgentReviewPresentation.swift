@@ -28,6 +28,7 @@ public struct EditorAgentReviewPresentation: Sendable {
   public init(_ event: EditorReviewRequestedEvent, fallbackName: String = "Agent") {
     revision = event.revision
     paneId = event.paneId
+    var marked: Set<UInt32> = []
     hunks = event.hunks.map { hunk in
       let changed = hunk.lines.filter { $0.kind != .context }
       let summary =
@@ -35,6 +36,7 @@ public struct EditorAgentReviewPresentation: Sendable {
           String($0.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
         } ?? "Change"
       let authorName = changed.compactMap { $0.author?.name }.first ?? fallbackName
+      Self.collectLines(of: hunk, into: &marked)
       return EditorAgentReviewHunk(
         id: hunk.hunkId,
         line: changed.compactMap(\.newLine).min() ?? hunk.newStart,
@@ -42,6 +44,38 @@ public struct EditorAgentReviewPresentation: Sendable {
         summary: summary,
         authorName: authorName)
     }
-    lines = Set(hunks.map(\.line))
+    lines = marked
+  }
+
+  public func gutterLines(lineCount: UInt32) -> Set<UInt32> {
+    guard lineCount > 0 else { return [] }
+    return Set(lines.map { min($0, lineCount - 1) })
+  }
+
+  private static func collectLines(of hunk: DiffHunk, into marked: inout Set<UInt32>) {
+    var hasRemoved = false
+    var hasAdded = false
+    var nextNewLine = hunk.newStart
+    func flush() {
+      if hasRemoved && !hasAdded { marked.insert(nextNewLine) }
+      hasRemoved = false
+      hasAdded = false
+    }
+    for line in hunk.lines {
+      switch line.kind {
+      case .context:
+        flush()
+        if let newLine = line.newLine { nextNewLine = newLine == .max ? .max : newLine + 1 }
+      case .added:
+        hasAdded = true
+        if let newLine = line.newLine {
+          marked.insert(newLine)
+          nextNewLine = newLine == .max ? .max : newLine + 1
+        }
+      case .removed:
+        hasRemoved = true
+      }
+    }
+    flush()
   }
 }

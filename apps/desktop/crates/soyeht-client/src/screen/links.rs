@@ -42,7 +42,7 @@ pub(crate) fn link_at(lines: &mut Lines, at: Point, dialect: Option<Dialect>) ->
     let mut start = 0;
     while start <= index {
         // A scheme in the middle of a word (`xhttp://`) is not the start of an address.
-        let inside_word = start > 0 && characters[start - 1].is_alphanumeric();
+        let inside_word = start > 0 && characters[start - 1].is_ascii_alphanumeric();
         let length = if inside_word {
             None
         } else {
@@ -199,6 +199,15 @@ mod tests {
         assert_eq!(url_in(2, 60, output, 0, 1), None);
         // The full stop is not part of the link.
         assert_eq!(url_in(2, 60, output, 0, 31), None);
+        // Non-ASCII letters before the scheme do not glue it into a word.
+        assert_eq!(
+            url_in(1, 60, "\u{770b}https://example.com/a", 0, 5).as_deref(),
+            Some("https://example.com/a")
+        );
+        assert_eq!(
+            url_in(1, 60, "\u{00e9}https://example.com/a", 0, 5).as_deref(),
+            Some("https://example.com/a")
+        );
     }
 
     #[test]
