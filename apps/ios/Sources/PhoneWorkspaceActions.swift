@@ -18,15 +18,19 @@ enum PhoneWorkspaceAction: Hashable, Identifiable {
 
 extension View {
   func phoneWorkspaceActions(
-    client: EngineClient, action: Binding<PhoneWorkspaceAction?>,
-    show paneId: Binding<String?>
+    client: EngineClient, selectedWorkspaceId: String?,
+    action: Binding<PhoneWorkspaceAction?>, show paneId: Binding<String?>
   ) -> some View {
-    modifier(PhoneWorkspaceActions(client: client, action: action, requestedPaneId: paneId))
+    modifier(
+      PhoneWorkspaceActions(
+        client: client, selectedWorkspaceId: selectedWorkspaceId, action: action,
+        requestedPaneId: paneId))
   }
 }
 
 private struct PhoneWorkspaceActions: ViewModifier {
   let client: EngineClient
+  let selectedWorkspaceId: String?
   @Binding var action: PhoneWorkspaceAction?
   /// Set to the pane a new pane or workspace opened, so the split shows it once it arrives.
   @Binding var requestedPaneId: String?
@@ -39,7 +43,9 @@ private struct PhoneWorkspaceActions: ViewModifier {
       .sheet(item: sheet) { item in
         switch item {
         case .newPane(let workspaceId):
-          PhoneNewPaneSheet(client: client, workspaceId: workspaceId) { requestedPaneId = $0 }
+          PhoneNewPaneSheet(client: client, workspaceId: workspaceId ?? selectedWorkspaceId) {
+            requestedPaneId = $0
+          }
         case .newWorkspace:
           PhoneNewWorkspaceSheet(client: client) { workspace in
             action = .newPane(workspaceId: workspace.workspaceId)

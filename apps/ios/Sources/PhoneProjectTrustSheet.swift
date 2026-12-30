@@ -65,10 +65,9 @@ struct PhoneProjectTrustSheet: View, ProjectTrustLook {
 
 extension View {
   /// Asks "Trust this folder?" about the workspace on screen while its trust is undecided.
-  func projectTrustSheet(client: EngineClient) -> some View {
-    let selected = client.selectedPane?.workspaceId
-    return sheet(isPresented: client.projectTrustPrompt(selected: selected)) {
-      PhoneProjectTrustSheet(client: client, selectedWorkspaceId: selected)
+  func projectTrustSheet(client: EngineClient, selectedWorkspaceId: String?) -> some View {
+    sheet(isPresented: client.projectTrustPrompt(selected: selectedWorkspaceId)) {
+      PhoneProjectTrustSheet(client: client, selectedWorkspaceId: selectedWorkspaceId)
     }
   }
 }

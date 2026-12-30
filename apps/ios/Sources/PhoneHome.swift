@@ -82,12 +82,15 @@ struct PhoneHome: View {
   /// pending pairing does.
   @ViewBuilder private var root: some View {
     if model.pairing == nil, let client = model.client {
-      PhoneWorkspaceSplit(client: client, requestedPaneId: $model.requestedPaneId) {
+      PhoneWorkspaceSplit(
+        client: client, requestedPaneId: $model.requestedPaneId,
+        homeSheetOpen: showingSettings || scanning,
+        dismissHomeSheets: dismissHomeSheets
+      ) {
         PhoneComputerStatus(status: $0, forget: model.forgetMac)
       } options: {
         macOptions
       }
-      .projectTrustSheet(client: client)
     } else {
       NavigationStack {
         Group {
@@ -176,6 +179,11 @@ struct PhoneHome: View {
     Text(code).font(.system(size: 28, design: .monospaced))
       .textSelection(.enabled).padding(18).background(
         PhonePalette.face, in: RoundedRectangle(cornerRadius: 16))
+  }
+
+  private func dismissHomeSheets() {
+    showingSettings = false
+    scanning = false
   }
 
   private func scan() {

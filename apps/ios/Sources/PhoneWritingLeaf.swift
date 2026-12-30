@@ -13,6 +13,7 @@ struct PhoneWritingLeaf: View {
 
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.scenePhase) private var scenePhase
+  @Environment(\.phoneDismissCoversTick) private var dismissCoversTick
   @State private var chromeActivity = WritingChromeActivityState()
   /// The question before the pane closes, while it waits for its answer.
   @State private var closeQuestion: CloseConfirmation?
@@ -105,6 +106,11 @@ struct PhoneWritingLeaf: View {
       }
     }
     .onChange(of: scrollActivityTick) { _, _ in updateChrome(.pointerMoved) }
+    .onChange(of: dismissCoversTick) { _, _ in
+      showingIdeaBoard = false
+      showingScenes = false
+      presentingSlides = false
+    }
     .onChange(of: scenePhase) { _, phase in
       if phase == .active { updateChrome(.pointerMoved) }
     }
