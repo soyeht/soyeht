@@ -26,7 +26,7 @@ use gpui::{
 };
 use serde_json::json;
 use soyeht_client::{
-    Event,
+    Event, Snapshot,
     pane_header::{Dock, avatar_place},
     transcript_rows::Rows,
 };
@@ -362,6 +362,15 @@ pub(super) fn told(cx: &mut TestAppContext, events: Vec<Event>) -> Entity<Workbe
     workbench
 }
 
+/// The window of an engine that answered with `snapshot`, with its tasks shown.
+pub(super) fn tasks_of(cx: &mut TestAppContext, snapshot: Snapshot) -> Entity<Workbench> {
+    let workbench = told(cx, vec![Event::Connected(snapshot)]);
+    workbench.update(cx, |this, _| {
+        this.destination = crate::destination::Destination::Tasks;
+    });
+    workbench
+}
+
 /// Fails unless everything `names` tags is drawn, and inside what `frame` tags.
 pub(super) fn assert_inside(
     window: &mut VisualTestContext,
@@ -376,6 +385,19 @@ pub(super) fn assert_inside(
             lies_in(bounds, around),
             "{name} {bounds:?} leaves {frame} {around:?}"
         );
+    }
+}
+
+/// Asserts that each of `names` was drawn whole in a window of `width` by `height` points.
+pub(super) fn assert_in_window(
+    window: &mut VisualTestContext,
+    (width, height): (f32, f32),
+    names: &[&'static str],
+) {
+    let all = Bounds::new(point(px(0.0), px(0.0)), size(px(width), px(height)));
+    for name in names {
+        let bounds = window.debug_bounds(name).expect(name);
+        assert!(lies_in(bounds, all), "{name} {bounds:?} leaves {all:?}");
     }
 }
 
@@ -541,4 +563,76 @@ fn the_start_form_keeps_start_and_cancel_reachable_in_small_windows(cx: &mut Tes
     let window = draw_at(cx, 640.0, 440.0, AnyView::from(workbench));
     assert_inside(window, "start-pane", &["question-heading"]);
     assert_inside(window, "start-pane", &buttons);
+}
+
+#[gpui::test]
+fn close_question_strip_answers_lie_inside_a_280_pane(cx: &mut TestAppContext) {
+    use super::pane_questions::close_question_strip;
+    use soyeht_client::pane_close::Closing;
+
+    let workbench = testing::window(cx, false);
+    struct StripPane(Entity<Workbench>);
+    impl Render for StripPane {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let palette = ThemeName::DEFAULT.palette();
+            self.0.update(cx, |_, cx| {
+                let closing = Closing::Confirm {
+                    title: "Close this running pane?".into(),
+                    message: "Unsaved work and running commands will stop right away.".into(),
+                    confirm_title: "Close and discard its changes".into(),
+                };
+                let keyed = [
+                    (cx.focus_handle(), "strip-cancel"),
+                    (cx.focus_handle(), "strip-confirm"),
+                ];
+                let strip =
+                    close_question_strip("p", &closing, Some(keyed), palette, cx, |_, _, _| {});
+                pane_card_shell(palette)
+                    .debug_selector(|| "narrow-pane".to_owned())
+                    .w(px(280.0))
+                    .child(strip)
+            })
+        }
+    }
+    let view = cx.new(|_| StripPane(workbench));
+    let window = draw_at(cx, 640.0, 440.0, AnyView::from(view));
+    assert_inside(window, "narrow-pane", &["strip-cancel", "strip-confirm"]);
+}
+
+#[gpui::test]
+fn tasks_header_keeps_close_in_window_with_a_60_char_workspace_name(cx: &mut TestAppContext) {
+    let mut snapshot = testing::snapshot("terminal");
+    snapshot.workspaces[0].name = "workspace-".repeat(6);
+    assert_eq!(snapshot.workspaces[0].name.len(), 60);
+    let workbench = tasks_of(cx, snapshot);
+    let window = draw_at(cx, 640.0, 440.0, AnyView::from(workbench));
+    let buttons = ["tasks-view-board", "tasks-view-list", "tasks-view-close"];
+    assert_in_window(window, (640.0, 440.0), &buttons);
+}
+
+#[gpui::test]
+fn unfinished_move_banner_wraps_when_its_text_is_long(cx: &mut TestAppContext) {
+    let banner_height = |cx: &mut TestAppContext, peer: &str| {
+        let mut snapshot = testing::snapshot("terminal");
+        snapshot.moves = vec![testing::typed(json!({
+            "moveId": "m1",
+            "side": "source",
+            "state": "prepared",
+            "paneId": "t",
+            "peer": { "name": peer, "engineId": "e-peer" }
+        }))];
+        let workbench = told(cx, vec![Event::Connected(snapshot)]);
+        let window = draw_at(cx, 640.0, 440.0, AnyView::from(workbench));
+        window
+            .debug_bounds("move-unfinished")
+            .expect("move-unfinished")
+            .size
+            .height
+    };
+    let short = banner_height(cx, "box");
+    let long = banner_height(cx, &"very-long-build-machine-name-".repeat(4));
+    assert!(
+        long > short,
+        "long move banner did not wrap: short {short:?}, long {long:?}"
+    );
 }

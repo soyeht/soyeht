@@ -11,6 +11,7 @@ use super::{
     editor::{alert_words, strip},
     pane_questions::close_question_strip,
     prelude::*,
+    sheet,
     ui::{hint, pressable},
 };
 use crate::{
@@ -418,7 +419,7 @@ impl Banner<'_> {
             let not_taken = line(EDITOR_CONFLICT_NOT_TAKEN, palette.warning());
             return banner(palette)
                 .child(words(palette, vec![not_taken]))
-                .children(compare.map(|compare| buttons().child(compare)))
+                .children(compare.map(|compare| sheet::footer().child(compare)))
                 .into_any_element();
         }
         let enabled = !view.sending && !view.unread;
@@ -462,7 +463,7 @@ impl Banner<'_> {
         });
         banner(palette)
             .child(words(palette, waiting.into_iter().chain(trouble).collect()))
-            .child(buttons().children(compare).child(keep).child(disk))
+            .child(sheet::footer().children(compare).child(keep).child(disk))
             .into_any_element()
     }
 
@@ -515,11 +516,6 @@ impl Banner<'_> {
 /// The sign, what happened, and what the person is told of it, one line under the other.
 fn words(palette: &Palette, lines: Vec<AnyElement>) -> Div {
     alert_words(palette, column().child(EDITOR_CONFLICT).children(lines)).items_start()
-}
-
-/// The row of the banner's buttons.
-fn buttons() -> Div {
-    row().justify_end().flex_wrap().gap(px(space::X8))
 }
 
 fn banner(palette: &Palette) -> Div {
