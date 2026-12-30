@@ -29,11 +29,14 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.password
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.*
 import com.soyeht.next.android.AppModel
 import com.soyeht.next.android.eink.ScreenRefresh
@@ -122,8 +125,10 @@ fun TerminalBody(model: AppModel, row: PaneRow, focused: Boolean, modifier: Modi
 }
 
 /**
- * An invisible text field that holds the soft keyboard. What it receives is sent on at once and the
- * field stays empty, so the terminal is the only copy of what was typed.
+ * An invisible text field that holds the soft keyboard. It keeps the last characters
+ * typed, after a filler, so that a keyboard that deletes by editing text has something to delete and
+ * each edit is told from the one before; the terminal gets the difference. A password can be among
+ * them, so the field says that it is one to whoever reads the screen.
  */
 @Composable
 private fun KeyCatcher(
@@ -136,6 +141,7 @@ private fun KeyCatcher(
 ) {
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    var field by remember(paneId) { mutableStateOf(softBuffer()) }
     // The accent of a dead key, until the key it belongs to. This handler takes the keys before the
     // field does, so the field cannot join the two.
     var accent by remember { mutableIntStateOf(0) }
@@ -145,28 +151,38 @@ private fun KeyCatcher(
         if (keyboardRequests > 0) keyboard?.show()
     }
     BasicTextField(
-        value = "",
-        onValueChange = { text ->
-            when (softTerminalInput(text, control)) {
-                SoftInputKind.ControlKey -> model.press(paneId, TerminalKey.Character(text.lowercase()), control = true)
-                SoftInputKind.Enter -> model.press(paneId, TerminalKey.Enter)
-                SoftInputKind.Paste -> model.paste(paneId, text)
-                SoftInputKind.Type -> model.type(paneId, text)
-                null -> return@BasicTextField
+        value = field,
+        onValueChange = { next ->
+            val diff = softInputDiff(field, next, control)
+            field = diff.held
+            if (diff.backspaces == 0 && diff.kind == null) return@BasicTextField
+            repeat(diff.backspaces) { model.press(paneId, TerminalKey.Backspace) }
+            when (diff.kind) {
+                SoftInputKind.ControlKey -> model.press(
+                    paneId,
+                    TerminalKey.Character(diff.text.lowercase()),
+                    control = true,
+                )
+                SoftInputKind.Enter -> model.press(paneId, TerminalKey.Enter, control = control)
+                SoftInputKind.Paste -> model.paste(paneId, diff.text)
+                SoftInputKind.Type -> model.type(paneId, diff.text)
+                null -> Unit
             }
             typed()
             if (control) release()
         },
-        // A password-type field (no suggestions) makes the keyboard commit each key at once,
-        // with no composing text to reconcile.
+        // A password-type field (no suggestions) makes keyboards send each Latin key at once;
+        // text conversion (Japanese, Chinese) is not offered here for that reason.
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Password,
             imeAction = ImeAction.Send,
             autoCorrectEnabled = false,
         ),
         keyboardActions = KeyboardActions(onSend = {
+            field = softBuffer()
             typed()
-            model.press(paneId, TerminalKey.Enter)
+            model.press(paneId, TerminalKey.Enter, control = control)
+            if (control) release()
         }),
         // The field is invisible, so its caret is too, and no brush means no blink: an idle
         // terminal draws no frames.
@@ -174,23 +190,25 @@ private fun KeyCatcher(
         modifier = Modifier
             .size(1.dp)
             .alpha(0f)
-            .semantics { contentDescription = "Terminal keyboard input" }
+            .semantics {
+                contentDescription = "Terminal keyboard input"
+                password()
+            }
             .focusRequester(focus)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 val native = event.nativeKeyEvent
                 val mask = AndroidKeyEvent.META_CTRL_MASK or AndroidKeyEvent.META_ALT_MASK
                 val unmodified = native.getUnicodeChar(native.metaState and mask.inv())
-                when (
-                    val input = terminalKeyInput(
-                        named = namedTerminalKey(event.key),
-                        unicodeChar = event.utf16CodePoint,
-                        unmodifiedChar = unmodified,
-                        control = event.isCtrlPressed,
-                        alt = event.isAltPressed,
-                        shift = event.isShiftPressed,
-                    )
-                ) {
+                val input = terminalKeyInput(
+                    named = namedTerminalKey(event.key),
+                    unicodeChar = event.utf16CodePoint,
+                    unmodifiedChar = unmodified,
+                    control = event.isCtrlPressed || control,
+                    alt = event.isAltPressed,
+                    shift = event.isShiftPressed,
+                )
+                val taken = when (input) {
                     is TerminalInput.Press -> {
                         accent = 0
                         model.press(paneId, input.key, input.control, input.alt, input.shift)
@@ -211,12 +229,60 @@ private fun KeyCatcher(
                         true
                     }
                     null -> false
-                }.also { taken -> if (taken) typed() }
+                }
+                if (taken) typed()
+                if (control && releasesArmedControl(input)) release()
+                taken
             },
     )
 }
 
+/** What the keyboard finds to delete when nothing was typed. */
+internal const val SOFT_INPUT_FILLER = "\u200B"
+/** The most characters the field holds before it starts again. */
+internal const val SOFT_INPUT_LIMIT = 64
+
+internal fun softBuffer(text: String = SOFT_INPUT_FILLER): TextFieldValue =
+    TextFieldValue(text, TextRange(text.length))
+
 internal enum class SoftInputKind { Enter, ControlKey, Type, Paste }
+
+internal data class SoftInputDiff(
+    val backspaces: Int,
+    val text: String,
+    val kind: SoftInputKind?,
+    val held: TextFieldValue,
+)
+
+/**
+ * Compares a soft-keyboard edit against the held buffer: removed code points become Backspaces,
+ * added text goes through [softTerminalInput], and [SoftInputDiff.held] puts the cursor at the end.
+ */
+internal fun softInputDiff(
+    previous: TextFieldValue,
+    current: TextFieldValue,
+    control: Boolean,
+): SoftInputDiff {
+    val prev = previous.text
+    val curr = current.text
+    var prefix = 0
+    val limit = minOf(prev.length, curr.length)
+    while (prefix < limit) {
+        val prevCp = prev.codePointAt(prefix)
+        val currCp = curr.codePointAt(prefix)
+        if (prevCp != currCp) break
+        prefix += Character.charCount(prevCp)
+    }
+    val backspaces = prev.codePointCount(prefix, prev.length)
+    val added = curr.substring(prefix)
+    val kind = softTerminalInput(added, control)
+    val reset = kind == SoftInputKind.Enter ||
+        kind == SoftInputKind.Paste ||
+        !curr.startsWith(SOFT_INPUT_FILLER) ||
+        curr.length > SOFT_INPUT_LIMIT
+    val nextHeld = if (reset) SOFT_INPUT_FILLER else curr
+    return SoftInputDiff(backspaces, added, kind, softBuffer(nextHeld))
+}
 
 /** How text from the soft keyboard is sent: a line break alone is Enter, Ctrl takes a single character, text with a line break in it is pasted, and the rest is typed. */
 internal fun softTerminalInput(typed: String, control: Boolean): SoftInputKind? = when {
@@ -271,6 +337,10 @@ internal fun terminalKeyInput(
     }
     return if (unicodeChar >= SPACE) TerminalInput.Type(unicodeChar) else null
 }
+
+/** Whether a key uses up the Ctrl of the key row: an accent waits for its letter. */
+internal fun releasesArmedControl(input: TerminalInput?): Boolean =
+    input != null && input !is TerminalInput.Accent
 
 private fun namedTerminalKey(key: Key): TerminalKey? = when (key) {
     Key.Enter -> TerminalKey.Enter
