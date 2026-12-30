@@ -69,7 +69,7 @@ impl<C: Commands> Manager<'_, C> {
     }
 
     pub(super) fn systemd_start(&self, component: Component) -> Result<()> {
-        self.require_startable(component, program_of)?;
+        self.require_startable(component, |text| program_of(text).into_iter().collect())?;
         self.systemd_do("systemctl start", &["start", self.name(component)])
     }
 

@@ -6,9 +6,14 @@ use crate::{
     dispatch::Outcome,
     outbox,
     ports::StorePort,
+    rendered_view::{self, inbox},
     supervisor_link::tests::Manual,
-    terminal_foreground::tests::program,
+    terminal_foreground::{
+        Front, set_shell_for_test,
+        tests::{drained, program},
+    },
     terminal_harness::TerminalHarnessSession,
+    terminal_status,
     test_panes::{
         Answering, Featured, as_agent, core_with_workspace, insert_agent_pane, insert_terminal_pane,
     },
@@ -38,8 +43,9 @@ struct WireRig {
     human: String,
     human_rx: outbox::Receiver,
     sender: String,
-    /// What runs in front of each terminal.
+    /// What runs in front of each terminal, and what it printed.
     front: Arc<Mutex<Program>>,
+    printed: Arc<Mutex<Vec<u8>>>,
     _other_rx: Vec<outbox::Receiver>,
 }
 
@@ -53,18 +59,11 @@ impl WireRig {
         let human = core.connect(true, true, tx).unwrap();
         let hello = json!({"jsonrpc":"2.0","id":1,"method":"hello","params":{
             "client":"test","clientVersion":"1","protocolVersion":1}});
-        let welcome = match core.dispatch(&human, hello).unwrap() {
-            Outcome::Reply(v) => v,
-            _ => panic!("hello did not reply"),
+        let Outcome::Reply(welcome) = core.dispatch(&human, hello).unwrap() else {
+            panic!("hello did not reply");
         };
-        assert!(
-            welcome["capabilities"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|c| c == "terminal-messages"),
-            "{welcome}"
-        );
+        let caps = welcome["capabilities"].as_array().unwrap();
+        assert!(caps.iter().any(|c| c == "terminal-messages"), "{welcome}");
         core.clients.get_mut(&human).unwrap().events = true;
         let mut rig = Self {
             core,
@@ -74,6 +73,7 @@ impl WireRig {
             human_rx,
             sender: String::new(),
             front: Arc::new(Mutex::new(harness_program())),
+            printed: Arc::default(),
             _other_rx: Vec::new(),
         };
         rig.sender = rig.agent("sender");
@@ -99,9 +99,11 @@ impl WireRig {
         stored.pane.workspace_id = WORKSPACE.into();
         stored.instance_id = Some(format!("{name}-inst"));
         stored.supervisor_id = Some("sup-1".into());
+        let harness_id = soyeht_protocol::readiness::HARNESSES[0].id;
+        let harness_name = crate::agents::naming::builtin_label(harness_id).unwrap_or(harness_id);
         stored.pane.terminal_harness = harness.then(|| TerminalHarness {
-            id: "registry.test".into(),
-            name: "Test Harness".into(),
+            id: harness_id.into(),
+            name: harness_name.into(),
             version: None,
         });
         let saved = stored.clone();
@@ -119,6 +121,8 @@ impl WireRig {
         let w = written.clone();
         let c = cap.clone();
         let front = self.front.clone();
+        let printed = self.printed.clone();
+        let clock = self.clock.clone();
         let port = Answering(move |req| {
             let bytes = match req {
                 Request::GuardedInput {
@@ -130,6 +134,9 @@ impl WireRig {
                     bytes
                 }
                 Request::Foreground { instance_ids } => {
+                    if !w.lock().unwrap().is_empty() {
+                        clock.0.fetch_add(3_000, Ordering::SeqCst);
+                    }
                     let programs = vec![front.lock().unwrap().clone()];
                     let of = |instance_id| Foreground {
                         instance_id,
@@ -140,6 +147,9 @@ impl WireRig {
                         instance_ids.into_iter().map(of).collect(),
                     ));
                 }
+                Request::Drain { from_seq, .. } => {
+                    return Ok(drained(&printed.lock().unwrap(), from_seq));
+                }
                 _ => return Ok(Response::Ok),
             };
             let raw = STANDARD.decode(bytes).unwrap();
@@ -149,12 +159,15 @@ impl WireRig {
             w.lock().unwrap().extend_from_slice(&raw[..take]);
             Ok(Response::Accepted { bytes: take })
         });
-        let features = [FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT];
-        self.core.link_supervisor(Box::new(Featured(
-            Box::new(port),
-            features.map(str::to_owned).to_vec(),
-        )));
+        let features = [FEATURE_FOREGROUND, FEATURE_GUARDED_INPUT].map(str::to_owned);
+        self.core
+            .link_supervisor(Box::new(Featured(Box::new(port), features.to_vec())));
         (written, cap)
+    }
+
+    fn print(&mut self, bytes: &[u8]) {
+        self.printed.lock().unwrap().extend_from_slice(bytes);
+        self.core.drain_terminal("Reviews-pane").unwrap();
     }
 
     fn call(&mut self, conn: &str, method: &str, params: Value) -> Result<Value> {
@@ -239,6 +252,39 @@ impl WireRig {
         self.clock.0.fetch_add(ms, Ordering::SeqCst);
     }
 
+    fn set_typing(&mut self, pid: &str) {
+        let now = self.core.now_ms();
+        let step = StateChange {
+            from: StoreState::Queued,
+            to: StoreState::Typing,
+            at_ms: now,
+            reason: None,
+            input_key: Some("op-1"),
+        };
+        StorePort::mutate(&mut self.core.store, "test", pid, "x", |tx| {
+            terminal_messages::set_state_in(tx, pid, &step)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+    }
+
+    fn pane(&self) -> &Pane {
+        &self.core.panes["Reviews-pane"].stored.pane
+    }
+
+    fn pane_mut(&mut self) -> &mut Pane {
+        &mut self.core.panes.get_mut("Reviews-pane").unwrap().stored.pane
+    }
+
+    fn status(&mut self, actor: &str, id: &str) -> Result<Value> {
+        let params = json!({"messageId": id});
+        self.call(actor, method::AGENT_MESSAGE_STATUS, params)
+    }
+
+    fn heads(&self, pane: &str) -> Vec<terminal_messages::TerminalMessage> {
+        terminal_messages::queue_heads(&self.core.store, pane).unwrap()
+    }
+
     fn finish(self) {
         crate::test_paths::remove_after(self.core, self.directory);
     }
@@ -248,18 +294,12 @@ impl WireRig {
 fn snapshot_and_events_follow_a_message_through_its_life() {
     let mut rig = WireRig::new();
     let (_written, _) = rig.link_fake_terminal(usize::MAX);
-    assert!(
-        rig.snapshot_pane("Reviews-pane")
-            .get("terminalMessages")
-            .is_none()
-    );
+    assert!(rig.snapshot_pane("Reviews-pane")["terminalMessages"].is_null());
 
     let long = "a".repeat(limits::TERMINAL_MESSAGE_PREVIEW_CHARS + 20);
     let sender = rig.sender.clone();
-    let first = rig.send(&sender, "Reviews-pane", &long);
-    let second = rig.send(&sender, "Reviews-pane", "second");
-    let id1 = first["messageId"].as_str().unwrap().to_owned();
-    let id2 = second["messageId"].as_str().unwrap().to_owned();
+    let id1 = rig.sent(&sender, &long);
+    let id2 = rig.sent(&sender, "second");
 
     let events = rig.message_events();
     assert_eq!(events.len(), 2);
@@ -267,14 +307,9 @@ fn snapshot_and_events_follow_a_message_through_its_life() {
     assert_eq!(events[0]["message"]["messageId"], id1);
     assert_eq!(events[0]["message"]["state"], "queued");
     assert_eq!(events[0]["message"]["reason"], "by_hand");
-    assert_eq!(
-        events[0]["message"]["preview"]
-            .as_str()
-            .unwrap()
-            .chars()
-            .count(),
-        limits::TERMINAL_MESSAGE_PREVIEW_CHARS
-    );
+    let preview = events[0]["message"]["preview"].as_str().unwrap();
+    let count = preview.chars().count();
+    assert_eq!(count, limits::TERMINAL_MESSAGE_PREVIEW_CHARS);
 
     // Paste first: open messages come before pasted in snapshot.
     rig.paste(&id1, "p-1").unwrap();
@@ -284,8 +319,7 @@ fn snapshot_and_events_follow_a_message_through_its_life() {
         .filter(|e| e["message"]["messageId"] == id1.as_str())
         .map(|e| e["message"]["state"].as_str().unwrap().to_owned())
         .collect();
-    // The read before the paste names what is in front, which may change why a message waits.
-    assert_eq!(states, ["queued", "typing", "pasted"]);
+    assert_eq!(states, ["typing", "pasted"]);
 
     let snap = rig.snapshot_pane("Reviews-pane");
     let items = snap["terminalMessages"].as_array().unwrap();
@@ -301,16 +335,10 @@ fn snapshot_and_events_follow_a_message_through_its_life() {
     let ended = rig.message_events();
     assert_eq!(ended.len(), 2);
     assert!(ended.iter().all(|e| e["message"]["state"] == "dismissed"));
-    assert!(
-        rig.snapshot_pane("Reviews-pane")
-            .get("terminalMessages")
-            .is_none()
-    );
+    assert!(rig.snapshot_pane("Reviews-pane")["terminalMessages"].is_null());
 
     // `pane.updated` never carries `terminalMessages`.
-    let updated = model::pane_updated(&rig.core.panes["Reviews-pane"].stored.pane)
-        .unwrap()
-        .1;
+    let updated = model::pane_updated(rig.pane()).unwrap().1;
     assert!(updated["pane"].get("terminalMessages").is_none());
     rig.finish();
 }
@@ -320,41 +348,23 @@ fn paste_writes_bracketed_without_enter_refuses_question_and_forbids_agent() {
     let mut rig = WireRig::new();
     let (written, cap) = rig.link_fake_terminal(usize::MAX);
     let sender = rig.sender.clone();
-    let sent = rig.send(&sender, "Reviews-pane", "check this");
-    let id = sent["messageId"].as_str().unwrap().to_owned();
+    let id = rig.sent(&sender, "check this");
 
     // Agent role is forbidden.
+    let params = json!({"paneId":"Reviews-pane","messageId":id,"idempotencyKey":"a-1"});
     let err = rig
-        .call(
-            &sender,
-            method::PANE_MESSAGE_PASTE,
-            json!({"paneId":"Reviews-pane","messageId":id,"idempotencyKey":"a-1"}),
-        )
+        .call(&sender, method::PANE_MESSAGE_PASTE, params)
         .unwrap_err();
     assert_eq!(errors::kind(&err), ErrorKind::ForbiddenRole);
 
     // The harness ended a moment ago: the shell in front of the terminal gets nothing.
     *rig.front.lock().unwrap() = program(70, "/bin/zsh", &["-zsh"]);
-    let saved = rig
-        .core
-        .panes
-        .get_mut("Reviews-pane")
-        .unwrap()
-        .stored
-        .pane
-        .terminal_harness
-        .clone();
+    let saved = rig.pane().terminal_harness.clone();
     let err = rig.paste(&id, "t-1").unwrap_err();
     assert_eq!(errors::kind(&err), ErrorKind::TerminalOnly);
     assert!(written.lock().unwrap().is_empty());
     *rig.front.lock().unwrap() = harness_program();
-    rig.core
-        .panes
-        .get_mut("Reviews-pane")
-        .unwrap()
-        .stored
-        .pane
-        .terminal_harness = saved;
+    rig.pane_mut().terminal_harness = saved;
 
     // Whole paste writes bracketed text with no Enter and repeats idempotently.
     let res = rig.paste(&id, "p-1").unwrap();
@@ -365,10 +375,8 @@ fn paste_writes_bracketed_without_enter_refuses_question_and_forbids_agent() {
         text.starts_with(&format!("[sender → Reviews · {id}]\n")) && text.ends_with("check this")
     );
     let expected = format!("\u{1b}[200~{text}\u{1b}[201~");
-    assert_eq!(
-        String::from_utf8(written.lock().unwrap().clone()).unwrap(),
-        expected
-    );
+    let wrote = String::from_utf8(written.lock().unwrap().clone()).unwrap();
+    assert_eq!(wrote, expected);
     assert_eq!(res["state"], "pasted");
     assert_eq!(res["complete"], true);
     assert_eq!(res["acceptedBytes"], expected.len());
@@ -382,8 +390,7 @@ fn paste_writes_bracketed_without_enter_refuses_question_and_forbids_agent() {
     assert_eq!(written.lock().unwrap().len(), expected.len());
 
     // Partial paste -> needs_you.
-    let sent2 = rig.send(&sender, "Reviews-pane", "partial body");
-    let id2 = sent2["messageId"].as_str().unwrap().to_owned();
+    let id2 = rig.sent(&sender, "partial body");
     cap.store(10, Ordering::SeqCst);
     let partial = rig.paste(&id2, "p-3").unwrap();
     assert_eq!(partial["state"], "needs_you");
@@ -391,19 +398,10 @@ fn paste_writes_bracketed_without_enter_refuses_question_and_forbids_agent() {
     assert_eq!(partial["acceptedBytes"], 10);
 
     // Question held -> harness_busy.
-    let sent3 = rig.send(&sender, "Reviews-pane", "blocked by question");
-    let id3 = sent3["messageId"].as_str().unwrap().to_owned();
+    let id3 = rig.sent(&sender, "blocked by question");
     let session = TerminalHarnessSession::for_test("Reviews-key", 1, "sess-1");
-    rig.core
-        .panes
-        .get_mut("Reviews-pane")
-        .unwrap()
-        .stored
-        .pane
-        .terminal_harness
-        .as_mut()
-        .unwrap()
-        .id = session.harness.id().unwrap().to_owned();
+    let hid = session.harness.id().unwrap().to_owned();
+    rig.pane_mut().terminal_harness.as_mut().unwrap().id = hid;
     rig.core
         .terminal_harnesses
         .insert("Reviews-pane".into(), session);
@@ -437,51 +435,30 @@ fn dismiss_one_and_all_of_one_sender_and_refuses_typing() {
     let sender = rig.sender.clone();
     let other = rig.agent("other");
 
-    let m1 = rig.send(&sender, "Reviews-pane", "one");
-    let m2 = rig.send(&sender, "Reviews-pane", "two");
-    let m3 = rig.send(&other, "Reviews-pane", "from other");
-    let id1 = m1["messageId"].as_str().unwrap().to_owned();
-    let id2 = m2["messageId"].as_str().unwrap().to_owned();
+    let (id1, id2, m3) = (
+        rig.sent(&sender, "one"),
+        rig.sent(&sender, "two"),
+        rig.send(&other, "Reviews-pane", "from other"),
+    );
     let id3 = m3["messageId"].as_str().unwrap().to_owned();
+    let head = |rig: &WireRig| format!("m:{}", rig.heads("Reviews-pane")[0].accepted.message_id);
 
     // Dismiss one by messageId.
     let res = rig
         .dismiss(json!({"paneId":"Reviews-pane","messageId":id1,"idempotencyKey":"d-1"}))
         .unwrap();
     assert_eq!(res["messageIds"], json!([id1]));
-    let next = terminal_messages::oldest_queued(&rig.core.store, "Reviews-pane")
-        .unwrap()
-        .unwrap();
-    assert_eq!(format!("m:{}", next.accepted.message_id), id2);
+    assert_eq!(head(&rig), id2);
 
     // Dismiss all of sender by sourcePaneId: leaves other's message queued.
     let res = rig
         .dismiss(json!({"paneId":"Reviews-pane","sourcePaneId":"sender","idempotencyKey":"d-2"}))
         .unwrap();
     assert_eq!(res["messageIds"], json!([id2]));
-    let next = terminal_messages::oldest_queued(&rig.core.store, "Reviews-pane")
-        .unwrap()
-        .unwrap();
-    assert_eq!(format!("m:{}", next.accepted.message_id), id3);
+    assert_eq!(head(&rig), id3);
 
     // A message being typed is stale_reference.
-    let p3 = m3["promptId"].as_str().unwrap().to_owned();
-    let now = rig.core.now_ms();
-    crate::ports::StorePort::mutate(&mut rig.core.store, "test", "t1", "x", |tx| {
-        terminal_messages::set_state_in(
-            tx,
-            &p3,
-            &StateChange {
-                from: StoreState::Queued,
-                to: StoreState::Typing,
-                at_ms: now,
-                reason: None,
-                input_key: Some("op-1"),
-            },
-        )?;
-        Ok((json!({}), Vec::new()))
-    })
-    .unwrap();
+    rig.set_typing(m3["promptId"].as_str().unwrap());
     let err = rig
         .dismiss(json!({"paneId":"Reviews-pane","messageId":id3,"idempotencyKey":"d-3"}))
         .unwrap_err();
@@ -496,39 +473,18 @@ fn status_is_visible_to_sender_and_person_and_not_found_for_other_pane() {
     let other = rig.agent("other");
     let human = rig.human.clone();
 
-    let sent = rig.send(&sender, "Reviews-pane", "status check");
-    let id = sent["messageId"].as_str().unwrap().to_owned();
+    let id = rig.sent(&sender, "status check");
     let bare = id.strip_prefix("m:").unwrap();
 
-    let from_sender = rig
-        .call(
-            &sender,
-            method::AGENT_MESSAGE_STATUS,
-            json!({"messageId": bare}),
-        )
-        .unwrap();
+    let from_sender = rig.status(&sender, bare).unwrap();
     assert_eq!(from_sender["messageId"], id);
     assert_eq!(from_sender["state"], "queued");
     assert_eq!(from_sender["delivery"], "held");
     assert_eq!(from_sender["reason"], "by_hand");
     assert_eq!(from_sender["confirmable"], false);
 
-    let from_human = rig
-        .call(
-            &human,
-            method::AGENT_MESSAGE_STATUS,
-            json!({"messageId": id}),
-        )
-        .unwrap();
-    assert_eq!(from_human["messageId"], id);
-
-    let from_other = rig
-        .call(
-            &other,
-            method::AGENT_MESSAGE_STATUS,
-            json!({"messageId": id}),
-        )
-        .unwrap_err();
+    assert_eq!(rig.status(&human, &id).unwrap()["messageId"], id);
+    let from_other = rig.status(&other, &id).unwrap_err();
     assert_eq!(errors::kind(&from_other), ErrorKind::NotFound);
     rig.finish();
 }
@@ -563,15 +519,8 @@ fn escalation_fires_once_at_sixty_seconds_on_the_test_clock() {
     let escalate_ms = limits::TERMINAL_ESCALATE_SEC as i64 * 1_000;
     rig.advance(escalate_ms - 1_000);
     advance(&mut rig.core).unwrap();
-    assert!(
-        rig.core
-            .agents
-            .get("sender")
-            .unwrap()
-            .state
-            .queue
-            .is_empty()
-    );
+    let queue = &rig.core.agents.get("sender").unwrap().state.queue;
+    assert!(queue.is_empty());
 
     rig.advance(1_000);
     advance(&mut rig.core).unwrap();
@@ -595,15 +544,13 @@ fn a_note_to_a_terminal_sender_uses_soyeht_header_and_ends_the_chain() {
     // Dismissing on Reviews stores a note in Builder's inbox with source = None.
     rig.dismiss(json!({"paneId":"Reviews-pane","messageId":id,"idempotencyKey":"d-1"}))
         .unwrap();
-    let note = terminal_messages::oldest_queued(&rig.core.store, &term_sender)
-        .unwrap()
-        .unwrap();
+    let note = rig.heads(&term_sender).remove(0);
     assert!(note.accepted.source.is_none());
     assert!(note.accepted.idempotency_key.is_none());
     assert!(note.accepted.text.contains(&id), "{}", note.accepted.text);
     assert!(!note.accepted.text.contains("original-secret"));
     // Counts for no bound.
-    let open = terminal_messages::open_of(&rig.core.store, &term_sender, "anyone", 0).unwrap();
+    let open = terminal_messages::open_of(&rig.core.store, &term_sender, "anyone", 0, "").unwrap();
     assert_eq!(open.total, 0);
 
     let note_label = peer::message_label(&note.accepted.message_id);
@@ -618,16 +565,8 @@ fn a_note_to_a_terminal_sender_uses_soyeht_header_and_ends_the_chain() {
         .dismiss(json!({"paneId":term_sender,"sourcePaneId":from,"idempotencyKey":"d-2"}))
         .unwrap();
     assert_eq!(ended["messageIds"], json!([note_label]));
-    assert!(
-        terminal_messages::oldest_queued(&rig.core.store, &term_sender)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        terminal_messages::oldest_queued(&rig.core.store, "Reviews-pane")
-            .unwrap()
-            .is_none()
-    );
+    assert!(rig.heads(&term_sender).is_empty());
+    assert!(rig.heads("Reviews-pane").is_empty());
     rig.finish();
 }
 
@@ -639,7 +578,7 @@ fn a_message_that_waited_its_time_ends_with_its_strip_and_a_note() {
         let id = rig.sent(&sender, "too late");
         if restarted {
             rig.core.tick_state_mut().terminal_messages = Notes::default();
-            on_restart(&mut rig.core, &[]);
+            on_restart(&mut rig.core);
             advance(&mut rig.core).unwrap();
         }
         rig.advance(TTL_MS - 1);
@@ -669,9 +608,177 @@ fn a_restart_does_not_tell_again_of_a_message_left_for_the_person() {
     rig.one_note(&[&id], "half");
 
     rig.core.tick_state_mut().terminal_messages = Notes::default();
-    on_restart(&mut rig.core, &[]);
+    on_restart(&mut rig.core);
     rig.dismiss(json!({"paneId":"Reviews-pane","messageId":id,"idempotencyKey":"d-1"}))
         .unwrap();
     rig.one_note(&[&id], "half");
+    rig.finish();
+}
+
+fn set_harness(rig: &mut WireRig, slot: usize, front: Program) {
+    let id = soyeht_protocol::readiness::HARNESSES[slot].id;
+    let name = crate::agents::naming::builtin_label(id).unwrap_or(id);
+    rig.pane_mut().terminal_harness = Some(TerminalHarness {
+        id: id.into(),
+        name: name.into(),
+        version: None,
+    });
+    *rig.front.lock().unwrap() = front;
+}
+
+fn set_reporting_second(rig: &mut WireRig, state: &str) {
+    let second = program(72, "/nowhere/bin/codex", &["codex"]);
+    set_harness(rig, 1, second);
+    set_shell_for_test(&mut rig.core, "Reviews-pane", "/bin/zsh", Some((5, 9)));
+    let instance = rig.core.panes["Reviews-pane"].stored.instance_id.clone();
+    let front = Front {
+        pid: 72,
+        reports_as: Some("codex"),
+        asks_first: false,
+        through_shell: false,
+    };
+    let read = rig.core.terminal_status_mut().number_read();
+    terminal_status::take_front(
+        &mut rig.core,
+        "Reviews-pane",
+        &instance.unwrap(),
+        read,
+        Some(front),
+    )
+    .unwrap();
+    let report = format!("state={state}:app=codex");
+    terminal_status::tests::tell(&mut rig.core, "Reviews-pane", &[&report]);
+}
+
+#[test]
+fn harness_swap_does_not_block_new_harness_messages() {
+    let mut rig = WireRig::new();
+    let (written, _) = rig.link_fake_terminal(usize::MAX);
+    let sender = rig.sender.clone();
+    let id1 = rig.sent(&sender, "for first");
+
+    set_reporting_second(&mut rig, "working");
+    assert_eq!(super::held(&rig.core, rig.pane()), None);
+
+    let sent2 = rig.send(&sender, "Reviews-pane", "for second");
+    let id2 = sent2["messageId"].as_str().unwrap().to_owned();
+    assert_eq!(sent2["reason"], "busy", "{sent2}");
+    assert_eq!(rig.status(&sender, &id1).unwrap()["reason"], "not_running");
+    assert_eq!(rig.status(&sender, &id2).unwrap()["reason"], "busy");
+
+    let items = rig.snapshot_pane("Reviews-pane")["terminalMessages"].clone();
+    assert_eq!(items[0]["reason"], "not_running", "{items}");
+    assert_eq!(items[1]["reason"], "busy", "{items}");
+
+    rig.message_events();
+    super::reason_changed(&rig.core, "Reviews-pane");
+    let events = rig.message_events();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0]["message"]["messageId"], id1);
+    assert_eq!(events[0]["message"]["reason"], "not_running");
+    assert_eq!(events[1]["message"]["messageId"], id2);
+    assert_eq!(events[1]["message"]["reason"], "busy");
+
+    rig.print("\u{203a} \r\n".as_bytes());
+    rig.advance(2_000);
+    terminal_status::tests::tell(&mut rig.core, "Reviews-pane", &["state=idle:app=codex"]);
+    let typed = String::from_utf8(written.lock().unwrap().clone()).unwrap();
+    assert!(
+        typed.contains("for second") && !typed.contains("for first"),
+        "{typed}"
+    );
+    let s1 = rig.status(&sender, &id1).unwrap();
+    assert_eq!(s1["state"], "queued");
+    assert_eq!(s1["reason"], "not_running");
+    assert_ne!(rig.status(&sender, &id2).unwrap()["state"], "queued");
+    rig.finish();
+}
+
+#[test]
+fn foreign_queued_message_does_not_spin_the_tick() {
+    let mut rig = WireRig::new();
+    let (_written, _) = rig.link_fake_terminal(usize::MAX);
+    let sender = rig.sender.clone();
+    rig.sent(&sender, "for first");
+
+    set_reporting_second(&mut rig, "idle");
+    assert_eq!(super::held(&rig.core, rig.pane()), None);
+    rig.advance(3_000);
+    for _ in 0..2 {
+        rendered_view::advance(&mut rig.core).unwrap();
+        let mut next = crate::tick_due::Next::default();
+        rendered_view::dues(&rig.core, &mut next, rig.core.now_ms());
+        assert_eq!(next.soonest(), None);
+    }
+    rig.finish();
+}
+
+#[test]
+fn paste_refuses_when_front_harness_differs_from_recipient() {
+    let mut rig = WireRig::new();
+    let (written, _) = rig.link_fake_terminal(usize::MAX);
+    let sender = rig.sender.clone();
+    let id = rig.sent(&sender, "only for first");
+
+    let second = program(72, "/nowhere/bin/opencode", &["opencode"]);
+    set_harness(&mut rig, 3, second.clone());
+    let err = rig.paste(&id, "p-1").unwrap_err();
+    assert_eq!(errors::kind(&err), ErrorKind::TerminalOnly);
+    // Stale pane record, but fresh foreground scan already shows the second harness.
+    set_harness(&mut rig, 0, second);
+    let err = rig.paste(&id, "p-2").unwrap_err();
+    assert_eq!(errors::kind(&err), ErrorKind::TerminalOnly);
+    assert!(written.lock().unwrap().is_empty());
+    let bare = id.strip_prefix("m:").unwrap();
+    let row = terminal_messages::by_message_id(&rig.core.store, bare).unwrap();
+    assert_eq!(row.unwrap().state, StoreState::Queued);
+    rig.finish();
+}
+
+#[test]
+fn paste_in_flight_blocks_second_paste_and_automatic_typing_until_finished() {
+    let mut rig = WireRig::new();
+    let (_written, _) = rig.link_fake_terminal(usize::MAX);
+    let (sender, human) = (rig.sender.clone(), rig.human.clone());
+    let (id1, id2) = (rig.sent(&sender, "first"), rig.sent(&sender, "second"));
+
+    let req = json!({"jsonrpc":"2.0","id":2,"method":method::PANE_MESSAGE_PASTE,
+        "params":{"paneId":"Reviews-pane","messageId":id1,"idempotencyKey":"p-1"}});
+    let Outcome::Offload(scan) = rig.core.dispatch(&human, req).unwrap() else {
+        panic!("expected foreground scan offload");
+    };
+    let Outcome::Offload(write) = scan.into_parts().1()(&mut rig.core).unwrap() else {
+        panic!("expected write offload");
+    };
+
+    assert!(inbox::is_in_flight(&rig.core, "Reviews-pane"));
+    let busy = rig.paste(&id2, "p-2").unwrap_err();
+    assert_eq!(errors::kind(&busy), ErrorKind::HarnessBusy);
+    assert!(write.into_parts().2(&mut rig.core).is_err());
+    assert!(!inbox::is_in_flight(&rig.core, "Reviews-pane"));
+    assert_eq!(rig.paste(&id2, "p-2-after").unwrap()["state"], "pasted");
+    rig.finish();
+}
+
+#[test]
+fn restart_closes_typing_message_of_dead_pane_with_one_closed_note() {
+    let mut rig = WireRig::new();
+    let sender = rig.sender.clone();
+    let sent = rig.send(&sender, "Reviews-pane", "secret-body");
+    let id = sent["messageId"].as_str().unwrap().to_owned();
+    let pid = sent["promptId"].as_str().unwrap().to_owned();
+    rig.set_typing(&pid);
+    rig.pane_mut().state = soyeht_protocol::PaneState::Dead;
+    rig.message_events();
+    rig.core.tick_state_mut().terminal_messages = Notes::default();
+
+    inbox::reconcile_on_restart(&mut rig.core);
+
+    let row = terminal_messages::by_id(&rig.core.store, &pid).unwrap();
+    assert_eq!(row.unwrap().state, StoreState::Closed);
+    rig.one_note(&[&id, "Reviews", "the pane closed"], "secret-body");
+    let events = rig.message_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["message"]["state"], "closed");
     rig.finish();
 }

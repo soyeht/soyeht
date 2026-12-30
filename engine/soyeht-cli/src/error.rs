@@ -107,7 +107,14 @@ start it from a Soyeht terminal pane",
             Self::AvatarBuild(error) => error.fmt(formatter),
             Self::AvatarProgram { message, .. } => formatter.write_str(message),
             Self::EngineUnavailable(error) => {
-                write!(formatter, "cannot connect to the engine: {error}")
+                write!(formatter, "cannot connect to the engine: {error}")?;
+                if matches!(
+                    error.io_kind(),
+                    Some(io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
+                ) {
+                    formatter.write_str("; open Soyeht or run `soyeht service start`")?;
+                }
+                Ok(())
             }
         }
     }
@@ -186,5 +193,29 @@ mod tests {
                 .get("kind")
                 .is_none()
         );
+    }
+
+    #[test]
+    fn engine_unavailable_advises_starting_only_when_no_engine_listens() {
+        for error in [
+            Error::Io(io::Error::from(io::ErrorKind::NotFound)),
+            Error::Io(io::Error::from(io::ErrorKind::ConnectionRefused)),
+            Error::Protocol(soyeht_protocol::Error::Io(io::Error::from(
+                io::ErrorKind::NotFound,
+            ))),
+        ] {
+            let text = Error::EngineUnavailable(Box::new(error)).to_string();
+            assert!(
+                text.ends_with("; open Soyeht or run `soyeht service start`"),
+                "{text}"
+            );
+        }
+        for error in [
+            Error::Io(io::Error::from(io::ErrorKind::PermissionDenied)),
+            Error::UnexpectedFrame,
+        ] {
+            let text = Error::EngineUnavailable(Box::new(error)).to_string();
+            assert!(!text.contains("soyeht service start"), "{text}");
+        }
     }
 }

@@ -18,7 +18,7 @@ use soyeht_protocol::{
     TerminalMessageItem, TerminalMessageState as WireState, event, limits, method,
 };
 use soyeht_store::terminal_messages::{self, TerminalMessage, TerminalMessageState as StoreState};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Converts the store state to the wire enum.
 fn to_wire_state(state: StoreState) -> WireState {
@@ -89,11 +89,15 @@ pub(super) fn is_ahead(core: &Core, message: &TerminalMessage) -> bool {
     if inbox::is_in_flight(core, pane_id) {
         return true;
     }
-    match terminal_messages::oldest_queued(&core.store, pane_id) {
-        Ok(Some(oldest)) => oldest.accepted.id != message.accepted.id,
-        // ignored: if the store read fails, treat no other message as ahead
-        _ => false,
-    }
+    let recipient = &message.accepted.recipient;
+    // ignored: if the store read fails, treat no other message as ahead
+    terminal_messages::queue_heads(&core.store, pane_id)
+        .unwrap_or_default()
+        .iter()
+        .any(|head| {
+            head.accepted.recipient.harness == recipient.harness
+                && head.accepted.id != message.accepted.id
+        })
 }
 
 /// Builds the wire `TerminalMessageItem` for `message`.
@@ -183,21 +187,22 @@ pub(crate) fn on_ended(core: &mut Core, ids: &[String]) {
     }
 }
 
-/// Called after `reconcile_on_restart`: notifies for recovered `needs_you` messages and reloads
-/// escalation timers for queued messages.
-pub(crate) fn on_restart(core: &mut Core, needs_you_ids: &[String]) {
-    on_ended(core, needs_you_ids);
+/// Called first in `reconcile_on_restart`: reads which senders were told, and the escalation timers
+/// of queued messages.
+pub(crate) fn on_restart(core: &mut Core) {
     notes::load_on_restart(core);
 }
 
-/// Emits `pane.message` for the head queued message of `pane_id` when a cheap state change
-/// (turn start/end, question asked/settled) may have changed its `reason`.
+/// Emits `pane.message` for the first queued message of `pane_id` to each harness when a cheap
+/// state change (turn start/end, question asked/settled, another harness) may have changed its
+/// `reason`.
 pub(crate) fn reason_changed(core: &Core, pane_id: &str) {
     if !inbox::has_waiting(core, pane_id) {
         return;
     }
-    if let Ok(Some(oldest)) = terminal_messages::oldest_queued(&core.store, pane_id) {
-        emit_message(core, &oldest);
+    // ignored: a snapshot tells the reasons anew.
+    for head in terminal_messages::queue_heads(&core.store, pane_id).unwrap_or_default() {
+        emit_message(core, &head);
     }
 }
 
@@ -225,13 +230,19 @@ pub(crate) fn snapshot_panes(core: &Core, panes: &mut [Value]) -> Result<()> {
         let Some(messages) = by_pane.get(pane_id) else {
             continue;
         };
-        let mut ahead = false;
+        let in_flight = messages.iter().any(|m| {
+            matches!(
+                m.state,
+                StoreState::Typing | StoreState::Typed | StoreState::Handed
+            )
+        });
+        let mut seen_queued = BTreeSet::new();
         let mut items = Vec::with_capacity(messages.len().min(limits::TERMINAL_MESSAGES_PENDING));
         for message in messages.iter().take(limits::TERMINAL_MESSAGES_PENDING) {
+            let ahead = in_flight
+                || (message.state == StoreState::Queued
+                    && !seen_queued.insert(message.accepted.recipient.harness.as_str()));
             items.push(item_of(core, message, ahead));
-            if !matches!(message.state, StoreState::NeedsYou | StoreState::Pasted) {
-                ahead = true;
-            }
         }
         if !items.is_empty() {
             pane["terminalMessages"] = model::to_value(&items)?;

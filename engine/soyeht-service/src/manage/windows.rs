@@ -9,7 +9,8 @@ use super::{Install, Manager, path_text, remove_definition, with_definition};
 use crate::{
     commands::Commands,
     error::{Error, Result},
-    render::encode_task_file,
+    host,
+    render::{encode_task_file, xml_unescape},
     system::Component,
 };
 use soyeht_platform::fs::ensure_private_dir;
@@ -81,11 +82,11 @@ impl<C: Commands> Manager<'_, C> {
     }
 
     pub(super) fn task_start(&self, component: Component) -> Result<()> {
-        if self.task_exists(component)? {
-            self.task_run(component)
-        } else {
-            Err(Error::NotRegistered)
+        if !self.task_exists(component)? {
+            return Err(Error::NotRegistered);
         }
+        self.require_startable(component, task_programs)?;
+        self.task_run(component)
     }
 
     pub(super) fn task_stop(&self, component: Component) -> Result<()> {
@@ -105,7 +106,9 @@ impl<C: Commands> Manager<'_, C> {
             },
         }
         // `/End` returns before the program is gone, and with it its singleton lock.
-        self.wait_for_end(component)?;
+        if !self.wait_for_end(component)? {
+            return Err(Error::StillRunning);
+        }
         Ok(())
     }
 
@@ -131,5 +134,110 @@ impl<C: Commands> Manager<'_, C> {
         } else {
             Ok((false, false))
         }
+    }
+}
+
+/// The programs a Task Scheduler XML starts: `<Command>` (the service host) and the program
+/// after `--` in `<Arguments>`.
+fn task_programs(xml: &str) -> Vec<String> {
+    let mut programs = Vec::new();
+    if let Some(command) = xml_element(xml, "Command") {
+        programs.push(command);
+    }
+    if let Some(arguments) = xml_element(xml, "Arguments") {
+        let mut words = split_command_line(&arguments).into_iter();
+        while let Some(word) = words.next() {
+            if word == host::LOG_OPTION {
+                words.next();
+            } else if word == host::PROGRAM_SEPARATOR {
+                if let Some(program) = words.next() {
+                    programs.push(program);
+                }
+                break;
+            }
+        }
+    }
+    programs
+}
+
+fn xml_element(xml: &str, tag: &str) -> Option<String> {
+    let (_, after) = xml.split_once(&format!("<{tag}>"))?;
+    let (value, _) = after.split_once(&format!("</{tag}>"))?;
+    Some(xml_unescape(value))
+}
+
+/// Splits a Windows command line into arguments, the inverse of `command_line_word`.
+fn split_command_line(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut current = String::new();
+    let mut in_word = false;
+    let mut in_quotes = false;
+    let mut backslashes = 0usize;
+    for character in line.chars() {
+        match character {
+            '\\' => {
+                in_word = true;
+                backslashes += 1;
+            }
+            '"' => {
+                in_word = true;
+                current.push_str(&"\\".repeat(backslashes / 2));
+                if !backslashes.is_multiple_of(2) {
+                    current.push('"');
+                } else {
+                    in_quotes = !in_quotes;
+                }
+                backslashes = 0;
+            }
+            ' ' | '\t' if !in_quotes => {
+                current.push_str(&"\\".repeat(backslashes));
+                backslashes = 0;
+                if in_word {
+                    words.push(std::mem::take(&mut current));
+                    in_word = false;
+                }
+            }
+            other => {
+                in_word = true;
+                current.push_str(&"\\".repeat(backslashes));
+                backslashes = 0;
+                current.push(other);
+            }
+        }
+    }
+    current.push_str(&"\\".repeat(backslashes));
+    if in_word {
+        words.push(current);
+    }
+    words
+}
+
+#[cfg(test)]
+mod tests {
+    use super::task_programs;
+    use crate::{definition::sample, render::render, system::System};
+
+    #[test]
+    fn the_host_and_target_program_are_read_back_from_the_task_xml() {
+        let mut definition = sample("Soyeht.Next.Test.Engine");
+        definition.program = r"C:\Program Files\A & B <next>\soyeht-service-host.exe".into();
+        definition.arguments = vec![
+            "--log".into(),
+            r"C:\Users\A B\logs\engine.log".into(),
+            "--".into(),
+            r"C:\Program Files\A & B <next>\soyeht-engine.exe".into(),
+            "--profile".into(),
+            "prod".into(),
+        ];
+        definition.environment.clear();
+        definition.app = None;
+        let xml = render(System::Windows, &definition).unwrap();
+        assert_eq!(
+            task_programs(&xml),
+            [
+                r"C:\Program Files\A & B <next>\soyeht-service-host.exe",
+                r"C:\Program Files\A & B <next>\soyeht-engine.exe",
+            ]
+        );
     }
 }

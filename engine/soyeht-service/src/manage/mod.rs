@@ -14,7 +14,7 @@ use crate::{
     error::{Error, Result},
     layout::Layout,
     policy,
-    render::{encode_task_file, render},
+    render::{decode_task_file, encode_task_file, render},
     system::{Component, System},
 };
 use soyeht_platform::fs::{
@@ -56,20 +56,26 @@ pub struct Manager<'a, C: Commands> {
 /// What the system files of this folder ask of a manager.
 impl<C: Commands> Manager<'_, C> {
     /// Before a start: fails with `NotRegistered` when there is no definition, and with
-    /// `ProgramMissing` when the program the definition starts (as `read_program` finds it in the
-    /// text) is no longer there. A start that would run nothing must not say it worked: systemd
-    /// skips such a unit and launchd does not run such an agent, and both report success.
+    /// `ProgramMissing` when any program the definition starts (as `read_programs` finds them in
+    /// the text) is no longer there. A start that would run nothing must not say it worked:
+    /// systemd skips such a unit, launchd does not run such an agent, and Task Scheduler reports
+    /// success without starting it.
     fn require_startable(
         &self,
         component: Component,
-        read_program: fn(&str) -> Option<String>,
+        read_programs: fn(&str) -> Vec<String>,
     ) -> Result<()> {
         let file = self.file(component);
         if !file.is_file() {
             return Err(Error::NotRegistered);
         }
-        if let Some(program) = read_program(&fs::read_to_string(&file)?)
-            && !Path::new(&program).is_file()
+        let text = match self.layout.system {
+            System::Windows => decode_task_file(&fs::read(&file)?)?,
+            System::Macos | System::Linux => fs::read_to_string(&file)?,
+        };
+        if let Some(program) = read_programs(&text)
+            .into_iter()
+            .find(|program| !Path::new(program).is_file())
         {
             return Err(Error::ProgramMissing(program));
         }
@@ -357,7 +363,7 @@ impl<'a, C: Commands> Manager<'a, C> {
             return Ok(());
         }
         let status = self.status(Component::Ptyd)?;
-        if !status.registered || status.running || self.program_runs(Component::Ptyd)? {
+        if !status.registered || status.running {
             return Ok(());
         }
         self.systemd_start(Component::Ptyd)
@@ -375,6 +381,7 @@ impl<'a, C: Commands> Manager<'a, C> {
                 System::Linux => self.systemd_stop(component)?,
                 System::Windows => self.task_stop(component)?,
             }
+            self.end_running(component)?;
         }
         self.put_power_back(components)
     }
@@ -436,7 +443,7 @@ impl<'a, C: Commands> Manager<'a, C> {
             component,
             name: self.layout.name(component),
             registered,
-            running,
+            running: running || self.program_runs(component)?,
         })
     }
 

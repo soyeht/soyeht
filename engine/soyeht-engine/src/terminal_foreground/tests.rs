@@ -33,6 +33,19 @@ pub(crate) fn program(pid: u32, exe: &str, arguments: &[&str]) -> Program {
     harnesses::sample(pid, None, exe, arguments)
 }
 
+/// The answer to a `Drain` of a terminal that printed `all`.
+pub(crate) fn drained(all: &[u8], from_seq: u64) -> Response {
+    let end_seq = all.len() as u64;
+    Response::Output(Output {
+        from_seq,
+        next_seq: end_seq,
+        end_seq,
+        bytes: STANDARD.encode(&all[from_seq as usize..]),
+        gap: None,
+        exited: false,
+    })
+}
+
 /// The programs of each terminal instance, in the order they were set.
 type ByInstance = Vec<(String, Vec<Program>)>;
 
@@ -107,15 +120,7 @@ impl Programs {
             } => {
                 let printed = programs.printed.lock().unwrap();
                 let all = printed.get(&instance_id).map_or(&[][..], Vec::as_slice);
-                let end_seq = all.len() as u64;
-                Ok(Response::Output(Output {
-                    from_seq,
-                    next_seq: end_seq,
-                    end_seq,
-                    bytes: STANDARD.encode(&all[from_seq as usize..]),
-                    gap: None,
-                    exited: false,
-                }))
+                Ok(drained(all, from_seq))
             }
             _ => Ok(Response::Ok),
         }))
