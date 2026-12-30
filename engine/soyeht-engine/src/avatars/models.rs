@@ -120,11 +120,22 @@ pub(crate) fn avatar_models_status(core: &mut Core) -> Result<Outcome> {
     ))
 }
 
-/// `avatar.models.install`: reads what is installed off the lock, then starts the install.
-pub(crate) fn avatar_models_install(core: &mut Core) -> Result<Outcome> {
+fn refuse_when_busy(core: &Core) -> Result<()> {
     if core.background.is_active(JOB_KEY) {
         return Err(errors::pane_busy("The face models are being installed"));
     }
+    if !core.background.accepts(JOB_KEY) {
+        soyeht_platform::log::event("engine.avatar_models_not_started", &[("kind", "held_back")]);
+        return Err(errors::pane_busy(
+            "The face models install cannot start right now",
+        ));
+    }
+    Ok(())
+}
+
+/// `avatar.models.install`: reads what is installed off the lock, then starts the install.
+pub(crate) fn avatar_models_install(core: &mut Core) -> Result<Outcome> {
+    refuse_when_busy(core)?;
     let (builder, data) = (builder_of(core), core.directory.clone());
     Ok(Outcome::Offload(Offload::new(
         "Reading the face models took too long",
@@ -135,29 +146,24 @@ pub(crate) fn avatar_models_install(core: &mut Core) -> Result<Outcome> {
         },
         move |core, listed| {
             // Another request may have started one while this was reading.
-            if core.background.is_active(JOB_KEY) {
-                return Err(errors::pane_busy("The face models are being installed"));
-            }
+            refuse_when_busy(core)?;
             let listed = listed?;
-            core.background.remember_outcome(JOB_KEY, None);
             let status = status_of(core, true, listed);
-            tell(core, &status);
             let reply = model::to_value(&status)?;
-            start(core, builder, data);
+            start(core, builder, data)?;
+            if core.background.is_active(JOB_KEY) {
+                core.background.remember_outcome(JOB_KEY, None);
+                tell(core, &status);
+            }
             Ok(Outcome::Reply(reply))
         },
     )))
 }
 
-/// Starts the job that installs. A job that cannot start ends the install at once.
-fn start(core: &mut Core, builder: Arc<dyn AvatarBuilder>, data: PathBuf) {
+/// Starts the job that installs.
+fn start(core: &mut Core, builder: Arc<dyn AvatarBuilder>, data: PathBuf) -> Result<()> {
     let posts = core.posts();
     let progress = data.join(PROGRESS_FILE);
-    if !core.background.accepts(JOB_KEY) {
-        soyeht_platform::log::event("engine.avatar_models_not_started", &[("kind", "held_back")]);
-        end(core, Err("build_failed"), Err("build_failed"));
-        return;
-    }
     core.background.run_alone(JOB_KEY);
     let started = core.spawn_background(
         JOB_KEY.to_owned(),
@@ -175,8 +181,9 @@ fn start(core: &mut Core, builder: Arc<dyn AvatarBuilder>, data: PathBuf) {
     );
     if let Err(error) = started {
         soyeht_platform::log::failure("engine.avatar_models_not_started", &error);
-        end(core, Err("build_failed"), Err("build_failed"));
+        return Err(error);
     }
+    Ok(())
 }
 
 type Listed = std::result::Result<Vec<ModelState>, &'static str>;

@@ -92,22 +92,27 @@ pub(super) fn one_line(text: &str, limit: usize) -> String {
 }
 
 impl Report {
-    /// The stored form. Frames and log lines are dropped, the log lines first,
-    /// until it is no longer than [`MAX_REPORT_BYTES`].
+    /// The stored form. Log lines (oldest first) and then frames are dropped until it is no
+    /// longer than [`MAX_REPORT_BYTES`].
     pub fn to_text(&self) -> String {
-        let mut report = self.clone();
+        let mut frames_len = self.frames.len().min(MAX_FRAMES);
+        let mut log_start = self.log.len().saturating_sub(MAX_LOG_LINES);
         loop {
-            let text = report.render();
+            let text = self.render(&self.frames[..frames_len], &self.log[log_start..]);
             if text.len() <= MAX_REPORT_BYTES {
                 return text;
             }
-            if report.log.pop().is_none() && report.frames.pop().is_none() {
+            if log_start < self.log.len() {
+                log_start += 1;
+            } else if frames_len > 0 {
+                frames_len -= 1;
+            } else {
                 return text.chars().take(MAX_REPORT_BYTES).collect();
             }
         }
     }
 
-    fn render(&self) -> String {
+    fn render(&self, frames: &[String], log: &[String]) -> String {
         let mut lines = vec![
             MAGIC.to_owned(),
             format!("version: {}", one_line(&self.version, VALUE_CHARS)),
@@ -120,17 +125,9 @@ impl Report {
             format!("kind: {}", one_line(&self.kind, VALUE_CHARS)),
             format!("location: {}", one_line(&self.location, VALUE_CHARS)),
         ];
-        for (name, section, limit) in [
-            ("frames:", &self.frames, MAX_FRAMES),
-            ("log:", &self.log, MAX_LOG_LINES),
-        ] {
+        for (name, section) in [("frames:", frames), ("log:", log)] {
             lines.push(name.to_owned());
-            lines.extend(
-                section
-                    .iter()
-                    .take(limit)
-                    .map(|line| one_line(line, LINE_CHARS)),
-            );
+            lines.extend(section.iter().map(|line| one_line(line, LINE_CHARS)));
         }
         lines.push(String::new());
         lines.join("\n")

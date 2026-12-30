@@ -128,20 +128,22 @@ struct AvatarSettingsDraft: Equatable, Sendable {
       result.harness = harness
       result.model = model
       result.effort = effort
-    } else {
+    } else if remote.harness == base.harness {
       if model != base.model { result.model = model }
       if effort != base.effort { result.effort = effort }
     }
     if hearingProvider != base.hearingProvider {
       result.hearingProvider = hearingProvider
       result.hearingLanguage = hearingLanguage
-    } else if hearingLanguage != base.hearingLanguage {
+    } else if hearingLanguage != base.hearingLanguage,
+      remote.hearingProvider == base.hearingProvider
+    {
       result.hearingLanguage = hearingLanguage
     }
     if voiceProvider != base.voiceProvider {
       result.voiceProvider = voiceProvider
       result.voiceId = voiceId
-    } else if voiceId != base.voiceId {
+    } else if voiceId != base.voiceId, remote.voiceProvider == base.voiceProvider {
       result.voiceId = voiceId
     }
     if persona != base.persona { result.persona = persona }

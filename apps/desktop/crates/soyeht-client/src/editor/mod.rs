@@ -571,6 +571,10 @@ impl Editors {
                 path,
                 view,
             } => self.trees.list_failed(&workspace_id, &path, view),
+            Failure::Watch(workspace_id) => {
+                self.trees.watch_failed(&workspace_id);
+                Vec::new()
+            }
             Failure::OpenFailed(workspace_id) => {
                 self.refusals.remove(&workspace_id);
                 self.jumps.remove(&workspace_id);
