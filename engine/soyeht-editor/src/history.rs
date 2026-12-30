@@ -65,17 +65,18 @@ impl EditStep {
     /// Whether `next` goes on with the typing or the deleting of this step: one edit each, right
     /// where this one ended, with no line break and nothing long enough to be a paste.
     fn continues_into(&self, next: &Self) -> bool {
-        let ([before], [undone], [after]) = (
+        let ([before], [undone], [after], [taken]) = (
             self.forward.as_slice(),
             self.inverse.as_slice(),
             next.forward.as_slice(),
+            next.inverse.as_slice(),
         ) else {
             return false;
         };
-        let typed = |edit: &TextEdit| {
+        let by_keys = |edit: &TextEdit| {
             !edit.text.contains(['\n', '\r']) && edit.text.chars().count() <= MAX_GROUP_CHARS
         };
-        if self.standalone || next.standalone || !typed(before) || !typed(after) {
+        if self.standalone || next.standalone || !by_keys(before) || !by_keys(after) {
             return false;
         }
         match (before.text.is_empty(), after.text.is_empty()) {
@@ -84,7 +85,10 @@ impl EditStep {
             }
             // Backspace takes what is before the caret, Delete what is after it.
             (true, true) => {
-                after.range.end == undone.range.start || after.range.start == undone.range.start
+                by_keys(undone)
+                    && by_keys(taken)
+                    && (after.range.end == undone.range.start
+                        || after.range.start == undone.range.start)
             }
             _ => false,
         }
@@ -210,6 +214,10 @@ impl EditHistory {
         if let Some(mut transaction) = from.pop() {
             transaction.last_ms = None;
             to.push(transaction);
+        }
+        // What is typed next starts a step: it does not join the one an undo uncovered.
+        if let Some(top) = self.undo.last_mut() {
+            top.last_ms = None;
         }
         self.revision = Some(next_revision);
     }

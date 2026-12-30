@@ -201,3 +201,32 @@ fn restoring_a_deletion_larger_than_one_wire_edit_is_allowed() {
     doc.replay(HistoryDirection::Undo);
     assert_eq!(doc.text(), large);
 }
+
+#[test]
+fn a_cut_and_a_joined_line_are_steps_of_their_own() {
+    let mut doc = Doc::new("alpha\nbeta\ngamma");
+    doc.write(&[edit((2, 4), (2, 5), "")], 0);
+    doc.write(&[edit((1, 0), (2, 4), "")], 10);
+    doc.write(&[edit((0, 5), (1, 0), "")], 20);
+    doc.write(&[edit((0, 4), (0, 5), "")], 30);
+    for before in [
+        "alpha",
+        "alpha\n",
+        "alpha\nbeta\ngamm",
+        "alpha\nbeta\ngamma",
+    ] {
+        doc.replay(HistoryDirection::Undo);
+        assert_eq!(doc.text(), before);
+    }
+}
+
+#[test]
+fn what_is_typed_after_an_undo_starts_a_step() {
+    let mut doc = Doc::new("");
+    doc.write(&[edit((0, 0), (0, 0), "a")], 0);
+    doc.write(&[edit((0, 1), (0, 1), "\n")], 10);
+    doc.replay(HistoryDirection::Undo);
+    doc.write(&[edit((0, 1), (0, 1), "b")], 100);
+    doc.replay(HistoryDirection::Undo);
+    assert_eq!(doc.text(), "a");
+}
