@@ -124,6 +124,21 @@ pub fn encode_task_file(xml: &str) -> Vec<u8> {
     bytes
 }
 
+/// The inverse of [`encode_task_file`]: reads a UTF-16 LE task file back to text.
+pub(crate) fn decode_task_file(bytes: &[u8]) -> std::io::Result<String> {
+    let body = bytes.strip_prefix(&[0xFF, 0xFE]).unwrap_or(bytes);
+    let (pairs, remainder) = body.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "odd byte count in UTF-16 task file",
+        ));
+    }
+    let units: Vec<u16> = pairs.iter().map(|pair| u16::from_le_bytes(*pair)).collect();
+    String::from_utf16(&units)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,9 +206,11 @@ mod tests {
 
     #[test]
     fn the_file_is_utf16_little_endian_with_a_byte_order_mark() {
+        let encoded = encode_task_file("A\u{e9}\u{1f600}");
         assert_eq!(
-            encode_task_file("A\u{e9}\u{1f600}"),
+            encoded,
             [0xFF, 0xFE, 0x41, 0x00, 0xE9, 0x00, 0x3D, 0xD8, 0x00, 0xDE]
         );
+        assert_eq!(decode_task_file(&encoded).unwrap(), "A\u{e9}\u{1f600}");
     }
 }

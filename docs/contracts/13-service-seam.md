@@ -139,13 +139,14 @@ The commands, all printing the state of the services after they ran as JSON
 | `soyeht uninstall [--delete-data [--delete-projects] [--yes]]` | `service uninstall` of both components, and with `--delete-data` the profile's data directory too (section 7). |
 | `soyeht uninstall --list-windows` | Says which windows of the profile are open, and changes nothing (section 7). |
 | `soyeht uninstall --list-projects` | Says where the project folders are and how many there are, and changes nothing (section 7). |
-| `soyeht service start [--component C]` | Starts what is registered and not running (a component whose program holds its singleton lock counts as running, as for `install`). Fails with "not registered" otherwise, and on Linux and the Mac with "the program ... does not exist" when the program is gone (systemd would skip the unit, and launchd would not run the agent, and both would report success). |
-| `soyeht service stop [--component C]` | Stops what runs (engine first). Stays registered. |
+| `soyeht service start [--component C]` | Starts what is registered and not running (a component whose program holds its singleton lock counts as running, as for `install`). Fails with "not registered" otherwise, and on every system with "the program ... does not exist" when the program (or the Windows service host) is gone (systemd would skip the unit, launchd would not run the agent, and Task Scheduler would report success without starting it). |
+| `soyeht service stop [--component C]` | Stops what runs (engine first), including a program holding its singleton lock that the service manager did not start. Stays registered. |
 | `soyeht service status [--component C] [--programs DIR]` | Reports. Changes nothing. With `--programs`, each service also says whether its definition is current for that folder. |
 | `soyeht service render --system S --name N [...] -- PROGRAM ARGS` | Prints the file for explicit values without touching the system. For scripts that start disposable services. |
 
 `registered` means the system will start it at login: the definition is in place (macOS), the
-unit is enabled (Linux), the task exists (Windows). `running` means it runs now.
+unit is enabled (Linux), the task exists (Windows). `running` means it runs now (the service
+manager says so or its program holds its singleton lock).
 
 A service manager that gives no answer is an error, never a no: with a unit file in place and no
 user manager to ask (a shell without `XDG_RUNTIME_DIR`, `sudo -u`), or a Task Scheduler question

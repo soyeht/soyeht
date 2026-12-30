@@ -7,6 +7,7 @@ mod task;
 
 use crate::{definition::Definition, error::Result, system::System};
 
+pub(crate) use task::decode_task_file;
 pub use task::encode_task_file;
 
 /// Renders `definition` as the file `system` reads: a launchd property list, a systemd user

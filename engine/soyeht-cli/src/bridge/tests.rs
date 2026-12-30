@@ -195,3 +195,53 @@ fn a_socket_another_account_bound_is_refused_and_a_kernel_that_cannot_say_is_a_f
     let unknown = Err(std::io::Error::from(std::io::ErrorKind::Other));
     assert_eq!(owned_by_this_user(ours(), unknown).err(), Some(End::Failed));
 }
+
+#[test]
+fn a_follower_takes_over_when_the_lock_holder_lets_go_and_asks_at_most_once() {
+    let directory = scratch_dir("bridge-follower");
+    let hold_briefly = || {
+        let held = fs::lock_singleton(&directory, START_LOCK).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            drop(held);
+        })
+    };
+
+    // First holder finds services unregistered and lets go: follower takes over promptly.
+    let holder = hold_briefly();
+    let unregistered = Fake::answering(Started::NotRegistered, None);
+    let started = Instant::now();
+    let bridge = Bridge {
+        endpoint: &directory.join(ENGINE_SOCKET),
+        directory: &directory,
+        services: Some(Arc::clone(&unregistered) as Arc<dyn Services>),
+        wait: Duration::from_secs(1),
+    };
+    let (client, input) = pair().unwrap();
+    let mut output = Vec::new();
+    let end = bridge.run(input, &mut output);
+    drop(client);
+    holder.join().unwrap();
+    assert_eq!(end, End::NotRegistered);
+    assert_eq!(unregistered.asked.load(Ordering::SeqCst), 1);
+    assert!(started.elapsed() < Duration::from_millis(600));
+
+    // First holder lets go without starting an engine: follower asks once and connects.
+    let holder = hold_briefly();
+    let starter = Fake::answering(Started::Asked, Some(directory.clone()));
+    let (end, output) = run(&directory, Some(&starter), b"");
+    holder.join().unwrap();
+    assert_eq!(end, End::Ended);
+    assert!(output.ends_with(FROM_ENGINE));
+    assert_eq!(starter.asked.load(Ordering::SeqCst), 1);
+    std::fs::remove_file(directory.join(ENGINE_SOCKET)).unwrap();
+
+    // Follower that asks and never sees an engine asks at most once until deadline.
+    let holder = hold_briefly();
+    let silent = Fake::answering(Started::Asked, None);
+    let (end, _) = run(&directory, Some(&silent), b"");
+    holder.join().unwrap();
+    assert_eq!(end, End::NotStarted);
+    assert_eq!(silent.asked.load(Ordering::SeqCst), 1);
+    std::fs::remove_dir_all(directory).unwrap();
+}

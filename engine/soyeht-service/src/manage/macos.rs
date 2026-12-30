@@ -108,7 +108,7 @@ impl<C: Commands> Manager<'_, C> {
     pub(super) fn launchd_start(&self, component: Component) -> Result<()> {
         // An agent whose program is gone (the app was dragged to the Trash) is kept from
         // starting by its `PathState`, so loading it would run nothing.
-        self.require_startable(component, agent_program)?;
+        self.require_startable(component, |text| agent_program(text).into_iter().collect())?;
         let target = self.launchd_target(component)?;
         self.launchd_ensure_loaded(component, &target)
     }

@@ -175,27 +175,30 @@ impl Bridge<'_> {
         };
         let deadline = Instant::now() + self.wait;
         // One program at a time decides to start an engine: a window on this machine takes the
-        // same lock. When another holds it, the bridge only waits for what that one starts.
-        let lock = match fs::lock_singleton(self.directory, START_LOCK) {
-            Ok(lock) => Some(lock),
-            Err(LockError::Held) => None,
-            Err(LockError::Io(error)) => {
-                log::failure(FAILED_EVENT, &error);
-                return Err(End::Failed);
-            }
-        };
-        if lock.is_some() {
-            // The engine may have come up since the first attempt.
-            if let Some(stream) = attempt(self.endpoint, true)? {
-                return Ok(stream);
-            }
-            match ask(Arc::clone(services), deadline) {
-                Started::Asked => {}
-                Started::NotRegistered => return Err(End::NotRegistered),
-                Started::Refused => return Err(End::NotStarted),
-            }
-        }
+        // same lock. While another holds it, the bridge waits and takes over if it lets go.
+        let mut lock = None;
         loop {
+            if lock.is_none() {
+                match fs::lock_singleton(self.directory, START_LOCK) {
+                    Ok(held) => {
+                        lock = Some(held);
+                        // The engine may have come up since the previous attempt.
+                        if let Some(stream) = attempt(self.endpoint, true)? {
+                            return Ok(stream);
+                        }
+                        match ask(Arc::clone(services), deadline) {
+                            Started::Asked => {}
+                            Started::NotRegistered => return Err(End::NotRegistered),
+                            Started::Refused => return Err(End::NotStarted),
+                        }
+                    }
+                    Err(LockError::Held) => {}
+                    Err(LockError::Io(error)) => {
+                        log::failure(FAILED_EVENT, &error);
+                        return Err(End::Failed);
+                    }
+                }
+            }
             if let Some(stream) = attempt(self.endpoint, true)? {
                 return Ok(stream);
             }

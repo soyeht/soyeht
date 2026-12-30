@@ -1,7 +1,8 @@
 //! `service start` and a program that runs without its service (contract 13, section 3).
 
 use super::{
-    tests::{BOTH, installed, launchd, mentions, programs},
+    tests::{BOTH, installed, launchd, mentions, programs, task_scheduler},
+    uninstall_tests::{ending_engine_first, running_programs},
     *,
 };
 use crate::{
@@ -12,17 +13,23 @@ use crate::{
 
 /// A service manager that has the units or agents registered and none of them running.
 fn idle_services(system: System) -> Recorder {
-    if system == System::Linux {
-        Recorder::answering(|arguments| {
+    match system {
+        System::Linux => Recorder::answering(|arguments| {
             if arguments.contains(&"is-active") {
                 state("inactive")
             } else {
                 ok("")
             }
-        })
-    } else {
-        launchd(true, false)
+        }),
+        System::Macos => launchd(true, false),
+        System::Windows => task_scheduler("stopped\r\n"),
     }
+}
+
+/// Both services of `system` registered and none of them running.
+fn both_idle(system: System, label: &str) -> (Scratch, Layout) {
+    let label = format!("{label}-{}", system.name());
+    installed(system, &label, &idle_services(system), &BOTH)
 }
 
 #[test]
@@ -230,4 +237,38 @@ fn macos_service_status_sees_an_agent_running_in_the_user_domain() {
         .status(Component::Engine)
         .unwrap();
     assert!(status.registered && status.running);
+}
+
+#[test]
+fn status_reports_running_for_a_detached_program_on_every_system() {
+    for system in [System::Macos, System::Linux, System::Windows] {
+        let (_scratch, layout) = both_idle(system, "status-detached");
+        let _lock =
+            soyeht_platform::fs::lock_singleton(&layout.data, Component::Engine.lock()).unwrap();
+        for (component, running) in [(Component::Engine, true), (Component::Ptyd, false)] {
+            let status = Manager::new(&layout, &idle_services(system))
+                .status(component)
+                .unwrap();
+            assert!(status.registered, "{system:?}: {status:?}");
+            assert_eq!(status.running, running, "{system:?}: {status:?}");
+        }
+    }
+}
+
+#[test]
+fn stop_ends_detached_programs_engine_first_and_only_for_asked_components() {
+    for system in [System::Macos, System::Linux, System::Windows] {
+        let (_scratch, layout) = both_idle(system, "stop-detached");
+        for (asked, left) in [(&BOTH[..], 0), (&[Component::Engine][..], 1)] {
+            let held = running_programs(&layout);
+            let manager = ending_engine_first(idle_services(system), &layout, &held, || {});
+            Manager::new(&layout, &manager).stop(asked).unwrap();
+            assert_eq!(manager.terminated.borrow().len(), asked.len(), "{system:?}");
+            assert_eq!(held.borrow().len(), left, "{system:?}");
+            assert!(held.borrow().iter().all(|(c, _)| *c == Component::Ptyd));
+        }
+        for component in BOTH {
+            assert!(layout.definition_file(component).is_file(), "{system:?}");
+        }
+    }
 }

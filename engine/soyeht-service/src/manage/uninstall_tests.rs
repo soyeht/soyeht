@@ -16,15 +16,38 @@ use std::{
 };
 
 /// The locks the programs of both components hold while they run, as they hold them.
-type Held = Rc<RefCell<Vec<(Component, std::fs::File)>>>;
+pub(super) type Held = Rc<RefCell<Vec<(Component, std::fs::File)>>>;
 
-fn running_programs(layout: &Layout) -> Held {
+pub(super) fn running_programs(layout: &Layout) -> Held {
     let held = Held::default();
     for component in [Component::Ptyd, Component::Engine] {
         let lock = soyeht_platform::fs::lock_singleton(&layout.data, component.lock()).unwrap();
         held.borrow_mut().push((component, lock));
     }
     held
+}
+
+/// `manager` under which a program that is asked to end lets go of its lock: the engine is asked
+/// first, and is gone before the supervisor is asked. `check` runs before each of them ends.
+pub(super) fn ending_engine_first(
+    manager: Recorder,
+    layout: &Layout,
+    held: &Held,
+    check: impl Fn() + 'static,
+) -> Recorder {
+    let (held, asked, data) = (held.clone(), Cell::new(0), layout.data.clone());
+    manager.ending_programs_with(move |_| {
+        check();
+        asked.set(asked.get() + 1);
+        let ended = if asked.get() == 1 {
+            Component::Engine
+        } else {
+            assert!(!soyeht_platform::fs::singleton_held(&data, Component::Engine.lock()).unwrap());
+            Component::Ptyd
+        };
+        held.borrow_mut()
+            .retain(|(component, _)| *component != ended);
+    })
 }
 
 /// An uninstall after which a program still runs, which it says.
@@ -68,30 +91,11 @@ fn uninstall_ends_the_programs_the_window_started_engine_first() {
         &BOTH,
     );
     let held = running_programs(&layout);
-    // A program that is asked to end lets go of its lock; the engine is asked first, and is
-    // gone before the supervisor is asked.
-    let (asked, data) = (Rc::new(Cell::new(0)), layout.data.clone());
-    let recorder = Recorder::default().ending_programs_with({
-        let (held, asked) = (held.clone(), asked.clone());
-        move |_| {
-            // The record is written before any program is asked to end.
-            assert!(
-                soyeht_platform::fs::uninstall_record(&data)
-                    .unwrap()
-                    .is_some()
-            );
-            asked.set(asked.get() + 1);
-            let ended = if asked.get() == 1 {
-                Component::Engine
-            } else {
-                assert!(
-                    !soyeht_platform::fs::singleton_held(&data, Component::Engine.lock()).unwrap()
-                );
-                Component::Ptyd
-            };
-            held.borrow_mut()
-                .retain(|(component, _)| *component != ended);
-        }
+    let data = layout.data.clone();
+    let recorder = ending_engine_first(Recorder::default(), &layout, &held, move || {
+        // The record is written before any program is asked to end.
+        let record = soyeht_platform::fs::uninstall_record(&data).unwrap();
+        assert!(record.is_some());
     });
     Manager::new(&layout, &recorder).uninstall(&BOTH).unwrap();
     assert_eq!(*recorder.terminated.borrow(), [std::process::id(); 2]);
@@ -271,7 +275,8 @@ fn stop_puts_the_power_settings_back_once_the_engine_is_gone() {
     // An engine that still holds its lock would not know its change was undone.
     let held = running_programs(&layout);
     let recorder = task_scheduler("running");
-    Manager::new(&layout, &recorder).stop(&BOTH).unwrap();
+    let error = Manager::new(&layout, &recorder).stop(&BOTH).unwrap_err();
+    assert!(matches!(error, Error::StillRunning), "{error}");
     assert!(recorder.power_put_back.borrow().is_empty());
     drop(held);
 }
@@ -544,6 +549,26 @@ fn windows_service_stop_waits_for_the_engine_before_putting_power_back() {
         .unwrap();
     assert_eq!(commands.pauses.get(), 2);
     assert!(commands.power.get());
+}
+
+#[test]
+fn windows_stop_returns_still_running_when_program_does_not_release_lock() {
+    let (_scratch, layout) = installed(
+        System::Windows,
+        "win-stop-stuck",
+        &task_scheduler("running"),
+        &[Component::Engine],
+    );
+    let _held = running_programs(&layout);
+    let recorder = task_scheduler("running");
+    let error = Manager::new(&layout, &recorder)
+        .stop(&[Component::Engine])
+        .unwrap_err();
+    assert!(matches!(error, Error::StillRunning), "{error}");
+    assert_eq!(
+        recorder.pauses.borrow().len(),
+        (END_WAIT.as_millis() / END_POLL.as_millis()) as usize
+    );
 }
 
 #[test]
