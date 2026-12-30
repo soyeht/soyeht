@@ -508,3 +508,48 @@ func aRefusedCloseSaysThatThePaneIsStillThere(mode: PaneMode) async throws {
   PendingClose.close.settle(&id) { closed.append($0) }
   #expect(id == nil && closed == ["p"])
 }
+
+@MainActor @Test func aPaneCloseInFlightIgnoresASecondCloseAndAllowsARetry() async throws {
+  let client = try client(asking: .terminal)
+  try await expectOneClose(.paneClose, key: EngineClient.closePaneKey("p"), of: client) {
+    await client.closePaneSavingEdits("p")
+  }
+}
+
+@MainActor @Test func aWorkspaceCloseInFlightIgnoresASecondCloseAndAllowsARetry() async throws {
+  let client = EngineClient(socket: "/tmp/pane-close-workspace-in-flight.sock")
+  client.upsertWorkspace(workspace("repo"))
+  try await expectOneClose(.workspaceClose, key: EngineClient.closeWorkspaceKey("w"), of: client) {
+    await client.closeWorkspaceReportingFailure("w")
+  }
+}
+
+/// One request while the first close waits, and another one after it failed.
+@MainActor private func expectOneClose(
+  _ request: RequestMethod, key: String, of client: EngineClient,
+  close: @escaping @MainActor () async -> Bool
+) async throws {
+  var finish: CheckedContinuation<Void, Never>?
+  var closes = 0
+  client.requestStub = { method, _ in
+    if method == request { closes += 1 }
+    await withCheckedContinuation { finish = $0 }
+    throw ClientFailure.remote("internal_error", "Engine failed")
+  }
+  let first = Task { await close() }
+  try await waitUntil { finish != nil }
+  #expect(client.actionsInFlight.contains(key))
+  #expect(await close())
+  #expect(closes == 1 && client.problem == nil)
+
+  finish?.resume()
+  #expect(await !first.value)
+  #expect(!client.actionsInFlight.contains(key))
+
+  client.requestStub = { method, _ in
+    if method == request { closes += 1 }
+    return .object([:])
+  }
+  #expect(await close())
+  #expect(closes == 2)
+}

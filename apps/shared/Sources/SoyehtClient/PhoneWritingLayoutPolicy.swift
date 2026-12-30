@@ -199,6 +199,24 @@ public struct PhoneWritingLayoutPlan: Equatable, Sendable {
     self.overflowAxes = overflowAxes
     self.isAtLeastMinimumExercisedWidth = isAtLeastMinimumExercisedWidth
   }
+
+  /// Opens a document chosen by the person without changing any other leaf. Returns `nil` when
+  /// the pane is not in this plan; `settled` is false while the document's file id is still
+  /// loading, so the caller can re-apply once it arrives.
+  public func opening(paneId: String) -> (state: PhoneWritingLocalState, settled: Bool)? {
+    guard
+      let leaf = leaves.first(where: {
+        $0.identity.paneId == paneId || $0.companionAgentPaneId == paneId
+      })
+    else { return nil }
+    var state = localState.opening(leaf.identity)
+    if leaf.companionAgentPaneId == paneId,
+      let index = state.panes.firstIndex(where: { $0.identity == leaf.identity })
+    {
+      state.panes[index].activeTab = .agent
+    }
+    return (state, leaf.identity.fileId != nil)
+  }
 }
 
 /// Pure iPhone shell policy. SwiftUI measures once and renders these rectangles.

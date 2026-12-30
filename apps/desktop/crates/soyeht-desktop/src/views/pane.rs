@@ -5,7 +5,7 @@ use super::{
     chip_menu::{header_mode_chip, header_size_chip},
     menus,
     message_flow::{message_chip, message_rim},
-    pane_questions::{close_question_strip, question_line},
+    pane_questions::{close_question_strip, on_its_way, question_line},
     race_keep,
     terminal_harness::running_harness,
     ui::{OwnPress, Typeface, column, header_bar, hint, icon, id, pane_card_shell, row, rule},
@@ -369,8 +369,8 @@ impl Workbench {
                 ui.loop_form = None;
             }
         }
-        // A companion is asked for once: the button waits for the agent to open.
-        let pending = action == Action::Companion && self.state.companion_pending(&pane.pane_id);
+        // What is on its way is asked for once: the button waits for the answer.
+        let pending = on_its_way(action, &self.state, &pane.pane_id);
         let connected = self.state.connection == soyeht_client::Connection::Connected && !pending;
         // The slide show is the window's own: it needs slides, not the engine.
         let usable = if action == Action::Present {
@@ -498,7 +498,7 @@ impl Workbench {
         let split = pane.pane_id.clone();
         rows.push(row(
             (Action::SplitRows, "rows", Some(PaneShortcut::SplitDown)),
-            connected,
+            connected && !self.state.split_pending(&pane.pane_id),
             Box::new(move |this, cx| {
                 this.split_pane(&split, WorkspacePaneLayoutAxis::Vertical, cx);
             }),

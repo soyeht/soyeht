@@ -13,6 +13,7 @@ import androidx.compose.ui.text.input.TextFieldValue
  */
 class ComposerDrafts {
     private val values = mutableStateMapOf<String, TextFieldValue>()
+    private var openPanes: Set<String>? = null
 
     /** Changes when every draft goes, so that writing still being read for another computer is not put here. */
     var generation by mutableIntStateOf(0)
@@ -21,6 +22,8 @@ class ComposerDrafts {
     operator fun get(paneId: String): TextFieldValue = values[paneId] ?: EMPTY
 
     fun set(paneId: String, value: TextFieldValue) {
+        val open = openPanes
+        if (open != null && paneId !in open) return
         if (value.text.isEmpty()) values.remove(paneId) else values[paneId] = value
     }
 
@@ -29,10 +32,12 @@ class ComposerDrafts {
     }
 
     fun retain(paneIds: Set<String>) {
+        openPanes = paneIds.toSet()
         values.keys.retainAll(paneIds)
     }
 
     fun clearAll() {
+        openPanes = null
         values.clear()
         generation += 1
     }

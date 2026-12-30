@@ -55,7 +55,7 @@ impl State {
         if let Some(agent) = self.companion_of(pane_id) {
             return Companion::Focus(agent);
         }
-        if self.companion_pending(pane_id) {
+        if self.split_pending(pane_id) {
             return Companion::Wait;
         }
         let Some(harness) = self.default_harness() else {
@@ -83,9 +83,7 @@ impl State {
             WritingEvent::Opened(opened) => {
                 let opened = *opened;
                 let mut effects = self.upsert_pane(opened.pane.clone());
-                effects.extend(
-                    self.focus_answered(&opened.pane.pane_id, Some(&opened.pane.workspace_id)),
-                );
+                effects.extend(self.focus_document(&opened.pane));
                 let file = FileOpenResult {
                     file: opened.document.file.clone(),
                     pane: opened.pane,
@@ -164,7 +162,10 @@ impl State {
             .section(workspace_id, section)
             .is_some_and(|list| list.creating);
         match draft.submission(creating) {
-            Some(submission) => self.writings.create(workspace_id, section, submission),
+            Some(submission) => {
+                self.pending.document_open = Some(self.pending.moves);
+                self.writings.create(workspace_id, section, submission)
+            }
             None => Vec::new(),
         }
     }
@@ -176,6 +177,7 @@ impl State {
         section: &WritingSection,
         path: &str,
     ) -> Vec<Effect> {
+        self.pending.document_open = Some(self.pending.moves);
         vec![Effect::Send(crate::Command::Writing(Command::Open {
             workspace_id: workspace_id.to_owned(),
             path: path.to_owned(),
@@ -307,9 +309,9 @@ impl State {
         crate::layout::companion_of(&tree, pane_id).map(|companion| companion.agent_pane_id.clone())
     }
 
-    /// Whether an agent is being opened beside the pane: the engine has not answered yet, and a
-    /// second request would open a second agent.
-    pub fn companion_pending(&self, pane_id: &str) -> bool {
+    /// Whether a split (or companion agent) is already being opened beside `pane_id`: the engine
+    /// has not answered yet, and a second request would open a second pane.
+    pub fn split_pending(&self, pane_id: &str) -> bool {
         self.expected.iter().any(|expected| {
             expected
                 .split

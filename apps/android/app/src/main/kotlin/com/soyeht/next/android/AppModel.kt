@@ -122,6 +122,13 @@ internal fun savedAccessState(result: SealedLoad): SavedAccessOutcome = when (re
     SealedLoad.Unreadable -> SavedAccessOutcome(unreadable = true)
 }
 
+/** Keeps an open pairing confirmation when reading or using the saved access fails. */
+internal fun pairingAfterAccessFailure(current: Pairing, message: String): Pairing =
+    when (current) {
+        is Pairing.Confirm, is Pairing.Working -> current
+        Pairing.Idle, is Pairing.Failed -> Pairing.Failed(message)
+    }
+
 /**
  * Where the connection is while the activity is stopped: kept for a while, then let go, so a phone
  * in a pocket does no work for the computer. A rotation is not a stop.
@@ -311,10 +318,14 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     private fun loadSavedAccess() {
         val outcome = savedAccessState(credentials.load())
         accessUnreadable = outcome.unreadable
-        outcome.failure?.let { pairing = Pairing.Failed(it) }
+        outcome.failure?.let { pairing = pairingAfterAccessFailure(pairing, it) }
         val credential = outcome.credential
-        paired = credential != null
-        if (credential != null) connect(credential)
+        if (credential != null) {
+            paired = true
+            connect(credential)
+        } else {
+            leavePaired()
+        }
     }
 
     /** The activity stopped: nothing is drawn, and the connection is let go after [REST_MS]. */
@@ -348,9 +359,15 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
             core.use { it.connect(credential) }
         } catch (failure: CoreException) {
             credentials.forget()
-            paired = false
-            pairing = Pairing.Failed(failure.reason())
+            leavePaired()
+            pairing = pairingAfterAccessFailure(pairing, failure.reason())
         }
+    }
+
+    private fun leavePaired() {
+        paired = false
+        computer.closeSettings()
+        computer.confirmingForget = false
     }
 
     fun toggleEink() {
@@ -623,19 +640,22 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     /** "Check agents again": the engine reads the machine's environment afresh. */
     fun rescanHarnesses() {
         if (!connected) return
-        useCore { it.loadHarnesses(true) }
+        core.use { it.loadHarnesses(true) } ?: return
+        refresh()
     }
 
     /** Chooses a value of the model, effort or permission menu. */
     fun choose(paneId: String, configId: String, value: String) {
         if (!connected) return
-        useCore { it.chooseOption(paneId, configId, value) }
+        core.use { it.chooseOption(paneId, configId, value) } ?: return
+        refresh()
     }
 
     /** Restarts the pane on another harness, handing the conversation over. The core refuses a switch that may not start. */
     fun switchHarness(paneId: String, harnessId: String) {
         if (!connected) return
-        useCore { it.switchHarness(paneId, harnessId) }
+        core.use { it.switchHarness(paneId, harnessId) } ?: return
+        refresh()
     }
 
     fun type(paneId: String, text: String) = useCore { it.typeText(paneId, text) }

@@ -18,19 +18,24 @@ enum PhoneWorkspaceAction: Hashable, Identifiable {
 
 extension View {
   func phoneWorkspaceActions(
-    client: EngineClient, action: Binding<PhoneWorkspaceAction?>,
-    show paneId: Binding<String?>
+    client: EngineClient, selectedWorkspaceId: String?,
+    action: Binding<PhoneWorkspaceAction?>, show paneId: Binding<String?>
   ) -> some View {
-    modifier(PhoneWorkspaceActions(client: client, action: action, requestedPaneId: paneId))
+    modifier(
+      PhoneWorkspaceActions(
+        client: client, selectedWorkspaceId: selectedWorkspaceId, action: action,
+        requestedPaneId: paneId))
   }
 }
 
 private struct PhoneWorkspaceActions: ViewModifier {
   let client: EngineClient
+  let selectedWorkspaceId: String?
   @Binding var action: PhoneWorkspaceAction?
   /// Set to the pane a new pane or workspace opened, so the split shows it once it arrives.
   @Binding var requestedPaneId: String?
   @State private var newName = ""
+  @State private var failedRename: (workspaceId: String, name: String)?
   @State private var paneToClose: AskedClose?
   @State private var workspaceToClose: AskedClose?
 
@@ -39,7 +44,9 @@ private struct PhoneWorkspaceActions: ViewModifier {
       .sheet(item: sheet) { item in
         switch item {
         case .newPane(let workspaceId):
-          PhoneNewPaneSheet(client: client, workspaceId: workspaceId) { requestedPaneId = $0 }
+          PhoneNewPaneSheet(client: client, workspaceId: workspaceId ?? selectedWorkspaceId) {
+            requestedPaneId = $0
+          }
         case .newWorkspace:
           PhoneNewWorkspaceSheet(client: client) { workspace in
             action = .newPane(workspaceId: workspace.workspaceId)
@@ -73,7 +80,9 @@ private struct PhoneWorkspaceActions: ViewModifier {
           askToCloseWorkspace(id)
         case .renameWorkspace:
           if let workspace = workspaceToRename {
-            newName = workspace.name
+            newName =
+              failedRename?.workspaceId == workspace.workspaceId
+              ? failedRename?.name ?? workspace.name : workspace.name
           } else {
             action = nil
           }
@@ -138,6 +147,7 @@ private struct PhoneWorkspaceActions: ViewModifier {
   }
 
   private func askToClosePane(_ paneId: String) {
+    guard !client.actionsInFlight.contains(EngineClient.closePaneKey(paneId)) else { return }
     if let question = client.closeConfirmation(forPane: paneId) {
       paneToClose = AskedClose(id: paneId, question: question)
     } else {
@@ -146,6 +156,9 @@ private struct PhoneWorkspaceActions: ViewModifier {
   }
 
   private func askToCloseWorkspace(_ workspaceId: String) {
+    guard !client.actionsInFlight.contains(EngineClient.closeWorkspaceKey(workspaceId)) else {
+      return
+    }
     if let question = client.closeConfirmation(forWorkspace: workspaceId) {
       workspaceToClose = AskedClose(id: workspaceId, question: question)
     } else {
@@ -163,12 +176,17 @@ private struct PhoneWorkspaceActions: ViewModifier {
 
   private func rename(_ workspace: Workspace) {
     action = nil
-    guard let name = WorkspaceNaming.submission(newName, current: workspace.name) else { return }
     let id = workspace.workspaceId
+    guard let name = WorkspaceNaming.submission(newName, current: workspace.name) else {
+      if failedRename?.workspaceId == id { failedRename = nil }
+      return
+    }
     Task {
       do {
         try await client.renameWorkspace(id, to: name)
+        if failedRename?.workspaceId == id { failedRename = nil }
       } catch {
+        failedRename = (id, name)
         client.problem = "Couldn't rename the workspace."
       }
     }

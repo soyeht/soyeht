@@ -51,6 +51,8 @@ pub(crate) struct Expected {
     pub(crate) ticket: u64,
     pub(crate) workspace_id: String,
     pub(crate) split: Option<(String, WorkspacePaneLayoutAxis)>,
+    /// Whether this request opens a web pane.
+    pub(crate) web: bool,
     /// Known once the engine has answered the request.
     pub(crate) pane_id: Option<String>,
     /// Panes of the workspace that arrived before the answer named the pane: one of them is
@@ -59,8 +61,8 @@ pub(crate) struct Expected {
     pub(crate) arrivals: Vec<String>,
     /// The agent started from the first-run form, whose first message goes once its pane is here.
     pub(crate) start: Option<NewAgent>,
-    /// The workspace on screen when the request was made.
-    pub(crate) asked_from: Option<String>,
+    /// The value of `pending.moves` when the request was made.
+    pub(crate) asked_at: u64,
 }
 
 pub struct State {
@@ -168,6 +170,7 @@ pub struct State {
     closed: HashSet<String>,
     /// Terminal-message capability, in-flight Paste/Dismiss calls, and per-pane strip failures.
     pub(crate) terminal_messages: crate::terminal_messages::Track,
+    pub(crate) pending: returns::Pending,
 }
 
 impl Default for State {
@@ -228,6 +231,7 @@ impl Default for State {
             returned_prompts: Vec::new(),
             closed: HashSet::new(),
             terminal_messages: crate::terminal_messages::Track::default(),
+            pending: returns::Pending::default(),
         }
     }
 }

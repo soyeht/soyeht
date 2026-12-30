@@ -1,6 +1,9 @@
-use super::machines::{self, form, testing};
+use super::{
+    Workbench,
+    machines::{self, form, testing},
+};
 use crate::{composer_field::new_field, destination::Destination, theme::ThemeName};
-use gpui::TestAppContext;
+use gpui::{Context, TestAppContext};
 use soyeht_client::{
     Command, Engine, Error, Event,
     machines::{MachineId, Set},
@@ -140,4 +143,115 @@ fn check_again_and_unwritable_preferences_report_in_banner(cx: &mut TestAppConte
         assert!(this.state.problem().is_some());
     });
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The engine answers request `ticket`, then says the terminal it opened.
+fn answer_open(this: &mut Workbench, ticket: u64, id: &str, cx: &mut Context<Workbench>) {
+    let mut pane = serde_json::to_value(this.state.pane("t")).unwrap();
+    pane["paneId"] = id.into();
+    let created = Event::Notification {
+        name: soyeht_protocol::EventName::PaneCreated,
+        params: serde_json::json!({"eventId": id, "at": "now", "pane": pane}),
+    };
+    let pane_id = id.into();
+    testing::tell(this, vec![Event::Opened { ticket, pane_id }, created], cx);
+}
+
+/// The requests sent so far that `is` picks.
+fn sent(this: &Workbench, is: impl Fn(&Command) -> bool) -> usize {
+    this.sent.iter().filter(|command| is(command)).count()
+}
+
+/// The ticket of the last request.
+fn last_ticket(this: &Workbench) -> u64 {
+    this.sent.last().and_then(Command::ticket).unwrap()
+}
+
+#[gpui::test]
+fn late_open_after_destination_change_and_hidden_pane_keys_target(cx: &mut TestAppContext) {
+    use super::input::KeyTarget;
+
+    let wb = testing::window(cx, false);
+    let window = testing::draw(cx, &wb);
+    wb.update_in(window, |this, window, cx| {
+        this.state.focus_pane("t");
+        window.focus(&this.focus, cx);
+        assert_eq!(
+            this.keys_target(window, cx),
+            Some(KeyTarget::Terminal("t".into()))
+        );
+        // Editor place hides the terminal: keys must not reach it.
+        this.select_destination(Destination::Editor, cx);
+        assert_eq!(this.keys_target(window, cx), None);
+
+        // Opening a terminal then switching destination keeps destination and focus.
+        this.select_destination(Destination::Agents, cx);
+        this.open_pane(None, cx);
+        let ticket = last_ticket(this);
+        this.select_destination(Destination::Tasks, cx);
+        answer_open(this, ticket, "t2", cx);
+        assert_eq!(this.destination, Destination::Tasks);
+        assert_eq!(this.state.focused_pane().unwrap().pane_id, "t");
+
+        // Two terminals opened one after the other, both answers late, person still: second wins.
+        this.select_destination(Destination::Agents, cx);
+        this.open_pane(None, cx);
+        let first = last_ticket(this);
+        this.open_pane(None, cx);
+        let second = last_ticket(this);
+        answer_open(this, first, "a1", cx);
+        assert_eq!(this.state.focused_pane().unwrap().pane_id, "a1");
+        answer_open(this, second, "a2", cx);
+        assert_eq!(this.state.focused_pane().unwrap().pane_id, "a2");
+    });
+}
+
+#[gpui::test]
+fn pending_split_web_open_and_close_deduplicate_without_blocking_new_terminals(
+    cx: &mut TestAppContext,
+) {
+    use soyeht_protocol::WorkspacePaneLayoutAxis as Axis;
+
+    testing::window(cx, false).update(cx, |this, cx| {
+        this.state.focus_pane("t");
+        this.sent.clear();
+        // Second split of the same pane while pending does nothing; failure frees it.
+        this.split_focused(Axis::Horizontal, cx);
+        this.split_focused(Axis::Vertical, cx);
+        let splits = sent(this, |c| matches!(c, Command::CreateTerminal { .. }));
+        assert_eq!(splits, 1);
+        assert!(this.state.split_pending("t"));
+        let split_ticket = last_ticket(this);
+        testing::tell(
+            this,
+            vec![Event::OpenFailed {
+                ticket: split_ticket,
+            }],
+            cx,
+        );
+        assert!(!this.state.split_pending("t"));
+
+        // Opening two terminals via open_pane is NOT blocked.
+        this.open_pane(None, cx);
+        this.open_pane(None, cx);
+        let total = sent(this, |c| matches!(c, Command::CreateTerminal { .. }));
+        assert_eq!(total, 3);
+
+        // Web open is deduplicated while pending and freed on failure.
+        this.open_web(cx);
+        this.open_web(cx);
+        assert!(this.state.web_open_pending("w"));
+        assert_eq!(sent(this, |c| matches!(c, Command::OpenWeb { .. })), 1);
+        let web_ticket = last_ticket(this);
+        testing::tell(this, vec![Event::OpenFailed { ticket: web_ticket }], cx);
+        assert!(!this.state.web_open_pending("w"));
+
+        // Closing a pane twice while in flight neither re-asks nor re-sends.
+        this.sent.clear();
+        this.close_pane("t");
+        assert!(this.state.is_closing("t"));
+        this.request_close_pane("t", cx);
+        assert!(this.panes.get("t").is_none_or(|ui| ui.closing.is_none()));
+        assert_eq!(sent(this, |c| matches!(c, Command::ClosePane { .. })), 1);
+    });
 }

@@ -306,3 +306,80 @@ private func eventEnvelope(_ method: EventName, params: JsonValue) -> JsonValue 
   client.panes = [terminalPane(messages: [second])]
   #expect(strip()?.messageId == "m:2" && strip()?.failure == nil)
 }
+
+@MainActor @Test func latePasteDoesNotJumpBackAfterMovingPaneOrWorkspace() async throws {
+  let first = terminalPane("p1", workspace: "w1", messages: [message("m:1", reason: .by_hand)])
+  let other = terminalPane("p2", workspace: "w1")
+  let client = makeClient(panes: [first, other])
+  client.upsertWorkspace(
+    Workspace(workspaceId: "w1", name: "One", path: "/tmp/1", layout: .object([:])))
+  client.upsertWorkspace(
+    Workspace(workspaceId: "w2", name: "Two", path: "/tmp/2", layout: .object([:])))
+  client.select("p1")
+
+  // Moving to another pane while paste is in flight keeps selection on the new pane.
+  var finish: CheckedContinuation<Void, Never>?
+  client.requestStub = { method, _ in
+    guard method == .paneMessagePaste else { return .object([:]) }
+    await withCheckedContinuation { finish = $0 }
+    return try .encoded(
+      PaneMessagePasteResult(messageId: "m:1", state: .pasted, acceptedBytes: 5, complete: true))
+  }
+  #expect(client.pasteTerminalMessage(paneId: "p1", messageId: "m:1"))
+  await settle { finish != nil }
+  client.select("p2")
+  finish?.resume()
+  await settle { client.pane("p1")?.terminalMessages?.first?.state == .pasted }
+  #expect(client.selectedPaneId == "p2")
+  #expect(client.shownWorkspaceId == "w1")
+
+  // Moving to an empty workspace while paste is in flight does not jump back to w1.
+  let third = terminalPane("p3", workspace: "w1", messages: [message("m:2", reason: .by_hand)])
+  client.panes = [first, other, third]
+  client.select("p3")
+  finish = nil
+  client.requestStub = { method, _ in
+    guard method == .paneMessagePaste else { return .object([:]) }
+    await withCheckedContinuation { finish = $0 }
+    return try .encoded(
+      PaneMessagePasteResult(messageId: "m:2", state: .pasted, acceptedBytes: 5, complete: true))
+  }
+  #expect(client.pasteTerminalMessage(paneId: "p3", messageId: "m:2"))
+  await settle { finish != nil }
+  client.selectWorkspace("w2")
+  finish?.resume()
+  await settle { client.pane("p3")?.terminalMessages?.first?.state == .pasted }
+  #expect(client.shownWorkspaceId == "w2")
+}
+
+@MainActor @Test func runOnceBlocksSameKeyUntilDoneAndAllowsOtherKeys() async {
+  let client = makeClient()
+  var firstDone: CheckedContinuation<Void, Never>?
+  var secondDone: CheckedContinuation<Void, Never>?
+  var runs = 0
+
+  #expect(
+    client.runOnce("split:p1") {
+      runs += 1
+      await withCheckedContinuation { firstDone = $0 }
+    })
+  #expect(client.actionsInFlight.contains("split:p1"))
+  #expect(!client.runOnce("split:p1") { runs += 1 })
+  #expect(
+    client.runOnce("split:p2") {
+      runs += 1
+      await withCheckedContinuation { secondDone = $0 }
+    })
+  await settle { firstDone != nil && secondDone != nil }
+  #expect(runs == 2)
+  #expect(client.actionsInFlight == ["split:p1", "split:p2"])
+
+  firstDone?.resume()
+  await settle { !client.actionsInFlight.contains("split:p1") }
+  #expect(client.actionsInFlight == ["split:p2"])
+  #expect(client.runOnce("split:p1") { runs += 1 })
+  await settle { runs == 3 && !client.actionsInFlight.contains("split:p1") }
+
+  secondDone?.resume()
+  await settle { client.actionsInFlight.isEmpty }
+}
