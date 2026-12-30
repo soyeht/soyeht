@@ -204,6 +204,19 @@ fn the_oldest_items_are_let_go_past_the_window() {
 }
 
 #[test]
+fn a_long_batch_does_not_hold_items_past_the_window_while_applying() {
+    let mut view = View::default();
+    let mut drafts = vec![tool("t0")];
+    drafts.extend((1..=RENDERED_VIEW_WINDOW_ITEMS).map(|n| user(&format!("u{n}"), "x")));
+    drafts.push(Draft::ToolResult {
+        call_id: "t0".into(),
+        failed: false,
+    });
+    view.apply(drafts, 0, false, false);
+    assert_eq!(view.last_seq(), (RENDERED_VIEW_WINDOW_ITEMS + 1) as u64);
+}
+
+#[test]
 fn a_replaced_record_starts_the_view_again_and_tells_a_client_that_holds_the_old_one() {
     let mut view = View::default();
     view.apply(vec![user("a", "old")], 2, false, false);

@@ -7,7 +7,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use serde_json::{Value, json};
-use soyeht_transcript::{HARNESSES, Tail, View};
+use soyeht_protocol::{ToolStatus, limits::RENDERED_VIEW_WINDOW_ITEMS};
+use soyeht_transcript::{Decoder, Draft, HARNESSES, Tail, View};
 use std::{fs, path::PathBuf};
 
 fn fixtures_of(slug: &str) -> Vec<PathBuf> {
@@ -121,9 +122,136 @@ fn a_user_message_without_text_gives_no_empty_bubble() {
         ),
     ];
     for (id, record) in cases {
-        let mut decoder = (soyeht_transcript::harness(id).unwrap().decoder)();
+        let mut decoder = decoder(id);
         let mut drafts = Vec::new();
         assert!(decoder.record(0, &record, &mut drafts), "{id}");
         assert!(drafts.is_empty(), "{id}");
     }
+}
+
+fn decoder(id: &str) -> Box<dyn Decoder> {
+    (soyeht_transcript::harness(id).unwrap().decoder)()
+}
+
+#[test]
+fn open_step_keeps_its_call_past_the_answered_limit() {
+    let mut dec = decoder("registry.antigravity-acp");
+    let mut drafts = Vec::new();
+    let call = |step: u64| {
+        json!({"step_index": step, "source": "MODEL", "type": "PLANNER_RESPONSE",
+            "tool_calls": [{"name": "run", "args": {}}]})
+    };
+    let ans = |step: u64, status: &str| {
+        json!({
+            "step_index": step,
+            "source": "MODEL",
+            "type": "RUN_COMMAND",
+            "status": status
+        })
+    };
+    assert!(dec.record(0, &call(1), &mut drafts));
+    assert!(dec.record(0, &ans(2, "RUNNING"), &mut drafts));
+    for i in 0..505u64 {
+        let base = 10 + i * 2;
+        assert!(dec.record(0, &call(base), &mut drafts));
+        assert!(dec.record(0, &ans(base + 1, "DONE"), &mut drafts));
+    }
+    drafts.clear();
+    assert!(dec.record(0, &ans(2, "DONE"), &mut drafts));
+    assert_eq!(
+        drafts,
+        vec![Draft::ToolResult {
+            call_id: "s1c0".into(),
+            failed: false,
+        }]
+    );
+}
+
+#[test]
+fn full_message_list_past_the_window_decodes_only_changes_without_reset() {
+    let mut dec = decoder("registry.gemini");
+    let mut view = View::default();
+    let msg =
+        |i: usize, text: &str| json!({"id": format!("m{i}"), "type": "user", "content": text});
+    let mut list: Vec<Value> = (0..RENDERED_VIEW_WINDOW_ITEMS + 5)
+        .map(|i| msg(i, "hi"))
+        .collect();
+    let mut drafts = Vec::new();
+    for item in &list {
+        assert!(dec.record(0, item, &mut drafts));
+    }
+    view.apply(drafts, 0, false, false);
+    let seq = view.last_seq();
+
+    let mut same = Vec::new();
+    assert!(dec.record(0, &json!({"$set": {"messages": list}}), &mut same));
+    assert!(same.is_empty());
+
+    let last = list.len() - 1;
+    list[last] = msg(last, "edited");
+    list.push(msg(last + 1, "new"));
+    let mut next = Vec::new();
+    assert!(dec.record(0, &json!({"$set": {"messages": list}}), &mut next));
+    let ids: Vec<_> = next.iter().filter_map(Draft::item_id).collect();
+    assert_eq!(ids, [format!("m{last}"), format!("m{}", last + 1)]);
+    assert!(!next.iter().any(|d| matches!(d, Draft::Truncate { .. })));
+    view.apply(next, 0, false, false);
+    assert!(!view.page(Some(seq), None).reset);
+}
+
+#[test]
+fn turn_ends_without_turn_id_use_their_file_offset() {
+    let mut dec = decoder("registry.codex-acp");
+    let mut drafts = Vec::new();
+    let user = json!({"type": "response_item", "payload": {
+        "type": "message", "role": "user",
+        "content": [{"type": "input_text", "text": "hi"}]
+    }});
+    let done = json!({"type": "event_msg", "payload": {"type": "task_complete"}});
+    assert!(dec.record(0, &user, &mut drafts));
+    assert!(dec.record(100, &done, &mut drafts));
+    assert!(dec.record(200, &user, &mut drafts));
+    assert!(dec.record(300, &done, &mut drafts));
+    let mut view = View::default();
+    view.apply(drafts, 0, false, false);
+    let ids: Vec<_> = view
+        .page(None, None)
+        .items
+        .into_iter()
+        .map(|item| item.local_id)
+        .collect();
+    assert_eq!(ids, ["o0", "o100#end", "o200", "o300#end"]);
+}
+
+#[test]
+fn user_message_settles_open_calls_as_failed_and_bounds_open_list() {
+    let mut dec = decoder("registry.cursor");
+    let tool = json!({"role": "assistant", "message": {"content": [
+        {"type": "tool_use", "name": "run", "input": {"command": "ls"}}
+    ]}});
+    let user = json!({"role": "user", "message": {"content": [
+        {"type": "text", "text": "<user_query>next</user_query>"}
+    ]}});
+    let mut drafts = Vec::new();
+    assert!(dec.record(0, &tool, &mut drafts));
+    assert!(dec.record(100, &user, &mut drafts));
+    let mut view = View::default();
+    view.apply(drafts, 0, false, false);
+    let items = view.page(None, None).items;
+    assert_eq!(
+        items[0].tool.as_ref().map(|t| t.status.clone()),
+        Some(ToolStatus::Failed)
+    );
+
+    let mut flooded = Vec::new();
+    for i in 0..(RENDERED_VIEW_WINDOW_ITEMS + 10) as u64 {
+        assert!(dec.record(200 + i, &tool, &mut flooded));
+    }
+    flooded.clear();
+    assert!(dec.record(10_000, &user, &mut flooded));
+    let settled = flooded
+        .iter()
+        .filter(|d| matches!(d, Draft::ToolResult { failed: true, .. }))
+        .count();
+    assert_eq!(settled, RENDERED_VIEW_WINDOW_ITEMS);
 }

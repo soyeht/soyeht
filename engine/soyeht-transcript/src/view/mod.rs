@@ -64,10 +64,6 @@ impl View {
         for draft in drafts {
             self.draft(draft);
         }
-        while self.held.len() > RENDERED_VIEW_WINDOW_ITEMS {
-            self.held.pop_front();
-            self.earlier = true;
-        }
     }
 
     /// Whether the view holds any item.
@@ -289,6 +285,10 @@ impl View {
         let held = match position {
             Some(position) => &mut self.held[position],
             None => {
+                while self.held.len() >= RENDERED_VIEW_WINDOW_ITEMS {
+                    self.held.pop_front();
+                    self.earlier = true;
+                }
                 self.held.push_back(Held {
                     seq,
                     item: RenderedItem {
