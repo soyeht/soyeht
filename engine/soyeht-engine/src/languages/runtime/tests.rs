@@ -610,9 +610,9 @@ fn a_new_link_keeps_the_process_of_a_server_in_its_grace() {
     let (mut core, directory, key, closed) = core_recording_closes();
     // A new link reads the folder's trust from the store.
     trust(&mut core, &directory);
-    language_mut(&mut core.languages, &key)
-        .unwrap()
-        .trust_recorded = true;
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.trust_recorded = true;
+    server.state = soyeht_protocol::LspState::Ready;
     core.settle_language_write(&key, "op".into(), Ok(Some(4)));
     // The process as this engine would start it now, which is what a new link adopts.
     let mut held = language_process(&core, &key, "language-process");

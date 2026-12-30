@@ -163,6 +163,12 @@ fn drop_requests(core: &mut Core, key: &str, unwanted: impl Fn(&Query) -> bool) 
 /// there again within the grace is closed first.
 pub(crate) fn files_left(core: &mut Core, file_ids: &[String]) {
     for key in core.languages.keys() {
+        let mut forgot = false;
+        if let Some(server) = core.languages.get_mut(&key) {
+            for file_id in file_ids {
+                forgot |= server.forget_diagnostics(file_id);
+            }
+        }
         let dropped = drop_requests(core, &key, |query| file_ids.contains(&query.file_id));
         let failed = core.fail_language_contexts(
             &dropped,
@@ -170,9 +176,14 @@ pub(crate) fn files_left(core: &mut Core, file_ids: &[String]) {
         );
         errors::log_if_failed("engine.lsp_fail_waiters_failed", failed);
         let closing = closed_document_uris(core, &key, file_ids);
+        let persisted = !dropped.is_empty() || !closing.is_empty();
         for uri in closing {
             let closed = core.close_language_document(&key, &uri);
             errors::log_if_failed("engine.lsp_close_document_failed", closed);
+        }
+        if forgot && !persisted {
+            let stored = core.persist_language_server(&key, Vec::new());
+            errors::log_if_failed("engine.lsp_forget_diagnostics_failed", stored);
         }
     }
     release_all_idle(core);
