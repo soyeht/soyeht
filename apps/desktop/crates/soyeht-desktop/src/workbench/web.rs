@@ -7,9 +7,15 @@ use crate::{
     web_surface::WebSurface,
 };
 use gpui::{AppContext, Context, Entity, Focusable};
-use soyeht_client::{Command, Event, web_host::PersonInput};
+use soyeht_client::{Command, Event, State, web_host::PersonInput};
 use soyeht_protocol::{EventName, Pane, PaneMode, WebNavigationAction};
 use std::sync::Arc;
+
+/// The web panes `state` knows of.
+pub(super) fn web_panes(state: &State) -> impl Iterator<Item = &Pane> {
+    let panes = state.panes().iter();
+    panes.filter(|pane| pane.mode == PaneMode::Web)
+}
 
 impl Workbench {
     /// Gives the window its web view: the pages, and the signals they raise.
@@ -100,10 +106,7 @@ impl Workbench {
 
     /// The web panes of the machine in view.
     fn web_panes(&self) -> impl Iterator<Item = &Pane> {
-        self.state
-            .panes()
-            .iter()
-            .filter(|pane| pane.mode == PaneMode::Web)
+        web_panes(&self.state)
     }
 
     fn web_signal(&mut self, signal: &Signal, cx: &mut Context<Self>) {

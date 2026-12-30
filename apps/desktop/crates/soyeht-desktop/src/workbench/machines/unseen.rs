@@ -1,9 +1,61 @@
 //! What a machine that is not in view asks of its engine: its replica goes on, and the window draws
 //! another one.
 
+use super::{Roster, Workbench};
 use crate::layout_edit::TerminalPlace;
-use soyeht_client::{Command, Effect, Engine, Error, Event, State, state::problem::kind};
+use crate::workbench::web::web_panes;
+use gpui::Context;
+use soyeht_client::{
+    Command, Effect, Engine, Error, Event, State, machines::MachineId, state::problem::kind,
+};
 use soyeht_protocol::EventName;
+
+/// Applies `events` to the parked machine `id`: its replica goes on, closed panes release their
+/// views, and this computer's web registry drops pages whose pane is gone.
+pub(super) fn apply(
+    id: &MachineId,
+    events: Vec<Event>,
+    window: &mut Workbench,
+    cx: &mut Context<Workbench>,
+) {
+    let room = window.stage.room;
+    let local = id == &MachineId::local();
+    let web_changed = local && Workbench::may_change_web_panes(&events);
+    let Roster { set, parked, .. } = &mut window.machines;
+    let (Some(parked), Some(machine)) = (parked.get_mut(id), set.machine(id)) else {
+        return;
+    };
+    let place = TerminalPlace::new(room, &parked.stage, parked.destination);
+    let shown = !events.iter().all(is_pane_output);
+    for event in events {
+        if local
+            && let Event::PromptTaken { pane_id, typed, .. } = &event
+            && let Some(kept) = window.kept_drafts.as_mut()
+        {
+            kept.taken(pane_id, typed, std::time::Instant::now());
+        }
+        parked.tasks_ui.answered(&event);
+        let effects = parked.state.apply(event);
+        carry_out(&machine.engine, &mut parked.state, place, effects);
+    }
+    parked.state.draw_one_overdue_history();
+    // Only what is shown can close a pane: the output of a terminal pays nothing here.
+    if shown {
+        parked
+            .panes
+            .forget_closed(&parked.state, &mut parked.markdown);
+    }
+    if web_changed && let Some(web) = &window.web {
+        web.prune(web_panes(&parked.state));
+    }
+    if local {
+        window.raise_alerts(cx);
+    }
+    // Only the list of machines and its marks can have changed on screen.
+    if shown {
+        cx.notify();
+    }
+}
 
 /// Whether the event is only what a terminal printed or an agent wrote: nothing the list of machines
 /// shows of a machine that is not in view, and by far the most of what it tells.
@@ -128,5 +180,50 @@ mod tests {
                 "expiresAt": "later"}),
         );
         assert!(send(cx, perm));
+    }
+
+    #[gpui::test]
+    fn parked_machine_prunes_closed_pane_views_and_local_web_pages(cx: &mut gpui::TestAppContext) {
+        let workbench = testing::window(cx, true);
+        let (tx, _rx) = async_channel::unbounded();
+        let registry = crate::web_page::WebRegistry::new(std::path::PathBuf::from("p"), 0, tx);
+        let closed = |pane_id: &str| Event::Notification {
+            name: EventName::PaneClosed,
+            params: serde_json::json!({
+                "eventId": "1", "at": "now", "paneId": pane_id, "workspaceId": "w"
+            }),
+        };
+        let mut shot = testing::snapshot("web");
+        let mut second = shot.panes[0].clone();
+        second.pane_id = "w2".into();
+        shot.panes.push(second);
+        workbench.update(cx, |this, cx| {
+            this.web = Some(std::sync::Arc::clone(&registry));
+            testing::tell_local(this, vec![Event::Connected(shot)], cx);
+            let parked = this.machines.parked.get_mut(&MachineId::local()).unwrap();
+            parked.panes.of("t");
+            parked.panes.of("w2");
+            let preview = parked.markdown.preview_blocks("w2", "# gone");
+            assert!(registry.has_live("t") && registry.has_live("w2"));
+            assert!(!registry.is_making("t"));
+
+            testing::tell_local(this, vec![closed("w2")], cx);
+            let parked = this.machines.parked.get_mut(&MachineId::local()).unwrap();
+            assert!(parked.panes.get("w2").is_none() && parked.panes.get("t").is_some());
+            assert!(!std::sync::Arc::ptr_eq(
+                &preview,
+                &parked.markdown.preview_blocks("w2", "# gone")
+            ));
+            assert!(!registry.has_live("w2"));
+            assert!(registry.has_live("t") && !registry.is_making("t"));
+
+            let remote = this.machines.in_view().clone();
+            super::super::switch(this, &MachineId::local(), cx);
+            this.machines.parked.get_mut(&remote).unwrap().panes.of("t");
+            super::super::apply_from(this, &remote, vec![closed("t")], cx);
+            let parked = this.machines.parked.get(&remote).unwrap();
+            assert!(parked.panes.get("t").is_none());
+            assert!(registry.has_live("t"));
+        });
     }
 }
