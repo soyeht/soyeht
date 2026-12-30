@@ -6,7 +6,7 @@
 //! or a new column (auxiliary, to its right). In the automatic mode every branch then takes the
 //! share of the minimum size its subtree needs; an arrangement the person made keeps its shares.
 
-use super::{Axis, Branch, Kind, Leaf, Node, contains, normalize};
+use super::{Axis, Branch, Kind, Leaf, Node, Split, contains, normalize};
 use soyeht_protocol::Pane;
 
 /// What the weights of an arrangement are measured with: the smallest width and height of a
@@ -49,6 +49,17 @@ impl Sizing {
         }
     }
 
+    /// Whether `split` is a companion pair sharing one footprint behind a strip.
+    pub(super) fn is_companion_pair(&self, split: &Split) -> bool {
+        self.companion_strip > 0.0
+            && split.companion.is_some()
+            && split.children.len() == 2
+            && split
+                .children
+                .iter()
+                .all(|branch| matches!(branch.node, Node::V0(_)))
+    }
+
     /// The smallest width and height `node` can be drawn at.
     pub fn minimum(&self, node: &Node) -> (f64, f64) {
         match node {
@@ -61,13 +72,8 @@ impl Sizing {
                     .collect();
                 let widest = sizes.iter().map(|size| size.0).fold(0.0, f64::max);
                 let tallest = sizes.iter().map(|size| size.1).fold(0.0, f64::max);
-                let pair_of_panes = split.children.len() == 2
-                    && split
-                        .children
-                        .iter()
-                        .all(|branch| matches!(branch.node, Node::V0(_)));
                 // A sizing without a strip draws a companion pair as any other split.
-                if split.companion.is_some() && pair_of_panes && self.companion_strip > 0.0 {
+                if self.is_companion_pair(split) {
                     return (widest, tallest + self.companion_strip);
                 }
                 let gaps = sizes.len().saturating_sub(1) as f64;

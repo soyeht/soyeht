@@ -465,7 +465,7 @@ fn span_in(
 ) -> Option<(f64, f64)> {
     match node {
         Node::V0(leaf) => (leaf.pane_id == pane_id).then_some((start, extent)),
-        Node::V1(split) if split.axis == *axis => {
+        Node::V1(split) if split.axis == *axis && !sizing.is_companion_pair(split) => {
             let gap = sizing.gap(axis);
             let mut offset = start;
             split.children.iter().find_map(|branch| {
@@ -696,6 +696,37 @@ mod tests {
         assert_eq!(down("b"), Some((0.0, 180.0)));
         assert_eq!(down("c"), Some((198.0, 180.0)));
         assert_eq!(down("a"), Some((0.0, 378.0)));
+    }
+
+    #[test]
+    fn a_writing_companion_shares_one_span_along_either_split_axis() {
+        let sizing = Sizing {
+            companion_strip: 36.0,
+            ..floors()
+        };
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            let mut writing = pane("doc", "w", "writing");
+            writing.writing_kind = Some(WritingKind::Text);
+            let agent = pane("bot", "w", "agent");
+            let neighbour = pane("term", "w", "terminal");
+            let base = split(axis.clone(), vec![leaf(&writing), leaf(&neighbour)]);
+            let tree = split_companion(&base, "doc", &agent, axis.clone()).unwrap();
+            let expected = match axis {
+                Axis::Horizontal => (0.0, 300.0),
+                Axis::Vertical => (0.0, 216.0),
+            };
+            assert_eq!(pane_span(&tree, "doc", &sizing, &axis), Some(expected));
+            assert_eq!(pane_span(&tree, "bot", &sizing, &axis), Some(expected));
+            let neighbour_extent = if axis == Axis::Horizontal {
+                300.0
+            } else {
+                180.0
+            };
+            assert_eq!(
+                pane_span(&tree, "term", &sizing, &axis),
+                Some((expected.1 + 18.0, neighbour_extent))
+            );
+        }
     }
 
     #[test]

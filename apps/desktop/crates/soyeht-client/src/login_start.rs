@@ -192,6 +192,8 @@ pub enum Phase {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct LoginStart {
     phase: Phase,
+    /// What the switch showed before a change started, so a failure restores it.
+    was_on: bool,
     declined: bool,
 }
 
@@ -200,6 +202,7 @@ impl LoginStart {
     pub fn new(declined: bool) -> Self {
         Self {
             phase: Phase::Unavailable,
+            was_on: false,
             declined,
         }
     }
@@ -235,6 +238,7 @@ impl LoginStart {
         {
             return false;
         }
+        self.was_on = self.is_on();
         self.phase = Phase::Changing(on);
         true
     }
@@ -248,7 +252,7 @@ impl LoginStart {
                 self.declined = !on;
                 if on { Phase::On } else { Phase::Off }
             }
-            Err(failure) => Phase::Failed(!on, failure),
+            Err(failure) => Phase::Failed(self.was_on, failure),
         };
     }
 
