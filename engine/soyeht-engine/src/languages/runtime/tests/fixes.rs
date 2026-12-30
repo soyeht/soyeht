@@ -1,10 +1,11 @@
 //! Regression tests for document close/reopen, symlink URIs, transient errors, and timeouts.
 
-use super::pending::{core_with_a_ready_server_and_no_link, edit, waiting, written};
+use super::pending::{core_with_a_ready_server_and_no_link, edit, stored, waiting, written};
 use super::*;
 use crate::languages::state::{Query, REQUEST_TIMEOUT_MS};
 use soyeht_lsp::RequestKind;
 use soyeht_protocol::LspState;
+use soyeht_store::test_support::commits_made_here;
 
 #[test]
 fn closing_a_file_sends_did_close_and_reopening_sends_did_open_with_non_decreasing_version() {
@@ -190,4 +191,97 @@ fn unanswered_requests_time_out_and_trust_revocation_fails_waiters() {
     let server = language(&core.languages, &key).unwrap();
     assert!(!server.has_pending_work());
     assert_eq!(server.state, LspState::Restricted);
+}
+
+#[test]
+fn diagnostics_are_forgotten_when_the_last_file_closes_and_when_a_server_restarts() {
+    let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
+    let mut file = open_rust_file(&mut core, "first");
+    core.sync_language_document(&key, &file).unwrap();
+    let uri = file_uri(&directory, &file.relative_path).unwrap();
+    let place = json!({"line":0,"character":0});
+    let published = soyeht_lsp::encode(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {
+            "uri": uri,
+            "diagnostics": [{"range":{"start":place,"end":place},"message":"err"}]
+        }
+    }))
+    .unwrap();
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.accept(&published).unwrap();
+    server.lost_diagnostics.insert("first".into(), (1, 0));
+    core.persist_language_server(&key, Vec::new()).unwrap();
+
+    // Closing the only open file forgets its diagnostics in memory and in the store.
+    core.editor.remove_pane("agent");
+    parking::files_left(&mut core, &["first".into()]);
+    let server = language(&core.languages, &key).unwrap();
+    assert!(server.diagnostics.is_empty() && server.lost_diagnostics.is_empty());
+    assert!(stored(&core).get(&key).unwrap().diagnostics.is_empty());
+
+    // Reopening the file shows its diagnostics when the server publishes them again.
+    file.file_id = "second".into();
+    core.editor.insert(file.clone());
+    core.sync_language_document(&key, &file).unwrap();
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.accept(&published).unwrap();
+    assert_eq!(server.diagnostics["second"].len(), 1);
+
+    // Starting a new process drops diagnostics of files that are not open.
+    server.diagnostics.insert("stale".into(), Vec::new());
+    server.lost_diagnostics.insert("stale".into(), (1, 0));
+    core.activate_language_server(&key).unwrap();
+    let server = language(&core.languages, &key).unwrap();
+    assert!(!server.diagnostics.contains_key("stale"));
+    assert!(!server.lost_diagnostics.contains_key("stale"));
+    assert!(server.diagnostics.contains_key("second"));
+    assert!(
+        !stored(&core)
+            .get(&key)
+            .unwrap()
+            .diagnostics
+            .contains_key("stale")
+    );
+}
+
+#[test]
+fn adopting_an_uninitialized_process_on_reconnect_sends_initialize_and_sets_deadline() {
+    let (mut core, directory, key) = core_with_a_pending_write();
+    trust(&mut core, &directory);
+    core.lose_supervisor_link();
+    open_rust_file(&mut core, "open");
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.trust_recorded = true;
+    server.pending_writes.clear();
+    let mut held = language_process(&core, &key, "language-process");
+    held.spawn = core.language_launch(&key).unwrap().spawn;
+
+    // Fresh adoption persists once, with both instance and initialize together.
+    let before = commits_made_here();
+    core.adopt_language_process(&key, &held).unwrap();
+    assert_eq!(commits_made_here() - before, 1);
+
+    // Reconnecting to a checkpoint with an adopted process but no initialize sends it.
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.client = soyeht_lsp::Client::default();
+    server.pending_writes.clear();
+    server.request_sent_ms.clear();
+    core.persist_language_server(&key, Vec::new()).unwrap();
+    core.languages = stored(&core);
+
+    core.reconcile_language_servers(&[held]).unwrap();
+
+    let server = language(&core.languages, &key).unwrap();
+    assert!(server.client.has_context("initialize"));
+    assert!(server.next_request_timeout_ms().is_some());
+    assert_eq!(server.pending_writes.len(), 1);
+    assert!(
+        stored(&core)
+            .get(&key)
+            .unwrap()
+            .client
+            .has_context("initialize")
+    );
 }

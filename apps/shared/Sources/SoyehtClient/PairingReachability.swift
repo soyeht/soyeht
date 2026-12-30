@@ -143,8 +143,8 @@ extension EngineClient {
   func applyReachability(_ params: JsonValue) throws {
     let reachability = try params.decoded(EngineReachability.self)
     self.reachability = reachability
-    // A code made while unreachable carries the loopback address. Once the tailnet is
-    // back, replace it so the phone can dial the Mac.
-    if reachability.remote, pairCode?.reachability?.remote == false { beginPairing() }
+    // A code on screen carries the address the engine had when it was made; replace it when the
+    // engine becomes reachable or its address changes.
+    if reachability.remote, pairCode != nil { beginPairing() }
   }
 }

@@ -127,7 +127,7 @@ fn without_name(text: &str, name: &str, label: &str) -> String {
         let at = search + found;
         let mut end = at + wanted.len();
         search = end;
-        if word(text[..at].chars().next_back()) {
+        if word(text[..at].chars().next_back()) && !after_escape(text[..at].chars()) {
             continue;
         }
         // The plural or possessive: an `s`, with or without an apostrophe.
@@ -150,6 +150,30 @@ fn without_name(text: &str, name: &str, label: &str) -> String {
     }
     out.push_str(&text[copied..]);
     out
+}
+
+/// Whether `before` ends with what may be a JSON escape (`\n`, `\t`, `\r`, after more backslashes
+/// in JSON inside JSON): what follows may be the start of a line.
+fn after_escape(mut before: impl DoubleEndedIterator<Item = char>) -> bool {
+    matches!(before.next_back(), Some('n' | 't' | 'r')) && before.next_back() == Some('\\')
+}
+
+/// Whether `through` ends with a JSON escape for certain, an odd number of backslashes before its
+/// letter: the letter is no part of the text that follows.
+fn is_escape(mut through: impl DoubleEndedIterator<Item = char>) -> bool {
+    matches!(through.next_back(), Some('n' | 't' | 'r'))
+        && through.rev().take_while(|c| *c == '\\').count() % 2 == 1
+}
+
+/// `replace_spans`, with no span that starts at the letter of a JSON escape.
+fn replace_after_escapes<L: Into<Cow<'static, str>>>(
+    text: &str,
+    find: impl Fn(&[char], usize) -> Option<(usize, L)>,
+) -> String {
+    replace_spans(text, |chars, index| {
+        let letter = is_escape(chars[..=index].iter().copied());
+        (!letter).then(|| find(chars, index)).flatten()
+    })
 }
 
 /// `text` with each span `find` names replaced by its label. `find(chars, index)` says, for a

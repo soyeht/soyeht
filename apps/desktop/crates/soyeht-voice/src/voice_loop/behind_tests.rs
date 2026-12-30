@@ -70,7 +70,7 @@ fn a_loop_that_is_behind_reads_the_latest_of_each_message_and_a_device_says_it_f
             .count(),
         1
     );
-    let latest = rig.mailbox.take_replies();
+    let latest = rig.mailbox.take_replies(0);
     assert_eq!(
         latest
             .iter()
@@ -100,11 +100,37 @@ fn what_the_avatar_said_before_a_stop_is_not_spoken_after_it() {
     let rig = Rig::started();
     rig.mailbox.reply("Good morning, how are you?", false, "m1");
     rig.mailbox.note_stop();
-    assert!(rig.mailbox.take_replies().is_empty());
+    let stops = rig.mailbox.stops();
+    assert!(rig.mailbox.take_replies(stops).is_empty());
     // The announcement that was already in the mailbox finds nothing to read.
     rig.mailbox
         .reply("Another message that is long enough.", true, "m2");
-    assert_eq!(rig.mailbox.take_replies().len(), 1);
+    assert_eq!(rig.mailbox.take_replies(stops).len(), 1);
+}
+
+#[test]
+fn a_reply_after_a_stop_and_start_while_behind_is_spoken() {
+    let mut rig = Rig::started();
+    rig.mailbox.reply("Old reply before the stop.", true, "m1");
+    rig.mailbox.note_stop();
+    rig.mailbox.post(Event::Stop);
+    rig.mailbox.post(Event::Start {
+        listening: true,
+        stops: rig.mailbox.stops(),
+    });
+    rig.mailbox.reply("New reply after the start.", true, "m2");
+    rig.pump();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    assert_eq!(
+        rig.status.lock().unwrap().current_sentence.as_deref(),
+        Some("New reply after the start.")
+    );
+    assert_eq!(
+        *rig.voice.spoken.lock().unwrap(),
+        ["New reply after the start."]
+    );
+    rig.finish_playback();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
 }
 
 #[test]
