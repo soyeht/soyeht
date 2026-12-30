@@ -265,6 +265,8 @@ impl Core {
         client.actor = Some(actor);
         client.web_host = wants_web_host;
         client.terminal_instance = terminal_instance;
+        // The usage is read only while a person has a client here.
+        self.usage.wake();
         serde_json::to_value(Welcome {
             engine_version: env!("CARGO_PKG_VERSION").into(),
             protocol_version: version,

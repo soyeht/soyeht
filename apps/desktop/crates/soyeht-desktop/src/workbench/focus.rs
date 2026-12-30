@@ -286,7 +286,7 @@ impl Workbench {
     /// (see [`Workbench::sheet_is_modal`]), the new-task sheet, the new-document form of the place
     /// on the stage, or the "Start with an agent" form. A pane that asks for the keyboard
     /// meanwhile (a terminal that finished opening, say) waits.
-    fn form_open(&self) -> bool {
+    pub(crate) fn form_open(&self) -> bool {
         self.sheet_is_modal()
             || self.start.as_ref().is_some_and(|start| start.shown)
             || (self.destination == Destination::Tasks && self.tasks_ui.form_shown())

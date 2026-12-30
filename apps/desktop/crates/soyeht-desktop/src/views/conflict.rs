@@ -13,7 +13,10 @@ use super::{
     prelude::*,
     ui::{hint, pressable},
 };
-use crate::theme::{Palette, control, space};
+use crate::{
+    agent_keys::{plain_key, step_focus},
+    theme::{Palette, control, space},
+};
 use gpui::{FocusHandle, KeyDownEvent, UniformListScrollHandle, Window, transparent_black};
 use soyeht_client::{
     editor::{ConflictView, DiskView, EditorFile, Shown},
@@ -137,29 +140,8 @@ fn keys_of(this: &mut Workbench, pane_id: &str, cx: &mut Context<Workbench>) -> 
         .clone()
 }
 
-/// Moves the keyboard to the button after the one that has it, or before it; from outside them,
-/// to the first or the last.
-fn step_focus(
-    buttons: &[&FocusHandle],
-    back: bool,
-    window: &mut Window,
-    cx: &mut Context<Workbench>,
-) {
-    let count = buttons.len();
-    let at = buttons.iter().position(|button| button.is_focused(window));
-    let next = match at {
-        Some(at) if back => at + count - 1,
-        Some(at) => at + 1,
-        None if back => count.saturating_sub(1),
-        None => 0,
-    };
-    if let Some(button) = buttons.get(next % count.max(1)) {
-        window.focus(button, cx);
-    }
-}
-
 /// A button the keyboard can be on: a ring of the accent says that it is.
-pub(super) fn keyboard_button(
+pub(crate) fn keyboard_button(
     button: gpui::Stateful<Div>,
     (handle, selector): (&FocusHandle, &'static str),
     palette: &'static Palette,
@@ -169,6 +151,11 @@ pub(super) fn keyboard_button(
         .border_color(transparent_black())
         .track_focus(handle)
         .focus(|style| style.border_color(rgb(palette.accent)))
+        .capture_key_down(|event, _, cx| {
+            if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                cx.stop_propagation();
+            }
+        })
         .debug_selector(move || selector.to_owned())
 }
 
@@ -288,13 +275,6 @@ fn comparing(this: &Workbench, pane_id: &str) -> bool {
     conflict_of(this, pane_id).is_some_and(|view| view.comparing)
 }
 
-/// The key of `event`, when it is not a shortcut of the window.
-fn plain_key(event: &KeyDownEvent) -> Option<&str> {
-    let modifiers = event.keystroke.modifiers;
-    let shortcut = modifiers.control || modifiers.alt || modifiers.platform;
-    (!shortcut).then_some(event.keystroke.key.as_str())
-}
-
 /// The pane's conflict and the handles of its buttons, once it has both.
 fn drawn_conflict(this: &Workbench, pane_id: &str) -> Option<(ConflictView, ConflictKeys)> {
     let keys = this.panes.get(pane_id)?.conflict_keys.clone()?;
@@ -322,7 +302,7 @@ fn focus_choices(
 /// the draft, or to "Cancel" while the question is open. It chooses nothing. Returns whether the
 /// key was for this.
 pub(crate) fn focus_conflict_choices(
-    this: &mut Workbench,
+    this: &Workbench,
     event: &KeyDownEvent,
     window: &mut Window,
     cx: &mut Context<Workbench>,
@@ -343,6 +323,7 @@ pub(super) fn settle_conflict_keys(
     window: &mut Window,
     cx: &mut Context<Workbench>,
 ) {
+    crate::agent_keys::settle_agent_keys(this, window, cx);
     let Some(focused) = window.focused(cx) else {
         return;
     };

@@ -8,22 +8,17 @@ mod held;
 mod page;
 mod prose;
 
-use page::{DrawnMap, Laid};
+use page::Laid;
 use prose::Prose;
 pub use prose::{Looks, ProseEvent};
 
-use crate::{
-    pointer::follow,
-    shortcuts,
-    theme::{Palette, pane_interior, space},
-    views::selectable::clear_selection,
-};
+use crate::{pointer::follow, shortcuts, theme::Palette, views::selectable::clear_selection};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, Div, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, HighlightStyle, InteractiveElement,
-    IntoElement, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent,
-    ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, StyledText, TextLayout,
-    UTF16Selection, Window, canvas, div, fill, point, prelude::FluentBuilder, px, rgb, size,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement, Pixels,
+    Render, ScrollHandle, SharedString, Styled, UTF16Selection, Window, canvas, div, fill, point,
+    px, rgb, size,
 };
 use soyeht_client::{
     editor::{keys::Chord, selection::Motion},
@@ -148,6 +143,13 @@ impl ComposerField {
 
     pub fn draft(&self) -> &TextInput {
         &self.draft
+    }
+
+    /// Whether the field's own scroller overflows vertically.
+    pub(crate) fn scrolls(&self) -> bool {
+        self.scroll
+            .as_ref()
+            .is_some_and(|scroll| scroll.max_offset().y > px(0.0))
     }
 
     /// The colors and the hint the next frame draws with.
@@ -468,7 +470,7 @@ impl Render for ComposerField {
                 (page, Some(laid))
             }
             _ => {
-                let (line, layout) = line(
+                let (line, layout) = page::line(
                     &self.draft,
                     &self.placeholder,
                     focused && self.prose.is_none(),
@@ -510,70 +512,6 @@ impl Render for ComposerField {
                 .left_0()
                 .size_full(),
             )
-    }
-}
-
-/// The message line: the placeholder while it is empty, else the text, with the selection
-/// shaded or a block caret while the composer has the keyboard, and the composing text
-/// underlined. The layout comes back to be kept once the line is painted.
-fn line(
-    draft: &TextInput,
-    placeholder: &SharedString,
-    block_caret: bool,
-    palette: &Palette,
-    looks: &[(Range<usize>, HighlightStyle)],
-    secret: bool,
-) -> (Div, Option<(TextLayout, DrawnMap)>) {
-    let block = HighlightStyle {
-        background_color: Some(rgb(palette.ink).into()),
-        color: Some(rgb(palette.face).into()),
-        ..HighlightStyle::default()
-    };
-    if draft.text().is_empty() {
-        // With no hint the line still has the height of one.
-        let hint = if placeholder.is_empty() {
-            SharedString::from(" ")
-        } else {
-            placeholder.clone()
-        };
-        let empty = div()
-            .flex()
-            .flex_row()
-            .gap(px(space::X2))
-            // The hint stands where the text will be: a block before it would push it aside.
-            .when(block_caret && placeholder.is_empty(), |row| {
-                row.child(StyledText::new(" ").with_highlights([(0..1, block)]))
-            })
-            .child(div().text_color(rgb(palette.secondary)).child(hint));
-        return (empty, None);
-    }
-    let block = block_caret.then_some(block);
-    let (shown, highlights, map) = page::prepare_line(draft, palette, looks, secret, block);
-    let styled = StyledText::new(shown).with_highlights(highlights);
-    let layout = styled.layout().clone();
-    (
-        div().text_color(rgb(palette.ink)).child(styled),
-        Some((layout, map)),
-    )
-}
-
-/// How the text being composed by an input method is drawn: underlined.
-fn composing_style(palette: &Palette) -> HighlightStyle {
-    HighlightStyle {
-        underline: Some(gpui::UnderlineStyle {
-            thickness: px(pane_interior::SEPARATOR_WIDTH),
-            color: Some(rgb(palette.ink).into()),
-            wavy: false,
-        }),
-        ..HighlightStyle::default()
-    }
-}
-
-/// How the selected text is drawn: on the selection color.
-fn selected_style(palette: &Palette) -> HighlightStyle {
-    HighlightStyle {
-        background_color: Some(rgb(palette.selection).into()),
-        ..HighlightStyle::default()
     }
 }
 
@@ -787,5 +725,12 @@ mod tests {
             field.paste(cx);
         });
         cx.read(|cx| assert_eq!(field.read(cx).draft().text(), "cell"));
+    }
+
+    #[test]
+    fn page_keys_are_not_field_edits() {
+        for key in ["pageup", "pagedown"] {
+            assert_eq!(edit_of(&Keystroke::parse(key).unwrap()), None, "{key}");
+        }
     }
 }

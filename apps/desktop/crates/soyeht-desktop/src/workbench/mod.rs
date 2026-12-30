@@ -127,9 +127,12 @@ pub struct Workbench {
     pub(crate) quit: quit::QuitUi,
     /// The picker of another machine's folders while it is open.
     pub(crate) folder_choice: Option<crate::folder_flow::FolderChoice>,
-    /// The workspace whose close waits for the person's answer to its question.
     /// The workspace whose close waits for an answer, and the panes its question names.
     pub(crate) closing_workspace: Option<(String, Vec<String>)>,
+    /// The keyboard handles of the workspace close question strip, made when first needed.
+    pub(crate) workspace_strip_keys: Option<crate::agent_keys::StripKeys>,
+    /// The close-question strip currently holding focus, to restore focus when it closes.
+    pub(crate) open_strip: Option<crate::agent_keys::OpenStrip>,
     /// The name of a workspace or pane being edited in place.
     pub(crate) rename: Option<Rename>,
     /// What each workspace's editor place keeps of its project panel.
@@ -259,6 +262,8 @@ impl Workbench {
             quit: quit::QuitUi::default(),
             folder_choice: None,
             closing_workspace: None,
+            workspace_strip_keys: None,
+            open_strip: None,
             rename: None,
             panels: ProjectPanels::default(),
             alerts: Alerts::new(),
