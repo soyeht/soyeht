@@ -42,7 +42,10 @@ class ClientPolicyTests(unittest.TestCase):
         self.assertIn("pub enum PaneShortcut", outputs[RUST_OUTPUT])
         self.assertIn("public enum PaneShortcut", outputs[SWIFT_OUTPUT])
         self.assertIn('case .splitRight: "|"', outputs[SWIFT_OUTPUT])
+        self.assertIn('case .nextWorkspace: "Page Down"', outputs[SWIFT_OUTPUT])
         self.assertEqual(shortcuts["splitDown"]["key"], "-")
+        self.assertEqual(shortcuts["nextWorkspace"]["key"], "pagedown")
+        self.assertEqual(shortcuts["previousWorkspace"]["key"], "pageup")
         for bad in (
             lambda s: s.pop("closePane"),
             lambda s: s["newPane"].update(key="w"),

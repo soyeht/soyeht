@@ -8,6 +8,7 @@ extension Notification.Name {
   static let newSoyehtPane = Notification.Name("newSoyehtPane")
   static let closeSoyehtPane = Notification.Name("closeSoyehtPane")
   static let zoomSoyehtPane = Notification.Name("zoomSoyehtPane")
+  static let stepSoyehtWorkspace = Notification.Name("stepSoyehtWorkspace")
 }
 
 /// The selector of the Edit menu's Undo. It goes to whatever has the keyboard (the code editor, a
@@ -42,6 +43,9 @@ struct PaneCommands: Commands {
       Divider()
       item("Zoom Pane", .zoomPane, post: .zoomSoyehtPane)
       item("Close Pane", .closePane, post: .closeSoyehtPane)
+      Divider()
+      item("Next Workspace", .nextWorkspace, post: .stepSoyehtWorkspace, object: 1)
+      item("Previous Workspace", .previousWorkspace, post: .stepSoyehtWorkspace, object: -1)
       Divider()
       PaneMoveItem(menu: menu)
     }

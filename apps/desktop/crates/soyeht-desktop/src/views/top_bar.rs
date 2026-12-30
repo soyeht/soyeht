@@ -352,10 +352,7 @@ impl Workbench {
                     this.begin_rename(target.clone(), &current_name, window, cx);
                     return;
                 }
-                this.select_workspace(&select_id, cx);
-                if let Some(pane_id) = this.state.focused_pane().map(|p| p.pane_id.clone()) {
-                    this.focus_input(&pane_id, window, cx);
-                }
+                this.choose_workspace(&select_id, window, cx);
             }))
             // The name is in the tooltip only when the tab cuts it short, as the Mac's `.help(name)`
             // is of use only then: a name that is all in view needs no second reading.

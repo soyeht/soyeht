@@ -15,6 +15,8 @@ extension PaneShortcut {
     case .focusRight: .rightArrow
     case .focusUp: .upArrow
     case .focusDown: .downArrow
+    case .nextWorkspace: .pageDown
+    case .previousWorkspace: .pageUp
     case .splitRight, .splitDown, .nextPane, .previousPane, .newPane, .closePane, .zoomPane:
       KeyEquivalent(Character(typed))
     }
@@ -27,7 +29,9 @@ extension PaneShortcut {
     case .focusRight: .right
     case .focusUp: .up
     case .focusDown: .down
-    case .splitRight, .splitDown, .nextPane, .previousPane, .newPane, .closePane, .zoomPane: nil
+    case .splitRight, .splitDown, .nextPane, .previousPane, .newPane, .closePane, .zoomPane,
+      .nextWorkspace, .previousWorkspace:
+      nil
     }
   }
 }
