@@ -13,10 +13,17 @@
     private var bytesWritten = Data()
     let standardError: String
     let status: Int32?
+    private let helloReply: (@Sendable (JsonValue) -> JsonValue)?
 
     /// A program that prints `output` and then ends, or, with `ends` false, stays silent after it.
-    init(output: [Data] = [], standardError: String = "", status: Int32? = nil, ends: Bool = true) {
+    /// `helloReply` is what it prints when the client says `hello`: at once and off the main
+    /// actor, so that a busy machine cannot let the request's own deadline pass first.
+    init(
+      output: [Data] = [], standardError: String = "", status: Int32? = nil, ends: Bool = true,
+      helloReply: (@Sendable (JsonValue) -> JsonValue)? = nil
+    ) {
       (chunks, ended, self.standardError, self.status) = (output, ends, standardError, status)
+      self.helloReply = helloReply
     }
 
     var written: Data { lock.withLock { bytesWritten } }
@@ -42,7 +49,13 @@
       }
     }
 
-    func write(_ data: Data) async throws { lock.withLock { bytesWritten.append(data) } }
+    func write(_ data: Data) async throws {
+      lock.withLock { bytesWritten.append(data) }
+      guard let helloReply, let message = try Greeting.messages(in: data).first,
+        message["method"].string == RequestMethod.hello.rawValue
+      else { return }
+      push(try Greeting.frame(helloReply(message)))
+    }
     func finished() async -> Int32? { status }
     /// How many times the client ended this program.
     var terminations: Int { lock.withLock { terminateCalls } }
@@ -88,7 +101,11 @@
           "nonce": .string(Data(count: 32).base64EncodedString()), "engineId": .string(engineId),
         ]),
       ])
-      return try Frame(kind: FrameKind.json, payload: JSONEncoder().encode(message)).encode()
+      return try frame(message)
+    }
+
+    static func frame(_ message: JsonValue) throws -> Data {
+      try Frame(kind: FrameKind.json, payload: JSONEncoder().encode(message)).encode()
     }
 
     /// The messages a client wrote to a program, in order.

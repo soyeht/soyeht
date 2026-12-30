@@ -159,16 +159,21 @@ fn a_failed_write_is_told_to_the_replica() {
         assert_eq!(Unsent::of(error), Unsent::Recurring);
         assert!(command.failure_is_shown_by_the_pane(error));
     }
-    assert!(
-        failure(
-            &EditorCommand::Watch {
-                workspace_id: "w".into(),
-                paths: Vec::new()
-            },
-            &Error::Disconnected
-        )
-        .is_none()
-    );
+    let watch = EditorCommand::Watch {
+        workspace_id: "w".into(),
+        paths: Vec::new(),
+    };
+    let Some(Event::Editor(EditorEvent::Failed(Failure::Watch(workspace)))) =
+        failure(&watch, &Error::Disconnected)
+    else {
+        panic!("a tree that is not watched has to be asked for again");
+    };
+    assert_eq!(workspace, "w");
+    let pin = EditorCommand::Pin {
+        workspace_id: "w".into(),
+        path: "a.rs".into(),
+    };
+    assert!(failure(&pin, &Error::Disconnected).is_none());
     let unreadable = Error::NotOffered("no");
     assert!(!command.failure_is_shown_by_the_pane(&unreadable));
     if let EditorCommand::Write { told, .. } = &mut command {

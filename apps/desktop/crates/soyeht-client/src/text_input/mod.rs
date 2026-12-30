@@ -429,6 +429,10 @@ impl TextInput {
             Some(Kind::Other)
         };
         self.splice(range, &text, kind);
+        if finishing {
+            self.history
+                .drop_if_unchanged(&self.text, self.anchor, self.head);
+        }
     }
 
     /// Replaces `range` with text an input method is still composing. `selected` is the caret
@@ -452,6 +456,10 @@ impl TextInput {
         });
         self.head = range.start + inside;
         self.anchor = self.head;
+        if !self.is_composing() {
+            self.history
+                .drop_if_unchanged(&self.text, self.anchor, self.head);
+        }
     }
 
     fn replaced(&self, range: Option<Range<usize>>) -> Range<usize> {
@@ -477,8 +485,6 @@ impl TextInput {
     }
 
     fn utf16_offset(&self, byte: usize) -> usize {
-        self.text[..byte.min(self.text.len())]
-            .encode_utf16()
-            .count()
+        self.text[..self.boundary(byte)].encode_utf16().count()
     }
 }
