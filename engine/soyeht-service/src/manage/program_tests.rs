@@ -74,3 +74,53 @@ fn macos_start_refuses_an_agent_whose_program_is_gone_instead_of_reporting_succe
         .unwrap();
     fs::remove_dir_all(&folder).unwrap();
 }
+
+#[test]
+fn windows_start_refuses_a_task_whose_host_or_program_is_gone() {
+    let folder = std::env::temp_dir().join(format!(
+        "next-service-programs-win-start-gone-{}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&folder).unwrap();
+    for name in [
+        "soyeht-ptyd.exe",
+        "soyeht-engine.exe",
+        "soyeht-service-host.exe",
+    ] {
+        fs::write(folder.join(name), b"program").unwrap();
+    }
+    let scratch = Scratch::new("win-start-gone");
+    let layout = test_layout(System::Windows, &scratch.0);
+    let stopped = || tests::task_scheduler("stopped\r\n");
+    Manager::new(&layout, &stopped())
+        .install(&folder, &BOTH)
+        .unwrap();
+
+    // Missing target program refuses before running the task.
+    fs::remove_file(folder.join("soyeht-engine.exe")).unwrap();
+    let missing_engine = stopped();
+    let result = Manager::new(&layout, &missing_engine).start(&[Component::Engine]);
+    assert!(
+        matches!(&result, Err(Error::ProgramMissing(p)) if p.ends_with("soyeht-engine.exe")),
+        "{result:?}"
+    );
+    assert!(!tests::mentions(&missing_engine, "/Run"));
+
+    // Supervisor still has both host and program, so it starts.
+    let ptyd_ok = stopped();
+    Manager::new(&layout, &ptyd_ok)
+        .start(&[Component::Ptyd])
+        .unwrap();
+    assert!(tests::mentions(&ptyd_ok, "/Run"));
+
+    // Missing service host also refuses before running the task.
+    fs::remove_file(folder.join("soyeht-service-host.exe")).unwrap();
+    let missing_host = stopped();
+    let result = Manager::new(&layout, &missing_host).start(&[Component::Ptyd]);
+    assert!(
+        matches!(&result, Err(Error::ProgramMissing(p)) if p.ends_with("soyeht-service-host.exe")),
+        "{result:?}"
+    );
+    assert!(!tests::mentions(&missing_host, "/Run"));
+    fs::remove_dir_all(&folder).unwrap();
+}
