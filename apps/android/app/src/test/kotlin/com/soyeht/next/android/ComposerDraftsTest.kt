@@ -73,6 +73,25 @@ class ComposerDraftsTest {
     }
 
     @Test
+    fun setIgnoresPanesPrunedByRetainUntilClearAll() {
+        val drafts = ComposerDrafts()
+        drafts.set("a", TextFieldValue("keep"))
+        drafts.set("b", TextFieldValue("drop"))
+        drafts.retain(setOf("a"))
+
+        drafts.set("b", TextFieldValue("late handwriting"))
+        assertEquals(TextFieldValue(), drafts["b"])
+        assertEquals(listOf("a", "keep", "0", "0"), drafts.save())
+
+        drafts.set("a", TextFieldValue("updated"))
+        assertEquals("updated", drafts["a"].text)
+
+        drafts.clearAll()
+        drafts.set("b", TextFieldValue("new computer"))
+        assertEquals("new computer", drafts["b"].text)
+    }
+
+    @Test
     fun saveBoundsTotalCharactersKeepingShorterWholeDraftsFirst() {
         val limit = ComposerDrafts.MAX_SAVED_CHARS
         val drafts = ComposerDrafts()

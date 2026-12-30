@@ -156,7 +156,9 @@ private fun KeyCatcher(
             val diff = softInputDiff(field, next, control)
             field = diff.held
             if (diff.backspaces == 0 && diff.kind == null) return@BasicTextField
-            repeat(diff.backspaces) { model.press(paneId, TerminalKey.Backspace) }
+            repeat(diff.backspaces) {
+                model.press(paneId, TerminalKey.Backspace, control = diff.controlBackspace)
+            }
             when (diff.kind) {
                 SoftInputKind.ControlKey -> model.press(
                     paneId,
@@ -252,6 +254,7 @@ internal data class SoftInputDiff(
     val text: String,
     val kind: SoftInputKind?,
     val held: TextFieldValue,
+    val controlBackspace: Boolean = false,
 )
 
 /**
@@ -281,7 +284,8 @@ internal fun softInputDiff(
         !curr.startsWith(SOFT_INPUT_FILLER) ||
         curr.length > SOFT_INPUT_LIMIT
     val nextHeld = if (reset) SOFT_INPUT_FILLER else curr
-    return SoftInputDiff(backspaces, added, kind, softBuffer(nextHeld))
+    val controlBackspace = control && backspaces > 0 && kind == null
+    return SoftInputDiff(backspaces, added, kind, softBuffer(nextHeld), controlBackspace)
 }
 
 /** How text from the soft keyboard is sent: a line break alone is Enter, Ctrl takes a single character, text with a line break in it is pasted, and the rest is typed. */
@@ -319,22 +323,22 @@ internal fun terminalKeyInput(
     if (named != null) {
         return TerminalInput.Press(named, control = control, alt = alt, shift = shift)
     }
-    if (isAccent(unicodeChar)) {
-        return TerminalInput.Accent(unicodeChar and KeyCharacterMap.COMBINING_ACCENT_MASK)
-    }
     if (control || alt) {
         // AltGr (Ctrl+Alt or Alt mapping to a new glyph, as @ on a German layout) types text.
-        if (alt && unicodeChar >= SPACE && unicodeChar != unmodifiedChar) {
-            return TerminalInput.Type(unicodeChar)
+        if (alt && unicodeChar != unmodifiedChar) {
+            if (isAccent(unicodeChar)) return TerminalInput.Accent(accentMark(unicodeChar))
+            if (unicodeChar >= SPACE) return TerminalInput.Type(unicodeChar)
         }
+        val keyChar = if (isAccent(unmodifiedChar)) accentMark(unmodifiedChar) else unmodifiedChar
         // The character already says that Shift is held ("B", ">").
-        if (unmodifiedChar < SPACE) return null
+        if (keyChar < SPACE) return null
         return TerminalInput.Press(
-            TerminalKey.Character(String(Character.toChars(unmodifiedChar))),
+            TerminalKey.Character(String(Character.toChars(keyChar))),
             control = control,
             alt = alt,
         )
     }
+    if (isAccent(unicodeChar)) return TerminalInput.Accent(accentMark(unicodeChar))
     return if (unicodeChar >= SPACE) TerminalInput.Type(unicodeChar) else null
 }
 
@@ -356,6 +360,9 @@ private fun namedTerminalKey(key: Key): TerminalKey? = when (key) {
 
 private fun isAccent(codePoint: Int): Boolean =
     (codePoint and KeyCharacterMap.COMBINING_ACCENT) != 0
+
+private fun accentMark(codePoint: Int): Int =
+    codePoint and KeyCharacterMap.COMBINING_ACCENT_MASK
 
 /** `codePoint` under `accent` (0 for none), or both when no character joins them. */
 private fun withAccent(accent: Int, codePoint: Int): String {
