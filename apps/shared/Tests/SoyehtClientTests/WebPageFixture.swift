@@ -13,6 +13,8 @@
     let actions: WebStructuredActions
     let reader: WebPageReader
     private var loaded: CheckedContinuation<Void, Never>?
+    /// Stops the next navigation as soon as it starts, as the person's Stop does.
+    var stopsNextNavigation = false
 
     init(width: Double = 800, height: Double = 600) {
       _ = NSApplication.shared
@@ -61,6 +63,14 @@
       }
     }
 
+    /// Asks for `url`, and returns when the page is there or the navigation has failed.
+    func navigate(to url: URL) async {
+      await withCheckedContinuation { continuation in
+        loaded = continuation
+        webView.load(URLRequest(url: url))
+      }
+    }
+
     func read(screens: Int, collectsContent: Bool = true) async throws -> WebReadCapture {
       try await reader.read(
         screens: screens, collectsContent: collectsContent, deadline: .now + .seconds(90),
@@ -83,8 +93,17 @@
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation?) {
+      observation.navigationWillStart(to: webView.url)
       actions.navigationStarted()
       reader.navigationStarted()
+      if stopsNextNavigation {
+        stopsNextNavigation = false
+        webView.stopLoading()
+      }
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation?) {
+      observation.pageIsShown(webView.url)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation?) { finish() }
@@ -99,6 +118,7 @@
     ) { finish() }
 
     private func finish() {
+      if !webView.isLoading { observation.pageIsShown(webView.url) }
       loaded?.resume()
       loaded = nil
     }
