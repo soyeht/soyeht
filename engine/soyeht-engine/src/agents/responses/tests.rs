@@ -1,6 +1,6 @@
 use super::*;
-use crate::agents::state::tests::state;
-use soyeht_protocol::{PaneMode, PromptOrigin};
+use crate::agents::state::tests::{active_prompt, state};
+use soyeht_protocol::{ConfigValue, PaneMode, PromptOrigin};
 
 fn offering(methods: Value) -> State {
     let mut state = state();
@@ -167,19 +167,6 @@ fn a_returned_prompt_that_waits_for_sign_in_gets_the_notice_once_and_no_second_r
     assert!(changes.messages.is_empty());
 }
 
-fn active_prompt(id: &str) -> soyeht_protocol::PromptItem {
-    soyeht_protocol::PromptItem {
-        prompt_id: id.into(),
-        text: "hello".into(),
-        origin: PromptOrigin::Human,
-        status: soyeht_protocol::PromptStatus::Active,
-        queued_at: "now".into(),
-        generation: Some(1),
-        attachments: None,
-        agent_message: None,
-    }
-}
-
 fn rpc_error(message: &str, data: Option<Value>) -> soyeht_acp::RpcError {
     soyeht_acp::RpcError {
         code: -32603,
@@ -291,4 +278,61 @@ fn rpc_errors_use_their_cause_in_prompt_auth_and_logout_responses() {
         "Signing out failed: Internal error: rate_limited"
     );
     crate::test_paths::remove_after(store, &directory);
+}
+
+/// The queued options of a new session that offers `model-old`, `model-new` and only a low effort,
+/// after one with the old model and a high effort was lost while `waiting` waited.
+fn requested_after_a_loss(waiting: &[(&str, &str)]) -> Vec<(String, ConfigValue)> {
+    let select = |id: &str, category: &str, values: &[&str]| {
+        let choices: Vec<_> = values
+            .iter()
+            .map(|value| json!({"value": value, "name": value}))
+            .collect();
+        json!({"id": id, "name": id, "category": category, "type": "select",
+            "currentValue": values[0], "options": choices})
+    };
+    let (store, directory) = crate::agents::state::tests::scratch_store();
+    let mut state = offering(json!([]));
+    state.session_id = Some("lost-session".into());
+    state.options = Options::from_response(&json!({"configOptions": [
+        select("model", "model", &["model-old", "model-new"]),
+        select("thought", "thought_level", &["high", "low"]),
+    ]}))
+    .unwrap();
+    for (key, value) in waiting {
+        let value = ConfigValue::V0((*value).into());
+        state.requested_options.insert((*key).into(), value);
+    }
+    let (mut saved, mut changes) = (pane(), Changes::default());
+    let reason = "session missing".into();
+    record_lost(&store, "now", &mut state, &saved, &mut changes, reason).unwrap();
+    let answer = json!({"sessionId": "fresh-session", "configOptions": [
+        select("model", "model", &["model-new", "model-old"]),
+        select("thought", "thought_level", &["low"]),
+    ]});
+    let opened = &Purpose::Open;
+    session_opened(
+        &store,
+        &mut state,
+        &mut saved,
+        opened,
+        &mut changes,
+        &answer,
+    )
+    .unwrap();
+    assert_eq!(state.phase, Phase::Ready);
+    crate::test_paths::remove_after(store, &directory);
+    state.requested_options.into_iter().collect()
+}
+
+#[test]
+fn a_new_session_is_asked_for_the_lost_ones_model_and_effort_when_it_offers_them() {
+    let model = |name: &str| vec![("model".to_owned(), ConfigValue::V0(name.into()))];
+    // The high effort is not offered: asking for it would hold the queue for ever.
+    assert_eq!(requested_after_a_loss(&[]), model("model-old"));
+    assert_eq!(
+        requested_after_a_loss(&[("model", "model-new")]),
+        model("model-new"),
+        "what the person asked last wins"
+    );
 }

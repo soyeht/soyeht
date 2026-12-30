@@ -8,11 +8,10 @@ use std::time::Instant;
 
 impl Workbench {
     pub(crate) fn toggle_menu(&mut self, menu: Menu, cx: &mut Context<Self>) {
-        let restore = self.menus.current().is_some_and(takes_window_focus);
         if self.menus.toggle(menu.clone(), Instant::now()) {
             // The popup of another control is measured again.
             crate::views::menus::control_forgotten(cx);
-            self.on_menu_changed(restore, cx);
+            self.on_menu_changed(true, cx);
             if self.menus.is_open(&menu) {
                 match &menu {
                     Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
@@ -27,15 +26,15 @@ impl Workbench {
                 if takes_window_focus(&menu) {
                     self.field_request = Some(self.focus.clone());
                 }
+                self.menu_focus = self.field_request.clone();
             }
             cx.notify();
         }
     }
 
     pub(crate) fn close_menu(&mut self, cx: &mut Context<Self>) {
-        let restore = self.menus.current().is_some_and(takes_window_focus);
         if self.menus.close() {
-            self.on_menu_changed(restore, cx);
+            self.on_menu_changed(true, cx);
             cx.notify();
         }
     }
@@ -88,12 +87,24 @@ impl Workbench {
             self.prefs.close();
             crate::cloud_form::forget_keys(self, cx);
         }
+        if !self.menus.is_open(&Menu::Inbox) {
+            self.inbox = None;
+        }
         if self.switch.as_ref().is_some_and(|draft| {
             !self
                 .menus
                 .is_open(&Menu::Harness(draft.choices.pane_id.clone()))
         }) {
             self.switch = None;
+        }
+        let hover = self
+            .menus
+            .current()
+            .filter(|menu| takes_window_focus(menu))
+            .map(|_| self.theme.palette().hover);
+        crate::views::menus::set_keyboard(hover, cx);
+        if restore {
+            self.menu_focus = None;
         }
         if restore && !self.menus.any_open() {
             self.focus_pane_or_window(cx);
@@ -108,11 +119,10 @@ impl Workbench {
             cx.notify();
             return;
         }
-        let held_keys = self.menus.current().is_some_and(takes_window_focus);
         if self.menus.dismiss(now) {
             self.on_menu_changed(false, cx);
             // What was clicked may take the keyboard; the next frame gives it back if nothing did.
-            self.sheet_holds_keys |= held_keys;
+            self.sheet_holds_keys = true;
             cx.notify();
         }
     }

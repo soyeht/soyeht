@@ -353,12 +353,7 @@ fn engine_feedback_is_durable_prioritized_deduplicated_and_enters_attention() {
     assert_eq!(before.len(), 1);
     assert_eq!(
         core.store.task("workspace-1", "WS-1").unwrap().unwrap().pr,
-        Some(TaskPullRequest {
-            url: "https://example.invalid/change/1".into(),
-            check_state: TaskCheckState::Conflict,
-            review_state: TaskReviewState::None,
-            head: Some("abc123".into()),
-        })
+        Some(conflicting_change())
     );
     core.task_revision_due.clear();
     core.advance_task_feedback().unwrap();
@@ -405,6 +400,38 @@ fn a_log_longer_than_the_prompt_room_keeps_its_last_lines_and_says_it_was_cut() 
     let text = message(&task(), &revision, 1).text;
     assert!(text.len() <= soyeht_protocol::limits::PROMPT_BYTES);
     assert!(text.contains(TRUNCATED) && text.ends_with("the real failure"));
+}
+
+/// What the task says of a change that conflicts and that nobody reviewed.
+fn conflicting_change() -> TaskPullRequest {
+    TaskPullRequest {
+        url: "https://example.invalid/change/1".into(),
+        check_state: TaskCheckState::Conflict,
+        review_state: TaskReviewState::None,
+        head: Some("abc123".into()),
+    }
+}
+
+#[test]
+fn closed_owner_pane_is_treated_as_no_pane_so_pr_updates_reach_the_task() {
+    let profile = FeedbackProfile::new();
+    let conflict = snapshot(
+        TaskCheckState::Conflict,
+        TaskReviewState::None,
+        "conflict-closed",
+    );
+    let mut core = feedback_core(&profile, vec![conflict]);
+    core.panes.get_mut("pane-1").unwrap().stored.closed = true;
+
+    core.advance_task_feedback().unwrap();
+    let updated = core.store.task("workspace-1", "WS-1").unwrap().unwrap();
+    assert_eq!(updated.pr, Some(conflicting_change()));
+    assert_eq!(updated.review_badge, Some(TaskReviewBadge::YourTurn));
+    assert!(
+        agents::attention(&core.store, "workspace-1")
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
