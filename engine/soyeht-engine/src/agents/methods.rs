@@ -634,6 +634,7 @@ impl Core {
         if state.harness_switch.is_some() {
             return Err(errors::pane_busy("Harness switch is still pending"));
         }
+        let mut draft_report = None;
         let result = match method {
             method::PANE_SESSION_RESET => return reset::session_reset(self, connection, params),
             method::PANE_QUEUE_REMOVE => {
@@ -654,11 +655,14 @@ impl Core {
             method::PANE_DRAFT => {
                 let active = errors::param_bool(params, "active")?;
                 let result = json!({"active":active});
-                if !state.report_draft(active, now_ms) {
+                let until = super::draft::next_until(self, connection, pane, active, now_ms);
+                if !state.set_draft_until(until, now_ms) {
                     // Nothing a client sees changes: no event, and nothing to store.
+                    super::draft::set_client_draft(self, connection, pane, active, now_ms);
                     super::draft::keep_deadline(self, pane, state.draft_until_ms)?;
                     return Ok(result);
                 }
+                draft_report = Some(active);
                 changes.events.push(queued(pane, &state, now_ms, None)?);
                 result
             }
@@ -685,15 +689,19 @@ impl Core {
                 return Err(errors::invalid("Agent method unavailable"));
             }
         };
-        Ok(self
-            .commit_agent(
-                saved,
-                state,
-                changes,
-                Some((connection, method, params)),
-                result,
-            )?
-            .result)
+        let mutation = self.commit_agent(
+            saved,
+            state,
+            changes,
+            Some((connection, method, params)),
+            result,
+        )?;
+        if let Some(active) = draft_report
+            && !mutation.repeated
+        {
+            super::draft::set_client_draft(self, connection, pane, active, now_ms);
+        }
+        Ok(mutation.result)
     }
 }
 

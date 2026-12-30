@@ -294,6 +294,7 @@ impl Core {
         let id = errors::param_str(params, "workspaceId")?;
         let layout: WorkspacePaneLayoutEnvelope = serde_json::from_value(params["layout"].clone())
             .map_err(|_| errors::invalid("Workspace pane layout is invalid"))?;
+        let mut workspace = workspace_for_action(&self.store, id, None)?;
         crate::workspace_layout::validate(
             id,
             &layout,
@@ -303,7 +304,6 @@ impl Core {
                 .map(|pane| pane.stored.pane.clone()),
         )
         .map_err(errors::invalid)?;
-        let mut workspace = workspace_for_action(&self.store, id, None)?;
         workspace.layout = serde_json::to_value(layout)
             .map_err(|_| errors::internal("Workspace pane layout serialization failed"))?;
         Ok(self

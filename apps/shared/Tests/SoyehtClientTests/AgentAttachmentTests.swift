@@ -392,6 +392,34 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
     #expect(staged.name == "reference.pdf")
     #expect(staged.source == .hostFile(file.standardizedFileURL.path))
   }
+
+  @Test func finderAliasResolvesItsTargetOrRefusesFoldersAndBrokenTargets() throws {
+    let target = try temporaryFile("real.txt", contents: Data("hello".utf8))
+    let dir = target.deletingLastPathComponent()
+    let alias = dir.appendingPathComponent("real-alias")
+    let bookmark = try target.bookmarkData(
+      options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+    try URL.writeBookmarkData(bookmark, to: alias)
+
+    let linked = try AgentAttachmentStaging.file(at: alias, linkHostFiles: true)
+    #expect(linked.name == "real-alias")
+    #expect(linked.source == .hostFile(target.standardizedFileURL.path))
+    let remote = try AgentAttachmentStaging.file(at: alias, linkHostFiles: false)
+    #expect(remote.source == .bytes(Data("hello".utf8)))
+
+    let folderAlias = dir.appendingPathComponent("folder-alias")
+    let folderBookmark = try dir.bookmarkData(
+      options: .suitableForBookmarkFile, includingResourceValuesForKeys: nil, relativeTo: nil)
+    try URL.writeBookmarkData(folderBookmark, to: folderAlias)
+    #expect(throws: AgentAttachmentRejection.folder(name: "folder-alias")) {
+      try AgentAttachmentStaging.file(at: folderAlias, linkHostFiles: true)
+    }
+
+    try FileManager.default.removeItem(at: target)
+    #expect(throws: AgentAttachmentRejection.unreadable(name: "real-alias")) {
+      try AgentAttachmentStaging.file(at: alias, linkHostFiles: true)
+    }
+  }
 #endif
 
 @MainActor @Test func droppedFilesAndImagesAttachButPaneDragsAreLeftAlone() async throws {
