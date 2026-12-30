@@ -283,3 +283,18 @@ fn refusal(side: MoveSide, reason: MoveRefusal, message: &str) -> errors::Error 
         },
     })
 }
+
+/// Applies move background jobs until none are running, up to two seconds.
+#[cfg(test)]
+pub(super) fn wait_for_moves(core: &mut Core) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        core.apply_background();
+        if !working(core) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    core.apply_background();
+    assert!(!working(core), "move background work did not finish");
+}

@@ -96,7 +96,7 @@ private func changed(_ ids: [String], _ trust: ProjectTrust) -> ProjectTrustChan
   replica.putOff("u")
   #expect(replica.promptedWorkspace(selected: "u", folder: nil) == nil)
   replica.requestReview("r")
-  #expect(replica.promptedWorkspace(selected: "u", folder: nil) == "r")
+  #expect(replica.promptedWorkspace(selected: "r", folder: nil) == "r")
   replica.requestReview("u")
   #expect(replica.needsDecision("u"))
 
@@ -459,4 +459,24 @@ private func server(
   let safe = ProjectTrustPresentation.languageServerHelp(server(.ready, safeMode: true))
   #expect(safe.hasPrefix("Language server: ready"))
   #expect(safe.hasSuffix(ClientPolicy.projectTrustRestrictedNote))
+}
+
+/// Two windows of an iPad share the client: each asks about its own workspace only.
+@MainActor @Test func aReviewOrAFailureOfAnotherWorkspaceDoesNotHideTheQuestion() async {
+  let client = undecidedClient(failing: refusal)
+  client.projectTrust.load([entry("a", .restricted), entry("c", .undecided)])
+
+  client.projectTrust.requestReview("a")
+  #expect(client.projectTrustSheet(selected: "a") == .question(workspaceId: "a"))
+  #expect(client.projectTrustSheet(selected: "c") == .question(workspaceId: "c"))
+  #expect(client.projectTrustSheet(selected: nil) == nil)
+
+  await client.setProjectTrust(workspaceId: "a", to: .trusted)
+  #expect(client.projectTrust.notice?.workspaceId == "a")
+  #expect(client.projectTrustSheet(selected: "c") == .question(workspaceId: "c"))
+
+  client.projectTrust.leave("c")
+  #expect(client.projectTrust.notice?.workspaceId == "a")
+  client.projectTrust.leave("a")
+  #expect(client.projectTrustSheet(selected: "a") == nil)
 }

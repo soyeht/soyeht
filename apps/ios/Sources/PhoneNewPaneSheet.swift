@@ -31,7 +31,7 @@ private struct PhoneAgentRoute: Hashable {}
 struct PhoneNewPaneSheet: View {
   let client: EngineClient
   /// The workspace the pane is for; its folder is where it starts. Nil starts from the
-  /// workspace on screen.
+  /// most recent workspace.
   let workspaceId: String?
   let created: (String) -> Void
   @Environment(\.dismiss) private var dismiss
@@ -215,10 +215,8 @@ struct PhoneNewPaneSheet: View {
     client.refreshHarnesses(rescan: true)
     form.keepOrChooseHarness(in: client.harnesses, preferredId: client.preferredHarnessId)
     guard form.directory.isEmpty else { return }
-    let target =
-      workspaceId ?? client.selectedPane?.workspaceId
     form.directory =
-      client.workspaces.first { $0.workspaceId == target }?.path
+      client.workspaces.first { $0.workspaceId == workspaceId }?.path
       ?? WorkspaceFolderPolicy.recent(workspaces: client.workspaces, panes: client.panes)
       .first?.path ?? ""
   }

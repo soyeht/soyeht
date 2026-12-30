@@ -30,7 +30,7 @@ pub struct Terminal {
 
 /// The supervisor carries the status in 32 signed bits; Windows has the high bit set in the code of
 /// a crash (0xC0000005) and shows the number unsigned. -1 is the supervisor's word for no status.
-fn shown_exit_code(code: i64) -> i64 {
+pub(super) fn shown_exit_code(code: i64) -> i64 {
     match i32::try_from(code) {
         Ok(code) if code != -1 => i64::from(code.cast_unsigned()),
         _ => code,
@@ -466,8 +466,8 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_panes::{Answering, core_with_agent, pty_spawn};
-    use soyeht_ptyd::wire::{Instance, Output, Response};
+    use crate::test_panes::{Answering, core_with_agent, ended_process, pty_spawn};
+    use soyeht_ptyd::wire::Response;
 
     fn empty_terminal(key: &str) -> Terminal {
         serde_json::from_value(json!({
@@ -488,28 +488,11 @@ mod tests {
             let (mut core, root) = core_with_agent(&[]);
             let terminals = &mut core.agents.get_mut("agent").unwrap().state.terminals;
             terminals.insert("t1".into(), empty_terminal("t1-key"));
-            core.link_supervisor(Box::new(Answering(move |request| {
-                let reply = match request {
-                    Request::Drain { from_seq, .. } => Response::Output(Output {
-                        from_seq,
-                        next_seq: from_seq,
-                        end_seq: from_seq,
-                        bytes: String::new(),
-                        gap: None,
-                        exited: true,
-                    }),
-                    Request::List => Response::Instances(vec![Instance {
-                        instance_id: "term-proc".into(),
-                        supervisor_id: "answering".into(),
-                        spawn: pty_spawn("t1-key"),
-                        pid: 9,
-                        closed: false,
-                        exit_code: wire_code,
-                    }]),
-                    _ => Response::Ok,
-                };
-                Ok(reply)
-            })));
+            core.link_supervisor(Box::new(Answering(ended_process(
+                "term-proc",
+                "t1-key",
+                wire_code,
+            ))));
             core.poll_agent_terminals("agent").unwrap();
             core.poll_agent_terminals("agent").unwrap();
             let terminal = &core.agents.agent("agent").state.terminals["t1"];
