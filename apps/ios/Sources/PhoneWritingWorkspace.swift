@@ -49,6 +49,7 @@ struct PhoneWritingWorkspace: View {
   @Bindable var client: EngineClient
   let workspaceId: String
   let initialPaneId: String
+  @Binding var paneToOpen: String?
 
   @State private var localState: PhoneWritingLocalState?
   @State private var showingNewText = false
@@ -65,11 +66,13 @@ struct PhoneWritingWorkspace: View {
 
   init(
     client: EngineClient, workspaceId: String, initialPaneId: String,
+    paneToOpen: Binding<String?> = .constant(nil),
     stateStore: PhoneWritingLocalStateStore = PhoneWritingLocalStateStore()
   ) {
     self.client = client
     self.workspaceId = workspaceId
     self.initialPaneId = initialPaneId
+    _paneToOpen = paneToOpen
     self.stateStore = stateStore
     engineId = client.engineId ?? "unpaired"
     _localState = State(
@@ -113,9 +116,12 @@ struct PhoneWritingWorkspace: View {
       .background(PhonePalette.canvas)
       .onAppear {
         reconcile(plan.localState)
+        openChosenPane(in: plan)
         client.reportPaneLayoutFailure(for: workspaceId)
       }
       .onChange(of: plan.localState) { _, reconciled in reconcile(reconciled) }
+      .onChange(of: paneToOpen) { _, _ in openChosenPane(in: plan) }
+      .onChange(of: plan.leaves.map(\.identity)) { _, _ in openChosenPane(in: plan) }
       .onChange(of: client.paneLayouts.failure) { _, _ in
         client.reportPaneLayoutFailure(for: workspaceId)
       }
@@ -278,6 +284,8 @@ struct PhoneWritingWorkspace: View {
   }
 
   private func apply(_ action: PhoneWritingStateAction, to plan: PhoneWritingLayoutPlan) {
+    // What the person does now counts more than a choice whose document is still loading.
+    paneToOpen = nil
     let updated = PhoneWritingMetrics.policy.applying(action, to: plan)
     localState = updated
     persist(updated)
@@ -290,6 +298,15 @@ struct PhoneWritingWorkspace: View {
     guard localState != state else { return }
     localState = state
     persist(state)
+  }
+
+  private func openChosenPane(in plan: PhoneWritingLayoutPlan) {
+    guard let paneId = paneToOpen, let opened = plan.opening(paneId: paneId) else { return }
+    if localState != opened.state {
+      localState = opened.state
+      if client.connected, opened.settled { persist(opened.state) }
+    }
+    if opened.settled { paneToOpen = nil }
   }
 
   private func persist(_ state: PhoneWritingLocalState) {

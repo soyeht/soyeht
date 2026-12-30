@@ -9,13 +9,20 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
   let client: EngineClient
   /// A pane a tapped notification asked for; shown once the Mac state has it.
   @Binding var requestedPaneId: String?
+  var homeSheetOpen = false
+  var dismissHomeSheets: () -> Void = {}
   /// Shown in the sidebar while the Mac state is not synchronized, and in place of the pane once
   /// the computer refused this device.
   @ViewBuilder let status: (PairedDeviceStatus) -> Status
   @ViewBuilder let options: () -> Options
 
   @Environment(\.horizontalSizeClass) private var sizeClass
+  @Environment(\.scenePhase) private var scenePhase
   @State private var selection: String?
+  @State private var paneToOpen: String?
+  @State private var reconcilingSelection = false
+  @State private var createdPaneId: String?
+  @State private var dismissCoversTick = 0
   @State private var columns = NavigationSplitViewVisibility.all
   @State private var action: PhoneWorkspaceAction?
   @FocusState private var sidebarFocused: Bool
@@ -24,6 +31,16 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
     PaneSidebarSection.sections(workspaces: client.workspaces, panes: client.panes)
   }
   private var fillsDetail: Bool { sizeClass == .regular }
+  private var selectedWorkspaceId: String? {
+    selection.flatMap { client.pane($0)?.workspaceId }
+  }
+  private var hasBlockingSheet: Bool {
+    if client.projectTrustSheet(selected: selectedWorkspaceId) != nil { return true }
+    switch action {
+    case .newPane, .newWorkspace, .avatar, .renameWorkspace: return true
+    case .closePane, .closeWorkspace, nil: return false
+    }
+  }
 
   var body: some View {
     let sections = sections
@@ -70,8 +87,23 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
     }
     .onChange(of: selection) { _, paneId in
       if paneId == nil { client.select(nil) }
+      if reconcilingSelection {
+        reconcilingSelection = false
+      } else {
+        paneToOpen = paneId.flatMap { client.pane($0)?.mode == .writing ? $0 : nil }
+      }
     }
+    .onChange(of: createdPaneId) { showRequestedPane() }
     .onChange(of: requestedPaneId) { showRequestedPane() }
+    .onChange(of: scenePhase) { _, phase in
+      if phase == .active { showRequestedPane() }
+    }
+    .onChange(of: homeSheetOpen) { _, open in
+      if !open { showRequestedPane() }
+    }
+    .onChange(of: hasBlockingSheet) { _, blocked in
+      if !blocked { showRequestedPane() }
+    }
     .onChange(of: fillsDetail) { reconcile(order, previous: order) }
     // The state arrives before the connection is declared up: a pane that closed while the
     // device was away is dropped here, once the list can be trusted again.
@@ -79,8 +111,21 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
       reconcile(order, previous: order)
       showRequestedPane()
     }
+    .environment(\.phoneDismissCoversTick, dismissCoversTick)
     .focusedSceneValue(\.phonePaneNavigation, navigation(order, sections: sections))
-    .phoneWorkspaceActions(client: client, action: $action, show: $requestedPaneId)
+    .phoneWorkspaceActions(
+      client: client,
+      selectedWorkspaceId: selectedWorkspaceId,
+      action: $action,
+      show: $createdPaneId
+    )
+    .onChange(of: selectedWorkspaceId) { left, _ in
+      if let left { client.projectTrust.leave(left) }
+    }
+    // One sheet at a time: the question waits until New Pane, Settings or the scanner has closed.
+    .projectTrustSheet(
+      client: client,
+      selectedWorkspaceId: action == nil && !homeSheetOpen ? selectedWorkspaceId : nil)
   }
 
   /// The restricted marker: shown while the pane's folder is undecided or restricted, and opens
@@ -128,7 +173,11 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
       )
       .id(pane.workspaceId)
     } else {
-      PhonePaneDetail(client: client, paneId: paneId, onReturnToList: returnToList).id(paneId)
+      PhonePaneDetail(
+        client: client, paneId: paneId, paneToOpen: $paneToOpen,
+        onReturnToList: returnToList, onOpenAvatar: { action = .avatar(workspaceId: $0) }
+      )
+      .id(paneId)
     }
   }
 
@@ -196,17 +245,36 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
   /// Shows the pane a notification or the new-pane sheet asked for once the list has it: a new one
   /// can come after the answer that names it, and one that closed meanwhile never comes.
   private func showRequestedPane() {
-    guard let pane = requestedPaneId, client.panes.contains(where: { $0.paneId == pane }) else {
+    if let pane = createdPaneId, client.panes.contains(where: { $0.paneId == pane }) {
+      showPane(pane)
+      createdPaneId = nil
+    }
+    guard scenePhase == .active,
+      let pane = requestedPaneId, client.panes.contains(where: { $0.paneId == pane })
+    else { return }
+    if homeSheetOpen {
+      dismissHomeSheets()
       return
     }
-    selection = pane
+    guard !hasBlockingSheet else { return }
+    dismissCoversTick &+= 1
+    showPane(pane)
     requestedPaneId = nil
   }
 
+  private func showPane(_ paneId: String) {
+    reconcilingSelection = false
+    selection = paneId
+    paneToOpen = client.pane(paneId)?.mode == .writing ? paneId : nil
+  }
+
   private func reconcile(_ order: PaneSidebarOrder, previous: PaneSidebarOrder) {
-    selection = order.reconciled(
+    let next = order.reconciled(
       selection, previous: previous, preferred: client.selectedPaneId, fillsDetail: fillsDetail,
       connected: client.connected)
+    guard next != selection else { return }
+    reconcilingSelection = true
+    selection = next
   }
 
   private func navigation(_ order: PaneSidebarOrder, sections: [PaneSidebarSection])
@@ -251,5 +319,16 @@ private struct PhonePaneRow: View {
     case .web: "globe"
     case .writing: "text.book.closed"
     }
+  }
+}
+
+private struct PhoneDismissCoversTickKey: EnvironmentKey {
+  static let defaultValue = 0
+}
+
+extension EnvironmentValues {
+  var phoneDismissCoversTick: Int {
+    get { self[PhoneDismissCoversTickKey.self] }
+    set { self[PhoneDismissCoversTickKey.self] = newValue }
   }
 }
