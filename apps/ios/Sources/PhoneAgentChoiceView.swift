@@ -39,8 +39,10 @@ struct PhoneAgentChoiceView: View {
         }
       }
     }
-    .task(id: form.harness) {
-      if selected?.available == true { client.refreshCatalogue(harness: form.harness) }
+    .task(id: form.availableHarness(in: client.harnesses)) {
+      if let harness = form.availableHarness(in: client.harnesses) {
+        client.refreshCatalogue(harness: harness)
+      }
     }
   }
 
