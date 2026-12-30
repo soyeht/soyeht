@@ -3,7 +3,7 @@
 //! cloud recognizer gives partial text: each listens to the whole turn and answers once, when the
 //! turn ends, as the Apple clients' cloud recognizer does.
 
-use crate::cloud::{CloudRequests, MAXIMUM_RECORDING_SECONDS, primary_language};
+use crate::cloud::{CloudRequests, CloudSpeechError, MAXIMUM_RECORDING_SECONDS, primary_language};
 use soyeht_platform::log;
 use soyeht_protocol::client_policy::{
     VOICE_BUFFERED_FINALIZE_MS_PER_AUDIO_SECOND, VOICE_CLOUD_DEADLINE_BASE_SECONDS,
@@ -15,11 +15,23 @@ use soyeht_voice::{
     System,
 };
 use soyeht_voice_models::{KOKORO_SAMPLE_RATE, Kokoro, SpeechModelError, Whisper};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the person is told when the recognizer's thread panics.
 const RECOGNIZER_PANICKED: &str = "The recognizer stopped unexpectedly.";
+const TURN_DROPPED: &str = "The turn was dropped.";
+const SENTENCE_DROPPED: &str = "The sentence is no longer wanted.";
+
+/// An empty clip: nothing the voice can pronounce is passed over in silence, not a failure.
+fn silence() -> SynthesizedSpeech {
+    SynthesizedSpeech {
+        samples: Vec::new(),
+        sample_rate: KOKORO_SAMPLE_RATE,
+        timings: Vec::new(),
+    }
+}
 
 /// What turns the audio of one turn into words: a model on this device, or a provider.
 pub(crate) trait Transcriber: Send + Sync {
@@ -30,7 +42,7 @@ pub(crate) trait Transcriber: Send + Sync {
         &self,
         audio: &[f32],
         session: &SpeechSession,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &Arc<AtomicBool>,
     ) -> Result<String, SpeechError>;
 }
 
@@ -45,11 +57,13 @@ impl Transcriber for LocalTranscriber {
         &self,
         audio: &[f32],
         session: &SpeechSession,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &Arc<AtomicBool>,
     ) -> Result<String, SpeechError> {
         let language = session.language.as_deref().and_then(primary_language);
         self.0
-            .transcribe(audio, language.as_deref(), cancelled)
+            .transcribe(audio, language.as_deref(), &|| {
+                cancelled.load(Ordering::Relaxed)
+            })
             .map_err(|error| {
                 // A turn that was cancelled is not a failure.
                 if error != SpeechModelError::Cancelled {
@@ -74,19 +88,29 @@ impl Transcriber for CloudTranscriber {
         &self,
         audio: &[f32],
         session: &SpeechSession,
-        cancelled: &dyn Fn() -> bool,
+        cancelled: &Arc<AtomicBool>,
     ) -> Result<String, SpeechError> {
-        // A request that has begun runs to its end (the runner cannot interrupt `curl`), but one
-        // that has not begun is not sent for a turn that was dropped.
-        if cancelled() {
-            return Err(SpeechError("The turn was dropped.".to_owned()));
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(SpeechError(TURN_DROPPED.to_owned()));
         }
-        self.0
-            .transcribe(audio, session.language.as_deref(), &session.vocabulary)
-            .map_err(|error| {
-                log::failure("voice.recognizer_failed", &error);
-                SpeechError(error.to_string())
-            })
+        let check = Arc::clone(cancelled);
+        let result = soyeht_process::with_cancel(
+            move || check.load(Ordering::Relaxed),
+            || {
+                self.0
+                    .transcribe(audio, session.language.as_deref(), &session.vocabulary)
+            },
+        );
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(SpeechError(TURN_DROPPED.to_owned()));
+        }
+        result.map_err(|error| {
+            if error == CloudSpeechError::Cancelled {
+                return SpeechError(TURN_DROPPED.to_owned());
+            }
+            log::failure("voice.recognizer_failed", &error);
+            SpeechError(error.to_string())
+        })
     }
 }
 
@@ -152,8 +176,7 @@ impl SpeechRecognizer for Turn {
     /// The loop's own wait, and for each second of the turn `bufferedFinalizeMsPerAudioSecond`: the
     /// model reads the turn at its end, a provider takes its upload (the policy assumes an uplink
     /// of 64 KiB/s). At most the deadline of a request; a turn that outlasts it is lost, and the
-    /// loop says so. The request that carries a turn already called lost goes on to its own
-    /// deadline: the runner has no way to stop `curl`.
+    /// loop says so.
     fn final_wait_ms(&self) -> Option<i64> {
         let seconds = self.heard as f64 / SAMPLE_RATE as f64;
         let wait = VOICE_FINALIZE_TIMEOUT_MS as f64
@@ -182,7 +205,7 @@ impl SpeechRecognizer for Turn {
                 // A panic in the model is a recognizer that failed, said as one: the turn would
                 // otherwise wait for its words until its deadline, and then say another reason.
                 let result = soyeht_platform::crash::caught(|| {
-                    engine.transcribe(&samples, &session, &|| !wanted())
+                    engine.transcribe(&samples, &session, &cancelled)
                 })
                 .unwrap_or_else(|panic| {
                     drop(panic);
@@ -233,8 +256,7 @@ impl SpeechSynthesizing for LocalVoice {
             .synthesize(sentence, &self.voice, self.speed, &|| cancel.is_cancelled())
         {
             Ok(samples) => samples,
-            // Nothing the voice can pronounce is passed over in silence, not a failure.
-            Err(SpeechModelError::NothingToSay) => Vec::new(),
+            Err(SpeechModelError::NothingToSay) => return Ok(silence()),
             Err(error) => {
                 if error != SpeechModelError::Cancelled {
                     log::failure("voice.synthesis_failed", &error);
@@ -258,27 +280,58 @@ pub(crate) struct CloudVoice {
     pub(crate) speed: f64,
 }
 
+impl CloudVoice {
+    fn synthesize_until(
+        &self,
+        sentence: &str,
+        cancelled: impl Fn() -> bool + 'static,
+    ) -> Result<SynthesizedSpeech, SpeechError> {
+        if cancelled() {
+            return Err(SpeechError(SENTENCE_DROPPED.to_owned()));
+        }
+        let check = Rc::new(cancelled);
+        let of_curl = Rc::clone(&check);
+        let spoken = soyeht_process::with_cancel(
+            move || of_curl(),
+            || {
+                self.requests
+                    .speak(sentence, self.voice.as_deref(), self.speed)
+            },
+        );
+        if check() {
+            return Err(SpeechError(SENTENCE_DROPPED.to_owned()));
+        }
+        let spoken = match spoken {
+            Ok(spoken) => spoken,
+            Err(CloudSpeechError::Cancelled) => {
+                return Err(SpeechError(SENTENCE_DROPPED.to_owned()));
+            }
+            Err(CloudSpeechError::EmptyText) => return Ok(silence()),
+            // Of a row of dots a provider makes no sound; of words, that is a failure.
+            Err(CloudSpeechError::NoAudio) if !sentence.contains(char::is_alphanumeric) => {
+                return Ok(silence());
+            }
+            Err(error) => {
+                log::failure("voice.synthesis_failed", &error);
+                return Err(SpeechError(error.to_string()));
+            }
+        };
+        Ok(SynthesizedSpeech {
+            samples: spoken.samples,
+            sample_rate: spoken.sample_rate,
+            timings: Vec::new(),
+        })
+    }
+}
+
 impl SpeechSynthesizing for CloudVoice {
     fn synthesize(
         &self,
         sentence: &str,
         cancel: &CancelToken,
     ) -> Result<SynthesizedSpeech, SpeechError> {
-        if cancel.is_cancelled() {
-            return Err(SpeechError("The sentence is no longer wanted.".to_owned()));
-        }
-        let spoken = self
-            .requests
-            .speak(sentence, self.voice.as_deref(), self.speed)
-            .map_err(|error| {
-                log::failure("voice.synthesis_failed", &error);
-                SpeechError(error.to_string())
-            })?;
-        Ok(SynthesizedSpeech {
-            samples: spoken.samples,
-            sample_rate: spoken.sample_rate,
-            timings: Vec::new(),
-        })
+        let check = cancel.clone();
+        self.synthesize_until(sentence, move || check.is_cancelled())
     }
 }
 
@@ -317,7 +370,7 @@ mod tests {
             &self,
             audio: &[f32],
             session: &SpeechSession,
-            _: &dyn Fn() -> bool,
+            _: &Arc<AtomicBool>,
         ) -> Result<String, SpeechError> {
             self.heard
                 .lock()
@@ -373,7 +426,7 @@ mod tests {
             &self,
             _: &[f32],
             _: &SpeechSession,
-            _: &dyn Fn() -> bool,
+            _: &Arc<AtomicBool>,
         ) -> Result<String, SpeechError> {
             panic!("a model panicked");
         }
@@ -468,5 +521,122 @@ mod tests {
         assert_eq!(wait(recognizer.as_ref()), 3_000 + 10 * 500);
         recognizer.feed(&vec![0.0; SAMPLE_RATE * 400]);
         assert_eq!(wait(recognizer.as_ref()), 120_000);
+    }
+
+    fn cloud_requests(
+        base_url: &str,
+        transport: Arc<dyn crate::cloud::Transport>,
+    ) -> CloudRequests {
+        let configuration: crate::cloud::CloudSpeechConfiguration =
+            serde_json::from_value(serde_json::json!({
+                "id": "cloud.example",
+                "name": "Example",
+                "baseURL": base_url,
+                "requiresKey": false,
+                "transcriptionModel": "listen-1",
+                "speechModel": "speak-1",
+                "voices": ["river"],
+            }))
+            .unwrap();
+        CloudRequests {
+            configuration,
+            vault: Arc::new(crate::vault::memory::MemoryKeyVault::default()),
+            transport,
+        }
+    }
+
+    /// Accepts one connection, signals `connected`, and holds the socket open until `release` fires.
+    fn stalling_server() -> (
+        String,
+        Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/v1",
+            listener.local_addr().unwrap().port()
+        );
+        let (seen_tx, seen_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let handle = std::thread::spawn(move || {
+            let (_stream, _) = listener.accept().unwrap();
+            seen_tx.send(()).unwrap();
+            // ignored: the server exits once released or timed out.
+            let _ = release_rx.recv_timeout(Duration::from_secs(30));
+        });
+        (url, seen_rx, release_tx, handle)
+    }
+
+    /// What `run` answers when it is cancelled while the server at the address it is given holds
+    /// its request.
+    fn answer_when_cancelled<T: Send + 'static>(
+        run: impl FnOnce(&str, Arc<AtomicBool>) -> T + Send + 'static,
+    ) -> T {
+        let (url, connected, release, server) = stalling_server();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&cancelled);
+        let (done_tx, done_rx) = channel();
+        let worker = std::thread::spawn(move || done_tx.send(run(&url, seen)).unwrap());
+        connected.recv_timeout(Duration::from_secs(10)).unwrap();
+        cancelled.store(true, Ordering::Relaxed);
+        let answer = done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        // ignored: the server thread may have already exited.
+        let _ = release.send(());
+        worker.join().unwrap();
+        server.join().unwrap();
+        answer
+    }
+
+    #[test]
+    fn cancelling_a_cloud_voice_or_recognizer_mid_request_stops_curl_promptly() {
+        let folder =
+            std::env::temp_dir().join(format!("soyeht-voice-cancel-test-{}", std::process::id()));
+        let transport = Arc::new(crate::cloud::CurlTransport::new(folder.clone()));
+        let curl = transport.clone();
+        let spoken = answer_when_cancelled(move |url, cancelled| {
+            let voice = CloudVoice {
+                requests: cloud_requests(url, curl),
+                voice: None,
+                speed: 1.0,
+            };
+            voice.synthesize_until("Hello there.", move || cancelled.load(Ordering::Relaxed))
+        });
+        assert_eq!(spoken.err(), Some(SpeechError(SENTENCE_DROPPED.to_owned())));
+        let heard = answer_when_cancelled(move |url, cancelled| {
+            CloudTranscriber(cloud_requests(url, transport)).transcribe(
+                &[0.1; 160],
+                &SpeechSession::default(),
+                &cancelled,
+            )
+        });
+        assert_eq!(heard, Err(SpeechError(TURN_DROPPED.to_owned())));
+        drop(std::fs::remove_dir_all(folder));
+    }
+
+    #[test]
+    fn a_cloud_voice_with_nothing_to_pronounce_is_silent_and_words_without_sound_are_a_failure() {
+        let transport = Arc::new(crate::cloud::fake::Fake::answering(
+            200,
+            &crate::wav::encode(&[], 24_000),
+        ));
+        let voice = CloudVoice {
+            requests: cloud_requests("http://localhost:8880/v1", transport.clone()),
+            voice: None,
+            speed: 1.0,
+        };
+        let blank = voice.synthesize("  \n ", &CancelToken::default()).unwrap();
+        assert!(blank.samples.is_empty() && blank.timings.is_empty());
+        assert_eq!(blank.sample_rate, KOKORO_SAMPLE_RATE);
+        assert!(transport.seen.lock().unwrap().is_empty());
+
+        let dots = voice.synthesize("...", &CancelToken::default()).unwrap();
+        assert!(dots.samples.is_empty());
+        let words = voice.synthesize("Hello.", &CancelToken::default());
+        assert_eq!(
+            words.err(),
+            Some(SpeechError(CloudSpeechError::NoAudio.to_string()))
+        );
+        assert_eq!(transport.seen.lock().unwrap().len(), 2);
     }
 }

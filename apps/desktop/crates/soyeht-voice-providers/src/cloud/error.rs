@@ -17,6 +17,10 @@ pub enum CloudSpeechError {
     ResponseTooLarge,
     /// The provider did not finish answering within the deadline of the request.
     TimedOut,
+    /// The caller asked to stop the request before it finished.
+    Cancelled,
+    /// The recording could not be written to disk to send it.
+    UploadWrite,
     /// The provider could not be reached.
     Unreachable,
     BadResponse,
@@ -40,6 +44,8 @@ impl CloudSpeechError {
             Self::Redirected => "redirected",
             Self::ResponseTooLarge => "response_too_large",
             Self::TimedOut => "timed_out",
+            Self::Cancelled => "cancelled",
+            Self::UploadWrite => "upload_write",
             Self::Unreachable => "unreachable",
             Self::BadResponse => "bad_response",
             Self::NotOffered => "not_offered",
@@ -69,6 +75,10 @@ impl fmt::Display for CloudSpeechError {
             ),
             Self::ResponseTooLarge => formatter.write_str("The provider's answer is too large."),
             Self::TimedOut => formatter.write_str("The provider did not answer in time."),
+            Self::Cancelled => formatter.write_str("The request was cancelled."),
+            Self::UploadWrite => formatter.write_str(
+                "The recording could not be saved to send it. Check that the disk has free space.",
+            ),
             Self::Unreachable => formatter.write_str("The provider could not be reached."),
             Self::BadResponse => formatter.write_str("The provider's answer could not be read."),
             Self::NotOffered => formatter.write_str("This provider does not offer that."),
