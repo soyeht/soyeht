@@ -90,25 +90,32 @@ final class PhoneModel {
     let pairing = PairingSession()
     self.pairing = pairing
     pairTask = Task {
-      defer { pairTask = nil }
+      defer {
+        if self.pairing === pairing {
+          self.pairing = nil
+          pairTask = nil
+        }
+      }
       do {
         let paired = try await pairing.pair(uri, deviceName: UIDevice.current.name)
+        guard self.pairing === pairing else { return }
         try CredentialVault.save(paired)
         client?.stop()
         credential = paired
         requestedPaneId = nil
         client = EngineClient(credential: paired)
         watch.attach(client)
-        self.pairing = nil
         client?.start()
-      } catch is CancellationError { self.pairing = nil } catch {
-        self.pairing = nil
-        problem = error.localizedDescription
+      } catch is CancellationError {
+        // ignored: cancellation already cleared the pairing state.
+      } catch {
+        if self.pairing === pairing { problem = error.localizedDescription }
       }
     }
   }
   func cancelPairing() {
     pairTask?.cancel()
+    pairTask = nil
     pairing?.cancel()
     pairing = nil
   }
