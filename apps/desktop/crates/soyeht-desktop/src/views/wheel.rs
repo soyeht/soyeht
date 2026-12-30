@@ -27,6 +27,29 @@ pub trait PaneScroll: StatefulInteractiveElement + Styled + Sized {
             })
     }
 
+    /// Scrolls both ways with `scroll` inside another vertical scroller: keeps sideways turns,
+    /// and keeps vertical turns while `scroll` still had room in the turn's direction before this
+    /// turn; at an end (or when it does not overflow vertically) a vertical turn goes on to what
+    /// holds it.
+    fn pane_scroll_inner(self, scroll: &ScrollHandle) -> Self {
+        let handle = scroll.clone();
+        // GPUI's own scroll handler moves `handle` before this listener runs, so remember where
+        // the scroller stood before the turn to tell whether this turn still had room to move it.
+        let before = std::cell::Cell::new(f32::from(scroll.offset().y));
+        self.overflow_scroll()
+            .track_scroll(scroll)
+            .on_scroll_wheel(move |event, _, cx| {
+                let was = before.replace(f32::from(handle.offset().y));
+                let delta = event.delta.pixel_delta(px(1.0));
+                let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+                let keep =
+                    !turns_down(dx, dy) || can_scroll_y(dy, was, f32::from(handle.max_offset().y));
+                if keep {
+                    cx.stop_propagation();
+                }
+            })
+    }
+
     /// Scrolls sideways, and keeps every turn for itself (a vertical wheel moves it sideways).
     fn pane_scroll_x(self) -> Self {
         self.overflow_x_scroll().on_scroll_wheel(keep_every_wheel)
@@ -34,6 +57,15 @@ pub trait PaneScroll: StatefulInteractiveElement + Styled + Sized {
 }
 
 impl<T: StatefulInteractiveElement + Styled> PaneScroll for T {}
+
+/// How far from an end a scroller must be before a turn in that direction still moves it.
+const EDGE_SLACK: f32 = 0.5;
+
+/// Whether a vertical scroller at `offset_y` (in `[-max_y, 0]`) still has room in `delta_y`'s
+/// direction.
+fn can_scroll_y(delta_y: f32, offset_y: f32, max_y: f32) -> bool {
+    (delta_y < 0.0 && offset_y + max_y > EDGE_SLACK) || (delta_y > 0.0 && offset_y < -EDGE_SLACK)
+}
 
 /// Whether a turn of the wheel is down or up rather than sideways: the one a scroller that only
 /// moves down uses.
@@ -62,7 +94,7 @@ pub fn keep_every_wheel(_: &ScrollWheelEvent, _: &mut Window, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::turns_down;
+    use super::{can_scroll_y, turns_down};
 
     #[test]
     fn a_scroller_that_moves_down_keeps_the_turns_down_and_lets_the_sideways_ones_go_on() {
@@ -72,5 +104,21 @@ mod tests {
         assert!(turns_down(0.0, 0.0));
         assert!(!turns_down(12.0, 0.0));
         assert!(!turns_down(-12.0, 3.0));
+    }
+
+    #[test]
+    fn an_inner_scroller_keeps_vertical_turns_only_while_it_has_room_in_that_direction() {
+        // Non-overflowing: never keeps.
+        assert!(!can_scroll_y(-12.0, 0.0, 0.0));
+        assert!(!can_scroll_y(12.0, 0.0, 0.0));
+        // At top with overflow below: keeps down, passes up.
+        assert!(can_scroll_y(-12.0, 0.0, 80.0));
+        assert!(!can_scroll_y(12.0, 0.0, 80.0));
+        // Middle: keeps both.
+        assert!(can_scroll_y(-12.0, -40.0, 80.0));
+        assert!(can_scroll_y(12.0, -40.0, 80.0));
+        // At bottom: passes down, keeps up.
+        assert!(!can_scroll_y(-12.0, -80.0, 80.0));
+        assert!(can_scroll_y(12.0, -80.0, 80.0));
     }
 }

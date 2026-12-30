@@ -4,12 +4,17 @@
 use super::*;
 use crate::{
     outbox,
+    ports::{StorePort, testing::FixedClock},
     terminal_harness::TerminalHarnessSession,
-    test_panes::{as_agent, core_with_workspace, insert_agent_pane, insert_terminal_pane},
+    test_panes::{
+        as_agent, core_with_workspace, handshaken_connection, insert_agent_pane,
+        insert_terminal_pane,
+    },
 };
 use serde_json::json;
 use soyeht_protocol::{ErrorKind, TerminalHarness, method};
-use soyeht_store::terminal_messages::TerminalMessageState;
+use soyeht_store::terminal_messages::{StateChange, TerminalMessageState};
+use std::sync::Arc;
 
 const WORKSPACE: &str = "workspace-1";
 
@@ -82,6 +87,30 @@ impl Rig {
         let sender = self.sender.clone();
         let error = self.send(&sender, target, text).unwrap_err();
         (errors::kind(&error), error.to_string())
+    }
+
+    /// Moves the message `id` from one state to the next, as the engine does.
+    fn moves(
+        &mut self,
+        id: &str,
+        from: TerminalMessageState,
+        to: TerminalMessageState,
+        at_ms: i64,
+    ) {
+        let step = StateChange {
+            from,
+            to,
+            at_ms,
+            reason: None,
+            input_key: None,
+        };
+        let key = format!("{id}-{at_ms}");
+        StorePort::mutate(&mut self.core.store, "test", &key, "x", |tx| {
+            assert!(terminal_messages::set_state_in(tx, id, &step)?);
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+        on_state_changed(&mut self.core, id);
     }
 
     fn waiting(&self) -> usize {
@@ -493,5 +522,122 @@ async fn the_message_past_a_bound_is_refused_with_the_count_and_an_expired_one_m
     }
     assert_eq!(rig.waiting(), limits::TERMINAL_MESSAGES_PENDING);
     refused(&mut rig, "50 messages already wait");
+    rig.finish();
+}
+
+#[tokio::test]
+async fn engine_notes_to_a_terminal_pane_are_bounded_and_keep_peer_messages_visible() {
+    let mut rig = Rig::new();
+    let builder = rig.terminal("Builder", true);
+    let builder_conn = {
+        let (tx, rx) = outbox::channel();
+        rig._outboxes.push(rx);
+        as_agent(&mut rig.core, &builder, tx)
+    };
+    let (human, rx) = handshaken_connection(&mut rig.core);
+    rig._outboxes.push(rx);
+
+    let mut now = 1_000_000_i64;
+    // Each message the person dismisses leaves the sender a note.
+    let mut leave_notes = |rig: &mut Rig, count: usize| {
+        for at in 0..count {
+            if at % limits::AGENT_MESSAGES_PER_WINDOW == 0 {
+                now += limits::AGENT_MESSAGE_WINDOW_SEC as i64 * 1_000 + 1_000;
+                rig.core.clock = Arc::new(FixedClock(now));
+            }
+            let sent = rig
+                .send(&builder_conn, json!({"targetName":"Reviews"}), "ping")
+                .unwrap();
+            let id = sent.message_id.unwrap();
+            let params = json!({
+                "paneId": "Reviews-pane", "messageId": id, "idempotencyKey": format!("d-{id}"),
+            });
+            let dismiss = (human.as_str(), method::PANE_MESSAGE_DISMISS, &params);
+            request(&mut rig.core, dismiss).unwrap();
+        }
+    };
+    leave_notes(&mut rig, limits::TERMINAL_MESSAGES_PENDING + 5);
+
+    let sender = rig.sender.clone();
+    let peer = rig
+        .send(&sender, json!({"targetPaneId": builder}), "real message")
+        .unwrap();
+    let open_notes = terminal_messages::non_final(&rig.core.store)
+        .unwrap()
+        .into_iter()
+        .filter(|m| m.accepted.recipient.pane_id == builder && m.accepted.source.is_none())
+        .count();
+    assert!(
+        open_notes <= limits::TERMINAL_MESSAGES_PER_SENDER,
+        "expected bounded notes, got {open_notes}"
+    );
+
+    let mut panes = vec![json!({"paneId": builder})];
+    snapshot_panes(&rig.core, &mut panes).unwrap();
+    let items = panes[0]["terminalMessages"].as_array().unwrap();
+    let peer_id = peer.message_id.as_deref().unwrap();
+    assert!(
+        items.iter().any(|item| item["messageId"] == peer_id),
+        "peer message {peer_id} pushed out of strip"
+    );
+
+    // A `needs_you` note is never dropped to make room for newer notes.
+    let kept = terminal_messages::queue_heads(&rig.core.store, &builder)
+        .unwrap()
+        .into_iter()
+        .find(|m| m.accepted.source.is_none())
+        .unwrap();
+    let kept_id = kept.accepted.id.clone();
+    let (queued, needs_you) = (TerminalMessageState::Queued, TerminalMessageState::NeedsYou);
+    rig.moves(&kept_id, queued, needs_you, 1_000_000);
+    leave_notes(&mut rig, limits::TERMINAL_MESSAGES_PER_SENDER + 2);
+    let still = terminal_messages::by_id(&rig.core.store, &kept_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(still.state, TerminalMessageState::NeedsYou);
+    rig.finish();
+}
+
+#[tokio::test]
+async fn soyeht_started_harness_without_turn_hooks_reports_h5_reason() {
+    let mut rig = Rig::new();
+    let mut session = TerminalHarnessSession::for_test("Reviews-key", 1, "session");
+    let old_id = session.harness.id().unwrap().to_owned();
+    let raw = serde_json::to_string(&session.harness)
+        .unwrap()
+        .replace(&old_id, "registry.opencode");
+    session.harness = serde_json::from_str(&raw).unwrap();
+    let id = session.harness.id().unwrap().to_owned();
+    assert_eq!(id, "registry.opencode");
+    assert!(!terminal_harness::tells_turns(&id));
+    let running = rig.core.panes.get_mut("Reviews-pane").unwrap();
+    running.stored.pane.terminal_harness.as_mut().unwrap().id = id;
+    rig.core
+        .terminal_harnesses
+        .insert("Reviews-pane".into(), session);
+
+    let pane = &rig.core.panes["Reviews-pane"].stored.pane;
+    assert_eq!(held(&rig.core, pane), Some(AgentMessageReason::ByHand));
+    rig.finish();
+}
+
+#[tokio::test]
+async fn queued_message_reverted_from_typing_after_escalate_deadline_still_escalates_once() {
+    let mut rig = Rig::new();
+    let sent = rig.message_reviews("stuck").unwrap();
+    let id = sent.prompt_id;
+    let escalate_ms = limits::TERMINAL_ESCALATE_SEC as i64 * 1_000;
+    let (queued, typing) = (TerminalMessageState::Queued, TerminalMessageState::Typing);
+    // The typing starts just before the note is due and gives up just after it; the second time
+    // the sender was told already.
+    for (began, gave_up) in [(-500, 500), (5_000, 6_000)] {
+        for (from, to, late) in [(queued, typing, began), (typing, queued, gave_up)] {
+            let at_ms = 1_000_000 + escalate_ms + late;
+            rig.core.clock = Arc::new(FixedClock(at_ms));
+            rig.moves(&id, from, to, at_ms);
+        }
+        advance(&mut rig.core).unwrap();
+        assert_eq!(rig.queued("sender"), 1);
+    }
     rig.finish();
 }

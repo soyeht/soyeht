@@ -616,7 +616,9 @@ string, the values of W1).
 recipient's name, the id and the reason ("m:F8C1 to NAME was not delivered: the pane closed"; for H4 "may not
 have been delivered"), never the body. To an agent pane it is a prompt of the origin automatic; to a terminal
 sender it is a message of its inbox under the header `[Soyeht → NAME · m:ID]` with an id of its own. A note
-counts for neither the rate nor the bound, and no note is written about a note.
+counts for neither the rate nor the bound, and no note is written about a note. A terminal pane holds at
+most `terminalMessagesPerSender` open notes; when another arrives, the oldest `queued` note expires to make
+room, or the new note is dropped when none is `queued`.
 
 ## 11. What the person sees
 

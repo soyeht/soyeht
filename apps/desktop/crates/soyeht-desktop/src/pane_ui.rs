@@ -45,6 +45,16 @@ pub(crate) struct PaneUi {
     pub staged: Option<Staged>,
     /// The composer's "/" list: which row is chosen and which query it was closed for.
     pub slash: slash::List,
+    /// The vertical scroll of the composer's "/" list.
+    pub slash_scroll: ScrollHandle,
+    /// The row last scrolled into view in the "/" list.
+    pub slash_scrolled: Option<usize>,
+    /// The top of the composer card in window coordinates, for sizing the "/" list above it.
+    pub composer_top: Option<f32>,
+    /// The vertical scroll of the pane's permission card body.
+    pub permission_scroll: ScrollHandle,
+    /// The id of the permission request last drawn, and the scroll of each of its wells.
+    pub permission_wells: (String, HashMap<String, ScrollHandle>),
     /// The loop panel the pane is editing.
     pub loop_form: Option<LoopForm>,
     /// When the composer's draft was last announced to the engine.
@@ -403,6 +413,11 @@ mod tests {
             },
             staged: Some(Staged::default()),
             slash: slash::List::default(),
+            slash_scroll: ScrollHandle::new(),
+            slash_scrolled: Some(0),
+            composer_top: Some(200.0),
+            permission_scroll: ScrollHandle::new(),
+            permission_wells: Default::default(),
             loop_form: None,
             draft_beat: DraftBeat::default(),
             open: {
