@@ -38,10 +38,13 @@ impl Service {
             .strip_prefix(&root)
             .map(Path::to_path_buf)
             .map_err(|_| Error::InvalidRepository)?;
-        let Some(baseline) = self.commands.head_file(&git, &root, &path)? else {
+        let Some(commit) = self.commands.head_commit(&git, &root)? else {
             return diff::build(current, "", vec![]);
         };
-        let blame = parse_blame(&self.commands.blame(&git, &root, &path)?)?;
+        let Some(baseline) = self.commands.head_file(&git, &root, &commit, &path)? else {
+            return diff::build(current, "", vec![]);
+        };
+        let blame = parse_blame(&self.commands.blame(&git, &root, &commit, &path)?)?;
         diff::build(current, &baseline, blame)
     }
 
@@ -195,7 +198,7 @@ mod tests {
         process::Command,
         sync::{
             Mutex,
-            atomic::{AtomicUsize, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         },
     };
 
@@ -216,13 +219,26 @@ mod tests {
             Ok(self.root.clone())
         }
 
-        fn head_file(&self, _: &Probe, _: &Path, path: &Path) -> Result<Option<String>> {
+        fn head_commit(&self, _: &Probe, _: &Path) -> Result<Option<String>> {
+            self.calls.lock().unwrap().push_back("commit");
+            Ok(Some("a".repeat(40)))
+        }
+
+        fn head_file(
+            &self,
+            _: &Probe,
+            _: &Path,
+            commit: &str,
+            path: &Path,
+        ) -> Result<Option<String>> {
+            assert_eq!(commit, "a".repeat(40));
             assert_eq!(path, Path::new("nested/src/lib.rs"));
             self.calls.lock().unwrap().push_back("head");
             Ok(self.baseline.clone())
         }
 
-        fn blame(&self, _: &Probe, _: &Path, path: &Path) -> Result<String> {
+        fn blame(&self, _: &Probe, _: &Path, commit: &str, path: &Path) -> Result<String> {
+            assert_eq!(commit, "a".repeat(40));
             assert_eq!(path, Path::new("nested/src/lib.rs"));
             self.calls.lock().unwrap().push_back("blame");
             Ok(self.blame.clone())
@@ -279,11 +295,15 @@ mod tests {
                 Ok(workspace.to_path_buf())
             }
 
-            fn head_file(&self, _: &Probe, _: &Path, _: &Path) -> Result<Option<String>> {
+            fn head_commit(&self, _: &Probe, _: &Path) -> Result<Option<String>> {
                 Ok(None)
             }
 
-            fn blame(&self, _: &Probe, _: &Path, _: &Path) -> Result<String> {
+            fn head_file(&self, _: &Probe, _: &Path, _: &str, _: &Path) -> Result<Option<String>> {
+                Ok(None)
+            }
+
+            fn blame(&self, _: &Probe, _: &Path, _: &str, _: &Path) -> Result<String> {
                 Ok(String::new())
             }
         }
@@ -490,6 +510,86 @@ mod tests {
         assert_eq!(blame[0].summary, "1 2");
     }
 
+    #[test]
+    fn inspect_head_move_keeps_baseline_and_blame_on_the_same_commit() {
+        struct MovingHead {
+            inner: SystemGit,
+            root: PathBuf,
+            branch: &'static str,
+            moved: AtomicBool,
+        }
+
+        impl CommandPort for MovingHead {
+            fn probe(&self) -> Probe {
+                self.inner.probe()
+            }
+
+            fn repository_root(&self, git: &Probe, workspace: &Path) -> Result<PathBuf> {
+                self.inner.repository_root(git, workspace)
+            }
+
+            fn head_commit(&self, git: &Probe, repository: &Path) -> Result<Option<String>> {
+                self.inner.head_commit(git, repository)
+            }
+
+            fn head_file(
+                &self,
+                git: &Probe,
+                repository: &Path,
+                commit: &str,
+                path: &Path,
+            ) -> Result<Option<String>> {
+                self.inner.head_file(git, repository, commit, path)
+            }
+
+            fn blame(
+                &self,
+                git: &Probe,
+                repository: &Path,
+                commit: &str,
+                path: &Path,
+            ) -> Result<String> {
+                if !self.moved.swap(true, Ordering::SeqCst) {
+                    command(&self.root, &["checkout", "-q", self.branch]);
+                }
+                self.inner.blame(git, repository, commit, path)
+            }
+        }
+
+        let root = temporary("head-move");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+        commit_baseline(&root);
+        command(&root, &["checkout", "-q", "-b", "other"]);
+        fs::write(root.join("a.txt"), "other\nlines\n").unwrap();
+        command(&root, &["add", "a.txt"]);
+        commit_as(&root, "Other", "moved");
+        command(&root, &["checkout", "-q", "-"]);
+        command(&root, &["checkout", "-q", "-b", "removed"]);
+        command(&root, &["rm", "-q", "a.txt"]);
+        commit_as(&root, "Other", "removed");
+        command(&root, &["checkout", "-q", "-"]);
+
+        for branch in ["other", "removed"] {
+            let service = Service::new(Box::new(MovingHead {
+                inner: SystemGit(Probe::system),
+                root: root.clone(),
+                branch,
+                moved: AtomicBool::new(false),
+            }));
+            let diff = service
+                .inspect(&root, Path::new("a.txt"), "one\nchanged\n")
+                .unwrap();
+            assert_eq!(diff.blame.len(), 1, "{branch}");
+            assert_eq!(diff.blame[0].line, 0, "{branch}");
+            assert_eq!(diff.blame[0].author, "Writer", "{branch}");
+            assert_eq!(diff.blame[0].summary, "baseline", "{branch}");
+            command(&root, &["checkout", "-q", "-"]);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     fn blame_fixture() -> String {
         format!(
             "{} 1 1 1\nauthor Writer\nsummary baseline\nfilename nested/src/lib.rs\n\tone\n{} 2 2 1\nauthor Writer\nsummary baseline\nfilename nested/src/lib.rs\n\ttwo\n",
@@ -506,18 +606,13 @@ mod tests {
     fn commit_baseline(root: &Path) {
         command(root, &["init", "-q"]);
         command(root, &["add", "."]);
-        command(
-            root,
-            &[
-                "-c",
-                "user.name=Writer",
-                "-c",
-                "user.email=writer@example.invalid",
-                "commit",
-                "-qm",
-                "baseline",
-            ],
-        );
+        commit_as(root, "Writer", "baseline");
+    }
+
+    fn commit_as(root: &Path, author: &str, message: &str) {
+        let name = format!("user.name={author}");
+        let email = format!("user.email={author}@example.invalid");
+        command(root, &["-c", &name, "-c", &email, "commit", "-qm", message]);
     }
 
     fn command(root: &Path, args: &[&str]) {

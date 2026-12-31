@@ -470,6 +470,29 @@ private func statusValue(_ state: PowerState, asked: Bool) -> JsonValue {
   #expect(wish == false)
 }
 
+@MainActor @Test func aSetOvertakenByASettingsChangedOffDoesNotRestoreOnOrArmTheHelper() async {
+  let (client, service) = clientWithHelper(.notRegistered)
+  client.power.apply(state(.off, asked: false))
+  client.requestStub = { _, params in
+    for (id, wish) in [("1", true), ("2", false)] {
+      client.applySettingsChanged(
+        SettingsChangedEvent(
+          eventId: id, at: "2026-12-18T00:00:00Z", key: Setting.powerKeepAwake,
+          value: .bool(wish)))
+    }
+    return .object(["key": params["key"], "value": params["value"]])
+  }
+
+  _ = await client.power.setKeepAwake(true, through: client)
+
+  #expect(client.power.status?.keepAwake == false)
+  #expect(!client.power.presentation(connected: true).isAsked)
+
+  client.power.apply(state(.needs_approval))
+  await settle(client)
+  #expect(service.registered == 0)
+}
+
 @MainActor @Test func aConnectionThatWentAwayDuringASetIsNotShownAsARefusal() async {
   let client = EngineClient(socket: "/tmp/power-replica.sock")
   // Connected, so `mutation` does not wait through the reconnect delays for a link that is up.

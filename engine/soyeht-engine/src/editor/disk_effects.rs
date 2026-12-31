@@ -73,6 +73,7 @@ pub(super) struct Snapshot {
     author: Option<FileAuthor>,
     /// The folder of the workspace, which may be closed, and so gone from the store, by then.
     workspace_root: PathBuf,
+    save_generation: i64,
 }
 
 /// The inputs of one disk job, copied under the lock. It reaches the disk and nothing else.
@@ -98,6 +99,7 @@ impl DiskJob {
         file: &EditorFile,
         effect: Effect,
         recreate: bool,
+        save_generation: i64,
     ) -> Option<(Self, Snapshot)> {
         let draft = match effect {
             Effect::Save if file.conflict_text.is_none() => Some(file.draft_text.clone()?),
@@ -110,6 +112,7 @@ impl DiskJob {
             basis: Basis::of(file),
             author: file.draft_author.clone(),
             workspace_root: workspace_root.clone(),
+            save_generation,
         };
         let job = Self {
             files,
@@ -285,9 +288,16 @@ impl Core {
         effect: Effect,
     ) -> Result<Option<(DiskJob, Snapshot)>> {
         let recreate = effect == Effect::Save && self.editor.take_recreate(file_id);
+        let save_generation = self.editor.save_generation(file_id);
         let workspace_id = self.editor.stored(file_id)?.workspace_id.clone();
         let root = self.workspace_root(&workspace_id)?;
-        self.disk_job_for(root, self.editor.stored(file_id)?, effect, recreate)
+        self.disk_job_for(
+            root,
+            self.editor.stored(file_id)?,
+            effect,
+            recreate,
+            save_generation,
+        )
     }
 
     /// The folder of workspace `id`. The disk watch makes a job for every open file four times a
@@ -307,6 +317,7 @@ impl Core {
         file: &EditorFile,
         effect: Effect,
         recreate: bool,
+        save_generation: i64,
     ) -> Result<Option<(DiskJob, Snapshot)>> {
         Ok(DiskJob::new(
             Arc::clone(&self.editor.files),
@@ -314,6 +325,7 @@ impl Core {
             file,
             effect,
             recreate,
+            save_generation,
         ))
     }
 
@@ -392,6 +404,12 @@ impl Core {
             // The tab closed while the job ran: whatever it found, finish the file from its row.
             outcome =
                 outcome.and(self.finish_closed_file(file_id, snapshot.workspace_root.clone()));
+        }
+        if outcome.is_err()
+            && effect == Effect::Save
+            && snapshot.save_generation < self.editor.save_generation(file_id)
+        {
+            return;
         }
         self.settle_disk_job(file_id, effect, outcome);
     }
@@ -486,7 +504,7 @@ impl Core {
         if self.hooks.pause_editor_autosave() {
             return Ok(());
         }
-        let Some((job, snapshot)) = self.disk_job_for(root, &file, Effect::Save, false)? else {
+        let Some((job, snapshot)) = self.disk_job_for(root, &file, Effect::Save, false, 0)? else {
             return Ok(());
         };
         // Not the key of the job that just ended: that one is released after this apply.

@@ -50,6 +50,9 @@ public final class PowerReplica: ClientReplica {
   /// How many battery-floor events or newer choices have occurred. A reply asked for before the
   /// latest of them is older than what the replica holds and is dropped.
   private(set) var floorEventsApplied: UInt64 = 0
+  /// How many `power.keepAwake` setting events have occurred. A reply to `settings.set` asked for
+  /// before the latest of them is older than what the replica holds and is dropped.
+  private(set) var keepAwakeEventsApplied: UInt64 = 0
 
   /// What the "approve" button does, from the person's click: registers the helper when the
   /// system does not know it yet (the system shows its notice of a background item), then opens
@@ -144,6 +147,13 @@ public final class PowerReplica: ClientReplica {
     helperFollows(status)
   }
 
+  /// The wish a `settings.changed` event brought: the engine's newest word.
+  func applyKeepAwakeEvent(_ value: JsonValue) {
+    guard case .bool = value else { return }
+    keepAwakeEventsApplied &+= 1
+    applyKeepAwake(value)
+  }
+
   /// A value the contract does not offer is not shown as a choice.
   func applyFloor(_ value: JsonValue) {
     guard let percent = value.int, Setting.powerBatteryFloorPercentChoices.contains(percent) else {
@@ -197,6 +207,7 @@ public final class PowerReplica: ClientReplica {
     pendingKeepAwake = nil
     eventsApplied &+= 1
     floorEventsApplied &+= 1
+    keepAwakeEventsApplied &+= 1
   }
 
   func cancelInFlight() {

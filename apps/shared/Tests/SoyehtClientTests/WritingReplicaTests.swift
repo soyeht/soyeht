@@ -78,6 +78,7 @@ import Testing
 
 @MainActor @Test func preferencesVariantsAndBeatsKeepLoadedStructureAndLimitFlag() async throws {
   let (client, document) = loadedWritingClient(kind: .screenplay)
+  client.connected = true
   let fileId = document.file.fileId
   client.writingDocuments[fileId]?.isPastLimits = true
 
@@ -116,15 +117,11 @@ import Testing
   #expect(client.writingDocuments[fileId]?.isPastLimits == true)
   #expect(client.writingPaneLoad(document.file.paneId) == .ready)
 
-  await #expect(throws: ClientFailure.self) {
-    _ = try await client.selectWritingVariant(fileId: fileId, lineId: "l1", variantId: "v2")
-  }
+  _ = try await client.selectWritingVariant(fileId: fileId, lineId: "l1", variantId: "v2")
   #expect(client.writingDocuments[fileId]?.structure != nil)
 
-  await #expect(throws: ClientFailure.self) {
-    _ = try await client.putWritingBeat(
-      fileId: fileId, title: "Hook", body: "", category: .story, order: 0)
-  }
+  _ = try await client.putWritingBeat(
+    fileId: fileId, title: "Hook", body: "", category: .story, order: 0)
   #expect(client.writingDocuments[fileId]?.structure != nil)
 }
 

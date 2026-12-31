@@ -296,7 +296,7 @@ extension EngineClient {
       ).decoded(WritingFormatResult.self)
     }
     acceptWritingFile(result.file)
-    try await readWritingPage(result.file.fileId)
+    await refreshWritingPage(result.file.fileId)
     return result
   }
 
@@ -366,7 +366,7 @@ extension EngineClient {
           baseRevision: revision, idempotencyKey: key)
       ).decoded(WritingVariantResult.self)
     }
-    return try await acceptWritingVariantResult(result)
+    return await acceptWritingVariantResult(result)
   }
 
   @discardableResult
@@ -385,7 +385,7 @@ extension EngineClient {
           baseRevision: revision, idempotencyKey: key)
       ).decoded(WritingVariantResult.self)
     }
-    return try await acceptWritingVariantResult(result)
+    return await acceptWritingVariantResult(result)
   }
 
   public func listWritingBeats(fileId: String) async throws -> WritingBeatListResult {
@@ -450,14 +450,27 @@ extension EngineClient {
     return revision
   }
 
+  private func refreshWritingPage(_ fileId: String) async {
+    do { try await readWritingPage(fileId) } catch {
+      settleUnrequested(error, kind: "writing_page_refresh", key: fileId)
+      scheduleEditorReload(fileId)
+    }
+  }
+
+  private func refreshWritingStructure(_ fileId: String) async {
+    do { _ = try await loadWritingStructure(fileId: fileId) } catch {
+      settleUnrequested(error, kind: "writing_structure_refresh", key: fileId)
+    }
+  }
+
   private func acceptWritingVariantResult(
     _ result: WritingVariantResult
-  ) async throws -> WritingVariantResult {
+  ) async -> WritingVariantResult {
     let fileId = result.document.file.fileId
     updateWritingDocument(result.document)
     upsertEditor(result.document.file)
-    try await readWritingPage(fileId)
-    _ = try await loadWritingStructure(fileId: fileId)
+    await refreshWritingPage(fileId)
+    await refreshWritingStructure(fileId)
     return result
   }
 
@@ -485,7 +498,7 @@ extension EngineClient {
     guard result.document.file.fileId == fileId else { throw ClientFailure.invalidFrame }
     updateWritingDocument(result.document)
     upsertEditor(result.document.file)
-    _ = try await loadWritingStructure(fileId: fileId)
+    await refreshWritingStructure(fileId)
   }
 
   /// Replaces `document` in place so its loaded structure and limit flag survive preference
