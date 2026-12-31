@@ -272,24 +272,16 @@ fn pending_split_web_open_and_close_deduplicate_without_blocking_new_terminals(
 #[gpui::test]
 fn opening_a_pane_hidden_by_the_current_place_switches_to_agents(cx: &mut TestAppContext) {
     testing::window(cx, false).update(cx, |this, cx| {
-        this.select_destination(Destination::Editor, cx);
-        this.open_pane(None, cx);
-        let ticket = last_ticket(this);
-        answer_open(this, ticket, "t2", cx);
-        assert_eq!(this.destination, Destination::Agents);
-        assert_eq!(
-            this.focused_pane_shown().map(|p| p.pane_id.as_str()),
-            Some("t2")
-        );
-
-        this.select_destination(Destination::Terminal, cx);
-        this.open_pane(None, cx);
-        let ticket = last_ticket(this);
-        answer_open_mode(this, ticket, "a1", Some("agent"), cx);
-        assert_eq!(this.destination, Destination::Agents);
-        assert_eq!(
-            this.focused_pane_shown().map(|p| p.pane_id.as_str()),
-            Some("a1")
-        );
+        for (place, id, mode) in [
+            (Destination::Editor, "t2", None),
+            (Destination::Terminal, "a1", Some("agent")),
+        ] {
+            this.select_destination(place, cx);
+            this.open_pane(None, cx);
+            answer_open_mode(this, last_ticket(this), id, mode, cx);
+            assert_eq!(this.destination, Destination::Agents);
+            let shown = this.focused_pane_shown().map(|pane| pane.pane_id.as_str());
+            assert_eq!(shown, Some(id));
+        }
     });
 }

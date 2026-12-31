@@ -587,7 +587,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn preferences_and_open_menus_keep_keys_and_paste_from_the_pane_behind(
+    fn another_control_preferences_and_menus_keep_keys_and_paste_from_the_pane(
         cx: &mut gpui::TestAppContext,
     ) {
         use crate::{open_menu::Menu, workbench::machines::testing};
@@ -595,18 +595,32 @@ mod tests {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("secret".into()));
         let workbench = testing::window(cx, false);
         workbench.update(cx, |this, cx| {
-            let editor = testing::snapshot("editor");
-            testing::tell(this, vec![soyeht_client::Event::Connected(editor)], cx);
+            let mut editor = testing::snapshot("editor");
+            let file = serde_json::json!({
+                "paneId": "t", "fileId": "f", "path": "b.rs", "workspaceId": "w",
+                "revision": "1", "diskRevision": "1", "language": "rust", "byteCount": "2",
+                "lineCount": 1, "watching": true, "conflicted": false, "dirty": false
+            });
+            editor.files = vec![testing::typed(file.clone())];
+            let connected = soyeht_client::Event::Connected(editor);
+            testing::tell(this, vec![connected, testing::page_of_ab(file)], cx);
             this.state.focus_pane("t");
         });
         let window = testing::draw(cx, &workbench);
         workbench.update_in(window, |this, window, cx| {
+            // Another control has the keys: what is pasted is not for the editor.
+            let other = cx.focus_handle();
+            window.focus(&other, cx);
+            assert_eq!(this.keys_target(window, cx), None);
+            this.paste(&Paste, window, cx);
+            assert!(this.state.editors.unsent().is_empty());
+
             window.focus(&this.focus, cx);
-            assert_eq!(
-                this.keys_target(window, cx),
-                Some(KeyTarget::Editor("t".into()))
-            );
             assert!(this.pane_keys_enabled());
+            let target = this.keys_target(window, cx);
+            assert_eq!(target, Some(KeyTarget::Editor("t".into())));
+            this.paste(&Paste, window, cx);
+            assert_eq!(this.state.editors.unsent().len(), 1);
 
             this.toggle_menu(Menu::Settings, cx);
             assert!(this.sheet_is_modal() && !this.pane_keys_enabled());
@@ -620,46 +634,6 @@ mod tests {
             assert_eq!(this.keys_target(window, cx), None);
             this.paste(&Paste, window, cx);
             assert_eq!(this.sent.len(), before);
-        });
-    }
-
-    #[gpui::test]
-    fn pasting_into_an_editor_ignores_paste_while_another_control_holds_focus(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        use crate::workbench::machines::testing::{self, typed};
-        use serde_json::json;
-        use soyeht_client::Event;
-
-        cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted".into()));
-        let workbench = testing::window(cx, false);
-        workbench.update(cx, |this, cx| {
-            let mut snap = testing::snapshot("editor");
-            let file = json!({
-                "fileId": "f", "paneId": "t", "workspaceId": "w", "path": "b.rs",
-                "language": "rust", "revision": "1", "diskRevision": "1",
-                "lineCount": 1, "byteCount": "2",
-                "dirty": false, "conflicted": false, "watching": true
-            });
-            snap.files = vec![typed(file.clone())];
-            testing::tell(
-                this,
-                vec![Event::Connected(snap), testing::page_of_ab(file)],
-                cx,
-            );
-            this.state.focus_pane("t");
-        });
-        let window = testing::draw(cx, &workbench);
-        workbench.update_in(window, |this, window, cx| {
-            let other = cx.focus_handle();
-            window.focus(&other, cx);
-            assert_eq!(this.keys_target(window, cx), None);
-            this.paste(&Paste, window, cx);
-            assert!(this.state.editors.unsent().is_empty());
-
-            window.focus(&this.focus, cx);
-            this.paste(&Paste, window, cx);
-            assert_eq!(this.state.editors.unsent().len(), 1);
         });
     }
 

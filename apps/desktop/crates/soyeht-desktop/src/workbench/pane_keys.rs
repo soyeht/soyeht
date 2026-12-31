@@ -339,12 +339,12 @@ mod tests {
         use crate::composer_field::new_field;
         use gpui::Focusable;
 
+        let mut shot = testing::snapshot("web");
+        let mut neighbor = shot.panes[0].clone();
+        neighbor.pane_id = "t2".into();
+        shot.panes.push(neighbor);
         let wb = testing::window(cx, false);
         wb.update(cx, |this, cx| {
-            let mut shot = testing::snapshot("web");
-            let mut neighbor = shot.panes[0].clone();
-            neighbor.pane_id = "t2".into();
-            shot.panes.push(neighbor);
             testing::tell(this, vec![soyeht_client::Event::Connected(shot)], cx);
             this.state.focus_pane("t");
             let field = new_field(this.theme.palette(), cx);
@@ -363,18 +363,14 @@ mod tests {
             this.move_focus(Move::By(1), window, cx);
             assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
 
-            // Unfocused non-empty address bar does not block arrow navigation.
-            this.state.focus_pane("t");
-            window.focus(&this.focus, cx);
-            this.move_focus(Move::Toward(Direction::Right), window, cx);
-            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
-
-            // Focused empty address bar does not block arrow navigation.
-            this.state.focus_pane("t");
-            field.update(cx, |f, cx| f.replace("", cx));
-            window.focus(&handle, cx);
-            this.move_focus(Move::Toward(Direction::Right), window, cx);
-            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
+            // An address without the keys, or an empty one, does not keep the arrows.
+            for (text, keys) in [("https://example.com", &this.focus.clone()), ("", &handle)] {
+                this.state.focus_pane("t");
+                field.update(cx, |f, cx| f.replace(text, cx));
+                window.focus(keys, cx);
+                this.move_focus(Move::Toward(Direction::Right), window, cx);
+                assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
+            }
         });
     }
 }
