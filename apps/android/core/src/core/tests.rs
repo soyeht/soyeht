@@ -607,16 +607,29 @@ fn agent_core() -> Arc<Core> {
     core
 }
 
-#[test]
-fn a_harness_switch_is_busy_from_the_press_and_ends_on_reply_or_reset() {
-    let switch_event = |name: EventName| Event::Notification {
+fn switch_event(name: EventName) -> Event {
+    Event::Notification {
         name,
         params: serde_json::json!({
             "eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "a",
             "fromHarness": "registry.a", "toHarness": "registry.b",
             "newSessionId": "s2", "markerSeq": "2", "reason": "no", "restored": true
         }),
-    };
+    }
+}
+
+fn config_event(name: EventName) -> Event {
+    Event::Notification {
+        name,
+        params: serde_json::json!({
+            "eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "a",
+            "operationId": "o", "configId": "model", "value": "m2", "reason": "no"
+        }),
+    }
+}
+
+#[test]
+fn a_harness_switch_is_busy_from_the_press_and_ends_on_reply_or_reset() {
     for end in [
         switch_event(EventName::PaneHarnessSwitchStarted),
         switch_event(EventName::PaneHarnessSwitchDone),
@@ -667,13 +680,6 @@ fn a_harness_switch_is_busy_from_the_press_and_ends_on_reply_or_reset() {
 
 #[test]
 fn a_config_change_marks_configuring_blocks_switch_and_ends_on_reply_or_reset() {
-    let config_event = |name: EventName| Event::Notification {
-        name,
-        params: serde_json::json!({
-            "eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "a",
-            "operationId": "o", "configId": "model", "value": "m2", "reason": "no"
-        }),
-    };
     for end in [
         config_event(EventName::PaneConfigChanged),
         config_event(EventName::PaneConfigFailed),
@@ -691,6 +697,40 @@ fn a_config_change_marks_configuring_blocks_switch_and_ends_on_reply_or_reset() 
         lock(&core.replica).take(end);
         assert!(!lock(&core.replica).pending.contains_key("a"));
     }
+}
+
+#[test]
+fn pending_switch_and_config_ignore_each_others_notifications() {
+    let core = agent_core();
+    core.switch_harness("a".to_owned(), "registry.b".to_owned());
+    for unrelated in [
+        config_event(EventName::PaneConfigChanged),
+        config_event(EventName::PaneConfigFailed),
+    ] {
+        lock(&core.replica).take(unrelated);
+        let controls = core.composer("a".to_owned()).unwrap();
+        assert!(controls.harness.busy && !controls.harness.can_switch && controls.configuring);
+    }
+
+    let core = agent_core();
+    core.choose_option("a".to_owned(), "model".to_owned(), "m2".to_owned());
+    for unrelated in [
+        switch_event(EventName::PaneHarnessSwitchStarted),
+        switch_event(EventName::PaneHarnessSwitchDone),
+        switch_event(EventName::PaneHarnessSwitchFailed),
+    ] {
+        lock(&core.replica).take(unrelated);
+        assert_eq!(lock(&core.replica).pending.get("a"), Some(&Pending::Config));
+        let controls = core.composer("a".to_owned()).unwrap();
+        assert!(controls.configuring && !controls.harness.can_switch);
+    }
+
+    let closed = Event::Notification {
+        name: EventName::PaneClosed,
+        params: serde_json::json!({"eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "a"}),
+    };
+    lock(&core.replica).take(closed);
+    assert!(!lock(&core.replica).pending.contains_key("a"));
 }
 
 #[test]

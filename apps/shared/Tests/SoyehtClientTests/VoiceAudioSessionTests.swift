@@ -559,17 +559,20 @@ func aSentenceWhoseEndIsNeverToldDoesNotKeepTheNextOneWaiting() async throws {
     #expect(next.stops == 1)
   }
 
-  @Test func stoppingDuringAHeldEngineStartReturnsAtOnce() async throws {
-    let gate = AudioGate()
+  @Test(arguments: [false, true]) func heldStartEndsOnStopOrChange(changed: Bool) async throws {
+    let (gate, told) = (AudioGate(), Tally())
     let engine = FakeAudioEngine(starting: gate)
     let bench = Bench(engines: Supply(engine))
+    bench.session.onFailure = { _ in told.add() }
     let opening = Opening(bench.session)
     try await waitUntil { gate.entered == 1 }
-    bench.session.stop()
-    await #expect(throws: CancellationError.self) { try await opening.outcome() }
+    if changed { engine.change() } else { bench.session.stop() }
+    let end = await #expect(throws: (any Error).self) { try await opening.outcome() }
+    #expect(end is CancellationError != changed)
+    #expect(end as? VoiceAudioError == (changed ? .busy(VoiceAudioSession.deviceChanged) : nil))
     gate.letGo()
     try await bench.idle()
-    #expect(engine.stops == 1 && !bench.session.engineIsRunning)
+    #expect(engine.stops == 1 && !bench.session.engineIsRunning && told.count == 0)
   }
 
   @Test func theConversationSpeaksOnItsEngineAndEndsWhenTheSystemChangesIt() async throws {
@@ -580,21 +583,26 @@ func aSentenceWhoseEndIsNeverToldDoesNotKeepTheNextOneWaiting() async throws {
     try await Opening(bench.session).outcome()
     let speaking = Speaking(on: bench.session)
     try await waitUntil { speaking.started == 1 }
-    #expect(bench.players.taken == 0)
     first.speaker.moveTo(0.25)
-    #expect(bench.session.playbackPosition == 0.25)
+    #expect(bench.players.taken == 0 && bench.session.playbackPosition == 0.25)
     first.change()
     try await speaking.outcome()
     #expect(told == ["The audio device changed. Start the conversation again."])
     try await bench.idle()
     #expect(first.stops == 1 && first.speaker.stops == 1)
-
-    // The engine that was let go of has nothing to say about the next one.
+    // The engine that was let go of has nothing to say about the next one or speaker-only playback.
     try await Opening(bench.session).outcome()
     first.change()
     await mainActorRuns()
     #expect(bench.session.engineIsRunning && told.count == 1)
+    try bench.session.startPlayback()
+    let readAloud = Speaking(on: bench.session)
+    try await waitUntil { readAloud.started == 1 }
+    second.change()
+    await mainActorRuns()
+    #expect(!readAloud.returned && told.count == 1)
     bench.session.stop()
+    try await readAloud.outcome()
     try await bench.idle()
   }
 
