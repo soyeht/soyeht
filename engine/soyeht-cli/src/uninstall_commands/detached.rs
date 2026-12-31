@@ -293,10 +293,12 @@ fn say_end(
     let log_line =
         (tone == Tone::Problem).then(|| format!("{UNINSTALL_LOG} {}", telling.log.display()));
     let warning = value["warning"].as_str();
-    if stayed.is_empty() && (telling.handed || warning.is_some()) {
+    let app_kept = value["appKept"].as_str();
+    if stayed.is_empty() && (telling.handed || warning.is_some() || app_kept.is_some()) {
         stayed.push(done(options).to_owned());
     }
     stayed.extend(warning.map(str::to_owned));
+    stayed.extend(app_kept.map(str::to_owned));
     // A run a window asked for that removed everything says nothing anyone needs.
     let read = stayed.is_empty()
         || match tell(tone, title, &stayed.join("\n\n"), log_line.as_deref()) {

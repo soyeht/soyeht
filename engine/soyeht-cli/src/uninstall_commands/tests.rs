@@ -636,3 +636,34 @@ fn mac_app_data_is_removed_when_data_dir_was_reached_through_a_symlink() {
     assert!(!settings.exists());
     assert!(commands.asked.borrow().join("\n").contains("security"));
 }
+
+#[test]
+fn detached_start_refuses_when_stuck_in_a_windows_job_and_spawns_nothing() {
+    let mut rig = Rig::new("detach-stuck");
+    rig.layout.system = System::Windows;
+    let executable = rig.root.join("soyeht.exe");
+    fs::write(&executable, "program").unwrap();
+    let options = Options {
+        detach: true,
+        after: Some(42),
+        remove_app: true,
+        ..Options::default()
+    };
+    let commands = Yes::default();
+    let base = rig.root.join("base");
+    let log = detached::log_file(&rig.root.join("logs"), "prod", 42);
+    let error = start_detached(
+        handover::Way::Stuck,
+        &rig.layout,
+        &commands,
+        &options,
+        (&base, &executable, &log),
+        42,
+        |_, _, _| panic!("must not spawn when stuck"),
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(error.contains("outside Soyeht"), "{error}");
+    assert!(commands.asked.borrow().is_empty());
+    assert!(rig.layout.data.join("soyeht.db").is_file());
+}

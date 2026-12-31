@@ -183,11 +183,15 @@ impl Workbench {
         // A text that is edited keeps the arrows: they move its selection.
         let editing_text = matches!(self.keys_target(window, cx), Some(KeyTarget::Editor(_)))
             || self.is_document(&from);
-        let composer_is_empty = self
-            .panes
-            .get(&from)
-            .and_then(|ui| ui.field.as_ref())
-            .map(|field| field.read(cx).draft().text().is_empty());
+        let composer_is_empty = self.panes.get(&from).and_then(|ui| {
+            let field = ui.field.as_ref().or_else(|| {
+                ui.web
+                    .address
+                    .as_ref()
+                    .filter(|field| field.focus_handle(cx).is_focused(window))
+            })?;
+            Some(field.read(cx).draft().text().is_empty())
+        });
         if (editing_text && matches!(step, Move::Toward(_)))
             || keeps_arrows_for_text(step, composer_is_empty)
         {

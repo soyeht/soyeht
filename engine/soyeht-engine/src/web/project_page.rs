@@ -250,6 +250,12 @@ impl ProjectPages {
         self.pages.entry(pane_id.into()).or_insert(page);
     }
 
+    /// Whether the engine serves the page of the pane. A pane whose file was gone when the engine
+    /// started keeps an address that any other program may answer at now.
+    pub(crate) fn is_serving(&self, pane_id: &str) -> bool {
+        self.pages.contains_key(pane_id)
+    }
+
     /// Ends the page of a pane that closed.
     pub(crate) fn forget(&mut self, pane_id: &str) {
         self.pages.remove(pane_id);

@@ -164,6 +164,9 @@ impl Core {
                         requests,
                     },
                 );
+                if let Some(agent) = core.agents.get_mut(&owner) {
+                    agent.idle.touch();
+                }
                 Ok(())
             },
             |_| true,

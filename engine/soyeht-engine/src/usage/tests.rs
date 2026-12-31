@@ -129,7 +129,7 @@ impl Host for ScriptedHost {
             .and_then(|mut queue| queue.pop_front())
             .unwrap_or(HttpResult::TransportFailed)
     }
-    fn browser_cookies(&self, _domain: &str) -> CookieRead {
+    fn browser_cookies(&self, _domains: &[&str]) -> CookieRead {
         CookieRead::default()
     }
     fn state_db_value(&self, _path: &Path, _key: &str) -> SecretRead {

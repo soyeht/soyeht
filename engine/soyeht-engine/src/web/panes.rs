@@ -83,7 +83,8 @@ impl Core {
         intent: NewWebPane<'_>,
     ) -> Result<Value> {
         self.ensure_web_pane_capacity(&intent.workspace.workspace_id)?;
-        let pane = web_pane(&intent)?;
+        let session = self.initial_web_session(&intent)?;
+        let pane = web_pane(&intent, session)?;
         let saved = StoredPane {
             pane: pane.clone(),
             closed: false,
@@ -168,9 +169,21 @@ impl Core {
             Ok(())
         }
     }
+
+    fn initial_web_session(&self, intent: &NewWebPane<'_>) -> Result<WebSessionState> {
+        if intent.incognito {
+            Ok(WebSessionState::Incognito)
+        } else if intent.project_path.is_some() {
+            Ok(WebSessionState::Anonymous)
+        } else if let Some(url) = intent.url {
+            self.site_session(&intent.workspace.workspace_id, url.host())
+        } else {
+            Ok(WebSessionState::Anonymous)
+        }
+    }
 }
 
-fn web_pane(intent: &NewWebPane<'_>) -> Result<Pane> {
+fn web_pane(intent: &NewWebPane<'_>, session: WebSessionState) -> Result<Pane> {
     let incognito = intent.incognito;
     Ok(Pane {
         url: intent.url.map(|value| value.as_str().to_owned()),
@@ -183,11 +196,7 @@ fn web_pane(intent: &NewWebPane<'_>) -> Result<Pane> {
         )?),
         incognito: Some(incognito),
         project_path: intent.project_path.map(str::to_owned),
-        web_session: Some(if incognito {
-            WebSessionState::Incognito
-        } else {
-            WebSessionState::Anonymous
-        }),
+        web_session: Some(session),
         ..model::new_pane(
             PaneMode::Web,
             intent.workspace.workspace_id.clone(),
@@ -219,13 +228,16 @@ mod tests {
         }))
         .unwrap();
         let url = NormalizedUrl::parse(request.url.as_deref().unwrap()).unwrap();
-        let pane = web_pane(&NewWebPane {
-            workspace: &workspace,
-            name: request.name.as_deref(),
-            url: Some(&url),
-            incognito: request.incognito.unwrap_or(false),
-            project_path: None,
-        })
+        let pane = web_pane(
+            &NewWebPane {
+                workspace: &workspace,
+                name: request.name.as_deref(),
+                url: Some(&url),
+                incognito: request.incognito.unwrap_or(false),
+                project_path: None,
+            },
+            WebSessionState::Incognito,
+        )
         .unwrap();
         assert_eq!(pane.url.as_deref(), Some("http://localhost:5173/"));
         assert_eq!(pane.web_session, Some(WebSessionState::Incognito));

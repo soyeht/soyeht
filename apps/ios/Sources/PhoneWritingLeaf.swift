@@ -16,7 +16,7 @@ struct PhoneWritingLeaf: View {
   @Environment(\.phoneDismissCoversTick) private var dismissCoversTick
   @State private var chromeActivity = WritingChromeActivityState()
   /// The question before the pane closes, while it waits for its answer.
-  @State private var closeQuestion: CloseConfirmation?
+  @State private var paneToClose: AskedClose?
   @State private var showingIdeaBoard = false
   @State private var showingScenes = false
   @State private var presentingSlides = false
@@ -57,14 +57,20 @@ struct PhoneWritingLeaf: View {
     .background(PhonePalette.face, in: RoundedRectangle(cornerRadius: DesignTokens.Radius.panel))
     .accessibilityElement(children: .contain)
     .confirmationDialog(
-      closeQuestion?.title ?? "", isPresented: askingToClose, titleVisibility: .visible,
-      presenting: closeQuestion
-    ) { question in
-      Button(question.confirmTitle, role: .destructive) { closePane(answered: question) }
+      paneToClose?.question.title ?? "", isPresented: askingToClose, titleVisibility: .visible,
+      presenting: paneToClose
+    ) { shown in
+      Button(shown.question.confirmTitle, role: .destructive) {
+        closePane(shown.id, answered: shown.question)
+      }
       Button("Cancel", role: .cancel) {}
-    } message: { question in
-      Text(question.message)
+    } message: { shown in
+      Text(shown.question.message)
     }
+    .settlesClose(
+      $paneToClose, now: paneToClose.map { client.pendingClose(forPane: $0.id) },
+      close: closePane
+    )
     // Only its two buttons close it, and each of them is an answer.
     .alert(
       ClientPolicy.editorDiscardQuestion,
@@ -510,7 +516,7 @@ struct PhoneWritingLeaf: View {
   }
 
   private var askingToClose: Binding<Bool> {
-    Binding(get: { closeQuestion != nil }, set: { if !$0 { closeQuestion = nil } })
+    Binding(get: { paneToClose != nil }, set: { if !$0 { paneToClose = nil } })
   }
 
   private func updateChrome(_ event: WritingChromeActivityEvent) {
@@ -602,15 +608,16 @@ struct PhoneWritingLeaf: View {
 
   private func requestClose() {
     updateChrome(.menuChanged(false))
-    guard !client.actionsInFlight.contains(EngineClient.closePaneKey(leaf.identity.paneId)) else {
+    let paneId = leaf.identity.paneId
+    guard !client.actionsInFlight.contains(EngineClient.closePaneKey(paneId)) else { return }
+    guard let question = client.closeConfirmation(forPane: paneId) else {
+      closePane(paneId, answered: nil)
       return
     }
-    closeQuestion = client.closeConfirmation(forPane: leaf.identity.paneId)
-    if closeQuestion == nil { closePane(answered: nil) }
+    paneToClose = AskedClose(id: paneId, question: question)
   }
 
-  private func closePane(answered question: CloseConfirmation?) {
-    let paneId = leaf.identity.paneId
+  private func closePane(_ paneId: String, answered question: CloseConfirmation?) {
     Task { @MainActor in await client.closePaneSavingEdits(paneId, answered: question) }
   }
 

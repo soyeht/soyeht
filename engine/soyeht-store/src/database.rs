@@ -665,11 +665,13 @@ impl Store {
         requests.extend(crate::web::permission_snapshot(&tx)?);
         let tasks = rows_json(
             &tx,
-            "SELECT payload FROM tasks ORDER BY workspace_id,priority_rank,ordinal",
+            "SELECT t.payload FROM tasks t JOIN workspaces w ON w.id=t.workspace_id \
+             WHERE w.closed=0 ORDER BY t.workspace_id,t.priority_rank,t.ordinal",
         )?;
         let loops = rows_json(
             &tx,
-            "SELECT json_object('paneId',pane_id,'config',json(payload)) FROM task_loops ORDER BY pane_id",
+            "SELECT json_object('paneId',l.pane_id,'config',json(l.payload)) FROM task_loops l \
+             JOIN panes p ON p.id=l.pane_id WHERE p.closed=0 ORDER BY l.pane_id",
         )?;
         let files = crate::editor::snapshot_files(&tx)?;
         let sections = vec![

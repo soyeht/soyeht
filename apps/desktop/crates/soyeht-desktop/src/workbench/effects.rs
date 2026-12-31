@@ -44,8 +44,13 @@ impl Workbench {
             }
             // The pane the person opened takes the keyboard, as a new terminal does on the Mac.
             Effect::FocusPane(pane_id) => {
-                // A pane a task was dispatched to is in the agents' place.
-                if !self.destination.is_pane_grid() {
+                // A pane the current place does not show is in the agents' place.
+                if !self.destination.is_pane_grid()
+                    || self
+                        .state
+                        .pane(&pane_id)
+                        .is_some_and(|pane| !self.destination.shows(&pane.mode))
+                {
                     self.destination = Destination::Agents;
                 }
                 self.state.show_pane(&pane_id);

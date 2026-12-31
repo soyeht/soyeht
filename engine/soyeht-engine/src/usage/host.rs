@@ -123,10 +123,10 @@ impl Host for SystemHost {
         not(target_os = "macos"),
         allow(unused_variables, reason = "only macOS reads browser cookies")
     )]
-    fn browser_cookies(&self, domain: &str) -> CookieRead {
+    fn browser_cookies(&self, domains: &[&str]) -> CookieRead {
         #[cfg(target_os = "macos")]
         if let Some(home) = self.home() {
-            return super::browser::cookies(&home, domain);
+            return super::browser::cookies(&home, domains);
         }
         CookieRead::default()
     }
