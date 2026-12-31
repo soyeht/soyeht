@@ -340,3 +340,79 @@ private func textRange() -> TextRange {
   TextRange(
     start: TextPosition(line: 3, column: 1), end: TextPosition(line: 3, column: 5))
 }
+
+@MainActor @Test func editorAndWritingMutationsSucceedWhenFollowUpRefreshFails() async throws {
+  let engine = FakeFileEngine(lines: ["one", "two"])
+  try await engine.open()
+  let client = engine.client
+  let base = try #require(client.requestStub)
+  var failReads = false
+  func writingDoc() -> WritingDocument {
+    WritingDocument(
+      file: engine.document, kind: .text, section: .texts, sidecarRevision: "1",
+      font: .reading_serif, focusMode: false, fullWidth: false)
+  }
+  client.writingDocuments["file-1"] = WritingDocumentView(document: writingDoc())
+  client.requestStub = { method, params in
+    if method == .fileRead, failReads {
+      throw ClientFailure.requestTimeout(method.rawValue)
+    }
+    switch method {
+    case .fileWrite:
+      failReads = true
+      engine.revision += 1
+      return try .encoded(FileWriteResult(file: engine.document, changedLines: [0]))
+    case .fileRevert:
+      engine.revision += 1
+      return try .encoded(FileRevertResult(file: engine.document))
+    case .fileFormat:
+      engine.revision += 1
+      return try .encoded(FileFormatResult(file: engine.document))
+    case .editorReviewAccept:
+      engine.revision += 1
+      return try .encoded(EditorReviewResult(file: engine.document, hunkId: "h1"))
+    case .writingFormat:
+      engine.revision += 1
+      return try .encoded(WritingFormatResult(file: engine.document))
+    case .writingVariantSelect:
+      engine.revision += 1
+      return try .encoded(
+        WritingVariantResult(
+          document: writingDoc(),
+          variants: WritingLineVariants(lineId: "l1", line: 0, alternates: [], selectedIndex: 0)))
+    case .writingBeatPut:
+      engine.revision += 1
+      return try .encoded(
+        WritingBeatResult(
+          document: writingDoc(),
+          beat: BeatCard(
+            beatId: "b1", title: "Beat", body: "", category: .story, order: 0, sceneId: nil)))
+    case .writingStructure:
+      throw ClientFailure.requestTimeout(method.rawValue)
+    default: return try await base(method, params)
+    }
+  }
+
+  let sub = try await client.substituteEditorFile(
+    fileId: "file-1", pattern: "one", replacement: "ONE", everyMatch: true)
+  #expect(sub?.file.revision == "2")
+  let rev = try await client.revertEditorFile("file-1", versionId: "v1")
+  #expect(rev.file.revision == "3")
+  let fmt = try await client.formatEditorFile("file-1")
+  #expect(fmt.file.revision == "4")
+  let acc = try await client.acceptEditorReview(
+    fileId: "file-1", hunkId: "h1", baseRevision: "4")
+  #expect(acc.file.revision == "5")
+
+  client.editorFiles["file-1"]?.textRevision = nil
+  let line0 = TextRange(
+    start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 3))
+  let wFmt = try await client.formatWritingDocument(fileId: "file-1", range: line0, kind: .bold)
+  #expect(wFmt.file.revision == "6")
+  let wVar = try await client.selectWritingVariant(fileId: "file-1", lineId: "l1", variantId: "v1")
+  #expect(wVar.document.file.revision == "7")
+  let wBeat = try await client.putWritingBeat(
+    fileId: "file-1", title: "Beat", body: "", category: .story, order: 0)
+  #expect(wBeat.document.file.revision == "8")
+  client.invalidateEditorRefresh("file-1")
+}
