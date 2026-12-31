@@ -772,15 +772,20 @@ fn task_next_updates_task_context_and_release_or_complete_clears_it() {
             Err(Error::TaskContextRequired("task_show"))
         ));
     };
+    let shows = |service: &mut Service<FakeEngine>, task: &str, attempt: u32| {
+        service.call("task_show", json!({})).unwrap();
+        let (_, show) = service.engine.calls.back().unwrap();
+        assert_eq!(
+            (&show["taskId"], &show["attempt"]),
+            (&json!(task), &json!(attempt))
+        );
+    };
     let mut service = Service::new(mock, context(false));
     service.call("task_next", json!({})).unwrap();
     no_task(&mut service);
 
     service.call("task_next", json!({})).unwrap();
-    service.call("task_show", json!({})).unwrap();
-    let (_, show) = service.engine.calls.back().unwrap();
-    assert_eq!(show["taskId"], "WS-2");
-    assert_eq!(show["attempt"], 1);
+    shows(&mut service, "WS-2", 1);
 
     let done = json!({"summary":"Done","contractChanges":[],"outOfScopeEdits":[]});
     service.call("task_complete", done.clone()).unwrap();
@@ -789,10 +794,7 @@ fn task_next_updates_task_context_and_release_or_complete_clears_it() {
     no_task(&mut service);
 
     service.call("task_next", json!({})).unwrap();
-    service.call("task_show", json!({})).unwrap();
-    let (_, show) = service.engine.calls.back().unwrap();
-    assert_eq!(show["taskId"], "WS-3");
-    assert_eq!(show["attempt"], 2);
+    shows(&mut service, "WS-3", 2);
     service.call("task_release", json!({})).unwrap();
     no_task(&mut service);
 }
