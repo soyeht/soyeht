@@ -31,6 +31,8 @@ pub struct View {
     /// The switch can be pressed: the engine has answered and is not answering a change. A system
     /// that cannot hold a lock still lets a wish that is on be turned off.
     pub can_change: bool,
+    /// The battery floor can be chosen: the engine has answered and the system can hold a lock.
+    pub can_choose_floor: bool,
     /// Why the lock is let go, or that it failed or cannot be held.
     pub line: Option<String>,
     /// Said while the lock is held and the lid is not covered.
@@ -70,6 +72,7 @@ impl View {
                 on: pending.unwrap_or(false),
                 busy: pending.is_some(),
                 can_change: false,
+                can_choose_floor: false,
                 line: None,
                 lid_note: None,
                 battery_note: None,
@@ -88,6 +91,9 @@ impl View {
                 }
                 _ => None,
             },
+            PowerState::NeedsApproval => {
+                Some(soyeht_protocol::client_policy::KEEP_AWAKE_NEEDS_APPROVAL.to_owned())
+            }
             PowerState::Unsupported => Some(text::UNSUPPORTED.to_owned()),
             PowerState::Failed => Some(text::FAILED.to_owned()),
             _ => None,
@@ -105,6 +111,7 @@ impl View {
             on: pending.unwrap_or(status.keep_awake || held),
             busy: pending.is_some(),
             can_change: pending.is_none() && !cannot,
+            can_choose_floor: status.state != PowerState::Unsupported,
             line,
             lid_note: (held && !status.lid_covered).then_some(text::LID_NOTE),
             battery_note: (held && status.lid_covered && status.battery_percent.is_some())

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import SoyehtVoice
 
@@ -336,5 +337,101 @@ private actor ScriptedVoice: SpeechSynthesizing {
   await hear(11, level: 0.1, on: controller, activity: activity)
   try await waitUntil { turn != nil }
   #expect(turn?.text == "wait stop" && turn?.heardOfInterruptedReply != nil)
+  controller.stop()
+}
+
+private final class BlockingActivity: VoiceActivityDetecting, @unchecked Sendable {
+  private let enteredFlag = OSAllocatedUnfairLock(initialState: false)
+  let release = DispatchSemaphore(value: 0)
+  private var blocked = false
+
+  var hasEntered: Bool { enteredFlag.withLock { $0 } }
+
+  func probability(of frame: [Float]) throws -> Double {
+    if !blocked {
+      blocked = true
+      enteredFlag.withLock { $0 = true }
+      release.wait()
+    }
+    return 0.9
+  }
+
+  func reset() {}
+}
+
+@MainActor @Test func recognizerFailureIsKeptAndStopsRestartingOnRepeat() async throws {
+  let (controller, audio, _, activity, lastRecognizer) = makeLoop()
+  var turns: [VoiceTurn] = []
+  controller.onTurn = { turns.append($0) }
+  try await controller.start()
+
+  await hear(3, level: 0.9, on: controller, activity: activity)
+  let first = try #require(lastRecognizer())
+  first.onEvent?(.partial("first"))
+  first.onEvent?(.failed("first error"))
+  #expect(controller.failure == "first error")
+  let second = try #require(lastRecognizer())
+  #expect(second !== first)
+  second.onEvent?(.partial("second"))
+  second.onEvent?(.failed("second error"))
+  #expect(controller.failure == "second error")
+  #expect(lastRecognizer() === second)
+  await hear(11, level: 0.1, on: controller, activity: activity)
+  try await waitUntil { turns.count == 1 }
+  #expect(turns == [VoiceTurn(text: "first second")])
+  #expect(controller.failure == "second error")
+
+  // A failure during a probe after a maybe-echo partial keeps its failure reason.
+  controller.replyUpdated("Stop now, please.", final: true, id: "m1")
+  try await waitUntil { audio.played.count == 1 }
+  await hear(11, level: 0.9, on: controller, activity: activity)
+  #expect(controller.phase == .probing)
+  let probe = try #require(lastRecognizer())
+  probe.onEvent?(.partial("stop"))
+  #expect(controller.phase == .probing)
+  probe.onEvent?(.failed("probe error"))
+  #expect(controller.phase == .hearing)
+  #expect(controller.failure == "probe error")
+  controller.stop()
+}
+
+@MainActor @Test func staleFramesFromFrontEndDoNotLeakIntoSpeakOnlySession() async throws {
+  let audio = FakeAudio()
+  let activity = BlockingActivity()
+  let controller = VoiceLoopController(
+    audio: audio, recognizer: { LoopFakeRecognizer() }, synthesizer: FakeVoice(),
+    activity: activity, options: .onFakeAudio)
+  try await controller.start()
+  let feeding = Task {
+    await controller.feed([Float](repeating: 0.5, count: 3 * VoiceFrames.size))
+  }
+  try await waitUntil { activity.hasEntered }
+  controller.stop()
+  try controller.startSpeaking()
+  activity.release.signal()
+  await feeding.value
+  #expect(controller.phase == .waiting)
+  #expect(controller.inputLevel == 0 && controller.now == 0 && audio.replays.isEmpty)
+  controller.stop()
+}
+
+@MainActor @Test func partialTranscriptKeepsCarriedWordsAfterMidTurnRestart() async throws {
+  let (controller, _, _, activity, lastRecognizer) = makeLoop()
+  try await controller.start()
+  var turns: [VoiceTurn] = []
+  controller.onTurn = { turns.append($0) }
+  await hear(3, level: 0.9, on: controller, activity: activity)
+  let first = try #require(lastRecognizer())
+  first.onEvent?(.final("first part"))
+  #expect(controller.partialTranscript == "first part")
+  let second = try #require(lastRecognizer())
+  #expect(second !== first)
+  second.onEvent?(.partial("second"))
+  #expect(controller.partialTranscript == "first part second")
+  await hear(11, level: 0.1, on: controller, activity: activity)
+  try await waitUntil { controller.phase == .finalizing }
+  second.onEvent?(.final("second part"))
+  #expect(controller.partialTranscript == "first part second part")
+  #expect(turns == [VoiceTurn(text: "first part second part")])
   controller.stop()
 }

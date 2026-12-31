@@ -254,6 +254,13 @@ private final class FakeModel: @unchecked Sendable {
       lock.unlock()
     }
   }
+
+  func dropFiles(partial: Bool = false) {
+    lock.withLock {
+      onDisk = false
+      partialOnDisk = partial
+    }
+  }
 }
 
 private enum FakeModelFailure: LocalizedError {
@@ -346,6 +353,9 @@ private enum FakeModelFailure: LocalizedError {
   #expect(alone.cycle() == .needsInstall)
   #expect(alone.installPrompt == "missing")
   #expect(alone.choices[1].isInstallPrompt)
+  let firstPrompt = alone.installPromptCount
+  #expect(alone.cycle() == .needsInstall)
+  #expect(alone.installPrompt == "missing" && alone.installPromptCount > firstPrompt)
   alone.dismissInstallPrompt()
   #expect(alone.installPrompt == nil)
   #expect(missing.downloads == 0)
@@ -555,6 +565,33 @@ private struct ScriptedModelError: DictationModelError {
   store.cancel(engineID: "downloading")
   #expect(store.model(for: a)?.phase == .notInstalled)
   downloading.release()
+}
+
+@MainActor @Test func loadIfInstalledDoesNotDownloadWhenFilesDisappeared() async {
+  let model = FakeModel(installed: true)
+  let store = DictationModelStore(model.info)
+  #expect(store.isInstalled)
+  model.dropFiles(partial: true)
+  store.loadIfInstalled()
+  for _ in 0..<20 { await Task.yield() }
+  #expect(!store.isInstalled && store.hasPartialFiles && store.phase == .notInstalled)
+  #expect(model.downloads == 0 && model.loads == 0)
+}
+
+@MainActor @Test func cancellingRightAsDownloadFinishesLoadsTheInstalledModel() async {
+  let model = FakeModel()
+  let store = makeStore([fakeEngine("apple"), fakeEngine("big", model: model.info)])
+  let state = store.choices[1].model
+  store.install(engineID: "big")
+  await settle { model.downloads == 1 }
+  store.cancel(engineID: "big")
+  model.release()
+  await settle { state?.isInstalled == true }
+  #expect(state?.phase == .preparing)
+  model.release()
+  await settle { state?.isReady == true }
+  store.select("big")
+  #expect(model.loads == 1 && store.active.id == "big" && store.fallbackNote == nil)
 }
 
 // MARK: Controller

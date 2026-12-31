@@ -509,6 +509,10 @@ fn review_baseline(
     let Some(review) = review else {
         return Ok(file.disk_text.to_string());
     };
+    // Nobody can see or resolve a review of neither the file as it is nor the text replaced.
+    if review.revision != file.revision && review.revision != revision {
+        return Ok(file.disk_text.to_string());
+    }
     if review.pane_id != pane_id || review.revision != revision {
         return Err(errors::stale_version(
             "Another editor review must be resolved first",
@@ -614,4 +618,67 @@ fn review_comment_result(
         delivered,
     })
     .map_err(|_| errors::internal("Editor review comment result serialization failed"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soyeht_protocol::EditorLanguage;
+
+    #[test]
+    fn review_baseline_ignores_superseded_revision_and_blocks_other_agent_on_current() {
+        let author = FileAuthor {
+            actor: Actor {
+                role: Role::Agent,
+                client: "agent-session".into(),
+                device_id: None,
+                pane_id: Some("pane-a".into()),
+            },
+            name: "agent".into(),
+        };
+        let file = EditorFile {
+            file_id: "file-1".into(),
+            pane_id: Some("editor-1".into()),
+            workspace_id: "ws-1".into(),
+            relative_path: "main.rs".into(),
+            language: EditorLanguage::Rust,
+            revision: 3,
+            disk_revision: 3,
+            disk_text: "edited\n".into(),
+            draft_text: None,
+            conflict_text: None,
+            draft_author: None,
+            updated_ms: 10,
+            watching: true,
+        };
+        let stale = EditorAgentReview {
+            file_id: file.file_id.clone(),
+            revision: 2,
+            pane_id: "pane-a".into(),
+            author,
+            baseline_text: "before\n".into(),
+            updated_ms: 0,
+        };
+        assert_eq!(
+            review_baseline(Some(&stale), &file, 3, "pane-a").unwrap(),
+            "edited\n"
+        );
+        assert_eq!(
+            review_baseline(Some(&stale), &file, 3, "pane-b").unwrap(),
+            "edited\n"
+        );
+        let current = EditorAgentReview {
+            revision: 3,
+            ..stale
+        };
+        assert_eq!(
+            review_baseline(Some(&current), &file, 3, "pane-a").unwrap(),
+            "before\n"
+        );
+        // Another agent's write, or one of its own that started before that review.
+        for (revision, pane) in [(3, "pane-b"), (2, "pane-a")] {
+            let blocked = review_baseline(Some(&current), &file, revision, pane).unwrap_err();
+            assert_eq!(errors::kind(&blocked), ErrorKind::StaleVersion);
+        }
+    }
 }

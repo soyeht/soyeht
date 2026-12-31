@@ -397,12 +397,23 @@ fn the_pane_is_named_for_the_avatar_after_a_rename_and_after_another_avatar_is_g
     let pane = started(&mut rig, &workspace, &avatar);
     let name = |rig: &Rig| rig.core.panes[&pane].stored.pane.name.clone();
     assert_eq!(name(&rig), "Sabio");
+    assert!(!rig.core.agent_state(&pane).unwrap().persona_pending);
     rig.call(
         "avatar.rename",
         json!({"avatarId": avatar.avatar_id, "name": "Sage"}),
     )
     .unwrap();
     assert_eq!(name(&rig), "Sage");
+    let mut state = rig.core.agent_state(&pane).unwrap();
+    assert!(state.persona_pending);
+    let prompt = json!({"sessionId": "native-1", "prompt": [{"type": "text", "text": "Hi"}]});
+    let sent = persona::ahead_of(&rig.core.store, &mut state, (&workspace, "p1"), prompt).unwrap();
+    assert!(
+        sent["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("You are Sage,")
+    );
     rig.assign(&workspace, &other.avatar_id, "1", json!({}))
         .unwrap();
     assert_eq!(name(&rig), "Mentor");
