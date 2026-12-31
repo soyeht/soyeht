@@ -93,6 +93,13 @@ extension WritingTextCoordinator {
     guard !waits(range, replacement) else { return nil }
     return client.type(replacement, over: range, in: &text, caret: caret, of: fileId)
   }
+
+  /// Whether a composition may start at the selection: not while the caret is not on screen, nor
+  /// over text that the document would not give up.
+  public func mayCompose() -> Bool {
+    !client.keeps({}, for: caret)
+      && client.mayType(in: text, over: textView.shownSelection, caret: caret, of: fileId)
+  }
 }
 
 /// The coordinator of a text view that changes its text by itself, as that of the iPhone and the
@@ -109,13 +116,6 @@ extension WritingChangeCoordinator {
     if textView.hasComposition { return true }
     return !waits(range, replacement)
       && client.mayType(in: text, over: range, caret: caret, of: fileId)
-  }
-
-  /// Whether a composition may start at the selection: not while the caret is not on screen, nor
-  /// over text that the document would not give up.
-  public func mayCompose() -> Bool {
-    !client.keeps({}, for: caret)
-      && client.mayType(in: text, over: textView.shownSelection, caret: caret, of: fileId)
   }
 
   /// Sends what the text view has and the document has not, as one edit: a key, a composition that
@@ -204,11 +204,7 @@ extension WritingChangeCoordinator {
     /// Hears from the text view what its delegate is not told.
     public func listen() {
       textView.onClick = { [weak self] in _ = self?.placeCaret() }
-      textView.onCompose = { [weak self] in
-        guard let self else { return false }
-        // Composed over a hold, it would end as a key that is not taken.
-        return client.keeps({}, for: caret) || client.holdsKeyForHistory(text, of: fileId)
-      }
+      textView.onCompose = { [weak self] in self.map { !$0.mayCompose() } ?? false }
       textView.onCommit = { [weak self] in self?.redraw() }
       textView.onComposed = { [weak self] in Task { self?.redraw() } }
       textView.onCopy = { [weak self] in self?.copied() }

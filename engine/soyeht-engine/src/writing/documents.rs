@@ -313,6 +313,11 @@ impl Core {
         if let Some(full_width) = request.full_width {
             record.full_width = full_width;
         }
+        let author = self.file_author(connection)?;
+        let expected = record.sidecar_revision;
+        record.sidecar_revision = expected
+            .checked_add(1)
+            .ok_or_else(|| errors::internal("Writing sidecar revision exhausted"))?;
         record.updated_ms = self.now_ms();
         let result = serde_json::to_value(WritingPreferencesResult {
             document: public_document(&file, &record)?,
@@ -325,7 +330,7 @@ impl Core {
             method::WRITING_PREFERENCES_SET,
             params,
             |change| {
-                change.save_writing_document(&saved)?;
+                change.advance_writing_sidecar(expected, &saved, &author, saved.updated_ms)?;
                 Ok((result, vec![(event::WRITING_CHANGED.into(), event)]))
             },
         )
@@ -532,23 +537,14 @@ pub(super) fn require_revision(value: &str, current: u64) -> Result<()> {
     Ok(())
 }
 
-fn validate_writing_path(path: &str, kind: &WritingKind, section: &WritingSection) -> Result<()> {
-    let title = Path::new(path)
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_owned();
-    soyeht_writing::section_entries(
-        section.clone(),
-        vec![soyeht_writing::SectionEntryInput {
-            path: path.to_owned(),
-            title,
-            file_id: None,
-            modified_at: "1970-01-01T00:00:00.000Z".into(),
-            byte_count: 0,
-        }],
-    )?;
-    if soyeht_writing::kind_for(section) != *kind {
+pub(super) fn validate_writing_path(
+    path: &str,
+    kind: &WritingKind,
+    section: &WritingSection,
+) -> Result<()> {
+    if !soyeht_writing::is_section_document(section, path)
+        || soyeht_writing::kind_for(section) != *kind
+    {
         return Err(errors::Error::Writing(
             soyeht_writing::Error::InvalidSectionPath,
         ));

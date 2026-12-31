@@ -362,15 +362,9 @@ async fn a_save_waiting_for_the_disk_holds_neither_the_tick_nor_a_second_write()
     );
 
     rig.writes.release();
-    let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
-    while rig.file().draft_text.is_some() {
-        assert!(
-            Instant::now() < deadline,
-            "the finished save was never applied"
-        );
-        rig.fixture.core.apply_background();
-        thread::sleep(Duration::from_millis(5));
-    }
+    rig.until("the finished save was never applied", |rig| {
+        rig.file().draft_text.is_none()
+    });
     assert_eq!(fs::read_to_string(rig.path()).unwrap(), "alpha beta\n");
     assert_eq!(rig.writes.visitors(), 1);
 }
@@ -391,15 +385,9 @@ async fn a_disk_check_waiting_for_the_disk_does_not_hold_the_tick() {
     );
 
     rig.reads.release();
-    let deadline = Instant::now() + load_scaled(Duration::from_secs(10));
-    while rig.file().disk_text != "external\n" {
-        assert!(
-            Instant::now() < deadline,
-            "the finished check was never applied"
-        );
-        rig.fixture.core.apply_background();
-        thread::sleep(Duration::from_millis(5));
-    }
+    rig.until("the finished check was never applied", |rig| {
+        rig.file().disk_text == "external\n"
+    });
     assert_eq!(rig.file().draft_text, None);
 }
 
@@ -446,12 +434,7 @@ impl Rig {
 #[tokio::test]
 async fn closing_a_tab_with_a_draft_does_not_wait_for_the_disk() {
     let mut rig = Rig::typed_over_a_held_disk().await;
-    let pane = rig.file().pane_id.unwrap();
-
-    rig.fixture.call(
-        "pane.close",
-        json!({"paneId":pane,"idempotencyKey":"close"}),
-    );
+    rig.close("close");
     // The save has started and is held at the disk: nothing is written, and the tab is closed.
     rig.writes.wait_for_visitors(1);
     assert_eq!(fs::read_to_string(rig.path()).unwrap(), "alpha\n");
@@ -465,6 +448,12 @@ async fn closing_a_tab_with_a_draft_does_not_wait_for_the_disk() {
 }
 
 impl Rig {
+    fn close(&mut self, key: &str) {
+        let pane = self.file().pane_id.unwrap();
+        self.fixture
+            .call("pane.close", json!({"paneId":pane,"idempotencyKey":key}));
+    }
+
     /// Asks to delete `path` for good, as a client does, and returns what dispatch gives back.
     fn delete(&mut self, path: &str) -> Outcome {
         let request = json!({
@@ -635,4 +624,171 @@ fn the_folder_of_a_workspace_is_read_from_the_database_once() {
     // A workspace that does not exist is not remembered.
     assert!(core.workspace_root("missing").is_err());
     assert!(!core.workspace_roots.contains_key("missing"));
+}
+
+#[tokio::test]
+async fn a_stale_written_save_after_reopen_keeps_a_newer_conflict() {
+    let mut rig = Rig::new().await;
+    rig.type_at(5, " beta");
+    let (snapshot, written) = rig.finished_save();
+    rig.fixture.pause_autosave(true);
+    rig.close("close-stale");
+    fs::write(rig.path(), "external\n").unwrap();
+    rig.fixture.open("main.rs", false);
+    assert_eq!(rig.file().conflict_text.as_deref(), Some("external\n"));
+
+    rig.apply(&snapshot, written);
+    let file = rig.file();
+    assert_eq!(file.conflict_text.as_deref(), Some("external\n"));
+    assert_eq!(file.disk_text, "alpha\n");
+    assert_eq!(file.draft_text.as_deref(), Some("alpha beta\n"));
+}
+
+#[tokio::test]
+async fn a_close_save_job_blocks_editor_due_and_a_second_disk_job() {
+    let mut rig = Rig::new().await;
+    rig.fixture.pause_autosave(true);
+    rig.type_at(5, " beta");
+    rig.fixture.at(1_000);
+    rig.fixture.core.advance_editor_effects();
+    rig.fixture.pause_autosave(false);
+    rig.fixture.core.background = Background::default();
+    rig.fixture.core.background.busy(&close_key(&rig.file_id));
+
+    let mut next = crate::tick_due::Next::default();
+    rig.fixture.core.editor_due(&mut next, 10_000);
+    assert_eq!(next.soonest(), None);
+
+    rig.fixture.at(10_000);
+    rig.fixture.core.advance_editor_effects();
+    let bg = &rig.fixture.core.background;
+    assert!(!bg.is_active(&job_key(&rig.file_id)));
+    assert_eq!(fs::read_to_string(rig.path()).unwrap(), "alpha\n");
+}
+
+#[tokio::test]
+async fn deleting_a_file_with_a_closed_unsaved_draft_is_refused() {
+    let mut rig = Rig::new().await;
+    rig.fixture.pause_autosave(true);
+    rig.type_at(5, " beta");
+    rig.close("close-draft");
+
+    let ws = rig.fixture.workspace_id.clone();
+    let refused = rig
+        .fixture
+        .try_call(
+            "project.entry.delete",
+            json!({"workspaceId":ws,"path":"main.rs","permanent":true,"idempotencyKey":"del"}),
+        )
+        .unwrap_err();
+    let message = refused.to_string();
+    assert!(message.contains("unsaved changes"), "{message}");
+    assert!(message.contains("open it"), "{message}");
+    assert!(rig.path().exists());
+}
+
+#[tokio::test]
+async fn rename_waits_for_a_closed_destination_tab_still_being_saved() {
+    let port = Gated::new(&Arc::new(Gate::default()), &Arc::new(Gate::default()));
+    let (reads, writes) = (Arc::clone(&port.0.reads), Arc::clone(&port.0.writes));
+    let mut fixture =
+        EditorFixture::over(&[("a.rs", "a\n"), ("b.rs", "b\n")], Box::new(port)).await;
+    fixture.core.background = Background::default();
+    let opened = fixture.open("b.rs", false);
+    let b_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
+    let b_pane = opened["pane"]["paneId"].as_str().unwrap().to_owned();
+    writes.arm();
+    fixture.type_at(&b_id, 0, 1, " draft");
+    fixture.call(
+        "pane.close",
+        json!({"paneId":b_pane,"idempotencyKey":"close-b"}),
+    );
+    writes.wait_for_visitors(1);
+
+    let request = json!({
+        "jsonrpc":"2.0","id":901,"method":"project.entry.rename",
+        "params":{
+            "workspaceId":fixture.workspace_id,"from":"a.rs","to":"b.rs",
+            "idempotencyKey":Uuid::new_v4().to_string()
+        }
+    });
+    let connection = fixture.connection.clone();
+    let Outcome::Offload(offload) = fixture.core.dispatch(&connection, request).unwrap() else {
+        panic!("rename should wait for the destination save");
+    };
+
+    writes.release();
+    let disks = [reads, writes];
+    let err = offload
+        .run_inline_after(&mut fixture.core, |core| end_jobs(core, &disks))
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("already exists"), "{err}");
+    assert_eq!(
+        fs::read_to_string(fixture.project().join("b.rs")).unwrap(),
+        "b draft\n"
+    );
+}
+
+#[tokio::test]
+async fn deleting_a_folder_with_a_closed_unsaved_draft_is_refused() {
+    let mut fixture = EditorFixture::new(&[("src/main.rs", "alpha\n")]).await;
+    fixture.pause_autosave(true);
+    let opened = fixture.open("src/main.rs", false);
+    fixture.type_at(opened["file"]["fileId"].as_str().unwrap(), 0, 5, " beta");
+    let close = json!({"paneId":opened["pane"]["paneId"],"idempotencyKey":"c"});
+    fixture.call("pane.close", close);
+    let ws = fixture.workspace_id.clone();
+    let err = fixture
+        .try_call(
+            "project.entry.delete",
+            json!({"workspaceId":ws,"path":"src","permanent":true,"idempotencyKey":"d"}),
+        )
+        .unwrap_err();
+    let msg = err.to_string();
+    assert!(msg.contains("src/main.rs has unsaved changes"), "{msg}");
+    assert!(fixture.project().join("src/main.rs").exists());
+}
+
+#[tokio::test]
+async fn reopen_seeing_our_own_write_clears_self_conflict_when_written_arrives() {
+    let mut rig = Rig::new().await;
+    rig.type_at(5, " beta");
+    let (snapshot, written) = rig.finished_save();
+    rig.type_at(10, " gamma");
+    rig.fixture.pause_autosave(true);
+    rig.close("close-own");
+    rig.fixture.open("main.rs", false);
+    assert_eq!(rig.file().conflict_text.as_deref(), Some("alpha beta\n"));
+    rig.apply(&snapshot, written);
+    let file = rig.file();
+    assert_eq!(file.conflict_text, None);
+    assert_eq!(file.disk_text, "alpha beta\n");
+    assert_eq!(file.draft_text.as_deref(), Some("alpha beta gamma\n"));
+    assert_eq!(rig.versions().len(), 1);
+    rig.fixture.pause_autosave(false);
+    rig.tick_at(10_000);
+    let on_disk = fs::read_to_string(rig.path()).unwrap();
+    assert_eq!(on_disk, "alpha beta gamma\n");
+}
+
+#[tokio::test]
+async fn closing_again_while_close_save_runs_still_saves_the_newer_draft() {
+    let mut rig = Rig::saving().await;
+    rig.type_at(10, " gamma");
+    rig.close("close-1");
+    rig.writes.release();
+    end_jobs(&rig.fixture.core, &rig.disks());
+    rig.writes.hold_again();
+    rig.fixture.core.apply_background();
+    rig.writes.wait_for_visitors(2);
+    rig.fixture.open("main.rs", false);
+    rig.type_at(16, " delta");
+    rig.close("close-2");
+    rig.writes.release();
+    rig.until("close saves finished", |rig| {
+        !job_running(&rig.fixture.core, &rig.file_id)
+    });
+    let on_disk = fs::read_to_string(rig.path()).unwrap();
+    assert_eq!(on_disk, "alpha beta gamma delta\n");
 }
