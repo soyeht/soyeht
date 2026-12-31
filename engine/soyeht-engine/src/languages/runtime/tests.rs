@@ -115,6 +115,9 @@ fn a_server_with_nothing_to_do_waits_for_a_notice_when_the_watch_is_heard() {
     core.watch.pretend_active();
     // A write that no job carries is work.
     assert_eq!(next_due(&core), Some(std::time::Duration::ZERO));
+    // A write that a job is already carrying is not work for the tick.
+    core.background.busy(&format!("lsp-write:{key}:op"));
+    assert_eq!(next_due(&core), None, "in-flight write must not busy-spin");
     language_mut(&mut core.languages, &key)
         .unwrap()
         .pending_writes
