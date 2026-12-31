@@ -176,3 +176,22 @@ fn trust_prompt_ignores_unarmed_and_stale_workspace_presses(cx: &mut TestAppCont
         ));
     });
 }
+
+#[gpui::test]
+fn pairing_decide_failed_allows_retrying_an_answered_card(cx: &mut TestAppContext) {
+    let workbench = testing::window(cx, false);
+    workbench.update(cx, |this, cx| {
+        let target = Approval::Pairing("r".into());
+        let t0 = Instant::now();
+        draw_frame(&mut this.approvals, std::slice::from_ref(&target), t0);
+        let armed = t0 + ARMS_AFTER;
+        this.approvals.mark_answered(&target);
+        assert!(!this.approvals.may_answer(&target, armed));
+        let ev = Event::Pairing(soyeht_client::pairing::Event::DecideFailed {
+            request_id: "r".into(),
+            refusal: soyeht_client::pairing::Refusal::of(&soyeht_client::Error::Disconnected),
+        });
+        testing::tell(this, vec![ev], cx);
+        assert!(this.approvals.may_answer(&target, armed));
+    });
+}
