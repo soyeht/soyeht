@@ -67,6 +67,7 @@ extension AvatarPaneFakeHost: WatchRelayHost {
   }
   func permission(of paneId: String) -> PermissionRequest? { permission }
   func answerPermission(paneId: String, requestId: String, optionId: String) async throws {
+    if let refusal { throw refusal }
     answers.append(optionId)
   }
 }
@@ -568,36 +569,59 @@ func speechGoesToTheWatchThatSpokeLastAndAnotherSessionOfTheSameWatchReplacesThe
 
 @MainActor @Test func aWelcomeTooLargeForAMessageLosesItsListAndThenItsReply() async throws {
   let bench = Bench()
-  let wide = String(repeating: "\u{1D11E}", count: 4)
-  let long = String(repeating: "a", count: ClientPolicy.watchIdChars - 3)
+  let wide = "\u{0001}"
+  let long = String(repeating: wide, count: ClientPolicy.watchIdChars - 3)
   let list = (0..<ClientPolicy.watchWorkspacesMax).map {
     WatchWorkspace(
-      workspaceId: long + String($0), name: String(repeating: wide, count: 16), avatarId: long,
-      faceId: String(repeating: "a", count: 64), faceBytes: 1)
+      workspaceId: long + String($0),
+      name: String(repeating: wide, count: ClientPolicy.watchNameChars),
+      avatarId: long, faceId: String(repeating: "a", count: 64), faceBytes: 1)
   }
   let last = try #require(list.last?.workspaceId)
   let ask = WatchPermissionAsk(
     requestId: long,
-    title: String(repeating: wide, count: ClientPolicy.watchAskTitleChars / 4),
-    detail: String(repeating: wide, count: ClientPolicy.watchAskDetailChars / 4),
+    title: String(repeating: wide, count: ClientPolicy.watchAskTitleChars),
+    detail: String(repeating: wide, count: ClientPolicy.watchAskDetailChars),
     options: (0..<ClientPolicy.watchAskOptionsMax).map {
       WatchPermissionOption(
         optionId: long + String($0), kind: "allow_once",
-        name: String(repeating: wide, count: ClientPolicy.watchAskOptionChars / 4))
+        name: String(repeating: wide, count: ClientPolicy.watchAskOptionChars))
     })
   let welcome = WatchWelcome(
     version: 1, codec: "wav", engine: .online, workspaces: list, selected: last,
     state: WatchState(
-      workspaceId: last, working: true, notice: String(repeating: wide, count: 40), ask: ask),
+      workspaceId: last, working: true,
+      notice: String(repeating: wide, count: ClientPolicy.watchNoticeChars), ask: ask),
     reply: WatchReply(
-      workspaceId: last, replyId: long, text: String(repeating: wide, count: 150), clipped: false,
+      workspaceId: last, replyId: long,
+      text: String(repeating: wide, count: ClientPolicy.watchReplyChars), clipped: false,
       final: true))
+  let session = UUID().uuidString
   let fits: (WatchWelcome) -> Bool = {
-    (try? WatchMessage.welcome($0).envelope(session: "s")) != nil
+    do {
+      _ = try WatchMessage.welcome($0).envelope(session: session).dictionary()
+      return true
+    } catch {
+      return false
+    }
   }
-  let fitted = bench.relay.fitted(welcome)
+  #expect(!fits(welcome))
+  let fitted = bench.relay.fitted(welcome, session: session)
   #expect(fits(fitted))
-  #expect(fits(welcome) || fitted.more == true)
+  #expect(fitted.more == true)
+}
+
+@MainActor @Test func aFailedPermissionAnswerPublishesItsNoticeToTheWatch() async throws {
+  let bench = Bench()
+  _ = try await bench.hello()
+  bench.host.permission = question(options: 2)
+  try await bench.eventually { bench.link.states.last?.ask?.requestId == "r1" }
+  bench.host.refusal = RelayRefused()
+  let answer = WatchPermissionAnswer(workspaceId: "w", requestId: "r1", optionId: "o0")
+  #expect(try await bench.ask(.permissionAnswer(answer)) == .ack(.refused("refused")))
+  try await bench.eventually {
+    bench.link.states.last?.notice == "The engine did not take it."
+  }
 }
 
 @MainActor @Test func aFaceThatArrivesOrChangesPublishesTheListToAnActiveWatch() async throws {

@@ -84,9 +84,11 @@ extension WatchMessage {
     case .face(let value): fields = try Self.encode(value)
     case .ack(let value): fields = try Self.encode(value)
     }
-    return WatchEnvelope(
+    let envelope = WatchEnvelope(
       version: version, kind: kind, session: session, sequence: sequence, fields: fields,
       body: body)
+    try envelope.validateSize()
+    return envelope
   }
 
   /// The message an envelope holds. A `hello` is read whatever its version (it names the versions
