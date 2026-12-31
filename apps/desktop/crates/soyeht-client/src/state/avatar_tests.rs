@@ -362,6 +362,14 @@ fn the_package_of_the_avatar_a_workspace_has_is_asked_for_once_for_each_build_an
         outcome: crate::event::PackageOutcome::Failed,
     }));
     assert_eq!(fetched(&change(&mut state, &"b".repeat(64))), 1);
+    // A face that could not be made again is one the engine holds no more.
+    let mut failed = ready(&"b".repeat(64));
+    failed["avatar"]["build"] = json!({"state": "failed", "failure": "no_face"});
+    let effects = state.apply(Event::Notification {
+        name: EventName::AvatarChanged,
+        params: failed,
+    });
+    assert_eq!(effects, [Effect::ForgetAvatarPackage("a1".into())]);
     // An avatar that was deleted takes its package away.
     let gone = json!({"eventId": "5", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
         "removed": true});
