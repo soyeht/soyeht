@@ -324,3 +324,40 @@ fn find_step(
             .into_any_element()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::editor_tabs::tests::open_editor;
+    use soyeht_client::editor::keys::Action;
+
+    #[gpui::test]
+    fn find_bar_takes_nothing_while_disk_version_is_shown(cx: &mut gpui::TestAppContext) {
+        let wb = open_editor(cx);
+        wb.update(cx, |this, cx| {
+            this.open_find("t");
+            this.type_in_editor("t", "a", cx);
+            assert_eq!(this.panes.of("t").editor.find.query, "a");
+
+            let file = this.state.editors.file_of_pane_mut("t").unwrap();
+            file.doc.conflicted = true;
+            file.compare();
+            assert!(file.disk_view().is_some());
+
+            this.type_in_editor("t", "b", cx);
+            this.editor_paste("t", "cd", cx);
+            assert_eq!(this.panes.of("t").editor.find.query, "a");
+
+            this.close_find("t");
+            this.editor_action("t", Action::Find, cx);
+            assert!(!this.panes.of("t").editor.find.open);
+
+            this.state
+                .editors
+                .file_of_pane_mut("t")
+                .unwrap()
+                .close_compare();
+            this.editor_action("t", Action::Find, cx);
+            assert!(this.panes.of("t").editor.find.open);
+        });
+    }
+}

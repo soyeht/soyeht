@@ -192,3 +192,39 @@ fn closing_the_workspace_drops_the_refusal() {
     ));
     assert!(state.editors.refusal("w").is_none());
 }
+
+#[test]
+fn nothing_reaches_the_hidden_file_while_a_refusal_is_shown() {
+    let mut state = super::tests::open(&["fn main() {}"], 1);
+    state.editors.select_all("e1");
+    state.apply(refused("blob.bin", EDITOR_FILE_NOT_TEXT));
+
+    let mut effects = state.editors.insert("e1", "x");
+    effects.extend(state.editors.delete("e1", true));
+    effects.extend(state.editors.delete_word("e1", false));
+    effects.extend(state.editors.paste("e1", "y").unwrap());
+    effects.extend(state.editor_paste(
+        "e1",
+        &"z".repeat(soyeht_protocol::limits::EDITOR_EDIT_BYTES + 1),
+    ));
+    let (copied, cut) = state.editors.cut("e1");
+    effects.extend(cut);
+    effects.extend(state.editors.replay("e1", false));
+    effects.extend(state.editors.save("e1"));
+
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(copied, None);
+    assert_eq!(state.editors.copy("e1"), None);
+    assert_eq!(state.problem(), None);
+    assert_eq!(super::tests::page_text(&state), ["fn main() {}"]);
+    assert!(!state.editors.file("main").unwrap().has_unsent());
+
+    // Closing the tab and switching back to it still work.
+    assert!(super::tests::closes(&state.editor_close_tab("e1")));
+    state.editors.activated(&pane("e1", "w", "editor"));
+    assert!(state.editors.refusal("w").is_none());
+    assert_eq!(
+        super::tests::writes(&state.editors.insert("e1", "x")).len(),
+        1
+    );
+}
