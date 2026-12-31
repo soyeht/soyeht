@@ -64,9 +64,9 @@ public enum FilePathLinks {
     #"\u3041-\u3096\u3099-\u309A\u309D-\u309F\u30A1-\u30FA\u30FC-\u30FF\u31F0-\u31FF"#
     + #"\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF66-\uFF9F\U00020000-\U000323AF"#
   private static let word = #"\p{L}\p{N}\p{M}"#
-  private static let name = #"[\#(word)_@+.\-&&[^\uFE00-\uFE0F]]+"#
-  private static let nonCjkBefore = #"[\#(word)_./\-&&[^\#(cjk)\uFE00-\uFE0F]]"#
-  private static let anyBefore = #"[\#(word)_./\-&&[^\uFE00-\uFE0F]]"#
+  private static let name = #"[\#(word)_@+.\-&&[^\u20E3\uFE00-\uFE0F]]+"#
+  private static let nonCjkBefore = #"[\#(word)_./\-&&[^\#(cjk)\u20E3\uFE00-\uFE0F]]"#
+  private static let anyBefore = #"[\#(word)_./\-&&[^\u20E3\uFE00-\uFE0F]]"#
 
   static let posixMatcher: NSRegularExpression? = {
     let lead = #"(?:(?<!\#(nonCjkBefore))(?!_|[\#(cjk)])|(?<!\#(anyBefore))(?=_))"#
@@ -89,8 +89,8 @@ public enum FilePathLinks {
     let separator = #"[\\/]"#
     let root =
       #"(?:[A-Za-z]:\#(separator)|\\\\\#(name)\#(separator)\#(name)\#(separator)|\.\#(separator))"#
-    let nonCjkBeforeWin = #"[\#(word)_./\\\-&&[^\#(cjk)\uFE00-\uFE0F]]"#
-    let anyBeforeWin = #"[\#(word)_./\\\-&&[^\uFE00-\uFE0F]]"#
+    let nonCjkBeforeWin = #"[\#(word)_./\\\-&&[^\#(cjk)\u20E3\uFE00-\uFE0F]]"#
+    let anyBeforeWin = #"[\#(word)_./\\\-&&[^\u20E3\uFE00-\uFE0F]]"#
     let lead = #"(?:(?<!\#(nonCjkBeforeWin))(?!_|[\#(cjk)])|(?<!\#(anyBeforeWin))(?=_))"#
     let nonCjk = #"\#(lead)\#(root)?(?:(?:\#(name)\#(separator))+\#(name)|\#(name)\.\#(name))"#
     let cjkStart =
@@ -144,14 +144,15 @@ public enum FilePathLinks {
   {
     guard let matcher = matcher(for: dialect) else { return [] }
     let range = NSRange(text.startIndex..<text.endIndex, in: text)
-    return matcher.matches(in: text, range: range).prefix(ClientPolicy.capsFileLinks).compactMap {
-      guard let matchedRange = Range($0.range, in: text),
-        isCharacterBoundary(matchedRange.lowerBound, in: text),
-        isCharacterBoundary(matchedRange.upperBound, in: text),
-        let reference = FilePathReference.parse(String(text[matchedRange]), dialect: dialect)
-      else { return nil }
-      return (matchedRange, reference)
-    }
+    return Array(
+      matcher.matches(in: text, range: range).lazy.compactMap {
+        guard let matchedRange = Range($0.range, in: text),
+          isCharacterBoundary(matchedRange.lowerBound, in: text),
+          isCharacterBoundary(matchedRange.upperBound, in: text),
+          let reference = FilePathReference.parse(String(text[matchedRange]), dialect: dialect)
+        else { return nil }
+        return (matchedRange, reference)
+      }.prefix(ClientPolicy.capsFileLinks))
   }
 
   public static func segments(in text: String, dialect: FilePathDialect)

@@ -687,14 +687,19 @@ private func pickedElement(_ index: Int) throws -> (WebPickedElement, WebHostAtt
   return (element, WebHostAttachment(reference: ref, bytes: Data([1])))
 }
 
-@MainActor @Test func webElementsAndComposerFilesShareThePromptAttachmentLimit() throws {
+@MainActor private func clientWithAnAgent() throws -> (EngineClient, String) {
   let paneId = "shared-limit-\(UUID().uuidString)"
   let client = EngineClient(socket: "/tmp/shared-limit.sock")
-  defer { client.drafts.discard(paneId) }
   try client.applyPaneCreated(
     PaneCreatedEvent(
       eventId: "1", at: "2026-11-10T12:00:00Z",
       pane: PaneLayoutFixture.pane(paneId, workspace: "work", mode: .agent)))
+  return (client, paneId)
+}
+
+@MainActor @Test func webElementsAndComposerFilesShareThePromptAttachmentLimit() throws {
+  let (client, paneId) = try clientWithAnAgent()
+  defer { client.drafts.discard(paneId) }
 
   let limit = ProtocolLimits.promptAttachments
   let staged = client.drafts.attachments(for: paneId, linkHostFiles: false)
@@ -716,4 +721,29 @@ private func pickedElement(_ index: Int) throws -> (WebPickedElement, WebHostAtt
   staged.add([.success(draft(bytes: 1, name: "extra.bin"))])
   #expect(staged.items.count == limit - 2)
   #expect(staged.notice == AgentAttachmentRejection.tooMany.message)
+}
+
+@MainActor @Test func webElementsAndComposerFilesShareTheTotalSize() throws {
+  let (client, paneId) = try clientWithAnAgent()
+  defer { client.drafts.discard(paneId) }
+  let picked = try pickedElement(0)
+  let package = WebElementPackage(
+    url: "https://example.test/", title: "P", elements: [picked.0])
+  try client.attachWebElements(from: "web", package: package, images: [picked.1], to: paneId)
+
+  let staged = client.drafts.attachments(for: paneId, linkHostFiles: false)
+  let each = ProtocolLimits.promptAttachmentBytes
+  let full = ProtocolLimits.promptAttachmentTotalBytes / each
+  staged.add((1..<full).map { .success(draft(bytes: each, name: "f\($0).bin")) })
+  #expect(staged.notice == nil)
+  staged.add([.success(draft(bytes: each, name: "over.bin"))])
+  #expect(staged.items.count == full - 1)
+  #expect(staged.notice == AgentAttachmentRejection.totalTooLarge.message)
+
+  client.discardWebAttachmentDraft(paneId)
+  staged.add([.success(draft(bytes: each, name: "last.bin"))])
+  #expect(staged.items.count == full)
+  #expect(throws: WebElementAttachFailure.tooLarge) {
+    try client.attachWebElements(from: "web", package: package, images: [picked.1], to: paneId)
+  }
 }

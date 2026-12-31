@@ -50,7 +50,8 @@ pub fn row_text(tool: &ToolCall, root: Option<&Path>) -> ToolRowText {
             let path = relative(&location.path, root);
             match location.line {
                 Some(line) => Some(format!("{path}:{}", u64::from(line) + 1)),
-                None => (path != "." && !names(&title_slashes, &path)).then_some(path),
+                None => (path != "." && !names(&title_slashes, &path.replace('\\', "/")))
+                    .then_some(path),
             }
         })
         .collect();

@@ -212,3 +212,14 @@ private enum VectorError: Error { case unknownDialect }
   #expect(links("See foo.swift:12 and \(page)", nil) == [page])
   #expect(links("See foo.swift:12 and \(page)", .posix) == ["foo.swift:12", page])
 }
+
+@Test func filePathLinksCountOnlyValidReferencesTowardTheCap() {
+  let invalid = Array(repeating: "../skip.rs:1", count: ClientPolicy.capsFileLinks)
+  let valid = (1...(ClientPolicy.capsFileLinks + 2)).map { "src/f\($0).rs:\($0)" }
+  let text = (invalid + valid).joined(separator: " ")
+  let expected = Array(valid.prefix(ClientPolicy.capsFileLinks))
+  for dialect in FilePathDialect.allCases {
+    let found = FilePathLinks.matches(in: text, dialect: dialect)
+    #expect(found.map { String(text[$0.range]) } == expected)
+  }
+}

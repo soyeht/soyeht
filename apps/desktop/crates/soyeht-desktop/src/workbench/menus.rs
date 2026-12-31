@@ -105,6 +105,16 @@ impl Workbench {
         }) {
             self.switch = None;
         }
+        if let Some(Menu::Loop(pane_id)) = &closed
+            && !self.menus.is_open(&Menu::Loop(pane_id.clone()))
+            && let Some(ui) = self.panes.get_mut(pane_id)
+            && ui
+                .loop_form
+                .as_ref()
+                .is_some_and(|form| form.submitting.is_none())
+        {
+            ui.loop_form = None;
+        }
         let hover = self
             .menus
             .current()
