@@ -51,7 +51,7 @@ public final class WatchCompanion {
   public private(set) var timings: [WatchTiming] = []
 
   /// The text of the sentence that plays now.
-  public var speakingText: String? { queue.playingText }
+  public private(set) var speakingText: String?
 
   /// What the face hears of the sentence that plays: where the sound is and how loud it is; nil
   /// while nothing plays. Read at every frame.
@@ -95,6 +95,7 @@ public final class WatchCompanion {
   @ObservationIgnored private var faceIds: [String: URL] = [:]
   @ObservationIgnored private var requestedFaces: [String: Int64] = [:]
   @ObservationIgnored private var retriedFaces: Set<String> = []
+  @ObservationIgnored private var faceInstallTask: Task<Void, Never>?
 
   public init(
     link: any WatchPhoneLink, player: any WatchSpeechPlayer, installer: WatchFaceInstaller,
@@ -171,12 +172,13 @@ public final class WatchCompanion {
       return
     }
     connecting = Task {
-      await self.hello()
+      while await self.hello() {}
       self.connecting = nil
     }
   }
 
-  private func hello() async {
+  /// Whether the phone went away and came back meanwhile, so it is to be asked again.
+  private func hello() async -> Bool {
     let session = UUID().uuidString
     inbound.begin(session)
     outbound = WatchSequencer()
@@ -184,10 +186,20 @@ public final class WatchCompanion {
       watchId: watchId, version: ClientPolicy.watchVersion,
       minVersion: ClientPolicy.watchMinVersion,
       codecs: WatchCodec.supported)
-    guard let reply = await exchange(.hello(hello), session: session)?.message else {
+    let answer = await exchange(.hello(hello), session: session)?.message
+    guard active, link.isReachable, inbound.session == session else {
+      inbound.end()
+      if answer == nil {
+        connection = .phoneUnreachable
+      } else if link.isReachable {
+        fire(.bye, session: session)
+      }
+      return active && link.isReachable
+    }
+    guard let reply = answer else {
       connection = .phoneUnreachable
       inbound.end()
-      return
+      return false
     }
     switch reply {
     case .welcome(let welcome):
@@ -227,6 +239,7 @@ public final class WatchCompanion {
       connection = .phoneUnreachable
       inbound.end()
     }
+    return false
   }
 
   /// Sends a message that has no answer to wait for. A message that does not go marks the phone
@@ -285,9 +298,8 @@ public final class WatchCompanion {
       if reply != nil, connection == .phoneUnreachable { connection = .ready }
       return reply
     }
-    self.session = nil
-    await hello()
-    guard let renewed = self.session, !targetsOtherWorkspace(message) else { return nil }
+    if self.session == session { self.session = nil }
+    guard let renewed = await ensureSession(), !targetsOtherWorkspace(message) else { return nil }
     return await exchange(message, session: renewed)
   }
 
@@ -582,6 +594,7 @@ public final class WatchCompanion {
       case .resolve(let n): sendPlayed(n)
       case .play(let n, _, let audio):
         speakingFlag = true
+        speakingText = queue.playingText
         timings = sentenceTimings.removeValue(forKey: n) ?? []
         let begun = playback
         Task {
@@ -597,6 +610,7 @@ public final class WatchCompanion {
       }
     }
     speakingFlag = queue.isSpeaking
+    speakingText = queue.playingText
   }
 
   /// Gives up on audio that stopped coming (`watchSpeechChunkWaitMs`) while sentences wait.
@@ -629,6 +643,7 @@ public final class WatchCompanion {
     assembler = WatchSpeechAssembler()
     player.stop()
     speakingFlag = false
+    speakingText = nil
   }
 
   private func stopPlayback() {
@@ -637,6 +652,7 @@ public final class WatchCompanion {
     _ = assembler.stop(upTo: queue.highest)
     player.stop()
     speakingFlag = false
+    speakingText = nil
   }
 
   private func sendPlayed(_ n: Int) {
@@ -694,10 +710,12 @@ public final class WatchCompanion {
       Self.remove(url)
       return
     }
-    let kept = keptFaceIds()
-    faceIds = faceIds.filter { kept.contains($0.key) }
+    let previous = faceInstallTask
     let installer = installer
-    Task {
+    faceInstallTask = Task {
+      await previous?.value
+      let kept = keptFaceIds()
+      faceIds = faceIds.filter { kept.contains($0.key) }
       let result = await Task.detached {
         installer.prune(keeping: kept)
         return Result { try installer.install(bundleAt: url, faceId: face.faceId) }
