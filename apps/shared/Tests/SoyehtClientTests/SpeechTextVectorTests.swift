@@ -129,3 +129,12 @@ private func chunker(_ item: JsonValue) throws -> SentenceChunker {
   var chunker = SentenceChunker(minimumLength: 16, maximumLength: 0)
   #expect(chunker.update("ab cd", final: true) == ["a", "b", "c", "d"])
 }
+
+@Test func streamingHoldBackMatchesMarkdownFenceClosingRules() {
+  let tildeInsideBackticks = "```\n~~~\n```\nSee [the docs](https://example.com"
+  #expect(SpeechText.speakable(tildeInsideBackticks, streaming: true) == "See")
+  let infoInsideTildes = "~~~\n```swift\n~~~\nThis is *unfinished"
+  #expect(SpeechText.speakable(infoInsideTildes, streaming: true) == "This is")
+  let stillOpen = "~~~~\n~~~\nSee [the docs](https://example.com"
+  #expect(SpeechText.speakable(stillOpen, streaming: true) == "")
+}

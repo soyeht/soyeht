@@ -64,9 +64,7 @@ public enum SpeechText {
   /// The markdown cut where an unfinished link or italic begins in its last line. Inside an open
   /// code fence nothing is held: code is not read.
   private static func heldBack(_ markdown: String) -> String {
-    let fences = markdown.split(separator: "\n", omittingEmptySubsequences: false)
-      .filter { $0.hasPrefix("```") || $0.hasPrefix("~~~") }
-    guard fences.count.isMultiple(of: 2) else { return markdown }
+    guard !MarkdownStreaming.hasOpenFence(markdown) else { return markdown }
     let start =
       markdown.lastIndex(of: "\n").map { markdown.index(after: $0) } ?? markdown.startIndex
     let line = markdown[start...]
