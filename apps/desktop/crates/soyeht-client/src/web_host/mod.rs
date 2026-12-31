@@ -282,13 +282,19 @@ impl Host {
                 return Ok(Outcome::ok(pane, json!({"accepted": true})));
             }
             WebCommandKind::Snapshot => snapshot::take(page.as_ref(), pane, &params.args)?,
-            WebCommandKind::Read => {
-                let remaining = remaining_ms(deadline);
-                read::read(page.as_ref(), pane, &params.args, remaining)?
-            }
-            WebCommandKind::Screenshot if flag(&params.args, "fullPage") => {
-                read::full_page(page.as_ref(), pane)?
-            }
+            WebCommandKind::Read => read::read(
+                page.as_ref(),
+                pane,
+                &params.args,
+                remaining_ms(deadline),
+                access.is_agents(),
+            )?,
+            WebCommandKind::Screenshot if flag(&params.args, "fullPage") => read::full_page(
+                page.as_ref(),
+                pane,
+                remaining_ms(deadline),
+                access.is_agents(),
+            )?,
             WebCommandKind::Screenshot => {
                 let (reference, bytes) = picture::screenshot(&page.picture()?)?;
                 let mut outcome = Outcome::ok(pane, json!({"image": reference}));

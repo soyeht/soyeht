@@ -163,6 +163,10 @@ fn error_kind(outcome: &Outcome) -> ErrorKind {
 }
 
 const READ: &str = r#"{"nodes":[{"ref":"e1","role":"heading","name":"News","state":"","value":null,"rect":{"x":1,"y":2,"width":30,"height":10},"parentRef":null},{"ref":"e2","role":"link","name":"A story","state":"","value":"https://example.com/a","rect":{"x":1,"y":20,"width":30,"height":10},"parentRef":"e1"}],"truncated":false}"#;
+const SCREEN: &str = concat!(
+    r#"{"inner":false,"scrollTop":0,"scrollHeight":40,"viewWidth":50,"viewHeight":40,"#,
+    r#""top":0,"bottom":40,"left":0,"right":50,"fixedTop":0,"fixedBottom":0}"#,
+);
 
 fn snapshot_of(page: &Arc<FakePage>, args: Value) -> Outcome {
     host(page).execute(&command(WebCommandKind::Snapshot, "human", args))
@@ -207,7 +211,11 @@ fn a_screenshot_is_the_picture_of_what_the_pane_shows() {
 
 #[test]
 fn an_agent_is_refused_while_a_person_has_the_pane_and_a_person_is_not() {
-    let page = FakePage::with(vec![("maxNodes", READ.into())], false, false);
+    let page = FakePage::with(
+        vec![("maxNodes", READ.into()), ("fixedTop", SCREEN.into())],
+        false,
+        false,
+    );
     page.take_from_an_agent();
     let agent = host(&page).execute(&command(WebCommandKind::Snapshot, "granted", json!({})));
     assert_eq!(error_kind(&agent), ErrorKind::HumanTookOver);
@@ -216,8 +224,16 @@ fn an_agent_is_refused_while_a_person_has_the_pane_and_a_person_is_not() {
         agent.result.unwrap_err().message,
         "A person has control of this web pane. Wait for hand-back."
     );
-    let person = host(&page).execute(&command(WebCommandKind::Snapshot, "human", json!({})));
-    assert!(person.result.is_ok());
+    for (kind, args) in [
+        (WebCommandKind::Snapshot, json!({})),
+        (WebCommandKind::Read, json!({})),
+        (WebCommandKind::Screenshot, json!({"fullPage": true})),
+    ] {
+        let agent = host(&page).execute(&command(kind.clone(), "granted", args.clone()));
+        assert_eq!(error_kind(&agent), ErrorKind::HumanTookOver, "{kind:?}");
+        let person = host(&page).execute(&command(kind.clone(), "human", args));
+        assert!(person.result.is_ok(), "{kind:?}");
+    }
     page.handoff.hand_back();
     let agent = host(&page).execute(&command(WebCommandKind::Snapshot, "granted", json!({})));
     assert!(agent.result.is_ok());
