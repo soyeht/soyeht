@@ -102,7 +102,7 @@ class LocalModelHolder<Model>: @unchecked Sendable {
   }
 
   func install(report: @escaping @Sendable (DictationModelStage) -> Void) async throws {
-    if current != nil { return }
+    if current != nil, isInstalled { return }
     while true {
       // An install that was cancelled may still be winding down. A new one waits for it to end
       // and then starts its own, so it never inherits the cancellation.

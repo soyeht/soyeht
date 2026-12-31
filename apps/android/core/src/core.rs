@@ -225,13 +225,20 @@ impl Replica {
     }
 }
 
+#[derive(Default)]
+struct PairingSlot {
+    /// Highest attempt started or cancelled; an older attempt is already cancelled.
+    latest: u64,
+    cancel: Arc<Cancel>,
+}
+
 #[derive(uniffi::Object)]
 pub struct Core {
     listener: Arc<dyn Listener>,
     replica: Arc<Mutex<Replica>>,
     engine: Mutex<Option<Arc<Engine>>>,
     /// Ends the pairing that is waiting, if there is one.
-    pairing: Mutex<Arc<Cancel>>,
+    pairing: Mutex<PairingSlot>,
     /// Which provider's meter reads each harness; the contract's rule unless the app chose otherwise.
     /// Which connection the replica belongs to: the events of an earlier one are dropped, not applied.
     epoch: Arc<AtomicU64>,
@@ -258,13 +265,21 @@ impl Core {
     /// the person allows access there; returns the access to keep, which `connect` takes back.
     pub fn pair(
         &self,
+        attempt: u64,
         link: String,
         device_name: String,
         listener: Arc<dyn PairingListener>,
     ) -> Result<String, CoreError> {
         let cancel = Arc::new(Cancel::default());
-        // Stop any pairing still waiting so a replacement never leaves two running.
-        let previous = std::mem::replace(&mut *lock(&self.pairing), Arc::clone(&cancel));
+        // Stop any older pairing still waiting, and refuse an attempt already superseded.
+        let previous = {
+            let mut slot = lock(&self.pairing);
+            if attempt <= slot.latest {
+                return Err(CoreError::Cancelled);
+            }
+            slot.latest = attempt;
+            std::mem::replace(&mut slot.cancel, Arc::clone(&cancel))
+        };
         previous.stop();
         let credential = device::pair(
             &link,
@@ -292,8 +307,13 @@ impl Core {
     }
 
     /// Gives up a pairing that is waiting for the person: it ends at once, and never returns access.
-    pub fn cancel_pairing(&self) {
-        lock(&self.pairing).stop();
+    pub fn cancel_pairing(&self, attempt: u64) {
+        let mut slot = lock(&self.pairing);
+        if attempt < slot.latest {
+            return;
+        }
+        slot.latest = attempt;
+        slot.cancel.stop();
     }
 
     /// Connects with saved access and keeps connecting until `disconnect`.

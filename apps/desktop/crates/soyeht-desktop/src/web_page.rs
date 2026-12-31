@@ -64,15 +64,14 @@ impl AddressBar {
         self.synced = url.to_owned();
     }
 
-    /// Whether the address bar should sync to `(generation, url)` given whether the field
-    /// currently has keyboard focus.
-    fn should_sync(&mut self, generation: u64, url: &str, focused: bool) -> bool {
+    /// Whether the address bar should sync to `(generation, url)` given loading and focus state.
+    fn should_sync(&mut self, generation: u64, url: &str, loading: bool, focused: bool) -> bool {
         if focused {
             self.pending = None;
             return false;
         }
         if let Some((from_gen, from_url)) = &self.pending {
-            if generation == *from_gen && url == from_url {
+            if (generation == *from_gen || loading) && url == from_url {
                 return false;
             }
             self.pending = None;
@@ -157,9 +156,9 @@ impl WebPage {
         self.with_address_bar(|bar| bar.revert(url));
     }
 
-    pub(crate) fn should_sync_address(&self, url: &str, focused: bool) -> bool {
+    pub(crate) fn should_sync_address(&self, url: &str, loading: bool, focused: bool) -> bool {
         let generation = Page::generation(self);
-        self.with_address_bar(|bar| bar.should_sync(generation, url, focused))
+        self.with_address_bar(|bar| bar.should_sync(generation, url, loading, focused))
     }
 
     /// The picture the page last drew, once.
@@ -724,22 +723,23 @@ mod tests {
     fn address_bar_keeps_draft_across_blur_until_navigation_or_revert() {
         let mut bar = AddressBar::default();
         // Initial load syncs the address.
-        assert!(bar.should_sync(1, "https://a.test/", false));
+        assert!(bar.should_sync(1, "https://a.test/", false, false));
         // While focused, incoming addresses do not overwrite the draft.
-        assert!(!bar.should_sync(1, "https://a.test/", true));
-        assert!(!bar.should_sync(2, "https://b.test/", true));
+        assert!(!bar.should_sync(1, "https://a.test/", false, true));
+        assert!(!bar.should_sync(2, "https://b.test/", false, true));
         // After blur without navigation, the draft stays even if state ticks again.
-        assert!(!bar.should_sync(1, "https://a.test/", false));
+        assert!(!bar.should_sync(1, "https://a.test/", false, false));
         // Navigating to another address while unfocused replaces the draft.
-        assert!(bar.should_sync(2, "https://b.test/", false));
-        assert!(!bar.should_sync(2, "https://b.test/", false));
-        // Submitting ignores stale updates from the old page and syncs once the page moves.
+        assert!(bar.should_sync(2, "https://b.test/", false, false));
+        assert!(!bar.should_sync(2, "https://b.test/", false, false));
+        // Submitting ignores stale updates and in-flight loads still on the old URL.
         bar.submit(2, "https://b.test/".into());
-        assert!(!bar.should_sync(2, "https://b.test/", false));
-        assert!(bar.should_sync(3, "https://new.test/", false));
+        assert!(!bar.should_sync(2, "https://b.test/", false, false));
+        assert!(!bar.should_sync(3, "https://b.test/", true, false));
+        assert!(bar.should_sync(3, "https://new.test/", true, false));
         // Reverting (Escape) restores sync to the current page so future updates stay quiet.
         bar.revert("https://new.test/");
-        assert!(!bar.should_sync(3, "https://new.test/", false));
+        assert!(!bar.should_sync(3, "https://new.test/", false, false));
     }
 
     #[test]
