@@ -95,10 +95,14 @@ struct AvatarPackageStore: Sendable {
     }
   }
 
-  /// Removes the package kept for `avatarId`.
-  func remove(_ avatarId: String) {
-    guard let folder = folder(for: avatarId) else { return }
+  /// Removes the package kept for `avatarId`, returning whether one was there.
+  @discardableResult
+  func remove(_ avatarId: String) -> Bool {
+    guard let folder = folder(for: avatarId),
+      FileManager.default.fileExists(atPath: folder.path)
+    else { return false }
     removeQuietly(folder)
+    return true
   }
 
   /// Removes the folders of installs that did not finish. Only for a time when none is under way.
@@ -108,12 +112,16 @@ struct AvatarPackageStore: Sendable {
     }
   }
 
-  /// Removes the packages of the avatars that are not in `kept`. The fixture is the device's own and
-  /// stays.
-  func prune(keeping kept: Set<String>) {
+  /// Removes the packages of the avatars that are not in `kept`, returning their identifiers. The
+  /// fixture is the device's own and stays.
+  @discardableResult
+  func prune(keeping kept: Set<String>) -> [String] {
+    var removed: [String] = []
     for name in listing() where Self.isFolderName(name) && !kept.contains(name) {
       removeQuietly(faces.root.appending(path: name))
+      removed.append(name)
     }
+    return removed
   }
 
   private func listing() -> [String] {

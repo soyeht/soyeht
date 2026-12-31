@@ -247,9 +247,12 @@ extension EngineClient: TerminalStreamControl {
       return
     }
     let revision = connectionRevision
+    let flight = replayGate.beginFlight(for: pane)
     terminalSubscriptionsInFlight[pane] = false
     defer {
-      if connectionRevision == revision { terminalSubscriptionsInFlight.removeValue(forKey: pane) }
+      if connectionRevision == revision, replayGate.endFlight(flight, for: pane) {
+        terminalSubscriptionsInFlight.removeValue(forKey: pane)
+      }
     }
     while true {
       // The tail is queued by the engine for this connection, up to `ProtocolLimits.tailBytes`;
@@ -268,6 +271,7 @@ extension EngineClient: TerminalStreamControl {
       if terminalStreams.contains(pane) { await replayGate.awaitReplayEnd(of: pane, turn: turn) }
       try Task.checkCancellation()
       guard connectionRevision == revision,
+        replayGate.isCurrentFlight(flight, for: pane),
         terminalSubscriptionsInFlight[pane] == true,
         terminalsWithDroppedOutput.contains(pane),
         connected, isTerminal(pane)
@@ -346,7 +350,7 @@ extension EngineClient: TerminalStreamControl {
   /// The pane's stream is gone: a subscribe waiting for its replay stops waiting.
   func forgetTerminalStream(_ paneId: String) {
     terminalStreams.remove(paneId)
-    replayGate.replayEnded(paneId)
+    replayGate.cancelWait(paneId)
   }
   /// Whether something shows the pane's output: a surface that claimed it, or the one sink that
   /// follows the selection (a paired device's screen, which a Mac build of the client also has).
@@ -358,7 +362,7 @@ extension EngineClient: TerminalStreamControl {
     terminalStreams.remove(paneId)
     terminalSubscriptionsInFlight.removeValue(forKey: paneId)
     terminalsWithDroppedOutput.remove(paneId)
-    replayGate.replayEnded(paneId)
+    replayGate.cancelWait(paneId)
     terminalSinks.remove(paneId)
     resizeTasks.removeValue(forKey: paneId)?.cancel()
     resizeGenerations.removeValue(forKey: paneId)

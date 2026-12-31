@@ -35,6 +35,7 @@ struct SystemReplayGateClock: ReplayGateClock {
   private var lastProgress: ContinuousClock.Instant
   /// Replays that ended before the subscriber began to wait for them.
   private var ended: Set<String> = []
+  private var flights: [String: UUID] = [:]
   private let timeout: Duration
   private let clock: any ReplayGateClock
 
@@ -109,11 +110,34 @@ struct SystemReplayGateClock: ReplayGateClock {
     return lastProgress + timeout - clock.now
   }
 
+  func beginFlight(for paneId: String) -> UUID {
+    let id = UUID()
+    flights[paneId] = id
+    return id
+  }
+
+  func isCurrentFlight(_ id: UUID, for paneId: String) -> Bool {
+    flights[paneId] == id
+  }
+
+  @discardableResult
+  func endFlight(_ id: UUID, for paneId: String) -> Bool {
+    guard flights[paneId] == id else { return false }
+    flights.removeValue(forKey: paneId)
+    return true
+  }
+
   func replayEnded(_ paneId: String) {
-    guard let current = waiting, current.paneId == paneId else {
+    guard waiting?.paneId == paneId else {
       ended.insert(paneId)
       return
     }
+    cancelWait(paneId)
+  }
+
+  /// Stops waiting for `paneId`'s replay without marking a future one as already ended.
+  func cancelWait(_ paneId: String) {
+    guard let current = waiting, current.paneId == paneId else { return }
     waiting = nil
     current.resume.resume()
   }
@@ -129,6 +153,7 @@ struct SystemReplayGateClock: ReplayGateClock {
     epoch += 1
     busy = false
     ended.removeAll()
+    flights.removeAll()
     let queued = turns
     turns.removeAll()
     for turn in queued { turn.resume(returning: nil) }
