@@ -338,3 +338,92 @@ fn failed_format_is_not_reapplied_on_later_completion() {
         "fn main() {}\n"
     );
 }
+
+#[test]
+fn retrying_file_format_with_same_idempotency_key_returns_receipt() {
+    let (mut core, directory, key) = core_with_a_pending_write();
+    trust(&mut core, &directory);
+    link_counting_spawns(&mut core, Vec::new(), false);
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    server.pending_writes.clear();
+    server.state = LspState::Ready;
+    server.trust_recorded = true;
+    let (conn, _rx) = crate::test_panes::handshaken_connection(&mut core);
+    open_rust_file(&mut core, "fmt");
+    let params = json!({"fileId": "fmt", "baseRevision": "1", "idempotencyKey": "k-fmt"});
+    assert!(matches!(
+        core.language_format(&conn, json!(1), &params).unwrap(),
+        crate::dispatch::Outcome::Queued
+    ));
+    let zero = json!({"line": 0, "character": 0});
+    let next = json!({"line": 1, "character": 0});
+    let reply = soyeht_lsp::encode(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": [{"range": {"start": zero, "end": next}, "newText": "fn main() { /* ok */ }\n"}]
+    }))
+    .unwrap();
+    language_mut(&mut core.languages, &key)
+        .unwrap()
+        .accept(&reply)
+        .unwrap();
+    core.publish_language_completions(&key).unwrap();
+    assert_eq!(core.editor.stored("fmt").unwrap().revision, 2);
+
+    let replayed = core.language_format(&conn, json!(2), &params).unwrap();
+    let crate::dispatch::Outcome::Reply(result) = replayed else {
+        panic!("expected replayed reply");
+    };
+    assert_eq!(result["file"]["revision"], "2");
+
+    let conflict = json!({"fileId": "fmt", "baseRevision": "2", "idempotencyKey": "k-fmt"});
+    assert!(matches!(
+        core.language_format(&conn, json!(3), &conflict),
+        Err(errors::Error::IdempotencyConflict(_))
+    ));
+}
+
+#[test]
+fn opening_another_file_during_idle_grace_closes_the_last_closed_document() {
+    let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
+    let first = open_rust_file(&mut core, "first");
+    core.sync_language_document(&key, &first).unwrap();
+    language_mut(&mut core.languages, &key)
+        .unwrap()
+        .pending_writes
+        .clear();
+    core.editor.remove_pane("agent");
+    parking::files_left(&mut core, &["first".into()]);
+    assert!(
+        language(&core.languages, &key)
+            .unwrap()
+            .idle_since_ms
+            .is_some()
+    );
+
+    let second = open_rust_file(&mut core, "second");
+    core.sync_language_document(&key, &second).unwrap();
+
+    assert_eq!(
+        waiting(&core, &key),
+        [
+            written("didClose", "first.rs", ""),
+            written("didOpen", "second.rs", "fn main() {}\n"),
+        ]
+    );
+    let server = language_mut(&mut core.languages, &key).unwrap();
+    assert_eq!(server.documents.len(), 1);
+    assert_eq!(server.documents.values().next().unwrap().file_id, "second");
+
+    let stale_uri = file_uri(&directory, &first.relative_path).unwrap();
+    let pos = json!({"line": 0, "character": 0});
+    let item = json!({"range": {"start": pos, "end": pos}, "message": "old"});
+    let diag = soyeht_lsp::encode(&json!({
+        "jsonrpc": "2.0",
+        "method": "textDocument/publishDiagnostics",
+        "params": {"uri": stale_uri, "diagnostics": [item]}
+    }))
+    .unwrap();
+    server.accept(&diag).unwrap();
+    assert!(server.diagnostics.is_empty());
+}

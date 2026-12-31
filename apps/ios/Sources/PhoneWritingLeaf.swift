@@ -96,7 +96,8 @@ struct PhoneWritingLeaf: View {
       if let writing, let file, let structure = writing.structure {
         PhoneWritingScenes(
           client: client, writing: writing, file: file, structure: structure,
-          accessibilityName: leaf.name)
+          accessibilityName: leaf.name,
+          onOpen: { onAction(.selectTab(leaf.identity, .document)) })
       } else {
         unavailableSheet("Scenes", systemImage: "list.number", kind: .scenes) {
           showingScenes = false
@@ -479,9 +480,9 @@ struct PhoneWritingLeaf: View {
           loading("Loading screenplay")
         }
       } else if leaf.kind == .presentation {
-        if let writing, let file, let structure = writing.structure {
+        if let writing, let structure = writing.structure {
           PhoneWritingPresentationSurface(
-            client: client, writing: writing, file: file, structure: structure,
+            client: client, writing: writing, structure: structure,
             size: size, font: leaf.font ?? PhoneWritingMetrics.fonts.prose,
             accessibilityName: leaf.name,
             selectedSlide: $selectedPresentationSlide,

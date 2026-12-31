@@ -189,6 +189,21 @@ pub(crate) fn files_left(core: &mut Core, file_ids: &[String]) {
     release_all_idle(core);
 }
 
+/// Closes any document the server still holds for a file that is no longer open, other than
+/// `keep`.
+pub(super) fn close_stale_documents(core: &mut Core, key: &str, keep: &str) -> Result<()> {
+    let closing: Vec<_> = language(&core.languages, key)?
+        .documents
+        .iter()
+        .filter(|(_, doc)| doc.file_id != keep && !is_open(core, &doc.file_id))
+        .map(|(uri, _)| uri.clone())
+        .collect();
+    for uri in closing {
+        core.close_language_document(key, &uri)?;
+    }
+    Ok(())
+}
+
 /// The documents of `file_ids` that no open pane shows, in a server that another open file uses.
 fn closed_document_uris(core: &Core, key: &str, file_ids: &[String]) -> Vec<String> {
     let Some(server) = core

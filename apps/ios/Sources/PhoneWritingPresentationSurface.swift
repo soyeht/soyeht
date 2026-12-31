@@ -9,7 +9,6 @@ import UIKit
 struct PhoneWritingPresentationSurface: View {
   @Bindable var client: EngineClient
   let writing: WritingDocumentView
-  let file: EditorFileView
   let structure: WritingStructureResult
   let size: PaneLayoutSize
   let font: PaneLayoutFontMetric
@@ -76,7 +75,7 @@ struct PhoneWritingPresentationSurface: View {
         ForEach(slides, id: \.index) { slide in
           Button {
             onActivity()
-            select(slide)
+            selectedSlide = slide.index
           } label: {
             VStack(alignment: .leading, spacing: 7) {
               HStack {
@@ -121,7 +120,7 @@ struct PhoneWritingPresentationSurface: View {
         ForEach(slides, id: \.index) { slide in
           Button {
             onActivity()
-            select(slide)
+            selectedSlide = slide.index
           } label: {
             Text("\(slide.index + 1)")
               .font(.caption.monospaced().bold())
@@ -217,21 +216,6 @@ struct PhoneWritingPresentationSurface: View {
 
   private func slideAccessibilityLabel(_ slide: WritingSlide) -> String {
     "Slide \(slide.index + 1), " + WritingDisplayText.slideTitle(slide.heading)
-  }
-
-  private func select(_ slide: WritingSlide) {
-    selectedSlide = slide.index
-    guard let viewport = file.viewport,
-      slide.startLine < viewport.fromLine || slide.startLine >= viewport.toLine
-    else { return }
-    Task { @MainActor in
-      do {
-        try await client.loadEditorViewport(
-          fileId: writing.document.file.fileId, fromLine: slide.startLine)
-      } catch {
-        client.problem = "Could not open that slide."
-      }
-    }
   }
 
   private func synchronizeSelection() {
@@ -381,12 +365,12 @@ private struct PhoneWritingPresentationAsset: View {
   let fileId: String
   let revision: String
   let asset: String
-  @State private var data: Data?
+  @State private var image: UIImage?
   @State private var failed = false
 
   var body: some View {
     Group {
-      if let data, let image = UIImage(data: data) {
+      if let image {
         Image(uiImage: image)
           .resizable()
           .scaledToFit()
@@ -401,12 +385,12 @@ private struct PhoneWritingPresentationAsset: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .task(id: "\(revision):\(asset)") {
-      data = nil
+      image = nil
       failed = false
       do {
-        data = try await client.readWritingAsset(fileId: fileId, asset: asset)
+        image = UIImage(data: try await client.readWritingAsset(fileId: fileId, asset: asset))
+        failed = image == nil
       } catch {
-        data = nil
         failed = true
       }
     }
