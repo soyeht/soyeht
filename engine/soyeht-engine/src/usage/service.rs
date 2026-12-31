@@ -80,7 +80,8 @@ pub struct RefreshBatch {
 pub struct Committed {
     pub shown: Reading,
     pub fresh: bool,
-    /// Whether `shown` replaces what is stored on disk: a fresh reading, or an expired plan.
+    /// Whether `shown` replaces what is stored on disk: a fresh reading, an expired plan, or a
+    /// restarted clear.
     pub persist: bool,
     pub changed: bool,
     /// This answer is to be logged as a signed-out provider: the first one of a streak, and
@@ -393,7 +394,8 @@ impl Service {
                 kept_or_failed(kept, outcome.reading, streak, batch.now_sec)
             };
             let changed = previous.as_ref() != Some(&shown);
-            let persist = fresh || (changed && clears_last_reading(&shown));
+            let persist = fresh
+                || (changed && (clears_last_reading(&shown) || (restarted && !shown.has_data())));
             replace(&mut self.readings, shown.clone());
             committed.push(Committed {
                 shown,

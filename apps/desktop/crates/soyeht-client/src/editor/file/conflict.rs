@@ -293,7 +293,7 @@ impl EditorFile {
         match keep {
             FileConflictChoice::Draft => {
                 // The text on screen is the file's, at the revision the answer names.
-                if let Some(page) = self.page.as_mut() {
+                if !overtaken && let Some(page) = self.page.as_mut() {
                     page.revision = revision;
                 }
                 let mut effects = if overtaken { self.reload() } else { Vec::new() };

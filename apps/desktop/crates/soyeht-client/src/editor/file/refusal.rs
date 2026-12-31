@@ -203,7 +203,9 @@ impl EditorFile {
         if !self.waits_for(ask) {
             return Vec::new();
         }
-        if !at_least(&read.file.revision, &self.doc.revision) {
+        if !at_least(&read.file.revision, &self.doc.revision)
+            || !at_least(&read.file.disk_revision, &self.doc.disk_revision)
+        {
             self.discard_not_loaded();
             return Vec::new();
         }

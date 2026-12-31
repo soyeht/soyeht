@@ -106,6 +106,9 @@ impl Sheet {
         self.draft = self.draft.merged(&self.saved, &remote);
         self.saved = remote;
         self.has_binding = true;
+        if !self.has_changes() {
+            self.failure = None;
+        }
     }
 
     /// What a workspace with no avatar starts from, for what was not there when the screen opened:
