@@ -217,7 +217,8 @@ impl Workbench {
         let Some(page) = self.web.as_ref().and_then(|web| web.get(pane_id)) else {
             return;
         };
-        let url = page.state().url;
+        let state = page.state();
+        let url = state.url;
         // The page is this computer's: its pane is in the replica of the machine in view only while
         // that is this computer.
         let local = self.machines.in_view_is_local();
@@ -230,7 +231,7 @@ impl Workbench {
             .flatten();
         if let Some(field) = field {
             let focused = Self::field_is_focused(&field, cx);
-            if page.should_sync_address(&url, focused)
+            if page.should_sync_address(&url, state.loading, focused)
                 && let Some(ui) = self.panes.get_mut(pane_id)
                 && (ui.web.shown != url || field.read(cx).draft().text() != url)
             {
@@ -272,12 +273,13 @@ impl Workbench {
     }
 
     /// The person used the pane's own controls: the pane is theirs, as after input in its page.
-    pub(crate) fn note_web(&self, pane_id: &str, input: PersonInput) {
+    pub(crate) fn note_web(&self, pane_id: &str, input: PersonInput) -> bool {
         #[cfg(test)]
         noted::add(pane_id, input);
-        if let Some(page) = self.web.as_ref().and_then(|web| web.get(pane_id)) {
-            page.control().note(input);
-        }
+        self.web
+            .as_ref()
+            .and_then(|web| web.get(pane_id))
+            .is_some_and(|page| page.control().note(input))
     }
 
     /// Sends a web pane to `address`. The engine checks it and asks this window's page to go.
@@ -383,6 +385,11 @@ impl Workbench {
         self.send_open(open, ticket, cx);
     }
 
+    /// Whether a page URL represents an empty pane with no site shown.
+    pub(crate) fn is_blank_url(url: &str) -> bool {
+        url.is_empty() || url == "about:blank"
+    }
+
     /// Where a web pane takes its keys: the address while the page is empty, else the page.
     pub(crate) fn web_focus(
         &mut self,
@@ -395,17 +402,22 @@ impl Workbench {
         let typed = field
             .as_ref()
             .is_some_and(|field| !field.read(cx).draft().text().is_empty());
-        let empty = !typed
-            && self
-                .web
-                .as_ref()
-                .and_then(|web| web.get(pane_id))
-                .is_none_or(|page| page.state().url.is_empty());
-        if empty && let Some(field) = field {
+        let url = self
+            .web
+            .as_ref()
+            .and_then(|web| web.get(pane_id))
+            .map(|page| page.state().url);
+        if should_focus_address(typed, url.as_deref())
+            && let Some(field) = field
+        {
             return Some(field.focus_handle(cx));
         }
         surface.map(|surface| surface.focus_handle(cx))
     }
+}
+
+fn should_focus_address(typed: bool, url: Option<&str>) -> bool {
+    !typed && url.is_none_or(Workbench::is_blank_url)
 }
 
 /// What `note_web` was told on this thread, for the tests: they cannot make a page to ask.
@@ -604,5 +616,17 @@ mod tests {
             testing::tell(this, vec![Event::Connected(testing::snapshot("web"))], cx);
             assert!(!this.web_pane_drawn("t"));
         });
+    }
+
+    #[test]
+    fn web_focus_targets_address_bar_for_empty_and_about_blank_pages() {
+        for blank in [None, Some(""), Some("about:blank")] {
+            assert!(super::should_focus_address(false, blank), "{blank:?}");
+            assert!(!super::should_focus_address(true, blank), "{blank:?}");
+        }
+        assert!(!super::should_focus_address(
+            false,
+            Some("https://example.com/")
+        ));
     }
 }

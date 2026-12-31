@@ -647,7 +647,9 @@ fn an_agent_command_that_waited_for_its_site_stops_if_a_person_took_the_pane() {
     let page = FakePage::changed(|_| {});
     page.is_at("https://old.test/", Some("https://new.test/"));
     let asked = for_site(WebCommandKind::Snapshot, json!({}), "new.test");
-    let arrival = page.arrives_after_with(60, |page| page.handoff.note(PersonInput::Press));
+    let arrival = page.arrives_after_with(60, |page| {
+        page.handoff.note(PersonInput::Press);
+    });
     let outcome = host(&page).execute(&asked);
     arrival.join().unwrap();
     assert_eq!(error_kind(&outcome), ErrorKind::HumanTookOver);
