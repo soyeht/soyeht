@@ -63,12 +63,22 @@ impl Source for AppServerSource {
         match host.json_rpc(&request) {
             // The last result is the rate limits; an error about authentication means the user
             // must sign in. The refresh before it may also report that no login is present.
-            RpcRun::Results(results) => match results.last() {
-                Some(Ok(limits)) if !limits.is_null() => super::parse_rate_limits(limits),
-                Some(Err(message)) if is_auth_error(message) => Err(Failure::LoginNeeded),
-                _ if results.get(1).is_some_and(account_needs_login) => Err(Failure::LoginNeeded),
-                _ => Err(Failure::Failed),
-            },
+            RpcRun::Results(results) => {
+                let login_needed = || results.get(1).is_some_and(account_needs_login);
+                match results.last() {
+                    Some(Ok(limits)) if !limits.is_null() => super::parse_rate_limits(limits)
+                        .map_err(|failure| {
+                            if login_needed() {
+                                Failure::LoginNeeded
+                            } else {
+                                failure
+                            }
+                        }),
+                    Some(Err(message)) if is_auth_error(message) => Err(Failure::LoginNeeded),
+                    _ if login_needed() => Err(Failure::LoginNeeded),
+                    _ => Err(Failure::Failed),
+                }
+            }
             RpcRun::ToolNotFound => Err(Failure::ToolNotFound),
             RpcRun::Failed => Err(Failure::Failed),
         }
