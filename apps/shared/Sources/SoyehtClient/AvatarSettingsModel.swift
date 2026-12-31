@@ -343,6 +343,7 @@ import SoyehtWatchRelay
           // ignored: if re-reading fails, merge against what the replica already has
         }
         mergeWithWhatTheEngineHas()
+        if !hasChanges { return true }
         failure = AvatarSettingsText.staleVersion
       } else {
         failure = error.localizedDescription

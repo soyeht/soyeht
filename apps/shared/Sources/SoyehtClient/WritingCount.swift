@@ -37,12 +37,26 @@ struct WritingCountClock: Equatable {
 
   private weak var client: EngineClient?
   private var counts: [String: Count] = [:]
+  /// The newest page each pane has shown.
+  private var drawnRevisions: [String: UInt64] = [:]
 
   init(_ client: EngineClient) { self.client = client }
 
   static var now: Int { Int(ProcessInfo.processInfo.systemUptime * 1000) }
 
   func isAsking(_ fileId: String) -> Bool { counts[fileId]?.isAsking == true }
+
+  func drew(_ fileId: String, revision: UInt64) {
+    drawnRevisions[fileId] = max(drawnRevisions[fileId] ?? 0, revision)
+  }
+
+  /// Whether the pane drew the page `hold` waits for before the answer of the Undo came.
+  func hasDrawn(_ hold: WritingHistoryHold?, of fileId: String) -> Bool {
+    guard case .awaitsPage(let wanted) = hold, let drawn = drawnRevisions[fileId] else {
+      return false
+    }
+    return drawn >= wanted
+  }
 
   /// The engine has another text of the document than the one that was counted. With `isReplaced`
   /// the pane shows that text already, under the structure of the one before, and does not wait.
@@ -66,7 +80,10 @@ struct WritingCountClock: Equatable {
     }
   }
 
-  func stop(_ fileId: String) { counts.removeValue(forKey: fileId)?.wait?.cancel() }
+  func stop(_ fileId: String) {
+    counts.removeValue(forKey: fileId)?.wait?.cancel()
+    drawnRevisions.removeValue(forKey: fileId)
+  }
 
   func stop() { for fileId in counts.keys { stop(fileId) } }
 
@@ -104,6 +121,13 @@ struct WritingCountClock: Equatable {
       count.isAsking = false
       guard let self, counts[fileId] === count else { return }
       if let failure, isFailure(fileId, failure) {
+        if let view = client.writingDocuments[fileId], view.structure == nil, !view.isPastLimits,
+          view.document.kind != .text, !count.clock.isBehind, !(failure is CancellationError)
+        {
+          let load = BackgroundLoad.writingPane(paneId: view.document.file.paneId)
+          client.backgroundLoads[load, default: BackgroundLoadRecord()].failure =
+            failure.localizedDescription
+        }
         client.settleUnrequested(failure, kind: "writing_reload", key: fileId)
       }
       if count.clock.isBehind { textChanged(fileId) }
@@ -116,6 +140,7 @@ struct WritingCountClock: Equatable {
       !client.holdsRefusedEdits(fileId),
       client.writingDocuments[fileId]?.document.file.revision == revision
     else { return }
+    client.backgroundLoads[.writingPane(paneId: result.document.file.paneId)]?.failure = nil
     client.acceptWritingStructure(result)
   }
 

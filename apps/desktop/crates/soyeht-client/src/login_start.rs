@@ -11,13 +11,17 @@
 //! is under way and whether the person said "Not now" to being asked. The commands are behind
 //! [`Ask`] so the decisions are tested without starting a program.
 
-use crate::diagnostics::{Failure, ask_within};
+use crate::{
+    diagnostics::{Failure, ask_within},
+    profile::data_directory_of_profile,
+};
 use soyeht_process::Limits;
 use soyeht_protocol::{
     client_policy::{CAPS_SERVICE_REPORT_BYTES, SERVICE_COMMAND_MS},
+    data_directory::START_LOCK,
     service_report::ServiceReport,
 };
-use std::time::Duration;
+use std::{any::Any, time::Duration};
 
 /// The setting's name and what it does, as the Preferences panel and the first-run question say
 /// them. The question and its answers are `x-clientPolicy.texts`, which the Mac asks with too.
@@ -107,18 +111,44 @@ pub(crate) fn is_registered(ask: Ask<'_>, dir: Option<&str>) -> Result<Registrat
     registration(&printed)
 }
 
-/// Checks registration; if every service is registered for other programs, repairs it once.
-/// A failed repair is logged by its kind and leaves the registration as `Stale` (shown as on).
-pub(crate) fn check_or_repair(ask: Ask<'_>, dir: Option<&str>) -> Result<Registration, Failure> {
-    let state = is_registered(ask, dir)?;
-    if state == Registration::Stale {
-        if let Err(failure) = turn_on(ask) {
-            soyeht_platform::log::failure("desktop.login_start_repair_failed", &failure);
-            return Ok(Registration::Stale);
+/// Acquires `START_LOCK` without blocking so open-time repair never races `autostart::ensure`.
+fn try_start_lock() -> Option<Box<dyn Any>> {
+    // ignored: without a profile data directory, skip repair rather than running unlocked.
+    let directory = data_directory_of_profile().ok()?;
+    match soyeht_platform::fs::lock_singleton(&directory, START_LOCK) {
+        Ok(lock) => Some(Box::new(lock)),
+        Err(soyeht_platform::fs::LockError::Held) => None,
+        Err(soyeht_platform::fs::LockError::Io(error)) => {
+            soyeht_platform::log::failure("desktop.login_start_repair_failed", &error);
+            None
         }
-        return Ok(Registration::Full);
     }
-    Ok(state)
+}
+
+/// Checks registration; if every service is registered for other programs, acquires `START_LOCK`,
+/// re-checks under the lock, and repairs once. If another start holds the lock, leaves repair to
+/// it. A failed repair is logged by its kind and leaves the registration as `Stale` (shown as on).
+pub(crate) fn check_or_repair(
+    ask: Ask<'_>,
+    dir: Option<&str>,
+    try_lock: &dyn Fn() -> Option<Box<dyn Any>>,
+) -> Result<Registration, Failure> {
+    let state = is_registered(ask, dir)?;
+    if state != Registration::Stale {
+        return Ok(state);
+    }
+    let Some(_lock) = try_lock() else {
+        return Ok(Registration::Stale);
+    };
+    let state = is_registered(ask, dir)?;
+    if state != Registration::Stale {
+        return Ok(state);
+    }
+    if let Err(failure) = turn_on(ask) {
+        soyeht_platform::log::failure("desktop.login_start_repair_failed", &failure);
+        return Ok(Registration::Stale);
+    }
+    Ok(Registration::Full)
 }
 
 /// Asks the service manager to start what is registered, the supervisor first. An error means the
@@ -155,7 +185,7 @@ pub fn status() -> Result<Registration, Failure> {
 /// [`check_or_repair`] with the real program, for when a window opens. Blocks.
 pub fn check_on_open() -> Result<Registration, Failure> {
     let dir = programs_folder();
-    check_or_repair(&real, dir.as_deref())
+    check_or_repair(&real, dir.as_deref(), &try_start_lock)
 }
 
 /// [`turn_on`] with the real program. Blocks.
@@ -243,8 +273,9 @@ impl LoginStart {
         true
     }
 
-    /// The change to `on` ended. A failure leaves the setting as it was before.
-    pub fn changed(&mut self, on: bool, result: Result<(), Failure>) {
+    /// The change to `on` ended. On failure, `actual` is the re-queried registration when
+    /// available so partial enters `Phase::Partial` and `Phase::Failed` reflects real state.
+    pub fn changed(&mut self, on: bool, result: Result<(), Failure>, actual: Option<Registration>) {
         self.phase = match result {
             Ok(()) => {
                 // Turning it on answers the question yes, and turning it off answers it no: the
@@ -252,7 +283,12 @@ impl LoginStart {
                 self.declined = !on;
                 if on { Phase::On } else { Phase::Off }
             }
-            Err(failure) => Phase::Failed(self.was_on, failure),
+            Err(failure) => match actual {
+                Some(Registration::Partial) => Phase::Partial,
+                Some(Registration::Full | Registration::Stale) => Phase::Failed(true, failure),
+                Some(Registration::None) => Phase::Failed(false, failure),
+                None => Phase::Failed(self.was_on, failure),
+            },
         };
     }
 

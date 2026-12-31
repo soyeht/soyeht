@@ -700,3 +700,58 @@ func aLateConflictEventAfterAChoiceChangesNothing(keep: FileConflictChoice) asyn
   #expect(view.conflict?.draftRevision == "2")
   #expect(view.conflict?.diskRevision == "2")
 }
+
+/// Another window settles the conflict with `file.changed_on_disk` alone while this client holds
+/// `.conflict`-halted edits: a stale event is ignored, and the current one clears the conflict
+/// and releases the held edits.
+@MainActor @Test(arguments: FileConflictChoice.allCases)
+func aDiskChangeFromAnotherWindowReleasesConflictHaltedEdits(
+  keep: FileConflictChoice
+) async throws {
+  let engine = FakeFileEngine(lines: ["one"])
+  try await engine.openWithADraft()
+  engine.client.disconnect()
+  engine.type("?", line: 0, column: 4)
+  engine.changeOnDisk(["theirs"])
+  try await engine.connect()
+  try engine.client.applyEditorEvent(
+    .fileConflict, conflict(draftRevision: "2", diskRevision: "2"))
+  #expect(engine.client.editorWriteQueues["file-1"]?.halt == .conflict)
+  #expect(engine.view?.file.conflicted == true)
+
+  func diskChange(id: String, diskRevision: String, lines: [UInt32]) throws {
+    try engine.client.applyEditorEvent(
+      .fileChangedOnDisk,
+      .encoded(
+        FileChangedOnDiskEvent(
+          eventId: id, at: "2026-10-23T12:00:01Z", fileId: "file-1",
+          diskRevision: diskRevision, changedLines: lines)))
+  }
+
+  try diskChange(id: "stale", diskRevision: "1", lines: [0])
+  #expect(engine.view?.file.conflicted == true)
+  #expect(engine.view?.conflict != nil)
+  #expect(engine.view?.file.diskRevision == "2")
+  #expect(engine.client.editorWriteQueues["file-1"]?.halt == .conflict)
+
+  engine.conflicted = false
+  if keep == .disk {
+    engine.dirty = false
+    engine.lines = ["theirs"]
+    engine.revision += 1
+  }
+  try diskChange(id: "settled", diskRevision: "2", lines: keep == .disk ? [0] : [])
+  await engine.client.settleEditorWrites("file-1")
+  await engine.client.editorRefreshTasks["file-1"]?.value
+
+  #expect(engine.view?.file.conflicted == false)
+  #expect(engine.view?.conflict == nil)
+  #expect(engine.client.editorWriteQueues["file-1"]?.halt != .conflict)
+  if keep == .disk {
+    #expect(engine.view?.refusal?.offersDiscard == true)
+    #expect(engine.shown == ["one!?"])
+  } else {
+    #expect(engine.lines == ["one!?"])
+    #expect(!engine.client.hasUnacknowledgedEdits("file-1"))
+  }
+}
