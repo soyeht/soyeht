@@ -296,8 +296,8 @@ fn custom_registry_is_atomic_bounded_and_rejects_identity_wrappers() {
         ..launch.clone()
     };
     assert_eq!(update_custom(&fixture.0, updated.clone()).unwrap(), updated);
-    remove_custom(&fixture.0, &launch.id).unwrap();
-    remove_custom(&fixture.0, &launch.id).unwrap();
+    assert!(remove_custom(&fixture.0, &launch.id).unwrap());
+    assert!(!remove_custom(&fixture.0, &launch.id).unwrap());
     assert!(custom_launches(&fixture.0).unwrap().is_empty());
 
     for wrapper in ["/usr/bin/env", "/bin/sh", "/bin/zsh"] {
