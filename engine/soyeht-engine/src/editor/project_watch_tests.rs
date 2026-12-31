@@ -640,12 +640,17 @@ async fn a_failed_read_is_made_again_and_a_lost_project_ends_only_the_watches_of
     assert_eq!(followed.changes().await, changed(&workspace_id, &["src"]));
 
     apply(&mut followed, 0, Ok(None)).unwrap();
+    assert!(followed.fixture.notifications().await.is_empty());
     followed.create("src/b.rs");
     assert_eq!(followed.changes().await, changed(&workspace_id, &["src"]));
 
     followed.emit(CREATED, &["src/b.rs"]);
     followed.step(0);
     apply(&mut followed, u64::MAX, Ok(None)).unwrap();
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &[""])
+    );
     followed.step(TURN_MS);
     let watches = &followed.fixture.core.project_watches;
     assert_eq!(
@@ -653,4 +658,21 @@ async fn a_failed_read_is_made_again_and_a_lost_project_ends_only_the_watches_of
         None,
         "the tick has nothing to wait for"
     );
+}
+
+#[tokio::test]
+async fn replacing_a_watch_reports_already_watched_folders_that_changed() {
+    let fixture = EditorFixture::new(&[("src/lib.rs", "lib\n"), ("lib/a.rs", "a\n")]).await;
+    let mut followed = Followed::attach(fixture);
+    let workspace_id = followed.workspace_id.clone();
+    followed.watch(&["", "src"]).await;
+
+    followed.create("src/new.rs");
+    followed.step(0);
+    watch(&mut followed.fixture, &["", "lib", "src"]);
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &["src"])
+    );
+    assert!(followed.changes().await.is_empty());
 }
