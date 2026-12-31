@@ -103,13 +103,19 @@ impl Call<'_, '_> {
             }
             match target.call(&request) {
                 Ok(_) => break,
-                Err(error) if is_lost(&error) => {
-                    self.note_failure(End::Target);
-                    if !lost {
-                        self.tell(Report::Unreachable(End::Target));
-                        lost = true;
+                Err(error) if is_lost(&error) || super::steps::is_busy(&error) => {
+                    if is_lost(&error) {
+                        self.note_failure(End::Target);
+                        if !lost {
+                            self.tell(Report::Unreachable(End::Target));
+                            lost = true;
+                        }
+                    } else if lost {
+                        self.tell(Report::Reached(End::Target));
+                        lost = false;
                     }
-                    // The answer may be all that was lost: the target says where the move is.
+                    // The answer may be all that was lost, or another call is placing the session:
+                    // the target says where the move is.
                     match self.status(End::Target, &run.move_id, Persist::Times(0)) {
                         Ok(Some(info)) if info.state == MoveState::Started => {
                             return Started::Done(Box::new(Seen::from(info)));
@@ -161,7 +167,8 @@ impl Call<'_, '_> {
     fn release_target(&self, run: &Run, outcome: Outcome) -> Next {
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         match self.cancel(End::Target, run, tries) {
-            Ok(()) => Next::End(outcome),
+            Ok(Some(MoveState::Started)) => Next::End(self.arrived_started(run)),
+            Ok(_) => Next::End(outcome),
             Err(halt) => Next::End(self.ended_by(End::Target, halt, Cause::Cancelled)),
         }
     }
@@ -276,7 +283,7 @@ impl Call<'_, '_> {
         let run = Run::new(move_id.to_owned(), self.time.new_id(), choice);
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         self.cancel(End::Source, &run, tries)
-            .map(|()| cancelled())
+            .map(|_| cancelled())
             .map_err(|halt| self.unreleased(halt, false))
     }
 

@@ -76,27 +76,34 @@ extension MachineRegistry {
   ) async {
     let paired = handles.filter { $0.machine.route == .paired }
     if paired.isEmpty { return }
-    // The answers in the order they come; the stream ends at the deadline whatever is still asked.
-    let (answers, answered) = AsyncStream.makeStream(of: (String, Removal).self)
-    let asking = paired.map { handle in
-      Task { answered.yield((handle.id, await revokeOwnDevice(of: handle))) }
+    let answers = await Self.answers(
+      to: paired.map { handle in
+        { @MainActor in (id: handle.id, removal: await self.revokeOwnDevice(of: handle)) }
+      }, within: limit)
+    for id in answers.filter({ $0.removal == .removed }).map(\.id) {
+      do { try forget(id) } catch { clientLogger.error("machine_not_forgotten") }
     }
+  }
+
+  /// What was answered within `limit`, in the order it came, with every question asked at once. One
+  /// that is still open at the limit is cancelled and not waited for.
+  static func answers<Answer: Sendable>(
+    to questions: [@MainActor () async -> Answer], within limit: Duration
+  ) async -> [Answer] {
+    let (stream, answered) = AsyncStream.makeStream(of: Answer.self)
+    let asking = questions.map { question in Task { answered.yield(await question()) } }
     let deadline = Task {
       do { try await Task.sleep(for: limit) } catch { return }
       answered.finish()
     }
-    var revoked: [String] = []
-    var waiting = asking.count
-    for await (id, removal) in answers {
-      if removal == .removed { revoked.append(id) }
-      waiting -= 1
-      if waiting == 0 { break }
+    var answers: [Answer] = []
+    for await answer in stream {
+      answers.append(answer)
+      if answers.count == asking.count { break }
     }
     deadline.cancel()
     for task in asking { task.cancel() }
-    for id in revoked {
-      do { try forget(id) } catch { clientLogger.error("machine_not_forgotten") }
-    }
+    return answers
   }
 
   /// Asks the paired machine to revoke this computer's own device. A reply is `removed`. The real

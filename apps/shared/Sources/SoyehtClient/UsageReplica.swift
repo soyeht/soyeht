@@ -119,7 +119,7 @@ public final class UsageReplica: ClientReplica {
     operation: @escaping @MainActor @Sendable (UsageProvider?) async throws -> UsageRefreshResult
   ) async throws {
     if let active = activeRefresh(for: provider) {
-      apply(try await active.task.value)
+      _ = try await active.task.value
       return
     }
 
@@ -131,8 +131,7 @@ public final class UsageReplica: ClientReplica {
     refreshes[key] = refresh
     do {
       let result = try await task.value
-      finish(refresh, key: key)
-      apply(result)
+      if finish(refresh, key: key) { apply(result) }
     } catch {
       finish(refresh, key: key)
       throw error
@@ -155,9 +154,13 @@ public final class UsageReplica: ClientReplica {
     return "Could not refresh usage."
   }
 
-  /// Forgets `refresh` unless a newer one has taken its key since.
-  private func finish(_ refresh: InFlightRefresh, key: String) {
-    if refreshes[key]?.id == refresh.id { refreshes.removeValue(forKey: key) }
+  /// Forgets `refresh` unless a newer one has taken its key since; returns whether it was still
+  /// the active refresh for `key`.
+  @discardableResult
+  private func finish(_ refresh: InFlightRefresh, key: String) -> Bool {
+    guard refreshes[key]?.id == refresh.id else { return false }
+    refreshes.removeValue(forKey: key)
+    return true
   }
 
   private func activeRefresh(for provider: UsageProvider?) -> InFlightRefresh? {

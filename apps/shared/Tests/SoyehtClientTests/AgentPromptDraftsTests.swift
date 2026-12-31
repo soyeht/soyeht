@@ -276,6 +276,7 @@ func makeDraftFolder() throws -> URL {
     let server = try FakeEngineServer(answer: { _ in nil })
     let wire = try await server.openedWire()
     client.channel.attach(wire)
+    client.connected = true
     return (
       client, server,
       {
@@ -365,19 +366,21 @@ func makeDraftFolder() throws -> URL {
     try client.receive(
       okReply(secondEntry, try .encoded(PanePromptResult(promptId: "pr-2", queued: true))))
     await settle { drafts.sentFiles(with: "pr-2", in: paneId) != nil }
+    try await until { server.requests.count == 4 }
 
     let loadEntry = try #require(client.channel.pending.answer(loadRequestId))
-    let emptySnapshot = JsonValue.object([
-      "paneId": .string(paneId), "messages": .array([]), "hasMore": .bool(false),
-      "items": .array([]), "paused": .bool(false),
-      "queue": .array([]), "queuePaused": .bool(false),
-    ])
-    try client.receive(okReply(loadEntry, emptySnapshot))
+    let emptyQueue = try JsonValue.encoded(
+      PaneQueueListResult(items: [], draft: false, paused: false))
+    let emptyTranscript = try JsonValue.encoded(PaneTranscriptResult(items: []))
+    try client.receive(okReply(loadEntry, emptyQueue))
     _ = await settles(within: 50) {
       for request in server.requests.dropFirst(4) {
         if let entry = client.channel.pending.answer(request.id) {
+          let body =
+            request.method == RequestMethod.paneTranscript.rawValue
+            ? emptyTranscript : emptyQueue
           // ignored: any decode failure surfaces as pr-1 remaining in drafts below.
-          try? client.receive(okReply(entry, emptySnapshot))
+          try? client.receive(okReply(entry, body))
         }
       }
       return drafts.sentFiles(with: "pr-1", in: paneId) == nil

@@ -765,3 +765,5 @@ fn restart_closes_typing_message_of_dead_pane_with_one_closed_note() {
     assert_eq!(events[0]["message"]["state"], "closed");
     rig.finish();
 }
+
+mod reasons;

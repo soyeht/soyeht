@@ -21,6 +21,8 @@ impl State {
         self.workspaces.retain(|w| w.workspace_id != workspace_id);
         self.pending.closing.remove(workspace_id);
         self.confirmed_layouts.remove(workspace_id);
+        self.layout_draft
+            .take_if(|d| d.workspace_id == workspace_id);
         self.skills.remove(workspace_id);
         self.trust.forget(workspace_id);
         self.avatars.forget(workspace_id);
@@ -237,6 +239,10 @@ impl State {
             .filter(|pane| pane.mode == PaneMode::Editor)
             .filter(|_| self.focused_pane.as_deref() == Some(pane_id))
             .and_then(|pane| self.editors.successor_of(pane, &self.panes));
+        if let Some(pane) = self.panes.iter().find(|pane| pane.pane_id == pane_id) {
+            self.layout_draft
+                .take_if(|d| d.workspace_id == pane.workspace_id);
+        }
         self.panes.retain(|pane| pane.pane_id != pane_id);
         self.pending.closing.remove(pane_id);
         self.forget_left_pane(pane_id);
@@ -647,5 +653,53 @@ mod tests {
         assert!(state.close_workspace_effects("w", &[]).is_empty());
         state.apply(failed());
         assert!(!state.is_closing("w"));
+    }
+
+    #[test]
+    fn layout_draft_clears_on_disconnect_adopt_workspace_close_and_pane_close() {
+        let snap = || Snapshot {
+            workspaces: vec![workspace("w"), workspace("v")],
+            panes: vec![
+                pane("a", "w", "terminal"),
+                pane("b", "w", "terminal"),
+                pane("c", "v", "terminal"),
+            ],
+            ..Snapshot::default()
+        };
+        let mut state = State::default();
+        state.apply(Event::Connected(snap()));
+        let tree = state.layout("w", |_| true).unwrap();
+
+        state.draft_layout("w", tree.clone());
+        state.apply(Event::Disconnected("lost".into()));
+        assert!(state.layout_draft.is_none());
+
+        state.draft_layout("w", tree.clone());
+        state.apply(Event::Connected(snap()));
+        assert!(state.layout_draft.is_none());
+
+        state.draft_layout("w", tree.clone());
+        state.apply(event(
+            EventName::PaneClosed,
+            json!({"eventId": "1", "at": "now", "paneId": "c", "workspaceId": "v"}),
+        ));
+        assert!(state.layout_draft.is_some());
+        state.apply(event(
+            EventName::PaneClosed,
+            json!({"eventId": "2", "at": "now", "paneId": "a", "workspaceId": "w"}),
+        ));
+        assert!(state.layout_draft.is_none());
+
+        state.draft_layout("w", tree);
+        state.apply(event(
+            EventName::WorkspaceClosed,
+            json!({"eventId": "3", "at": "now", "workspaceId": "v"}),
+        ));
+        assert!(state.layout_draft.is_some());
+        state.apply(event(
+            EventName::WorkspaceClosed,
+            json!({"eventId": "4", "at": "now", "workspaceId": "w"}),
+        ));
+        assert!(state.layout_draft.is_none());
     }
 }

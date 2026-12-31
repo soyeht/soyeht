@@ -254,8 +254,17 @@ extension EngineClient {
     _ paneId: String, to target: HarnessInfo, model: String? = nil, effort: String? = nil
   ) async -> HarnessSwitchOutcome {
     dismissHarnessSwitchFailure(paneId)
-    return await HarnessSwitchModel.run(target: target) {
+    let outcome = await HarnessSwitchModel.run(target: target) {
       try await switchAgentHarness(paneId, harness: target.id, model: model, effort: effort)
     }
+    if case .failed(let message) = outcome, let current = agentPanes[paneId]?.harnessSwitch,
+      current.phase == .switching
+    {
+      agentPanes[paneId]?.harnessSwitch = AgentHarnessSwitchView(
+        fromHarness: current.fromHarness, toHarness: current.toHarness, phase: .failed,
+        reason: message)
+      return .shownInPane
+    }
+    return outcome
   }
 }

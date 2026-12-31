@@ -101,6 +101,16 @@ import Testing
   #expect(!follow.scrollsOnReveal(.init(isVisible: true, permissionId: nil, elicitationId: nil)))
 }
 
+@Test func aScrolledUpHiddenTabStaysWhereThePersonLeftItOnReturn() {
+  var follow = AgentConversationFollow()
+  let shown = AgentConversationFollow.RevealKey(
+    isVisible: true, permissionId: nil, elicitationId: nil)
+
+  let scrollsNow = follow.messagesChanged(isVisible: false, staysAtBottom: false)
+  #expect(!scrollsNow)
+  #expect(!follow.scrollsOnReveal(shown))
+}
+
 @Test func revealFollowsEachPendingRequestEvenWhenAnotherStaysPending() {
   let follow = AgentConversationFollow()
   let permission = AgentConversationFollow.RevealKey(

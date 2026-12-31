@@ -58,6 +58,23 @@ import SoyehtWatchRelay
     }
   }
 
+  /// Handles a file picker result: reads the chosen URL or records the import failure.
+  func choose(_ result: Result<URL, any Error>) async {
+    switch result {
+    case .success(let url): await choose(contentsOf: url)
+    case .failure: fail("That file could not be read.")
+    }
+  }
+
+  /// Handles photo picker data: reads it or records that the photo could not be read.
+  func choose(photo data: Data?) async {
+    guard let data else {
+      fail("That photo could not be read.")
+      return
+    }
+    await choose(data: data)
+  }
+
   /// Reads the picture in the file at `url`, a file the person picked.
   public func choose(contentsOf url: URL) async {
     guard !isWorking else { return }
@@ -120,9 +137,12 @@ import SoyehtWatchRelay
     }
   }
 
-  /// A failure of the way the picture came in, which is not the intake's own (a photo that did not
-  /// load).
-  func fail(_ reason: String) { failure = reason }
+  /// A failure of the way the picture came in, which is not the intake's own (a photo or file
+  /// that did not load).
+  func fail(_ reason: String) {
+    guard !isWorking else { return }
+    failure = reason
+  }
 
   /// Forgets the chosen picture and its name.
   public func discard() {

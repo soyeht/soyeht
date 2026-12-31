@@ -139,6 +139,8 @@ impl State {
     /// when this replica is behind.
     pub(super) fn writing_changed(&mut self, params: Value) -> serde_json::Result<Vec<Effect>> {
         let event: WritingChangedEvent = serde_json::from_value(params)?;
+        self.writings
+            .sidecar_changed(&event.file_id, &event.sidecar_revision);
         Ok(self.editors.changed_to(&event.file_id, &event.revision))
     }
 
