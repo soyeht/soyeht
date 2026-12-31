@@ -66,7 +66,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   @ObservationIgnored private var running: [String: Running] = [:]
   /// The fetches that are queued, running or waiting to retry, by avatar and package: a newer
   /// package of an avatar is a fetch of its own.
-  @ObservationIgnored private var fetching: [String: Task<Void, Never>] = [:]
+  @ObservationIgnored private var fetching: [String: (id: UUID, task: Task<Void, Never>)] = [:]
   /// The end of the chain the fetches and the changes of the folder take turns on.
   @ObservationIgnored private var tail: Task<Void, Never> = Task {}
   @ObservationIgnored private var swept = false
@@ -121,7 +121,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
   /// The client stops: what is queued or waiting to retry ends, and the fetch that is running is
   /// cancelled. Nothing is left that would ask a client that is gone.
   func stop() {
-    for task in fetching.values { task.cancel() }
+    for entry in fetching.values { entry.task.cancel() }
     for current in running.values { current.task.cancel() }
     fetching.removeAll()
   }
@@ -228,10 +228,14 @@ enum AvatarPackageFetchFailure: Error, Equatable {
       failed.removeValue(forKey: avatar.avatarId)
       let key = avatar.avatarId + "/" + hash
       guard fetching[key] == nil else { continue }
-      fetching[key] = Task {
-        await self.bringWithRetries(avatar, hash: hash, reader: reader)
-        self.fetching[key] = nil
-      }
+      let id = UUID()
+      fetching[key] = (
+        id,
+        Task {
+          await self.bringWithRetries(avatar, hash: hash, reader: reader)
+          if self.fetching[key]?.id == id { self.fetching[key] = nil }
+        }
+      )
     }
   }
 
@@ -311,7 +315,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
       return nil
     }
     let id = avatar.avatarId
-    if let current = running[id], current.hash == hash {
+    if let current = running[id], current.hash == hash, !current.task.isCancelled {
       _ = try await current.task.value
       return hash
     }
@@ -325,7 +329,7 @@ enum AvatarPackageFetchFailure: Error, Equatable {
       }
     }
     running[id] = Running(hash: hash, task: task)
-    defer { if running[id]?.hash == hash { running[id] = nil } }
+    defer { if running[id]?.task == task { running[id] = nil } }
     if try await task.value {
       faceVersions[id, default: 0] &+= 1
       onKept?(id)
