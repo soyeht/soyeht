@@ -42,6 +42,7 @@ public struct AvatarSettingsScreen: View {
         .padding(.horizontal, inset)
         .padding(.bottom, inset)
       }
+      .disabled(model.isSaving)
       AvatarSettingsBar(model: model, style: style, close: close)
     }
     .background(style.face)
