@@ -348,10 +348,11 @@ fn a_request_with_no_comparison_code_can_only_be_denied() {
 
 #[test]
 fn a_request_the_engine_no_longer_holds_is_over() {
-    for kind in [
-        ErrorKind::TransitionRefused,
-        ErrorKind::NotFound,
-        ErrorKind::Unauthorized,
+    for (kind, expected_note) in [
+        (ErrorKind::TransitionRefused, copy::REQUEST_GONE),
+        (ErrorKind::NotFound, copy::REQUEST_GONE),
+        (ErrorKind::Unauthorized, copy::REQUEST_GONE),
+        (ErrorKind::ForbiddenRole, "gone"),
     ] {
         let mut pairing = adopted(true);
         requested(&mut pairing, "r1", FINGERPRINT);
@@ -362,7 +363,7 @@ fn a_request_the_engine_no_longer_holds_is_over() {
         });
         let request = &pairing.requests()[0];
         assert!(request.closed && !request.deciding);
-        assert_eq!(request.note.as_deref(), Some(copy::REQUEST_GONE));
+        assert_eq!(request.note.as_deref(), Some(expected_note));
         assert_eq!(pairing.decide("r1", false, ""), Err(Rejected::Unavailable));
         pairing.dismiss("r1");
         assert!(pairing.requests().is_empty());

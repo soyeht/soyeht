@@ -11,6 +11,7 @@ use crate::{
 };
 use chrono::SecondsFormat;
 use serde_json::Value;
+use soyeht_platform::log;
 use soyeht_protocol::{
     Device, DevicePairDecideParams, DevicePairDecideResult, DevicePairStartParams,
     DevicePairStartResult, DevicePairedDraft, DeviceRevokeParams, DeviceRevokeResult,
@@ -162,9 +163,14 @@ fn device_pair_start(
         .map_err(|_| errors::internal("Stored pairing result is malformed"))?;
     // Only a window made now is this connection's; a replayed one stays with its opener.
     if core.approval().asks_for_code() && result.code == code {
-        core.pairing.windows.bind(&code, connection);
+        let evicted = core.pairing.windows.bind(&code, connection);
         if confirms {
             pairing_gate::confirm_tailnet(core)?;
+        }
+        // The new window is good whatever happens here: a request that could not be denied
+        // still ends with its window's ten minutes.
+        if let Err(error) = deny_evicted_windows(core, connection, &code, &evicted, now) {
+            log::failure("engine.pairing_evicted_not_denied", &error);
         }
     }
     result.reachability = Some(core.host.reachability().clone());
@@ -354,22 +360,63 @@ fn other_window_requests(
     Ok(refused)
 }
 
+/// Marks undecided requests on evicted windows denied and tells their devices and owning window.
+fn deny_evicted_windows(
+    core: &mut Core,
+    connection: &str,
+    new_code: &str,
+    evicted: &[String],
+    now: i64,
+) -> Result<()> {
+    if evicted.is_empty() {
+        return Ok(());
+    }
+    let active: Vec<Pending> =
+        StorePort::active_pair_requests(&core.store, now).map_err(errors::storage)?;
+    let mut denied = Vec::new();
+    for mut request in active {
+        if evicted.iter().any(|window| window == &request.code) && request.approved.is_none() {
+            request.approved = Some(false);
+            denied.push(request);
+        }
+    }
+    if denied.is_empty() {
+        return Ok(());
+    }
+    let scope = format!("pair-evicted:{new_code}");
+    StorePort::mutate(&mut core.store, &scope, "denied", "denied", |tx| {
+        for request in &denied {
+            tx.update_pair_request(&request.id, request)?;
+        }
+        Ok((serde_json::json!({}), vec![]))
+    })
+    .map_err(errors::storage)?;
+    for request in &denied {
+        core.pairing.codes.forget(&request.id);
+        if request.proved {
+            core.send_pair_result_to_devices(request, None)?;
+            core.send_pair_result(connection, request)?;
+        }
+    }
+    Ok(())
+}
+
 /// Tells the device of `decided` its answer, and those of `refused` that the code is used up; the
-/// windows that show a refused one are told too.
+/// windows that show a denied or refused one are told too.
 fn notify_pair_decision(core: &mut Core, decided: &Pending, refused: &[Pending]) -> Result<()> {
     let used = refused.iter().map(|other| (other, Some(WINDOW_USED)));
     for (request, reason) in std::iter::once((decided, None)).chain(used) {
         core.pairing.codes.forget(&request.id);
-        for (connection, _) in core
-            .clients
-            .iter()
-            .filter(|(_, client)| client.pair_request.as_deref() == Some(request.id.as_str()))
-        {
-            core.send_pair_result_with(connection, request, reason)?;
-        }
-        if reason.is_some() && request.proved {
-            let payload = model::to_value(&core.pair_result_event(request, reason))?;
-            core.transient_event(event::PAIR_RESULT, payload)?;
+        core.send_pair_result_to_devices(request, reason)?;
+        if request.approved == Some(false) && request.proved {
+            if core.approval().asks_for_code() {
+                if let Some(window) = core.pairing.windows.owner(&request.code) {
+                    core.send_pair_result_with(window, request, reason)?;
+                }
+            } else {
+                let payload = model::to_value(&core.pair_result_event(request, reason))?;
+                core.transient_event(event::PAIR_RESULT, payload)?;
+            }
         }
     }
     Ok(())
