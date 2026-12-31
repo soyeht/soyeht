@@ -97,6 +97,13 @@ private func cancelled(_ holder: LocalModelHolder<Int>, _ loads: Loads) async ->
   try location.markInstalled()
   #expect(try await working.ready() == 42)
   #expect(loads.count == 1)
+  try await working.install { _ in }
+  #expect(loads.count == 1 && working.current == 42)
+  // Its files are gone: Install fetches them again, although the model is still in memory.
+  try location.removeAll()
+  try FileManager.default.createDirectory(at: location.directory, withIntermediateDirectories: true)
+  try await working.install { _ in }
+  #expect(loads.count == 2 && working.isInstalled)
 
   let failing = LocalModelHolder<Int>(location: location) { _, _, _ in throw Broken() }
   await #expect(throws: Broken.self) { try await failing.ready() }

@@ -152,6 +152,9 @@ impl KeepAwake {
     /// of the setting's choices or the floor it already is. The choice is shown once the engine
     /// has taken it.
     pub fn choose_floor(&self, percent: i64) -> Option<Command> {
+        if !self.view().can_choose_floor {
+            return None;
+        }
         (floors().contains(&percent) && self.floor != Some(percent))
             .then_some(Command::SetBatteryFloor(percent))
     }

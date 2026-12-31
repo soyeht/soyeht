@@ -63,6 +63,14 @@ pub(crate) fn poll_once(
     outcome.map(|_| ())
 }
 
+/// How many times the attention list was said to have changed after the event `before`.
+#[cfg(test)]
+pub(crate) fn attention_changed_since(core: &mut Core, before: u64) -> usize {
+    let name = soyeht_protocol::event::ATTENTION_CHANGED;
+    let events = core.store.replay(before).unwrap().1;
+    events.iter().filter(|event| event.method == name).count()
+}
+
 /// Asserts that a task poll that cannot advance its rows rests for the retry delay, not now.
 #[cfg(test)]
 pub(crate) fn assert_poll_rests_for_retry(core: &Core) {

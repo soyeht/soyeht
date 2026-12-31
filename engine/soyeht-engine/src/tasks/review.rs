@@ -530,7 +530,7 @@ impl ReviewResolution {
     fn persist(
         self,
         change: &Change<'_>,
-        events: Vec<(String, Value)>,
+        mut events: Vec<(String, Value)>,
     ) -> soyeht_store::Result<(Value, Vec<(String, Value)>)> {
         change.replace_task(&self.updated, self.current.version)?;
         if let Some(attempt) = &self.attempt {
@@ -563,6 +563,11 @@ impl ReviewResolution {
             )?;
             agents::enqueue_prompt(change, &executor.saved.pane.pane_id, &executor.prompt)?;
         }
+        events.extend(super::blocking::clear_attention_id(
+            change,
+            &self.current.workspace_id,
+            &super::feedback::attention_id(&self.current.task_id),
+        )?);
         Ok((json!({"task":self.updated}), events))
     }
 
