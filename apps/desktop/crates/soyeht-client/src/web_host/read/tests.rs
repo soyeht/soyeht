@@ -19,6 +19,8 @@ struct Model {
     scroll: Mutex<f64>,
     /// A band pinned to the top, painted on every screen.
     fixed_top: f64,
+    /// A band pinned to the bottom, reported from the viewport's bottom edge.
+    fixed_bottom: f64,
     /// The page scrolls inside an element that starts this far down the pane.
     inner_top: Option<f64>,
     handoff: Handoff,
@@ -47,6 +49,7 @@ impl Model {
             view: Mutex::new((WIDTH, 600.0)),
             scroll: Mutex::new(0.0),
             fixed_top: 0.0,
+            fixed_bottom: 0.0,
             inner_top: None,
             handoff,
             take_over_at: None,
@@ -104,7 +107,8 @@ impl Page for Model {
         Ok(json!({
             "inner": self.inner_top.is_some(), "scrollTop": scroll, "scrollHeight": self.height,
             "viewWidth": width, "viewHeight": view, "top": top, "bottom": view,
-            "left": 0, "right": width, "fixedTop": self.fixed_top, "fixedBottom": 0,
+            "left": 0, "right": width, "fixedTop": self.fixed_top,
+            "fixedBottom": self.fixed_bottom,
             "blocks": blocks, "links": [{"text": "Home", "href": "https://example.test/"}]
         })
         .to_string())
@@ -369,5 +373,19 @@ fn a_wheel_that_moves_the_page_further_than_asked_leaves_no_gap() {
         assert_eq!(image.height(), 2_000 * NATIVE, "line {line}");
         let rows = [250.0, 590.0, 610.0, 1_000.0, 1_333.0, 1_750.0];
         rows_are_in_place(&image, &rows, &format!("line {line}"));
+    }
+}
+
+#[test]
+fn tall_pinned_bands_or_an_inner_scroller_still_advance_past_the_first_screen() {
+    for (inner_top, fixed_top, fixed_bottom) in [(None, 350.0, 350.0), (Some(150.0), 150.0, 300.0)]
+    {
+        let mut page = Model::new(630.0);
+        page.inner_top = inner_top;
+        page.fixed_top = fixed_top;
+        page.fixed_bottom = fixed_bottom;
+        let capture = walk(&page, 4, true, soon(), true).unwrap();
+        assert!(capture.screens > 1, "{inner_top:?}");
+        assert!(capture.end_of_page, "{inner_top:?}");
     }
 }

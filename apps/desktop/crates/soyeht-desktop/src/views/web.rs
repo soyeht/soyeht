@@ -74,7 +74,39 @@ fn shows_surface(state: &soyeht_webview::PageState, crashed: bool) -> bool {
     !crashed && (state.loading || !Workbench::is_blank_url(&state.url))
 }
 
+/// Whether the pane has a loaded or non-blank address that can be reloaded.
+fn can_reload(state: &soyeht_webview::PageState) -> bool {
+    !Workbench::is_blank_url(&state.url)
+}
+
 impl Workbench {
+    /// Why a web pane cannot be shown on this machine, if at all.
+    fn web_refusal(
+        &self,
+        machine: Option<&soyeht_client::machines::MachineId>,
+        palette: &'static Palette,
+    ) -> Option<AnyElement> {
+        if let Some(words) = machines::web_pane_refusal(machine) {
+            return Some(
+                div()
+                    .flex_1()
+                    .flex()
+                    .debug_selector(|| "web-pane-refusal".to_owned())
+                    .child(super::pane::notice_body(palette, words))
+                    .into_any_element(),
+            );
+        }
+        let Some(registry) = &self.web else {
+            return Some(super::pane::notice_body(
+                palette,
+                &super::ui::not_available("Web panes"),
+            ));
+        };
+        registry
+            .unavailable()
+            .map(|error| super::pane::notice_body(palette, &unavailable_message(&error)))
+    }
+
     pub(super) fn web_body(
         &mut self,
         pane_id: &str,
@@ -84,21 +116,10 @@ impl Workbench {
         let (palette, cx) = (colors, context);
         // Another machine's web pane is drawn by the app there, never by a page of this computer.
         let machine = self.state.pane(pane_id).map(|_| self.machines.in_view());
-        if let Some(words) = machines::web_pane_refusal(machine) {
-            return div()
-                .flex_1()
-                .flex()
-                .debug_selector(|| "web-pane-refusal".to_owned())
-                .child(super::pane::notice_body(palette, words))
-                .into_any_element();
+        if let Some(notice) = self.web_refusal(machine, palette) {
+            return notice;
         }
-        let Some(registry) = self.web.clone() else {
-            return super::pane::notice_body(palette, &super::ui::not_available("Web panes"));
-        };
-        if let Some(error) = registry.unavailable() {
-            return super::pane::notice_body(palette, &unavailable_message(&error));
-        }
-        let Some(page) = registry.get(pane_id) else {
+        let Some(page) = self.web.as_ref().and_then(|registry| registry.get(pane_id)) else {
             return super::pane::notice_body(palette, "Opening the page\u{2026}");
         };
         let pane_id = pane_id.to_owned();
@@ -270,7 +291,7 @@ impl Workbench {
             (
                 Icon::Refresh,
                 "Reload",
-                !state.url.is_empty(),
+                can_reload(state),
                 WebNavigationAction::Reload,
             ),
         ]
@@ -467,20 +488,28 @@ impl Workbench {
         cx: &mut Context<Self>,
         palette: &'static Palette,
     ) -> AnyElement {
+        if let Some(notice) = self.web_refusal(Some(self.machines.in_view()), palette) {
+            return super::ui::pane_card_shell(palette)
+                .child(notice)
+                .into_any_element();
+        }
         let enabled = self.state.connection == soyeht_client::Connection::Connected
             && self
                 .state
                 .selected_workspace_id()
                 .is_some_and(|ws| !self.state.web_open_pending(&ws));
         super::ui::pane_card_shell(palette)
-            .child(page_to_open(
-                ("Open a page to begin", "Your own login stays in this pane."),
-                (super::ui::id("open-web", "place"), "Open a web pane"),
-                enabled,
-                palette,
-                cx,
-                Workbench::open_web,
-            ))
+            .child(
+                page_to_open(
+                    ("Open a page to begin", "Your own login stays in this pane."),
+                    (super::ui::id("open-web", "place"), "Open a web pane"),
+                    enabled,
+                    palette,
+                    cx,
+                    Workbench::open_web,
+                )
+                .debug_selector(|| "web-empty-open".to_owned()),
+            )
             .into_any_element()
     }
 }
@@ -586,6 +615,20 @@ mod tests {
         assert!(!focused);
     }
 
+    #[gpui::test]
+    fn empty_web_place_refuses_remote_machine_and_missing_webview(cx: &mut TestAppContext) {
+        for (remote, refusal) in [(true, true), (false, false)] {
+            let workbench = testing::window(cx, remote);
+            workbench.update(cx, |this, cx| {
+                let connected = Event::Connected(testing::snapshot("agent"));
+                testing::tell(this, vec![connected], cx);
+                this.select_destination(crate::destination::Destination::Web, cx);
+            });
+            assert_eq!(testing::draws(cx, &workbench, "web-pane-refusal"), refusal);
+            assert!(!testing::draws(cx, &workbench, "web-empty-open"));
+        }
+    }
+
     #[test]
     fn blank_and_crashed_pages_do_not_show_the_web_surface() {
         let loaded = soyeht_webview::PageState {
@@ -595,6 +638,7 @@ mod tests {
         };
         assert!(super::shows_surface(&loaded, false));
         assert!(!super::shows_surface(&loaded, true));
+        assert!(super::can_reload(&loaded));
         for blank_url in ["", "about:blank"] {
             let idle = soyeht_webview::PageState {
                 url: blank_url.into(),
@@ -607,6 +651,7 @@ mod tests {
             };
             assert!(!super::shows_surface(&idle, false), "{blank_url}");
             assert!(super::shows_surface(&loading, false), "{blank_url}");
+            assert!(!super::can_reload(&idle), "{blank_url}");
         }
     }
 }

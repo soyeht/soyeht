@@ -372,3 +372,33 @@ fn a_backward_clock_jump_does_not_freeze_status_question_answers() {
     assert_eq!(asking.written(), [(40, BY_BELL.to_vec())]);
     asking.finish();
 }
+
+#[test]
+fn a_try_that_writes_nothing_still_waits_for_the_send_ahead_of_it() {
+    let mut asking = Asking::running(shell());
+    let (pane, instance) = (asking.scene.pane.clone(), asking.scene.instance.clone());
+    let job = format!("terminal.status-answer:{pane}");
+    asking.scene.rig.core.background = Background::default();
+    let ahead = asking.scene.rig.core.turn(&[&instance]);
+    asking.scene.print(BY_BELL);
+    apply_until(&mut asking.scene.rig.core, |core| {
+        core.background.is_active(&job)
+    });
+    let behind = asking.scene.rig.core.turn(&[&instance]);
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    while asking.asked() == 0 {
+        assert!(std::time::Instant::now() < deadline, "never scanned");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    asking.scene.rig.core.apply_background();
+    assert!(!behind.is_next(), "a send behind passed the one ahead");
+    assert!(asking.scene.rig.core.background.is_active(&job));
+
+    drop(ahead);
+    apply_until(&mut asking.scene.rig.core, |core| {
+        !core.background.is_active(&job)
+    });
+    assert!(behind.is_next());
+    asking.finish();
+}

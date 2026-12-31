@@ -606,3 +606,81 @@ fn an_exited_terminal_with_no_trailing_bytes_loses_its_harness_and_status_at_onc
     assert_eq!(pane.confidence, 0.0);
     crate::test_paths::remove_after(core, root);
 }
+
+#[test]
+fn a_link_lost_mid_drain_still_applies_exit_before_acknowledging() {
+    let (mut core, _, root, id) = core_with_output(false);
+    link_scripted_exit(
+        &mut core,
+        vec![Output {
+            from_seq: 0,
+            next_seq: 3,
+            end_seq: 3,
+            bytes: STANDARD.encode("bye"),
+            gap: None,
+            exited: true,
+        }],
+        42,
+    );
+    core.drain_terminal(&id).unwrap();
+    core.lose_supervisor_link();
+    apply_read(&mut core, &id);
+
+    assert_eq!(core.panes[&id].screen.next_offset(), 3);
+    assert_eq!(core.panes[&id].stored.pane.state, PaneState::Dead);
+    assert_eq!(core.panes[&id].stored.pane.exit_code, Some(42));
+    assert!(!core.background.accepts(&drain_job(&id)));
+    crate::test_paths::remove_after(core, root);
+}
+
+#[test]
+fn a_supervisor_gap_is_recorded_in_terminal_capture_before_post_gap_bytes() {
+    let (mut core, _, root, id) = core_with_output(false);
+    core.engine_build.wait().unwrap();
+    let capture = core.prepare_terminal_capture(&id).unwrap();
+    core.terminal_captures.insert(id.clone(), capture);
+    link_scripted_exit(
+        &mut core,
+        vec![
+            Output {
+                from_seq: 0,
+                next_seq: 6,
+                end_seq: 6,
+                bytes: STANDARD.encode("before"),
+                gap: None,
+                exited: false,
+            },
+            Output {
+                from_seq: 106,
+                next_seq: 111,
+                end_seq: 111,
+                bytes: STANDARD.encode("after"),
+                gap: Some(soyeht_ptyd::wire::Gap {
+                    from_seq: 6,
+                    to_seq: 106,
+                }),
+                exited: false,
+            },
+        ],
+        0,
+    );
+    drain_and_apply(&mut core, &id);
+    drain_and_apply(&mut core, &id);
+    let build = core.engine_build.ready().unwrap().unwrap();
+    let obs_root = core.observation_root().unwrap();
+    drop(core.terminal_captures.remove(&id));
+
+    let rows = crate::test_panes::replay_rows(&obs_root, &id, build);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(matches!(
+        &rows[1],
+        soyeht_pane_state::RecordedRow::Gap(gap)
+            if gap.dropped_bytes == Some(100) && gap.dropped_observations.is_none()
+    ));
+    let soyeht_pane_state::RecordedRow::Observation(after) = &rows[2] else {
+        panic!("expected post-gap observation")
+    };
+    assert!(after.lines.iter().any(|line| line.contains("after")));
+    assert!(after.lines.iter().all(|line| !line.contains("before")));
+    crate::test_paths::remove_after(core, root);
+}
