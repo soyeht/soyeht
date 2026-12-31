@@ -64,6 +64,14 @@ fn says(state: &mut State, event: Event) {
     state.apply(crate::Event::Avatar(event));
 }
 
+/// The engine tells that one of the three models is there.
+fn one_of_three_installed(state: &mut State) {
+    state.apply(crate::Event::Notification {
+        name: EventName::AvatarModelsProgress,
+        params: json!({"stage": "face-detector", "done": 1, "total": 3}),
+    });
+}
+
 #[test]
 fn opening_the_screen_reads_what_making_a_face_needs() {
     let mut state = replica(false);
@@ -83,10 +91,7 @@ fn the_models_come_first_and_their_install_is_followed_through_the_engines_event
     // The call is answered, and the engine tells the steps and the end.
     says(&mut state, Event::ModelsInstalling(models(false, true)));
     assert!(!sheet(&state).face.busy);
-    state.apply(crate::Event::Notification {
-        name: EventName::AvatarModelsProgress,
-        params: json!({"stage": "face-detector", "done": 1, "total": 3}),
-    });
+    one_of_three_installed(&mut state);
     let face = state.avatar_face_state().unwrap();
     assert_eq!(face.caption, "Installing the face models (1 of 3)");
     assert_eq!(face.progress, Some((1, 3)));
@@ -299,4 +304,30 @@ fn removing_the_key_at_the_default_address_sends_that_address() {
         sent(&effects)[..],
         [AvatarCommand::ClearKey { endpoint: Some(address), .. }] if address == default_endpoint
     ));
+}
+
+#[test]
+fn reconnecting_clears_running_model_install_and_reloads_face_state_while_sheet_is_open() {
+    let mut state = opened(false);
+    state.avatar_face_perform();
+    says(&mut state, Event::ModelsInstalling(models(false, true)));
+    one_of_three_installed(&mut state);
+    assert_eq!(state.avatar_face_state().unwrap().progress, Some((1, 3)));
+
+    state.apply(crate::Event::Disconnected("gone".into()));
+    let face = state.avatar_face_state().unwrap();
+    assert_eq!(face.action, FaceAction::InstallModels);
+    assert!(face.enabled);
+    assert_eq!(face.progress, None);
+
+    let snapshot = crate::Snapshot {
+        workspaces: vec![crate::testing::workspace("w")],
+        ..crate::Snapshot::default()
+    };
+    let effects = state.apply(crate::Event::Connected(snapshot.clone()));
+    assert!(sent(&effects).contains(&&AvatarCommand::LoadFace));
+
+    state.close_avatar_settings();
+    let effects = state.apply(crate::Event::Connected(snapshot));
+    assert!(!sent(&effects).contains(&&AvatarCommand::LoadFace));
 }

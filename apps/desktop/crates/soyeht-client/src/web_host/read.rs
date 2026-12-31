@@ -123,6 +123,7 @@ struct Walk<'a> {
     page: &'a dyn Page,
     wheel: Wheel,
     generation: u64,
+    agent: bool,
 }
 
 impl Walk<'_> {
@@ -134,7 +135,7 @@ impl Walk<'_> {
     }
 
     fn check_handoff(&self) -> Result<(), HostError> {
-        if self.page.handoff().person_has_control() {
+        if self.agent && self.page.handoff().person_has_control() {
             return Err(super::Handoff::took_over());
         }
         Ok(())
@@ -222,6 +223,7 @@ pub(super) fn walk(
     limit: usize,
     collect: bool,
     deadline: Instant,
+    agent: bool,
 ) -> Result<Capture, HostError> {
     let mut walk = Walk {
         page,
@@ -229,6 +231,7 @@ pub(super) fn walk(
             line_pixels: GUESS_LINE_PIXELS,
         },
         generation: page.generation(),
+        agent,
     };
     // The pane may still be taking its size (a card shown or hidden just before the command ran).
     let origin = walk.settle()?;
@@ -398,12 +401,18 @@ fn finish(
     })
 }
 
+/// The share of the command's remaining time a walk may spend; the rest is left for the answer.
+fn walk_budget(timeout_ms: u32) -> Duration {
+    Duration::from_secs_f64(f64::from(timeout_ms) / 1000.0 * client_policy::WEB_READ_DEADLINE_SHARE)
+}
+
 /// A `web.read`.
 pub(super) fn read(
     page: &dyn Page,
     pane_id: &str,
     args: &Value,
     timeout_ms: u32,
+    agent: bool,
 ) -> Result<Outcome, HostError> {
     let screens = args
         .get("screens")
@@ -412,11 +421,8 @@ pub(super) fn read(
             usize::try_from(screens).unwrap_or(limits::WEB_READ_SCREENS)
         })
         .clamp(1, limits::WEB_READ_SCREENS);
-    // A read spends the policy's share of the command's time; the rest is left for the answer.
-    let budget = Duration::from_secs_f64(
-        f64::from(timeout_ms) / 1000.0 * client_policy::WEB_READ_DEADLINE_SHARE,
-    );
-    let capture = walk(page, screens, true, Instant::now() + budget)?;
+    let deadline = Instant::now() + walk_budget(timeout_ms);
+    let capture = walk(page, screens, true, deadline, agent)?;
     let info = page.info();
     if page.generation() != capture.generation {
         return Err(HostError::Stale("The page navigated during the read."));
@@ -440,13 +446,14 @@ pub(super) fn read(
 }
 
 /// A full-page screenshot: the same walk, the picture alone.
-pub(super) fn full_page(page: &dyn Page, pane_id: &str) -> Result<Outcome, HostError> {
-    let capture = walk(
-        page,
-        limits::WEB_READ_SCREENS,
-        false,
-        Instant::now() + SCREENSHOT_BUDGET,
-    )?;
+pub(super) fn full_page(
+    page: &dyn Page,
+    pane_id: &str,
+    timeout_ms: u32,
+    agent: bool,
+) -> Result<Outcome, HostError> {
+    let deadline = Instant::now() + walk_budget(timeout_ms).min(SCREENSHOT_BUDGET);
+    let capture = walk(page, limits::WEB_READ_SCREENS, false, deadline, agent)?;
     let reference = attachment(&capture.png);
     let mut outcome = Outcome::ok(
         pane_id,

@@ -192,7 +192,7 @@ fn joined(capture: &Capture) -> RgbImage {
 #[test]
 fn a_long_page_is_one_picture_with_every_row_at_its_own_place() {
     let page = Model::new(2_000.0);
-    let capture = walk(&page, 12, true, soon()).unwrap();
+    let capture = walk(&page, 12, true, soon(), true).unwrap();
     assert!(capture.end_of_page && !capture.truncated);
     assert!(capture.screens >= 3, "{}", capture.screens);
     let image = joined(&capture);
@@ -212,14 +212,14 @@ fn a_long_page_is_one_picture_with_every_row_at_its_own_place() {
 fn the_page_is_left_where_the_person_had_it() {
     let page = Model::new(2_000.0);
     *page.scroll.lock().unwrap() = 700.0;
-    walk(&page, 12, true, soon()).unwrap();
+    walk(&page, 12, true, soon(), true).unwrap();
     assert!((page.at() - 700.0).abs() < 1.0, "{}", page.at());
 }
 
 #[test]
 fn a_read_that_stops_at_its_screen_limit_says_the_page_did_not_end() {
     let page = Model::new(6_000.0);
-    let capture = walk(&page, 3, true, soon()).unwrap();
+    let capture = walk(&page, 3, true, soon(), true).unwrap();
     assert_eq!(capture.screens, 3);
     assert!(!capture.end_of_page);
     assert!(
@@ -230,10 +230,23 @@ fn a_read_that_stops_at_its_screen_limit_says_the_page_did_not_end() {
 }
 
 #[test]
+fn a_full_page_screenshot_keeps_to_the_shorter_of_its_budget_and_the_commands_share() {
+    let page = Model::new(2_000.0);
+    let outcome = full_page(&page, "pane-1", 1, true).unwrap();
+    let value = outcome.result.unwrap().value.unwrap();
+    assert_eq!(value["endOfPage"], false);
+    assert_eq!(
+        walk_budget(60_000).min(SCREENSHOT_BUDGET),
+        SCREENSHOT_BUDGET
+    );
+    assert!(walk_budget(10_000) < SCREENSHOT_BUDGET);
+}
+
+#[test]
 fn a_person_who_takes_the_pane_stops_the_read_and_is_not_scrolled_again() {
     let mut page = Model::new(6_000.0);
     page.take_over_at = Some(3);
-    let result = walk(&page, 12, true, soon());
+    let result = walk(&page, 12, true, soon(), true);
     assert!(matches!(result, Err(HostError::HumanTookOver(_))));
     let scrolls = *page.scrolls.lock().unwrap();
     assert_eq!(scrolls, 3, "no scroll after the person took over");
@@ -243,7 +256,7 @@ fn a_person_who_takes_the_pane_stops_the_read_and_is_not_scrolled_again() {
 fn a_person_who_takes_the_pane_during_the_last_screen_stops_the_read() {
     let mut page = Model::new(600.0);
     page.take_over_on_picture = true;
-    let result = walk(&page, 12, true, soon());
+    let result = walk(&page, 12, true, soon(), true);
     assert!(matches!(result, Err(HostError::HumanTookOver(_))));
     assert_eq!(*page.scrolls.lock().unwrap(), 0);
 
@@ -251,7 +264,7 @@ fn a_person_who_takes_the_pane_during_the_last_screen_stops_the_read() {
     let mut page = Model::new(2_000.0);
     *page.scroll.lock().unwrap() = 700.0;
     page.take_over_at = Some(2);
-    let capture = walk(&page, 1, true, soon()).unwrap();
+    let capture = walk(&page, 1, true, soon(), true).unwrap();
     assert_eq!(capture.screens, 1);
     assert_eq!(*page.scrolls.lock().unwrap(), 2);
 }
@@ -261,10 +274,13 @@ fn the_person_is_looked_for_before_the_first_scroll_of_the_return_too() {
     let page = Model::new(2_000.0);
     page.handoff.note(PersonInput::Press);
     assert!(matches!(
-        walk(&page, 12, true, soon()),
+        walk(&page, 12, true, soon(), true),
         Err(HostError::HumanTookOver(_))
     ));
     assert_eq!(*page.scrolls.lock().unwrap(), 0);
+    // The person's own read is not stopped by their control of the pane.
+    let capture = walk(&page, 12, true, soon(), false).unwrap();
+    assert!(capture.end_of_page);
 }
 
 #[test]
@@ -272,7 +288,7 @@ fn a_navigation_during_the_read_aborts_as_stale_without_scrolling_back() {
     let mut page = Model::new(6_000.0);
     page.navigate_at = Some(2);
     *page.scroll.lock().unwrap() = 300.0;
-    let result = walk(&page, 12, true, soon());
+    let result = walk(&page, 12, true, soon(), true);
     assert!(matches!(result, Err(HostError::Stale(_))));
     assert_eq!(*page.scrolls.lock().unwrap(), 2);
 }
@@ -282,7 +298,7 @@ fn a_pane_resized_during_the_read_fails_it_and_the_page_is_left_where_it_was() {
     let mut page = Model::new(6_000.0);
     page.resize_at = Some(2);
     *page.scroll.lock().unwrap() = 300.0;
-    let result = walk(&page, 12, true, soon());
+    let result = walk(&page, 12, true, soon(), true);
     assert!(matches!(result, Err(HostError::Internal(message)) if message.contains("resized")));
     assert!((page.at() - 300.0).abs() < 1.0, "{}", page.at());
 }
@@ -291,7 +307,7 @@ fn a_pane_resized_during_the_read_fails_it_and_the_page_is_left_where_it_was() {
 fn a_pinned_band_is_on_the_picture_once_at_the_top() {
     let mut page = Model::new(2_000.0);
     page.fixed_top = 60.0;
-    let capture = walk(&page, 12, true, soon()).unwrap();
+    let capture = walk(&page, 12, true, soon(), true).unwrap();
     let image = joined(&capture);
     assert_eq!(image.get_pixel(5, 10)[0], 250, "the band at the top");
     for row in [100.0, 700.0, 1_300.0, 1_900.0] {
@@ -309,7 +325,7 @@ fn a_pinned_band_is_on_the_picture_once_at_the_top() {
 fn an_element_that_scrolls_inside_the_page_is_the_one_scrolled() {
     let mut page = Model::new(1_800.0);
     page.inner_top = Some(50.0);
-    let capture = walk(&page, 12, true, soon()).unwrap();
+    let capture = walk(&page, 12, true, soon(), true).unwrap();
     assert!(capture.end_of_page);
     assert!(capture.screens >= 3);
     let image = joined(&capture);
@@ -347,7 +363,7 @@ fn a_wheel_that_moves_the_page_further_than_asked_leaves_no_gap() {
     for line in [9.0, 300.0] {
         let mut page = Model::new(2_000.0);
         page.line = line;
-        let capture = walk(&page, 12, true, soon()).unwrap();
+        let capture = walk(&page, 12, true, soon(), true).unwrap();
         assert!(capture.end_of_page, "line {line}");
         let image = joined(&capture);
         assert_eq!(image.height(), 2_000 * NATIVE, "line {line}");
