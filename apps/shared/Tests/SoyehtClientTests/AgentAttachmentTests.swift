@@ -663,3 +663,56 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
     return message == ClientFailure.tooManyFiles
   }
 }
+
+private func pickedElement(_ index: Int) throws -> (WebPickedElement, WebHostAttachment) {
+  let id = UUID().uuidString.lowercased()
+  let ref = AttachmentRef(
+    attachmentId: id, mimeType: "image/png", name: "e\(index).png", bytes: "1")
+  let rect = JsonValue.object([
+    "x": .number(0), "y": .number(0), "width": .number(10), "height": .number(10),
+  ])
+  let element = try JsonValue.object([
+    "selector": .string("#e\(index)"), "path": .array([.string("div")]),
+    "outerHtml": .string("<div></div>"),
+    "styles": .object([
+      "color": .string("#000"), "background": .string("#fff"), "font": .string("12px sans"),
+      "border": .string("none"), "borderRadius": .string("0"), "display": .string("block"),
+      "position": .string("static"), "boxSizing": .string("border-box"),
+    ]),
+    "accessibility": .object([
+      "role": .string("generic"), "name": .string(""), "state": .string(""),
+    ]),
+    "viewportRect": rect, "pageRect": rect, "image": try .encoded(ref),
+  ]).decoded(WebPickedElement.self)
+  return (element, WebHostAttachment(reference: ref, bytes: Data([1])))
+}
+
+@MainActor @Test func webElementsAndComposerFilesShareThePromptAttachmentLimit() throws {
+  let paneId = "shared-limit-\(UUID().uuidString)"
+  let client = EngineClient(socket: "/tmp/shared-limit.sock")
+  defer { client.drafts.discard(paneId) }
+  let pane = PaneLayoutFixture.pane(paneId, workspace: "work", mode: .agent)
+  try client.applyPaneCreated(
+    PaneCreatedEvent(eventId: "1", at: "2026-11-10T12:00:00Z", pane: pane))
+
+  let limit = ProtocolLimits.promptAttachments
+  let staged = client.drafts.attachments(for: paneId, linkHostFiles: false)
+  staged.add((0..<(limit - 2)).map { .success(draft(bytes: 1, name: "f\($0).bin")) })
+
+  let three = try (0..<3).map(pickedElement)
+  let threePkg = WebElementPackage(
+    url: "https://example.test/", title: "P", elements: three.map(\.0))
+  #expect(throws: WebElementAttachFailure.tooMany) {
+    try client.attachWebElements(
+      from: "web", package: threePkg, images: three.map(\.1), to: paneId)
+  }
+
+  let two = try (0..<2).map(pickedElement)
+  let twoPkg = WebElementPackage(
+    url: "https://example.test/", title: "P", elements: two.map(\.0))
+  try client.attachWebElements(from: "web", package: twoPkg, images: two.map(\.1), to: paneId)
+
+  staged.add([.success(draft(bytes: 1, name: "extra.bin"))])
+  #expect(staged.items.count == limit - 2)
+  #expect(staged.notice == AgentAttachmentRejection.tooMany.message)
+}
