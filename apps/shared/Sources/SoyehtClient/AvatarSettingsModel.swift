@@ -73,7 +73,7 @@ import SoyehtWatchRelay
   public var cloud: CloudSpeechStore { kit.cloud }
 
   public func select(_ avatar: Avatar) {
-    guard avatar.avatarId != draft.avatarId else { return }
+    guard !isSaving, avatar.avatarId != draft.avatarId else { return }
     draft.avatarId = avatar.avatarId
     draft.editedName = nil
     // An avatar that has a voice of its own brings it to a workspace that chose none yet.
@@ -86,17 +86,22 @@ import SoyehtWatchRelay
   /// The avatar's name as typed, else as the library has it.
   public var name: String {
     get { draft.editedName ?? selectedAvatar?.name ?? "" }
-    set { draft.editedName = newValue == selectedAvatar?.name ? nil : newValue }
+    set {
+      guard !isSaving else { return }
+      draft.editedName = newValue == selectedAvatar?.name ? nil : newValue
+    }
   }
 
   public var persona: String {
     get { draft.persona }
-    set { draft.persona = newValue }
+    set { if !isSaving { draft.persona = newValue } }
   }
 
   public var personaIsSuggestion: Bool { draft.persona == AvatarSettingsText.personaSuggestion }
 
-  public func useSuggestedPersona() { draft.persona = AvatarSettingsText.personaSuggestion }
+  public func useSuggestedPersona() {
+    if !isSaving { draft.persona = AvatarSettingsText.personaSuggestion }
+  }
 
   // MARK: The agent
 
@@ -109,6 +114,7 @@ import SoyehtWatchRelay
   public var harnessName: String? { client.harness(id: draft.harness)?.name }
 
   public func chooseHarness(_ id: String) {
+    guard !isSaving else { return }
     draft.chooseHarness(id)
     refreshCatalogue()
   }
@@ -116,7 +122,7 @@ import SoyehtWatchRelay
   public var models: [ModelInfo] { client.agentCatalogues[draft.harness]?.models ?? [] }
   public var modelId: String {
     get { draft.model }
-    set { draft.model = newValue }
+    set { if !isSaving { draft.model = newValue } }
   }
   public var modelName: String? {
     guard !draft.model.isEmpty else { return nil }
@@ -126,7 +132,7 @@ import SoyehtWatchRelay
   public var efforts: [ConfigChoice] { client.effortOption(harness: draft.harness)?.options ?? [] }
   public var effortId: String {
     get { draft.effort }
-    set { draft.effort = newValue }
+    set { if !isSaving { draft.effort = newValue } }
   }
   public var effortName: String? {
     guard !draft.effort.isEmpty else { return nil }
@@ -191,7 +197,9 @@ import SoyehtWatchRelay
   public var hearingId: String { draft.hearingProvider }
 
   public func chooseHearing(_ id: String) {
-    guard row(of: hearingRows, id)?.isUsable == true, id != draft.hearingProvider else { return }
+    guard !isSaving, row(of: hearingRows, id)?.isUsable == true, id != draft.hearingProvider else {
+      return
+    }
     draft.hearingProvider = id
     draft.hearingLanguage = DictationLanguage.system.id
   }
@@ -201,7 +209,7 @@ import SoyehtWatchRelay
     hearingLanguages.first { $0.id == draft.hearingLanguage } ?? .system
   }
   public func chooseHearingLanguage(_ language: DictationLanguage) {
-    draft.hearingLanguage = language.id
+    if !isSaving { draft.hearingLanguage = language.id }
   }
 
   private var hearingEngine: DictationEngine? { kit.hearingEngine(id: draft.hearingProvider) }
@@ -226,7 +234,9 @@ import SoyehtWatchRelay
   public var voiceProviderId: String { draft.voiceProvider }
 
   public func chooseVoiceProvider(_ id: String) {
-    guard row(of: voiceRows, id)?.isUsable == true, id != draft.voiceProvider else { return }
+    guard !isSaving, row(of: voiceRows, id)?.isUsable == true, id != draft.voiceProvider else {
+      return
+    }
     draft.voiceProvider = id
     draft.voiceId = SpeechVoiceDefault.voice(in: voices(of: id), languages: languages)?.id ?? ""
   }
@@ -238,7 +248,7 @@ import SoyehtWatchRelay
   public var voices: [SpeechVoice] { voices(of: draft.voiceProvider) }
   public var voiceId: String {
     get { draft.voiceId }
-    set { draft.voiceId = newValue }
+    set { if !isSaving { draft.voiceId = newValue } }
   }
   public var voiceName: String? {
     guard !draft.voiceId.isEmpty else { return nil }
@@ -343,6 +353,7 @@ import SoyehtWatchRelay
           // ignored: if re-reading fails, merge against what the replica already has
         }
         mergeWithWhatTheEngineHas()
+        if !hasChanges { return true }
         failure = AvatarSettingsText.staleVersion
       } else {
         failure = error.localizedDescription
@@ -372,7 +383,7 @@ import SoyehtWatchRelay
 
   /// Adds the picture chosen in `intake` and chooses it for this workspace.
   public func addPicture() async {
-    guard let created = await intake.add() else { return }
+    guard !isSaving, let created = await intake.add() else { return }
     select(created)
   }
 

@@ -312,15 +312,22 @@
     try expectNoUndoIsAsked(of: engine, by: textView, in: window)
   }
 
-  /// A format and a change of take name a place in the text on screen, which an Undo changes.
-  @MainActor @Test func noFormatAndNoChangeOfTakeIsMadeAroundAnUndo() async throws {
-    let pane = try WritingSurface("abc", .screenplay)
+  @MainActor private func screenplaySurface(
+    _ text: String
+  ) throws -> (WritingSurface, EngineClient, FileDocument) {
+    let pane = try WritingSurface(text, .screenplay)
     let client = pane.engine.client
     let file = try #require(pane.engine.view?.file)
     client.writingDocuments["file-1"] = WritingDocumentView(
       document: WritingDocument(
         file: file, kind: .screenplay, section: .screenplays, sidecarRevision: "1",
         font: .reading_serif, focusMode: false, fullWidth: false))
+    return (pane, client, file)
+  }
+
+  /// A format and a change of take name a place in the text on screen, which an Undo changes.
+  @MainActor @Test func noFormatAndNoChangeOfTakeIsMadeAroundAnUndo() async throws {
+    let (pane, client, _) = try screenplaySurface("abc")
     let answer = try #require(client.requestStub)
     var formats = 0
     client.requestStub = { method, params in
@@ -368,6 +375,39 @@
 
     #expect(await format() == WritingDisplayText.historyOnItsWay)
     #expect(formats == 2, "no second try on lines the Undo may have moved")
+  }
+
+  /// A page drawn while an Undo is still in flight clears the hold once the Undo finishes, so
+  /// formatting is not stuck waiting for a page that is already on screen.
+  @MainActor @Test func undoClearedWhenNewPageDrawsBeforeHistoryReplyResumes() async throws {
+    let (pane, client, file) = try screenplaySurface("abc")
+    let answer = try #require(client.requestStub)
+    var formats = 0
+    client.requestStub = { method, params in
+      if method == .writingFormat {
+        formats += 1
+        return try .encoded(WritingFormatResult(file: try #require(pane.engine.view?.file)))
+      }
+      let result = try await answer(method, params)
+      if method == .fileUndo {
+        client.acceptEditorRead(try pane.engine.page(from: 0))
+        try pane.draw()
+      }
+      return result
+    }
+    try pane.type("d")
+    try await pane.settle()
+
+    await client.replayWritingHistory("file-1", .undo)?.value
+    #expect(pane.source == "abc")
+    #expect(client.writingHistoryHolds["file-1"] == nil)
+    let range = SoyehtProtocol.TextRange(
+      start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 1))
+    _ = try await client.formatWritingDocument(fileId: "file-1", range: range, kind: .bold)
+    #expect(formats == 1)
+
+    client.discardWritingPane(file.paneId)
+    #expect(!client.writingCounts.hasDrawn(.awaitsPage(0), of: "file-1"))
   }
 
   /// What UIKit's text view records and asks of the undo manager it is given on iPhone and iPad.

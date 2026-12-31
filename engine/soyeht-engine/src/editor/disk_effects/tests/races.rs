@@ -303,17 +303,46 @@ async fn saving_again_while_an_autosave_is_in_flight_still_creates_the_deleted_f
     rig.writes.release();
     let file_id = rig.file_id.clone();
     tick_until(&mut rig, "the autosave in flight is applied", |rig| {
-        rig.fixture.core.editor.save_failure(&file_id).is_some()
+        !job_running(&rig.fixture.core, &file_id)
     });
+    assert_eq!(rig.fixture.core.editor.save_failure(&file_id), None);
     assert!(!rig.path().exists(), "the job in flight never recreates");
 
-    // The request to save again was made before that job failed: it still holds for the next.
-    rig.tick_at(100_000);
+    // The explicit save was not backed off by the superseded autosave: it runs immediately.
+    rig.tick_at(10_000);
     let path = rig.path();
     tick_until(&mut rig, "the next save creates the file", |rig| {
         rig.fixture.core.editor.save_failure(&file_id).is_none() && path.exists()
     });
     assert_eq!(fs::read_to_string(rig.path()).unwrap(), "alpha beta\n");
+}
+
+#[tokio::test]
+async fn a_page_of_the_disk_is_read_again_when_the_disk_changed_meanwhile() {
+    let mut rig = Rig::new().await;
+    rig.type_at(5, " beta");
+    fs::write(rig.path(), "disk v2\n").unwrap();
+    rig.tick_at(1_000);
+    assert_eq!(rig.file().disk_revision, 2);
+
+    let request = json!({
+        "jsonrpc":"2.0","id":902,"method":"file.read",
+        "params":{"fileId":rig.file_id,"source":"disk","fromLine":0,"lineCount":50}
+    });
+    let connection = rig.fixture.connection.clone();
+    let Outcome::Offload(offload) = rig.fixture.core.dispatch(&connection, request).unwrap() else {
+        panic!("disk read during conflict should offload");
+    };
+
+    fs::write(rig.path(), "disk v3\n").unwrap();
+    rig.tick_at(2_000);
+    assert_eq!(rig.file().disk_revision, 3);
+
+    let Outcome::Reply(reply) = offload.run_inline(&mut rig.fixture.core).unwrap() else {
+        panic!("expected file.read reply");
+    };
+    assert_eq!(reply["lines"][0]["text"], "disk v3");
+    assert_eq!(reply["file"]["diskRevision"], "3");
 }
 
 #[tokio::test]

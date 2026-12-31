@@ -58,7 +58,7 @@ impl Workbench {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let result = cx
+            let (result, actual) = cx
                 .background_spawn(async move {
                     let result = if on {
                         login_start::register()
@@ -67,14 +67,20 @@ impl Workbench {
                     };
                     // Only a successful turn-off ended the services with an uninstall.
                     change.finish(!on && result.is_ok());
-                    result
+                    let actual = if result.is_err() {
+                        // ignored: fall back to the previous switch state when status fails.
+                        login_start::status().ok()
+                    } else {
+                        None
+                    };
+                    (result, actual)
                 })
                 .await;
             this.update(cx, |this, cx| {
                 if let Err(failure) = &result {
                     log::failure("desktop.login_start_change_failed", failure);
                 }
-                this.login_start.changed(on, result);
+                this.login_start.changed(on, result, actual);
                 this.keep_login_start_choice();
                 cx.notify();
             })

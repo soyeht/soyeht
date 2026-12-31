@@ -118,12 +118,7 @@ extension EngineClient {
   func applyEditorEvent(_ eventName: EventName, _ params: JsonValue) throws {
     switch eventName {
     case .fileChangedOnDisk:
-      let event = try params.decoded(FileChangedOnDiskEvent.self)
-      updateEditor(event.fileId) {
-        $0.file.diskRevision = event.diskRevision
-        $0.changedLines = event.changedLines
-      }
-      scheduleEditorReload(event.fileId)
+      applyFileChangedOnDisk(try params.decoded(FileChangedOnDiskEvent.self))
     case .fileSaved:
       let event = try params.decoded(FileSavedEvent.self)
       upsertEditor(event.file) {

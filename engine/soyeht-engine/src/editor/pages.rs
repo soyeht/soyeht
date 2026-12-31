@@ -73,12 +73,26 @@ fn read_page(core: &mut Core, request: FileReadParams, until: Instant) -> Result
         });
     }
     let language = file.language.clone();
+    let disk_revision = file.disk_revision;
     Ok(Outcome::Offload(
         Offload::new(
             LATE,
             KEY_BUDGET + SLACK,
             move || page_of(text, language, from, count),
-            move |core, lines| read_result(core, &request, source, lines?),
+            move |core, lines| {
+                let lines = lines?;
+                // Another program wrote the file meanwhile. The answer names the text there is now,
+                // and a choice of a conflict must be about what the person saw: read it again.
+                if source == EditorContentSource::Disk
+                    && core.editor.stored(&request.file_id)?.disk_revision != disk_revision
+                {
+                    if Instant::now() >= until + SLACK {
+                        return Err(errors::stale_version("The file keeps changing on the disk"));
+                    }
+                    return read_page(core, request, until);
+                }
+                read_result(core, &request, source, lines)
+            },
         )
         .concurrent(),
     ))
