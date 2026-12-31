@@ -19,6 +19,7 @@ import com.soyeht.next.android.ink.MlKitInkEngine
 import com.soyeht.next.android.ink.StoredHandwritingChoice
 import com.soyeht.next.android.scan.CameraProblem
 import com.soyeht.next.android.theme.Eink
+import com.soyeht.next.android.ui.TranscriptScroll
 import uniffi.soyeht_android.ComposerControls
 import uniffi.soyeht_android.Conversation
 import uniffi.soyeht_android.Core
@@ -425,6 +426,9 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
 
     /** What a pane on screen shows of itself. */
     fun data(paneId: String): PaneData = computer.data.getOrPut(paneId) { PaneData() }
+
+    /** Scroll position and follow state of an agent pane, kept across switches. */
+    internal fun transcript(paneId: String): TranscriptScroll = computer.transcript(paneId)
 
     internal fun setWritingNotice(paneId: String, notice: String?) =
         computer.setWritingNotice(paneId, notice)
