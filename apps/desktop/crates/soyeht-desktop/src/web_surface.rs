@@ -73,6 +73,7 @@ impl PressedButtons {
 /// What `WebSurface` tells the workbench without triggering a full-window redraw on every frame.
 pub(crate) enum WebSurfaceEvent {
     OptionMenuChanged,
+    ControlChanged,
 }
 
 pub(crate) struct WebSurface {
@@ -274,9 +275,16 @@ impl WebSurface {
         }
     }
 
+    /// The person's `input`: the bar above the page is drawn again when it takes the page.
+    fn note(&self, input: PersonInput, cx: &mut Context<Self>) {
+        if self.page.control().note(input) {
+            cx.emit(WebSurfaceEvent::ControlChanged);
+        }
+    }
+
     fn mouse_down(&mut self, down: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        self.page.control().note(PersonInput::Press);
+        self.note(PersonInput::Press, cx);
         if self.option_menu.is_some() {
             self.dismiss_option_menu(cx);
             cx.stop_propagation();
@@ -313,7 +321,7 @@ impl WebSurface {
         }
         #[cfg(target_os = "linux")]
         let middle = event.button == MouseButton::Middle && self.pressed.contains(Button::Middle);
-        self.release(event);
+        self.release(event, cx);
         #[cfg(target_os = "linux")]
         if middle {
             self.paste_primary(self.on_page(event.position), cx);
@@ -323,14 +331,14 @@ impl WebSurface {
 
     /// A button released outside the page, which went down on it: the page learns of it, and the
     /// release still belongs to whatever is under the pointer.
-    fn mouse_up_out(&mut self, event: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn mouse_up_out(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if button_of(event.button).is_some_and(|button| self.pressed.contains(button)) {
-            self.release(event);
+            self.release(event, cx);
         }
     }
 
-    fn release(&mut self, event: &MouseUpEvent) {
-        self.page.control().note(PersonInput::Press);
+    fn release(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        self.note(PersonInput::Press, cx);
         let (x, y) = self.on_page(event.position);
         if let Some(button) = button_of(event.button) {
             self.pressed.release(button);
@@ -341,9 +349,9 @@ impl WebSurface {
         }
     }
 
-    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, _: &mut Context<Self>) {
+    fn mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         // Takes nothing: said so that every path to the page names what the person did.
-        self.page.control().note(PersonInput::PointerMove);
+        self.note(PersonInput::PointerMove, cx);
         let (x, y) = self.on_page(event.position);
         self.page
             .view()
@@ -351,7 +359,7 @@ impl WebSurface {
     }
 
     fn scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.page.control().note(PersonInput::Scroll);
+        self.note(PersonInput::Scroll, cx);
         if self.option_menu.is_some() {
             self.dismiss_option_menu(cx);
         }
@@ -375,7 +383,7 @@ impl WebSurface {
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         // Before a paste or a cut changes the page, not when the key comes back up.
-        self.page.control().note(PersonInput::Key);
+        self.note(PersonInput::Key, cx);
         if self.handle_option_menu_key(&event.keystroke, cx) {
             cx.stop_propagation();
             return;
@@ -391,7 +399,7 @@ impl WebSurface {
     }
 
     fn key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.page.control().note(PersonInput::Key);
+        self.note(PersonInput::Key, cx);
         if self.option_menu.is_some() {
             cx.stop_propagation();
             return;
@@ -427,16 +435,16 @@ impl WebSurface {
         true
     }
 
-    fn insert_text(&self, text: &str) {
+    fn insert_text(&self, text: &str, cx: &mut Context<Self>) {
         if !text.is_empty() {
-            self.page.control().note(PersonInput::InsertedText);
+            self.note(PersonInput::InsertedText, cx);
         }
         self.page.view().insert_text(text);
     }
 
     fn paste_clipboard(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.insert_text(&text);
+            self.insert_text(&text, cx);
         }
     }
 
@@ -684,11 +692,7 @@ impl EntityInputHandler for WebSurface {
         })
     }
 
-    fn marked_text_range(
-        &self,
-        _on: &mut Window,
-        _context: &mut Context<Self>,
-    ) -> Option<Range<usize>> {
+    fn marked_text_range(&self, _on: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
         None
     }
 
@@ -699,13 +703,13 @@ impl EntityInputHandler for WebSurface {
         _replaced: Option<Range<usize>>,
         text: &str,
         _on: &mut Window,
-        _context: &mut Context<Self>,
+        context: &mut Context<Self>,
     ) {
         if self.option_menu.is_some() {
             return;
         }
         // Text an input method or the emoji picker commits is the person's, as a key is.
-        self.insert_text(text);
+        self.insert_text(text, context);
     }
 
     fn replace_and_mark_text_in_range(
@@ -763,16 +767,15 @@ mod tests {
             ("InsertedText", 1),
             ("PointerMove", 1),
         ] {
-            let said = relay.matches(&format!("note(PersonInput::{kind})")).count();
-            assert_eq!(said, paths, "{kind}");
+            let note = format!("self.note(PersonInput::{kind}, cx)");
+            assert_eq!(relay.matches(&note).count(), paths, "{kind}");
         }
     }
 
     #[test]
     fn selection_script_returns_empty_for_unreadable_frames_passwords_and_collapsed_fields() {
         let js = super::SELECTION;
-        assert!(js.contains("if(!d)return '';"));
-        assert!(js.contains("catch{return '';}"));
+        assert!(js.contains("if(!d)return '';") && js.contains("catch{return '';}"));
         assert!(js.contains(
             "if(el.type==='password'||typeof el.selectionStart!=='number'||typeof el.selectionEnd!=='number'||el.selectionStart===el.selectionEnd)return '';"
         ));
@@ -784,12 +787,10 @@ mod tests {
         let mut pressed = PressedButtons::default();
         pressed.press(Button::Middle);
         pressed.press(Button::Secondary);
-        assert!(!pressed.contains(Button::Primary));
-        assert!(pressed.contains(Button::Middle));
+        assert!(!pressed.contains(Button::Primary) && pressed.contains(Button::Middle));
         assert!(pressed.contains(Button::Secondary));
         pressed.release(Button::Middle);
-        assert!(!pressed.contains(Button::Middle));
-        assert!(pressed.contains(Button::Secondary));
+        assert!(!pressed.contains(Button::Middle) && pressed.contains(Button::Secondary));
         pressed.release(Button::Secondary);
         assert!(!pressed.contains(Button::Secondary));
     }

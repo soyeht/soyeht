@@ -71,7 +71,7 @@ fn page_to_open(
 
 /// Whether the pane should draw the web surface instead of the blank or crashed state.
 fn shows_surface(state: &soyeht_webview::PageState, crashed: bool) -> bool {
-    !crashed && (state.loading || (!state.url.is_empty() && state.url != "about:blank"))
+    !crashed && (state.loading || !Workbench::is_blank_url(&state.url))
 }
 
 impl Workbench {
@@ -449,7 +449,9 @@ impl Workbench {
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(move |this, _, _, cx| {
-                    this.note_web(&owner, PersonInput::Address);
+                    if this.note_web(&owner, PersonInput::Address) {
+                        cx.notify();
+                    }
                     cx.stop_propagation();
                 }),
             )

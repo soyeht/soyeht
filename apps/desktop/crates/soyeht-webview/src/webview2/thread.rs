@@ -6,7 +6,7 @@
 use super::{host, overrides, view::ViewCtx};
 use crate::{
     Error, Result,
-    shared::{DeadView, await_answer, reply_with},
+    shared::{DeadView, Starting, await_answer, reply_with, start_thread},
 };
 use std::{
     cell::{Cell, RefCell},
@@ -168,36 +168,12 @@ pub(super) fn current() -> Option<Rc<Ui>> {
     UI.with(|ui| ui.borrow().clone())
 }
 
-/// What the start of the thread says, kept while it has not said it, so that a caller whose wait
-/// ran out and asks again waits for the same start and does not make a second thread.
-static STARTING: Mutex<Option<mpsc::Receiver<Result<()>>>> = Mutex::new(None);
+static STARTING: Starting<()> = Mutex::new(None);
 
 /// Starts the thread and waits until it can take jobs. A machine without the runtime fails here.
 pub(super) fn start(timeout: Duration) -> Result<()> {
     overrides::refuse()?;
-    let mut starting = STARTING.lock().unwrap_or_else(PoisonError::into_inner);
-    if starting.is_none() {
-        let (ready, started) = mpsc::channel();
-        std::thread::Builder::new()
-            .name("soyeht-webview".into())
-            .spawn(move || serve(&ready))
-            .map_err(|_| Error::Unavailable("the web view thread did not start"))?;
-        *starting = Some(started);
-    }
-    let answer = starting
-        .as_ref()
-        .map(|started| started.recv_timeout(timeout));
-    match answer {
-        Some(Ok(result)) => {
-            *starting = None;
-            result
-        }
-        Some(Err(mpsc::RecvTimeoutError::Timeout)) | None => Err(Error::Timeout),
-        Some(Err(mpsc::RecvTimeoutError::Disconnected)) => {
-            *starting = None;
-            Err(Error::Closed)
-        }
-    }
+    start_thread(&STARTING, timeout, serve)
 }
 
 /// Runs `job` on the web view thread, after what was posted before it.

@@ -12,8 +12,8 @@ use crate::{
     Error, Frame, KeyInput, Modifiers, Navigation, Placement, Pointer, Result, ScrollInput,
     ViewOptions, ViewSink,
     shared::{
-        CAPTURE_TIMEOUT, SCRIPT_TIMEOUT, START_TIMEOUT, Shared, ask_found, await_answer, new_view,
-        refuse_environment, reply_with, shared_view_calls, start_thread,
+        CAPTURE_TIMEOUT, SCRIPT_TIMEOUT, START_TIMEOUT, Shared, Starting, ask_found, await_answer,
+        cached_backend, new_view, refuse_environment, reply_with, shared_view_calls, start_thread,
     },
 };
 use ffi::{Api, Ptr};
@@ -23,7 +23,7 @@ use std::{
     ffi::{CStr, c_int, c_uint},
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, OnceLock, atomic::AtomicU64, mpsc},
+    sync::{Arc, Mutex, atomic::AtomicU64, mpsc},
     time::Duration,
 };
 use view::ViewCtx;
@@ -60,16 +60,15 @@ pub struct Backend {
     next_view: AtomicU64,
 }
 
-static BACKEND: OnceLock<std::result::Result<Backend, Error>> = OnceLock::new();
+static BACKEND: Mutex<Option<Result<&'static Backend>>> = Mutex::new(None);
+static STARTING: Starting<&'static Api> = Mutex::new(None);
 
 impl Backend {
     /// The service, started on first use. A machine without the system web view, or without a
-    /// display, gets the same error on every call.
+    /// display, gets the same error on every call. A start that only ran out of time is not kept,
+    /// and the same start is waited for again.
     pub fn get() -> Result<&'static Self> {
-        BACKEND
-            .get_or_init(Self::start)
-            .as_ref()
-            .map_err(Clone::clone)
+        cached_backend(&BACKEND, Self::start)
     }
 
     fn start() -> Result<Self> {
@@ -82,7 +81,7 @@ impl Backend {
             ],
             "the environment turns on a debugging server of the web view",
         )?;
-        let api = start_thread(START_TIMEOUT, |ready| serve(&ready))?;
+        let api = start_thread(&STARTING, START_TIMEOUT, serve)?;
         Ok(Self {
             api,
             next_view: AtomicU64::new(1),

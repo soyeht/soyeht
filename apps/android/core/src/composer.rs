@@ -159,11 +159,15 @@ pub(crate) fn composer(
     })
 }
 
-/// Whether option menus cannot take a choice: disconnected, a pending composer action, or an
-/// engine configuration operation in flight.
+/// Whether option menus cannot take a choice: disconnected, a pending composer action, a harness
+/// switch in flight, or an engine configuration operation in flight.
 pub(crate) fn configuring(state: &State, pane_id: &str, pending: Option<Pending>) -> bool {
     state.connection != Connection::Connected
         || pending.is_some()
+        || state
+            .agent(pane_id)
+            .and_then(|view| view.harness_switch.as_ref())
+            .is_some_and(|view| view.phase == Phase::Switching)
         || state
             .pane(pane_id)
             .and_then(|pane| pane.agent.as_ref())
@@ -505,13 +509,17 @@ mod tests {
                     case["name"]
                 );
             }
-            let can = composer(&state, "a", None).is_some_and(|shown| shown.harness.can_switch);
+            let shown = composer(&state, "a", None);
+            let can = shown.as_ref().is_some_and(|shown| shown.harness.can_switch);
             assert_eq!(
                 can,
                 case["canSwitch"].as_bool().unwrap(),
                 "{}",
                 case["name"]
             );
+            if case["switch"] == "switching" && case["agent"] != "none" {
+                assert!(shown.unwrap().configuring, "{}", case["name"]);
+            }
         }
     }
 }
