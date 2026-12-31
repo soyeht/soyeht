@@ -26,6 +26,37 @@ public enum WebSessionLifecycle {
     for pane in panes where pane.mode == .web { current[pane.paneId] = pane.incognito == true }
     return Set(sessions.filter { current[$0.key] != $0.value }.keys)
   }
+
+  /// The size an unmounted web view takes until a pane mounts it and gives it the pane's size:
+  /// the viewport when known and positive, otherwise the 1280×720 default.
+  public static func unmountedSize(for viewport: WebViewport?) -> (width: Double, height: Double) {
+    let width = viewport.map(\.width).flatMap { $0 > 0 ? Double($0) : nil } ?? 1_280
+    let height = viewport.map(\.height).flatMap { $0 > 0 ? Double($0) : nil } ?? 720
+    return (width, height)
+  }
+}
+
+/// Tracks which mounted surfaces currently show a web page across windows, so hiding or closing
+/// one window does not mark the page off-screen while another still shows it.
+public struct WebPageVisibility<Surface: Hashable & Sendable>: Sendable {
+  private var visible: Set<Surface> = []
+
+  public init() {}
+
+  public var isOnScreen: Bool { !visible.isEmpty }
+
+  /// Records whether `surface` shows the page. Returns `true` when the page just left the screen
+  /// everywhere (transitioned from shown to hidden).
+  @discardableResult
+  public mutating func setVisible(_ isVisible: Bool, for surface: Surface) -> Bool {
+    let wasOnScreen = isOnScreen
+    if isVisible {
+      visible.insert(surface)
+    } else {
+      visible.remove(surface)
+    }
+    return wasOnScreen && !isOnScreen
+  }
 }
 
 /// Pure navigation, new-window and download rules shared by the Mac web host and its tests

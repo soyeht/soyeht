@@ -294,6 +294,11 @@ pub fn queue_heads(store: &Store, pane: &str) -> Result<Vec<TerminalMessage>> {
     )
 }
 
+/// Every `queued` message of `pane`, oldest first.
+pub fn queued(store: &Store, pane: &str) -> Result<Vec<TerminalMessage>> {
+    select(store, "pane_id=?1 AND state='queued' ORDER BY seq", [pane])
+}
+
 /// Whether any message of `pane` is currently `typing`.
 pub fn has_typing(store: &Store, pane: &str) -> Result<bool> {
     Ok(store
@@ -581,10 +586,9 @@ mod tests {
     }
 
     fn accept(store: &mut Store, messages: &[NewTerminalMessage]) {
-        change(store, |change| {
-            messages
-                .iter()
-                .try_for_each(|message| accept_in(change, message, Some(&AgentMessageReason::Busy)))
+        let busy = Some(&AgentMessageReason::Busy);
+        change(store, |tx| {
+            messages.iter().try_for_each(|m| accept_in(tx, m, busy))
         })
         .unwrap();
     }
@@ -602,11 +606,8 @@ mod tests {
     }
 
     fn next(store: &Store, pane: &str) -> Option<String> {
-        queue_heads(store, pane)
-            .unwrap()
-            .into_iter()
-            .next()
-            .map(|m| m.accepted.id)
+        let first = queue_heads(store, pane).unwrap().into_iter().next();
+        first.map(|m| m.accepted.id)
     }
 
     fn remove(store: Store, path: std::path::PathBuf) {
@@ -634,6 +635,7 @@ mod tests {
 
         let mut store = Store::open(&path).unwrap();
         assert_eq!(open(&store, "plans", 0), (3, 2, true));
+        assert_eq!(queued(&store, "shell").unwrap().len(), 3);
         let first = TerminalMessage {
             accepted: sent_messages[0].clone(),
             state: State::Queued,
@@ -739,10 +741,8 @@ mod tests {
         let waiting = queue_heads(&store, "shell").unwrap().remove(0);
         assert_eq!(waiting.attempts, 1);
         assert_eq!(waiting.input_key.as_deref(), Some("input-1"));
-        assert_eq!(
-            (waiting.changed_ms, waiting.reason),
-            (1, Some(AgentMessageReason::Busy))
-        );
+        assert_eq!(waiting.changed_ms, 1);
+        assert_eq!(waiting.reason, Some(AgentMessageReason::Busy));
         remove(store, path);
     }
 

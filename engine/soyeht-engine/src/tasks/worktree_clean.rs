@@ -32,7 +32,7 @@ impl crate::core::Core {
             return Err(errors::forbidden_role("Worktree cleanup requires a person"));
         }
         let task = crate::tasks::api::task(&self.store, &params.workspace_id, &params.task_id)?;
-        if let Some(reason) = self.active_worktree_refusal(&task) {
+        if let Some(reason) = self.active_worktree_refusal(&task)? {
             return self
                 .persist_clean_result(
                     connection,
@@ -63,6 +63,9 @@ impl crate::core::Core {
         let worktrees = self.worktrees.clone();
         let connection = connection.to_owned();
         let raw = raw.clone();
+        self.supervisor_retry
+            .dispatch_retries
+            .begin_clean(&task.workspace_id, &task.task_id);
         Ok(Outcome::Offload(Offload::new(
             "Worktree cleanup timed out",
             CLEAN_TIMEOUT,
@@ -72,15 +75,18 @@ impl crate::core::Core {
                 })
             },
             move |core, outcome| {
+                core.supervisor_retry
+                    .dispatch_retries
+                    .end_clean(&task.workspace_id, &task.task_id);
                 core.persist_clean_result(&connection, &raw, Some(&task), outcome?)
                     .map(Outcome::Reply)
             },
         )))
     }
 
-    fn active_worktree_refusal(&self, task: &soyeht_protocol::Task) -> Option<&'static str> {
+    fn active_worktree_refusal(&self, task: &Task) -> Result<Option<&'static str>> {
         if task.state == TaskState::InProgress {
-            return Some("Task is still in progress");
+            return Ok(Some("Task is still in progress"));
         }
         let pane_open = task.owner_pane_id.as_deref().is_some_and(|pane_id| {
             self.panes
@@ -88,9 +94,24 @@ impl crate::core::Core {
                 .is_some_and(|pane| !pane.stored.closed)
         });
         if pane_open {
-            return Some("Task pane is still open");
+            return Ok(Some("Task pane is still open"));
         }
-        None
+        let active_dispatch = self
+            .store
+            .dispatch_checkpoint(&task.workspace_id, &task.task_id)
+            .map_err(errors::storage)?
+            .is_some_and(|checkpoint| checkpoint.stage != "prompt_accepted");
+        if active_dispatch {
+            return Ok(Some("Task dispatch is still in progress"));
+        }
+        if self
+            .supervisor_retry
+            .dispatch_retries
+            .is_cleaning(&task.workspace_id, &task.task_id)
+        {
+            return Ok(Some("Worktree cleanup is already in progress"));
+        }
+        Ok(None)
     }
 
     fn persist_clean_result(
@@ -234,5 +255,73 @@ mod tests {
             assert_eq!(after.version > task.version, !began);
             crate::test_paths::remove_after(core, directory);
         }
+    }
+
+    #[test]
+    fn clean_in_flight_refuses_dispatch_and_second_clean_until_finished() {
+        let (mut core, directory, person) = seeded(TaskState::Todo, None);
+        let Outcome::Offload(offload) = clean(&mut core, &person, "k-clean-1") else {
+            panic!("expected offloaded worktree cleanup")
+        };
+
+        let dispatch = json!({"workspaceId":"ws-clean","taskId":"WS-1","idempotencyKey":"k-disp",
+            "preset":{"workspaceDefault":false,"harness":"test"}});
+        let refused = core
+            .task_dispatch(&person, &dispatch)
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(
+            crate::errors::kind(&refused),
+            crate::errors::kind(&crate::errors::worktree_unavailable(""))
+        );
+
+        let Outcome::Reply(second) = clean(&mut core, &person, "k-clean-2") else {
+            panic!("expected synchronous refusal for concurrent clean")
+        };
+        assert_eq!(second["cleaned"], false);
+
+        let Outcome::Reply(reply) = offload.run_inline(&mut core).unwrap() else {
+            panic!("expected cleanup reply")
+        };
+        assert_eq!(reply["cleaned"], true);
+
+        assert!(matches!(
+            core.task_dispatch(&person, &dispatch).unwrap(),
+            Outcome::Offload(_)
+        ));
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn clean_refuses_while_a_dispatch_checkpoint_is_still_active() {
+        let (mut core, directory, person) = seeded(TaskState::Todo, None);
+        let active = soyeht_store::tasks::DispatchCheckpoint {
+            stage: "reserved".into(),
+            worktree_path: None,
+            branch: Some("task/ws-1".into()),
+            pane_id: Some("pane-1".into()),
+        };
+        core.store
+            .record_dispatch_checkpoint("ws-clean", "WS-1", &active)
+            .unwrap();
+
+        let Outcome::Reply(reply) = clean(&mut core, &person, "k-active") else {
+            panic!("expected synchronous refusal for active dispatch")
+        };
+        assert_eq!(reply["cleaned"], false);
+        assert_eq!(reply["reason"], "Task dispatch is still in progress");
+
+        let done = soyeht_store::tasks::DispatchCheckpoint {
+            stage: "prompt_accepted".into(),
+            ..active
+        };
+        core.store
+            .record_dispatch_checkpoint("ws-clean", "WS-1", &done)
+            .unwrap();
+        let Outcome::Offload(offload) = clean(&mut core, &person, "k-done") else {
+            panic!("expected offloaded cleanup once dispatch checkpoint is done")
+        };
+        offload.run_inline(&mut core).unwrap();
+        crate::test_paths::remove_after(core, directory);
     }
 }

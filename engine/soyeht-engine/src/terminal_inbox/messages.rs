@@ -129,9 +129,8 @@ fn item_of(core: &Core, message: &TerminalMessage, ahead: bool) -> TerminalMessa
     }
 }
 
-/// Emits the transient `pane.message` event for `message`.
-fn emit_message(core: &Core, message: &TerminalMessage) {
-    let ahead = message.state == StoreState::Queued && is_ahead(core, message);
+/// Emits the transient `pane.message` event for `message` with a known `ahead`.
+fn emit_item(core: &Core, message: &TerminalMessage, ahead: bool) {
     let event = PaneMessageEvent {
         pane_id: message.accepted.recipient.pane_id.clone(),
         message: item_of(core, message, ahead),
@@ -139,6 +138,12 @@ fn emit_message(core: &Core, message: &TerminalMessage) {
     let sent =
         model::to_value(&event).and_then(|value| core.transient_event(event::PANE_MESSAGE, value));
     errors::log_if_failed("engine.pane_message_event_failed", sent);
+}
+
+/// Emits the transient `pane.message` event for `message`.
+fn emit_message(core: &Core, message: &TerminalMessage) {
+    let ahead = message.state == StoreState::Queued && is_ahead(core, message);
+    emit_item(core, message, ahead);
 }
 
 /// The stored message `id`; a failed read is logged, and nothing is told of the message.
@@ -163,31 +168,33 @@ pub(crate) fn on_accepted(core: &mut Core, id: &str) {
 /// The state of the message `id` was committed: tells the apps, and its sender when it went
 /// wrong, and forgets a pane whose last message this was.
 pub(crate) fn on_state_changed(core: &mut Core, id: &str) {
-    let Some(message) = read(core, id) else {
-        return;
-    };
-    emit_message(core, &message);
-    notes::on_state_changed(core, &message);
-    let pane_id = &message.accepted.recipient.pane_id;
-    if matches!(message.state, StoreState::NeedsYou | StoreState::Pasted) {
-        reason_changed(core, pane_id);
-        return;
-    }
-    if !is_final(message.state) {
-        return;
-    }
-    match terminal_messages::has_non_final(&core.store, pane_id) {
-        Ok(false) => inbox::drop_open(core, pane_id),
-        Ok(true) => reason_changed(core, pane_id),
-        // ignored: the pane is only looked at once more than it needs.
-        Err(_) => {}
-    }
+    on_ended(core, std::slice::from_ref(&id));
 }
 
-/// [`on_state_changed`] for each message that one commit ended.
-pub(crate) fn on_ended(core: &mut Core, ids: &[String]) {
+/// [`on_state_changed`] for each message that one commit changed. The others of a pane hear of it
+/// once.
+pub(crate) fn on_ended(core: &mut Core, ids: &[impl AsRef<str>]) {
+    let mut panes = BTreeSet::new();
     for id in ids {
-        on_state_changed(core, id);
+        let Some(message) = read(core, id.as_ref()) else {
+            continue;
+        };
+        emit_message(core, &message);
+        notes::on_state_changed(core, &message);
+        if !matches!(
+            message.state,
+            StoreState::Typing | StoreState::Typed | StoreState::Handed
+        ) {
+            panes.insert(message.accepted.recipient.pane_id);
+        }
+    }
+    for pane_id in &panes {
+        match terminal_messages::has_non_final(&core.store, pane_id) {
+            Ok(false) => inbox::drop_open(core, pane_id),
+            Ok(true) => reason_changed(core, pane_id),
+            // ignored: the pane is only looked at once more than it needs.
+            Err(_) => {}
+        }
     }
 }
 
@@ -197,16 +204,19 @@ pub(crate) fn on_restart(core: &mut Core) {
     notes::load_on_restart(core);
 }
 
-/// Emits `pane.message` for the first queued message of `pane_id` to each harness when a cheap
-/// state change (turn start/end, question asked/settled, another harness) may have changed its
-/// `reason`.
+/// Emits `pane.message` for every queued message of `pane_id` when a cheap state change (turn
+/// start/end, question asked/settled, another harness) may have changed its `reason`.
 pub(crate) fn reason_changed(core: &Core, pane_id: &str) {
     if !inbox::has_waiting(core, pane_id) {
         return;
     }
+    let in_flight = inbox::is_in_flight(core, pane_id);
+    let mut seen_queued = BTreeSet::new();
     // ignored: a snapshot tells the reasons anew.
-    for head in terminal_messages::queue_heads(&core.store, pane_id).unwrap_or_default() {
-        emit_message(core, &head);
+    let queued = terminal_messages::queued(&core.store, pane_id).unwrap_or_default();
+    for message in &queued {
+        let ahead = in_flight || !seen_queued.insert(message.accepted.recipient.harness.as_str());
+        emit_item(core, message, ahead);
     }
 }
 
@@ -231,7 +241,7 @@ pub(crate) fn snapshot_panes(core: &Core, panes: &mut [Value]) -> Result<()> {
         let Some(pane_id) = pane.get("paneId").and_then(Value::as_str) else {
             continue;
         };
-        let Some(messages) = by_pane.get(pane_id) else {
+        let Some(mut messages) = by_pane.remove(pane_id) else {
             continue;
         };
         let in_flight = messages.iter().any(|m| {
@@ -240,9 +250,15 @@ pub(crate) fn snapshot_panes(core: &Core, panes: &mut [Value]) -> Result<()> {
                 StoreState::Typing | StoreState::Typed | StoreState::Handed
             )
         });
+        // The newest that only wait make room: one that needs the person is never left out.
+        while messages.len() > limits::TERMINAL_MESSAGES_PENDING {
+            let waits = |message: &TerminalMessage| message.state == StoreState::Queued;
+            let last = messages.len() - 1;
+            messages.remove(messages.iter().rposition(waits).unwrap_or(last));
+        }
         let mut seen_queued = BTreeSet::new();
-        let mut items = Vec::with_capacity(messages.len().min(limits::TERMINAL_MESSAGES_PENDING));
-        for message in messages.iter().take(limits::TERMINAL_MESSAGES_PENDING) {
+        let mut items = Vec::with_capacity(messages.len());
+        for message in &messages {
             let ahead = in_flight
                 || (message.state == StoreState::Queued
                     && !seen_queued.insert(message.accepted.recipient.harness.as_str()));

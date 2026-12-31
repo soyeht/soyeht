@@ -131,3 +131,99 @@ fn start_next_prompt_shows_working_when_only_engine_requests_remain_open() {
     assert_eq!(core.panes["agent"].stored.pane.state, PaneState::Working);
     crate::test_paths::remove_after(core, root);
 }
+
+#[test]
+fn batched_tool_call_is_visible_to_permission_in_same_batch() {
+    let tool_update = |id, raw_input| {
+        json!({
+            "jsonrpc": "2.0",
+            "method": soyeht_acp::session::UPDATE,
+            "params": {
+                "sessionId": "session",
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": id,
+                    "title": "mcp.soyeht-workspace.message_agent",
+                    "kind": "execute",
+                    "status": "in_progress",
+                    "rawInput": raw_input,
+                }
+            }
+        })
+    };
+    let ask = |id: u64, tool_id| {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/request_permission",
+            "params": {
+                "sessionId": "session",
+                "toolCall": {"toolCallId": tool_id, "kind": "execute", "status": "pending"},
+                "options": [{"optionId": "allow_once", "kind": "allow_once", "name": "Allow"}],
+            }
+        })
+    };
+    let mcp = json!({
+        "server": "soyeht-workspace",
+        "tool": "message_agent",
+        "arguments": {"text": "hello"},
+    });
+    let batch = [
+        tool_update("exec-1", mcp),
+        ask(2, "exec-1"),
+        tool_update("exec-2", json!({})),
+        ask(4, "exec-2"),
+        ask(5, "exec-1"),
+    ]
+    .iter()
+    .map(|line| format!("{line}\n"))
+    .collect::<String>();
+    let (mut core, root) = crate::test_panes::core_with_agent(&[]);
+    let mut saved = core.panes["agent"].stored.clone();
+    let mut state = core.agent_state("agent").unwrap();
+    state.phase = Phase::Ready;
+    state.session_id = Some("session".into());
+    state.active = Some(crate::agents::state::tests::active_prompt("p1"));
+    saved.pane.state = PaneState::Working;
+    core.commit_agent(saved, state, Changes::default(), None, json!({}))
+        .unwrap();
+
+    let len = batch.len() as u64;
+    let output = soyeht_ptyd::wire::Output {
+        from_seq: 0,
+        next_seq: len,
+        end_seq: len,
+        exited: false,
+        gap: None,
+        bytes: base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &batch),
+    };
+    core.append_agent_output("agent", &output, 0).unwrap();
+    core.decode_agent_log("agent").unwrap();
+    let open = core.store.agent_open_requests("agent").unwrap();
+    assert_eq!(open.len(), 2);
+    for request in &open {
+        assert_eq!(
+            request.public["title"],
+            "Use soyeht-workspace · message_agent"
+        );
+        assert_eq!(
+            request.public["presentation"]["toolArguments"],
+            json!([{"name": "text", "value": "hello"}])
+        );
+    }
+    assert_eq!(
+        core.panes["agent"].stored.pane.state,
+        PaneState::WaitingForYou
+    );
+    let blocked = (1..=10).any(|seq| {
+        transcript::message(&core.store, &Earlier::default(), "agent", seq)
+            .unwrap()
+            .is_some_and(|item| {
+                item.role == TranscriptRole::System
+                    && item.text.contains("no command to display")
+                    && item.text.contains("Nothing was approved")
+            })
+    });
+    assert!(blocked);
+    crate::test_paths::remove_after(core, root);
+}

@@ -438,6 +438,30 @@ private final class RateLimitRetryProbe {
   #expect(probe.calls == 1)
 }
 
+@MainActor @Test func aCancelledRefreshThatStillReturnsDoesNotOverwriteReadings() async throws {
+  let usage = UsageReplica()
+  let stale = UsageRefreshResult(providers: [reading(.claude, used: 0.2)])
+  var release: CheckedContinuation<UsageRefreshResult, Never>?
+
+  let owner = Task { @MainActor in
+    try await usage.refresh(.claude) { _ in
+      await withCheckedContinuation { release = $0 }
+    }
+  }
+  while release == nil { await Task.yield() }
+  let joiner = Task { @MainActor in
+    try await usage.refresh(.claude) { _ in stale }
+  }
+  await Task.yield()
+
+  usage.cancelInFlight()
+  usage.reset()
+  release?.resume(returning: stale)
+  _ = try await (owner.value, joiner.value)
+
+  #expect(usage.readings.isEmpty)
+}
+
 /// `onChange` runs synchronously on the thread that changes the property; the test reads it right
 /// after.
 final class ChangeFlag: @unchecked Sendable {
