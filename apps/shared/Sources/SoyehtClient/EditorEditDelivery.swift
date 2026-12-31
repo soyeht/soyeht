@@ -719,6 +719,22 @@ extension EngineClient {
     for fileId in files { sendAgainWhatWasUnanswered(fileId) }
     for fileId in files { await settleEditorWrites(fileId) }
   }
+
+  /// The text on the disk is the file's again, also when another window settled a conflict: the
+  /// edits a conflict held here go on their way.
+  func applyFileChangedOnDisk(_ event: FileChangedOnDiskEvent) {
+    guard let file = editorFiles[event.fileId]?.file, !event.predates(file) else { return }
+    updateEditor(event.fileId) {
+      $0.file.diskRevision = event.diskRevision
+      $0.file.conflicted = false
+      $0.conflict = nil
+      $0.changedLines = event.changedLines
+    }
+    if connected, editorWriteQueues[event.fileId]?.halt == .conflict {
+      releaseEditorWrites(event.fileId)
+    }
+    scheduleEditorReload(event.fileId)
+  }
 }
 
 /// Resumes a wait once, for whichever of the things waited for comes first.
