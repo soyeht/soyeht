@@ -115,9 +115,12 @@ impl EditorFile {
     /// The engine says the disk text is the file's now (`file.changed_on_disk`): a choice made in
     /// another window, or a change with no draft. A choice of this window that is on its way
     /// still waits for its answer.
-    pub(crate) fn conflict_ended(&mut self) {
+    pub(crate) fn conflict_ended(&mut self, disk_revision: String) -> Vec<Effect> {
+        let held = self.waits_for_choice();
+        self.doc.disk_revision = disk_revision;
         self.doc.conflicted = false;
         self.say_nothing();
+        self.reload_after_change(held)
     }
 
     /// A conflict that is over has no question left to ask and nothing to say of a choice.
@@ -135,6 +138,34 @@ impl EditorFile {
             let open = self.doc.conflicted;
             self.choice.trouble = open.then_some(EDITOR_CONFLICT_CHANGED);
         }
+    }
+
+    /// The disk changed again before the edits of the chosen draft had gone: the choice was made
+    /// on another text and is made again, and what was typed meanwhile joins the draft.
+    pub(in crate::editor) fn choice_overtaken(&mut self) -> Vec<Effect> {
+        let waiting = self.deferred.iter().position(|step| {
+            matches!(
+                step,
+                Deferred::Keep {
+                    keep: FileConflictChoice::Draft,
+                    ..
+                }
+            )
+        });
+        let Some(Deferred::Keep { disk_revision, .. }) = waiting.map(|at| self.deferred.remove(at))
+        else {
+            return Vec::new();
+        };
+        // Nothing is sent, and the keys count as typed over the version they were typed over.
+        self.choice = Choice {
+            holds: true,
+            trouble: Some(EDITOR_CONFLICT_CHANGED),
+            ..Choice::default()
+        };
+        let effects = self.release();
+        self.choice.holds = false;
+        self.queue.saw(&disk_revision);
+        effects
     }
 
     fn can_choose(&self) -> bool {
@@ -173,6 +204,10 @@ impl EditorFile {
             holds: keep == FileConflictChoice::Disk,
             ..Choice::default()
         };
+        if self.choice.holds {
+            // They were asked of the draft that is given up.
+            self.give_up_commands();
+        }
         if !self.has_unsent() {
             return self.send_choice(keep, shown);
         }
@@ -187,6 +222,9 @@ impl EditorFile {
         });
         if self.choice.holds {
             self.send_held_choice()
+        } else if self.waits_for_choice() && self.is_held_up() {
+            // The version the person saw is not the last one, and no answer is to come.
+            self.choice_overtaken()
         } else {
             self.send_now()
         }
@@ -266,6 +304,8 @@ impl EditorFile {
             FileConflictChoice::Disk => {
                 self.choice.replacing = true;
                 self.queue.discard();
+                self.replaying = false;
+                self.deferred.clear();
                 // What waited was typed into the draft, at a caret that means something else
                 // in the disk text.
                 self.abandon();
