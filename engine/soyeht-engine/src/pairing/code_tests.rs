@@ -15,7 +15,7 @@ use ed25519_dalek::SigningKey;
 use soyeht_protocol::{ErrorKind, Role, frame::Frame};
 use std::{net::IpAddr, sync::Arc, time::Duration};
 
-pub(super) struct Mode(Approval, Arc<FixturePeers>);
+pub(super) struct Mode(pub(super) Approval, pub(super) Arc<FixturePeers>);
 
 impl Hooks for Mode {
     fn pairing_approval(&self) -> Option<Approval> {

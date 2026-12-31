@@ -113,33 +113,34 @@ pub(crate) fn pair_offload(
     )))
 }
 
-/// The window code of `pair.begin`, or the request of `pair.prove`, is one this engine holds. The
-/// answers are the ones `pair_serve` gives, so a call that fails here fails the same way there.
+/// The window code of `pair.begin`, or the request of `pair.prove`, is one this engine holds, or
+/// is a replay of an approved request. The answers are the ones `pair_serve` gives, so a call
+/// that fails here fails the same way there.
 fn pair_call_precheck(core: &Core, connection: &str, method: &str, params: &Value) -> Result<()> {
-    let window = if method == method::PAIR_BEGIN {
-        // Among the windows a connection holds: one that was consumed stays held, so a replay
-        // passes here as it does with the code.
+    if method == method::PAIR_BEGIN {
         let begin: PairBeginParams = model::typed_params(params)?;
         let held = core.pairing.windows.held().map(|window| (window, ()));
-        named_window(begin.code.as_deref(), begin.code_id.as_deref(), held)?.0
-    } else {
-        let prove: PairProveParams = model::typed_params(params)?;
-        let begun = core
-            .clients
-            .get(connection)
-            .and_then(|client| client.pair_request.as_deref());
-        if begun != Some(prove.request_id.as_str()) {
-            return Err(errors::unauthorized(
-                "Begin pairing on this connection first",
-            ));
-        }
-        core.pending_pair(&prove.request_id)?.code
-    };
-    if core.pairing.windows.is_bound(&window) {
-        Ok(())
-    } else {
-        Err(errors::unauthorized("Pairing code expired or invalid"))
+        return match named_window(begin.code.as_deref(), begin.code_id.as_deref(), held) {
+            Ok(_) => Ok(()),
+            // `pair_serve` says why an approved device that was revoked gets nothing.
+            Err(error) => match core.begin_replay_pending(method, params, &begin)? {
+                Some(pending) if pending.approved == Some(true) => Ok(()),
+                _ => Err(error),
+            },
+        };
     }
+    let prove: PairProveParams = model::typed_params(params)?;
+    let begun = core
+        .clients
+        .get(connection)
+        .and_then(|client| client.pair_request.as_deref());
+    if begun != Some(prove.request_id.as_str()) {
+        return Err(errors::unauthorized(
+            "Begin pairing on this connection first",
+        ));
+    }
+    let pending = core.pending_pair(&prove.request_id)?;
+    core.require_pair_window(&pending)
 }
 
 /// The rules after the lookups: Tailscale's answer and the tailnet pin. For `pair.begin`,
