@@ -18,6 +18,17 @@ import Testing
       == .soyeht(try #require(URL(string: "https://example.test/docs"))))
 }
 
+@Test func withoutWebPanesOnlyALocalAddressIsStillSoyehts() throws {
+  let external = try #require(URL(string: "https://example.test/docs"))
+  let local = try #require(URL(string: "http://localhost:5173/app"))
+  for (url, expected) in [(external, WebLinkDestination.system(external)), (local, .soyeht(local))]
+  {
+    #expect(
+      WebLinkRouting.destination(
+        for: url.absoluteString, openExternalLinksInSoyeht: true, webPanes: false) == expected)
+  }
+}
+
 @Test func webLinkRoutingRejectsUnsafeSchemesCredentialsAndMalformedValues() {
   for value in [
     "file:///private/tmp/secret", "javascript:alert(1)", "https://name:secret@example.test",
