@@ -32,6 +32,13 @@ pub(super) fn restore_stderr(original: &Original) -> io::Result<()> {
     set_stderr(original.as_raw_handle())
 }
 
+/// Makes `file` the process's standard error for the rest of the process: it is never closed.
+pub(super) fn keep_stderr(file: Original) -> io::Result<()> {
+    set_stderr(file.as_raw_handle())?;
+    std::mem::forget(file);
+    Ok(())
+}
+
 fn set_stderr(handle: HANDLE) -> io::Result<()> {
     // SAFETY: the handle is open and the caller keeps it open while it is standard error.
     if unsafe { SetStdHandle(STD_ERROR_HANDLE, handle) } == 0 {
