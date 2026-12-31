@@ -617,8 +617,19 @@ fn the_answer_to_the_request_updates_the_trust_like_the_event_does() {
 
 #[test]
 fn a_disconnect_forgets_the_trust_and_a_reconnect_brings_the_engines_back() {
-    let (mut state, _) = connected(with_trust(&["w1"], &[("w1", ProjectTrust::Undecided)]));
+    let (mut state, _) = connected(with_trust(
+        &["w1", "w2"],
+        &[
+            ("w1", ProjectTrust::Undecided),
+            ("w2", ProjectTrust::Trusted),
+        ],
+    ));
+    state.select_workspace("w2");
+    state.reopen_trust_prompt();
+    assert_eq!(prompt_for(&state), Some("w2"));
     state.apply(Event::Disconnected("gone".into()));
+    assert_eq!(prompt_for(&state), None);
+    state.select_workspace("w1");
     assert_eq!(prompt_for(&state), None);
     state.apply(Event::Connected(with_trust(
         &["w1"],
@@ -682,9 +693,10 @@ fn create_workspace(state: &mut State, id: &str) {
 fn a_workspace_created_during_the_session_is_asked_about_when_the_engine_says_undecided() {
     let (mut state, _) = connected(with_trust(&["w1"], &[("w1", ProjectTrust::Trusted)]));
     create_workspace(&mut state, "w2");
-    state.apply(trust_changed(&["w2"], "undecided"));
-    assert_eq!(prompt_for(&state), None, "w1 is still the selected one");
     state.select_workspace("w2");
+    assert_eq!(prompt_for(&state), None, "waits for the trust event");
+    assert_eq!(state.trust_chip(), None);
+    state.apply(trust_changed(&["w2"], "undecided"));
     assert_eq!(prompt_for(&state), Some("w2"));
     state.apply(trust_changed(&["w2"], "trusted"));
     assert_eq!(prompt_for(&state), None);
