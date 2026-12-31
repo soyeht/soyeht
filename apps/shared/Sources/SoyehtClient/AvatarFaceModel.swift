@@ -16,9 +16,17 @@ import SoyehtProtocol
 
   /// The provider the person picked, or nil for the first of the catalogue.
   private var pickedId: String?
-  /// What the person typed under "Advanced"; empty is the entry's own.
-  public var endpoint = ""
-  public var modelName = ""
+  /// What the person typed under "Advanced", or nil while untouched (the entry's own).
+  private var editedEndpoint: String?
+  private var editedModel: String?
+  public var endpoint: String {
+    get { editedEndpoint ?? "" }
+    set { editedEndpoint = newValue }
+  }
+  public var modelName: String {
+    get { editedModel ?? "" }
+    set { editedModel = newValue }
+  }
   /// The key as it is typed. It is sent by `saveKey` and forgotten at once.
   public var keyText = ""
   /// Changes each time the key is forgotten, so that the screen makes a new field: a field that
@@ -48,8 +56,8 @@ import SoyehtProtocol
   public func reconcile() {
     guard let pickedId, replica.provider(pickedId) == nil else { return }
     self.pickedId = nil
-    endpoint = ""
-    modelName = ""
+    editedEndpoint = nil
+    editedModel = nil
     forgetKey()
   }
 
@@ -63,8 +71,8 @@ import SoyehtProtocol
   public func choose(_ provider: AvatarImageProvider) {
     guard provider.id != self.provider?.id else { return }
     pickedId = provider.id
-    endpoint = ""
-    modelName = ""
+    editedEndpoint = nil
+    editedModel = nil
     forgetKey()
     failure = nil
   }
@@ -215,6 +223,6 @@ import SoyehtProtocol
 
 extension AvatarFaceModel {
   /// What the address field shows: what the person typed, else the entry's own.
-  public var endpointShown: String { endpoint.isEmpty ? provider?.endpoint ?? "" : endpoint }
-  public var modelShown: String { modelName.isEmpty ? provider?.model ?? "" : modelName }
+  public var endpointShown: String { editedEndpoint ?? provider?.endpoint ?? "" }
+  public var modelShown: String { editedModel ?? provider?.model ?? "" }
 }
