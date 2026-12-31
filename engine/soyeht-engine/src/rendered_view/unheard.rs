@@ -105,14 +105,19 @@ pub(super) fn offer(core: &mut Core) {
             && !within_ms(now, unheard.since_ms, look::LOOK_AFTER_MS)
         {
             unheard.looked = at;
-            look_at(core, pane_id);
+            if !look_at(core, pane_id.clone())
+                && let Some(unheard) = core.rendered_views_mut().unheard.get_mut(&pane_id)
+            {
+                // It could not be run: the screen is looked at again after the same rest.
+                (unheard.since_ms, unheard.looked) = (now, None);
+            }
         }
     }
 }
 
-fn look_at(core: &mut Core, pane_id: String) {
+fn look_at(core: &mut Core, pane_id: String) -> bool {
     let Some((at, sight)) = say::sight(core, &pane_id) else {
-        return;
+        return true;
     };
     let pane = pane_id.clone();
     let told = say::told_of(core, &pane_id);
@@ -123,7 +128,7 @@ fn look_at(core: &mut Core, pane_id: String) {
         move |core, seen, took| {
             looked(core, &pane, at, told, seen, took);
         },
-    );
+    )
 }
 
 /// A look at the screen `at` ended. The harness is past its start and waits at its prompt when the

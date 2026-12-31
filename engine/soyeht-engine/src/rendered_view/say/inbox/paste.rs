@@ -148,6 +148,7 @@ fn write(core: &mut Core, message: TerminalMessage, front: Option<u32>) -> Resul
     let id = message.accepted.id.clone();
     let pane_id = message.accepted.recipient.pane_id.clone();
     let guards = core.supervisor()?.guards_input();
+    let terminal = super::instance_of(core, &pane_id);
     let begun = core.begin_stored_message(
         &pane_id,
         &text,
@@ -161,12 +162,12 @@ fn write(core: &mut Core, message: TerminalMessage, front: Option<u32>) -> Resul
         move |core, reached| match reached {
             Reached::Nothing => revert_to_queued(core, &pane_id, &id),
             Reached::Part => {
-                super::super::set_left(core, &pane_id, true);
+                super::super::set_left(core, &pane_id, terminal.as_ref());
                 record(core, &id, State::Typing, State::NeedsYou);
                 Ok(())
             }
             Reached::Whole => {
-                super::super::set_left(core, &pane_id, true);
+                super::super::set_left(core, &pane_id, terminal.as_ref());
                 record(core, &id, State::Typing, State::Pasted);
                 Ok(())
             }

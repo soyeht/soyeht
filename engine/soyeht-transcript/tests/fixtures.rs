@@ -167,6 +167,16 @@ fn open_step_keeps_its_call_past_the_answered_limit() {
     );
 }
 
+/// Shows what `records` hold in `view` and gives its last number.
+fn read_records(decoder: &mut dyn Decoder, view: &mut View, records: &[Value]) -> u64 {
+    let mut drafts = Vec::new();
+    for record in records {
+        assert!(decoder.record(0, record, &mut drafts));
+    }
+    view.apply(drafts, 0, false, false);
+    view.last_seq()
+}
+
 #[test]
 fn full_message_list_past_the_window_decodes_only_changes_without_reset() {
     let mut dec = decoder("registry.gemini");
@@ -176,12 +186,7 @@ fn full_message_list_past_the_window_decodes_only_changes_without_reset() {
     let mut list: Vec<Value> = (0..RENDERED_VIEW_WINDOW_ITEMS + 5)
         .map(|i| msg(i, "hi"))
         .collect();
-    let mut drafts = Vec::new();
-    for item in &list {
-        assert!(dec.record(0, item, &mut drafts));
-    }
-    view.apply(drafts, 0, false, false);
-    let seq = view.last_seq();
+    let seq = read_records(dec.as_mut(), &mut view, &list);
 
     let mut same = Vec::new();
     assert!(dec.record(0, &json!({"$set": {"messages": list}}), &mut same));
@@ -197,6 +202,35 @@ fn full_message_list_past_the_window_decodes_only_changes_without_reset() {
     assert!(!next.iter().any(|d| matches!(d, Draft::Truncate { .. })));
     view.apply(next, 0, false, false);
     assert!(!view.page(Some(seq), None).reset);
+}
+
+#[test]
+fn set_messages_editing_an_earlier_message_truncates_and_keeps_order() {
+    let m1 = json!({"id": "m1", "type": "user", "content": "one"});
+    let m2 = |call: &str| {
+        json!({"id": "m2", "type": "gemini", "content": "two", "toolCalls": [
+            {"id": call, "name": "run", "args": {"command": "ls"}, "status": "success"}
+        ]})
+    };
+    let m3 = json!({"id": "m3", "type": "user", "content": "three"});
+    // The changed one is before the last that was read, and the last itself.
+    for read in [
+        vec![m1.clone(), m2("c1"), m3.clone()],
+        vec![m1.clone(), m2("c1")],
+    ] {
+        let mut dec = decoder("registry.gemini");
+        let mut view = View::default();
+        let seq = read_records(dec.as_mut(), &mut view, &read);
+
+        let mut update = Vec::new();
+        let record = json!({"$set": {"messages": [m1, m2("c2"), m3]}});
+        assert!(dec.record(0, &record, &mut update));
+        view.apply(update, 0, false, false);
+        assert!(view.page(Some(seq), None).reset);
+        let page = view.page(None, None);
+        let ids: Vec<_> = page.items.iter().map(|i| i.local_id.as_str()).collect();
+        assert_eq!(ids, ["m1", "m2", "c2", "m3"]);
+    }
 }
 
 #[test]
