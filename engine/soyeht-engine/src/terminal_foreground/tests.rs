@@ -24,7 +24,7 @@ use std::{
     },
 };
 
-mod paging;
+pub(crate) mod paging;
 pub(crate) mod stuck_disk;
 
 const WORKSPACE: &str = "workspace-1";

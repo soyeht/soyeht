@@ -87,29 +87,43 @@ struct AgentPermissionModeMenu: View {
 public struct PermissionModeChoices: View {
   let modes: AgentPermissionModes?
   @Binding var selection: String?
+  let preferred: String?
 
-  public init(modes: AgentPermissionModes?, selection: Binding<String?>) {
+  public init(
+    modes: AgentPermissionModes?, selection: Binding<String?>, preferred: String?
+  ) {
     self.modes = modes
     _selection = selection
+    self.preferred = preferred
   }
 
   public var body: some View {
-    Button("Agent default") { selection = nil }
+    Button(Self.defaultTitle(modes: modes, preferred: preferred)) { selection = nil }
     ForEach(modes?.modes ?? []) { mode in
       Button {
         selection = mode.id
       } label: {
-        PermissionModeItem(mode: mode, current: mode.id == selection)
+        PermissionModeItem(
+          mode: mode, current: mode.id == Self.effectiveSelection(selection, preferred: preferred))
       }
       .help(mode.detail ?? "")
     }
+  }
+
+  static func effectiveSelection(_ selection: String?, preferred: String?) -> String? {
+    selection ?? preferred
+  }
+
+  static func defaultTitle(modes: AgentPermissionModes?, preferred: String?) -> String {
+    if let name = modes?.mode(preferred)?.name { return "Default (\(name))" }
+    return "Agent default"
   }
 
   /// The chosen mode's name, else the preferred mode's, else "Agent default".
   public static func title(
     modes: AgentPermissionModes?, selection: String?, preferred: String?
   ) -> String {
-    modes?.mode(selection ?? preferred)?.name ?? "Agent default"
+    modes?.mode(effectiveSelection(selection, preferred: preferred))?.name ?? "Agent default"
   }
 }
 
@@ -136,7 +150,7 @@ public struct AgentPermissionModeItems: View {
         PermissionModeItem(mode: mode, current: mode.id == modes.current, warning: warning)
       }
       .help(mode.detail ?? "")
-      .disabled(mode.id == modes.current)
+      .disabled(!modes.canSelect(mode.id))
     }
   }
 }

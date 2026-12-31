@@ -61,6 +61,9 @@ struct PhoneNewPaneSheet: View {
   private var permissionModes: AgentPermissionModes? {
     catalogue.flatMap { AgentPermissionModes(options: $0.options) }
   }
+  private var preferredMode: String? {
+    client.defaultPermissionMode(harness: form.harness)
+  }
   private var keepsSheetOpen: Bool {
     if creating { return true }
     return switch form.kind {
@@ -152,7 +155,8 @@ struct PhoneNewPaneSheet: View {
       }
       .accessibilityIdentifier("new-pane-agent")
       Menu {
-        PermissionModeChoices(modes: permissionModes, selection: $form.permissionMode)
+        PermissionModeChoices(
+          modes: permissionModes, selection: $form.permissionMode, preferred: preferredMode)
       } label: {
         HStack {
           Label("Permissions", systemImage: "checkmark.shield")
@@ -160,7 +164,7 @@ struct PhoneNewPaneSheet: View {
           Text(
             PermissionModeChoices.title(
               modes: permissionModes, selection: form.permissionMode,
-              preferred: client.defaultPermissionMode(harness: form.harness))
+              preferred: preferredMode)
           )
           .foregroundStyle(PhonePalette.secondary)
           Image(systemName: "chevron.up.chevron.down").foregroundStyle(PhonePalette.muted)
