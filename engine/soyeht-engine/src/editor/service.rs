@@ -65,7 +65,8 @@ pub(super) struct OpenDocument {
 
 impl OpenDocument {
     fn clear_save_failure(&mut self) {
-        self.save_state = Default::default();
+        self.save_state.failure = None;
+        self.save_state.recreate = false;
         self.save_backoff.succeed();
     }
 }
