@@ -293,6 +293,21 @@ impl LoopCore {
         self.pump();
     }
 
+    pub(super) fn check_audio_flows(&mut self, now: i64) {
+        if !self.listening || self.machine.phase() == VoiceTurnPhase::Off {
+            return;
+        }
+        match self.stamp.last() {
+            Some(last) if now - last > self.watchdog_ms => {
+                self.audio_failed("The microphone stopped delivering audio.");
+            }
+            None if now - self.started_ms > self.first_buffer_ms => {
+                self.audio_failed("The microphone did not deliver any audio.");
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn check_playback_flows(&mut self, now: i64) {
         let Speaking::Playing {
             started_ms,
