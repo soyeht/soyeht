@@ -1,5 +1,7 @@
 mod rules;
 
+pub(super) use rules::url_host;
+
 use super::host::WebWaiter;
 use crate::{
     agents::questions::QUESTION_TIMEOUT_MS,
@@ -144,9 +146,9 @@ impl Core {
             .ok_or_else(|| errors::not_found("Web pane not found"))?;
         self.authorize_web_workspace(&actor, &pane.stored.pane.workspace_id)?;
         let agent = matches!(actor.role, Role::Agent | Role::Chief);
-        // A project page is sandboxed and stays on its own address: it has no session to ask about.
+        // A project page is sandboxed and stays on its own origin: it has no session to ask about.
         let project_page =
-            pane.stored.pane.project_path.is_some() && params.args.get("url").is_none();
+            pane.stored.pane.project_path.is_some() && self.web.pages.is_serving(&params.pane_id);
         let current_url = self.current_web_url(&params.pane_id);
         let domain = if agent {
             command_domain(params, current_url.as_deref())?
@@ -597,9 +599,7 @@ impl Core {
     }
 
     fn resume_one_web_waiter(&mut self, id: &str, mut waiter: WebWaiter) -> Result<()> {
-        waiter.deadline_ms = self
-            .now_ms()
-            .saturating_add(i64::from(waiter.params.timeout_ms));
+        waiter.deadline_ms = super::host::command_deadline_ms(self.now_ms(), &waiter.params);
         self.web_waiters.insert(id.into(), waiter);
         if self.send_web_waiter(id).is_err() {
             self.fail_web_waiter(id, "Web host unavailable after permission")?;

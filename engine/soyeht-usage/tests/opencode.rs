@@ -678,3 +678,43 @@ fn the_chain_lists_the_three_sources_in_order() {
     );
     assert!(planner.providers().contains(&UsageProvider::Opencode));
 }
+
+#[test]
+fn switching_between_zai_and_zhipu_is_not_blocked_by_the_previous_providers_cooldown() {
+    let auth = br#"{"zai-coding-plan":{"type":"key","key":"zai-k"},
+        "zhipuai-coding-plan":{"type":"api","key":"zhipu-k"}}"#;
+    let host = Arc::new(
+        machine("zai-coding-plan/glm-5.3")
+            .file(".local/share/opencode/auth.json", auth)
+            .respond(ZAI, 403, b"{}")
+            .respond(BIGMODEL, 200, zai_quota()),
+    );
+    let planner = Planner::new(host.clone());
+    let first = planner.refresh(
+        &UsageProvider::Opencode,
+        Trigger::Automatic,
+        NOW,
+        "a",
+        &pane_uses("zai-coding-plan/glm-5.3"),
+    );
+    assert_eq!(first.reading.state, UsageState::NoAccess);
+    let switched = planner.refresh(
+        &UsageProvider::Opencode,
+        Trigger::Automatic,
+        NOW + 60,
+        "b",
+        &pane_uses("zhipuai-coding-plan/glm-5.3"),
+    );
+    assert_eq!(switched.reading.state, UsageState::Ok);
+    assert_eq!(switched.reading.source, UsageSource::OpencodeZaiPlan);
+    assert_eq!(host.http_urls(), vec![ZAI.to_owned(), BIGMODEL.to_owned()]);
+    let back = planner.refresh(
+        &UsageProvider::Opencode,
+        Trigger::Automatic,
+        NOW + 61,
+        "c",
+        &pane_uses("zai-coding-plan/glm-5.3"),
+    );
+    assert_eq!(back.reading.state, UsageState::NoAccess);
+    assert_eq!(host.http_urls().len(), 2);
+}

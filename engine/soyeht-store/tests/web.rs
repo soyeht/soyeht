@@ -226,16 +226,28 @@ fn pending_web_permission_survives_reopen_enters_snapshot_and_accepts_one_answer
     });
     let stored = store.web_permission_request("request-1").unwrap().unwrap();
     assert_eq!(stored.result.unwrap().by, DecisionBy::Mac);
-    let snapshot = store.snapshot().unwrap();
-    let requests = snapshot
-        .sections
-        .iter()
-        .find(|(name, _)| name == "requests")
-        .unwrap()
-        .1
-        .as_array()
-        .unwrap();
-    assert!(requests.is_empty());
+    let snapshot_requests = |store: &mut Store| {
+        store
+            .snapshot()
+            .unwrap()
+            .sections
+            .into_iter()
+            .find(|(name, _)| name == "requests")
+            .unwrap()
+            .1
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert!(snapshot_requests(&mut store).is_empty());
+
+    let mut closed_pane_request = permission("request-closed-pane");
+    closed_pane_request.public.prompt_id = "web-operation-2".into();
+    commit(&mut store, "closed-pane-permission", |change| {
+        change.save_web_permission_request(&closed_pane_request)?;
+        change.close_pane("web-pane-1")
+    });
+    assert!(snapshot_requests(&mut store).is_empty());
 }
 
 #[test]

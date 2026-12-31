@@ -33,6 +33,10 @@ fn helper() {
         "flood" => {
             print!("{}", "x".repeat(100_000));
         }
+        "stderr-flood" => {
+            print!("ok");
+            eprint!("{}", "e".repeat(40_000));
+        }
         // Starts a sleeping descendant, records its pid, and waits for it.
         "hang" => {
             let mut descendant = helper_command("sleep").spawn().unwrap();
@@ -285,6 +289,18 @@ fn output_over_budget_is_drained_and_reported() {
     )
     .unwrap_err();
     assert!(matches!(error, Error::OutputTooLarge { .. }), "{error}");
+}
+
+#[test]
+fn stderr_over_budget_is_truncated_and_drained_without_failing() {
+    let output = run(
+        helper_command("stderr-flood"),
+        Limits::new(Duration::from_secs(30), 8192),
+    )
+    .unwrap();
+    assert!(output.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("ok"));
+    assert_eq!(output.stderr.len(), STDERR_BYTES);
 }
 
 #[test]

@@ -190,15 +190,16 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
         None => detached::log_file(&logs()?, profile.name, after),
     };
     if options.detach {
-        // A window that was itself started from a terminal is in the supervisor's unit.
-        let from = handover::current(&layout);
-        let spawn = |program: &Path, arguments: &[&OsStr], log: &Path| match from {
-            handover::Way::Unit => {
-                handover::in_a_unit(&Real, after, program, arguments, log).map_err(io::Error::other)
-            }
-            _ => handover::in_a_session(program, arguments, log),
-        };
-        return detached::start(&layout, &Real, &options, &base, &executable, &log, spawn);
+        // A window that was itself started from a terminal is in the supervisor's unit or job.
+        return start_detached(
+            handover::current(&layout),
+            &layout,
+            &Real,
+            &options,
+            (&base, &executable, &log),
+            after,
+            handover::in_a_session,
+        );
     }
     let telling = detached::Telling {
         log: &log,
@@ -215,6 +216,29 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
         soyeht_platform::process::wait_for_exit,
         &telling,
     )
+}
+
+/// Starts a detached uninstall unless this process is stuck inside the supervisor's Windows job.
+fn start_detached(
+    from: handover::Way,
+    layout: &Layout,
+    commands: &impl Commands,
+    options: &Options,
+    places: (&Path, &Path, &Path),
+    after: u32,
+    session: impl FnOnce(&Path, &[&OsStr], &Path) -> io::Result<()>,
+) -> Result<Value> {
+    if from == handover::Way::Stuck {
+        return Err(invalid(handover::STUCK));
+    }
+    let (base, executable, log) = places;
+    let spawn = |program: &Path, arguments: &[&OsStr], log: &Path| match from {
+        handover::Way::Unit => {
+            handover::in_a_unit(commands, after, program, arguments, log).map_err(io::Error::other)
+        }
+        _ => session(program, arguments, log),
+    };
+    detached::start(layout, commands, options, base, executable, log, spawn)
 }
 
 /// The report of `--list-projects`: the `projects` folder when something of the person's is in

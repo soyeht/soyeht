@@ -59,7 +59,7 @@ const CHROMIUM: [Chromium; 6] = [
 
 const MAX_PROFILES: usize = 32;
 
-pub(super) fn cookies(home: &Path, domain: &str) -> CookieRead {
+pub(super) fn cookies(home: &Path, domains: &[&str]) -> CookieRead {
     let support = home.join("Library/Application Support");
     let mut found = CookieRead::default();
     for browser in &CHROMIUM {
@@ -67,33 +67,35 @@ pub(super) fn cookies(home: &Path, domain: &str) -> CookieRead {
             [profile.join("Cookies"), profile.join("Network/Cookies")]
         });
         let mut key = None;
-        for database in databases {
-            let rows = foreign_db::chromium_cookies(&database, domain);
-            if rows.is_empty() {
-                continue;
-            }
-            // Ask for the browser's key only once a profile has cookies for the domain.
-            let key = match &key {
-                Some(key) => key,
-                None => match chromium_key(browser) {
-                    Ok(derived) => key.insert(derived),
-                    Err(denied) => {
-                        found.denied |= denied;
-                        break;
-                    }
-                },
-            };
-            let cookies = rows
-                .into_iter()
-                .filter_map(|cookie| {
-                    decrypt(key, &cookie.encrypted, cookie.version).map(|value| Cookie {
-                        name: cookie.name,
-                        value: Secret::new(value),
+        'browser: for database in databases {
+            for domain in domains {
+                let rows = foreign_db::chromium_cookies(&database, domain);
+                if rows.is_empty() {
+                    continue;
+                }
+                // Ask for the browser's key only once a profile has cookies for a domain.
+                let key = match &key {
+                    Some(key) => key,
+                    None => match chromium_key(browser) {
+                        Ok(derived) => key.insert(derived),
+                        Err(denied) => {
+                            found.denied |= denied;
+                            break 'browser;
+                        }
+                    },
+                };
+                let cookies = rows
+                    .into_iter()
+                    .filter_map(|cookie| {
+                        decrypt(key, &cookie.encrypted, cookie.version).map(|value| Cookie {
+                            name: cookie.name,
+                            value: Secret::new(value),
+                        })
                     })
-                })
-                .collect::<Vec<_>>();
-            if !cookies.is_empty() {
-                found.jars.push(CookieJar { cookies });
+                    .collect::<Vec<_>>();
+                if !cookies.is_empty() {
+                    found.jars.push(CookieJar { cookies });
+                }
             }
         }
     }
@@ -101,9 +103,11 @@ pub(super) fn cookies(home: &Path, domain: &str) -> CookieRead {
         [profile.join("cookies.sqlite"), PathBuf::new()]
     });
     for database in firefox {
-        let cookies = foreign_db::firefox_cookies(&database, domain);
-        if !cookies.is_empty() {
-            found.jars.push(CookieJar { cookies });
+        for domain in domains {
+            let cookies = foreign_db::firefox_cookies(&database, domain);
+            if !cookies.is_empty() {
+                found.jars.push(CookieJar { cookies });
+            }
         }
     }
     found
@@ -305,12 +309,12 @@ mod tests {
         let support = home.join("Library/Application Support");
         std::fs::create_dir_all(&support).unwrap();
         // Nothing installed: no browser, nothing refused, and no keychain item is asked for.
-        assert_eq!(cookies(&home, "cursor.com"), CookieRead::default());
+        assert_eq!(cookies(&home, &["cursor.com"]), CookieRead::default());
 
         let chrome = support.join("Google/Chrome");
         std::fs::create_dir_all(chrome.join("Default")).unwrap();
         std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let read = cookies(&home, "cursor.com");
+        let read = cookies(&home, &["cursor.com"]);
         std::fs::set_permissions(&chrome, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::remove_dir_all(&home).unwrap();
         assert!(read.jars.is_empty());

@@ -253,15 +253,9 @@ pub(super) fn serve(
         send(stream, &welcome(&state))?;
         Arc::clone(&state.watchers)
     };
-    let watch = Arc::new(Watch {
-        pending: Mutex::default(),
-        wake: Condvar::new(),
-        stream: Mutex::new(Some(stream.try_clone()?)),
-    });
     stream.set_read_timeout(None)?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
-    watchers.add(&watch);
-    let writer = write_notices(stream.try_clone()?, Arc::clone(&watch));
+    let (watch, writer) = start_watch(&watchers, stream.try_clone()?, || stream.try_clone())?;
     let result = answer_requests(stream, shared, &watch);
     watch.stop();
     // The caller half-closes the connection next, which must not cut the frame being written. The
@@ -272,6 +266,24 @@ pub(super) fn serve(
     }
     watchers.remove(&watch);
     result
+}
+
+/// Clones the writer stream before registering the watch so a clone failure never leaves a dead
+/// entry in `watchers`.
+fn start_watch(
+    watchers: &Watchers,
+    watch_stream: Stream,
+    clone_writer: impl FnOnce() -> std::io::Result<Stream>,
+) -> Result<(Arc<Watch>, thread::JoinHandle<()>)> {
+    let writer_stream = clone_writer()?;
+    let watch = Arc::new(Watch {
+        pending: Mutex::default(),
+        wake: Condvar::new(),
+        stream: Mutex::new(Some(watch_stream)),
+    });
+    watchers.add(&watch);
+    let writer = write_notices(writer_stream, Arc::clone(&watch));
+    Ok((watch, writer))
 }
 
 fn answer_requests(
@@ -462,5 +474,16 @@ mod tests {
         }
         let over = watch.reply(Response::Ok);
         assert!(over);
+    }
+
+    #[test]
+    fn a_failed_writer_clone_does_not_leak_a_watch_in_watchers() {
+        let watchers = Watchers::default();
+        let (_peer, watch_stream) = pair().unwrap();
+        let failed = start_watch(&watchers, watch_stream, || {
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        });
+        assert!(failed.is_err());
+        assert!(!watchers.any(), "failed clone leaked a watch");
     }
 }

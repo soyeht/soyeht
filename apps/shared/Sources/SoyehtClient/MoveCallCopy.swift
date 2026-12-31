@@ -153,7 +153,13 @@ extension MoveCall {
       case .failure where work.failure != nil: return .failure(.exhausted)
       case .failure(let failed) where isRetryable(failed.failure):
         if failed.failure.isLost { carrier.noteFailure(failed.end) }
-        await time.pause(partPause)
+        if attempt < ClientPolicy.movePartRetries {
+          let pause =
+            failed.failure.isLost
+            ? Duration.milliseconds(ClientPolicy.reconnectDelayMs) * (1 << min(attempt, 30))
+            : partPause
+          await time.pause(pause)
+        }
       case .failure(let failed): return .failure(.halt(.failed(failed.failure)))
       }
     }

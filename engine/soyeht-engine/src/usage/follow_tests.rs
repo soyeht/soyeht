@@ -415,3 +415,40 @@ async fn automatic_refresh_waits_for_a_client_wakes_on_first_hello_and_then_runs
     drop(shared);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn a_restored_opencode_reading_from_another_provider_is_not_kept_on_failure() {
+    let restored = soyeht_usage::Reading {
+        provider: UsageProvider::Opencode,
+        state: UsageState::Ok,
+        unavailable_reason: None,
+        primary: Some(soyeht_usage::Window {
+            used: 0.42,
+            resets_at: String::new(),
+            label: "5h".into(),
+        }),
+        secondary: None,
+        activity: None,
+        source: soyeht_protocol::UsageSource::OpencodeGoAllowance,
+        fetched_at: "t".into(),
+        observed_at_sec: 1_000,
+    };
+
+    // Switching to another provider after restart must not keep the restored Go reading on error.
+    let first_host = host();
+    first_host.record_opencode(LocalUsageRead::NoHistory);
+    let mut service = Service::restore(vec![restored.clone()], first_host, true);
+    pass(&mut service, 1_100, pane_uses("zai-coding-plan/glm-5")).unwrap();
+    let shown = service.shown(&UsageProvider::Opencode, 1_100);
+    assert_eq!(shown.state, UsageState::LoginNeeded);
+    assert_eq!(shown.primary, None);
+
+    // Without a conflicting provider hint, a failure still keeps the restored stale reading.
+    let second_host = host();
+    second_host.record_opencode(LocalUsageRead::NoHistory);
+    let mut service = Service::restore(vec![restored], second_host, true);
+    pass(&mut service, 1_100, ReadHints::default()).unwrap();
+    let kept = service.shown(&UsageProvider::Opencode, 1_100);
+    assert_eq!(kept.state, UsageState::Stale);
+    assert_eq!(kept.primary.unwrap().used, 0.42);
+}
