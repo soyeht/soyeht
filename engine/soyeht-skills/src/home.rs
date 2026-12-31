@@ -114,10 +114,11 @@ Create the folder {store}/<name>. A skill for one project goes in that project's
 
    Put long references or scripts next to SKILL.md and link them from it.
 3. Test it with a zero-context agent. Start a fresh subagent with no conversation \
-history (your harness's subagent feature; if it has none, open a new Soyeht pane with \
-the soyeht MCP tools and message it). Give it only a realistic task that should trigger \
-the skill. Do not say what the skill is for or how it works. Let it find and load the \
-skill and do the task.
+history (your harness's subagent feature; if it has none, a chief can open a new Soyeht \
+pane with open_pane and message it, and another pane can message an existing pane with \
+list_agents and message_agent or ask the user to open one). Give it only a realistic task \
+that should trigger the skill. Do not say what the skill is for or how it works. Let it \
+find and load the skill and do the task.
 4. Compare the result with what the skill is meant to do. If the agent misread it or \
 failed, fix SKILL.md and test again.
 5. Tell the user what you tested and the outcome."
@@ -139,8 +140,15 @@ mod tests {
         let data = directory();
         prepare_user_home(&data).unwrap();
         let store = Store::new(user_store(&data));
-        let guide = store.read(GUIDE).unwrap().0;
+        let (guide, text) = store.read(GUIDE).unwrap();
         assert!(guide.manifest.is_ok());
+        assert!(
+            text.contains("chief")
+                && text.contains("open_pane")
+                && text.contains("list_agents")
+                && text.contains("message_agent"),
+            "{text}"
+        );
         let via_claude = claude_skills(&user_home(&data)).join(GUIDE).join(MANIFEST);
         assert!(via_claude.is_file());
         store.delete(GUIDE).unwrap();
