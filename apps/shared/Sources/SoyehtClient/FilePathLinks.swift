@@ -238,7 +238,7 @@ public struct FilePathOpenAction: Sendable {
     (self.dialect, self.handler) = (dialect, handler)
   }
 
-  fileprivate init() { (dialect, handler) = (.posix, nil) }
+  fileprivate init() { (dialect, handler) = (nil, nil) }
 
   fileprivate var enabled: Bool { handler != nil }
 
@@ -302,14 +302,15 @@ public struct FilePathText: View {
   ) -> AttributedString {
     var result = base
     let text = String(base.characters)
-    if let dialect {
-      for (range, reference) in FilePathLinks.matches(in: text, dialect: dialect) {
-        link(range, in: text, to: url(for: reference), of: &result)
-      }
-    }
+    // An address first: a file named inside it belongs to it.
     if linkWeb {
       for web in WebLinkRouting.links(in: text) {
         link(web.range, in: text, to: web.url, of: &result)
+      }
+    }
+    if let dialect {
+      for (range, reference) in FilePathLinks.matches(in: text, dialect: dialect) {
+        link(range, in: text, to: url(for: reference), of: &result)
       }
     }
     return result
