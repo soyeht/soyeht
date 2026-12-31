@@ -46,6 +46,9 @@ import SoyehtProtocol
 
   public init() {}
 
+  /// Whether a key waits: what is pressed after it is done after it.
+  public var holdsKeys: Bool { !waiting.isEmpty }
+
   /// Starts anew for another file.
   public func follow(_ fileId: String, in client: EngineClient) {
     self.client = client

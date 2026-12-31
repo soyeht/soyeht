@@ -127,3 +127,16 @@ import Testing
   initial.setVimEnabled(true)
   #expect(EditorInputPreferences(preferences: preferences).vimEnabled)
 }
+
+@Test func vimUndoPredicateMatchesOnlyPlainNormalModeU() {
+  let caret = [NSRange(location: 0, length: 0)]
+  var vim = EditorVimMachine()
+  #expect(vim.isUndo(.character("u")))
+  #expect(!vim.isUndo(.character("x")))
+  for prefix in ["i", "v", ":", "d", "g"] {
+    vim.reset()
+    _ = vim.handle(
+      .character(prefix), text: "one", viewportStartLine: 0, selections: caret, language: .rust)
+    #expect(!vim.isUndo(.character("u")))
+  }
+}
