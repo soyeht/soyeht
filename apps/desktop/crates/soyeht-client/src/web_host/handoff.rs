@@ -65,11 +65,11 @@ impl Handoff {
     }
 
     /// The person's `input`, which takes the pane when it is one that does and an agent has used
-    /// the pane.
-    pub fn note(&self, input: PersonInput) {
-        if input.takes_the_pane() && self.used.load(Ordering::Acquire) {
-            self.person.store(true, Ordering::Release);
-        }
+    /// the pane. Returns whether the person just gained control.
+    pub fn note(&self, input: PersonInput) -> bool {
+        input.takes_the_pane()
+            && self.used.load(Ordering::Acquire)
+            && !self.person.swap(true, Ordering::AcqRel)
     }
 
     /// The person gives the pane back to the agents.
@@ -197,7 +197,9 @@ mod tests {
                         let admitted = !access.is_agents() || handoff.agent_may_drive().is_ok();
                         assert_eq!(admitted, step["admitted"].as_bool().unwrap(), "{what}");
                     }
-                    "person" => handoff.note(PersonInput::Press),
+                    "person" => {
+                        handoff.note(PersonInput::Press);
+                    }
                     "handBack" => handoff.hand_back(),
                     other => panic!("{what}: unknown step {other}"),
                 }
@@ -208,5 +210,17 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn note_reports_only_the_transition_to_person_control() {
+        let handoff = Handoff::default();
+        assert!(!handoff.note(PersonInput::Press));
+        handoff.note_agent_driving();
+        assert!(!handoff.note(PersonInput::PointerMove));
+        assert!(handoff.note(PersonInput::Press));
+        assert!(!handoff.note(PersonInput::Key));
+        handoff.hand_back();
+        assert!(handoff.note(PersonInput::Scroll));
     }
 }

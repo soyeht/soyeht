@@ -309,23 +309,53 @@ pub(crate) fn await_answer<T>(answer: &mpsc::Receiver<Result<T>>, timeout: Durat
     })?
 }
 
-/// Starts the thread of the views and waits until it says it can take them. (The Windows back
-/// end keeps the start it is waiting for, so it has its own.)
-#[cfg(target_os = "linux")]
+/// Caches a started backend or a permanent unavailability error, while letting transient errors
+/// such as [`Error::Timeout`] be retried on the next call.
+pub(crate) fn cached_backend<B: 'static>(
+    slot: &Mutex<Option<Result<&'static B>>>,
+    start: impl FnOnce() -> Result<B>,
+) -> Result<&'static B> {
+    let mut kept = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(answer) = kept.as_ref() {
+        return answer.clone();
+    }
+    let answer = match start() {
+        Ok(backend) => Ok(&*Box::leak(Box::new(backend))),
+        Err(error) if matches!(error, Error::Unavailable(_) | Error::Unsupported) => Err(error),
+        Err(error) => return Err(error),
+    };
+    *kept = Some(answer.clone());
+    answer
+}
+
+/// What the start of the views' thread says, kept while it has not said it.
+pub(crate) type Starting<T> = Mutex<Option<mpsc::Receiver<Result<T>>>>;
+
+/// Starts the thread of the views and waits until it says it can take them. A caller whose wait
+/// ran out and asks again waits for the same start and does not make a second thread.
 pub(crate) fn start_thread<T: Send + 'static>(
+    starting: &Starting<T>,
     timeout: Duration,
-    serve: impl FnOnce(mpsc::Sender<Result<T>>) + Send + 'static,
+    serve: impl FnOnce(&mpsc::Sender<Result<T>>) + Send + 'static,
 ) -> Result<T> {
-    let (ready, started) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("soyeht-webview".into())
-        .spawn(move || serve(ready))
-        .map_err(|_| Error::Unavailable("the web view thread did not start"))?;
+    let mut starting = starting.lock().unwrap_or_else(PoisonError::into_inner);
+    let started = if let Some(started) = starting.take() {
+        started
+    } else {
+        let (ready, started) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("soyeht-webview".into())
+            .spawn(move || serve(&ready))
+            .map_err(|_| Error::Unavailable("the web view thread did not start"))?;
+        started
+    };
     match started.recv_timeout(timeout) {
         Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout | mpsc::RecvTimeoutError::Disconnected) => {
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            *starting = Some(started);
             Err(Error::Timeout)
         }
+        Err(mpsc::RecvTimeoutError::Disconnected) => Err(Error::Closed),
     }
 }
 
@@ -708,5 +738,56 @@ mod tests {
         dead.build_failed();
         assert!(!dead.recreating);
         assert!(dead.pending_target.is_none());
+    }
+
+    #[test]
+    fn backend_cache_retries_timeout_and_keeps_permanent_results() {
+        let slot = Mutex::new(None);
+        let mut calls = 0_u32;
+        let first = cached_backend(&slot, || {
+            calls += 1;
+            Err::<u32, _>(Error::Timeout)
+        });
+        assert_eq!(first, Err(Error::Timeout));
+        let second = cached_backend(&slot, || {
+            calls += 1;
+            Ok(7_u32)
+        });
+        assert_eq!(second, Ok(&7));
+        let third = cached_backend(&slot, || {
+            calls += 1;
+            Ok(9_u32)
+        });
+        assert_eq!(third, Ok(&7));
+        assert_eq!(calls, 2);
+
+        let permanent = Mutex::new(None);
+        let mut perm_calls = 0_u32;
+        for _ in 0..2 {
+            assert_eq!(
+                cached_backend(&permanent, || {
+                    perm_calls += 1;
+                    Err::<u32, _>(Error::Unavailable("missing"))
+                }),
+                Err(Error::Unavailable("missing"))
+            );
+        }
+        assert_eq!(perm_calls, 1);
+    }
+
+    #[test]
+    fn a_start_that_took_too_long_is_waited_for_again_and_not_repeated() {
+        let starting: Starting<u32> = Mutex::new(None);
+        let (go, gate) = mpsc::channel::<()>();
+        let slow = start_thread(&starting, Duration::ZERO, move |ready| {
+            gate.recv().unwrap();
+            ready.send(Ok(1)).unwrap();
+        });
+        assert_eq!(slow, Err(Error::Timeout));
+        go.send(()).unwrap();
+        let again = start_thread(&starting, Duration::from_secs(60), |_| {
+            panic!("a second thread")
+        });
+        assert_eq!(again, Ok(1));
     }
 }
