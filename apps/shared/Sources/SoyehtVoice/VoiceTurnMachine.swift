@@ -123,6 +123,10 @@ public enum VoiceTurnAction: Equatable, Sendable {
 public struct VoiceTurnMachine: Sendable {
   public private(set) var phase: VoiceTurnPhase = .off
   public var state: VoiceTurnState { phase.state }
+  /// The machine has asked the recognizer for its final text and is waiting on it.
+  var awaitingFinal: Bool {
+    phase == .finalizing || ((phase == .probing || phase == .probingWait) && probeFinishing)
+  }
 
   private let config: VoiceTurnConfig
   private let continuers: [[String]]

@@ -60,6 +60,7 @@ import SoyehtVoice
 
   /// Cuts the sample short, and closes the screen's audio.
   public func stop() {
+    run += 1
     task?.cancel()
     audio?.stopPlayback()
     finish(.idle, of: run)

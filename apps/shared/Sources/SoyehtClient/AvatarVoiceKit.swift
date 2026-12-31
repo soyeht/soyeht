@@ -51,7 +51,8 @@ import SoyehtWatchRelay
     let engine = recognizer(named: binding?.hearing?.providerId)
     var options = VoiceLoopOptions()
     options.language =
-      binding?.hearing?.language ?? engine.languageTag(for: recognizers.language.id)
+      binding?.hearing?.language
+      ?? engine.languageTag(for: recognizers.resolvedLanguage(for: engine).id)
     options.vocabulary = engine.usesVocabulary ? recognizers.vocabulary.phrases : []
     let (synthesizer, voiceOptions) = speech(binding: binding, voice: voice)
     options.voice = voiceOptions
@@ -64,7 +65,9 @@ import SoyehtWatchRelay
   /// Updates a running loop with the avatar's current hearing and voice settings.
   func configure(_ loop: VoiceLoopController, binding: AvatarBinding?, voice: AvatarVoice?) {
     let engine = recognizer(named: binding?.hearing?.providerId)
-    let language = binding?.hearing?.language ?? engine.languageTag(for: recognizers.language.id)
+    let language =
+      binding?.hearing?.language
+      ?? engine.languageTag(for: recognizers.resolvedLanguage(for: engine).id)
     let vocabulary = engine.usesVocabulary ? recognizers.vocabulary.phrases : []
     let (synthesizer, voiceOptions) = speech(binding: binding, voice: voice)
     loop.reconfigure(
@@ -85,7 +88,7 @@ import SoyehtWatchRelay
       // The voice's model is held in memory only from the first loop that uses it.
       let store = models.store(.voice, named.id)
       store?.loadIfInstalled()
-      if store?.isReady ?? true {
+      if store.map({ $0.isReady || ($0.isInstalled && $0.phase == .preparing) }) ?? true {
         return (
           named.make(),
           SpeechSynthesisOptions(voice: voice.voiceId, language: binding?.hearing?.language)
