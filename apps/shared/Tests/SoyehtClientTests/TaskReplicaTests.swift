@@ -160,20 +160,83 @@ private func pane() -> Pane {
   #expect(client.tasks(in: "ws-b").count == 1)
 }
 
-@MainActor @Test func taskSnapshotRefreshesCachedDetailAndDropsGoneTasks() throws {
+@MainActor @Test func taskSnapshotClearsStaleDetailsAndReloadsOpenTask() async throws {
   let client = EngineClient(socket: "/tmp/sn-task-prune/engine.sock")
-  let kept = task(workspace: "ws-a", id: "WS-1", state: .todo)
-  let gone = task(workspace: "ws-a", id: "WS-2", state: .todo)
-  client.taskDetails[TaskKey(kept)] = TaskShowResult(
-    task: kept, subitems: [], comments: [], attempts: [], history: [])
+  let open = task(workspace: "ws-a", id: "WS-1", state: .todo)
+  let closed = task(workspace: "ws-a", id: "WS-2", state: .todo)
+  let gone = task(workspace: "ws-a", id: "WS-3", state: .todo)
+  let oldComment = Comment(
+    commentId: "c-old", taskId: "WS-1", author: "you", text: "Before drop",
+    at: "2026-09-12T00:00:01Z")
+  let newComment = Comment(
+    commentId: "c-new", taskId: "WS-1", author: "system", text: "After drop",
+    at: "2026-09-12T00:00:02Z")
+  client.taskDetails[TaskKey(open)] = TaskShowResult(
+    task: open, subitems: [], comments: [oldComment], attempts: [], history: [])
+  client.taskDetails[TaskKey(closed)] = TaskShowResult(
+    task: closed, subitems: [], comments: [], attempts: [], history: [])
   client.taskDetails[TaskKey(gone)] = TaskShowResult(
     task: gone, subitems: [], comments: [], attempts: [], history: [])
+  client.showTaskDetail(TaskKey(open))
 
   let updated = task(workspace: "ws-a", id: "WS-1", phrase: "reviewed", state: .in_review)
-  try client.applyTaskSnapshot(["tasks": [.encoded(updated)]], panes: [])
-  #expect(client.taskDetails[TaskKey(kept)]?.task.state == .in_review)
-  #expect(client.taskDetails[TaskKey(kept)]?.task.phrase == "reviewed")
+  var reloadedIds: [String] = []
+  client.requestStub = { method, params in
+    guard method == .taskShow else { throw ClientFailure.invalidFrame }
+    let req = try params.decoded(TaskShowParams.self)
+    reloadedIds.append(req.taskId)
+    return try .encoded(
+      TaskShowResult(
+        task: updated, subitems: [], comments: [newComment], attempts: [], history: []))
+  }
+
+  try client.applyTaskSnapshot(["tasks": [.encoded(updated), .encoded(closed)]], panes: [])
+  #expect(client.taskDetails[TaskKey(open)] == nil)
+  #expect(client.taskDetails[TaskKey(closed)] == nil)
   #expect(client.taskDetails[TaskKey(gone)] == nil)
+
+  try await waitUntil { client.taskDetails[TaskKey(open)] != nil }
+  #expect(reloadedIds == ["WS-1"])
+  #expect(client.taskDetails[TaskKey(open)]?.task.state == .in_review)
+  #expect(client.taskDetails[TaskKey(open)]?.comments.map(\.commentId) == ["c-new"])
+
+  reloadedIds.removeAll()
+  try client.applyTaskSnapshot(["tasks": []], panes: [])
+  for _ in 0..<50 { await Task.yield() }
+  #expect(client.taskDetails[TaskKey(open)] == nil)
+  #expect(reloadedIds.isEmpty)
+}
+
+@MainActor @Test func olderTaskVersionDoesNotOverwriteNewerTaskOrDetail() {
+  let client = EngineClient(socket: "/tmp/sn-task-version/engine.sock")
+  var newer = task(workspace: "ws-a", id: "WS-1", phrase: "cancelled", state: .cancelled)
+  newer.version = 3
+  let key = TaskKey(newer)
+  client.upsertTask(newer)
+  client.taskDetails[key] = TaskShowResult(
+    task: newer, subitems: [], comments: [], attempts: [], history: [])
+
+  var stale = task(
+    workspace: "ws-a", id: "WS-1", phrase: "working", state: .in_progress, ownerPaneId: "p-1")
+  stale.version = 1
+  client.upsertTask(stale)
+  #expect(client.tasks(in: "ws-a").first?.state == .cancelled)
+  #expect(client.tasks(in: "ws-a").first?.version == 3)
+  #expect(client.taskDetails[key]?.task.state == .cancelled)
+  #expect(client.taskDetails[key]?.task.version == 3)
+
+  var same = newer
+  same.phrase = "still cancelled"
+  client.upsertTask(same)
+  #expect(client.tasks(in: "ws-a").first?.phrase == "still cancelled")
+  #expect(client.taskDetails[key]?.task.phrase == "still cancelled")
+
+  var next = task(workspace: "ws-a", id: "WS-1", phrase: "reopened", state: .todo)
+  next.version = 4
+  client.upsertTask(next)
+  #expect(client.tasks(in: "ws-a").first?.state == .todo)
+  #expect(client.tasks(in: "ws-a").first?.version == 4)
+  #expect(client.taskDetails[key]?.task.state == .todo)
 }
 
 @MainActor @Test func attentionAndLoopEventsReplaceTheirPublishedState() throws {
@@ -246,6 +309,7 @@ private func pane() -> Pane {
 
 @MainActor @Test func unblockTaskSendsTaskUnblockAndRefreshesTaskAndDetail() async throws {
   let client = EngineClient(socket: "/tmp/sn-task-unblock/engine.sock")
+  client.connected = true
   var blocked = task(id: "WS-8")
   blocked.blocking = Blocking(kind: .missing_information, reason: "needs a token")
   let unblocked = task(id: "WS-8")
@@ -275,6 +339,7 @@ private func pane() -> Pane {
   client.unblockTask(blocked)
   #expect(client.isTaskInFlight(blocked))
   while client.isTaskInFlight(blocked) { await Task.yield() }
+  try await waitUntil { client.taskDetails[key] != nil }
 
   #expect(seen == [.taskUnblock, .taskShow])
   #expect(client.tasks(in: blocked.workspaceId).first?.blocking == nil)
@@ -319,4 +384,36 @@ private func pane() -> Pane {
   #expect(client.raceKeepPlan(for: "p2") == plan2)
   #expect(client.raceKeepPlan(for: "p1") == plan1)
   #expect(methods == [.taskMove])
+}
+
+@MainActor @Test func movingOrUnblockingTaskDoesNotFailWhenFollowUpShowFails() async throws {
+  let client = EngineClient(socket: "/tmp/sn-task-refresh-fail/engine.sock")
+  client.connected = true
+  var blocked = task(id: "WS-9", state: .todo)
+  blocked.blocking = Blocking(kind: .missing_information, reason: "needs input")
+  let moved = task(id: "WS-9", state: .in_progress)
+  let unblocked = task(id: "WS-9", state: .in_progress)
+  client.upsertTask(blocked)
+  client.showTaskDetail(TaskKey(blocked))
+  var showAttempts = 0
+  client.requestStub = { method, _ in
+    switch method {
+    case .taskMove: return try .encoded(TaskMoveResult(task: moved))
+    case .taskUnblock: return try .encoded(TaskUnblockResult(task: unblocked))
+    case .taskShow:
+      showAttempts += 1
+      throw ClientFailure.requestTimeout(method.rawValue)
+    default: throw ClientFailure.invalidFrame
+    }
+  }
+  client.moveTask(blocked, to: .in_progress, reason: "start")
+  while client.isTaskInFlight(blocked) { await Task.yield() }
+  #expect(client.tasks(in: blocked.workspaceId).first?.state == .in_progress)
+  #expect(client.openTaskRefusal == nil && client.problem == nil)
+
+  client.unblockTask(blocked)
+  while client.isTaskInFlight(blocked) { await Task.yield() }
+  try await waitUntil { showAttempts >= 2 && client.quietFailures >= 2 }
+  #expect(client.tasks(in: blocked.workspaceId).first?.blocking == nil)
+  #expect(client.openTaskRefusal == nil && client.problem == nil)
 }

@@ -389,6 +389,19 @@ private func binding(
   #expect(bench.model.intake.picture == nil && bench.calls.methods.isEmpty)
 }
 
+@MainActor @Test func fileImportAndEmptyPhotoFailuresAreRecorded() async {
+  let bench = Bench()
+  let intake = bench.model.intake
+  await intake.choose(.failure(CocoaError(.fileReadUnknown)))
+  #expect(intake.failure == "That file could not be read." && intake.picture == nil)
+
+  await intake.choose(photo: nil)
+  #expect(intake.failure == "That photo could not be read." && intake.picture == nil)
+
+  await intake.choose(photo: encodedImage(width: 40, height: 40))
+  #expect(intake.failure == nil && intake.picture?.width == 40)
+}
+
 @MainActor @Test func theTestButtonSpeaksASampleWithTheChosenVoiceAndStopsOnTheSecondPress() async {
   let bench = Bench(bound: binding())
   let model = bench.model
@@ -633,7 +646,9 @@ private func binding(
   #expect(intake.isWorking)
 
   await intake.choose(data: encodedImage(width: 30, height: 30), suggestedName: "Second")
+  await intake.choose(.failure(CocoaError(.fileReadUnknown)))
   #expect(intake.isWorking && intake.name == "First" && intake.picture?.width == 40)
+  #expect(intake.failure == nil)
 
   release?.resume()
   let created = await adding.value
@@ -680,4 +695,23 @@ private func binding(
   chosenBench.client.harnesses = [harness("claude"), harness("codex")]
   await Task.yield()
   #expect(chosenBench.model.harnessId == "codex")
+}
+
+@MainActor @Test func retryingASaveThatAlreadyCommittedCompletesWithoutAStaleError() async {
+  let bench = Bench(bound: binding(revision: "1", persona: "Be brief."))
+  let model = bench.model
+  model.persona = "Mine."
+  // First save commits on the engine, then disconnects before the reply arrives.
+  bench.calls.refuseAssign = .disconnected
+  #expect(!(await model.save()))
+
+  // After reconnecting, the engine already holds revision 2 with the person's edit.
+  bench.calls.refuseAssign = .remote(ErrorKind.stale_version.rawValue, "stale")
+  bench.calls.listed = AvatarListResult(
+    avatars: bench.client.avatars.avatars,
+    bindings: [binding(revision: "2", persona: "Mine.")])
+
+  #expect(await model.save())
+  #expect(model.failure == nil)
+  #expect(!model.hasChanges && !model.canSave)
 }

@@ -212,7 +212,7 @@ extension EngineClient {
       _ = try await self.mutation(
         .paneSessionReset,
         PaneSessionResetParams(paneId: paneId, idempotencyKey: UUID().uuidString))
-      try await self.loadAgentPane(paneId, replacing: true)
+      self.refreshAgent(paneId, replacing: true)
     }
   }
 

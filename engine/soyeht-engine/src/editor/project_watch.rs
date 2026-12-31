@@ -226,11 +226,19 @@ impl Watches {
         }
     }
 
-    /// Ends the watches of a project that were set up to `generation`; the next
-    /// [`Watches::prune`] drops what only they used.
-    fn end_watches(&mut self, workspace_id: &str, generation: u64) {
-        self.folders
-            .retain(|(_, ws), watch| ws != workspace_id || watch.generation > generation);
+    /// Ends the watches of a project that were set up to `generation`, returning
+    /// the connections whose watches ended; the next [`Watches::prune`] drops
+    /// what only they used.
+    fn end_watches(&mut self, workspace_id: &str, generation: u64) -> Vec<String> {
+        let mut ended = Vec::new();
+        self.folders.retain(|(connection, ws), watch| {
+            let keep = ws != workspace_id || watch.generation > generation;
+            if !keep {
+                ended.push(connection.clone());
+            }
+            keep
+        });
+        ended
     }
 
     fn touched_paths(&self, workspace_id: &str, touched: Option<&Touched>) -> Vec<String> {
@@ -418,7 +426,13 @@ impl Core {
         let fingerprints = match result {
             Ok(Some(fingerprints)) => fingerprints,
             Ok(None) => {
-                self.project_watches.end_watches(workspace_id, started_at);
+                for connection in self.project_watches.end_watches(workspace_id, started_at) {
+                    self.notify_tree_changed(
+                        &connection,
+                        workspace_id.to_owned(),
+                        vec![String::new()],
+                    )?;
+                }
                 return Ok(());
             }
             Err(error) => {
@@ -455,19 +469,30 @@ impl Core {
                     }
                 }
             }
-            if changed.is_empty() {
-                continue;
-            }
-            let event = serde_json::to_value(ProjectTreeChangedEvent {
-                workspace_id: ws,
-                paths: changed,
-            })
+            self.notify_tree_changed(&connection, ws, changed)?;
+        }
+        Ok(())
+    }
+
+    fn notify_tree_changed(
+        &self,
+        connection: &str,
+        workspace_id: String,
+        paths: Vec<String>,
+    ) -> Result<()> {
+        if paths.is_empty() {
+            return Ok(());
+        }
+        let payload = ProjectTreeChangedEvent {
+            workspace_id,
+            paths,
+        };
+        let event = serde_json::to_value(payload)
             .map_err(|_| errors::internal("Project change serialization failed"))?;
-            if let Some(client) = self.clients.get(&connection) {
-                client
-                    .outbox
-                    .send(model::notification(event::PROJECT_TREE_CHANGED, event)?);
-            }
+        if let Some(client) = self.clients.get(connection) {
+            client
+                .outbox
+                .send(model::notification(event::PROJECT_TREE_CHANGED, event)?);
         }
         Ok(())
     }
@@ -494,8 +519,23 @@ impl Core {
             self.project_watches.record_read();
             fingerprints.insert(path, fingerprint);
         }
+        let changed = self
+            .project_watches
+            .folders
+            .get(&key)
+            .map(|previous| {
+                fingerprints
+                    .iter()
+                    .filter_map(|(path, current)| {
+                        let seen = previous.fingerprints.get(path)?;
+                        (seen != current).then(|| path.clone())
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
         self.project_watches.generation += 1;
         let generation = self.project_watches.generation;
+        let (connection, workspace_id) = key.clone();
         self.project_watches.folders.insert(
             key,
             Watch {
@@ -503,7 +543,7 @@ impl Core {
                 fingerprints,
             },
         );
-        Ok(())
+        self.notify_tree_changed(&connection, workspace_id, changed)
     }
 }
 
