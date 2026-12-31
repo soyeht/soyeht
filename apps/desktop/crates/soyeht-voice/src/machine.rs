@@ -197,6 +197,10 @@ impl VoiceTurnMachine {
         self.voiced
     }
 
+    pub(crate) fn carried(&self) -> &str {
+        &self.carried
+    }
+
     /// What the machine asks of the controller for one input at time `at`.
     pub fn handle(&mut self, input: VoiceTurnInput<'_>, at: i64) -> Vec<VoiceTurnAction> {
         match input {
@@ -625,7 +629,7 @@ impl VoiceTurnMachine {
 }
 
 /// The two texts as one, each trimmed, with a blank between them.
-fn joined(first: &str, second: &str) -> String {
+pub(crate) fn joined(first: &str, second: &str) -> String {
     [first.trim(), second.trim()]
         .into_iter()
         .filter(|text| !text.is_empty())

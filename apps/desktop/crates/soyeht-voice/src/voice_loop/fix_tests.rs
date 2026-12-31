@@ -184,3 +184,77 @@ fn one_synthesis_failure_or_unpronounceable_sentence_keeps_speaking() {
     rig.finish_playback();
     assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
 }
+
+#[test]
+fn a_recognizer_failure_while_speaking_replaces_once_and_keeps_the_error() {
+    let mut rig = Rig::started();
+    rig.hear(3, 0.9);
+    rig.recognized(SpeechEvent::Partial("hello".to_owned()));
+    rig.hear(2, 0.9);
+    rig.recognized(SpeechEvent::Failed("offline".to_owned()));
+    assert_eq!(rig.failure().as_deref(), Some("offline"));
+    assert_eq!(rig.recognizers.lock().unwrap().made.len(), 2);
+    assert_eq!(rig.status.lock().unwrap().partial_transcript, "hello");
+    rig.hear(2, 0.9);
+    rig.recognized(SpeechEvent::Partial("world".to_owned()));
+    assert_eq!(rig.status.lock().unwrap().partial_transcript, "hello world");
+    assert_eq!(rig.failure().as_deref(), Some("offline"));
+    rig.recognized(SpeechEvent::Failed("still offline".to_owned()));
+    assert_eq!(rig.failure().as_deref(), Some("still offline"));
+    assert_eq!(rig.recognizers.lock().unwrap().made.len(), 2);
+    rig.hear(2, 0.9);
+    assert_eq!(rig.recognizers.lock().unwrap().made.len(), 2);
+    rig.hear(11, 0.1);
+    assert_eq!(rig.turns()[0].text, "hello world");
+    assert_eq!(rig.failure().as_deref(), Some("still offline"));
+    // The next turn from Waiting clears the error and allows one replacement again.
+    rig.core.handle(Event::ReplyEnded);
+    rig.pump();
+    rig.hear(3, 0.9);
+    assert_eq!(rig.failure(), None);
+    assert_eq!(rig.recognizers.lock().unwrap().made.len(), 3);
+    rig.recognized(SpeechEvent::Failed("again".to_owned()));
+    assert_eq!(rig.failure().as_deref(), Some("again"));
+    assert_eq!(rig.recognizers.lock().unwrap().made.len(), 4);
+}
+
+#[test]
+fn a_probe_failure_after_partial_text_replaces_once_and_keeps_the_error() {
+    let mut rig = Rig::started();
+    rig.say("hi");
+    rig.replied("hello world today. More", false, "m1");
+    rig.hear(11, 0.9);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Probing);
+    rig.recognized(SpeechEvent::Partial("hello".to_owned()));
+    assert_eq!(rig.phase(), VoiceTurnPhase::Probing);
+    let before = rig.recognizers.lock().unwrap().made.len();
+    rig.recognized(SpeechEvent::Failed("offline".to_owned()));
+    assert_eq!(rig.phase(), VoiceTurnPhase::Hearing);
+    assert_eq!(rig.failure().as_deref(), Some("offline"));
+    assert_eq!(rig.recognizers.lock().unwrap().made.len(), before + 1);
+    assert_eq!(rig.status.lock().unwrap().partial_transcript, "hello");
+    rig.recognized(SpeechEvent::Failed("still offline".to_owned()));
+    assert_eq!(rig.recognizers.lock().unwrap().made.len(), before + 1);
+    assert_eq!(rig.failure().as_deref(), Some("still offline"));
+    rig.hear(11, 0.1);
+    assert_eq!(rig.turns().last().unwrap().text, "hello");
+    assert_eq!(rig.failure().as_deref(), Some("still offline"));
+}
+
+#[test]
+fn partial_transcript_keeps_carried_words_when_a_recognizer_restarts_mid_turn() {
+    let mut rig = Rig::started();
+    rig.hear(3, 0.9);
+    rig.recognized(SpeechEvent::Partial("first part".to_owned()));
+    rig.recognized(SpeechEvent::Final("first part".to_owned()));
+    assert_eq!(rig.recognizers.lock().unwrap().made.len(), 2);
+    assert_eq!(rig.status.lock().unwrap().partial_transcript, "first part");
+    rig.recognized(SpeechEvent::Partial("second part".to_owned()));
+    assert_eq!(
+        rig.status.lock().unwrap().partial_transcript,
+        "first part second part"
+    );
+    rig.hear(11, 0.1);
+    rig.recognized(SpeechEvent::Final("second part".to_owned()));
+    assert_eq!(rig.turns()[0].text, "first part second part");
+}
