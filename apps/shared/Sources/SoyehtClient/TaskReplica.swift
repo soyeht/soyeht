@@ -196,7 +196,7 @@ extension EngineClient {
           reason: reason, idempotencyKey: UUID().uuidString)
       ).decoded(TaskMoveResult.self)
       self.upsertTask(result.task)
-      try await self.loadTask(workspaceId: task.workspaceId, taskId: task.taskId)
+      self.refreshTask(workspaceId: task.workspaceId, taskId: task.taskId)
     }
   }
 
@@ -208,7 +208,7 @@ extension EngineClient {
           workspaceId: task.workspaceId, taskId: task.taskId, idempotencyKey: UUID().uuidString)
       ).decoded(TaskUnblockResult.self)
       self.upsertTask(result.task)
-      try await self.loadTask(workspaceId: task.workspaceId, taskId: task.taskId)
+      self.refreshTask(workspaceId: task.workspaceId, taskId: task.taskId)
     }
   }
 

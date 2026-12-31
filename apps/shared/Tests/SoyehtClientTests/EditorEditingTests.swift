@@ -115,8 +115,15 @@ import Testing
   outside.range = TextRange(
     start: TextPosition(line: 2, column: 0), end: TextPosition(line: 3, column: 1))
   #expect(EditorDiagnostics.localRange(outside, in: viewport) == nil)
-  var splitScalar = diagnostic
-  splitScalar.range = TextRange(
-    start: TextPosition(line: 8, column: 99), end: TextPosition(line: 9, column: 1))
-  #expect(EditorDiagnostics.localRange(splitScalar, in: viewport) == nil)
+  // A column past the end of its line is the end of that line, as the language servers mean it.
+  var pastTheEnd = diagnostic
+  pastTheEnd.range = TextRange(
+    start: TextPosition(line: 9, column: 7), end: TextPosition(line: 9, column: 9_999))
+  #expect(
+    EditorDiagnostics.localRange(pastTheEnd, in: viewport) == NSRange(location: 22, length: 5))
+  // A point at the end of the text marks the last character: there is nothing after it.
+  var atTheEnd = diagnostic
+  atTheEnd.range = TextRange(
+    start: TextPosition(line: 10, column: 1), end: TextPosition(line: 10, column: 1))
+  #expect(EditorDiagnostics.localRange(atTheEnd, in: viewport) == NSRange(location: 28, length: 1))
 }

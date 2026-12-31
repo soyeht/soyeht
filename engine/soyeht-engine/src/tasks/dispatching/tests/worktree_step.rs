@@ -232,13 +232,7 @@ impl WorktreePort for GatedWorktrees {
 fn a_dispatch_request_and_the_tick_share_one_worktree_job_for_the_attempt() {
     for tick_first in [false, true] {
         let (mut core, directory, _) = core_waiting_for_a_worktree(0);
-        let gate = Gate::new("worktree");
-        let calls = Arc::new(AtomicUsize::new(0));
-        core.worktrees = SharedPort::new(Box::new(GatedWorktrees {
-            gate: gate.clone(),
-            calls: Arc::clone(&calls),
-        }));
-        core.background = crate::offload::Background::default();
+        let (gate, calls) = gated_worktree(&mut core, "worktree");
         let made = json!({"paneId":"pane-1"});
 
         let offload = if tick_first {
@@ -449,5 +443,89 @@ fn dispatching_a_task_whose_worktree_is_detached_refuses_without_creating_anothe
         0,
         "must not call prepare and create a second worktree"
     );
+    crate::test_paths::remove_after(core, directory);
+}
+
+fn gated_worktree(core: &mut Core, name: &'static str) -> (Gate, Arc<AtomicUsize>) {
+    let gate = Gate::new(name);
+    let calls = Arc::new(AtomicUsize::new(0));
+    core.worktrees = SharedPort::new(Box::new(GatedWorktrees {
+        gate: gate.clone(),
+        calls: Arc::clone(&calls),
+    }));
+    core.background = crate::offload::Background::default();
+    (gate, calls)
+}
+
+#[test]
+fn continue_dispatch_replies_with_current_task_after_worktree_or_take_back() {
+    for cancelled in [false, true] {
+        let (mut core, directory, _) = core_waiting_for_a_worktree(0);
+        let (gate, _) = gated_worktree(&mut core, "reply-freshness");
+        let stale = claimed(&core);
+        assert_eq!(stale.worktree, None);
+        let made = json!({"task": stale, "paneId": "pane-1", "attempt": 1, "resumed": false});
+
+        let Outcome::Offload(offload) = core.continue_dispatch(WORKSPACE, "A-1", made).unwrap()
+        else {
+            panic!("the worktree is made off the lock")
+        };
+        gate.wait_for_arrivals(1);
+        if cancelled {
+            let move_back = json!({"workspaceId": WORKSPACE, "taskId": "A-1",
+                "state": "todo", "reason": "cancel"});
+            take_back(&mut core, method::TASK_MOVE, move_back);
+        }
+        gate.open();
+        let Outcome::Reply(reply) = offload.run_inline(&mut core).unwrap() else {
+            panic!("the dispatch replies after the job finishes")
+        };
+
+        let replied: Task = serde_json::from_value(reply["task"].clone()).unwrap();
+        let current = claimed(&core);
+        assert_eq!(replied, current);
+        assert!(replied.version > stale.version);
+        if cancelled {
+            assert_eq!(replied.state, TaskState::Todo);
+            assert_eq!(replied.owner_pane_id, None);
+        } else {
+            assert!(replied.worktree.is_some());
+            assert!(replied.executor.is_some());
+        }
+        crate::test_paths::remove_after(core, directory);
+    }
+}
+
+#[test]
+fn transient_worktree_failure_still_notifies_clients_of_the_reserved_in_progress_task() {
+    let (mut core, directory) = core_with_workspace(WORKSPACE);
+    super::retry::install_harness(&directory);
+    core.worktrees = SharedPort::new(Box::new(Worktrees { failures: 1 }));
+    StorePort::mutate(&mut core.store, "test", "seed-todo", "seed", |change| {
+        let mut task = task_fixture(TaskState::Todo);
+        task.workspace_id = WORKSPACE.into();
+        task.task_id = "A-1".into();
+        task.owner_pane_id = None;
+        change.insert_task(&task)?;
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    let since = core.store.replay(0).unwrap().0;
+    let raw = json!({"workspaceId": WORKSPACE, "taskId": "A-1", "idempotencyKey": "k-fail",
+        "preset": {"workspaceDefault": false, "harness": "test"}});
+
+    let Outcome::Offload(dispatch) = core.task_dispatch(&person, &raw).unwrap() else {
+        panic!("expected dispatch offload")
+    };
+    assert!(dispatch.run_inline(&mut core).is_err());
+
+    let task = claimed(&core);
+    assert_eq!(task.state, TaskState::InProgress);
+    assert!(task.owner_pane_id.is_some());
+    let (_, events) = core.store.replay(since).unwrap();
+    let names: Vec<_> = events.iter().map(|ev| ev.method.as_str()).collect();
+    assert!(names.contains(&event::TASK_UPDATED), "{names:?}");
+    assert!(names.contains(&event::TASK_PHRASE_CHANGED), "{names:?}");
     crate::test_paths::remove_after(core, directory);
 }
