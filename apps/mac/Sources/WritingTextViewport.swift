@@ -8,12 +8,13 @@ struct WritingTextViewport: WritingScrollViewport {
   let view: EditorFileView
   let document: WritingDocument
   @Binding var selection: SoyehtProtocol.TextRange?
+  @Binding var selectedText: String?
   @Binding var selectionGeometry: PaneLayoutRect?
   @Binding var activeLine: UInt32
   /// The jump the client holds: a new one draws the pane again.
   let navigationTarget: EditorNavigationTarget?
   let onEditingActivity: () -> Void
-  let onFormatShortcut: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
+  let onFormatShortcut: (WritingFormatKind, SoyehtProtocol.TextRange, String?) -> Void
 
   @MainActor
   final class Coordinator: WritingTextDelegate, WritingViewportCoordinator {
@@ -86,6 +87,7 @@ struct WritingTextViewport: WritingScrollViewport {
       let range = textView.selectedRange()
       guard placeCaret() != nil, let selected = text.wireRange(range) else { return }
       parent.selection = selected
+      parent.selectedText = range.length > 0 ? text.text(in: range) : nil
       publishSelectionGeometry()
       if parent.activeLine != selected.start.line {
         parent.activeLine = selected.start.line
@@ -99,6 +101,7 @@ struct WritingTextViewport: WritingScrollViewport {
       let cursorPosition = text.position(utf16Offset: change.cursor) ?? change.edit.range.start
       parent.activeLine = cursorPosition.line
       parent.selection = SoyehtProtocol.TextRange(start: cursorPosition, end: cursorPosition)
+      parent.selectedText = nil
       parent.selectionGeometry = nil
       render(selection: NSRange(location: change.cursor, length: 0))
       textView.scrollRangeToVisible(textView.selectedRange())
@@ -132,16 +135,20 @@ struct WritingTextViewport: WritingScrollViewport {
 
     private func syncSelection(activeLine: UInt32, range: NSRange) {
       let selected = caret.away == nil ? text.wireRange(range) : nil
-      guard parent.activeLine != activeLine || !sameRange(parent.selection, selected) else {
-        return
-      }
+      let chosen = caret.away == nil && range.length > 0 ? text.text(in: range) : nil
+      guard
+        parent.activeLine != activeLine || !sameRange(parent.selection, selected)
+          || parent.selectedText != chosen
+      else { return }
       Task { @MainActor [weak self] in
         guard let self else { return }
         let current = text.clamped(textView.selectedRange())
         let line = caretLine
         let wire = caret.away == nil ? text.wireRange(current) : nil
+        let currentText = caret.away == nil && current.length > 0 ? text.text(in: current) : nil
         if parent.activeLine != line { parent.activeLine = line }
         if !sameRange(parent.selection, wire) { parent.selection = wire }
+        if parent.selectedText != currentText { parent.selectedText = currentText }
       }
     }
 
@@ -201,7 +208,7 @@ struct WritingTextViewport: WritingScrollViewport {
       guard selectedRange.length > 0,
         let range = text.wireRange(selectedRange)
       else { return }
-      parent.onFormatShortcut(kind, range)
+      parent.onFormatShortcut(kind, range, text.text(in: selectedRange))
     }
 
     private func configureTextView() {

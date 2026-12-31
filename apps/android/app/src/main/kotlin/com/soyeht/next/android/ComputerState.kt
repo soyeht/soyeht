@@ -7,6 +7,7 @@ import androidx.lifecycle.SavedStateHandle
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 import com.soyeht.next.android.scan.CameraProblem
+import com.soyeht.next.android.ui.TranscriptScroll
 import uniffi.soyeht_android.HarnessChoices
 import uniffi.soyeht_android.Link
 import uniffi.soyeht_android.Overview
@@ -57,6 +58,10 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
     private var resuming = false
     val data = HashMap<String, PaneData>()
     val drafts = ComposerDrafts()
+    val transcripts = HashMap<String, TranscriptScroll>()
+
+    fun transcript(paneId: String): TranscriptScroll =
+        transcripts.getOrPut(paneId) { TranscriptScroll() }
 
     fun present(paneIds: Set<String>, owner: Any = this): Boolean {
         if (paneIds.isEmpty()) presented.remove(owner) else presented[owner] = paneIds
@@ -157,6 +162,7 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
         resuming = false
         data.clear()
         drafts.clearAll()
+        transcripts.clear()
         harnessChoices = null
         choosingHarness = null
     }
@@ -180,6 +186,7 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
         val paneIds = rows.map { it.paneId }.toSet()
         if (current.link == Link.Connected) {
             drafts.retain(paneIds)
+            transcripts.keys.retainAll(paneIds)
             if (workspaceId != null && current.workspaces.none { it.workspaceId == workspaceId }) {
                 workspaceId = null
             }

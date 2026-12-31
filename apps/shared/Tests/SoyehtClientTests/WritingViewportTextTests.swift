@@ -73,3 +73,11 @@ private let viewport = WritingViewportText(source: "one\ntwo\n\nfour", firstLine
   #expect(unchanged.source == viewport.source)
   #expect(unchanged.firstLine == viewport.firstLine)
 }
+
+@Test func aViewportExtractsTheTextOfASelectedRange() {
+  #expect(viewport.text(in: NSRange(location: 0, length: 3)) == "one")
+  #expect(viewport.text(in: NSRange(location: 4, length: 5)) == "two\n\n")
+  #expect(viewport.text(in: NSRange(location: 13, length: 0)) == "")
+  #expect(viewport.text(in: NSRange(location: 12, length: 5)) == nil)
+  #expect(viewport.text(in: NSRange(location: NSNotFound, length: 1)) == nil)
+}

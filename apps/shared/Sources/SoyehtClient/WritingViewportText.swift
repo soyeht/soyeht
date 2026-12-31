@@ -154,6 +154,13 @@ public struct WritingViewportText: Sendable {
     return TextRange(start: start, end: end)
   }
 
+  /// The substring of `source` at `range`, or nil when `range` lies outside `source`.
+  public func text(in range: NSRange) -> String? {
+    let raw = source as NSString
+    guard range.location != NSNotFound, NSMaxRange(range) <= raw.length else { return nil }
+    return raw.substring(with: range)
+  }
+
   /// The line holding a UTF-16 offset, or the first line when the offset is outside `source`.
   public func line(utf16Offset: Int) -> UInt32 {
     position(utf16Offset: utf16Offset)?.line ?? firstLine
