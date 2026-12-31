@@ -650,6 +650,10 @@ impl Pairing {
                 request.closed = true;
                 request.note = Some(copy::REQUEST_GONE.to_owned());
             }
+            Some(ErrorKind::ForbiddenRole) => {
+                request.closed = true;
+                request.note = Some(refusal.message);
+            }
             // The engine's words say what is wrong with the code and how many tries are left. The
             // request stays: the engine closes it, with `pair.result`, when it denies it.
             Some(ErrorKind::PairingCodeInvalid) => request.note = Some(refusal.message),
