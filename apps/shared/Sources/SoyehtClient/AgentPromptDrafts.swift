@@ -220,9 +220,15 @@ public final class AgentPromptDrafts {
   }
 
   /// The files attached to the pane's next prompt, the same object for as long as the pane lives.
-  func attachments(for paneId: String, linkHostFiles: Bool) -> AgentComposerAttachments {
-    if let kept = staged[paneId] { return kept }
+  func attachments(
+    for paneId: String, linkHostFiles: Bool, otherCount: (() -> Int)? = nil
+  ) -> AgentComposerAttachments {
+    if let kept = staged[paneId] {
+      if let otherCount { kept.otherCount = otherCount }
+      return kept
+    }
     let created = AgentComposerAttachments(linkHostFiles: linkHostFiles)
+    if let otherCount { created.otherCount = otherCount }
     staged[paneId] = created
     return created
   }
@@ -248,7 +254,7 @@ public final class AgentPromptDrafts {
   ) -> Bool {
     let typed = text(for: paneId)
     let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty,
+    guard client.connected, !text.isEmpty,
       !HarnessSwitchModel.isSwitching(client.agentPanes[paneId]?.harnessSwitch)
     else { return false }
     let flight = UUID()

@@ -224,7 +224,7 @@ struct AgentComposer<HarnessControl: View>: View {
   #endif
 
   private func submitIfReady() {
-    guard !attachments.isPreparing else { return }
+    guard connected, !attachments.isPreparing else { return }
     submit()
   }
 
