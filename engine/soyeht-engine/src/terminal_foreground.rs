@@ -317,13 +317,21 @@ impl Core {
             && !self.agents.is_login_terminal(id)
     }
 
+    /// The running process of a live plain terminal pane.
+    fn live_terminal<'a>(&self, id: &str, stored: &'a StoredPane) -> Option<&'a str> {
+        if self.is_plain_terminal(id, stored) && stored.pane.state != PaneState::Dead {
+            stored.instance_id.as_deref()
+        } else {
+            None
+        }
+    }
+
     /// Whether a scan can ask about the pane.
     fn can_be_read(&self, id: &str) -> bool {
-        self.panes.get(id).is_some_and(|running| {
-            self.is_plain_terminal(id, &running.stored)
-                && running.stored.instance_id.is_some()
-                && running.stored.pane.state != PaneState::Dead
-        })
+        self.panes
+            .get(id)
+            .and_then(|running| self.live_terminal(id, &running.stored))
+            .is_some()
     }
 
     /// Selects up to [`MAX_FOREGROUND`] live terminal panes in rotated order starting after the
@@ -344,21 +352,21 @@ impl Core {
             if !self.is_plain_terminal(id, stored) {
                 continue;
             }
-            match &stored.instance_id {
-                Some(instance_id) if stored.pane.state != PaneState::Dead => {
+            match self.live_terminal(id, stored) {
+                Some(instance_id) => {
                     if only.is_none_or(|only| only.contains(id)) {
                         if targets.len() < MAX_FOREGROUND {
                             targets.push(Target {
                                 pane_id: id.clone(),
-                                instance_id: instance_id.clone(),
+                                instance_id: instance_id.to_owned(),
                             });
                         } else {
                             capped = true;
                         }
                     }
                 }
-                _ if stored.pane.terminal_harness.is_some() => gone.push(id.clone()),
-                _ => {}
+                None if stored.pane.terminal_harness.is_some() => gone.push(id.clone()),
+                None => {}
             }
         }
         // A process that ended, or a pane restored with the harness of its last run, is a plain
@@ -534,8 +542,7 @@ impl Core {
         } in found
         {
             let current = self.panes.get(&pane_id).is_some_and(|running| {
-                !running.stored.closed
-                    && running.stored.instance_id.as_deref() == Some(instance_id.as_str())
+                self.live_terminal(&pane_id, &running.stored) == Some(instance_id.as_str())
             });
             if !current {
                 continue;
