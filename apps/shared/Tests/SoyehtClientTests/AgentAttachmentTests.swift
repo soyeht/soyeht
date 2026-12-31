@@ -504,6 +504,22 @@ private func draft(bytes: Int, name: String = "file.bin") -> AgentAttachmentDraf
     Data("not a png".utf8), name: "broken.png", type: .png)
   #expect(fromBytes.kind == .file)
 
+  let noMimeAudio = try AgentAttachmentStaging.bytes(
+    Data([1, 2, 3]), name: "clip.audio", type: .audio)
+  #expect(noMimeAudio.kind == .file && noMimeAudio.mimeType == "application/octet-stream")
+  let oggAudio = try #require(
+    UTType(tag: "application/ogg", tagClass: .mimeType, conformingTo: .audio))
+  let nonAudioMime = try AgentAttachmentStaging.bytes(
+    Data([1, 2, 3]), name: "clip.ogg", type: oggAudio)
+  #expect(nonAudioMime.kind == .file && nonAudioMime.mimeType == "application/ogg")
+  let sd2Type = try #require(UTType(filenameExtension: "sd2"))
+  #expect(sd2Type.conforms(to: .audio) && sd2Type.preferredMIMEType?.hasPrefix("audio/") != true)
+  let sd2 = try temporaryFile("clip.sd2", contents: Data([1, 2, 3]))
+  for link in [true, false] {
+    let staged = try AgentAttachmentStaging.file(at: sd2, linkHostFiles: link)
+    #expect(staged.kind == .file, "sd2 link=\(link)")
+  }
+
   // Real 7_072 x 7_072 (> 50M pixels) 8-bit grayscale PNG so ImageIO reads its header.
   let gray = try #require(
     CGContext(

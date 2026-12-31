@@ -43,7 +43,9 @@ public enum AgentAttachmentStaging {
 
   public static func kind(of type: UTType) -> PromptAttachmentKind {
     if type.conforms(to: .image) { return .image }
-    if type.conforms(to: .audio) { return .audio }
+    if type.conforms(to: .audio) {
+      return type.preferredMIMEType?.hasPrefix("audio/") == true ? .audio : .file
+    }
     if type.conforms(to: .text) { return .text }
     return .file
   }

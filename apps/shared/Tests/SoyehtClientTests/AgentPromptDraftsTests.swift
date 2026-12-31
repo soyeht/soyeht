@@ -264,3 +264,127 @@ func makeDraftFolder() throws -> URL {
     #expect(drafts.hadFocus("alive") && !drafts.hadFocus("gone"))
   }
 }
+
+#if os(macOS)
+  @MainActor private func attachFakeServer(
+    paneId: String
+  ) async throws -> (EngineClient, FakeEngineServer, () -> Void) {
+    let client = EngineClient(socket: "")
+    let pane = PaneLayoutFixture.pane(paneId, workspace: "work", mode: .agent)
+    try client.applyPaneCreated(
+      PaneCreatedEvent(eventId: "1", at: "2026-11-02T12:00:00Z", pane: pane))
+    let server = try FakeEngineServer(answer: { _ in nil })
+    let wire = try await server.openedWire()
+    client.channel.attach(wire)
+    return (
+      client, server,
+      {
+        wire.close()
+        server.stop()
+      }
+    )
+  }
+
+  private func failReply(_ entry: PendingRequests.Entry) -> Incoming {
+    .reply(
+      entry,
+      .object([
+        "jsonrpc": .string("2.0"), "id": .string(""),
+        "error": .object(["code": .number(-32000), "message": .string("refused")]),
+      ]))
+  }
+
+  private func okReply(_ entry: PendingRequests.Entry, _ result: JsonValue) -> Incoming {
+    .reply(entry, .object(["jsonrpc": .string("2.0"), "id": .string(""), "result": result]))
+  }
+
+  private func fileDraft(_ name: String) -> AgentAttachmentDraft {
+    AgentAttachmentDraft(
+      kind: .file, name: name, mimeType: "application/octet-stream", byteCount: 1,
+      source: .bytes(Data([1])))
+  }
+
+  @MainActor private func submit(
+    _ text: String, file: String, in paneId: String, drafts: AgentPromptDrafts,
+    to client: EngineClient
+  ) {
+    drafts.set(text, for: paneId)
+    drafts.attachments(for: paneId, linkHostFiles: false).add([.success(fileDraft(file))])
+    #expect(drafts.submit(paneId, to: client, expanding: { $0 }))
+  }
+
+  @MainActor @Test func twoFailedSubmissionsReturnInSentOrderRegardlessOfFailureOrder()
+    async throws
+  {
+    for failSecondFirst in [false, true] {
+      let paneId = "p-\(failSecondFirst)"
+      let (client, server, close) = try await attachFakeServer(paneId: paneId)
+      defer { close() }
+      let drafts = AgentPromptDrafts()
+      let files = drafts.attachments(for: paneId, linkHostFiles: false)
+
+      submit("first", file: "a.bin", in: paneId, drafts: drafts, to: client)
+      submit("second", file: "b.bin", in: paneId, drafts: drafts, to: client)
+      drafts.set("since", for: paneId)
+      files.add([.success(fileDraft("c.bin"))])
+
+      try await until { server.requests.count == 2 }
+      let ids = server.requests.map(\.id)
+      let order = failSecondFirst ? [ids[1], ids[0]] : [ids[0], ids[1]]
+      for id in order {
+        let entry = try #require(client.channel.pending.answer(id))
+        try client.receive(failReply(entry))
+        await settle { drafts.text(for: paneId).contains(id == ids[0] ? "first" : "second") }
+      }
+
+      #expect(drafts.text(for: paneId) == "first\n\nsecond\n\nsince")
+      #expect(files.items.map(\.name) == ["a.bin", "b.bin", "c.bin"])
+    }
+  }
+
+  @MainActor @Test func aStaleQueueReadingAfterDeliveryKeepsFilesOfALaterMessage() async throws {
+    let paneId = "p-queue"
+    let (client, server, close) = try await attachFakeServer(paneId: paneId)
+    defer { close() }
+    let drafts = AgentPromptDrafts()
+
+    submit("first", file: "first.bin", in: paneId, drafts: drafts, to: client)
+    submit("second", file: "second.bin", in: paneId, drafts: drafts, to: client)
+
+    try await until { server.requests.count == 2 }
+    let firstPromptId = server.requests[0].id
+    let secondPromptId = server.requests[1].id
+
+    let firstEntry = try #require(client.channel.pending.answer(firstPromptId))
+    try client.receive(
+      okReply(firstEntry, try .encoded(PanePromptResult(promptId: "pr-1", queued: false))))
+    try await until { server.requests.count == 3 }
+    let loadRequestId = server.requests[2].id
+
+    let secondEntry = try #require(client.channel.pending.answer(secondPromptId))
+    try client.receive(
+      okReply(secondEntry, try .encoded(PanePromptResult(promptId: "pr-2", queued: true))))
+    await settle { drafts.sentFiles(with: "pr-2", in: paneId) != nil }
+
+    let loadEntry = try #require(client.channel.pending.answer(loadRequestId))
+    let emptySnapshot = JsonValue.object([
+      "paneId": .string(paneId), "messages": .array([]), "hasMore": .bool(false),
+      "items": .array([]), "paused": .bool(false),
+      "queue": .array([]), "queuePaused": .bool(false),
+    ])
+    try client.receive(okReply(loadEntry, emptySnapshot))
+    _ = await settles(within: 50) {
+      for request in server.requests.dropFirst(4) {
+        if let entry = client.channel.pending.answer(request.id) {
+          // ignored: any decode failure surfaces as pr-1 remaining in drafts below.
+          try? client.receive(okReply(entry, emptySnapshot))
+        }
+      }
+      return drafts.sentFiles(with: "pr-1", in: paneId) == nil
+    }
+
+    #expect(drafts.sentFiles(with: "pr-1", in: paneId) == nil)
+    let kept = try #require(drafts.sentFiles(with: "pr-2", in: paneId))
+    #expect(kept.files.map(\.name) == ["second.bin"])
+  }
+#endif
