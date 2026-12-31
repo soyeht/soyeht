@@ -26,7 +26,7 @@ fn task_with_id(id: &str) -> Task {
     }))
 }
 
-pub(super) fn open_and_fill_task(this: &mut Workbench, cx: &mut Context<Workbench>) {
+pub(crate) fn open_and_fill_task(this: &mut Workbench, cx: &mut Context<Workbench>) {
     this.open_new_task(cx);
     let form = this.tasks_ui.form.as_ref().unwrap();
     let typed = [

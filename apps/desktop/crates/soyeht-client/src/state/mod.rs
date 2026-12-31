@@ -390,6 +390,7 @@ impl State {
         self.pairing.connection_lost();
         self.keep_awake.disconnected();
         self.terminal_messages.disconnected();
+        self.avatar_disconnected();
         effects
     }
 
