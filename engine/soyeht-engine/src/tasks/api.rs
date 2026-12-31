@@ -351,6 +351,9 @@ impl Core {
                 "An executor cannot change how its task is verified or what it must not change",
             ));
         }
+        if let Some(result) = self.repeated_mutation(connection, method::TASK_UPDATE, raw)? {
+            return Ok(result);
+        }
         if let Some(dependencies) = &params.dependencies {
             validate_dependencies(
                 &self.store,

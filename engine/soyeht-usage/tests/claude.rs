@@ -420,6 +420,18 @@ fn first_run_setup_screens_wait_for_a_person_and_get_no_key() {
 }
 
 #[test]
+fn signed_out_screen_without_a_prompt_needs_login_and_gets_no_key() {
+    let host = refused(
+        Platform::Linux,
+        vec!["Invalid API key · Please run /login".into()],
+    );
+    let reading = refresh(&host, Trigger::Manual, NOW).reading;
+    assert_eq!(reading.state, UsageState::LoginNeeded);
+    assert_eq!(reading.source, UsageSource::ClaudeCliUsage);
+    assert!(no_key_sent(&host));
+}
+
+#[test]
 fn linux_reads_the_file_login_and_the_cli_but_no_keychain_or_browser() {
     let host = Arc::new(
         FakeHost::new(Platform::Linux)

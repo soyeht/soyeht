@@ -9,7 +9,7 @@ mod speaking;
 use super::*;
 use crate::front_end::{EndOfTurn, FrontEnd, ModelError, SAMPLE_RATE, speech_level};
 use crate::heard::heard_text;
-use crate::machine::{VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase};
+use crate::machine::{VoiceTurnAction, VoiceTurnInput, VoiceTurnMachine, VoiceTurnPhase, joined};
 use crate::reply_feed::ReplyFeed;
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -206,6 +206,7 @@ pub(crate) struct LoopCore {
     fed_until: usize,
     recognition: u64,
     last_partial: String,
+    recognizer_failed_in_turn: bool,
     end_of_turn_epoch: u64,
 
     replies: ReplyFeed,
@@ -275,6 +276,7 @@ impl LoopCore {
             fed_until: 0,
             recognition: 0,
             last_partial: String::new(),
+            recognizer_failed_in_turn: false,
             end_of_turn_epoch: 0,
             replies: ReplyFeed::new(options.sentences),
             sentences: VecDeque::new(),
@@ -298,9 +300,9 @@ impl LoopCore {
         self.mic_generation.load(Ordering::Relaxed)
     }
 
-    fn publish(&self, change: impl FnOnce(&mut LoopStatus)) {
+    fn publish<R>(&self, change: impl FnOnce(&mut LoopStatus) -> R) -> R {
         let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
-        change(&mut status);
+        change(&mut status)
     }
 
     /// Tells the pane, once, that what the stage reads changed while an event was handled. An event
@@ -452,6 +454,7 @@ impl LoopCore {
         self.send(VoiceTurnInput::Stop);
         self.end_of_turn_epoch += 1;
         self.cancel_recognition();
+        self.recognizer_failed_in_turn = false;
         self.cut_speaking();
         self.sentences.clear();
         self.held = None;
@@ -499,21 +502,6 @@ impl LoopCore {
         } else {
             self.check_audio_flows(now);
             self.check_playback_flows(now);
-        }
-    }
-
-    fn check_audio_flows(&mut self, now: i64) {
-        if !self.listening || self.machine.phase() == VoiceTurnPhase::Off {
-            return;
-        }
-        match self.stamp.last() {
-            Some(last) if now - last > self.watchdog_ms => {
-                self.audio_failed("The microphone stopped delivering audio.");
-            }
-            None if now - self.started_ms > self.first_buffer_ms => {
-                self.audio_failed("The microphone did not deliver any audio.");
-            }
-            _ => {}
         }
     }
 
@@ -639,12 +627,22 @@ impl LoopCore {
     fn begin_recognition(&mut self, from_ms: i64, probe: bool) {
         self.cancel_recognition();
         self.last_partial.clear();
-        if !probe {
-            self.speaker_failed = false;
-            self.publish(|status| {
-                status.partial_transcript.clear();
-                status.clear_failure();
+        if probe {
+            self.recognizer_failed_in_turn = false;
+        } else {
+            let carried = self.machine.carried().to_owned();
+            let from_waiting = self.publish(|status| {
+                status.partial_transcript = carried;
+                let waiting = status.phase == VoiceTurnPhase::Waiting;
+                if waiting {
+                    status.clear_failure();
+                }
+                waiting
             });
+            if from_waiting {
+                self.speaker_failed = false;
+                self.recognizer_failed_in_turn = false;
+            }
         }
         let id = self.recognition;
         let mailbox = self.mailbox.clone();
@@ -697,36 +695,51 @@ impl LoopCore {
             return;
         }
         match event {
-            SpeechEvent::Partial(text) => self.hear(&text, false),
-            SpeechEvent::Final(text) => self.hear(&text, true),
+            SpeechEvent::Partial(text) => self.hear(&text, false, false),
+            SpeechEvent::Final(text) => self.hear(&text, true, false),
             SpeechEvent::Failed(reason) => {
                 self.fail(reason);
+                if self.recognizer_failed_in_turn
+                    && matches!(
+                        self.machine.phase(),
+                        VoiceTurnPhase::Hearing | VoiceTurnPhase::Deciding
+                    )
+                {
+                    self.cancel_recognition();
+                    return;
+                }
+                self.recognizer_failed_in_turn = true;
                 let text = self.last_partial.clone();
-                self.hear(&text, true);
+                self.hear(&text, true, true);
             }
         }
     }
 
     /// What the recognizer heard. While it listens to someone talking over the avatar, that is
     /// mostly the avatar's own voice, so it is shown only once it has taken the turn.
-    fn hear(&mut self, text: &str, is_final: bool) {
+    fn hear(&mut self, text: &str, is_final: bool, failed: bool) {
         self.last_partial = text.to_owned();
         if is_final {
-            self.recognizer = None;
-            self.feeding = false;
-            self.finishing = false;
-            self.recognition += 1;
+            self.cancel_recognition();
         }
-        let probing = matches!(
-            self.machine.phase(),
-            VoiceTurnPhase::Probing | VoiceTurnPhase::ProbingWait
-        );
+        let probing = self.is_probing();
         if !probing {
-            self.publish(|status| status.partial_transcript = text.to_owned());
+            let transcript = joined(self.machine.carried(), text);
+            self.publish(|status| status.partial_transcript = transcript);
         }
         self.send(VoiceTurnInput::Transcript { text, is_final });
         if probing && self.machine.phase() == VoiceTurnPhase::Hearing {
-            self.publish(|status| status.partial_transcript = text.to_owned());
+            let carried = self.machine.carried();
+            let shown = if carried.is_empty() { text } else { carried }.to_owned();
+            if !failed {
+                self.speaker_failed = false;
+            }
+            self.publish(|status| {
+                status.partial_transcript = shown;
+                if !failed {
+                    status.clear_failure();
+                }
+            });
         }
     }
 

@@ -354,3 +354,23 @@ fn ten_thousand_edits_apply_and_undo_cleanly() {
         assert_eq!(doc.text(), *text);
     }
 }
+
+#[test]
+fn a_single_transaction_over_the_byte_budget_stays_undoable() {
+    let chunk = "a".repeat(9 << 20);
+    let replacement = "b".repeat(9 << 20);
+    let mut doc = Doc::new(&chunk);
+    doc.write(&[edit((0, 0), (0, 0), "!")], 0);
+    let end = u32::try_from(chunk.len() + 1).unwrap();
+    let step = EditStep::record_command(&mut doc.buffer, &[edit((0, 0), (0, end), &replacement)])
+        .unwrap()
+        .step;
+    doc.history
+        .record(doc.revision, doc.revision + 1, step, 1_000);
+    doc.revision += 1;
+
+    assert!(doc.can(HistoryDirection::Undo));
+    assert!(doc.replay(HistoryDirection::Undo).is_some());
+    assert_eq!(doc.text(), format!("!{chunk}"));
+    assert!(!doc.can(HistoryDirection::Undo));
+}

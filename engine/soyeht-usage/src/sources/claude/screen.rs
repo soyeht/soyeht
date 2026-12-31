@@ -36,7 +36,7 @@ const WAITS_FOR_A_PERSON: [&str; 4] = [
 
 /// The screen asks the person to set the program up or to sign in. A background probe stops
 /// here without pressing a key: the next key would choose a login method and open the browser.
-pub(crate) fn waits_for_a_person(normalized_screen: &str) -> bool {
+fn waits_for_a_person(normalized_screen: &str) -> bool {
     WAITS_FOR_A_PERSON
         .iter()
         .any(|marker| normalized_screen.contains(marker))
@@ -54,7 +54,7 @@ pub(crate) fn usage_ready(normalized_screen: &str) -> bool {
     }
 }
 
-fn signed_out(normalized_screen: &str) -> bool {
+pub(crate) fn signed_out(normalized_screen: &str) -> bool {
     waits_for_a_person(normalized_screen)
         || SIGNED_OUT
             .iter()

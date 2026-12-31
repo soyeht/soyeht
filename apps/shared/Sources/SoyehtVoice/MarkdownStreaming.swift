@@ -39,16 +39,8 @@ enum MarkdownStreaming {
       let next = min(end + 1, characters.count)
       let line = characters[start..<next]
       let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
-      let run = fenceRun(trimmed)
-      if let opened = fence {
-        if let run, run.marker == opened.marker, run.length >= opened.length,
-          run.rest.allSatisfy(\.isWhitespace)
-        {
-          fence = nil
-        }
-      } else if let run, run.marker != "`" || !run.rest.contains("`") {
-        open.removeAll()
-        fence = (run.marker, run.length)
+      if advanceFence(&fence, trimmed: trimmed) {
+        if fence != nil { open.removeAll() }
       } else if trimmed.allSatisfy(\.isWhitespace) {
         open.removeAll()
       } else {
@@ -74,9 +66,37 @@ enum MarkdownStreaming {
     return closed
   }
 
-  private static func fenceRun(_ trimmed: ArraySlice<Character>) -> (
-    marker: Character, length: Int, rest: ArraySlice<Character>
-  )? {
+  static func hasOpenFence(_ text: String) -> Bool {
+    var fence: (marker: Character, length: Int)?
+    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+      let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
+      _ = advanceFence(&fence, trimmed: trimmed)
+    }
+    return fence != nil
+  }
+
+  private static func advanceFence<S: Collection>(
+    _ fence: inout (marker: Character, length: Int)?, trimmed: S
+  ) -> Bool where S.Element == Character {
+    let run = fenceRun(trimmed)
+    if let opened = fence {
+      if let run, run.marker == opened.marker, run.length >= opened.length,
+        run.rest.allSatisfy(\.isWhitespace)
+      {
+        fence = nil
+      }
+      return true
+    }
+    if let run, run.marker != "`" || !run.rest.contains("`") {
+      fence = (run.marker, run.length)
+      return true
+    }
+    return false
+  }
+
+  private static func fenceRun<S: Collection>(_ trimmed: S) -> (
+    marker: Character, length: Int, rest: S.SubSequence
+  )? where S.Element == Character {
     guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
     let rest = trimmed.drop(while: { $0 == marker })
     let length = trimmed.count - rest.count
