@@ -8,7 +8,7 @@ import Testing
 
 /// The watch app's side of the relay against a fake phone, a fake speaker and a folder of its own
 /// (contract 21): the words and the faces come from the contract, the time from the test.
-@MainActor private final class FakePhone: WatchPhoneLink {
+@MainActor final class FakePhone: WatchPhoneLink {
   var isReachable = true
   var receivedContext: WatchEnvelope?
   var receive: (@MainActor (WatchEnvelope) async -> WatchEnvelope?)?
@@ -58,25 +58,27 @@ import Testing
   }
 }
 
-@MainActor private final class FakeSpeaker: WatchSpeechPlayer {
+@MainActor final class FakeSpeaker: WatchSpeechPlayer {
   var heard: [Data] = []
   var stops = 0
   var position = 0.0
   var level: Float = 0
   var outcome = WatchPlayback.played
+  var beforeReturning: (@MainActor () async -> Void)?
   func play(_ wav: Data) async -> WatchPlayback {
     heard.append(wav)
+    await beforeReturning?()
     return outcome
   }
   func stop() { stops += 1 }
 }
 
-private let welcomeList = [
+let welcomeList = [
   WatchWorkspace(workspaceId: "w1", name: "Reading", avatarId: "a1"),
   WatchWorkspace(workspaceId: "w2", name: "Money", avatarId: "a2"),
 ]
 
-@MainActor private final class Companion {
+@MainActor final class Companion {
   let phone = FakePhone()
   let speaker = FakeSpeaker()
   let folder = FileManager.default.temporaryDirectory.appending(path: "watch-\(UUID().uuidString)")
@@ -280,7 +282,7 @@ private let welcomeList = [
   #expect(watch.phone.sent.contains(.select(WatchSelect(workspaceId: "w2"))))
 }
 
-private func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
+func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
   let packed = try WatchFaceBundle.pack(files)
   let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
   try packed.write(to: url)
@@ -323,8 +325,8 @@ private func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
 @MainActor @Test func theFaceOfTheSelectedWorkspaceIsAskedForAndLoadedOnlyWhenItsHashHolds()
   async throws
 {
-  let packed = try WatchFaceBundle.pack([WatchFaceFile(path: "avatar.json", bytes: Data("{}".utf8))]
-  )
+  let doc = WatchFaceFile(path: "avatar.json", bytes: Data("{}".utf8))
+  let packed = try WatchFaceBundle.pack([doc])
   let faceId = WatchFaceBundle.id(of: packed)
   let watch = Companion()
   let list = [
@@ -333,8 +335,7 @@ private func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
   ]
   watch.phone.receivedContext = try WatchMessage.workspaces(
     WatchWorkspaceList(engine: .online, workspaces: list)
-  )
-  .envelope(session: WatchEnvelope.contextSession)
+  ).envelope(session: WatchEnvelope.contextSession)
   watch.phone.onContext?(watch.phone.receivedContext!)
   #expect(watch.model.workspaces == list && watch.model.faceFolder == nil)
 
@@ -466,7 +467,7 @@ private actor Beats {
   }
 }
 
-private func isPrompt(_ message: WatchMessage) -> Bool {
+func isPrompt(_ message: WatchMessage) -> Bool {
   if case .prompt = message { true } else { false }
 }
 
@@ -616,7 +617,7 @@ private func isPrompt(_ message: WatchMessage) -> Bool {
   #expect(watch.model.unsent == nil)
 }
 
-private func sayAudio(_ watch: Companion, n: Int, workspace: String = "w1") async throws {
+func sayAudio(_ watch: Companion, n: Int, workspace: String = "w1") async throws {
   let bytes = Data(repeating: UInt8(n), count: 100)
   try await watch.phone.say(
     .sentence(

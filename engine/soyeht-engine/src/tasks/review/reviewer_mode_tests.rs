@@ -187,6 +187,7 @@ fn the_review_of_a_task_whose_pane_closed_still_ends() {
             ("A-2", vec![surface], proposal()),
             ("A-3", Vec::new(), None),
         ] {
+            let has_proposal = completion.is_some();
             seed_review(
                 change,
                 id,
@@ -206,12 +207,24 @@ fn the_review_of_a_task_whose_pane_closed_still_ends() {
             attempt.end = Some("then".into());
             attempt.result = Some(AttemptResult::Returned);
             change.replace_attempt("ws", id, &attempt)?;
+            if has_proposal {
+                let failed = crate::tasks::feedback::attention_fixture;
+                soyeht_store::agents::save_attention(change, "ws", &failed(id))?;
+            }
         }
         Ok((json!({}), Vec::new()))
     })
     .unwrap();
 
+    let (before, _) = core.store.replay(0).unwrap();
     core.advance_task_reviews().unwrap();
+
+    assert!(
+        soyeht_store::agents::attention(&core.store, "ws")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(crate::tasks::attention_changed_since(&mut core, before), 2);
 
     let approved = core.store.task("ws", "A-1").unwrap().unwrap();
     assert_eq!(approved.state, TaskState::Completed);

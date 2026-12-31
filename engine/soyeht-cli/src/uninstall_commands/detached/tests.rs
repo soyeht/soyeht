@@ -504,7 +504,10 @@ fn an_app_that_cannot_be_moved_is_said_and_one_that_is_not_ours_stops_it_all() {
     commands.trash_fails = true;
     commands.account = Some(rig.layout.home.clone());
     commands.locked = true;
-    assert!(ran(&rig, &commands, &executable, Ok(true)).is_err());
+    let error = ran(&rig, &commands, &executable, Ok(true))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Keychain"), "{error}");
     assert!(told(&commands, UNINSTALL_APP_LEFT));
     assert!(told(&commands, "Keychain"), "what else stayed is said too");
     assert!(!rig.layout.data.exists(), "the rest was done");
@@ -709,4 +712,37 @@ fn app_kept_is_shown_in_the_completion_notice_and_kept_in_the_log_when_no_alert_
     };
     ran(&rig, &commands, &executable, Ok(true)).unwrap();
     assert!(log_of(&rig).is_file());
+}
+
+#[test]
+fn left_behind_notice_still_includes_warning_and_app_kept() {
+    let rig = Rig::new("left-with-notices");
+    let log = log_of(&rig);
+    let value = json!({
+        LEFT_BEHIND: ["unpacked folder"],
+        "warning": "units will drop at next login",
+        "appKept": "copied app kept for dev",
+    });
+    let shown = RefCell::new(String::new());
+    say_end(
+        &value,
+        &DELETE_AFTER,
+        &Telling {
+            log: &log,
+            alert: true,
+            handed: false,
+        },
+        "prod",
+        |_, _, _, _| panic!("expected failing notice"),
+        |text| *shown.borrow_mut() = text.to_owned(),
+    );
+    let shown = shown.into_inner();
+    for expected in [
+        UNINSTALL_LEFT_BEHIND,
+        "unpacked folder",
+        "units will drop at next login",
+        "copied app kept for dev",
+    ] {
+        assert!(shown.contains(expected), "{shown}");
+    }
 }

@@ -537,6 +537,7 @@ impl Change<'_> {
             .ok_or(Error::InvalidTaskVersion)?;
         task.state = TaskState::InProgress;
         task.owner_pane_id = Some(reservation.pane_id.into());
+        task.review_badge = None;
         task.phrase = format!("in progress · attempt {}", task.current_attempt);
         let changed = self.transaction.execute(
             "UPDATE tasks SET state='in_progress',owner_pane_id=?1,version=?2,payload=?3 WHERE workspace_id=?4 AND task_id=?5 AND state=?6 AND owner_pane_id IS NULL AND blocking_kind IS NULL AND version=?7",
