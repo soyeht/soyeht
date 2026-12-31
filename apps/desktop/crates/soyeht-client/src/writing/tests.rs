@@ -48,20 +48,25 @@ fn page(revision: u64, texts: &[&str]) -> Event {
     page_of(revision, texts, u32::try_from(texts.len()).unwrap())
 }
 
-/// The first lines of a document of `total` lines.
-fn page_of(revision: u64, texts: &[&str], total: u32) -> Event {
+fn viewport(revision: u64, texts: &[&str], total: u32) -> FileReadResult {
     let lines: Vec<Value> = texts
         .iter()
         .enumerate()
         .map(|(at, text)| json!({"line": at, "text": text, "highlights": []}))
         .collect();
     let shown = u32::try_from(texts.len()).unwrap();
-    let result: FileReadResult = serde_json::from_value(json!({
+    serde_json::from_value(json!({
         "file": file(revision, total, false), "source": "buffer",
         "fromLine": 0, "toLine": shown, "lines": lines
     }))
-    .unwrap();
-    Event::Editor(EditorEvent::Page(Box::new(result)))
+    .unwrap()
+}
+
+/// The first lines of a document of `total` lines.
+fn page_of(revision: u64, texts: &[&str], total: u32) -> Event {
+    Event::Editor(EditorEvent::Page(Box::new(viewport(
+        revision, texts, total,
+    ))))
 }
 
 fn written(revision: u64, lines: u32) -> Event {
@@ -470,19 +475,41 @@ fn a_count_that_failed_is_asked_again_only_when_the_text_changes() {
     assert_eq!(counts(&state.writing_tick(later + still)), ["2"]);
 }
 
-#[test]
-fn a_document_another_client_made_comes_with_its_pane() {
-    let mut state = empty();
-    let effects = state.apply(event(
+/// Another client made the document of `p1`.
+fn made_elsewhere() -> Event {
+    event(
         EventName::PaneCreated,
         json!({
             "pane": serde_json::to_value(writing_pane()).unwrap(),
             "file": file(1, 1, false),
             "writingDocument": serde_json::to_value(document(1, 1)).unwrap()
         }),
-    ));
+    )
+}
+
+#[test]
+fn a_document_another_client_made_comes_with_its_pane() {
+    let mut state = empty();
+    let effects = state.apply(made_elsewhere());
     assert!(state.writings.of_pane("p1").is_some());
     assert!(reads(&effects), "{effects:?}");
+}
+
+#[test]
+fn news_of_a_document_whose_pane_is_closed_opens_nothing() {
+    let mut state = open(&["hello"]);
+    let closed = json!({"eventId": "1", "at": "now", "paneId": "p1", "workspaceId": "w"});
+    state.apply(event(EventName::PaneClosed, closed));
+    let opened = Event::Writing(WritingEvent::Opened(Box::new(Opened {
+        document: document(1, 1),
+        pane: writing_pane(),
+        viewport: viewport(1, &["hello"], 1),
+    })));
+    for late in [made_elsewhere(), opened] {
+        assert!(state.apply(late).is_empty());
+        assert!(state.writings.of_pane("p1").is_none());
+        assert!(state.editors.file_of_pane("p1").is_none());
+    }
 }
 
 #[test]

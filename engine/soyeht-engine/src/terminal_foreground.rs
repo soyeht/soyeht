@@ -521,7 +521,8 @@ impl Core {
                 return other.map(|_| ());
             }
         };
-        let probed = !probed_shells.is_empty();
+        let probed_paths: BTreeSet<String> = probed_shells.iter().map(|(p, _)| p.clone()).collect();
+        let probed = !probed_paths.is_empty();
         if probed {
             self.foreground_mut().shells.record_probed(probed_shells);
         }
@@ -534,6 +535,7 @@ impl Core {
         if whole && retry.is_empty() {
             self.foreground_mut().scanned_ms = Some(self.now_ms());
         }
+        let mut notified = BTreeSet::new();
         for Found {
             pane_id,
             instance_id,
@@ -563,7 +565,26 @@ impl Core {
                 if probed || terminal_status::live_report(self, &pane_id) != before {
                     rendered_view::inbox::reported(self, &pane_id);
                     terminal_inbox::reason_changed(self, &pane_id);
+                    notified.insert(pane_id);
                 }
+            }
+        }
+        if !probed_paths.is_empty() {
+            let wake: Vec<String> = self
+                .panes
+                .iter()
+                .filter(|(id, running)| {
+                    let shells = &self.foreground().shells;
+                    !notified.contains(id.as_str())
+                        && self.live_terminal(id, &running.stored).is_some()
+                        && rendered_view::inbox::has_waiting(self, id)
+                        && shells.path_of(id).is_some_and(|p| probed_paths.contains(p))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            for pane_id in wake {
+                rendered_view::inbox::reported(self, &pane_id);
+                terminal_inbox::reason_changed(self, &pane_id);
             }
         }
         Ok(())

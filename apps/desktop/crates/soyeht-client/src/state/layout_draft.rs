@@ -82,7 +82,9 @@ impl State {
     /// drawn again, and the person is told (the Mac's `PaneLayoutController` drops what was
     /// queued and shows its confirmed state).
     pub(crate) fn restore_confirmed_layout(&mut self, workspace_id: &str) {
-        self.layout_draft = None;
+        // A divider held in another workspace is not part of the refusal.
+        self.layout_draft
+            .take_if(|draft| draft.workspace_id == workspace_id);
         if let (Some(confirmed), Some(workspace)) = (
             self.confirmed_layouts.get(workspace_id),
             self.workspaces

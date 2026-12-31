@@ -4,8 +4,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -54,14 +54,25 @@ internal class TranscriptFollow : NestedScrollConnection {
         follows = true
     }
 
+    fun reachEnd(canScrollForward: Boolean, hasItems: Boolean) {
+        if (!canScrollForward && hasItems) follows = true
+    }
+
     fun paused() {
         follows = false
     }
 
     fun sent(message: String?) {
-        if (message != null && message != sent) follows = true
+        if (message == null) return
+        if (message != sent) follows = true
         sent = message
     }
+}
+
+/** Scroll position and follow state of an agent pane, kept across switches. */
+internal class TranscriptScroll {
+    val list = LazyListState()
+    val follow = TranscriptFollow()
 }
 
 /**
@@ -78,12 +89,14 @@ fun AgentBody(model: AppModel, row: PaneRow, modifier: Modifier = Modifier) {
     val sent = remember(items) {
         items.lastOrNull { it.speaker == Speaker.PERSON && it.fromAgent == null }?.id
     }
-    val list = rememberLazyListState()
-    val follow = remember { TranscriptFollow() }
+    val transcript = model.transcript(row.paneId)
+    val list = transcript.list
+    val follow = transcript.follow
     // The keyboard and a question make the list shorter from below.
-    val height by remember { derivedStateOf { list.layoutInfo.viewportSize.height } }
-    LaunchedEffect(list) {
-        snapshotFlow { list.canScrollForward }.collect { more -> if (!more) follow.atEnd() }
+    val height by remember(list) { derivedStateOf { list.layoutInfo.viewportSize.height } }
+    LaunchedEffect(list, follow) {
+        snapshotFlow { list.canScrollForward to (list.layoutInfo.totalItemsCount > 0) }
+            .collect { (more, hasItems) -> follow.reachEnd(more, hasItems) }
     }
 
     val question = conversation?.question
@@ -106,16 +119,22 @@ fun AgentBody(model: AppModel, row: PaneRow, modifier: Modifier = Modifier) {
                 }
                 val detailMax = maxHeight * DETAIL_MAX_SHARE
                 Column(Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        Modifier.weight(1f).fillMaxWidth().nestedScroll(follow),
-                        state = list,
-                        flingBehavior = flingBehavior(),
-                        contentPadding = PaddingValues(vertical = PaneInterior.rowSpacing.dp),
-                        verticalArrangement = Arrangement.spacedBy(PaneInterior.stackSpacing.dp),
-                    ) {
-                        items(items, key = { it.id }) { item ->
-                            if (item.kind == ItemKind.TOOL) ToolRow(item) else Message(item)
+                    if (conversation != null) {
+                        LazyColumn(
+                            Modifier.weight(1f).fillMaxWidth().nestedScroll(follow),
+                            state = list,
+                            flingBehavior = flingBehavior(),
+                            contentPadding = PaddingValues(vertical = PaneInterior.rowSpacing.dp),
+                            verticalArrangement = Arrangement.spacedBy(
+                                PaneInterior.stackSpacing.dp,
+                            ),
+                        ) {
+                            items(items, key = { it.id }) { item ->
+                                if (item.kind == ItemKind.TOOL) ToolRow(item) else Message(item)
+                            }
                         }
+                    } else {
+                        Spacer(Modifier.weight(1f).fillMaxWidth())
                     }
                     // Beside the list, so that it runs once the list knows its new items.
                     val last = items.lastOrNull()
