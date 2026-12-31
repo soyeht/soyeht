@@ -16,6 +16,8 @@ pub(super) struct Fake {
     engine_up: Cell<bool>,
     /// An uninstall ended the programs while the window was open.
     uninstalled: bool,
+    /// An uninstall happened once this many pauses have passed.
+    uninstalled_after: Option<u32>,
     supervisor_up: Cell<bool>,
     pub(super) missing: Vec<&'static str>,
     pub(super) lock: Lock,
@@ -78,6 +80,9 @@ impl Started for Child {
 impl Host for Fake {
     fn uninstalled(&self) -> bool {
         self.uninstalled
+            || self
+                .uninstalled_after
+                .is_some_and(|after| self.pauses.get() >= after)
     }
 
     fn engine_reachable(&self) -> bool {
@@ -771,4 +776,19 @@ fn newer_data_note_ends_service_and_detached_waits_and_stale_or_live_engine_wins
     engine_wins.engine_after = Some(2);
     engine_wins.note_after = Some(2);
     ensured_without_starting(&engine_wins);
+}
+
+#[test]
+fn a_follower_stops_when_uninstalled_while_waiting_or_after_taking_the_lock() {
+    for lock_freed_after in [None, Some(2)] {
+        let host = Fake {
+            lock: Lock::Held,
+            lock_freed_after,
+            uninstalled_after: Some(2),
+            ..Fake::new()
+        };
+        let ended = ensure(&plan(), &host);
+        assert_eq!(ended, Err(StartError::Uninstalled));
+        assert_eq!((host.started().len(), host.pauses.get()), (0, 2));
+    }
 }
