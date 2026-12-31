@@ -403,6 +403,34 @@ fn a_refused_refresh_still_reads_the_limits() {
 }
 
 #[test]
+fn empty_limits_keep_a_sign_in_error_from_account_read() {
+    for account_reply in [
+        Err("token expired".into()),
+        Ok(json!({"account": null, "requiresOpenaiAuth": true})),
+    ] {
+        let (_, reading) = app_server_reading(vec![
+            Ok(json!({})),
+            account_reply,
+            Ok(json!({"rateLimits": {}})),
+        ]);
+        assert_eq!(reading.state, UsageState::LoginNeeded);
+        assert_eq!(
+            reading.unavailable_reason,
+            Some(UsageUnavailableReason::LoginNeeded)
+        );
+    }
+    let (_, invalid) = app_server_reading(vec![
+        Ok(json!({})),
+        Ok(json!({})),
+        Ok(json!({"rateLimits": {}})),
+    ]);
+    assert_eq!(
+        invalid.unavailable_reason,
+        Some(UsageUnavailableReason::InvalidResponse)
+    );
+}
+
+#[test]
 fn a_network_error_does_not_start_an_app_server() {
     let host = Arc::new(
         FakeHost::new(Platform::Linux)
