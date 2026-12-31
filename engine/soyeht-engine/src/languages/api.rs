@@ -131,7 +131,7 @@ impl Core {
             let formatted = query
                 .filter(|_| formatting && result.is_ok())
                 .map(|query| query.file_id);
-            if transient || formatted.is_some() {
+            if transient || formatting {
                 if let Some(server) = self.languages.get_mut(key) {
                     server.remove_request(&context);
                 }
