@@ -184,22 +184,31 @@ impl Gemini {
     fn replace(&mut self, messages: &[Value], out: &mut Vec<Draft>) {
         let dropped = messages.len().saturating_sub(RENDERED_VIEW_WINDOW_ITEMS);
         let window = &messages[dropped..];
-        let ids: Vec<&str> = window
+        let entries: Vec<(&str, &Value)> = window
             .iter()
-            .filter_map(|message| message["id"].as_str())
+            .filter_map(|message| Some((message["id"].as_str()?, message)))
             .collect();
         if let Some(shift) = (dropped > 0)
-            .then(|| ids.first())
+            .then(|| entries.first())
             .flatten()
-            .and_then(|first| self.held.iter().position(|held| held.id == *first))
+            .and_then(|(first, _)| self.held.iter().position(|held| held.id == *first))
         {
             self.held.drain(..shift);
         }
+        let last = self.held.len().saturating_sub(1);
         let shared = self
             .held
             .iter()
-            .zip(&ids)
-            .take_while(|(held, id)| held.id == **id)
+            .enumerate()
+            .zip(&entries)
+            .take_while(|((index, held), (id, record))| {
+                held.id == *id
+                    && (held.print == crate::listing::fingerprint(record) || {
+                        // What is new at the end of the last one comes after all that is shown.
+                        let items = items_of(record);
+                        held.items == items || (*index == last && items.starts_with(&held.items))
+                    })
+            })
             .count();
         if shared < self.held.len() {
             self.cut(shared, out);
@@ -226,6 +235,13 @@ impl Gemini {
             .find_map(|held| held.items.last().cloned());
         out.push(Draft::Truncate { after });
     }
+}
+
+/// The ids of the items `record` produces, when it is a known message.
+fn items_of(record: &Value) -> Vec<String> {
+    let mut drafts = Vec::new();
+    message(record, &mut drafts);
+    drafts.iter().filter_map(item_id).collect()
 }
 
 /// The id of the item a draft makes, when it makes one.

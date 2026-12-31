@@ -456,3 +456,14 @@ fn a_pane_too_large_to_look_at_is_typed_for_in_the_terminal() {
     assert_eq!(kind_of(refused), ErrorKind::TerminalOnly);
     assert_eq!(terminal.typed(), "");
 }
+
+#[test]
+fn a_clock_step_back_does_not_stall_post_interrupt_prompt_looks() {
+    let (mut rig, _) = at_work();
+    input(&mut rig, b"\x1b", "esc");
+    show_screen(&mut rig, AT_PROMPT);
+    rig.advance(-3_600_000);
+    assert_eq!(next_look(&rig), Some(Duration::ZERO));
+    advance(&mut rig.core).unwrap();
+    assert!(idle(&mut rig));
+}

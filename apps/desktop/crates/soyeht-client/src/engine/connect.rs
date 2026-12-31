@@ -88,7 +88,8 @@ pub(super) fn run_connection(
         .filter(|_| target.is_local())
         .filter(|_| !shared.host_refused.swap(false, Ordering::Relaxed));
     let (error, admission, held_for) = serve(target, link, client, events, shared, host);
-    // The `ssh` of the route ends with the route.
+    // The `ssh` of the route ends with the route, and nobody waits for that end to close it.
+    shared.disarm();
     drop(ssh);
     let route = match target {
         Target::Ssh { .. } => Some(route_reason(&error)),

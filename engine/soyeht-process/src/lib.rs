@@ -553,29 +553,43 @@ fn read_in_background<R: Read + Send + 'static>(
     sender: &Sender<(Stream, io::Result<Option<Vec<u8>>>)>,
 ) {
     let sender = sender.clone();
+    let fail_on_overflow = matches!(stream, Stream::Stdout);
     thread::spawn(move || {
         // ignored: the receiver is gone once the deadline passed; nobody is left to read this result.
-        let _ = sender.send((stream, read_bounded(reader, limit)));
+        let _ = sender.send((stream, read_bounded(reader, limit, fail_on_overflow)));
     });
 }
 
-/// Reads to the end. Bytes past `limit` are drained so the writer never blocks,
-/// and the result is `None`.
-fn read_bounded(mut reader: impl Read, limit: usize) -> io::Result<Option<Vec<u8>>> {
+/// Reads to the end. Bytes past `limit` are drained so the writer never blocks; when
+/// `fail_on_overflow` is true, overflowing returns `None`, otherwise the first `limit` bytes
+/// are kept.
+fn read_bounded(
+    mut reader: impl Read,
+    limit: usize,
+    fail_on_overflow: bool,
+) -> io::Result<Option<Vec<u8>>> {
     let mut kept = Vec::new();
     let mut over = false;
     let mut chunk = [0_u8; READ_CHUNK];
     loop {
         let count = match reader.read(&mut chunk) {
-            Ok(0) => return Ok((!over).then_some(kept)),
+            Ok(0) => return Ok((!over || !fail_on_overflow).then_some(kept)),
             Ok(count) => count,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         };
+        if over {
+            continue;
+        }
         if kept.len().saturating_add(count) > limit {
             over = true;
-            kept = Vec::new();
-        } else if !over {
+            if fail_on_overflow {
+                kept = Vec::new();
+            } else {
+                let room = limit.saturating_sub(kept.len());
+                kept.extend_from_slice(&chunk[..room]);
+            }
+        } else {
             kept.extend_from_slice(&chunk[..count]);
         }
     }

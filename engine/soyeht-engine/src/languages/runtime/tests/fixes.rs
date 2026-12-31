@@ -94,6 +94,13 @@ fn symlinked_workspace_uses_canonical_uri_for_queries_and_formatting() {
     let _ = std::fs::remove_file(&link);
 }
 
+/// Asks `query` of the server and gives the id of the request.
+fn queued(core: &mut Core, key: &str, context: &str, query: Query) -> u64 {
+    let server = language_mut(&mut core.languages, key).unwrap();
+    let request = server.queue(context, query).unwrap().unwrap();
+    request["id"].as_u64().unwrap()
+}
+
 #[test]
 fn transient_lsp_errors_are_not_cached_while_permanent_refusals_are() {
     let (mut core, _directory, key) = core_with_a_ready_server_and_no_link();
@@ -107,13 +114,7 @@ fn transient_lsp_errors_are_not_cached_while_permanent_refusals_are() {
             position: None,
             mutation: None,
         };
-        language_mut(&mut core.languages, &key)
-            .unwrap()
-            .queue(context, query)
-            .unwrap()
-            .unwrap()["id"]
-            .as_u64()
-            .unwrap()
+        queued(core, &key, context, query)
     };
 
     // Transient error (-32801 ContentModified): delivered then removed so retry re-queries.
@@ -283,5 +284,57 @@ fn adopting_an_uninitialized_process_on_reconnect_sends_initialize_and_sets_dead
             .unwrap()
             .client
             .has_context("initialize")
+    );
+}
+
+#[test]
+fn failed_format_is_not_reapplied_on_later_completion() {
+    let (mut core, _directory, key) = core_with_a_ready_server_and_no_link();
+    let (conn, _rx) = crate::test_panes::handshaken_connection(&mut core);
+    let intent = crate::languages::state::MutationIntent {
+        scope: "s".into(),
+        key: "k1".into(),
+        fingerprint: "fp1".into(),
+        author: core.file_author(&conn).unwrap(),
+    };
+    let context = "format:fmt:1:abc";
+    let query = Query {
+        kind: RequestKind::Formatting,
+        file_id: "fmt".into(),
+        revision: 1,
+        uri: "file:///workspace/fmt.rs".into(),
+        position: None,
+        mutation: Some(intent),
+    };
+    let id = queued(&mut core, &key, context, query);
+    let start = json!({"line": 0, "character": 0});
+    let end = json!({"line": 1, "character": 0});
+    let reply = soyeht_lsp::encode(&json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": [{"range": {"start": start, "end": end}, "newText": "fn main() { /* fmt */ }\n"}]
+    }))
+    .unwrap();
+    language_mut(&mut core.languages, &key)
+        .unwrap()
+        .accept(&reply)
+        .unwrap();
+
+    // First publish fails to apply (file missing from editor); entry must not linger.
+    core.publish_language_completions(&key).unwrap();
+    assert!(
+        language(&core.languages, &key)
+            .unwrap()
+            .completed(context)
+            .is_none()
+    );
+
+    // Later unrelated publish must not silently apply the previously failed format.
+    open_rust_file(&mut core, "fmt");
+    core.publish_language_completions(&key).unwrap();
+    assert_eq!(core.editor.stored("fmt").unwrap().revision, 1);
+    assert_eq!(
+        core.editor.stored("fmt").unwrap().disk_text,
+        "fn main() {}\n"
     );
 }

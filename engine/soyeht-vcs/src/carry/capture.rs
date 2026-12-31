@@ -1,7 +1,7 @@
 //! Reading a folder into commits, without touching it.
 
 use super::{
-    Error, Refusal, Result,
+    Error, Result, bundle,
     git::{Git, is_move_id, is_object_id, origin_of, text_of, tree_entries},
     plan::{FilePlan, LeftBehind, plan},
     rules::Rules,
@@ -189,7 +189,13 @@ pub fn capture(request: &CaptureRequest<'_>, rules: &Rules) -> Result<Capture> {
         .then(|| commit(&source, rules, &made.work, "work"))
         .transpose()?;
     let kept = keep(&source, request.move_id, staged.as_deref(), work.as_deref())?;
-    let bundle_bytes = bundle(&source, request, rules, &kept)?;
+    let bundle_bytes = match bundle(&source, request, rules, &kept) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            forget(&source, request, &kept);
+            return Err(error);
+        }
+    };
     Ok(Capture {
         move_id: request.move_id.to_owned(),
         branch: source.branch.clone(),
@@ -216,11 +222,14 @@ fn keep(
     staged: Option<&str>,
     work: Option<&str>,
 ) -> Result<Vec<String>> {
-    let mut names = Vec::new();
+    let mut names: Vec<String> = Vec::new();
     for (part, commit) in [("staged", staged), ("work", work)] {
         if let Some(commit) = commit {
             let name = reference(move_id, part);
-            source.git.call(["update-ref", &name, commit]).run()?;
+            if let Err(error) = source.git.call(["update-ref", &name, commit]).run() {
+                drop_references(source, &names);
+                return Err(error);
+            }
             names.push(name);
         }
     }
@@ -356,31 +365,36 @@ fn bundle(
             .to_string_lossy()
             .into_owned(),
     );
-    if unpushed {
-        arguments.push(format!("refs/heads/{}", source.branch));
+    let head_ref = unpushed.then(|| reference(request.move_id, "head"));
+    if let Some(name) = &head_ref {
+        source.git.call(["update-ref", name, &source.head]).run()?;
+        arguments.push(name.clone());
     }
     arguments.extend(kept.iter().cloned());
     arguments.extend(["--not".to_owned(), "--remotes=origin".to_owned()]);
-    source.git.call(&arguments).run()?;
-    let bytes = fs::metadata(request.bundle)?.len();
-    if bytes > rules.limits.git_bytes {
-        forget(source, request, kept)?;
-        return Err(Refusal::TooLarge {
-            bytes,
-            limit: rules.limits.git_bytes,
-        }
-        .into());
+    let created = source.git.call(&arguments).run();
+    if let Some(name) = &head_ref {
+        let deleted = source.git.call(["update-ref", "-d", name]).run();
+        created?;
+        deleted?;
+    } else {
+        created?;
     }
-    Ok(Some(bytes))
+    bundle::size(request.bundle, rules).map(Some)
 }
 
-/// Takes back what a refused capture made.
-fn forget(source: &Source, request: &CaptureRequest<'_>, kept: &[String]) -> Result<()> {
-    fs::remove_file(request.bundle)?;
-    for name in kept {
-        source.git.call(["update-ref", "-d", name]).run()?;
+/// Takes back what a refused capture made, as far as it goes: why it was refused is what counts.
+fn forget(source: &Source, request: &CaptureRequest<'_>, kept: &[String]) {
+    // ignored: a bundle that was never written is not there.
+    let _ = fs::remove_file(request.bundle);
+    drop_references(source, kept);
+}
+
+fn drop_references(source: &Source, names: &[String]) {
+    for name in names {
+        // ignored: the failure that brought us here is the one that is told.
+        let _ = source.git.call(["update-ref", "-d", name.as_str()]).run();
     }
-    Ok(())
 }
 
 /// Deletes the references the moves of `move_ids` have in the repository of `folder`, under
