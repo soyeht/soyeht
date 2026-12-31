@@ -297,27 +297,35 @@ impl Workbench {
                     .tasks_in(&workspace)
                     .map(|task| (task.task_id.clone(), tasks::dispatch_label(task)))
                     .collect();
-                held.into_iter()
-                    .map(|(task_id, label)| {
-                        let checked = self
-                            .tasks_ui
-                            .form
-                            .as_ref()
-                            .is_some_and(|form| form.dependencies.contains(&task_id));
-                        menus::on_pick(
-                            menus::choice(palette, &task_id, label, checked),
-                            cx,
-                            move |this, cx| {
-                                let task_id = task_id.clone();
-                                this.edit_new_task(cx, move |form| {
-                                    if !form.dependencies.remove(&task_id) {
-                                        form.dependencies.insert(task_id);
-                                    }
-                                })
-                            },
-                        )
-                    })
-                    .collect()
+                if held.is_empty() {
+                    vec![
+                        menus::note(palette, "No tasks in this workspace yet.")
+                            .debug_selector(|| "new-task-dependencies-empty".to_owned())
+                            .into_any_element(),
+                    ]
+                } else {
+                    held.into_iter()
+                        .map(|(task_id, label)| {
+                            let checked = self
+                                .tasks_ui
+                                .form
+                                .as_ref()
+                                .is_some_and(|form| form.dependencies.contains(&task_id));
+                            menus::on_pick(
+                                menus::choice(palette, &task_id, label, checked),
+                                cx,
+                                move |this, cx| {
+                                    let task_id = task_id.clone();
+                                    this.edit_new_task(cx, move |form| {
+                                        if !form.dependencies.remove(&task_id) {
+                                            form.dependencies.insert(task_id);
+                                        }
+                                    })
+                                },
+                            )
+                        })
+                        .collect()
+                }
             }
             NewChoice::Runner => self.runner_choices(palette, cx),
         };
@@ -445,4 +453,27 @@ fn footer(
             enabled,
             cx,
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{destination::Destination, tasks_ui::NewChoice, workbench::machines::testing};
+    use gpui::TestAppContext;
+    use soyeht_client::Event;
+
+    #[gpui::test]
+    fn dependencies_picker_shows_a_note_when_the_workspace_has_no_tasks(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            testing::tell(this, vec![Event::Connected(testing::snapshot("agent"))], cx);
+            this.select_destination(Destination::Tasks, cx);
+            this.open_new_task(cx);
+            this.pick_new_choice(NewChoice::Dependencies, cx);
+        });
+        assert!(testing::draws(
+            cx,
+            &workbench,
+            "new-task-dependencies-empty"
+        ));
+    }
 }
