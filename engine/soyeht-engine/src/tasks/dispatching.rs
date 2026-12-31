@@ -287,19 +287,16 @@ impl Core {
     }
 
     pub(crate) fn advance_task_dispatches(&mut self) -> Result<()> {
-        self.advance_dispatch_rows(None)
+        poll_once(self, "task_dispatches", |core| {
+            Ok(!core.advance_dispatch_checkpoints(None)?)
+        })
     }
 
     /// Advances every dispatch like a tick and answers with the failure of the row of
     /// `workspace` and `task_id`, if it has one: the caller asked for that row.
     fn advance_dispatches_for(&mut self, workspace: &str, task_id: &str) -> Result<()> {
-        self.advance_dispatch_rows(Some((workspace, task_id)))
-    }
-
-    fn advance_dispatch_rows(&mut self, own: Option<(&str, &str)>) -> Result<()> {
-        poll_once(self, "task_dispatches", |core| {
-            Ok(!core.advance_dispatch_checkpoints(own)?)
-        })
+        self.advance_dispatch_checkpoints(Some((workspace, task_id)))
+            .map(|_| ())
     }
 
     /// Advances the dispatch rows, and says whether one still waits: `Ok(false)` when every row

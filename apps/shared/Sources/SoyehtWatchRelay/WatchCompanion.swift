@@ -548,18 +548,23 @@ public final class WatchCompanion {
     let answer = WatchPermissionAnswer(
       workspaceId: workspaceId, requestId: ask.requestId, optionId: optionId)
     guard case .ack(let result)? = await command(.permissionAnswer(answer))?.message else {
+      if selected == workspaceId { connection = .phoneUnreachable }
       return
     }
     // Answered, or no longer open: either way the question is closed on the watch.
-    if result.ok || result.code == WatchAck.Code.unknownRequest { self.ask = nil }
+    if result.ok || result.code == WatchAck.Code.unknownRequest {
+      self.ask = nil
+    } else if result.code == WatchAck.Code.engineOffline {
+      engine = .offline
+    }
   }
 
   // MARK: Speech
 
   private func hear(_ sentence: WatchSentence) {
-    // A sentence of a workspace that is not shown is not said; it is resolved at once, so the
-    // phone may go on.
-    let said = sentence.workspaceId == selected && sentence.speech != nil
+    // A sentence of a workspace that is not shown, or while the person is replying, is not said;
+    // it is resolved at once, so the phone may go on.
+    let said = !inputOpen && sentence.workspaceId == selected && sentence.speech != nil
     queue.announce(n: sentence.n, text: sentence.text, hasAudio: said)
     sentenceTimings[sentence.n] = WatchTiming.known(sentence.speech?.timings)
     settle(assembler.announce(n: sentence.n, speech: said ? sentence.speech : nil, atMs: now()))

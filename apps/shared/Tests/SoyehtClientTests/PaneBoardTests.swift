@@ -143,6 +143,19 @@ private func right(of a: PaneBoardPlacement, is b: PaneBoardPlacement) -> Bool {
   #expect(board.neighbor(of: "web-0", toward: .right, shown: nil) == nil)
 }
 
+@Test func theArrowsMoveBetweenAWritingPaneAndItsCompanion() throws {
+  let tree = PaneLayoutFixture.companion
+  let wide = try PaneBoardPolicy.board(
+    tree: tree, viewport: viewport(1000, 700), sizing: PaneLayoutFixture.sizing)
+  #expect(wide.neighbor(of: "writing", toward: .right, shown: nil) == "agent")
+  #expect(wide.neighbor(of: "agent", toward: .left, shown: nil) == "writing")
+
+  let stacked = try PaneBoardPolicy.board(
+    tree: tree, viewport: viewport(500, 900), sizing: PaneLayoutFixture.sizing)
+  #expect(stacked.neighbor(of: "writing", toward: .down, shown: nil) == "agent")
+  #expect(stacked.neighbor(of: "agent", toward: .up, shown: nil) == "writing")
+}
+
 @Test func anArrowChoosesTheNearestPaneThatSharesTheFocusedExtent() throws {
   // An agent beside a terminal stacked over a second terminal on the right.
   let tree = PaneLayoutTree.split(

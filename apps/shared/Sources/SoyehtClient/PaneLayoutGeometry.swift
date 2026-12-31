@@ -132,7 +132,7 @@ public enum PaneLayoutGeometry {
         paneRects[leaf.paneId] = PaneLayoutRect(origin: rootOrigin, size: contentSize)
 
       case .split(let split):
-        if let contentSize = try sizing.companionContentSize(
+        if let (contentSize, axis) = try sizing.companionContentSize(
           for: split, viewport: frame.size)
         {
           var overflow: Set<PaneLayoutAxis> = []
@@ -140,35 +140,40 @@ public enum PaneLayoutGeometry {
           if contentSize.height > frame.size.height { overflow.insert(.vertical) }
           nodes[path] = PaneLayoutNodeGeometry(
             frame: frame, contentSize: contentSize, overflowAxes: overflow)
+          let metrics = try axis.map {
+            try splitMetrics(
+              for: split, axis: $0, viewportExtent: extent(of: contentSize, axis: $0))
+          }
+          var cursor = 0.0
           for index in split.children.indices {
             guard case .leaf(let leaf) = split.children[index].tree else { continue }
             panePaths[leaf.paneId] = path.appending(index)
-            paneRects[leaf.paneId] = PaneLayoutRect(origin: rootOrigin, size: contentSize)
+            if let axis, let metrics {
+              let offset = point(axis: axis, extent: cursor)
+              paneRects[leaf.paneId] = PaneLayoutRect(
+                origin: PaneLayoutPoint(x: rootOrigin.x + offset.x, y: rootOrigin.y + offset.y),
+                size: replacingExtent(in: contentSize, axis: axis, with: metrics.extents[index]))
+              cursor += metrics.extents[index] + metrics.gap
+            } else {
+              paneRects[leaf.paneId] = PaneLayoutRect(origin: rootOrigin, size: contentSize)
+            }
           }
           return
         }
-        let minimums = try split.children.map { try sizing.minimumSize(for: $0.tree) }
-        let gap = split.axis == .horizontal ? sizing.gaps.horizontal : sizing.gaps.vertical
-        let gapTotal = gap * Double(max(0, split.children.count - 1))
         let viewportExtent = extent(of: frame.size, axis: split.axis)
-        let minimumExtent =
-          minimums.reduce(0) { $0 + extent(of: $1, axis: split.axis) } + gapTotal
-        let contentExtent = max(viewportExtent, minimumExtent)
-        let distributable = max(0, contentExtent - minimumExtent)
-        let weightTotal = split.children.reduce(0) { $0 + $1.weight }
+        let metrics = try splitMetrics(
+          for: split, axis: split.axis, viewportExtent: viewportExtent)
         let contentSize = replacingExtent(
-          in: frame.size, axis: split.axis, with: contentExtent)
+          in: frame.size, axis: split.axis, with: metrics.contentExtent)
         let overflow: Set<PaneLayoutAxis> =
-          contentExtent > viewportExtent ? [split.axis] : []
+          metrics.contentExtent > viewportExtent ? [split.axis] : []
         nodes[path] = PaneLayoutNodeGeometry(
           frame: frame, contentSize: contentSize, overflowAxes: overflow)
 
         var cursor = 0.0
         for index in split.children.indices {
           let branch = split.children[index]
-          let minimum = extent(of: minimums[index], axis: split.axis)
-          let share = weightTotal > 0 ? distributable * branch.weight / weightTotal : 0
-          let childExtent = minimum + share
+          let childExtent = metrics.extents[index]
           let childSize = replacingExtent(
             in: frame.size, axis: split.axis, with: childExtent)
           let childOrigin = point(axis: split.axis, extent: cursor)
@@ -185,15 +190,33 @@ public enum PaneLayoutGeometry {
               x: rootOrigin.x + dividerOrigin.x,
               y: rootOrigin.y + dividerOrigin.y)
             let dividerSize = replacingExtent(
-              in: frame.size, axis: split.axis, with: gap)
+              in: frame.size, axis: split.axis, with: metrics.gap)
             dividers.append(
               PaneLayoutDividerGeometry(
                 splitPath: path, afterChildIndex: index, axis: split.axis,
                 frame: PaneLayoutRect(origin: rootDividerOrigin, size: dividerSize)))
           }
-          cursor += gap
+          cursor += metrics.gap
         }
       }
+    }
+
+    private func splitMetrics(
+      for split: PaneLayoutSplit, axis: PaneLayoutAxis, viewportExtent: Double
+    ) throws -> (contentExtent: Double, gap: Double, extents: [Double]) {
+      let minimums = try split.children.map { try sizing.minimumSize(for: $0.tree) }
+      let gap = axis == .horizontal ? sizing.gaps.horizontal : sizing.gaps.vertical
+      let minimumExtent =
+        minimums.reduce(0) { $0 + extent(of: $1, axis: axis) }
+        + gap * Double(max(0, split.children.count - 1))
+      let contentExtent = max(viewportExtent, minimumExtent)
+      let distributable = max(0, contentExtent - minimumExtent)
+      let weightTotal = split.children.reduce(0) { $0 + $1.weight }
+      let extents = split.children.indices.map { i in
+        extent(of: minimums[i], axis: axis)
+          + (weightTotal > 0 ? distributable * split.children[i].weight / weightTotal : 0)
+      }
+      return (contentExtent, gap, extents)
     }
 
     private func extent(of size: PaneLayoutSize, axis: PaneLayoutAxis) -> Double {

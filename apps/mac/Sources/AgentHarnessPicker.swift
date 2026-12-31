@@ -114,20 +114,25 @@ struct AgentHarnessPicker: View {
               ForEach(section.items, id: \.id) { item in harnessRow(item) }
             }
             if !shown.more.isEmpty {
+              let forced = HarnessPickerModel.moreForcedExpanded(
+                query: query, layout: shown, selectedId: harness)
               Button {
                 showingMore.toggle()
               } label: {
                 HStack(spacing: MacTheme.Space.x6) {
                   Text("\(HarnessPickerLayout.moreTitle) · \(shown.more.count)")
                     .pickerHeading()
-                  Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                    .font(.system(size: MacTheme.TypeScale.micro, weight: .semibold))
-                    .foregroundStyle(MacTheme.muted)
+                  if !forced {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                      .font(.system(size: MacTheme.TypeScale.micro, weight: .semibold))
+                      .foregroundStyle(MacTheme.muted)
+                  }
                   Spacer()
                 }
                 .contentShape(Rectangle())
               }
               .buttonStyle(.plain)
+              .disabled(forced)
               .accessibilityLabel(HarnessPickerLayout.moreTitle)
               .accessibilityValue(expanded ? "Expanded" : "Collapsed")
               .accessibilityIdentifier("agent-choice-more")

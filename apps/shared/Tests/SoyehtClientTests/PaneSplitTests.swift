@@ -220,6 +220,39 @@ private func opened(_ expected: JsonValue, _ name: String) throws -> PaneSplitKi
   #expect(tree.paneIdsInCanonicalOrder == ["a", made])
 }
 
+@MainActor @Test func aSplitPreservesConcurrentLayoutChangesMadeWhileCreatingThePane() async throws
+{
+  let seen = Seen()
+  let client = splitClient(
+    workspacePath: "/repo", panes: [pane("a"), pane("b")], seen: seen)
+  let base = try #require(client.requestStub)
+  client.requestStub = { method, params in
+    if method == .paneCreate {
+      let reordered = PaneLayoutTree.split(
+        PaneLayoutSplit(
+          axis: .vertical,
+          children: [
+            PaneLayoutBranch(weight: 2, tree: .leaf(PaneLayoutLeaf(paneId: "b", kind: .terminal))),
+            PaneLayoutBranch(weight: 1, tree: .leaf(PaneLayoutLeaf(paneId: "a", kind: .terminal))),
+          ]))
+      try client.paneLayouts.commit(tree: reordered, workspaceId: "w1")
+    }
+    return try await base(method, params)
+  }
+
+  let created = try await client.split("a", axis: .horizontal, sizing: sizing)
+
+  await settle { seen.layoutSets == 2 }
+  let tree = try #require(await storedTree(seen, client))
+  #expect(tree.paneIdsInCanonicalOrder == ["b", "a", created])
+  guard case .split(let root) = tree else {
+    Issue.record("expected vertical root split")
+    return
+  }
+  #expect(root.axis == .vertical)
+  #expect(root.children.map(\.weight) == [2, 1])
+}
+
 @MainActor @Test func aWritingPaneIsNotSplitWithoutTheChooser() async throws {
   let seen = Seen()
   let client = splitClient(workspacePath: "/repo", panes: [pane("a", mode: .writing)], seen: seen)

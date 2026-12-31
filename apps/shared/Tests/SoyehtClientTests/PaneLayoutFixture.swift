@@ -14,6 +14,16 @@ enum PaneLayoutFixture {
   static let sizing = PaneLayoutSizingPolicy(
     floors: floors, gaps: PaneLayoutSpacing.gaps, compactFloors: compactFloors)
 
+  /// A page beside the agent that is linked to it.
+  static let companion = PaneLayoutTree.split(
+    PaneLayoutSplit(
+      axis: .horizontal,
+      children: [
+        PaneLayoutBranch(tree: .leaf(PaneLayoutLeaf(paneId: "writing", kind: .text))),
+        PaneLayoutBranch(tree: .leaf(PaneLayoutLeaf(paneId: "agent", kind: .agent))),
+      ],
+      companion: PaneLayoutCompanion(writingPaneId: "writing", agentPaneId: "agent")))
+
   /// A live idle pane of `mode` in `workspace`.
   static func pane(_ id: String, workspace: String, mode: PaneMode) -> Pane {
     Pane(

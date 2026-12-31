@@ -283,19 +283,38 @@ extension EngineClient: TerminalStreamControl {
     guard connected, isTerminal(paneId), needsTerminalStream(paneId) else { return }
     perform { try await self.subscribe(paneId) }
   }
+  /// Replays the screen of `paneId` (the selected one when nil) after its view changed its grid:
+  /// once the program has the new size, and again when a replay for the old one is being read.
+  func redrawTerminal(_ paneId: String?) {
+    guard let pane = paneId ?? selectedPaneId else { return }
+    perform {
+      while let resize = self.resizeTasks[pane] { await resize.value }
+      guard self.connected, self.isTerminal(pane) else { return }
+      self.terminalsWithDroppedOutput.insert(pane)
+      try await self.subscribe(pane)
+    }
+  }
   public func gapText(for paneId: String) -> String? { terminalGapTexts[paneId] }
   func claimTerminalOutput(
     owner: AnyObject, sizes: TerminalOutputSinks.Sizes? = nil,
     sink: @escaping (Data, Bool) -> Void
   ) {
-    terminalSinks.claimSelected(owner: owner, sizes: sizes, sink: sink)
+    let replaced = terminalSinks.claimSelected(owner: owner, sizes: sizes, sink: sink)
+    if let selectedPaneId, replaced { noteReplacedSurface(selectedPaneId) }
+  }
+  /// The surface that was replaced took the first part of the replay being read: the new one is
+  /// owed a whole one.
+  private func noteReplacedSurface(_ paneId: String) {
+    if terminalSubscriptionsInFlight[paneId] != nil { terminalsWithDroppedOutput.insert(paneId) }
   }
   func releaseTerminalOutput(owner: AnyObject) { terminalSinks.releaseSelected(owner: owner) }
   func claimTerminalOutput(
     paneId: String, owner: AnyObject, sizes: TerminalOutputSinks.Sizes? = nil,
     sink: @escaping (Data, Bool) -> Void
   ) {
-    terminalSinks.claim(paneId: paneId, owner: owner, sizes: sizes, sink: sink)
+    if terminalSinks.claim(paneId: paneId, owner: owner, sizes: sizes, sink: sink) {
+      noteReplacedSurface(paneId)
+    }
   }
   /// Whether `owner` held the pane's sink, which is now released.
   @discardableResult func releaseTerminalOutput(paneId: String, owner: AnyObject) -> Bool {

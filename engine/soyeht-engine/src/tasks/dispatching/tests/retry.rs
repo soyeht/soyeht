@@ -287,3 +287,23 @@ fn a_task_taken_back_between_two_tries_leaves_nothing_waiting() {
     assert!(core.supervisor_retry.dispatch_retries.waiting.is_empty());
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn a_repeated_dispatch_still_reports_its_own_error_while_the_poll_rests() {
+    let (mut core, directory) = core_with_waiting_dispatch();
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    let raw = json!({"workspaceId":WORKSPACE,"taskId":"A-1","idempotencyKey":"same",
+        "preset":{"workspaceDefault":false,"harness":"test"}});
+    let made = json!({"paneId":"pane-1"});
+    core.mutate(&person, method::TASK_DISPATCH, &raw, move |_| {
+        Ok((made, Vec::new()))
+    })
+    .unwrap();
+
+    core.advance_task_dispatches().unwrap();
+    crate::tasks::assert_poll_rests_for_retry(&core);
+
+    let refused = core.task_dispatch(&person, &raw).map(drop).unwrap_err();
+    assert_eq!(errors::kind(&refused), ErrorKind::InternalError);
+    crate::test_paths::remove_after(core, directory);
+}

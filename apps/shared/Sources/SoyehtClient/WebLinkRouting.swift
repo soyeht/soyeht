@@ -12,12 +12,14 @@ public enum WebLinkRouting {
   static let matcher = try? NSRegularExpression(
     pattern: #"(?i)https?://[^\s<>\"']+"#)
 
+  /// `webPanes`: whether this screen can open one. Without it an external link always goes to the
+  /// system; a local address is still Soyeht's, and the caller says why it cannot be opened.
   public static func destination(
-    for value: String, openExternalLinksInSoyeht: Bool = false
+    for value: String, openExternalLinksInSoyeht: Bool = false, webPanes: Bool = true
   ) -> WebLinkDestination? {
     guard let url = normalized(value), let host = url.host?.lowercased() else { return nil }
     let local = host == "localhost" || host == "127.0.0.1" || host == "::1"
-    return local || openExternalLinksInSoyeht ? .soyeht(url) : .system(url)
+    return local || (webPanes && openExternalLinksInSoyeht) ? .soyeht(url) : .system(url)
   }
 
   public static func links(in text: String) -> [(
@@ -69,9 +71,9 @@ public final class WebLinkPreferences {
     preferences.set(enabled, forKey: Self.openExternalKey)
   }
 
-  public func destination(for value: String) -> WebLinkDestination? {
+  public func destination(for value: String, webPanes: Bool = true) -> WebLinkDestination? {
     WebLinkRouting.destination(
-      for: value, openExternalLinksInSoyeht: openExternalLinksInSoyeht)
+      for: value, openExternalLinksInSoyeht: openExternalLinksInSoyeht, webPanes: webPanes)
   }
 }
 
