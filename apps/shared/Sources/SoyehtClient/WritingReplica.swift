@@ -235,26 +235,25 @@ extension EngineClient {
   /// or structure.
   func acceptWritingStructure(_ result: WritingStructureResult) {
     let fileId = result.document.file.fileId
-    if let view = writingDocuments[fileId] {
-      let existing = view.document
-      if let current = UInt64(existing.file.revision),
-        let arrived = UInt64(result.document.file.revision), arrived < current
+    guard let view = writingDocuments[fileId] else { return }
+    let existing = view.document
+    if let current = UInt64(existing.file.revision),
+      let arrived = UInt64(result.document.file.revision), arrived < current
+    {
+      return
+    }
+    if existing.file.revision == result.document.file.revision,
+      let current = UInt64(existing.sidecarRevision),
+      let arrived = UInt64(result.document.sidecarRevision), arrived < current
+    {
+      if let kept = view.structure,
+        kept.document.file.revision == result.document.file.revision,
+        let keptSidecar = UInt64(kept.document.sidecarRevision), arrived < keptSidecar
       {
         return
       }
-      if existing.file.revision == result.document.file.revision,
-        let current = UInt64(existing.sidecarRevision),
-        let arrived = UInt64(result.document.sidecarRevision), arrived < current
-      {
-        if let kept = view.structure,
-          kept.document.file.revision == result.document.file.revision,
-          let keptSidecar = UInt64(kept.document.sidecarRevision), arrived < keptSidecar
-        {
-          return
-        }
-        writingDocuments[fileId] = WritingDocumentView(document: existing, structure: result)
-        return
-      }
+      writingDocuments[fileId] = WritingDocumentView(document: existing, structure: result)
+      return
     }
     writingDocuments[fileId] = WritingDocumentView(document: result.document, structure: result)
   }

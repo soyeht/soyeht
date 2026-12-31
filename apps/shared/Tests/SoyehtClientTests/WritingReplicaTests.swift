@@ -239,6 +239,18 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
   let whenEmpty = try #require(client.writingDocuments[fileId])
   #expect(whenEmpty.document.sidecarRevision == "3")
   #expect(whenEmpty.structure?.wordCount == 42)
+
+  var gate: CheckedContinuation<JsonValue, Error>?
+  client.requestStub = { method, _ in
+    guard method == .writingStructure else { throw ClientFailure.invalidFrame }
+    return try await withCheckedThrowingContinuation { gate = $0 }
+  }
+  let inFlight = Task { try await client.loadWritingStructure(fileId: fileId) }
+  while gate == nil { await Task.yield() }
+  client.discardWritingPane(original.file.paneId)
+  gate?.resume(returning: try .encoded(newerStructure))
+  _ = try await inFlight.value
+  #expect(client.writingDocuments[fileId] == nil)
 }
 
 #if os(macOS)

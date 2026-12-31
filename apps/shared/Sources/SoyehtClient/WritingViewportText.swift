@@ -220,8 +220,7 @@ public struct WritingViewportText: Sendable {
   /// The UTF-16 range of every non-empty line except `activeLine`, for the focus mode that
   /// dims what the person is not writing.
   public func inactiveLineRanges(activeLine: UInt32) -> [NSRange] {
-    guard activeLine >= firstLine else { return [] }
-    let active = Int(activeLine - firstLine)
+    let active: Int? = activeLine >= firstLine ? Int(activeLine - firstLine) : nil
     var ranges: [NSRange] = []
     for (index, bound) in lineBounds().enumerated() where index != active {
       let length = bound.end - bound.start
