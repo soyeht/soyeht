@@ -35,7 +35,11 @@ pub(super) struct Shells {
 
 /// Whether the version of every shell that may keep a paste on its line was asked.
 pub(super) fn all_asked(core: &Core) -> bool {
-    let panes = core.panes.keys().map(String::as_str);
+    let panes = core
+        .panes
+        .iter()
+        .filter(|(id, running)| core.live_terminal(id, &running.stored).is_some())
+        .map(|(id, _)| id.as_str());
     core.foreground().shells.unprobed_for(panes).is_empty()
 }
 
@@ -93,6 +97,10 @@ impl Shells {
         for (path, version) in probed {
             self.versions.insert(path, version);
         }
+    }
+
+    pub(super) fn path_of(&self, pane_id: &str) -> Option<&str> {
+        self.panes.get(pane_id).map(|shell| shell.path.as_str())
     }
 
     /// Whether `pane_id` runs a shell listed in H10 with a verified version.
