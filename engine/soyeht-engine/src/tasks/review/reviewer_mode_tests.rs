@@ -149,6 +149,15 @@ fn closing_or_losing_the_reviewer_pane_explains_why_the_review_returned() {
     crate::test_paths::remove_after(core, directory);
 }
 
+fn sample_surface() -> crate::tasks::revision::ChangedSurface {
+    crate::tasks::revision::ChangedSurface {
+        path: "src/lib.rs".into(),
+        name: "f".into(),
+        kind: crate::tasks::revision::SurfaceKind::PublicFunction,
+        patch: "+x".into(),
+    }
+}
+
 #[test]
 fn the_review_of_a_task_whose_pane_closed_still_ends() {
     use super::{
@@ -159,7 +168,6 @@ fn the_review_of_a_task_whose_pane_closed_still_ends() {
         ports::StorePort,
         tasks::{
             apply_owner_loss,
-            revision::{ChangedSurface, SurfaceKind},
             rules::tests::{attempt_fixture, task_fixture},
         },
         test_panes::{core_with_workspace, insert_agent_pane},
@@ -172,12 +180,7 @@ fn the_review_of_a_task_whose_pane_closed_still_ends() {
     for pane in ["pane-1", "rev"] {
         insert_agent_pane(&mut core, &directory, pane, "ws");
     }
-    let surface = ChangedSurface {
-        path: "src/lib.rs".into(),
-        name: "f".into(),
-        kind: SurfaceKind::PublicFunction,
-        patch: "+x".into(),
-    };
+    let surface = sample_surface();
     StorePort::mutate(&mut core.store, "test", "unowned-rev", "seed", |change| {
         for (id, surfaces, completion) in [
             ("A-1", Vec::new(), proposal()),
@@ -230,5 +233,97 @@ fn the_review_of_a_task_whose_pane_closed_still_ends() {
             core.store.task_review("ws", id, 2).unwrap().unwrap();
         assert_eq!(rec.stage, ReviewStage::Resolved, "{id}");
     }
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn returned_review_prompt_uses_feedback_prefix_survives_feedback_and_cancels_on_move() {
+    use super::{
+        ReviewStage,
+        tests::{proposal, seed_review},
+    };
+    use crate::{
+        ports::StorePort,
+        tasks::feedback,
+        test_panes::{core_with_workspace, human_client, insert_agent_pane},
+    };
+    use serde_json::json;
+    use soyeht_protocol::{PromptOrigin, TaskMoveParams, TaskState};
+
+    let (mut core, directory) = core_with_workspace("ws");
+    insert_agent_pane(&mut core, &directory, "pane-1", "ws");
+    core.agents
+        .get_mut("pane-1")
+        .unwrap()
+        .state
+        .enqueue_identified(
+            "loop:waiting".into(),
+            "next".into(),
+            PromptOrigin::Automatic,
+            "t0".into(),
+        )
+        .unwrap();
+    let surface = sample_surface();
+    StorePort::mutate(&mut core.store, "test", "ret-prefix", "seed", |change| {
+        seed_review(
+            change,
+            "A-1",
+            TaskState::InReview,
+            "pane-1",
+            ReviewStage::Classified,
+            vec![surface],
+            proposal(),
+        );
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+
+    core.advance_task_reviews().unwrap();
+
+    let prefix = feedback::prompt_prefix("A-1");
+    let state = &mut core.agents.get_mut("pane-1").unwrap().state;
+    let return_id = state
+        .queue
+        .iter()
+        .find(|p| p.prompt_id.starts_with(&prefix))
+        .expect("returned review prompt must use feedback::prompt_prefix")
+        .prompt_id
+        .clone();
+    state
+        .enqueue_feedback(format!("{prefix}1"), "CI red".into(), "t2".into())
+        .unwrap();
+    let ids: Vec<_> = state.queue.iter().map(|p| p.prompt_id.as_str()).collect();
+    assert!(
+        ids.contains(&return_id.as_str()),
+        "CI feedback must not replace a review return prompt: {ids:?}"
+    );
+    assert!(ids.contains(&"task-feedback:A-1:1"));
+    assert_eq!(
+        ids.last(),
+        Some(&"loop:waiting"),
+        "review return and feedback should precede loop: {ids:?}"
+    );
+
+    let (conn, _rx) = human_client(&mut core);
+    core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
+    let raw = json!({
+        "workspaceId": "ws",
+        "taskId": "A-1",
+        "state": "todo",
+        "reason": "moving off pane",
+        "idempotencyKey": "move-1"
+    });
+    let params: TaskMoveParams = serde_json::from_value(raw.clone()).unwrap();
+    core.task_move(&conn, &raw, params).unwrap();
+
+    let remaining: Vec<_> = core
+        .agents
+        .agent("pane-1")
+        .state
+        .queue
+        .iter()
+        .map(|p| p.prompt_id.as_str())
+        .collect();
+    assert_eq!(remaining, vec!["loop:waiting"]);
     crate::test_paths::remove_after(core, directory);
 }

@@ -173,6 +173,8 @@ pub(crate) fn pane_label(shortcut: PaneShortcut) -> String {
         "Right" => "\u{2192}",
         "Up" => "\u{2191}",
         "Down" => "\u{2193}",
+        "Page Down" => "\u{21df}",
+        "Page Up" => "\u{21de}",
         other => other,
     };
     format!("\u{21e7}\u{2318}{key}")

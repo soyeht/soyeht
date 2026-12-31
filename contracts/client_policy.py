@@ -84,8 +84,10 @@ SHORTCUT_ACTIONS = (
     "newPane",
     "closePane",
     "zoomPane",
+    "nextWorkspace",
+    "previousWorkspace",
 )
-SHORTCUT_ARROWS = ("left", "right", "up", "down")
+SHORTCUT_NAMED_KEYS = ("left", "right", "up", "down", "pageup", "pagedown")
 SCALAR_GROUPS = (
     "timeouts",
     WEB_READ,
@@ -253,8 +255,8 @@ def validate_pane_shortcuts(shortcuts):
         if not set(rule) <= {"key", "typed", "label"} or not {"key", "label"} <= set(rule):
             raise ValueError(f"paneShortcuts.{action} takes key, label and optionally typed")
         key = rule["key"]
-        if not isinstance(key, str) or not (len(key) == 1 or key in SHORTCUT_ARROWS):
-            raise ValueError(f"paneShortcuts.{action}.key is one character or an arrow")
+        if not isinstance(key, str) or not (len(key) == 1 or key in SHORTCUT_NAMED_KEYS):
+            raise ValueError(f"paneShortcuts.{action}.key is one character or a named key")
         if key != key.lower():
             raise ValueError(f"paneShortcuts.{action}.key is spelled in lower case")
         typed = rule.get("typed")

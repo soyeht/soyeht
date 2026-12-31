@@ -65,10 +65,19 @@ private func facts(_ change: (inout PaneWindowFacts) -> Void) -> PaneWindowFacts
   }
   let all = Set(PaneShortcut.allCases)
   let ofTheEngine: Set<PaneShortcut> = [.newPane, .splitRight, .splitDown, .closePane]
+  let workspaceKeys: Set<PaneShortcut> = [.nextWorkspace, .previousWorkspace]
   #expect(
-    allowed { ($0.engineAnswers, $0.hasPanes, $0.selectedPaneId) = (true, true, "a") } == all)
+    allowed {
+      ($0.engineAnswers, $0.hasPanes, $0.selectedPaneId, $0.workspaceCount) = (true, true, "a", 2)
+    } == all)
   #expect(
-    allowed { ($0.hasPanes, $0.selectedPaneId) = (true, "a") } == all.subtracting(ofTheEngine),
+    allowed {
+      ($0.engineAnswers, $0.hasPanes, $0.selectedPaneId, $0.workspaceCount) = (true, true, "a", 1)
+    } == all.subtracting(workspaceKeys),
+    "fewer than two workspaces")
+  #expect(
+    allowed { ($0.hasPanes, $0.selectedPaneId, $0.workspaceCount) = (true, "a", 2) }
+      == all.subtracting(ofTheEngine),
     "drawn, its engine away")
   #expect(allowed { $0.engineAnswers = true } == [.newPane], "no pane in the workspace")
   #expect(
@@ -77,7 +86,9 @@ private func facts(_ change: (inout PaneWindowFacts) -> Void) -> PaneWindowFacts
     "the selected pane closed: the keyboard still reaches the first and the last")
   #expect(allowed { _ in } == [], "a machine that is away, with no pane")
 
-  let shown = menu { ($0.engineAnswers, $0.hasPanes, $0.selectedPaneId) = (true, true, "a") }
+  let shown = menu {
+    ($0.engineAnswers, $0.hasPanes, $0.selectedPaneId, $0.workspaceCount) = (true, true, "a", 2)
+  }
   shown.open(.preferences)
   #expect(!all.contains(where: shown.allows), "nothing under an overlay")
 }

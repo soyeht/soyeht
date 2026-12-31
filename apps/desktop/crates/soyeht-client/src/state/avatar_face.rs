@@ -46,6 +46,13 @@ impl FaceReplica {
         }
         self.models = Some(status);
     }
+
+    pub(super) fn disconnected(&mut self) {
+        if let Some(models) = self.models.as_mut() {
+            models.installing = false;
+        }
+        self.step = None;
+    }
 }
 
 impl State {

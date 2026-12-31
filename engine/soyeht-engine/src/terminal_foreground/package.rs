@@ -304,11 +304,13 @@ fn show_version(
     version: Option<String>,
 ) -> Result<()> {
     // A pane whose process ended since the last scan has no harness to show it of.
-    let stored = core.panes.get(pane_id).map(|running| &running.stored);
-    let harness = stored
-        .filter(|stored| !stored.closed)
-        .filter(|stored| stored.instance_id.as_ref() == Some(&process.instance_id))
-        .and_then(|stored| stored.pane.terminal_harness.clone());
+    let harness = core
+        .panes
+        .get(pane_id)
+        .filter(|running| {
+            core.live_terminal(pane_id, &running.stored) == Some(process.instance_id.as_str())
+        })
+        .and_then(|running| running.stored.pane.terminal_harness.clone());
     match harness {
         Some(harness) => {
             core.set_terminal_harness(pane_id, Some(TerminalHarness { version, ..harness }))

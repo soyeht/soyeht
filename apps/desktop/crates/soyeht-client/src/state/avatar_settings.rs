@@ -73,6 +73,27 @@ impl State {
         }
     }
 
+    /// The connection ended: any avatar settings request in flight is lost with it.
+    pub(super) fn avatar_disconnected(&mut self) {
+        self.avatar_face.disconnected();
+        if let Some(sheet) = self.avatar_sheet.as_mut() {
+            sheet.saving = Saving::No;
+            sheet.intake.working = false;
+            sheet.face.busy = false;
+        }
+    }
+
+    /// The connection came back: close the sheet when its workspace is gone, else read the face
+    /// state again.
+    pub(super) fn adopt_avatar_settings(&mut self) -> Vec<Effect> {
+        self.close_avatar_settings_if_missing();
+        self.avatar_sheet
+            .is_some()
+            .then(|| send(AvatarCommand::LoadFace))
+            .into_iter()
+            .collect()
+    }
+
     /// Changes the screen's draft: `edit` gets the sheet and what it decides from.
     pub fn edit_avatar_settings(
         &mut self,
@@ -214,14 +235,22 @@ impl State {
                 Vec::new()
             }
             Event::Renamed(avatar) => {
+                let belongs = self.avatar_sheet.as_ref().is_some_and(|sheet| {
+                    sheet.saving == Saving::Renaming && sheet.draft.avatar_id == avatar.avatar_id
+                });
                 self.avatars.record_avatar(avatar);
-                // The screen closes when its save went through; one that was closed meanwhile has
-                // nothing to close.
-                self.avatar_sheet = None;
+                if belongs {
+                    self.avatar_sheet = None;
+                }
                 Vec::new()
             }
             Event::Assigned(binding) => {
                 self.avatars.record_binding(binding.clone());
+                if !self.avatar_sheet.as_ref().is_some_and(|sheet| {
+                    sheet.workspace_id == binding.workspace_id && sheet.saving != Saving::Renaming
+                }) {
+                    return Vec::new();
+                }
                 let rename = self.avatar_sheet.as_ref().and_then(|sheet| {
                     let typed = sheet.draft.edited_name.as_deref()?.trim().to_owned();
                     let avatar = self.avatars.avatar(&sheet.draft.avatar_id)?;

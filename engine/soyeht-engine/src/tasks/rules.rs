@@ -263,13 +263,18 @@ pub fn apply_request_review(task: &Task, subitems: &[Subitem]) -> Result<Task> {
     if subitems.iter().any(|item| item.state == SubitemState::Open) {
         return Err(errors::transition_refused("Task has an open subitem"));
     }
-    if task.blocking.is_some() {
+    if task
+        .blocking
+        .as_ref()
+        .is_some_and(|blocking| blocking.kind != BlockingKind::ExternalError)
+    {
         return Err(errors::transition_refused(
             "A blocked task cannot request review",
         ));
     }
     let mut updated = task.clone();
     updated.state = TaskState::InReview;
+    updated.blocking = None;
     updated.version = next_version(task)?;
     updated.review_badge = Some(soyeht_protocol::TaskReviewBadge::YourTurn);
     updated.phrase = phrase(&updated, &PhraseFacts::default());

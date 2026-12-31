@@ -19,6 +19,16 @@ fn state_with(workspaces: &[(&str, &str)]) -> State {
     }
 }
 
+/// The engine made the workspace of the folder `/home/ana/notes`.
+fn notes_opened(state: &mut State, ticket: u64) -> Vec<Effect> {
+    let mut made = workspace("new");
+    made.path = "/home/ana/notes".to_owned();
+    state.apply(Event::WorkspaceOpened {
+        ticket,
+        workspace: made,
+    })
+}
+
 fn held(case: &Value) -> Vec<(&str, &str)> {
     case["workspaces"]
         .as_array()
@@ -180,12 +190,7 @@ fn a_chosen_folder_without_a_workspace_is_named_for_its_last_component() {
 #[test]
 fn the_workspace_the_engine_made_is_selected_and_gets_a_terminal_in_its_folder() {
     let mut state = state_with(&[("a", "/a")]);
-    let mut made = workspace("new");
-    made.path = "/home/ana/notes".to_owned();
-    let effects = state.apply(Event::WorkspaceOpened {
-        ticket: 5,
-        workspace: made,
-    });
+    let effects = notes_opened(&mut state, 5);
     assert_eq!(state.selected_workspace_id().as_deref(), Some("new"));
     assert_eq!(
         effects,
@@ -304,12 +309,7 @@ fn an_agent_started_in_a_new_folder_gets_its_workspace_first_and_then_its_first_
             ticket: 7,
         })]
     );
-    let mut made = workspace("new");
-    made.path = "/home/ana/notes".to_owned();
-    let effects = state.apply(Event::WorkspaceOpened {
-        ticket: 7,
-        workspace: made,
-    });
+    let effects = notes_opened(&mut state, 7);
     assert_eq!(
         effects,
         [Effect::Send(Command::CreateAgent {
@@ -513,4 +513,34 @@ fn an_agent_that_stops_being_available_is_replaced_while_the_form_is_open() {
     state.harnesses = vec![harness("claude", true), harness("codex", false)];
     state.choose_agent(&mut form);
     assert_eq!(form.harness, "claude");
+}
+
+#[test]
+fn moving_away_while_a_new_folder_agent_starts_keeps_selection_and_failure_clears_asked_at() {
+    let mut state = state_with(&[("a", "/a"), ("b", "/b")]);
+    with_agent(&mut state);
+    state.select_workspace("a");
+    state
+        .start_agent(7, &form("/home/ana/notes", "hi"))
+        .unwrap();
+    state.select_workspace("b");
+    let effects = notes_opened(&mut state, 7);
+    assert_eq!(state.selected_workspace_id().as_deref(), Some("b"));
+    assert!(matches!(
+        effects.as_slice(),
+        [Effect::Send(Command::CreateAgent { workspace_id, ticket: 7, .. })]
+            if workspace_id == "new"
+    ));
+    let effects = agent_arrives(&mut state, 7, "p", "new");
+    assert!(!effects.contains(&Effect::FocusPane("p".into())));
+    assert_eq!(state.selected_workspace_id().as_deref(), Some("b"));
+    assert_eq!(state.pane_to_return_to("new").as_deref(), Some("p"));
+    assert!(state.pending.asked_at.is_empty());
+
+    state
+        .start_agent(8, &form("/home/ana/other", "hi"))
+        .unwrap();
+    assert!(state.pending.asked_at.contains_key(&8));
+    state.apply(Event::OpenFailed { ticket: 8 });
+    assert!(state.pending.asked_at.is_empty());
 }

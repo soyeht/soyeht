@@ -759,3 +759,30 @@ fn closing_a_pane_removes_it_from_printed_even_when_nobody_watches() {
     assert!(!rig.core.foreground().printed.contains(&pane));
     rig.finish();
 }
+
+#[test]
+fn a_scan_or_version_read_that_finishes_after_a_pane_dies_is_ignored() {
+    let folder = crate::test_paths::scratch_folder("dead-pane-scan");
+    let programs = stuck_disk::installed(&folder, "@opencode/cli", "2.2.5", 12);
+    let (mut rig, pane, _) = Rig::watching(programs.clone());
+    let targets = rig.core.foreground_targets(None).unwrap();
+    let scan = rig.core.start_scan(targets, true).unwrap().unwrap();
+    let used = scan.supervisor.clone();
+    let read = scan.run();
+    rig.core.panes.get_mut(&pane).unwrap().stored.pane.state = PaneState::Dead;
+    rig.core
+        .finish_foreground(&used, read, std::slice::from_ref(&pane))
+        .unwrap();
+    assert_eq!(rig.harness_of(&pane), None);
+
+    let (pane2, instance2) = rig.terminal("npm");
+    rig.programs.set(&instance2, programs);
+    rig.core.background.busy(&package::job(&pane2));
+    rig.rescan(&pane2);
+    assert_eq!(rig.harness_of(&pane2).unwrap().version, None);
+    rig.core.background = crate::offload::Background::inline();
+    rig.core.panes.get_mut(&pane2).unwrap().stored.pane.state = PaneState::Dead;
+    package::read_version(&mut rig.core, &pane2);
+    assert_eq!(rig.harness_of(&pane2).unwrap().version, None);
+    rig.finish();
+}

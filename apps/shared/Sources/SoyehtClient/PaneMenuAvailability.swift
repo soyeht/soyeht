@@ -18,6 +18,8 @@ public struct PaneWindowFacts: Equatable, Sendable {
   public var engineAnswers = false
   /// The workspace shown has a pane.
   public var hasPanes = false
+  /// How many workspaces the engine in view has open.
+  public var workspaceCount = 0
   /// The pane the person works in, when it is one of the workspace shown.
   public var selectedPaneId: String?
   /// Destinations the engine in view does not offer.
@@ -148,12 +150,19 @@ public final class PaneMenuAvailability {
   /// the window's own, over panes that stay drawn through a lost connection; with no pane selected,
   /// the next and the previous one are the first and the last.
   public func allows(_ command: PaneShortcut) -> Bool {
-    guard isEnabled, let facts = window.facts else { return false }
+    guard let facts = window.facts, !windowCovered, !newPaneForm, !window.minimized else {
+      return false
+    }
+    if command == .nextWorkspace || command == .previousWorkspace {
+      return facts.workspaceCount > 1
+    }
+    guard facts.destination == .agents else { return false }
     return switch command {
     case .newPane: engineAnswers
     case .splitRight, .splitDown, .closePane: engineAnswers && facts.selectedPaneId != nil
     case .nextPane, .previousPane: facts.hasPanes
     case .focusLeft, .focusRight, .focusUp, .focusDown, .zoomPane: facts.selectedPaneId != nil
+    case .nextWorkspace, .previousWorkspace: false
     }
   }
 

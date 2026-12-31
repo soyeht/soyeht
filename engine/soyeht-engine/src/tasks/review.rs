@@ -106,9 +106,9 @@ impl Core {
         let expected_task = current.version;
         let prior_version = existing.as_ref().map(|item| item.version);
         let result = json!({"task":updated});
-        let start_events = review_start_events(&updated, &movement, &prepared.saved)?;
+        let mut start_events = review_start_events(&updated, &movement, &prepared.saved)?;
         let mutation = self.mutate(connection, method::TASK_REQUEST_REVIEW, raw, |change| {
-            persist_review_start(
+            let cleared = persist_review_start(
                 change,
                 &current,
                 &updated,
@@ -117,6 +117,7 @@ impl Core {
                 &prepared,
                 prior_version,
             )?;
+            start_events.extend(cleared);
             Ok((result, start_events))
         })?;
         if !mutation.repeated {
@@ -448,7 +449,13 @@ impl Core {
             ),
             limits::PROMPT_BYTES,
         );
-        let prompt = state.enqueue(text, PromptOrigin::Automatic, self.timestamp())?;
+        let prompt_id = format!(
+            "{}review:{}",
+            super::feedback::prompt_prefix(&task.task_id),
+            Uuid::new_v4()
+        );
+        let prompt =
+            state.enqueue_identified(prompt_id, text, PromptOrigin::Automatic, self.timestamp())?;
         Ok(ReturnedExecutor {
             saved,
             state,

@@ -159,24 +159,43 @@ impl Core {
         self.validate_block_dependency(&params)?;
         let updated = apply_block(
             &current,
-            params.kind.clone(),
+            params.kind,
             params.reason.trim().into(),
             params.dependency_task_id,
         )?;
-        let workspace = params.workspace_id;
-        let task_id = params.task_id;
-        let kind = params.kind;
-        let reason = params.reason.trim().to_owned();
-        let expected = current.version;
-        let pane = errors::invariant(
-            current.owner_pane_id.clone(),
+        errors::invariant(
+            current.owner_pane_id.as_deref(),
             "Executor task has no owning pane",
         )?;
-        let next_retry = (kind == BlockingKind::ExternalError)
+        self.persist_block(connection, method::TASK_BLOCK, raw, &current, updated)
+    }
+
+    pub(super) fn persist_block(
+        &mut self,
+        connection: &str,
+        method: &str,
+        raw: &Value,
+        current: &Task,
+        updated: Task,
+    ) -> Result<Value> {
+        let blocking = errors::invariant(
+            updated.blocking.clone(),
+            "Blocked task has no blocking value",
+        )?;
+        let workspace = updated.workspace_id.clone();
+        let task_id = updated.task_id.clone();
+        let expected = current.version;
+        let next_retry = (blocking.kind == BlockingKind::ExternalError)
             .then(|| self.now_ms().saturating_add(RETRY_DELAY_MS));
-        let attention = (kind == BlockingKind::MissingInformation)
-            .then(|| attention(&updated, &pane, self.timestamp()));
-        let mutation = self.mutate(connection, method::TASK_BLOCK, raw, move |change| {
+        let attention = (blocking.kind == BlockingKind::MissingInformation)
+            .then(|| {
+                current
+                    .owner_pane_id
+                    .as_deref()
+                    .map(|pane| attention(&updated, pane, self.timestamp()))
+            })
+            .flatten();
+        let mutation = self.mutate(connection, method, raw, move |change| {
             change.replace_task(&updated, expected)?;
             if let Some(due) = next_retry {
                 change.schedule_task_retry(&workspace, &task_id, due)?;
@@ -187,7 +206,7 @@ impl Core {
                 agents::save_attention(change, &workspace, item)?;
             }
             let mut emitted = vec![
-                events::blocked(&updated, &kind, &reason),
+                events::blocked(&updated, &blocking.kind, &blocking.reason),
                 events::phrase_changed(&updated),
                 events::updated(&updated),
             ];
@@ -308,22 +327,17 @@ impl Core {
         let task_id = params.task_id;
         let reason = params.reason.unwrap_or_else(|| "unblocked".into());
         let expected = current.version;
-        let owner = current.owner_pane_id.clone();
         let mutation = self.mutate(connection, method::TASK_UNBLOCK, raw, move |change| {
             change.replace_task(&updated, expected)?;
             change.clear_task_retry(&workspace, &task_id)?;
-            if let Some(pane) = &owner {
-                change.remove_attention(pane, &super::blocking::attention_id(&task_id))?;
-            }
             let mut emitted = vec![
                 events::unblocked(&updated, &reason),
                 events::phrase_changed(&updated),
                 events::updated(&updated),
             ];
-            if owner.is_some() {
-                let items = agents::attention_in_change(change, &workspace)?;
-                emitted.push(crate::model::attention_changed(&workspace, &items));
-            }
+            emitted.extend(super::blocking::clear_blocking_attention(
+                change, &workspace, &task_id,
+            )?);
             Ok((json!({"task":updated}), emitted))
         })?;
         Ok(mutation.result)
