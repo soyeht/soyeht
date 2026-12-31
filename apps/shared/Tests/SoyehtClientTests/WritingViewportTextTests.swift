@@ -45,16 +45,16 @@ private let viewport = WritingViewportText(source: "one\ntwo\n\nfour", firstLine
 }
 
 @Test func focusModeDimsEveryNonEmptyLineButTheActiveOne() {
+  let all = [
+    NSRange(location: 0, length: 3), NSRange(location: 4, length: 3),
+    NSRange(location: 9, length: 4),
+  ]
   #expect(
     viewport.inactiveLineRanges(activeLine: 11) == [
       NSRange(location: 0, length: 3), NSRange(location: 9, length: 4),
     ])
-  #expect(
-    viewport.inactiveLineRanges(activeLine: 99) == [
-      NSRange(location: 0, length: 3), NSRange(location: 4, length: 3),
-      NSRange(location: 9, length: 4),
-    ])
-  #expect(viewport.inactiveLineRanges(activeLine: 3).isEmpty)
+  #expect(viewport.inactiveLineRanges(activeLine: 99) == all)
+  #expect(viewport.inactiveLineRanges(activeLine: 3) == all)
 }
 
 @Test func replacingARangeEditsTheTextAndNamesTheWireEdit() throws {
@@ -72,4 +72,12 @@ private let viewport = WritingViewportText(source: "one\ntwo\n\nfour", firstLine
   #expect(unchanged.replace(NSRange(location: 50, length: 1), with: "x") == nil)
   #expect(unchanged.source == viewport.source)
   #expect(unchanged.firstLine == viewport.firstLine)
+}
+
+@Test func aViewportExtractsTheTextOfASelectedRange() {
+  #expect(viewport.text(in: NSRange(location: 0, length: 3)) == "one")
+  #expect(viewport.text(in: NSRange(location: 4, length: 5)) == "two\n\n")
+  #expect(viewport.text(in: NSRange(location: 13, length: 0)) == "")
+  #expect(viewport.text(in: NSRange(location: 12, length: 5)) == nil)
+  #expect(viewport.text(in: NSRange(location: NSNotFound, length: 1)) == nil)
 }

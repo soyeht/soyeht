@@ -561,6 +561,13 @@ fn a_layout_the_engine_refuses_is_replaced_by_the_one_it_confirmed_with_a_notice
         state.problem.as_deref(),
         Some("Couldn't save the layout. The last saved arrangement is back.")
     );
+
+    // A refusal about another workspace leaves the divider that is held here.
+    state.draft_layout("w", moved(&state, 0.4));
+    state.apply(Event::LayoutRejected {
+        workspace_id: "other".into(),
+    });
+    assert_eq!(weights(&state), [0.4, 0.6]);
 }
 
 #[test]

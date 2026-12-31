@@ -59,6 +59,23 @@ fn large_diff_is_not_presented_as_a_complete_preview() {
 }
 
 #[test]
+fn malformed_diff_after_valid_diff_omits_entire_preview() {
+    for broken in [
+        json!({"type": "diff", "newText": "only text"}),
+        json!({"type": "diff", "path": "/project/b.txt"}),
+    ] {
+        let tool = json!({"content": [
+            {"type": "diff", "path": "/project/a.txt", "oldText": "a", "newText": "b"},
+            broken,
+        ]});
+        let presentation = permission_presentation(&tool, None, &PaneNames::new())
+            .expect("malformed diff omits preview");
+        assert!(presentation.preview_omitted);
+        assert!(presentation.file_changes.is_empty());
+    }
+}
+
+#[test]
 fn claude_execute_permission_shows_raw_command_not_summary() {
     // Sanitized from the real claude-acp permission request observed on VM1.
     let command = "touch made-by-shell.txt && ls -la";
@@ -514,4 +531,22 @@ fn a_permission_option_of_a_kind_the_engine_does_not_know_is_refused() {
         panic!("expected invalid params, got {refused:?}");
     };
     assert_eq!(text, "Invalid native permission options");
+}
+
+#[test]
+fn permission_with_only_persistent_options_is_refused() {
+    for options in [
+        json!([{"optionId": "a", "kind": "allow_always", "name": "Always"}]),
+        json!([
+            {"optionId": "a", "kind": "allow_always", "name": "Always"},
+            {"optionId": "r", "kind": "reject_always", "name": "Never"},
+        ]),
+    ] {
+        let params = json!({
+            "toolCall": {"kind": "edit", "title": "Edit"},
+            "options": options,
+        });
+        let refused = permission(&params, None, &PaneNames::new()).unwrap_err();
+        assert!(refused.to_string().contains("only permanent choices"));
+    }
 }

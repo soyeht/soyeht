@@ -787,8 +787,8 @@ fn a_follower_stops_when_uninstalled_while_waiting_or_after_taking_the_lock() {
             uninstalled_after: Some(2),
             ..Fake::new()
         };
-        assert_eq!(ensure(&plan(), &host), Err(StartError::Uninstalled));
-        assert!(host.started().is_empty());
-        assert_eq!(host.pauses.get(), 2);
+        let ended = ensure(&plan(), &host);
+        assert_eq!(ended, Err(StartError::Uninstalled));
+        assert_eq!((host.started().len(), host.pauses.get()), (0, 2));
     }
 }

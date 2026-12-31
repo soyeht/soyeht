@@ -168,10 +168,14 @@ pub(crate) fn on_state_changed(core: &mut Core, id: &str) {
     };
     emit_message(core, &message);
     notes::on_state_changed(core, &message);
+    let pane_id = &message.accepted.recipient.pane_id;
+    if matches!(message.state, StoreState::NeedsYou | StoreState::Pasted) {
+        reason_changed(core, pane_id);
+        return;
+    }
     if !is_final(message.state) {
         return;
     }
-    let pane_id = &message.accepted.recipient.pane_id;
     match terminal_messages::has_non_final(&core.store, pane_id) {
         Ok(false) => inbox::drop_open(core, pane_id),
         Ok(true) => reason_changed(core, pane_id),
