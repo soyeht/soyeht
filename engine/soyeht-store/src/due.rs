@@ -12,6 +12,14 @@ use crate::{
 use serde::de::DeserializeOwned;
 use soyeht_protocol::{LoopConfig, Task};
 
+pub(crate) const ACTIVE_LOOPS: &str = "task_loops l JOIN panes p ON p.id=l.pane_id \
+    WHERE p.closed=0 AND json_extract(l.payload,'$.enabled')=1";
+
+pub(crate) const ACTIVE_TASK_RETRIES: &str = "task_block_retries r \
+    JOIN tasks t ON t.workspace_id=r.workspace_id AND t.task_id=r.task_id \
+    JOIN workspaces w ON w.id=t.workspace_id \
+    WHERE w.closed=0 AND t.blocking_kind='external_error'";
+
 impl Store {
     pub fn due_loop_configs(&self, now_ms: u64) -> Result<Vec<(String, LoopConfig, u64)>> {
         let now = now_ms.min(i64::MAX as u64) as i64;
@@ -19,9 +27,11 @@ impl Store {
             "task_loops",
             now,
             || {
-                let mut statement = self.connection.prepare_cached(
-                    "SELECT pane_id,payload,next_tick_ms FROM task_loops WHERE next_tick_ms<=?1 ORDER BY next_tick_ms,pane_id",
-                )?;
+                let sql = format!(
+                    "SELECT l.pane_id,l.payload,l.next_tick_ms FROM {ACTIVE_LOOPS} \
+                     AND l.next_tick_ms<=?1 ORDER BY l.next_tick_ms,l.pane_id"
+                );
+                let mut statement = self.connection.prepare_cached(&sql)?;
                 let rows = statement.query_map([now], |row| {
                     let payload: String = row.get(1)?;
                     Ok((
@@ -36,13 +46,7 @@ impl Store {
                         row.get::<_, i64>(2)?.max(0) as u64,
                     ))
                 })?;
-                rows.filter(|row| {
-                    row.as_ref()
-                        .map(|(_, config, _)| config.enabled)
-                        .unwrap_or(true)
-                })
-                .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(Into::into)
+                Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
             },
             Store::next_loop_tick_ms,
         )
@@ -53,9 +57,11 @@ impl Store {
             "task_retries",
             now_ms,
             || {
-                let mut statement = self.connection.prepare_cached(
-                    "SELECT t.payload FROM task_block_retries r JOIN tasks t ON t.workspace_id=r.workspace_id AND t.task_id=r.task_id WHERE r.due_ms<=?1 AND t.blocking_kind='external_error' ORDER BY r.due_ms,t.ordinal",
-                )?;
+                let sql = format!(
+                    "SELECT t.payload FROM {ACTIVE_TASK_RETRIES} \
+                     AND r.due_ms<=?1 ORDER BY r.due_ms,t.ordinal"
+                );
+                let mut statement = self.connection.prepare_cached(&sql)?;
                 let rows = statement.query_map([now_ms.max(0)], |row| decoded(row, 0))?;
                 Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
             },
@@ -71,21 +77,26 @@ impl Store {
             0,
             || {
                 let mut statement = self.connection.prepare_cached(
-                    "SELECT workspace_id,task_id,attempt,version,stage,reviewer_pane_id,payload FROM task_reviews WHERE stage<?1 ORDER BY workspace_id,task_id,attempt",
+                    "SELECT r.workspace_id,r.task_id,r.attempt,r.version,r.stage,\
+                     r.reviewer_pane_id,r.payload FROM task_reviews r \
+                     JOIN workspaces w ON w.id=r.workspace_id \
+                     WHERE w.closed=0 AND r.stage<?1 \
+                     ORDER BY r.workspace_id,r.task_id,r.attempt",
                 )?;
-                let rows = statement.query_map([review_stage_rank(ReviewStage::Resolved)], |row| {
-                    Ok(UnresolvedTaskReview {
-                        workspace_id: row.get(0)?,
-                        task_id: row.get(1)?,
-                        attempt: row.get(2)?,
-                        record: TaskReviewRecord {
-                            version: row.get(3)?,
-                            stage: decoded_review_stage(row, 4)?,
-                            reviewer_pane_id: row.get(5)?,
-                            payload: decoded(row, 6)?,
-                        },
-                    })
-                })?;
+                let rows =
+                    statement.query_map([review_stage_rank(ReviewStage::Resolved)], |row| {
+                        Ok(UnresolvedTaskReview {
+                            workspace_id: row.get(0)?,
+                            task_id: row.get(1)?,
+                            attempt: row.get(2)?,
+                            record: TaskReviewRecord {
+                                version: row.get(3)?,
+                                stage: decoded_review_stage(row, 4)?,
+                                reviewer_pane_id: row.get(5)?,
+                                payload: decoded(row, 6)?,
+                            },
+                        })
+                    })?;
                 Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
             },
             |_| Ok(None),
@@ -98,7 +109,10 @@ impl Store {
             0,
             || {
                 let mut statement = self.connection.prepare_cached(
-                    "SELECT payload FROM tasks WHERE state='in_review' AND json_type(payload,'$.pr')='object' ORDER BY workspace_id,ordinal",
+                    "SELECT t.payload FROM tasks t JOIN workspaces w ON w.id=t.workspace_id \
+                     WHERE w.closed=0 AND t.state='in_review' \
+                     AND json_type(t.payload,'$.pr')='object' \
+                     ORDER BY t.workspace_id,t.ordinal",
                 )?;
                 let rows = statement.query_map([], |row| decoded(row, 0))?;
                 Ok(rows.collect::<rusqlite::Result<_>>()?)

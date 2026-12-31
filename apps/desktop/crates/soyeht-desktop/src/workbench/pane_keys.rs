@@ -332,4 +332,45 @@ mod tests {
         });
         press(&mut person, PaneShortcut::PreviousWorkspace, "w2");
     }
+
+    #[gpui::test]
+    fn arrows_stay_in_a_focused_non_empty_web_address_bar(cx: &mut gpui::TestAppContext) {
+        use super::super::machines::testing;
+        use crate::composer_field::new_field;
+        use gpui::Focusable;
+
+        let mut shot = testing::snapshot("web");
+        let mut neighbor = shot.panes[0].clone();
+        neighbor.pane_id = "t2".into();
+        shot.panes.push(neighbor);
+        let wb = testing::window(cx, false);
+        wb.update(cx, |this, cx| {
+            testing::tell(this, vec![soyeht_client::Event::Connected(shot)], cx);
+            this.state.focus_pane("t");
+            let field = new_field(this.theme.palette(), cx);
+            field.update(cx, |f, cx| f.replace("https://example.com", cx));
+            this.panes.of("t").web.address = Some(field);
+        });
+        let window = testing::draw(cx, &wb);
+        wb.update_in(window, |this, window, cx| {
+            let field = this.panes.of("t").web.address.clone().unwrap();
+            let handle = field.focus_handle(cx);
+            window.focus(&handle, cx);
+            this.move_focus(Move::Toward(Direction::Right), window, cx);
+            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t");
+
+            // Stepping by index still switches panes.
+            this.move_focus(Move::By(1), window, cx);
+            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
+
+            // An address without the keys, or an empty one, does not keep the arrows.
+            for (text, keys) in [("https://example.com", &this.focus.clone()), ("", &handle)] {
+                this.state.focus_pane("t");
+                field.update(cx, |f, cx| f.replace(text, cx));
+                window.focus(keys, cx);
+                this.move_focus(Move::Toward(Direction::Right), window, cx);
+                assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
+            }
+        });
+    }
 }
