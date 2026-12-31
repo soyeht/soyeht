@@ -26,6 +26,12 @@ fn task_with_id(id: &str) -> Task {
     }))
 }
 
+fn open_sample_task(this: &mut Workbench, cx: &mut Context<Workbench>) {
+    let task = Event::Task(TaskUpdate::Changed(sample_task()));
+    testing::tell(this, vec![task], cx);
+    this.open_task("w", "WS-1", cx);
+}
+
 pub(crate) fn open_and_fill_task(this: &mut Workbench, cx: &mut Context<Workbench>) {
     this.open_new_task(cx);
     let form = this.tasks_ui.form.as_ref().unwrap();
@@ -170,9 +176,7 @@ fn idle_comment_fields_are_dropped_on_leave_and_all_on_workspace_close(cx: &mut 
 #[gpui::test]
 fn without_a_connection_a_comment_and_a_new_task_say_so_and_keep_the_text(cx: &mut TestAppContext) {
     testing::window(cx, false).update(cx, |this, cx| {
-        let task = Event::Task(TaskUpdate::Changed(sample_task()));
-        testing::tell(this, vec![task], cx);
-        this.open_task("w", "WS-1", cx);
+        open_sample_task(this, cx);
         let comment = this.tasks_ui.open_comment().unwrap().field.clone();
         comment.update(cx, |field, cx| field.replace("keep me", cx));
         testing::tell(this, vec![Event::Disconnected("lost".into())], cx);
@@ -184,6 +188,25 @@ fn without_a_connection_a_comment_and_a_new_task_say_so_and_keep_the_text(cx: &m
         open_and_fill_task(this, cx);
         this.submit_new_task(false, cx);
         assert!(this.state.problem().is_some() && this.tasks_ui.form.is_some());
+    });
+}
+
+#[gpui::test]
+fn a_new_connection_reads_the_open_task_again(cx: &mut TestAppContext) {
+    testing::window(cx, false).update(cx, |this, cx| {
+        open_sample_task(this, cx);
+        this.sent.clear();
+        let snapshot = soyeht_client::Snapshot {
+            workspaces: this.state.workspaces().to_vec(),
+            tasks: vec![serde_json::to_value(sample_task()).unwrap()],
+            ..soyeht_client::Snapshot::default()
+        };
+        testing::tell(this, vec![Event::Connected(snapshot)], cx);
+        let read = |command: &Command| {
+            matches!(command, Command::LoadTask { workspace_id, task_id }
+                if workspace_id == "w" && task_id == "WS-1")
+        };
+        assert_eq!(this.sent.iter().filter(|sent| read(sent)).count(), 1);
     });
 }
 
