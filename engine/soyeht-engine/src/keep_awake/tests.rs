@@ -477,29 +477,53 @@ fn what_a_pass_leaves_is_told_in_the_words_of_the_protocol() {
 /// The lock after the requests finish their steps in every order the server can run them.
 #[test]
 fn two_requests_that_finish_in_the_other_order_leave_the_lock_as_the_newest_wanted() {
-    for (port_first, apply_first) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-        let mut rig = Rig::new();
-        let on = rig.begin(true);
-        let off = rig.begin(false);
-        // Which of the two reaches the port first, and which answers first.
-        let (on_apply, off_apply) = if port_first == 0 {
-            let first = (on.work)();
-            (first, (off.work)())
-        } else {
-            let second = (off.work)();
-            ((on.work)(), second)
-        };
-        if apply_first == 0 {
-            on_apply(&mut rig.core).unwrap();
-            off_apply(&mut rig.core).unwrap();
-        } else {
-            off_apply(&mut rig.core).unwrap();
-            on_apply(&mut rig.core).unwrap();
+    for newest in [false, true] {
+        for (port_first, apply_first) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            let mut rig = Rig::new();
+            rig.told_of_state();
+            let first = rig.begin(!newest);
+            let second = rig.begin(newest);
+            // Which of the two reaches the port first, and which answers first.
+            let (first_apply, second_apply) = if port_first == 0 {
+                let first_done = (first.work)();
+                (first_done, (second.work)())
+            } else {
+                let second_done = (second.work)();
+                ((first.work)(), second_done)
+            };
+            if apply_first == 0 {
+                first_apply(&mut rig.core).unwrap();
+                second_apply(&mut rig.core).unwrap();
+            } else {
+                second_apply(&mut rig.core).unwrap();
+                first_apply(&mut rig.core).unwrap();
+            }
+            let expected = if newest {
+                PowerState::Held
+            } else {
+                PowerState::Off
+            };
+            assert_eq!(rig.setting(), newest, "{newest} {port_first} {apply_first}");
+            assert_eq!(rig.held(), newest, "{newest} {port_first} {apply_first}");
+            let status = rig.status();
+            assert_eq!((status.keep_awake, status.state), (newest, expected));
+            assert_eq!(rig.told_of_state(), usize::from(newest));
         }
-        assert!(!rig.setting(), "port {port_first}, apply {apply_first}");
-        assert!(!rig.held(), "port {port_first}, apply {apply_first}");
-        let status = rig.status();
-        assert_eq!((status.keep_awake, status.state), (false, PowerState::Off));
+        // The overtaken pass finishing before the newer pass reaches the port must not kill it,
+        // and still wakes the watch in case the newer pass fails.
+        let mut rig = Rig::new();
+        let first = rig.begin(!newest);
+        let second = rig.begin(newest);
+        (first.work)()(&mut rig.core).unwrap();
+        let wake = Arc::clone(&rig.core.host.power.wake);
+        assert!(runtime().block_on(async {
+            tokio::time::timeout(Duration::from_millis(5), wake.notified())
+                .await
+                .is_ok()
+        }));
+        (second.work)()(&mut rig.core).unwrap();
+        assert_eq!(rig.held(), newest);
+        assert_eq!(rig.status().keep_awake, newest);
     }
 }
 
@@ -585,10 +609,8 @@ fn a_pass_of_the_watch_between_a_request_and_its_turn_does_not_undo_the_request(
         let found = pass(&turn, planned, floor).unwrap().unwrap();
         let apply = (request.work)();
         apply(&mut rig.core).unwrap();
-        // The request's own pass was overtaken, so it woke the watch, and the pass the watch
-        // made is no longer the newest: the next round of the watch records what is so.
-        assert_eq!(record(&mut rig.core, &found).unwrap(), Recorded::Dropped);
-        rig.watch_once();
+        // The request's own pass was overtaken without invalidating the watch's newer pass.
+        assert_eq!(record(&mut rig.core, &found).unwrap(), Recorded::Done);
         assert_eq!(rig.setting(), wish);
         assert_eq!(rig.held(), wish);
         assert_eq!(rig.status().keep_awake, wish);
