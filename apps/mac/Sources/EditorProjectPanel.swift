@@ -63,6 +63,9 @@ struct EditorProjectPanel: View {
       guard let path else { return }
       Task { await client.revealProjectEntry(workspaceId, path: path) }
     }
+    .onChange(of: nameHasNoRow) { _, gone in
+      if gone { editing = nil }
+    }
     .questionSheet(
       confirmDelete.map { .deletingEntry(name: fileName($0), about: $0) }
     ) { answer in
@@ -203,8 +206,20 @@ struct EditorProjectPanel: View {
     }
   }
 
+  /// The row the name is typed at went away. Folders that are being read again may still bring it.
+  private var nameHasNoRow: Bool {
+    guard let editing, tree.directoriesToLoad.isEmpty else { return false }
+    return switch editing {
+    case .create(let parent, _): !tree.hasEditRow(path: parent, creating: true)
+    case .rename(let path): !tree.hasEditRow(path: path, creating: false)
+    }
+  }
+
   private func beginCreate(_ kind: ProjectEntryKind, in directory: String? = nil) {
-    let parent = directory ?? tree.creationDirectory
+    let wanted = directory ?? tree.creationDirectory
+    // The selected file may be in a folder that is not shown.
+    let parent =
+      tree.hasEditRow(path: wanted, creating: true) ? wanted : EditorProjectTree.root
     draftName = ""
     editing = .create(parent: parent, kind: kind)
     if parent != EditorProjectTree.root {
