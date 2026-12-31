@@ -9,7 +9,7 @@ const FIRST: &str = "The pane of this task could not start: Harness is not confi
 const LAST: &str = "returned: its pane could not start: Harness is not configured";
 
 /// The harness of the panes of `core_with_claimed_tasks`, with a program that is there.
-fn install_harness(directory: &Path) {
+pub(super) fn install_harness(directory: &Path) {
     let program = std::env::current_exe().unwrap();
     let entry = json!([{"id":"test","name":"Test","command":program,"args":[],"version":"1"}]);
     std::fs::write(directory.join("harnesses.json"), entry.to_string()).unwrap();

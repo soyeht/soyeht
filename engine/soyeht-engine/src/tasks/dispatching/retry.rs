@@ -22,7 +22,7 @@ use serde_json::json;
 use soyeht_protocol::{RpcError, Task};
 use soyeht_store::tasks::DispatchCheckpoint;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     sync::{Arc, Mutex},
 };
 use uuid::Uuid;
@@ -39,6 +39,8 @@ pub(crate) struct DispatchRetries {
     pub(super) lost: BTreeMap<String, u32>,
     /// Worktree jobs running off the Core lock, by workspace, task and attempt.
     in_flight: BTreeMap<(String, String, u32), WorktreeOutcome>,
+    /// Worktree cleanups running off the Core lock, by workspace and task.
+    cleaning: BTreeSet<(String, String)>,
 }
 
 /// A dispatch that waits to try again: which step, for which claim of its task, and the last failure.
@@ -100,6 +102,19 @@ impl DispatchRetries {
 
     pub(super) fn clear_in_flight(&mut self, task: &Task) {
         self.in_flight.remove(&attempt_key(task));
+    }
+
+    pub(in crate::tasks) fn begin_clean(&mut self, workspace: &str, task_id: &str) {
+        self.cleaning.insert((workspace.into(), task_id.into()));
+    }
+
+    pub(in crate::tasks) fn end_clean(&mut self, workspace: &str, task_id: &str) {
+        self.cleaning.remove(&(workspace.into(), task_id.into()));
+    }
+
+    pub(in crate::tasks) fn is_cleaning(&self, workspace: &str, task_id: &str) -> bool {
+        self.cleaning
+            .contains(&(workspace.to_owned(), task_id.to_owned()))
     }
 
     /// One more task that `pane` lost; how many in a row that makes.
