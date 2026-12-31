@@ -43,12 +43,9 @@ pub fn leave_paired(directory: &Path, within: Duration) {
     if gone.is_empty() {
         return;
     }
-    let kept: Vec<Saved> = loaded
-        .machines
-        .into_iter()
-        .filter(|record| !gone.contains(&record.id))
-        .collect();
-    if let Err(error) = Saved::store(directory, &kept, &loaded.foreign) {
+    if let Err(error) = Saved::edit(directory, None, |machines| {
+        machines.retain(|record| !gone.contains(&record.id));
+    }) {
         log::failure("desktop.machines_not_left", &error);
     }
 }

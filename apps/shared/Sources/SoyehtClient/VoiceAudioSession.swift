@@ -33,6 +33,8 @@ import SoyehtVoice
   private var waiters: [CheckedContinuation<Void, Never>] = []
   /// Counts the engines asked for, so the change of one that was let go of is not the next one's.
   private var opens = 0
+  /// Why the start that is under way can not go on.
+  private var startFailure: VoiceAudioError?
   private var loopStarting = false
   /// The captures joined that the loop did not start, by their token, held weakly: one that is
   /// dropped is gone, and does not keep the loop deaf.
@@ -97,6 +99,7 @@ import SoyehtVoice
     // The system would refuse this start, and the dictation that it takes the microphone from.
     guard !line.isHeld else { throw VoiceAudioError.noInput }
     let resampler = try AudioResampler(sampleRate: Double(VoiceFrames.sampleRate))
+    startFailure = nil
     // From here the microphone is this session's, though the system has yet to open it: a dictation
     // that starts now joins, and one that holds the device on an engine of its own is moved. Both
     // are handed back when the start fails.
@@ -112,9 +115,9 @@ import SoyehtVoice
     } catch {
       // `stop`, or another start, may have let go of everything already.
       if conversation === opening { tearDown() }
-      throw error
+      throw startFailure ?? error
     }
-    guard conversation === opening else { throw CancellationError() }
+    guard conversation === opening else { throw startFailure ?? CancellationError() }
     running = true
     observe(Self.systemNotifications)
     settle()
@@ -170,6 +173,7 @@ import SoyehtVoice
     for observer in observers { NotificationCenter.default.removeObserver(observer) }
     observers = []
     stopPlayback()
+    opens += 1
     conversation?.close()
     conversation = nil
     #if os(iOS)
@@ -190,11 +194,14 @@ import SoyehtVoice
     settle()
   }
 
-  /// The audio stopped under the loop: tell it why, once.
+  /// The audio stopped under the loop: tell it why, once. A start that is still under way throws
+  /// the reason instead.
   private func fail(_ reason: String) {
-    guard running else { return }
+    guard running || conversation != nil else { return }
+    let started = running
+    if !started { startFailure = VoiceAudioError.busy(reason) }
     tearDown()
-    onFailure?(reason)
+    if started { onFailure?(reason) }
   }
 
   private func observe(_ names: [Notification.Name]) {
@@ -207,7 +214,7 @@ import SoyehtVoice
     }
   }
 
-  nonisolated private static let deviceChanged =
+  nonisolated static let deviceChanged =
     "The audio device changed. Start the conversation again."
 
   /// What a system audio notification means for the loop: nil when it changes nothing. These have to

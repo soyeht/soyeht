@@ -165,9 +165,8 @@ impl Registry {
         if let Route::Paired { credential } = &record.route {
             record.engine_id = Some(credential.engine_id().to_owned());
         }
-        let mut saved: Vec<Saved> = self.saved().cloned().collect();
-        saved.push(record.clone());
-        if !self.persist_list(&saved) {
+        let added = record.clone();
+        if !self.edit_saved(|machines| machines.push(added)) {
             return false;
         }
         self.push(record);
@@ -183,12 +182,9 @@ impl Registry {
         {
             return true;
         }
-        let saved: Vec<Saved> = self
-            .saved()
-            .filter(|record| &record.id != id)
-            .cloned()
-            .collect();
-        if !self.is_replay() && !self.persist_list(&saved) {
+        if !self.is_replay()
+            && !self.edit_saved(|machines| machines.retain(|record| &record.id != id))
+        {
             return false;
         }
         self.members
@@ -242,7 +238,7 @@ impl Registry {
         let displaced = clashing.iter().map(|other| other.id.clone()).collect();
         let recorded = self.members[position].record(answered, order).is_some();
         if !recorded && self.members[position].saved.is_some() {
-            self.persist();
+            self.edit_saved(|machines| set_engine_id(machines, id, answered));
         }
         Verdict {
             admission: Admission::Admit,
@@ -270,17 +266,7 @@ impl Registry {
         if self.others_on(id, answered).next().is_some() {
             return Err(ConfirmError::SameEngine);
         }
-        let saved: Vec<Saved> = self
-            .saved()
-            .cloned()
-            .map(|mut record| {
-                if &record.id == id {
-                    record.engine_id = Some(answered.to_owned());
-                }
-                record
-            })
-            .collect();
-        if !self.is_replay() && !self.persist_list(&saved) {
+        if !self.is_replay() && !self.edit_saved(|machines| set_engine_id(machines, id, answered)) {
             return Err(ConfirmError::NotSaved);
         }
         let order = self.take_order();
@@ -307,24 +293,26 @@ impl Registry {
         self.directory.as_os_str().is_empty()
     }
 
-    /// Writes the machines, and says whether they are written.
-    fn persist(&self) -> bool {
-        let saved: Vec<Saved> = self.saved().cloned().collect();
-        self.persist_list(&saved)
-    }
-
-    fn persist_list(&self, saved: &[Saved]) -> bool {
+    /// Applies one change to the saved list on disk, and says whether it was written.
+    fn edit_saved(&self, change: impl FnOnce(&mut Vec<Saved>)) -> bool {
         if !self.intact {
             // The file held something this version could not read at all; the machines of this
             // session are not written over it.
             soyeht_platform::log::event("desktop.machines_not_saved", &[]);
             return false;
         }
-        if let Err(error) = Saved::store(&self.directory, saved, &self.foreign) {
+        let saved: Vec<Saved> = self.saved().cloned().collect();
+        if let Err(error) = Saved::edit(&self.directory, Some((&saved, &self.foreign)), change) {
             soyeht_platform::log::failure("desktop.machines_unsaved", &error);
             return false;
         }
         true
+    }
+}
+
+fn set_engine_id(machines: &mut [Saved], id: &MachineId, engine_id: &str) {
+    if let Some(record) = machines.iter_mut().find(|record| &record.id == id) {
+        record.engine_id = Some(engine_id.to_owned());
     }
 }
 

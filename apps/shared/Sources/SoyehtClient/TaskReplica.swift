@@ -28,7 +28,11 @@ extension EngineClient {
     _ sections: [String: [JsonValue]], panes: [Pane]
   ) throws {
     tasks = try (sections["tasks"] ?? []).map { try $0.decoded(TaskRecord.self) }
-    syncTaskDetails()
+    taskDetails.removeAll()
+    if let open = openTask, tasks.contains(where: { TaskKey($0) == open }) {
+      scheduleTaskRefresh(
+        workspaceId: open.workspaceId, taskId: open.taskId, requireConnected: false)
+    }
 
     let paneWorkspaces = Dictionary(uniqueKeysWithValues: panes.map { ($0.paneId, $0.workspaceId) })
     var attention: [String: [AttentionItem]] = [:]
@@ -272,8 +276,12 @@ extension EngineClient {
     }
   }
 
-  private func scheduleTaskRefresh(workspaceId: String, taskId: String) {
-    guard connected, !closedWorkspaceIds.contains(workspaceId) else { return }
+  private func scheduleTaskRefresh(
+    workspaceId: String, taskId: String, requireConnected: Bool = true
+  ) {
+    guard !requireConnected || connected, !closedWorkspaceIds.contains(workspaceId) else {
+      return
+    }
     let key = TaskKey(workspaceId: workspaceId, taskId: taskId)
     performUnrequested(kind: "task_refresh", key: key.text) {
       try await self.loadTask(workspaceId: workspaceId, taskId: taskId)
@@ -284,8 +292,7 @@ extension EngineClient {
     let result = try await request(
       .taskShow, .encoded(TaskShowParams(workspaceId: workspaceId, taskId: taskId))
     ).decoded(TaskShowResult.self)
-    guard !closedWorkspaceIds.contains(result.task.workspaceId) else { return }
-    upsertTask(result.task)
+    guard upsertTask(result.task) else { return }
     taskDetails[TaskKey(result.task)] = result
   }
 
@@ -308,11 +315,11 @@ extension EngineClient {
     syncTaskDetails(in: workspaceId)
   }
 
-  private func syncTaskDetails(in workspaceId: String? = nil) {
-    let scoped = workspaceId.map { id in tasks.filter { $0.workspaceId == id } } ?? tasks
+  private func syncTaskDetails(in workspaceId: String) {
     let byKey = Dictionary(
-      scoped.map { (TaskKey($0), $0) }, uniquingKeysWith: { _, latest in latest })
-    for key in taskDetails.keys where workspaceId == nil || key.workspaceId == workspaceId {
+      tasks.filter { $0.workspaceId == workspaceId }.map { (TaskKey($0), $0) },
+      uniquingKeysWith: { _, latest in latest })
+    for key in taskDetails.keys where key.workspaceId == workspaceId {
       if let updated = byKey[key] {
         taskDetails[key]?.task = updated
       } else {
@@ -321,15 +328,22 @@ extension EngineClient {
     }
   }
 
-  func upsertTask(_ task: TaskRecord) {
-    guard !closedWorkspaceIds.contains(task.workspaceId) else { return }
+  @discardableResult
+  func upsertTask(_ task: TaskRecord) -> Bool {
+    guard !closedWorkspaceIds.contains(task.workspaceId) else { return false }
     let key = TaskKey(task)
+    if let existing = tasks.first(where: { TaskKey($0) == key }),
+      task.version < existing.version
+    {
+      return false
+    }
     tasks.removeAll { TaskKey($0) == key }
     tasks.append(task)
     if var detail = taskDetails[key] {
       detail.task = task
       taskDetails[key] = detail
     }
+    return true
   }
 
   private func updateTask(_ key: TaskKey, change: (inout TaskRecord) -> Void) {

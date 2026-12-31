@@ -292,6 +292,24 @@
       ]
     },
     {
+      "name": "a keycap emoji before a path is not part of it",
+      "text": "1\uFE0F\u20E3src/main.rs:10 1\u20E3docs/a.md:2",
+      "references": [
+        {
+          "label": "src/main.rs:10",
+          "path": "src/main.rs",
+          "line": 9,
+          "column": null
+        },
+        {
+          "label": "docs/a.md:2",
+          "path": "docs/a.md",
+          "line": 1,
+          "column": null
+        }
+      ]
+    },
+    {
       "name": "unspaced Chinese and Japanese words before a path do not swallow it",
       "text": "查看src/main.rs:10 エラーはdocs/relatório.md:5です 参考README.md:18 見る./a.rs:3 打开src/日本/a.rs:3",
       "references": [

@@ -176,6 +176,8 @@ extension Requests {
 /// A connected client holding terminal panes `a`, `b` and `c`, whose engine answers every request.
 @MainActor private func client(selected: String? = nil) throws -> (EngineClient, Requests) {
   let client = EngineClient(socket: "/tmp/terminal-presenters.sock")
+  // A busy machine takes longer than the real limit between two steps of a test.
+  client.replayGate = TerminalReplayGate(timeout: .seconds(600))
   for (index, id) in ["a", "b", "c"].enumerated() {
     try client.applyPaneCreated(
       PaneCreatedEvent(
@@ -476,15 +478,20 @@ func aConnectionToAnEngineWithNoPaneSettlesAndAsksForNothing(everyTerminal: Bool
 }
 
 /// Subscribes `paneId` by installing its stream and delivering `output`, optionally ending the
-/// replay at once.
+/// replay at once or holding the first subscribe request on `holdFirst`.
 @MainActor private func stubTerminalSubscribe(
-  _ client: EngineClient, output: String, endsReplay: Bool = true
+  _ client: EngineClient, output: String, endsReplay: Bool = true, holdFirst: HeldGate? = nil
 ) -> Requests {
   let requests = Requests()
+  var gate = holdFirst
   client.requestStub = { [unowned client] method, params in
     let paneId = params["paneId"].string ?? ""
     requests.log.append("\(method.rawValue) \(paneId)")
     if method == .paneStreamSubscribe {
+      if let held = gate {
+        gate = nil
+        await held.wait()
+      }
       try installStream(client, paneId)
       client.deliverTerminalOutput(to: paneId, bytes: Data(output.utf8), reset: false)
       if endsReplay { client.replayGate.replayEnded(paneId) }
@@ -623,4 +630,71 @@ func aConnectionToAnEngineWithNoPaneSettlesAndAsksForNothing(everyTerminal: Bool
   client.redrawTerminal("a")
   try await waitUntil { requests.log.count == 2 }
   #expect(requests.log == ["pane.resize a", "pane.stream.subscribe a"])
+}
+
+/// A first subscribe of "a" whose request is on its way until the gate opens.
+@MainActor private func subscribeHeld(
+  _ client: EngineClient
+) async throws -> (Task<Void, any Error>, HeldGate, Requests) {
+  let held = HeldGate()
+  let requests = stubTerminalSubscribe(
+    client, output: "PROMPT> ", endsReplay: false, holdFirst: held)
+  let first = Task { try await client.subscribe("a") }
+  try await waitUntil { requests.log == ["pane.stream.subscribe a"] }
+  return (first, held, requests)
+}
+
+@MainActor @Test func leavingAndReenteringDuringSubscribeKeepsTheGateAndNewFlight() async throws {
+  let (client, _) = try client(selected: "a")
+  let old = NSObject()
+  let replacement = NSObject()
+  defer { withExtendedLifetime((old, replacement)) {} }
+  client.claimTerminalOutput(paneId: "a", owner: old) { _, _ in }
+  let (first, firstSubscribe, requests) = try await subscribeHeld(client)
+
+  try await client.unsubscribeAfterSelecting(from: "a")
+  #expect(client.terminalSubscriptionsInFlight["a"] == nil)
+
+  let second = Task { try await client.subscribe("a") }
+  try await waitUntil { client.terminalSubscriptionsInFlight["a"] == false }
+
+  await firstSubscribe.open()
+  await settle()
+  // The first replay has not ended yet, so the second subscribe waits for its turn.
+  #expect(requests.log.filter { $0 == "pane.stream.subscribe a" }.count == 1)
+
+  client.replayGate.replayEnded("a")
+  try await first.value
+  try await waitUntil { requests.log.filter { $0 == "pane.stream.subscribe a" }.count == 2 }
+  #expect(client.terminalSubscriptionsInFlight["a"] == false)
+
+  client.claimTerminalOutput(paneId: "a", owner: replacement) { _, _ in }
+  #expect(client.terminalsWithDroppedOutput.contains("a"))
+  client.refreshTerminal()
+  try await waitUntil { client.terminalSubscriptionsInFlight["a"] == true }
+  #expect(requests.log.filter { $0 == "pane.stream.subscribe a" }.count == 2)
+
+  client.replayGate.replayEnded("a")
+  try await waitUntil { requests.log.filter { $0 == "pane.stream.subscribe a" }.count == 3 }
+  client.replayGate.replayEnded("a")
+  try await second.value
+  #expect(client.terminalSubscriptionsInFlight["a"] == nil)
+  #expect(client.replayGate.isIdle)
+}
+
+@MainActor @Test func discardingATerminalCancelsAnActiveWaitWithoutPoisoningTheNextReplay()
+  async throws
+{
+  let (client, _) = try client(selected: "a")
+  let (first, firstSubscribe, requests) = try await subscribeHeld(client)
+  // Discarding before `awaitReplayEnd` does not poison `ended`.
+  client.discardTerminalPane("a")
+  await firstSubscribe.open()
+  await settle()
+  #expect(!client.replayGate.isIdle)
+
+  // Discarding while waiting in `awaitReplayEnd` stops the wait immediately.
+  client.discardTerminalPane("a")
+  try await first.value
+  #expect(client.replayGate.isIdle)
 }

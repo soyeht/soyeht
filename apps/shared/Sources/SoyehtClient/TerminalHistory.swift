@@ -27,6 +27,7 @@ struct TerminalHistory {
   struct Stretch {
     var grid: TerminalGrid
     var bytes: Data
+    var isReplay = true
   }
 
   private var held: [Stretch] = []
@@ -39,6 +40,9 @@ struct TerminalHistory {
   /// Keeps `bytes` when they belong to a replay that waits, or come after it. False when they do not.
   mutating func hold(_ bytes: Data) -> Bool {
     guard !held.isEmpty else { return false }
+    if isWhole, held[held.count - 1].isReplay {
+      begin(held[held.count - 1].grid, isReplay: false)
+    }
     held[held.count - 1].bytes.append(bytes)
     return true
   }
@@ -48,23 +52,24 @@ struct TerminalHistory {
   mutating func written(_ size: TerminalOutputSize, view: TerminalGrid) {
     switch size {
     case .replayed(let grid):
-      if !held.isEmpty || grid != view { begin(grid) }
+      if !held.isEmpty || grid != view { begin(grid, isReplay: true) }
       isWhole = false
     case .replayOver: isWhole = true
     // Output that is drawn as it comes is drawn at the size of the view.
-    case .live(let grid): if !held.isEmpty { begin(grid) }
+    case .live(let grid): if !held.isEmpty { begin(grid, isReplay: false) }
     }
   }
 
   /// Output of `grid` follows. A size nothing was written at is dropped, and past the sizes a replay
   /// may have the oldest output takes the size of the output after it, as in the engine: each size
   /// costs a layout of all that is drawn so far.
-  private mutating func begin(_ grid: TerminalGrid) {
+  private mutating func begin(_ grid: TerminalGrid, isReplay: Bool) {
     if held.last?.bytes.isEmpty == true { held.removeLast() }
-    held.append(Stretch(grid: grid, bytes: Data()))
+    held.append(Stretch(grid: grid, bytes: Data(), isReplay: isReplay))
     if held.count > ProtocolLimits.terminalSizes {
       let oldest = held.removeFirst()
       held[0].bytes = oldest.bytes + held[0].bytes
+      held[0].isReplay = held[0].isReplay || oldest.isReplay
     }
   }
 
@@ -77,12 +82,12 @@ struct TerminalHistory {
 
   /// Draws `stretches` on `terminal`, each at its size, and gives it the size it had.
   @MainActor fileprivate static func draw(
-    _ stretches: [Stretch], on terminal: Terminal, feed: (Data) -> Void
+    _ stretches: [Stretch], on terminal: Terminal, feed: (Stretch) -> Void
   ) {
     let (cols, rows) = (terminal.cols, terminal.rows)
     for stretch in stretches {
       terminal.resize(cols: stretch.grid.cols, rows: stretch.grid.rows)
-      feed(stretch.bytes)
+      feed(stretch)
     }
     terminal.resize(cols: cols, rows: rows)
   }
@@ -99,6 +104,8 @@ struct TerminalHistory {
   }
   /// The view is being fed a replay, at sizes that are not its own.
   private(set) var isDrawing = false
+  /// The view is being fed the replayed stretches of a waiting history.
+  private(set) var isDrawingReplay = false
   private var history = TerminalHistory()
   private var hasAskedForTurn = false
   private weak var view: TerminalView?
@@ -140,9 +147,13 @@ struct TerminalHistory {
     guard let view, !stretches.isEmpty else { return }
     beforeDrawing()
     isDrawing = true
-    defer { isDrawing = false }
-    TerminalHistory.draw(stretches, on: view.getTerminal()) {
-      view.feed(byteArray: Array($0)[...])
+    defer {
+      isDrawing = false
+      isDrawingReplay = false
+    }
+    TerminalHistory.draw(stretches, on: view.getTerminal()) { stretch in
+      isDrawingReplay = stretch.isReplay
+      view.feed(byteArray: Array(stretch.bytes)[...])
     }
   }
 }

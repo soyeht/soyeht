@@ -48,6 +48,50 @@ extension PartlessMachine {
   func preparedManifest(moveId: String) -> MoveManifest? { nil }
 }
 
+private final class ScriptedMachine: PartlessMachine {
+  let handler: @Sendable (RequestMethod, JsonValue) async throws -> JsonValue
+  init(_ handler: @escaping @Sendable (RequestMethod, JsonValue) async throws -> JsonValue) {
+    self.handler = handler
+  }
+  func call(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
+    try await handler(method, params)
+  }
+  func nextUpdate(moveId: String, within: Duration) async -> MoveUpdatedEvent? { nil }
+}
+
+private func customCarrier(
+  source: any MoveMachine, target: any MoveMachine, rig: MoveRig
+) -> MoveCarrier {
+  MoveCarrier(
+    source: MoveParty(machine: source, peer: MovePeer(engineId: "e-source", name: "laptop")),
+    target: MoveParty(machine: target, peer: MovePeer(engineId: "e-target", name: "server")),
+    time: MoveClock(world: rig.world)
+  ) { _ in }
+}
+
+private func nextIndex(_ counter: OSAllocatedUnfairLock<Int>) -> Int {
+  counter.withLock { count in
+    defer { count += 1 }
+    return count
+  }
+}
+
+private func expectMoved(
+  _ outcome: MoveOutcome, to paneId: String, sourceLocation: SourceLocation = #_sourceLocation
+) {
+  guard case .moved(let arrival) = outcome else {
+    Issue.record("expected moved, got \(outcome)", sourceLocation: sourceLocation)
+    return
+  }
+  #expect(arrival.paneId == paneId, sourceLocation: sourceLocation)
+}
+
+private func moveStatusJson(_ side: String, _ state: String, extra: String = "") -> JsonValue {
+  json(
+    "{\"moves\": [{\"moveId\": \"move-1\", \"side\": \"\(side)\","
+      + " \"state\": \"\(state)\"\(extra)}]}")
+}
+
 @Suite("The carrier's behaviour the vector cannot say")
 struct MoveBehaviourTests {
   @Test("no more parts are in flight than the policy allows, and that many are")
@@ -247,13 +291,7 @@ struct MoveBehaviourTests {
 
     let (rig, scenario) = try makeRig("{\"start\": {\"source\": \"committed\"}}")
     let target = RegressingTarget()
-    let carrier = MoveCarrier(
-      source: MoveParty(
-        machine: rig.source, peer: MovePeer(engineId: "e-source", name: "laptop")),
-      target: MoveParty(
-        machine: target, peer: MovePeer(engineId: "e-target", name: "server")),
-      time: MoveClock(world: rig.world)
-    ) { _ in }
+    let carrier = customCarrier(source: rig.source, target: target, rig: rig)
     let outcome = await carrier.finish(
       MoveControl(), moveId: "move-1", choice: moveChoice(scenario), decision: .finish)
     guard case .paused(.nowhere) = outcome else {
@@ -263,6 +301,88 @@ struct MoveBehaviourTests {
     let keys = target.keys.withLock { $0 }
     #expect(keys.count == 2, "expected one retry of move.start: \(keys)")
     #expect(keys[0] != keys[1], "second start must use a new key")
+  }
+
+  @Test("waitMaterialized finishes when another window starts or completes the move")
+  func waitMaterializedFinishesWhenAnotherWindowStarted() async throws {
+    for states in [["materializing", "started"], ["materializing", "starting", "started"]] {
+      let (rig, scenario) = try makeRig("{\"start\": {\"source\": \"prepared\"}}")
+      let polls = OSAllocatedUnfairLock(initialState: 0)
+      let target = ScriptedMachine { method, _ in
+        guard method == .moveStatus else { throw MoveMachineFailure.invalid("unexpected") }
+        let idx = nextIndex(polls)
+        guard idx < states.count else { throw MoveMachineFailure.invalid("looped") }
+        let extra = states[idx] == "started" ? ", \"paneId\": \"p-2\"" : ""
+        return moveStatusJson("target", states[idx], extra: extra)
+      }
+      let outcome = await customCarrier(source: rig.source, target: target, rig: rig).finish(
+        MoveControl(), moveId: "move-1", choice: moveChoice(scenario), decision: .finish)
+      expectMoved(outcome, to: "p-2")
+    }
+  }
+
+  @Test("cancel during waitMaterialized reports moved when another window already started it")
+  func cancelDuringWaitMaterializedFinishesIfStarted() async throws {
+    let (rig, scenario) = try makeRig()
+    let control = MoveControl()
+    let polls = OSAllocatedUnfairLock(initialState: 0)
+    let source = ScriptedMachine { method, _ in
+      switch method {
+      case .moveStatus: return moveStatusJson("source", "prepared")
+      case .moveCancel: throw MoveMachineFailure.invalid("already_moved")
+      default: throw MoveMachineFailure.invalid("unexpected")
+      }
+    }
+    let target = ScriptedMachine { method, _ in
+      switch method {
+      case .moveStatus:
+        let idx = nextIndex(polls)
+        if idx == 1 { control.cancel() }
+        let state = idx < 2 ? "materializing" : "started"
+        let extra = state == "started" ? ", \"paneId\": \"p-2\"" : ""
+        return moveStatusJson("target", state, extra: extra)
+      case .moveCancel: return json("{\"state\": \"started\"}")
+      default: throw MoveMachineFailure.invalid("unexpected")
+      }
+    }
+    let outcome = await customCarrier(source: source, target: target, rig: rig).finish(
+      control, moveId: "move-1", choice: moveChoice(scenario), decision: .finish)
+    expectMoved(outcome, to: "p-2")
+  }
+
+  @Test("waitPrepared finishes when another window commits and starts the move")
+  func waitPreparedFinishesWhenAnotherWindowCommitted() async throws {
+    let (rig, scenario) = try makeRig()
+    let sourcePolls = OSAllocatedUnfairLock(initialState: 0)
+    let source = ScriptedMachine { method, _ in
+      guard method == .moveStatus else { throw MoveMachineFailure.invalid("unexpected") }
+      let idx = nextIndex(sourcePolls)
+      guard idx < 3 else { throw MoveMachineFailure.invalid("looped") }
+      return moveStatusJson("source", idx == 0 ? "preparing" : "committed")
+    }
+    let targetPolls = OSAllocatedUnfairLock(initialState: 0)
+    let target = ScriptedMachine { method, _ in
+      guard method == .moveStatus else { throw MoveMachineFailure.invalid("unexpected") }
+      if nextIndex(targetPolls) == 0 { return json("{\"moves\": []}") }
+      return moveStatusJson("target", "started", extra: ", \"paneId\": \"p-3\"")
+    }
+    let outcome = await customCarrier(source: source, target: target, rig: rig).finish(
+      MoveControl(), moveId: "move-1", choice: moveChoice(scenario), decision: .finish)
+    expectMoved(outcome, to: "p-3")
+  }
+
+  @Test("move.start retries through pane_busy without reporting unreachable")
+  func startRetriesThroughPaneBusy() async throws {
+    let (rig, scenario) = try makeRig(
+      """
+      {"start": {"source": "committed", "target": "arrived"},
+       "faults": [{"on": "target move.start", "do": "busy", "times": 2}]}
+      """)
+    let told = Told()
+    let outcome = await act(moveCarrier(rig, report: told.callback), rig, scenario, "finish")
+    #expect(outcome["kind"].string == "moved")
+    #expect(calls(rig, containing: "target move.start") == 3)
+    #expect(!told.reports.withLock { $0 }.contains(.unreachable(.target)))
   }
 }
 
