@@ -200,7 +200,7 @@ fn run_git(probe: &Probe, command: Command) -> Result<Output> {
 pub(crate) fn process_error(error: soyeht_process::Error) -> Error {
     match error {
         soyeht_process::Error::GitUnavailable => Error::GitUnavailable,
-        soyeht_process::Error::GitTooOld { .. } => Error::GitUnavailable,
+        soyeht_process::Error::GitTooOld { found } => Error::GitTooOld { found },
         soyeht_process::Error::Spawn { .. } | soyeht_process::Error::UnderLock { .. } => {
             Error::CommandUnavailable
         }
@@ -314,5 +314,19 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
         assert!(blame.unwrap().contains("\tone\n"));
         assert!(!ran, "the filter program must not run");
+    }
+
+    #[test]
+    fn git_too_old_is_kept_distinct_from_git_unavailable() {
+        let found = "git version 2.25.0".to_owned();
+        let input = soyeht_process::Error::GitTooOld {
+            found: found.clone(),
+        };
+        let error = process_error(input);
+        assert_eq!(error, Error::GitTooOld { found });
+        let message = error.to_string();
+        assert!(message.contains("2.31"), "{message}");
+        assert!(message.contains("git version 2.25.0"), "{message}");
+        assert!(!message.contains("did not start it"), "{message}");
     }
 }

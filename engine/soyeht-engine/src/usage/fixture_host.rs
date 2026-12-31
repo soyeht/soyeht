@@ -66,7 +66,7 @@ impl Host for FixtureHost {
         process::http(&self.fixture("http-source"), request)
     }
 
-    fn browser_cookies(&self, _domain: &str) -> CookieRead {
+    fn browser_cookies(&self, _domains: &[&str]) -> CookieRead {
         CookieRead::default()
     }
 

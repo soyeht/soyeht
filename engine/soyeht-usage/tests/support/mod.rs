@@ -31,7 +31,7 @@ pub enum Call {
     },
     /// A keychain read: the service and the account.
     Keychain(String, Option<String>),
-    Cookies(String),
+    Cookies(Vec<String>),
     OpencodeCredential {
         database: PathBuf,
         integration: String,
@@ -61,6 +61,7 @@ pub struct FakeHost {
     pub platform: Platform,
     pub env: Vec<(String, String)>,
     pub files: Vec<(PathBuf, FileRead)>,
+    pub late_files: Mutex<Vec<(PathBuf, FileRead)>>,
     pub keychain: SecretRead,
     pub cookies: Vec<(String, CookieJar)>,
     pub cookies_denied: bool,
@@ -84,6 +85,7 @@ impl FakeHost {
             platform,
             env: Vec::new(),
             files: Vec::new(),
+            late_files: Mutex::new(Vec::new()),
             keychain: SecretRead::Missing,
             cookies: Vec::new(),
             cookies_denied: false,
@@ -104,6 +106,13 @@ impl FakeHost {
             FileRead::Bytes(bytes.to_vec()),
         ));
         self
+    }
+
+    pub fn add_file(&self, relative: &str, bytes: &[u8]) {
+        self.late_files.lock().unwrap().push((
+            Path::new(HOME).join(relative),
+            FileRead::Bytes(bytes.to_vec()),
+        ));
     }
 
     pub fn respond(self, url: &str, status: u16, body: &[u8]) -> Self {
@@ -190,7 +199,12 @@ impl Host for FakeHost {
     }
 
     fn read_file(&self, path: &Path, _max_bytes: u64) -> FileRead {
-        self.files
+        if let Some((_, read)) = self.files.iter().find(|(candidate, _)| candidate == path) {
+            return read.clone();
+        }
+        self.late_files
+            .lock()
+            .unwrap()
             .iter()
             .find(|(candidate, _)| candidate == path)
             .map_or(FileRead::Missing, |(_, read)| read.clone())
@@ -226,14 +240,19 @@ impl Host for FakeHost {
             .map_or(HttpResult::TransportFailed, |(_, result)| result)
     }
 
-    fn browser_cookies(&self, domain: &str) -> CookieRead {
-        self.record(Call::Cookies(domain.to_owned()));
+    fn browser_cookies(&self, domains: &[&str]) -> CookieRead {
+        self.record(Call::Cookies(
+            domains.iter().map(|domain| (*domain).to_owned()).collect(),
+        ));
         CookieRead {
-            jars: self
-                .cookies
+            jars: domains
                 .iter()
-                .filter(|(candidate, _)| candidate == domain)
-                .map(|(_, jar)| jar.clone())
+                .flat_map(|domain| {
+                    self.cookies
+                        .iter()
+                        .filter(move |(candidate, _)| candidate == domain)
+                        .map(|(_, jar)| jar.clone())
+                })
                 .collect(),
             denied: self.cookies_denied,
         }

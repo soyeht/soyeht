@@ -127,16 +127,30 @@ impl Source for BrowserSource {
     }
 
     fn read(&self, host: &dyn Host, _context: ReadContext) -> Attempt {
-        let session = |jar: &CookieJar| {
-            SESSION_COOKIES
-                .iter()
-                .any(|name| jar.get(name).is_some())
-                .then(|| jar.header())
-        };
-        first_browser_session(host, &COOKIE_DOMAINS, session, |cookie| {
+        first_browser_session(host, &COOKIE_DOMAINS, browser_cookie, |cookie| {
             summary(host, cookie)
         })
     }
+}
+
+/// Whether `text` goes into a request as it is, without quoting.
+fn header_safe(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|b| (b.is_ascii_graphic() || b == b' ') && !matches!(b, b'"' | b'\\'))
+}
+
+/// The cookies of `jar` that a request can carry, when a session is among them.
+fn browser_cookie(jar: &CookieJar) -> Option<Secret> {
+    let mut usable = jar.clone();
+    usable.cookies.retain(|cookie| {
+        header_safe(&cookie.name) && cookie.value.is_usable() && header_safe(cookie.value.expose())
+    });
+    SESSION_COOKIES
+        .iter()
+        .any(|name| usable.get(name).is_some())
+        .then(|| usable.header())
 }
 
 /// `~/Library/Application Support/Cursor/...` on macOS; `$XDG_CONFIG_HOME/Cursor/...`, else
