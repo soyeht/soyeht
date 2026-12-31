@@ -105,9 +105,7 @@ impl Listing {
                     stderr,
                 }) => {
                     if status.success() {
-                        let mut step = self.read(&stdout);
-                        step.earlier |= self.limit < NEWEST_MESSAGES;
-                        return Ok(step);
+                        return Ok(self.read(&stdout));
                     }
                     return failed(&status.to_string(), &stderr);
                 }

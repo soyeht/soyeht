@@ -245,7 +245,8 @@ pub(super) fn run(
         Err(Failure::App(error, mut stayed)) => {
             stayed.insert(0, UNINSTALL_APP_LEFT.to_owned());
             failing(&stayed.join("\n\n"));
-            Err(error)
+            stayed.remove(0);
+            Err(Failure::App(error, stayed).into_error())
         }
     }
 }
@@ -280,25 +281,26 @@ fn say_end(
     failing: impl Fn(&str),
 ) {
     let mut stayed = stayed_of(value);
-    if value[LEFT_BEHIND].is_array() {
-        failing(&stayed.join("\n\n"));
-        return;
-    }
-    let (tone, title) = if stayed.is_empty() {
-        (Tone::Done, UNINSTALL_DONE_TITLE)
-    } else {
-        (Tone::Problem, UNINSTALL_FAILED_TITLE)
-    };
-    // A notification may vanish unread, so what stayed is kept in the log too.
-    let log_line =
-        (tone == Tone::Problem).then(|| format!("{UNINSTALL_LOG} {}", telling.log.display()));
+    let had_stayed = !stayed.is_empty();
     let warning = value["warning"].as_str();
     let app_kept = value["appKept"].as_str();
-    if stayed.is_empty() && (telling.handed || warning.is_some() || app_kept.is_some()) {
+    if !had_stayed && (telling.handed || warning.is_some() || app_kept.is_some()) {
         stayed.push(done(options).to_owned());
     }
     stayed.extend(warning.map(str::to_owned));
     stayed.extend(app_kept.map(str::to_owned));
+    if value[LEFT_BEHIND].is_array() {
+        failing(&stayed.join("\n\n"));
+        return;
+    }
+    let (tone, title) = if had_stayed {
+        (Tone::Problem, UNINSTALL_FAILED_TITLE)
+    } else {
+        (Tone::Done, UNINSTALL_DONE_TITLE)
+    };
+    // A notification may vanish unread, so what stayed is kept in the log too.
+    let log_line =
+        (tone == Tone::Problem).then(|| format!("{UNINSTALL_LOG} {}", telling.log.display()));
     // A run a window asked for that removed everything says nothing anyone needs.
     let read = stayed.is_empty()
         || match tell(tone, title, &stayed.join("\n\n"), log_line.as_deref()) {
