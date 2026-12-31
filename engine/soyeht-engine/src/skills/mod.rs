@@ -220,10 +220,12 @@ impl Core {
     /// Announces the skill folders that changed since the last call.
     pub(crate) fn advance_skills(&mut self) -> Result<()> {
         let now = self.now_ms();
-        let clients = &self.clients;
-        let roots = self
-            .skill_watches
-            .settled(now, |connection| clients.contains_key(connection));
+        let (clients, store) = (&self.clients, &self.store);
+        let roots = self.skill_watches.settled(
+            now,
+            |connection| clients.contains_key(connection),
+            |workspace_id| crate::model::workspace(store, workspace_id).is_ok(),
+        );
         // A folder that cannot be read holds back no other; the caller logs it.
         let mut unread = Ok(());
         for (workspace_id, root) in roots {
@@ -251,5 +253,60 @@ impl Core {
             }
         }
         unread
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        file_events::QUIET_MS,
+        ports::testing::FixedClock,
+        test_panes::{core_with_workspace, handshaken_connection, notifications},
+        test_paths::remove_after,
+    };
+    use std::sync::Arc;
+
+    #[test]
+    fn closing_a_workspace_stops_watching_its_skills_while_the_client_stays_connected() {
+        let (mut core, root) = core_with_workspace("workspace");
+        core.skill_watches.poll_only();
+        let (connection, mut received) = handshaken_connection(&mut core);
+        core.skills_request(
+            &connection,
+            method::SKILLS_LIST,
+            &json!({"workspaceId": "workspace"}),
+        )
+        .unwrap();
+        core.advance_skills().unwrap();
+        core.clock = Arc::new(FixedClock(1_000_000 + QUIET_MS));
+        core.advance_skills().unwrap();
+        assert!(core.skill_watches.next_due_ms().is_some());
+
+        let key = uuid::Uuid::new_v4().to_string();
+        core.workspace_request(
+            &connection,
+            method::WORKSPACE_CLOSE,
+            &json!({"workspaceId": "workspace", "idempotencyKey": key}),
+        )
+        .unwrap();
+        let _ = notifications(&mut received);
+        Store::new(home::workspace_store(&root))
+            .create("after-close", "Added after close.", "")
+            .unwrap();
+        core.clock = Arc::new(FixedClock(1_000_000 + 2_000));
+        core.advance_skills().unwrap();
+        core.clock = Arc::new(FixedClock(1_000_000 + 2_000 + QUIET_MS));
+        core.advance_skills().unwrap();
+
+        assert!(!core.skill_watches.record(Some("workspace"), &[]));
+        let events = notifications(&mut received);
+        assert!(
+            !events
+                .iter()
+                .any(|(method, _)| method == event::SKILLS_CHANGED),
+            "unexpected skills.changed for closed workspace: {events:?}"
+        );
+        remove_after(core, &root);
     }
 }
