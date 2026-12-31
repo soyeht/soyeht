@@ -104,6 +104,11 @@ import SoyehtProtocol
     if client?.avatarPackages.fetchFailed(for: avatarId) == true {
       return AvatarBuildText.fetchFailed
     }
+    if client?.avatarPackages.isLocal == false,
+      client?.avatars.avatar(avatarId)?.build?.state == AvatarPackageLibrary.ready
+    {
+      return AvatarBuildText.noPicture
+    }
     return client?.avatars.faceCaption(for: avatarId) ?? AvatarBuildText.noPicture
   }
 

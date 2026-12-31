@@ -361,3 +361,107 @@ pub(crate) fn active_prompt(id: &str) -> soyeht_protocol::PromptItem {
         agent_message: None,
     }
 }
+
+#[test]
+fn harness_switch_holds_move_prompts_until_it_ends() {
+    let mut state = state();
+    state.phase = Phase::Ready;
+    state.requested_options.clear();
+    state
+        .enqueue_identified(
+            "continuation:move:continue:1".into(),
+            "continue".into(),
+            PromptOrigin::Automatic,
+            "now".into(),
+        )
+        .unwrap();
+    state.harness_switch = Some(crate::agents::switching::tests::checkpoint(true));
+    for paused in [true, false] {
+        state.queue_paused = paused;
+        assert!(!state.move_prompt_waits());
+        assert!(!state.queued_work());
+        assert!(state.take_next(1, 1, false).unwrap().is_none());
+    }
+    state.queue_paused = true;
+    state.harness_switch = None;
+    assert!(state.move_prompt_waits());
+    assert!(state.queued_work());
+    let taken = state.take_next(1, 1, false).unwrap().unwrap();
+    assert_eq!(taken.prompt_id, "continuation:move:continue:1");
+    state.active = None;
+    assert!(state.take_next(2, 2, false).unwrap().is_none());
+}
+
+#[test]
+fn package_ahead_of_move_prompt_runs_while_paused_and_keeps_human_paused() {
+    let mut state = state();
+    state.phase = Phase::Ready;
+    state.requested_options.clear();
+    state.queue_paused = true;
+    state.draft_until_ms = 100;
+    state
+        .enqueue("human".into(), PromptOrigin::Human, "now".into())
+        .unwrap();
+    for id in ["continuation:move:continue:1", "continuation:pkg"] {
+        state
+            .enqueue_identified(id.into(), id.into(), PromptOrigin::Automatic, "now".into())
+            .unwrap();
+    }
+
+    for expected in ["continuation:pkg", "continuation:move:continue:1"] {
+        assert!(state.move_prompt_waits());
+        assert!(state.queued_work());
+        assert_eq!(state.held_until(1), Some(100));
+        assert!(state.take_next(1, 1, false).unwrap().is_none());
+        let taken = state.take_next(1, 200, false).unwrap().unwrap();
+        assert_eq!(taken.prompt_id, expected);
+        state.active = None;
+    }
+
+    assert!(!state.move_prompt_waits());
+    assert!(!state.queued_work());
+    assert_eq!(state.held_until(1), None);
+    assert!(state.take_next(2, 200, false).unwrap().is_none());
+
+    state
+        .enqueue_identified(
+            "continuation:alone".into(),
+            "pkg".into(),
+            PromptOrigin::Automatic,
+            "now".into(),
+        )
+        .unwrap();
+    assert!(!state.move_prompt_waits());
+    assert!(!state.queued_work());
+    assert!(state.take_next(3, 200, false).unwrap().is_none());
+}
+
+#[test]
+fn queue_page_always_returns_at_least_one_oversized_item() {
+    let mut state = state();
+    state.queue.push_back(PromptItem {
+        prompt_id: "huge".into(),
+        text: "a".repeat(limits::TRANSCRIPT_PAGE_BYTES),
+        origin: PromptOrigin::Human,
+        status: PromptStatus::Queued,
+        queued_at: "now".into(),
+        generation: None,
+        attachments: None,
+        agent_message: None,
+    });
+    state
+        .enqueue("next".into(), PromptOrigin::Human, "now".into())
+        .unwrap();
+
+    let first = state.queue_page(None, 64, 0).unwrap();
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].prompt_id, "huge");
+    assert!(first.next_cursor.is_some());
+
+    let second = state
+        .queue_page(first.next_cursor.as_deref(), 64, 0)
+        .unwrap();
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(second.items[0].text, "next");
+    assert!(second.next_cursor.is_none());
+}

@@ -158,7 +158,9 @@ struct EditorNativeViewport: NSViewRepresentable {
       if wasVimEnabled, !parent.vimEnabled { vim.reset() }
       wasVimEnabled = parent.vimEnabled
       publishVimState()
-      applyWrap()
+      let topBeforeWrap = owedTop ?? shownTop
+      let wrapped = applyWrap()
+      if wrapped { owedTop = topBeforeWrap }
       updating = true
       defer { updating = false }
       let content =
@@ -168,7 +170,13 @@ struct EditorNativeViewport: NSViewRepresentable {
       history.follow(page.file.fileId, in: parent.client)
       let drawing = caret.drawing(
         of: view.pageRead, isOnScreen: renderedContent == content && renderedTo == page.toLine)
-      if drawing == .keepsText { return }
+      if drawing == .keepsText {
+        if wrapped, let viewport = shownViewport {
+          updateVirtualGeometry(viewport)
+          settleTop()
+        }
+        return
+      }
       let viewport = placeWindow(page, content: content, diagnostics: view.diagnostics)
       viewportStart = viewport.fromLine
       pager.drew(page)
@@ -417,7 +425,9 @@ struct EditorNativeViewport: NSViewRepresentable {
       let head = EditorDisplayWindow.lines(page, from: top, to: current)
       let text = NSMutableAttributedString(
         attributedString: attributed(head, diagnostics: diagnostics))
-      text.append(NSAttributedString(string: "\n", attributes: baseAttributes(wraps: false)))
+      let newline = NSAttributedString(
+        string: "\n", attributes: baseAttributes(wraps: wrapLayout.columns != nil))
+      text.append(newline)
       EditorTextLayout.prepend(text, to: textView)
       measureWrap()
     }
@@ -522,7 +532,8 @@ struct EditorNativeViewport: NSViewRepresentable {
       } else if let next = EditorEditing.nextOccurrence(text: textView.string, ranges: selections) {
         selections.append(next)
       }
-      textView.selectedRanges = selections.map(NSValue.init(range:))
+      textView.selectedRanges = selections.sorted { $0.location < $1.location }.map(
+        NSValue.init(range:))
       selectionChanged()
     }
 
@@ -542,10 +553,10 @@ struct EditorNativeViewport: NSViewRepresentable {
       var selections = caret.away == nil ? selectedRanges : []
       let added = NSRange(location: offset, length: 0)
       guard !selections.contains(added) else { return }
-      history.caretWasPlaced()
       selections.append(added)
       textView.selectedRanges = selections.sorted { $0.location < $1.location }.map(
         NSValue.init(range:))
+      caretWasPlaced()
       selectionChanged()
     }
 
@@ -563,6 +574,11 @@ struct EditorNativeViewport: NSViewRepresentable {
       guard parent.vimEnabled else { return false }
       // An arrow is the text view's to move with while the caret is not on screen.
       if caret.away != nil, event.modifierFlags.contains(.function) { return false }
+      // Behind keys that wait, only they say what this one means.
+      if vim.isUndo(key), !history.holdsKeys, !caret.holdsKeys {
+        replayHistory(.undo)
+        return true
+      }
       // The whole press waits: in insert mode the machine leaves it to the text view.
       if waits(ranges, { coordinator, _ in coordinator.textView.keyDown(with: event) }) {
         return true

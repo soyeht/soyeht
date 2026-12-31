@@ -58,17 +58,19 @@ extension AvatarReplica {
   }
 
   /// Gives `workspaceId` the avatar and its settings, replacing the binding it had. The call names
-  /// the revision this client holds, so an older copy cannot overwrite a newer binding.
+  /// `baseRevision` (or the revision this client holds), so an older copy cannot overwrite a newer
+  /// binding.
   public func assign(
-    _ assignment: AvatarAssignment, through client: EngineClient
+    _ assignment: AvatarAssignment, baseRevision: String? = nil, through client: EngineClient
   ) async throws -> AvatarBinding {
-    let held = binding(for: assignment.workspaceId)
+    let revision =
+      baseRevision ?? binding(for: assignment.workspaceId)?.revision ?? AvatarAssignment.noRevision
     let params = AvatarAssignParams(
       workspaceId: assignment.workspaceId, avatarId: assignment.avatarId,
       harness: assignment.harness, model: assignment.model, effort: assignment.effort,
       hearing: assignment.hearing, voice: assignment.voice,
       persona: assignment.persona,
-      baseRevision: held?.revision ?? AvatarAssignment.noRevision,
+      baseRevision: revision,
       idempotencyKey: UUID().uuidString)
     let binding = try await client.mutation(.avatarAssign, params)
       .decoded(AvatarAssignResult.self).binding

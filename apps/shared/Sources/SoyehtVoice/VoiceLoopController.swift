@@ -85,7 +85,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   @ObservationIgnored private var synthesizer: any SpeechSynthesizing
   @ObservationIgnored private let frontEnd: VoiceFrontEnd
   @ObservationIgnored private let endOfTurn: any EndOfTurnDetecting
-  @ObservationIgnored private var options: VoiceLoopOptions
+  @ObservationIgnored package private(set) var options: VoiceLoopOptions
   @ObservationIgnored private let cleanup: Cleanup
 
   @ObservationIgnored private var machine: VoiceTurnMachine
@@ -278,11 +278,9 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     endOfTurnCheck?.cancel()
     endOfTurnCheck = nil
     cancelRecognition()
-    cutSpeaking()
-    sentences = []
-    held = nil
-    played = []
-    awaitingReply = false
+    dropReplies()
+    partialTranscript = ""
+    inputLevel = 0
     audio.stop()
   }
 
@@ -361,7 +359,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
       clock = frame.at
       inputLevel = frame.level
       // A non-streaming recognizer answers once on its own deadline; do not trip finalizeTimeoutMs.
-      if machine.phase == .finalizing, recognizer?.streamsPartials == false { continue }
+      if machine.awaitingFinal, recognizer?.streamsPartials == false { continue }
       // A dictation that shares the microphone is not the person talking to the avatar.
       send(.frame(probability: audio.foreignCaptureActive ? 0 : frame.probability))
     }

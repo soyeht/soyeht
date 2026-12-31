@@ -233,12 +233,17 @@ impl Core {
         self.editor.take_records()
     }
 
+    fn disk_job_active(&self, file_id: &str) -> bool {
+        self.background.is_active(&job_key(file_id))
+            || self.background.is_active(&close_key(file_id))
+    }
+
     /// When the tick must start the autosaves, disk checks and parses again. A file whose job runs
     /// is looked at when the job ends, which kicks the tick.
     pub(crate) fn editor_due(&self, next: &mut Next, now: i64) {
         let saves = !self.hooks.pause_editor_autosave();
         for (file_id, due) in self.editor.due_times(saves) {
-            if !self.background.is_active(&job_key(file_id)) {
+            if !self.disk_job_active(file_id) {
                 next.at_ms(now, due);
             }
         }
@@ -247,7 +252,7 @@ impl Core {
 
     fn start_disk_job(&mut self, file_id: &str, effect: Effect, now: i64) {
         let key = job_key(file_id);
-        if !self.background.accepts(&key) {
+        if !self.background.accepts(&key) || self.disk_job_active(file_id) {
             return;
         }
         let prepared = self.prepare_disk_job(file_id, effect);
@@ -485,15 +490,24 @@ impl Core {
             return Ok(());
         };
         // Not the key of the job that just ended: that one is released after this apply.
-        let key = close_key(file_id);
+        let key = if self.background.is_active(&job_key(file_id)) {
+            close_key(file_id)
+        } else {
+            job_key(file_id)
+        };
         self.background.run_alone(&key);
         let applied = file_id.to_owned();
+        let next_root = snapshot.workspace_root.clone();
         self.spawn_background(
             key,
             move || job.run(),
             move |core, result| {
                 let now = core.now_ms();
-                core.apply_disk_result(&applied, &snapshot, result?, now)
+                core.apply_disk_result(&applied, &snapshot, result?, now)?;
+                if !core.editor.is_open(&applied) {
+                    core.finish_closed_file(&applied, next_root)?;
+                }
+                Ok(())
             },
         )
     }
@@ -501,29 +515,28 @@ impl Core {
     fn judge(
         &mut self,
         snapshot: &Snapshot,
-        current: EditorFile,
+        mut current: EditorFile,
         result: DiskResult,
         now: i64,
     ) -> Result<()> {
+        if snapshot.basis != Basis::of(&current) {
+            if let DiskResult::Written(text) = result
+                && current.relative_path == snapshot.basis.relative_path
+                && !snapshot.basis.conflicted
+                && current.disk_revision == snapshot.basis.disk_revision.saturating_add(1)
+                && current.conflict_text.as_deref() == Some(&*text)
+            {
+                current.conflict_text = None;
+                return self.record_written(snapshot, text, current, now);
+            }
+            // The file moved on since the job ran (moved, reverted, reopened): what the job
+            // saw is no longer current, and the next attempt checks again.
+            return Ok(());
+        }
         match result {
             DiskResult::Unchanged => Ok(()),
-            DiskResult::Written(text) => {
-                if current.relative_path != snapshot.basis.relative_path {
-                    // Moved while the write ran. The requests that move a file wait for its
-                    // job, so this does not happen; the draft stays dirty and is saved again
-                    // at the new place, never marked as saved.
-                    return Ok(());
-                }
-                self.record_written(snapshot, text, current, now)
-            }
-            DiskResult::Changed(disk) => {
-                if snapshot.basis != Basis::of(&current) {
-                    // The file moved on since the job read it (a revert, a reopen): what the
-                    // job saw is no longer a change to judge, and the next attempt reads again.
-                    return Ok(());
-                }
-                self.apply_disk_change(current, disk, now)
-            }
+            DiskResult::Written(text) => self.record_written(snapshot, text, current, now),
+            DiskResult::Changed(disk) => self.apply_disk_change(current, disk, now),
         }
     }
 

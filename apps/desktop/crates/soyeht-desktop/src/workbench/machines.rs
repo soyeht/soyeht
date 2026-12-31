@@ -389,7 +389,7 @@ fn apply_from(
     }
     if events
         .iter()
-        .any(|event| matches!(event, Event::Connected(_)))
+        .any(|event| matches!(event, Event::Connected(_) | Event::Machine(_)))
     {
         hand_to_moves(window);
     }
