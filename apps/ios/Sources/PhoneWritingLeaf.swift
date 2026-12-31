@@ -96,7 +96,8 @@ struct PhoneWritingLeaf: View {
       if let writing, let file, let structure = writing.structure {
         PhoneWritingScenes(
           client: client, writing: writing, file: file, structure: structure,
-          accessibilityName: leaf.name)
+          accessibilityName: leaf.name,
+          onOpen: { onAction(.selectTab(leaf.identity, .document)) })
       } else {
         unavailableSheet("Scenes", systemImage: "list.number", kind: .scenes) {
           showingScenes = false
