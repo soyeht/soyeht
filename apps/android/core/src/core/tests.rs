@@ -189,17 +189,22 @@ fn a_device_that_is_accepted_again_is_no_longer_refused() {
     assert!(matches!(link(&replica), Link::Disconnected { .. }));
 }
 
+fn pair_attempt(core: &Core, attempt: u64, link: &str) -> Result<String, CoreError> {
+    core.pair(
+        attempt,
+        link.to_owned(),
+        "Phone".to_owned(),
+        Arc::new(Silent),
+    )
+}
+
 #[test]
 fn a_cancelled_pairing_is_told_as_cancelled() {
     let core = Core::new(Arc::new(Silent));
-    core.cancel_pairing();
+    core.cancel_pairing(0);
     // Nothing waits: the next pairing starts afresh and a bad link is still a bad link.
     assert!(matches!(
-        core.pair(
-            "not a link".to_owned(),
-            "Phone".to_owned(),
-            Arc::new(Silent)
-        ),
+        pair_attempt(&core, 1, "not a link"),
         Err(CoreError::Failed { .. })
     ));
     assert_eq!(
@@ -216,15 +221,11 @@ fn a_cancelled_pairing_is_told_as_cancelled() {
 fn a_new_pairing_stops_the_one_it_replaces() {
     let core = Core::new(Arc::new(Silent));
     let first = Arc::new(Cancel::default());
-    *lock(&core.pairing) = Arc::clone(&first);
-    assert!(
-        core.pair(
-            "not a link".to_owned(),
-            "Phone".to_owned(),
-            Arc::new(Silent)
-        )
-        .is_err()
-    );
+    *lock(&core.pairing) = PairingSlot {
+        latest: 1,
+        cancel: Arc::clone(&first),
+    };
+    assert!(pair_attempt(&core, 2, "not a link").is_err());
     let link = pairing_link::uri(
         "6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b",
         "127.0.0.1:1",
@@ -239,13 +240,31 @@ fn a_new_pairing_stops_the_one_it_replaces() {
 }
 
 #[test]
+fn a_stale_or_cancelled_attempt_never_starts_or_stops_a_newer_pairing() {
+    let core = Core::new(Arc::new(Silent));
+    core.cancel_pairing(1);
+    assert!(matches!(
+        pair_attempt(&core, 1, "not a link"),
+        Err(CoreError::Cancelled)
+    ));
+    let newer = Arc::new(Cancel::default());
+    *lock(&core.pairing) = PairingSlot {
+        latest: 2,
+        cancel: Arc::clone(&newer),
+    };
+    assert!(matches!(
+        pair_attempt(&core, 1, "not a link"),
+        Err(CoreError::Cancelled)
+    ));
+    core.cancel_pairing(1);
+    assert_eq!(lock(&core.pairing).latest, 2);
+    assert!(Arc::ptr_eq(&lock(&core.pairing).cancel, &newer));
+}
+
+#[test]
 fn a_text_that_is_not_a_pairing_link_is_refused_in_words() {
     let core = Core::new(Arc::new(Silent));
-    let refused = core.pair(
-        "https://example.com".to_owned(),
-        "Phone".to_owned(),
-        Arc::new(Silent),
-    );
+    let refused = pair_attempt(&core, 1, "https://example.com");
     assert!(matches!(
         refused,
         Err(CoreError::Failed { reason }) if reason.contains("pairing link")
@@ -626,8 +645,23 @@ fn a_harness_switch_is_busy_from_the_press_and_ends_on_reply_or_reset() {
         );
         core.choose_option("a".to_owned(), "model".to_owned(), "m2".to_owned());
         assert_eq!(lock(&core.replica).pending.get("a"), Some(&Pending::Switch));
+        let started = matches!(
+            end,
+            Event::Notification {
+                name: EventName::PaneHarnessSwitchStarted,
+                ..
+            }
+        );
         lock(&core.replica).take(end);
         assert!(!lock(&core.replica).pending.contains_key("a"));
+        if started {
+            let switching = core.composer("a".to_owned()).unwrap();
+            assert!(
+                switching.configuring && switching.harness.busy && !switching.harness.can_switch
+            );
+            core.choose_option("a".to_owned(), "model".to_owned(), "m2".to_owned());
+            assert!(!lock(&core.replica).pending.contains_key("a"));
+        }
     }
 }
 

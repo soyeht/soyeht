@@ -48,7 +48,9 @@ class CoreBindingsTest {
 
     @Test
     fun aTextThatIsNotAPairingLinkIsRefusedInWords() {
-        val failure = runCatching { core().pair("https://example.com", "Phone", SilentPairing()) }.exceptionOrNull()
+        val failure = runCatching {
+            core().pair(1UL, "https://example.com", "Phone", SilentPairing())
+        }.exceptionOrNull()
         assertTrue(failure is CoreException.Failed)
         assertTrue((failure as CoreException.Failed).reason.contains("pairing link"))
     }

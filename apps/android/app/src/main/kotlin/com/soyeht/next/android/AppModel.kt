@@ -79,10 +79,10 @@ internal class PairingGate {
     fun isWorking(attempt: Int): Boolean = phase == Phase.Working && current == attempt
 
     @Synchronized
-    fun cancel(): Boolean {
-        if (phase != Phase.Working) return false
+    fun cancel(): Int? {
+        if (phase != Phase.Working) return null
         phase = Phase.Idle
-        return true
+        return current
     }
 
     @Synchronized
@@ -529,7 +529,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
             val name = deviceName(Build.MANUFACTURER, Build.MODEL)
             try {
                 val credential = core.use {
-                    it.pair(link.trim(), name, PairingSteps(attempt))
+                    it.pair(attempt.toULong(), link.trim(), name, PairingSteps(attempt))
                 } ?: run {
                     pairingGate.finish(attempt)
                     return@launch
@@ -561,14 +561,16 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
                     computer.clear()
                     if (!activityLink.rested) connect(credential)
                 }
-            } catch (failure: CoreException.Cancelled) {
-                // The person stopped it: nothing to tell.
-                pairingGate.finish(attempt)
             } catch (failure: CoreException) {
                 if (pairingGate.finish(attempt)) {
+                    val next = if (failure is CoreException.Cancelled) {
+                        Pairing.Idle
+                    } else {
+                        Pairing.Failed(failure.reason())
+                    }
                     main.post {
                         if (core.isClosed) return@post
-                        if (pairing is Pairing.Working) pairing = Pairing.Failed(failure.reason())
+                        if (pairing is Pairing.Working) pairing = next
                     }
                 }
             }
@@ -596,8 +598,8 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     }
 
     fun cancelPairing() {
-        if (!pairingGate.cancel()) return
-        core.use { it.cancelPairing() }
+        val attempt = pairingGate.cancel() ?: return
+        core.use { it.cancelPairing(attempt.toULong()) }
         pairing = Pairing.Idle
     }
 
