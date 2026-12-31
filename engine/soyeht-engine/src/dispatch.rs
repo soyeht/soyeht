@@ -362,8 +362,10 @@ impl Core {
         params: &Value,
         scope: &str,
     ) -> Result<Option<Outcome>> {
-        if matches!(method, method::TASK_DISPATCH | method::TASK_NEXT)
-            || method == method::TASK_CREATE && params["dispatch"].as_bool() == Some(true)
+        if matches!(
+            method,
+            method::TASK_DISPATCH | method::TASK_NEXT | method::DEVICE_PAIR_START
+        ) || method == method::TASK_CREATE && params["dispatch"].as_bool() == Some(true)
         {
             return Ok(None);
         }

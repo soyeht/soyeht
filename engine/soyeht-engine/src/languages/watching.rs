@@ -25,7 +25,10 @@ pub(crate) fn has_work(core: &Core, key: &str) -> bool {
         return false;
     };
     !core.watch.is_active()
-        || (!server.pending_writes.is_empty() && server.write_due_ms(core.now_ms()).is_none())
+        || server.next_part().is_some_and(|part| {
+            core.background.accepts(&format!("lsp-write:{key}:{part}"))
+                && server.write_due_ms(core.now_ms()).is_none()
+        })
         || core.read_ready(&read_ahead::language(key))
         || core.watch.is_marked(instance_id)
 }

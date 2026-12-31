@@ -302,19 +302,12 @@ fn left_behind_files_are_listed_and_never_written_into_the_commits() {
 
 #[test]
 fn slow_ignored_walk_falls_back_on_timeout_and_unchanged_skips_it() {
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::OnceLock;
     use std::time::Duration;
 
     static WRAPPER_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
     fn wrapped_probe() -> soyeht_platform::git::Probe {
-        let dir = WRAPPER_DIR.get().unwrap();
-        let base = soyeht_platform::git::Probe::system();
-        let paths = std::iter::once(dir.clone()).chain(std::env::split_paths(&base.path));
-        soyeht_platform::git::Probe {
-            path: std::env::join_paths(paths).unwrap(),
-            ..base
-        }
+        probe_prepending(WRAPPER_DIR.get().unwrap())
     }
 
     let pair = pair();
@@ -323,32 +316,19 @@ fn slow_ignored_walk_falls_back_on_timeout_and_unchanged_skips_it() {
         write(source, &format!("build/f{i}.bin"), "ignored\n");
     }
     let bin = pair.lab.path("bin");
-    fs::create_dir_all(&bin).unwrap();
     let ignored_calls = pair.lab.path("ignored-calls");
-    let real_git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|d| d.join("git"))
-        .find(|p| p.is_file())
-        .unwrap();
-    let wrapper = bin.join("git");
-    fs::write(
-        &wrapper,
-        format!(
-            "#!/bin/sh\n\
-case \" $* \" in\n\
+    let slow_walk = format!(
+        "case \" $* \" in\n\
   *\" --ignored \"*)\n\
     echo 1 >> '{}'\n\
     case \" $* \" in\n\
       *\" --directory \"*) ;;\n\
       *) sleep 30 ;;\n\
     esac ;;\n\
-esac\n\
-exec '{}' \"$@\"\n",
-            ignored_calls.display(),
-            real_git.display(),
-        ),
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+esac",
+        ignored_calls.display(),
+    );
+    wrap_git(&bin, &slow_walk);
     WRAPPER_DIR.set(bin).unwrap();
 
     let mut slow_rules = rules();
@@ -375,4 +355,40 @@ exec '{}' \"$@\"\n",
         fs::read_to_string(&ignored_calls).unwrap().is_empty(),
         "Capture::unchanged must not walk ignored files"
     );
+}
+
+#[test]
+fn staged_deletion_of_a_tracked_secret_stays_on_source_and_is_not_deleted_on_target() {
+    let pair = pair();
+    let source = &pair.source;
+    write(source, ".env", "SECRET=1\n");
+    commit_all(source, "tracked secret");
+    git(source, &["push", "-q", "origin", "main"]);
+    git(&pair.target, &["pull", "-q"]);
+    git(source, &["rm", "-q", ".env"]);
+    write(source, "fine.txt", "travels\n");
+    let arrival = carry_over(&pair, &rules());
+    assert_eq!(arrival.capture.left_behind.secrets.names, [".env"]);
+    assert_eq!(
+        fs::read_to_string(arrival.worktree.join(".env")).unwrap(),
+        "SECRET=1\n"
+    );
+    assert_eq!(
+        fs::read_to_string(arrival.worktree.join("fine.txt")).unwrap(),
+        "travels\n"
+    );
+}
+
+#[test]
+fn failed_bundle_creation_cleans_up_kept_move_references() {
+    let pair = pair();
+    write(&pair.source, "a.txt", "changed\n");
+    let missing_bundle = pair.lab.path("no-such-dir/move.bundle");
+    let request = CaptureRequest {
+        folder: &pair.source,
+        move_id: MOVE_ID,
+        bundle: &missing_bundle,
+    };
+    assert!(capture(&request, &rules()).is_err());
+    assert!(git(&pair.source, &["for-each-ref", "refs/soyeht"]).is_empty());
 }

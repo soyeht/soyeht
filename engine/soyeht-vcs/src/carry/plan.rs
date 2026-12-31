@@ -53,13 +53,25 @@ pub(super) fn plan(source: &Source, rules: &Rules, count_ignored_files: bool) ->
     }
     submodule::check(source, rules)?;
     let changed = changed_tracked(source)?;
-    let (tracked_secrets, tracked): (Vec<String>, Vec<String>) =
+    let (mut tracked_secrets, tracked): (Vec<String>, Vec<String>) =
         tracked.into_iter().partition(|name| rules.is_secret(name));
     let (secret_untracked, others): (Vec<String>, Vec<String>) =
         others.into_iter().partition(|name| rules.is_secret(name));
     let (large, untracked) = split_large(git.root(), others, rules);
-    let changed_secrets = changed.iter().filter(|name| rules.is_secret(name));
-    let secrets: Vec<String> = changed_secrets.cloned().chain(secret_untracked).collect();
+    let changed_secrets: Vec<String> = changed
+        .iter()
+        .filter(|name| rules.is_secret(name))
+        .cloned()
+        .collect();
+    for name in &changed_secrets {
+        if !tracked_secrets.contains(name) {
+            tracked_secrets.push(name.clone());
+        }
+    }
+    let secrets: Vec<String> = changed_secrets
+        .into_iter()
+        .chain(secret_untracked)
+        .collect();
     let changed: Vec<String> = changed
         .into_iter()
         .filter(|name| !rules.is_secret(name))

@@ -12,13 +12,13 @@ const COMMAND_OUTPUT_BYTES: usize = 64 * 1024 * 1024;
 /// A hung git (a stuck lock, a network filesystem) is killed after this long.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub trait CommandPort: Send {
+pub trait CommandPort: Send + Sync {
     /// The git of one inspection and the search path it runs with, which the caller asks for once
     /// and hands to the commands below.
-    fn probe(&mut self) -> Probe;
-    fn repository_root(&mut self, git: &Probe, workspace: &Path) -> Result<PathBuf>;
-    fn head_file(&mut self, git: &Probe, repository: &Path, path: &Path) -> Result<Option<String>>;
-    fn blame(&mut self, git: &Probe, repository: &Path, path: &Path) -> Result<String>;
+    fn probe(&self) -> Probe;
+    fn repository_root(&self, git: &Probe, workspace: &Path) -> Result<PathBuf>;
+    fn head_file(&self, git: &Probe, repository: &Path, path: &Path) -> Result<Option<String>>;
+    fn blame(&self, git: &Probe, repository: &Path, path: &Path) -> Result<String>;
 }
 
 /// Where the caller has git and the programs git starts looked up. It is asked once for each
@@ -27,18 +27,27 @@ pub type GitEnvironment = fn() -> Probe;
 
 pub struct SystemGit(pub GitEnvironment);
 
-/// A folder and the git that reads it.
+/// A folder and the hardened git prepared to read it.
 struct Folder<'a> {
     probe: &'a Probe,
-    path: &'a Path,
+    git: soyeht_process::ReadOnlyGit,
+}
+
+impl<'a> Folder<'a> {
+    fn open(probe: &'a Probe, path: &Path) -> Result<Self> {
+        let limits = soyeht_process::Limits::new(COMMAND_TIMEOUT, COMMAND_OUTPUT_BYTES);
+        let git = soyeht_process::ReadOnlyGit::prepare_with(probe, path, limits)
+            .map_err(process_error)?;
+        Ok(Self { probe, git })
+    }
 }
 
 impl CommandPort for SystemGit {
-    fn probe(&mut self) -> Probe {
+    fn probe(&self) -> Probe {
         (self.0)()
     }
 
-    fn repository_root(&mut self, git: &Probe, workspace: &Path) -> Result<PathBuf> {
+    fn repository_root(&self, git: &Probe, workspace: &Path) -> Result<PathBuf> {
         let workspace =
             soyeht_platform::fs::canonicalize(workspace).map_err(|_| Error::InvalidRepository)?;
         // A folder with no repository above it is answered without starting git.
@@ -48,11 +57,9 @@ impl CommandPort for SystemGit {
         {
             return Err(Error::InvalidRepository);
         }
+        let folder = Folder::open(git, &workspace)?;
         let output = run(
-            &Folder {
-                probe: git,
-                path: &workspace,
-            },
+            &folder,
             [
                 OsString::from("rev-parse"),
                 OsString::from("--show-toplevel"),
@@ -67,12 +74,9 @@ impl CommandPort for SystemGit {
             .ok_or(Error::InvalidRepository)
     }
 
-    fn head_file(&mut self, git: &Probe, repository: &Path, path: &Path) -> Result<Option<String>> {
+    fn head_file(&self, git: &Probe, repository: &Path, path: &Path) -> Result<Option<String>> {
         let path = git_path(path)?;
-        let repository = Folder {
-            probe: git,
-            path: repository,
-        };
+        let repository = Folder::open(git, repository)?;
         if !has_head(&repository)? || !head_has_file(&repository, &path)? {
             return Ok(None);
         }
@@ -87,13 +91,11 @@ impl CommandPort for SystemGit {
         text(output).map(Some)
     }
 
-    fn blame(&mut self, git: &Probe, repository: &Path, path: &Path) -> Result<String> {
+    fn blame(&self, git: &Probe, repository: &Path, path: &Path) -> Result<String> {
         let path = git_path(path)?;
+        let folder = Folder::open(git, repository)?;
         text(run(
-            &Folder {
-                probe: git,
-                path: repository,
-            },
+            &folder,
             [
                 OsString::from("blame"),
                 // The folder's own configuration may name a filter program for a path; blame
@@ -179,11 +181,7 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
-    let limits = soyeht_process::Limits::new(COMMAND_TIMEOUT, COMMAND_OUTPUT_BYTES);
-    let mut command =
-        soyeht_process::ReadOnlyGit::prepare_with(repository.probe, repository.path, limits)
-            .map_err(process_error)?
-            .command();
+    let mut command = repository.git.command();
     command.args(arguments);
     run_git(repository.probe, command)
 }

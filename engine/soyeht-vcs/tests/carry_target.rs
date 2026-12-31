@@ -725,3 +725,35 @@ fn objects_that_git_itself_rejects_never_enter_the_repository() {
     assert!(result.is_err(), "{result:?}");
     assert!(git(&pair.target, &["for-each-ref", "refs/soyeht"]).is_empty());
 }
+
+#[test]
+fn bundle_header_accepts_non_utf8_prerequisite_commit_subject() {
+    let pair = pair();
+    write(&pair.source, "a.txt", "latin1\n");
+    git(&pair.source, &["add", "a.txt"]);
+    let tree = git(&pair.source, &["write-tree"]);
+    let parent = git(&pair.source, &["rev-parse", "HEAD"]);
+    let base = git_input(
+        &pair.source,
+        &["commit-tree", &tree, "-p", &parent],
+        b"caf\xe9 base\n",
+    );
+    git(&pair.source, &["reset", "--hard", "-q", &base]);
+    git(&pair.source, &["push", "-q", "origin", "main"]);
+    git(&pair.target, &["pull", "-q"]);
+    write(&pair.source, "a.txt", "after latin1\n");
+    let bundle = pair.lab.path("latin1.bundle");
+    let captured = capture(
+        &CaptureRequest {
+            folder: &pair.source,
+            move_id: MOVE_ID,
+            bundle: &bundle,
+        },
+        &rules(),
+    )
+    .unwrap();
+    let (_, work) = carry::carried_work(&bundle, &rules(), MOVE_ID).unwrap();
+    assert_eq!(work, captured.work);
+    let received = receive_bundle(&pair, &captured, &bundle).unwrap();
+    assert_eq!(received.work, captured.work);
+}

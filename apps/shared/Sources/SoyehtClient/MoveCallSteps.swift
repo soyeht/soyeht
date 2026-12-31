@@ -142,7 +142,7 @@ extension MoveCall {
   }
 
   private func prepare(_ run: inout MoveRun) async -> MoveNext {
-    report(.phase(.stopping))
+    if run.choice.stopTurn { report(.phase(.stopping)) }
     let params = MovePrepareParams(
       paneId: run.choice.paneId, moveId: run.moveId, peer: target.peer,
       stopTurn: run.choice.stopTurn ? true : nil, idempotencyKey: run.key("prepare"))

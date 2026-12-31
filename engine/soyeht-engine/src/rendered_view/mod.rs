@@ -411,8 +411,9 @@ fn finish_step(core: &mut Core, pane_id: &str, epoch: &str, done: Result<Done>) 
     };
     entry.busy = false;
     let before = (entry.state.clone(), entry.view.last_seq());
-    // A step that did not run (it timed out) keeps what was known and tries again.
     let Ok(done) = done else {
+        // The step took the follower with it: the next step starts the view again.
+        (entry.restart, entry.path) = (true, None);
         return Ok(());
     };
     // The harness's log names another conversation than the step was for: the pane is bound to it
@@ -541,9 +542,8 @@ pub(crate) fn advance(core: &mut Core) -> Result<()> {
                 move |core, done| finish_step(core, &pane_id, &epoch, done),
             );
             if let Err(error) = spawned {
-                // The step never ran: the entry is free to be stepped again.
                 if let Some(entry) = core.rendered_views_mut().entries.get_mut(&id) {
-                    entry.busy = false;
+                    (entry.busy, entry.restart, entry.path) = (false, true, None);
                 }
                 return Err(error);
             }

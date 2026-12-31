@@ -477,3 +477,19 @@ fn pasted_message_marks_input_left_until_sent_or_cleared() {
     scene.later(2_000);
     assert_eq!(scene.stored(&m2).state, State::Typed);
 }
+
+#[test]
+fn pasted_message_before_first_hook_marks_input_left() {
+    let mut scene = Scene::new();
+    scene.rig.core.rendered_views_mut().screens.clear();
+    let answer = scene.send("before hook", "k-1");
+    assert_eq!(answer["delivery"], "waiting");
+    let m1 = answer["messageId"].as_str().unwrap().to_owned();
+    scene.paste_message(&m1, "p-1");
+    assert_eq!(scene.stored(&m1).state, State::Pasted);
+    scene.turn_ends_at(&with_line("before hook"));
+    assert_eq!(
+        kind_of(say(&mut scene.rig, "phone", "s-1")),
+        ErrorKind::InputLeft
+    );
+}

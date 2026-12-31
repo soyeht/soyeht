@@ -2,7 +2,7 @@
 //! making the commits of the move exist here, under references of the move, or refusing.
 
 use super::{
-    Error, Refusal, Result,
+    Error, Result,
     bundle::{self, Header},
     capture::{Manifest, reference},
     git::{Git, is_move_id, is_object_id, require_modern_git},
@@ -111,14 +111,7 @@ fn take_bundle(
     manifest: &Manifest,
     path: &Path,
 ) -> Result<()> {
-    let bytes = std::fs::metadata(path)?.len();
-    if bytes > rules.limits.git_bytes {
-        return Err(Refusal::TooLarge {
-            bytes,
-            limit: rules.limits.git_bytes,
-        }
-        .into());
-    }
+    bundle::size(path, rules)?;
     let header = bundle::read_header(path, rules.limits.command.stdout_bytes)?;
     let refspecs = refspecs(&header, move_id, manifest)?;
     if header.prerequisites == 0 {
@@ -157,6 +150,7 @@ fn refspecs(header: &Header, move_id: &str, manifest: &Manifest) -> Result<Vec<S
             Some(&manifest.head),
             "head",
         ),
+        (reference(move_id, "head"), Some(&manifest.head), "head"),
         (
             reference(move_id, "staged"),
             manifest.staged.as_ref(),
@@ -165,30 +159,23 @@ fn refspecs(header: &Header, move_id: &str, manifest: &Manifest) -> Result<Vec<S
         (reference(move_id, "work"), manifest.work.as_ref(), "work"),
     ];
     let mut specs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for (id, name) in &header.references {
         let Some((_, wanted, part)) = names.iter().find(|(known, _, _)| known == name) else {
             return Err(Error::BundleInvalid);
         };
-        if wanted.map(String::as_str) != Some(id.as_str()) {
+        if wanted.map(String::as_str) != Some(id.as_str()) || !seen.insert(*part) {
             return Err(Error::BundleInvalid);
         }
         specs.push(format!("{name}:{}", reference(move_id, part)));
     }
-    let has = |part: &str| specs.iter().any(|spec| spec.ends_with(&format!("/{part}")));
-    let complete =
-        (manifest.work.is_none() || has("work")) && (manifest.staged.is_none() || has("staged"));
-    // Each reference once: a name repeated is a bundle that says two things.
-    let once = specs.len() <= names.len() && !has_duplicate(&specs);
-    if complete && once {
+    let complete = (manifest.work.is_none() || seen.contains("work"))
+        && (manifest.staged.is_none() || seen.contains("staged"));
+    if complete {
         Ok(specs)
     } else {
         Err(Error::BundleInvalid)
     }
-}
-
-fn has_duplicate(specs: &[String]) -> bool {
-    let mut seen = std::collections::HashSet::new();
-    !specs.iter().all(|spec| seen.insert(spec.as_str()))
 }
 
 fn take_head(git: &Git, rules: &Rules, move_id: &str, manifest: &Manifest) -> Result<()> {

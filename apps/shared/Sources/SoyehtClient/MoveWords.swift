@@ -170,9 +170,20 @@ public enum MoveWords {
     if left.ignored > 0 {
       lines.append(fill(ClientPolicy.moveStaysIgnored, [("count", String(left.ignored))]))
     }
-    lines += left.large.names.map { fill(ClientPolicy.moveStaysLarge, [("name", $0)]) }
-    lines += left.secret.names.map { fill(ClientPolicy.moveStaysSecret, [("name", $0)]) }
+    appendListed(&lines, left.large, template: ClientPolicy.moveStaysLarge, kind: "large")
+    appendListed(
+      &lines, left.secret, template: ClientPolicy.moveStaysSecret, kind: "secret-looking")
     return lines
+  }
+
+  private static func appendListed(
+    _ lines: inout [String], _ list: MoveFileList, template: String, kind: String
+  ) {
+    lines += list.names.map { fill(template, [("name", $0)]) }
+    let more = Int(list.count) - list.names.count
+    if more > 0 {
+      lines.append("and \(more) more \(kind) \(more == 1 ? "file" : "files")")
+    }
   }
 
   /// "Sending 12 of 40 MB": the sent count in the unit of the total, with no unit of its own.

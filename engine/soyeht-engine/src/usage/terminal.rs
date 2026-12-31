@@ -287,9 +287,13 @@ fn drive(
     let mut parser = vt100::Parser::new(ROWS, COLUMNS, 0);
     let mut chunk = [0_u8; 8192];
     while started.elapsed() < timeout {
+        let mut closed = false;
         loop {
             match terminal.read(&mut chunk) {
-                Ok(0) => return TerminalRun::Incomplete,
+                Ok(0) => {
+                    closed = true;
+                    break;
+                }
                 Ok(count) => {
                     let bytes = &chunk[..count];
                     if bytes.windows(CURSOR_QUERY.len()).any(|w| w == CURSOR_QUERY)
@@ -302,12 +306,18 @@ fn drive(
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
                 // ignored: EIO: the process closed its side of the terminal.
-                Err(_) => return TerminalRun::Incomplete,
+                Err(_) => {
+                    closed = true;
+                    break;
+                }
             }
         }
         let screen = parser.screen().contents();
         match driver.step(&screen, started.elapsed()) {
             TerminalStep::Done => return TerminalRun::Finished(screen),
+            TerminalStep::Send(_) | TerminalStep::Wait if closed => {
+                return TerminalRun::Incomplete;
+            }
             TerminalStep::Send(bytes) => {
                 if keyboard.write_all(&bytes).is_err() {
                     return TerminalRun::Incomplete;
@@ -633,6 +643,39 @@ mod tests {
         request.files = vec![("../outside".into(), Vec::new())];
         assert!(prepare(&request).is_err());
         assert!(!workdir.exists());
+        fs::remove_dir_all(scratch).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_exits_after_printing_is_still_read_by_the_driver() {
+        let scratch = scratch_directory();
+        let workdir = scratch.join("work");
+        let run_once = |script: &str| {
+            let request = TerminalRequest {
+                program: shell_name().into(),
+                args: vec![shell_flag().into(), script.into()],
+                env: Vec::new(),
+                workdir: workdir.clone(),
+                files: Vec::new(),
+                transcript: None,
+                timeout: Duration::from_secs(2),
+            };
+            run_with(
+                &PathBuf::from(shell_path()),
+                path_env(),
+                &request,
+                &mut Script { sent: false },
+                &mut feed_parser,
+            )
+        };
+        let finished = run_once("printf 'PANEL 42%%\\n'");
+        assert!(panel_shown(&finished), "{finished:?}");
+        let incomplete = run_once("printf 'NO MATCH\\n'");
+        assert!(
+            matches!(incomplete, TerminalRun::Incomplete),
+            "{incomplete:?}"
+        );
         fs::remove_dir_all(scratch).unwrap();
     }
 }
