@@ -13,12 +13,13 @@ mod backlog;
 
 use crate::log::{
     self,
-    rotating::{KEEP_ROTATED, MAX_BYTES, RotatingFile},
+    rotating::{KEEP_ROTATED, MAX_BYTES, RotatingFile, append},
 };
 use backlog::{Backlog, FLUSH_MARKER};
 use std::{
     fs::File,
     io::{self, PipeWriter, Write},
+    path::PathBuf,
     sync::{Arc, mpsc},
     thread,
     time::{Duration, Instant},
@@ -36,9 +37,10 @@ mod system;
 #[path = "stderr_rotation/windows.rs"]
 mod system;
 
-/// Keeps stderr on the pipe while alive. Dropping it puts the original file
-/// back on stderr and waits until the copy threads have written what the pipe held.
+/// Keeps stderr on the pipe while alive. Dropping it puts the live log file back on stderr and
+/// waits until the copy threads have written what the pipe held.
 pub struct StderrRotation {
+    path: PathBuf,
     original: system::Original,
     writer: PipeWriter,
     flushed: mpsc::Receiver<()>,
@@ -87,6 +89,7 @@ fn capture_stderr(max_bytes: u64, keep: usize) -> io::Result<Option<StderrRotati
     // Last, so that standard error is never a pipe that nobody reads.
     system::redirect_stderr(&writer)?;
     Ok(Some(StderrRotation {
+        path,
         original,
         writer,
         flushed,
@@ -95,13 +98,22 @@ fn capture_stderr(max_bytes: u64, keep: usize) -> io::Result<Option<StderrRotati
 
 impl Drop for StderrRotation {
     fn drop(&mut self) {
-        // A failure is logged on whatever stderr is by then: the original file once it is back.
-        // Without it the line goes through the pipe, which the flush below still drains.
+        // Off the pipe first, so that no line is written to it after it was read for the last time.
         if let Err(error) = system::restore_stderr(&self.original) {
             log::failure("log.restore_failed", &error);
         }
         let started = Instant::now();
-        if !flush(&self.writer, &self.flushed, FLUSH_DEADLINE) {
+        let drained = flush(&self.writer, &self.flushed, FLUSH_DEADLINE);
+        // The original may have been rotated away: what comes next, a program that replaces this
+        // one included, goes to the file that has the name now.
+        let live = append(&self.path)
+            .map(system::Original::from)
+            .or_else(|_| self.original.try_clone())
+            .and_then(system::keep_stderr);
+        if let Err(error) = live {
+            log::failure("log.restore_failed", &error);
+        }
+        if !drained {
             let waited = started.elapsed().as_millis();
             log::event("log.flush_failed", &[("waitedMs", &waited.to_string())]);
         }
@@ -414,6 +426,11 @@ mod tests {
             eprintln!("{}", json!({"event":"engine.child","index":index}));
         }
         drop(rotation);
+        eprintln!("{}", json!({"event":"engine.after_drop"}));
+        let next = capture_stderr(10_000, 2).unwrap();
+        assert!(next.is_some());
+        eprintln!("{}", json!({"event":"engine.after_rebind"}));
+        drop(next);
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -440,6 +457,8 @@ mod tests {
         assert!(files.iter().all(|(_, size)| *size <= 10_000), "{files:?}");
         let live = fs::read_to_string(&path).unwrap();
         assert!(live.contains("\"index\":4999"), "the last record is kept");
+        assert!(live.contains("\"engine.after_drop\""), "{live}");
+        assert!(live.contains("\"engine.after_rebind\""), "{live}");
         fs::remove_dir_all(directory).unwrap();
     }
 }

@@ -71,6 +71,8 @@ impl ProvedListener {
     /// written first, so a client that can connect finds the secret of this listener and not the
     /// one before it; the other order leaves a moment in which it finds the old one.
     pub fn bind(path: &Path) -> Result<Self, BindError> {
+        // A path that is refused gets no secret, and the one there is not replaced.
+        super::clear_stale(path, |metadata| metadata.file_type().is_socket())?;
         let token = endpoint::random()?;
         endpoint::write_secret(&secret_path(path), &token)?;
         let listener = bind_socket(path)?;
@@ -336,11 +338,14 @@ mod tests {
     #[test]
     fn a_path_that_is_not_a_socket_is_left_alone() {
         let path = directory().join("p7.txt");
+        let secret = secret_path(&path);
+        crate::local::remove_if_there(&secret).unwrap();
         fs::write(&path, "not an endpoint").unwrap();
         assert!(matches!(
             ProvedListener::bind(&path),
             Err(BindError::PathNotEndpoint)
         ));
         assert_eq!(fs::read_to_string(&path).unwrap(), "not an endpoint");
+        assert!(!secret.exists());
     }
 }
