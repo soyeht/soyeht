@@ -86,26 +86,43 @@ fn two_engines_are_two_connections_with_their_own_ids_and_reconnects_and_a_windo
     session.finish();
 }
 
-#[test]
-fn a_second_route_to_one_engine_is_refused_whichever_connects_first() {
-    let mut session = session("same", &["a-box", "b-box"]);
-    let (first, second) = (session.add("a-box"), session.add("b-box"));
-    let (first_events, second_events) = (session.events(&first), session.events(&second));
-    let mut one = FakeEngine::greeting(session.pipes[0].open(), "shared");
-    one.handshake();
-    wait_for(&first_events, |e| matches!(e, Event::Connected(_)));
-    // The later of two `ssh` routes is closed before it is told anything. The pipe the program's
-    // helper holds open ends with the engine of the test.
-    let mut two = FakeEngine::greeting(session.pipes[1].open(), "shared");
+/// The client closes the route of `pipe` without a word when `engine_id` answers on it.
+fn closed_on_greeting(pipe: &fake_ssh::Pipes, engine_id: &str) {
+    let mut route = FakeEngine::greeting(pipe.open(), engine_id);
     assert!(
-        read_json::<serde_json::Value>(&mut two.0)
+        read_json::<serde_json::Value>(&mut route.0)
             .unwrap()
             .is_none()
     );
-    drop(two);
-    wait_for(&second_events, |e| {
-        matches!(e, Event::Held(Held::SameEngine))
-    });
+}
+
+/// Two `ssh` machines that `engine_id` answers for: the first is connected, and the later one was
+/// closed before it was told anything. The pipe the program's helper holds open ends with the
+/// engine of the test.
+fn two_routes_to_one_engine(
+    name: &str,
+    engine_id: &str,
+) -> (
+    Session,
+    [MachineId; 2],
+    [async_channel::Receiver<Event>; 2],
+    FakeEngine<fake_ssh::Duplex>,
+) {
+    let mut session = session(name, &["a-box", "b-box"]);
+    let ids = ["a-box", "b-box"].map(|host| session.add(host));
+    let events = ids.each_ref().map(|id| session.events(id));
+    let mut one = FakeEngine::greeting(session.pipes[0].open(), engine_id);
+    one.handshake();
+    wait_for(&events[0], |e| matches!(e, Event::Connected(_)));
+    closed_on_greeting(&session.pipes[1], engine_id);
+    wait_for(&events[1], |e| matches!(e, Event::Held(Held::SameEngine)));
+    (session, ids, events, one)
+}
+
+#[test]
+fn a_second_route_to_one_engine_is_refused_whichever_connects_first() {
+    let (session, _, [first_events, _second_events], mut one) =
+        two_routes_to_one_engine("same", "shared");
 
     // The local engine answering with the same id displaces the one that was connected.
     let _local = local_answers_as_shared(&session);
@@ -309,5 +326,28 @@ fn confirming_an_engine_another_member_holds_writes_nothing_and_holds_it_as_same
         matches!(e, Event::Held(Held::SameEngine))
     });
     drop(two);
+    session.finish();
+}
+
+#[test]
+fn confirming_a_changed_engine_retries_a_machine_held_as_the_same_engine() {
+    let (session, [first, _], [first_events, second_events], one) =
+        two_routes_to_one_engine("confirm-frees", "e1");
+    wait_for(&second_events, |e| matches!(e, Event::Disconnected(_)));
+    drop(one);
+    wait_for(&first_events, |e| matches!(e, Event::Disconnected(_)));
+    closed_on_greeting(&session.pipes[0], "e2");
+    wait_for(&first_events, |e| {
+        matches!(e, Event::Held(Held::Changed { .. }))
+    });
+    wait_for(&first_events, |e| matches!(e, Event::Disconnected(_)));
+    session.set.confirm(&first, "e2").unwrap();
+    let mut one_new = FakeEngine::greeting(session.pipes[0].open(), "e2");
+    one_new.handshake();
+    wait_for(&first_events, |e| matches!(e, Event::Connected(_)));
+    let mut two = FakeEngine::greeting(session.pipes[1].open(), "e1");
+    two.handshake();
+    wait_for(&second_events, |e| matches!(e, Event::Connected(_)));
+    drop((one_new, two));
     session.finish();
 }

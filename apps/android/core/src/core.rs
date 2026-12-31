@@ -157,20 +157,30 @@ impl Replica {
                 self.pending.retain(|_, kind| *kind != Pending::Config);
             }
             Event::SwitchRefused { pane_id, .. } => {
-                self.pending.remove(pane_id);
-            }
-            Event::Notification {
-                name:
-                    EventName::PaneHarnessSwitchStarted
-                    | EventName::PaneHarnessSwitchDone
-                    | EventName::PaneHarnessSwitchFailed
-                    | EventName::PaneConfigChanged
-                    | EventName::PaneConfigFailed
-                    | EventName::PaneClosed,
-                params,
-            } => {
-                if let Some(pane_id) = params.get("paneId").and_then(|value| value.as_str()) {
+                if self.pending.get(pane_id) == Some(&Pending::Switch) {
                     self.pending.remove(pane_id);
+                }
+            }
+            Event::Notification { name, params } => {
+                if let Some(pane_id) = params.get("paneId").and_then(|value| value.as_str()) {
+                    match name {
+                        EventName::PaneHarnessSwitchStarted
+                        | EventName::PaneHarnessSwitchDone
+                        | EventName::PaneHarnessSwitchFailed => {
+                            if self.pending.get(pane_id) == Some(&Pending::Switch) {
+                                self.pending.remove(pane_id);
+                            }
+                        }
+                        EventName::PaneConfigChanged | EventName::PaneConfigFailed => {
+                            if self.pending.get(pane_id) == Some(&Pending::Config) {
+                                self.pending.remove(pane_id);
+                            }
+                        }
+                        EventName::PaneClosed => {
+                            self.pending.remove(pane_id);
+                        }
+                        _ => {}
+                    }
                 }
             }
             _ => {}

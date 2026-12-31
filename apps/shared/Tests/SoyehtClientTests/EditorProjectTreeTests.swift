@@ -233,3 +233,51 @@ private func paths(_ tree: EditorProjectTree) -> [String] { tree.rows.map(\.node
   let renamed = EditorProjectTree.renameTarget(for: nfc, to: nfdName)
   #expect(renamed?.utf8.elementsEqual("dir/\(nfdName)".utf8) == true)
 }
+
+@MainActor @Test func missingRootFolderClearsWatchedAndMissingSubfolderStillCloses() {
+  let client = EngineClient(socket: "/tmp/editor-project-missing.sock")
+  client.editorWorkspace.trees["workspace-1"] = loadedTree()
+  client.editorWorkspace.watched["workspace-1"] = ["", "src"]
+
+  let missingSubfolder = ClientFailure.remote(ErrorKind.not_found.rawValue, "gone")
+  client.closeUnreadDirectory("workspace-1", path: "src", missingSubfolder)
+  #expect(!client.projectTree("workspace-1").expanded.contains("src"))
+  #expect(client.projectTree("workspace-1").children["src"] == nil)
+
+  let missingRoot = ClientFailure.remote(ErrorKind.workspace_folder_missing.rawValue, "missing")
+  client.closeUnreadDirectory("workspace-1", path: EditorProjectTree.root, missingRoot)
+  #expect(client.editorWorkspace.missingFolders.contains("workspace-1"))
+  #expect(client.projectTree("workspace-1").children.isEmpty)
+  #expect(client.editorWorkspace.watched["workspace-1"] == nil)
+}
+
+@MainActor @Test func lateListingForCollapsedFolderIsIgnored() {
+  let client = EngineClient(socket: "/tmp/editor-project-late.sock")
+  var tree = loadedTree()
+  tree.expand("src/ui")
+  #expect(tree.wants(EditorProjectTree.root))
+  #expect(tree.wants("src"))
+  #expect(tree.wants("src/ui"))
+  tree.collapse("src")
+  #expect(!tree.wants("src"))
+  #expect(!tree.wants("src/ui"))
+  client.editorWorkspace.trees["workspace-1"] = tree
+
+  client.applyProjectListing(
+    "workspace-1", listing("src", [("stale.rs", false)]), showIgnored: false)
+  client.applyProjectListing(
+    "workspace-1", listing("src/ui", [("stale.swift", false)]), showIgnored: false)
+  #expect(client.projectTree("workspace-1").children["src"] == nil)
+  #expect(client.projectTree("workspace-1").children["src/ui"] == nil)
+  client.editorWorkspace.trees["workspace-1"]?.expand("src")
+  #expect(client.projectTree("workspace-1").directoriesToLoad == ["src"])
+}
+
+@MainActor @Test func disconnectDuringRefreshKeepsExpandedFoldersOpen() async {
+  let client = EngineClient(socket: "/tmp/editor-project-refresh.sock")
+  client.editorWorkspace.trees["workspace-1"] = loadedTree()
+  let completed = await client.refreshDirectories("workspace-1", paths: ["", "src"])
+  #expect(!completed)
+  #expect(client.projectTree("workspace-1").expanded.contains("src"))
+  #expect(client.projectTree("workspace-1").children["src"] != nil)
+}

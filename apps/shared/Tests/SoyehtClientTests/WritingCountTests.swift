@@ -175,4 +175,27 @@
     pane.refusal = nil
     try await until { pane.words != nil }
   }
+
+  /// When a deferred initial structure load fails, a screenplay pane moves to failed instead of
+  /// staying stuck on loading.
+  @MainActor @Test func deferredStructureFailureStopsScreenplayFromStayingLoading() async throws {
+    let pane = try CountedPane(eachWriteTakes: .zero)
+    let doc = try #require(pane.client.writingDocuments["file-1"]?.document)
+    pane.client.writingDocuments["file-1"] = WritingDocumentView(document: doc)
+    pane.refusal = .remote(ErrorKind.stale_version.rawValue, "changed")
+
+    await pane.client.loadShownWritingPane(doc.file.paneId)
+    #expect(pane.client.writingPaneLoad(doc.file.paneId) == .loading)
+
+    pane.refusal = .remote(ErrorKind.internal_error.rawValue, "Writing structure timed out")
+    try await until {
+      if case .failed = pane.client.writingPaneLoad(doc.file.paneId) { return true }
+      return false
+    }
+    guard case .failed(let reason) = pane.client.writingPaneLoad(doc.file.paneId) else {
+      Issue.record("expected failed pane load")
+      return
+    }
+    #expect(reason.contains("Writing structure timed out"))
+  }
 #endif
