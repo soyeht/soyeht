@@ -18,12 +18,12 @@ enum PhoneWorkspaceAction: Hashable, Identifiable {
 
 extension View {
   func phoneWorkspaceActions(
-    client: EngineClient, selectedWorkspaceId: String?,
+    client: EngineClient, selectedWorkspaceId: String?, blocked: Bool = false,
     action: Binding<PhoneWorkspaceAction?>, show paneId: Binding<String?>
   ) -> some View {
     modifier(
       PhoneWorkspaceActions(
-        client: client, selectedWorkspaceId: selectedWorkspaceId, action: action,
+        client: client, selectedWorkspaceId: selectedWorkspaceId, blocked: blocked, action: action,
         requestedPaneId: paneId))
   }
 }
@@ -31,6 +31,7 @@ extension View {
 private struct PhoneWorkspaceActions: ViewModifier {
   let client: EngineClient
   let selectedWorkspaceId: String?
+  let blocked: Bool
   @Binding var action: PhoneWorkspaceAction?
   /// Set to the pane a new pane or workspace opened, so the split shows it once it arrives.
   @Binding var requestedPaneId: String?
@@ -142,7 +143,7 @@ private struct PhoneWorkspaceActions: ViewModifier {
   /// A problem waits for the alert or the sheet that is up: only one can be on screen.
   private var failing: Binding<Bool> {
     Binding(
-      get: { client.problem != nil && !alertOpen && sheet.wrappedValue == nil },
+      get: { client.problem != nil && !alertOpen && sheet.wrappedValue == nil && !blocked },
       set: { if !$0 { client.problem = nil } })
   }
 

@@ -245,3 +245,18 @@ private func harness(
     HarnessPickerModel.statusLabel(
       for: adapter(package: "adapter@1.0.0", reason: .environment_unavailable)) == "Not installed")
 }
+
+@Test func resolvedSelectionPicksDefaultOnceAvailableAndKeepsValidChoice() {
+  let first = harness(id: "first", name: "First", state: .ready)
+  let second = harness(id: "second", name: "Second", state: .ready)
+
+  #expect(HarnessPickerModel.resolvedSelection("", in: []) == "")
+  #expect(HarnessPickerModel.resolvedSelection("", in: [first]) == first.id)
+  #expect(HarnessPickerModel.resolvedSelection("stale", in: [first]) == first.id)
+  #expect(
+    HarnessPickerModel.resolvedSelection(
+      second.id, in: [first, second], preferredId: first.id) == second.id)
+  #expect(
+    HarnessPickerModel.resolvedSelection(
+      "gone", in: [first, second], preferredId: second.id) == second.id)
+}

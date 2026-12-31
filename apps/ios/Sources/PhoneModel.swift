@@ -102,13 +102,14 @@ final class PhoneModel {
         let paired = try await pairing.pair(uri, deviceName: UIDevice.current.name)
         guard self.pairing === pairing else { return }
         try CredentialVault.save(paired)
-        client?.stop()
+        let replaced = client
         credential = paired
         loaded = true
         requestedPaneId = nil
         client = EngineClient(credential: paired)
         watch.attach(client)
         client?.start()
+        release(replaced)
       } catch is CancellationError {
         // ignored: cancellation already cleared the pairing state.
       } catch {
@@ -140,16 +141,28 @@ final class PhoneModel {
       try CredentialVault.forget()
       credential = nil
       requestedPaneId = nil
-      // Best effort, silent by design: a Mac this device no longer knows should stop
-      // sending alerts, and the forgotten Mac cannot be retried from here.
-      if let forgotten = client {
-        Task {
-          if forgotten.connected { try? await forgotten.unregisterPush() }
-          forgotten.stop()
-        }
-      }
+      let forgotten = client
       client = nil
       watch.attach(nil)
+      release(forgotten)
     } catch { problem = error.localizedDescription }
+  }
+
+  private func release(_ old: EngineClient?) {
+    guard let old else { return }
+    guard old.connected else {
+      old.stop()
+      return
+    }
+    // Best effort, silent by design: a Mac this device no longer knows should stop
+    // sending alerts, and it cannot be retried once replaced or forgotten.
+    Task {
+      do {
+        try await old.unregisterPush()
+      } catch {
+        // ignored: the old Mac is being released and cannot be retried from here.
+      }
+      old.stop()
+    }
   }
 }

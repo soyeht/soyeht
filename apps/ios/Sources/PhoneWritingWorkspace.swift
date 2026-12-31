@@ -220,12 +220,17 @@ struct PhoneWritingWorkspace: View {
     }
     .phoneWritingSheet(.split)
     .saysFailure(sheetFailure)
-    .onChange(of: availableHarnesses.map(\.id)) { _, harnessIds in
-      guard splitChoice == .agent, !harnessIds.contains(splitHarnessId) else { return }
-      splitHarnessId =
-        HarnessPickerModel.defaultHarness(
-          in: availableHarnesses, preferredId: client.preferredHarnessId)?.id ?? ""
+    .onChange(of: HarnessPickerModel.availabilityKeys(availableHarnesses)) { _, _ in
+      ensureSplitHarnessSelection()
     }
+    .onChange(of: splitChoice) { _, choice in
+      if choice == .agent { ensureSplitHarnessSelection() }
+    }
+  }
+
+  private func ensureSplitHarnessSelection() {
+    splitHarnessId = HarnessPickerModel.resolvedSelection(
+      splitHarnessId, in: availableHarnesses, preferredId: client.preferredHarnessId)
   }
 
   private var availableHarnesses: [HarnessInfo] {
@@ -327,9 +332,8 @@ struct PhoneWritingWorkspace: View {
     splitChoice = .text
     splitTitle = ""
     client.refreshHarnesses()
-    splitHarnessId =
-      HarnessPickerModel.defaultHarness(
-        in: client.harnesses, preferredId: client.preferredHarnessId)?.id ?? ""
+    splitHarnessId = HarnessPickerModel.resolvedSelection(
+      "", in: availableHarnesses, preferredId: client.preferredHarnessId)
     splitRequest = PhoneWritingSplitRequest(
       anchorPaneId: leaf.identity.paneId, anchorKind: leaf.kind, axis: axis, baseTree: tree)
   }

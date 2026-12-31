@@ -116,6 +116,7 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
     .phoneWorkspaceActions(
       client: client,
       selectedWorkspaceId: selectedWorkspaceId,
+      blocked: homeSheetOpen || client.projectTrustSheet(selected: selectedWorkspaceId) != nil,
       action: $action,
       show: $createdPaneId
     )
