@@ -211,6 +211,7 @@ impl ProjectTrees {
         known.stale.remove(path);
         if path == ROOT {
             known.root_failed = true;
+            known.watched = None;
             return Vec::new();
         }
         known.tree.collapse(path);
@@ -467,5 +468,23 @@ mod tests {
         trees.watch_failed("w");
         trees.select("w", "b.rs");
         assert_eq!(commands(trees.sync("w")), [watch(&[""])]);
+    }
+
+    #[test]
+    fn a_root_listing_failure_reestablishes_the_watch_when_root_returns() {
+        let mut trees = ProjectTrees::default();
+        let root = [String::new()];
+        trees.sync("w");
+        trees.listed(&listing("", &[("src", true)]), Some(0));
+        trees.toggle("w", "src");
+        trees.listed(&listing("src", &[("lib.rs", false)]), Some(0));
+        assert_eq!(commands(trees.changed("w", &root)), [list("", false, 0)]);
+        assert!(commands(trees.list_failed("w", "", 0)).is_empty());
+        assert!(commands(trees.sync("w")).is_empty());
+        assert_eq!(commands(trees.changed("w", &root)), [list("", false, 0)]);
+        assert_eq!(
+            commands(trees.listed(&listing("", &[("src", true)]), Some(0))),
+            [watch(&["", "src"])]
+        );
     }
 }
