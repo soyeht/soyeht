@@ -87,4 +87,34 @@
     try await until { engine.isSettled }
     #expect(engine.text.count == 4 && engine.text.contains("d"))
   }
+
+  @MainActor @Test func macCompositionRefusesPartSelectionRefusedEditsAndHistoryHold() throws {
+    let engine = try TextEngine(numberedLines(3_000), opened: 2_000)
+    let client = engine.client
+    let view = try #require(engine.view)
+    let coordinator = PagedPane.Coordinator(PagedPane(client: client, view: view, kind: .text))
+    _ = coordinator.makeScrollView()
+    coordinator.redraw()
+    let compose = try #require(coordinator.textView.onCompose)
+
+    // Normal empty selection allows composition.
+    coordinator.textView.shownSelection = NSRange(location: 0, length: 0)
+    #expect(!compose())
+
+    // All of a partial page selected refuses composition.
+    let all = NSRange(location: 0, length: coordinator.text.source.utf16.count)
+    coordinator.textView.shownSelection = all
+    #expect(compose())
+    #expect(client.problem != nil)
+
+    // Refused edits (textDiscards mismatch) refuse composition.
+    coordinator.textView.shownSelection = NSRange(location: 0, length: 0)
+    client.editorFiles["file-1"]?.textDiscards += 1
+    #expect(compose())
+
+    // History hold still refuses composition.
+    client.editorFiles["file-1"]?.textDiscards = coordinator.text.discards
+    client.writingHistoryHolds["file-1"] = .asked
+    #expect(compose())
+  }
 #endif

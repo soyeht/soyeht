@@ -72,6 +72,9 @@ extension EngineClient {
       file.keepTextRevision(before: event.revision)
       file.file.revision = event.revision
       editorFiles[event.fileId] = file
+      if let viewport = file.viewport, viewport.file.revision != event.revision {
+        scheduleEditorReload(event.fileId)
+      }
     }
     writingCounts.textChanged(event.fileId)
   }
@@ -148,6 +151,9 @@ extension EngineClient {
     let start = editorFiles[fileId]?.viewport?.fromLine ?? 0
     let page = try await fullEditorPage(fileId, from: start)
     acceptEditorRead(page, requested: EditorViewportPaging.pageLines)
+    if editorFiles[fileId]?.file.revision == page.file.revision {
+      invalidateEditorRefresh(fileId)
+    }
     return page
   }
 
@@ -271,9 +277,11 @@ extension EngineClient {
       asked in
       try unmoved()
       var revision = asked
-      if let expected, there() != expected {
+      if self.editorFiles[fileId]?.textRevision != nil
+        || (expected != nil && there() != expected)
+      {
         revision = try await self.refreshWritingRevision(fileId)
-        guard there() == expected else {
+        if let expected, there() != expected {
           throw ClientFailure.editorCommand(WritingDisplayText.formatTextChanged)
         }
       }
@@ -498,7 +506,7 @@ extension EngineClient {
   ) {
     guard upsertPane(pane) else { return }
     acceptEditorRead(viewport)
-    writingDocuments[document.file.fileId] = writingView(of: document)
+    updateWritingDocument(document)
     if selectPane { selectAnswered(pane.paneId, in: pane.workspaceId, askedFrom: askedFrom) }
   }
 

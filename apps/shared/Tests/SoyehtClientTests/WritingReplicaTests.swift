@@ -331,7 +331,119 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
     #expect(sheetError?.localizedDescription == WritingDisplayText.formatTextChanged)
     #expect(formatAttempts == 0)
   }
+
+  @MainActor @Test func writingEventReloadsRemoteChangeBlocksStaleFormatAndAvoidsDoubleRead()
+    async throws
+  {
+    let engine = try TextEngine("first line\ntarget phrase")
+    let client = engine.client
+    let file = try #require(engine.view?.file)
+    let fileId = file.fileId
+    let baseStub = try #require(client.requestStub)
+    client.writingDocuments[fileId] = WritingDocumentView(
+      document: WritingDocument(
+        file: file, kind: .text, section: .texts, sidecarRevision: "0",
+        font: .reading_serif, focusMode: false, fullWidth: false))
+
+    var formatAttempts = 0
+    var emitChangedDuringFormat = false
+    client.requestStub = { method, params in
+      guard method == .writingFormat else { return try await baseStub(method, params) }
+      formatAttempts += 1
+      engine.change(to: "**first line**\ntarget phrase")
+      let updated = try #require(engine.view?.file)
+      if emitChangedDuringFormat {
+        try client.applyWritingEvent(
+          .encoded(
+            WritingChangedEvent(
+              eventId: "fmt-ev", at: "", fileId: fileId, paneId: file.paneId,
+              revision: updated.revision, sidecarRevision: "0")))
+      }
+      return try .encoded(WritingFormatResult(file: updated))
+    }
+
+    // Remote device changes text and sends only writing.changed: format must not run on old page.
+    engine.change(to: "inserted above\nfirst line\ntarget phrase")
+    try client.applyWritingEvent(
+      .encoded(
+        WritingChangedEvent(
+          eventId: "ev-1", at: "", fileId: fileId, paneId: file.paneId,
+          revision: "\(engine.revision)", sidecarRevision: "0")))
+    let range = SoyehtProtocol.TextRange(
+      start: TextPosition(line: 1, column: 0), end: TextPosition(line: 1, column: 6))
+    let err = await #expect(throws: ClientFailure.self) {
+      _ = try await client.formatWritingDocument(fileId: fileId, range: range, kind: .bold)
+    }
+    #expect(err?.localizedDescription == WritingDisplayText.formatTextChanged)
+    #expect(formatAttempts == 0)
+
+    // Another remote writing.changed triggers a reload of the page on its own.
+    engine.change(to: "remote line\ntarget phrase")
+    let readsBefore = engine.reads
+    try client.applyWritingEvent(
+      .encoded(
+        WritingChangedEvent(
+          eventId: "ev-2", at: "", fileId: fileId, paneId: file.paneId,
+          revision: "\(engine.revision)", sidecarRevision: "0")))
+    try await until {
+      engine.reads > readsBefore
+        && client.editorFiles[fileId]?.viewport?.lines.first?.text == "remote line"
+    }
+
+    // Local device formats and receives writing.changed during format: reads only once.
+    emitChangedDuringFormat = true
+    let readsBeforeLocal = engine.reads
+    let line0 = SoyehtProtocol.TextRange(
+      start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 11))
+    _ = try await client.formatWritingDocument(fileId: fileId, range: line0, kind: .bold)
+    try await until { client.editorRefreshTasks[fileId] == nil }
+    #expect(engine.reads == readsBeforeLocal + 1)
+
+    // Unsent typing is never lost when a remote writing.changed arrives.
+    engine.refusal = .timeout
+    client.enqueueEditorEdits(
+      fileId: fileId,
+      edits: [
+        TextEdit(
+          range: .init(
+            start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 0)),
+          text: "X")
+      ])
+    try await until { client.editorWriteQueues[fileId]?.halt == .unanswered }
+    let readsBeforeUnsent = engine.reads
+    engine.change(to: "other\ntarget phrase")
+    try client.applyWritingEvent(
+      .encoded(
+        WritingChangedEvent(
+          eventId: "ev-3", at: "", fileId: fileId, paneId: file.paneId,
+          revision: "\(engine.revision)", sidecarRevision: "0")))
+    try await until { client.editorRefreshTasks[fileId] == nil }
+    #expect(client.hasUnacknowledgedEdits(fileId))
+    #expect(engine.reads == readsBeforeUnsent)
+  }
 #endif
+
+@MainActor @Test(arguments: [WritingKind.screenplay, .presentation])
+func reopeningOpenWritingDocumentKeepsStructureAndReadyState(kind: WritingKind) async throws {
+  let (client, document) = loadedWritingClient(kind: kind)
+  let fileId = document.file.fileId
+  var pane = writingPane()
+  pane.writingKind = kind
+  pane.writingSection = document.section
+  client.upsertPane(pane)
+  let viewport = try #require(client.editorFiles[fileId]?.viewport)
+
+  client.requestStub = { method, _ in
+    guard method == .writingDocumentOpen else { throw ClientFailure.invalidFrame }
+    return try .encoded(
+      WritingDocumentOpenResult(document: document, pane: pane, viewport: viewport))
+  }
+
+  _ = try await client.openWritingDocument(
+    workspaceId: pane.workspaceId, path: document.file.path, kind: kind)
+  #expect(client.writingDocuments[fileId]?.structure != nil)
+  #expect(client.writingPaneLoad(pane.paneId) == .ready)
+}
 
 @MainActor @Test func sheetFailureTracksBusyPerShowingAndSkipsClosedSheetFollowUp() async {
   let client = EngineClient(socket: "/tmp/sheet-failure-showing.sock")
