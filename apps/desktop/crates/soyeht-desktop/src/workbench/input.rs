@@ -46,18 +46,19 @@ impl Workbench {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
-        if matches!(mode, PaneMode::Agent | PaneMode::Editor) {
-            if mode == PaneMode::Agent {
-                self.paste_into_composer(&pane_id, &item, cx);
-            } else if let Some(text) = item.text() {
-                self.editor_paste(&pane_id, &text, cx);
-            }
+        if mode == PaneMode::Agent {
+            self.paste_into_composer(&pane_id, &item, cx);
             return;
         }
-        let Some(KeyTarget::Terminal(pane_id)) = self.keys_target(window, cx) else {
-            return;
-        };
-        self.paste_terminal(&pane_id, cx);
+        match self.keys_target(window, cx) {
+            Some(KeyTarget::Editor(pane_id)) => {
+                if let Some(text) = item.text() {
+                    self.editor_paste(&pane_id, &text, cx);
+                }
+            }
+            Some(KeyTarget::Terminal(pane_id)) => self.paste_terminal(&pane_id, cx),
+            None => {}
+        }
     }
 
     /// Gives the key to the open menu, and says whether it took it: Escape closes it, and the
@@ -619,6 +620,46 @@ mod tests {
             assert_eq!(this.keys_target(window, cx), None);
             this.paste(&Paste, window, cx);
             assert_eq!(this.sent.len(), before);
+        });
+    }
+
+    #[gpui::test]
+    fn pasting_into_an_editor_ignores_paste_while_another_control_holds_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::workbench::machines::testing::{self, typed};
+        use serde_json::json;
+        use soyeht_client::Event;
+
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted".into()));
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            let mut snap = testing::snapshot("editor");
+            let file = json!({
+                "fileId": "f", "paneId": "t", "workspaceId": "w", "path": "b.rs",
+                "language": "rust", "revision": "1", "diskRevision": "1",
+                "lineCount": 1, "byteCount": "2",
+                "dirty": false, "conflicted": false, "watching": true
+            });
+            snap.files = vec![typed(file.clone())];
+            testing::tell(
+                this,
+                vec![Event::Connected(snap), testing::page_of_ab(file)],
+                cx,
+            );
+            this.state.focus_pane("t");
+        });
+        let window = testing::draw(cx, &workbench);
+        workbench.update_in(window, |this, window, cx| {
+            let other = cx.focus_handle();
+            window.focus(&other, cx);
+            assert_eq!(this.keys_target(window, cx), None);
+            this.paste(&Paste, window, cx);
+            assert!(this.state.editors.unsent().is_empty());
+
+            window.focus(&this.focus, cx);
+            this.paste(&Paste, window, cx);
+            assert_eq!(this.state.editors.unsent().len(), 1);
         });
     }
 

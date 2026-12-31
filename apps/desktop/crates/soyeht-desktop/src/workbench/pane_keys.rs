@@ -332,4 +332,49 @@ mod tests {
         });
         press(&mut person, PaneShortcut::PreviousWorkspace, "w2");
     }
+
+    #[gpui::test]
+    fn arrows_stay_in_a_focused_non_empty_web_address_bar(cx: &mut gpui::TestAppContext) {
+        use super::super::machines::testing;
+        use crate::composer_field::new_field;
+        use gpui::Focusable;
+
+        let wb = testing::window(cx, false);
+        wb.update(cx, |this, cx| {
+            let mut shot = testing::snapshot("web");
+            let mut neighbor = shot.panes[0].clone();
+            neighbor.pane_id = "t2".into();
+            shot.panes.push(neighbor);
+            testing::tell(this, vec![soyeht_client::Event::Connected(shot)], cx);
+            this.state.focus_pane("t");
+            let field = new_field(this.theme.palette(), cx);
+            field.update(cx, |f, cx| f.replace("https://example.com", cx));
+            this.panes.of("t").web.address = Some(field);
+        });
+        let window = testing::draw(cx, &wb);
+        wb.update_in(window, |this, window, cx| {
+            let field = this.panes.of("t").web.address.clone().unwrap();
+            let handle = field.focus_handle(cx);
+            window.focus(&handle, cx);
+            this.move_focus(Move::Toward(Direction::Right), window, cx);
+            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t");
+
+            // Stepping by index still switches panes.
+            this.move_focus(Move::By(1), window, cx);
+            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
+
+            // Unfocused non-empty address bar does not block arrow navigation.
+            this.state.focus_pane("t");
+            window.focus(&this.focus, cx);
+            this.move_focus(Move::Toward(Direction::Right), window, cx);
+            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
+
+            // Focused empty address bar does not block arrow navigation.
+            this.state.focus_pane("t");
+            field.update(cx, |f, cx| f.replace("", cx));
+            window.focus(&handle, cx);
+            this.move_focus(Move::Toward(Direction::Right), window, cx);
+            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
+        });
+    }
 }

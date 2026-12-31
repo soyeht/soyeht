@@ -145,16 +145,29 @@ fn check_again_and_unwritable_preferences_report_in_banner(cx: &mut TestAppConte
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The engine answers request `ticket`, then says the terminal it opened.
-fn answer_open(this: &mut Workbench, ticket: u64, id: &str, cx: &mut Context<Workbench>) {
+/// The engine answers request `ticket`, then says the pane it opened.
+fn answer_open_mode(
+    this: &mut Workbench,
+    ticket: u64,
+    id: &str,
+    mode: Option<&str>,
+    cx: &mut Context<Workbench>,
+) {
     let mut pane = serde_json::to_value(this.state.pane("t")).unwrap();
     pane["paneId"] = id.into();
+    if let Some(mode) = mode {
+        pane["mode"] = mode.into();
+    }
     let created = Event::Notification {
         name: soyeht_protocol::EventName::PaneCreated,
         params: serde_json::json!({"eventId": id, "at": "now", "pane": pane}),
     };
     let pane_id = id.into();
     testing::tell(this, vec![Event::Opened { ticket, pane_id }, created], cx);
+}
+
+fn answer_open(this: &mut Workbench, ticket: u64, id: &str, cx: &mut Context<Workbench>) {
+    answer_open_mode(this, ticket, id, None, cx);
 }
 
 /// The requests sent so far that `is` picks.
@@ -253,5 +266,30 @@ fn pending_split_web_open_and_close_deduplicate_without_blocking_new_terminals(
         this.request_close_pane("t", cx);
         assert!(this.panes.get("t").is_none_or(|ui| ui.closing.is_none()));
         assert_eq!(sent(this, |c| matches!(c, Command::ClosePane { .. })), 1);
+    });
+}
+
+#[gpui::test]
+fn opening_a_pane_hidden_by_the_current_place_switches_to_agents(cx: &mut TestAppContext) {
+    testing::window(cx, false).update(cx, |this, cx| {
+        this.select_destination(Destination::Editor, cx);
+        this.open_pane(None, cx);
+        let ticket = last_ticket(this);
+        answer_open(this, ticket, "t2", cx);
+        assert_eq!(this.destination, Destination::Agents);
+        assert_eq!(
+            this.focused_pane_shown().map(|p| p.pane_id.as_str()),
+            Some("t2")
+        );
+
+        this.select_destination(Destination::Terminal, cx);
+        this.open_pane(None, cx);
+        let ticket = last_ticket(this);
+        answer_open_mode(this, ticket, "a1", Some("agent"), cx);
+        assert_eq!(this.destination, Destination::Agents);
+        assert_eq!(
+            this.focused_pane_shown().map(|p| p.pane_id.as_str()),
+            Some("a1")
+        );
     });
 }
