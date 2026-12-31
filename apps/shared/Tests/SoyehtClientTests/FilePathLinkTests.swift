@@ -1,6 +1,7 @@
 import Foundation
 import SoyehtProtocol
 import SwiftTerm
+import SwiftUI
 import Testing
 
 @testable import SoyehtClient
@@ -194,4 +195,20 @@ private enum VectorError: Error { case unknownDialect }
   let written = FilePathReference(path: "../a.rs", line: 0)
   let url = try #require(FilePathText.url(for: written))
   #expect(FilePathText.reference(from: url, dialect: .windows) == nil)
+}
+
+/// A view that opens web addresses and no files marks no file, and a file named inside an address
+/// is part of that address.
+@Test func aPathIsALinkOnlyWhereItOpensAndNeverInsideAnAddress() {
+  func links(_ text: String, _ dialect: FilePathDialect?) -> [String] {
+    let linked = FilePathText.attributedText(
+      AttributedString(text), dialect: dialect, linkWeb: true)
+    return linked.runs.compactMap { run in
+      run.link.map { _ in String(linked[run.range].characters) }
+    }
+  }
+  let page = "https://ci.example.test/view?file=src/app.rs:10"
+  #expect(EnvironmentValues().filePathOpenAction.dialect == nil)
+  #expect(links("See foo.swift:12 and \(page)", nil) == [page])
+  #expect(links("See foo.swift:12 and \(page)", .posix) == ["foo.swift:12", page])
 }

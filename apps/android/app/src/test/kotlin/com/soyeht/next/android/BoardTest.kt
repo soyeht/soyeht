@@ -148,6 +148,7 @@ class BoardTest {
         state.usageAsked = true
         state.data["p1"] = PaneData()
         state.drafts.set("p1", TextFieldValue("hello"))
+        state.transcript("p1").follow.paused()
         state.choosingHarness = "p1"
         state.harnessChoices = HarnessChoices(
             title = "Switch",
@@ -177,6 +178,7 @@ class BoardTest {
         assertFalse(state.usageAsked)
         assertTrue(state.data.isEmpty())
         assertEquals("", state.drafts["p1"].text)
+        assertTrue(state.transcripts.isEmpty())
         assertNull(state.choosingHarness)
         assertNull(state.harnessChoices)
     }
@@ -211,10 +213,15 @@ class BoardTest {
         scrolled(20f)
         assertFalse(follow.follows)
         scrolled(-5f)
+        follow.sent(null)
         follow.sent("first")
         assertFalse(follow.follows)
 
-        follow.atEnd()
+        follow.reachEnd(canScrollForward = false, hasItems = false)
+        assertFalse(follow.follows)
+        follow.reachEnd(canScrollForward = true, hasItems = true)
+        assertFalse(follow.follows)
+        follow.reachEnd(canScrollForward = false, hasItems = true)
         assertTrue(follow.follows)
         scrolled(20f)
         follow.sent("second")
@@ -425,24 +432,29 @@ class BoardTest {
     }
 
     @Test
-    fun drafts_of_closed_panes_are_dropped_only_when_connected() {
+    fun drafts_and_places_of_closed_panes_are_dropped_only_when_connected() {
         val state = ComputerState()
         state.drafts.set("p1", TextFieldValue("still open"))
         state.drafts.set("p2", TextFieldValue("will close"))
+        val first = state.transcript("p1")
+        state.transcript("p2")
 
         for (link in listOf(Link.Connecting, Link.Disconnected("lost"), Link.AccessRefused("no"))) {
             state.applyOverview(Overview(link, emptyList(), null))
             assertEquals("still open", state.drafts["p1"].text)
             assertEquals("will close", state.drafts["p2"].text)
+            assertEquals(setOf("p1", "p2"), state.transcripts.keys)
         }
 
         val open = WorkspaceRow("w1", "One", listOf(pane("p1", PaneKind.AGENT)))
         state.applyOverview(Overview(Link.Connected, listOf(open), null))
         assertEquals("still open", state.drafts["p1"].text)
         assertEquals("", state.drafts["p2"].text)
+        assertEquals(mapOf("p1" to first), state.transcripts)
 
         state.applyOverview(Overview(Link.Connected, emptyList(), null))
         assertEquals("", state.drafts["p1"].text)
+        assertTrue(state.transcripts.isEmpty())
     }
 
     @Test
@@ -533,5 +545,17 @@ class BoardTest {
         state.present(emptySet())
         state.setWritingNotice("p1", "The writing could not be read.")
         assertNull(state.data["p1"]?.writingNotice)
+    }
+
+    @Test
+    fun the_place_in_a_conversation_survives_a_change_of_pane() {
+        val state = ComputerState()
+        val first = state.transcript("p1")
+        first.follow.paused()
+
+        state.present(setOf("p1"))
+        state.present(setOf("p2"))
+        assertSame(first, state.transcript("p1"))
+        assertFalse(first.follow.follows)
     }
 }

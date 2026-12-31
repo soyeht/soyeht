@@ -39,6 +39,9 @@ struct NewTaskSheet: View {
   private var permissionModes: AgentPermissionModes? {
     catalogue.flatMap { AgentPermissionModes(options: $0.options) }
   }
+  private var preferredMode: String? {
+    workspaceDefault ? nil : client.defaultPermissionMode(harness: harness)
+  }
   private var effortOption: ConfigOption? {
     catalogue?.options.first(where: \.isEffort)
   }
@@ -155,12 +158,13 @@ struct NewTaskSheet: View {
 
   private var permissionMenu: some View {
     Menu {
-      PermissionModeChoices(modes: permissionModes, selection: $permissionMode)
+      PermissionModeChoices(
+        modes: permissionModes, selection: $permissionMode, preferred: preferredMode)
     } label: {
       DialogOptionLabel(
         title: PermissionModeChoices.title(
           modes: permissionModes, selection: permissionMode,
-          preferred: workspaceDefault ? nil : client.defaultPermissionMode(harness: harness)
+          preferred: preferredMode
         ).lowercased(),
         icon: "checkmark.shield")
     }

@@ -11,6 +11,7 @@ struct WritingTextPane: View {
   let onSplit: (String, PaneSplitAxis) -> Void
   let layoutActionsDisabled: Bool
   @State private var selection: SoyehtProtocol.TextRange?
+  @State private var selectedText: String?
   @State private var selectionGeometry: PaneLayoutRect?
   @State private var activeLine: UInt32 = 0
   @State private var destinationKind: WritingFormatKind?
@@ -35,7 +36,7 @@ struct WritingTextPane: View {
       header: { writingHeader(document: $0) },
       surface: { plan, document in plannedSurface(plan: plan, document: document) }
     )
-    .writingPaneLifecycle(context, loadsOnlyWithoutViewport: true)
+    .writingPaneLifecycle(context)
     .onChange(of: hasSelection) { _, value in
       chrome.send(.selectionChanged(value))
       if !value { selectionGeometry = nil }
@@ -70,10 +71,12 @@ struct WritingTextPane: View {
     {
       WritingTextViewport(
         client: client, view: file, document: document,
-        selection: $selection, selectionGeometry: $selectionGeometry,
+        selection: $selection, selectedText: $selectedText, selectionGeometry: $selectionGeometry,
         activeLine: $activeLine, navigationTarget: client.editorNavigationTarget,
         onEditingActivity: { chrome.send(.edited) },
-        onFormatShortcut: { kind, range in apply(kind, range: range) }
+        onFormatShortcut: { kind, range, text in
+          apply(kind, range: range, expectedText: text)
+        }
       )
       .writingFrame(textPlan.columnRect)
       .clipShape(RoundedRectangle(cornerRadius: MacTheme.Radius.control))
@@ -96,7 +99,9 @@ struct WritingTextPane: View {
         formatDestination: { kind, value in
           guard let target = formatTarget(range: nil) else { return nil }
           return {
-            try await format(kind, value: value, fileId: target.fileId, range: target.range)
+            try await format(
+              kind, value: value, fileId: target.fileId, range: target.range,
+              expectedText: target.expectedText)
           }
         }
       )
@@ -217,30 +222,36 @@ struct WritingTextPane: View {
   }
 
   private func formatTarget(
-    range explicitRange: SoyehtProtocol.TextRange?
-  ) -> (fileId: String, range: SoyehtProtocol.TextRange)? {
+    range explicitRange: SoyehtProtocol.TextRange?,
+    expectedText explicitText: String? = nil
+  ) -> (fileId: String, range: SoyehtProtocol.TextRange, expectedText: String?)? {
     guard let fileId = context.writing?.document.file.fileId,
       let range = explicitRange ?? selection,
       range.start.line != range.end.line || range.start.column != range.end.column
     else { return nil }
-    return (fileId, range)
+    return (fileId, range, explicitText ?? selectedText)
   }
 
   private func format(
     _ kind: WritingFormatKind, value: String? = nil,
-    fileId: String, range: SoyehtProtocol.TextRange
+    fileId: String, range: SoyehtProtocol.TextRange, expectedText: String?
   ) async throws {
     _ = try await client.formatWritingDocument(
-      fileId: fileId, range: range, kind: kind, value: value)
+      fileId: fileId, range: range, kind: kind, value: value, expectedText: expectedText)
   }
 
   private func apply(
     _ kind: WritingFormatKind, value: String? = nil,
-    range explicitRange: SoyehtProtocol.TextRange? = nil
+    range explicitRange: SoyehtProtocol.TextRange? = nil,
+    expectedText explicitText: String? = nil
   ) {
-    guard let target = formatTarget(range: explicitRange) else { return }
+    guard let target = formatTarget(range: explicitRange, expectedText: explicitText) else {
+      return
+    }
     client.perform {
-      try await format(kind, value: value, fileId: target.fileId, range: target.range)
+      try await format(
+        kind, value: value, fileId: target.fileId, range: target.range,
+        expectedText: target.expectedText)
     }
   }
 }
