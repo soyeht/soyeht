@@ -299,6 +299,7 @@ impl Core {
                 let own_device = pending.device.as_ref().map(|d| d.device_id.as_str());
                 pairing_gate::check_node_table(self, &admitted.node, own_device)?;
             }
+            self.require_pair_window(&pending)?;
             self.pairing_client_mut(connection)?.pair_request = Some(id.into());
             return Ok(result);
         }
@@ -375,10 +376,7 @@ impl Core {
         }
         let mut pending = self.pending_pair(&id)?;
         self.require_begin_node(&pending, admitted)?;
-        // A window nobody holds has no one to approve: no code is made for a device to show.
-        if self.approval().asks_for_code() && !self.pairing.windows.is_bound(&pending.code) {
-            return Err(errors::unauthorized("Pairing code expired or invalid"));
-        }
+        self.require_pair_window(&pending)?;
         let public = auth::public_key(&pending.key)
             .map_err(|error| errors::unauthorized(error.to_string()))?;
         if !auth::pair_proof(
@@ -552,6 +550,53 @@ impl Core {
     /// Whether `connection` is the one whose window `pending` came in on.
     pub(crate) fn owns_window_of(&self, connection: &str, pending: &Pending) -> bool {
         self.pairing.windows.is_bound_to(&pending.code, connection)
+    }
+
+    /// An approved request is answered while its device is there and not revoked, whether or not
+    /// its window still is. In the person's-code mode any other needs a held window.
+    pub(crate) fn require_pair_window(&self, pending: &Pending) -> Result<()> {
+        let answers = if pending.approved == Some(true) {
+            let id = pending.device.as_ref().map(|device| &device.device_id);
+            let stored: Option<Device> = id
+                .map(|id| StorePort::device(&self.store, id))
+                .transpose()
+                .map_err(errors::storage)?
+                .flatten();
+            stored.is_some_and(|device| !device.revoked)
+        } else {
+            !self.approval().asks_for_code() || self.pairing.windows.is_bound(&pending.code)
+        };
+        if answers {
+            return Ok(());
+        }
+        Err(errors::unauthorized("Pairing code expired or invalid"))
+    }
+
+    /// The active request a `pair.begin` is replaying with its own key and identical content.
+    pub(crate) fn begin_replay_pending(
+        &self,
+        method: &str,
+        params: &Value,
+        begin: &PairBeginParams,
+    ) -> Result<Option<Pending>> {
+        // ignored: an invalid device key cannot match any stored receipt.
+        let Ok(public) = auth::public_key(&begin.device_public_key) else {
+            return Ok(None);
+        };
+        let scope = format!("pair:{}", auth::fingerprint(&public));
+        let Some(receipt) =
+            StorePort::idempotency_receipt(&self.store, &scope, &begin.idempotency_key)
+                .map_err(errors::storage)?
+        else {
+            return Ok(None);
+        };
+        if receipt.fingerprint != auth::call_fingerprint(method, params) {
+            return Ok(None);
+        }
+        let Some(id) = receipt.result["requestId"].as_str() else {
+            return Ok(None);
+        };
+        StorePort::active_pair_request(&self.store, id, self.now_unix()).map_err(errors::storage)
     }
 
     /// Checks the code the person typed for `pending`. A wrong code answers

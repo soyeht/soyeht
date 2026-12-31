@@ -236,3 +236,234 @@ async fn tailnet_reachability_reaches_status_pairing_and_live_clients() {
     drop(core);
     std::fs::remove_dir_all(directory).unwrap();
 }
+
+struct Begun {
+    phone: String,
+    begin_params: Value,
+    prove_params: Value,
+    request: String,
+    code: String,
+}
+
+fn begin_and_prove(rig: &mut code_tests::Rig, app: &str, seed: u8, idem: &str) -> Begun {
+    let window = rig.open_window(app);
+    let phone = rig.connect(false, false);
+    let pubkey = STANDARD.encode(code_tests::key(seed).verifying_key().to_bytes());
+    let begin_params = json!({"code":window,"deviceName":"Test phone",
+        "devicePublicKey":pubkey,"idempotencyKey":idem});
+    let begun = rig
+        .call(&phone, "pair.begin", begin_params.clone())
+        .unwrap();
+    let prove_params = test_device::prove_params(&window, seed, "Test phone", &begun);
+    let proved = rig
+        .call(&phone, "pair.prove", prove_params.clone())
+        .unwrap();
+    Begun {
+        phone,
+        begin_params,
+        prove_params,
+        request: begun["requestId"].as_str().unwrap().to_owned(),
+        code: proved["approvalCode"].as_str().unwrap().to_owned(),
+    }
+}
+
+async fn replay_pair_result(rig: &mut code_tests::Rig, begun: &Begun) -> Value {
+    let phone = rig.connect(false, false);
+    let replayed = rig
+        .call(&phone, "pair.begin", begun.begin_params.clone())
+        .unwrap();
+    assert_eq!(replayed["requestId"], begun.request);
+    rig.notifications(&phone).await;
+    let proved = rig
+        .call(&phone, "pair.prove", begun.prove_params.clone())
+        .unwrap();
+    assert!(proved.get("approvalCode").is_none(), "{proved}");
+    code_tests::pair_result(rig, &phone).await
+}
+
+fn trigger_tailnet_change(rig: &mut code_tests::Rig, app: &str, tailnet: &str, seed: u8) {
+    let id = crate::test_hooks::fixture_identity(tailnet, crate::test_hooks::FIXTURE_NODE_KEY);
+    rig.peers.set_identity(Some(id));
+    let window = rig.open_window(app);
+    let phone = rig.connect(false, false);
+    let answer = code_tests::begin(rig, &phone, &window, "Test phone", seed);
+    assert_eq!(code_tests::kind(&answer), ErrorKind::Unauthorized);
+}
+
+#[tokio::test]
+async fn approved_request_replays_token_after_window_is_gone() {
+    let mut rig = code_tests::Rig::new(Approval::PersonsCode);
+    let app = rig.connect(true, false);
+    let begun = begin_and_prove(&mut rig, &app, 61, "approved-replay");
+    code_tests::decide(&mut rig, &app, &begun.request, Some(&begun.code)).unwrap();
+    rig.core.disconnect(&app).unwrap();
+    // After the app disconnected (window no longer held), the phone still gets its token.
+    let result = replay_pair_result(&mut rig, &begun).await;
+    assert_eq!(result["approved"], true);
+    let token = result["deviceToken"].as_str().unwrap().to_owned();
+    assert!(result["deviceId"].is_string());
+
+    // After an engine restart, the approved request still answers with the same token.
+    let mode = std::sync::Arc::new(code_tests::Mode(Approval::PersonsCode, rig.peers.clone()));
+    rig.core = Core::open_with(&rig.directory, mode).unwrap();
+    let after_restart = replay_pair_result(&mut rig, &begun).await;
+    assert_eq!(after_restart["approved"], true);
+    assert_eq!(after_restart["deviceToken"], token);
+}
+
+#[tokio::test]
+async fn windowless_replay_refuses_non_approved_changed_expired_and_revoked_requests() {
+    enum Case {
+        Unapproved,
+        Denied,
+        OtherKey,
+        OtherDevice,
+        Expired,
+        Revoked,
+    }
+    for (seed, case) in [
+        (62, Case::Unapproved),
+        (63, Case::Denied),
+        (64, Case::OtherKey),
+        (65, Case::OtherDevice),
+        (66, Case::Expired),
+        (67, Case::Revoked),
+    ] {
+        let mut rig = code_tests::Rig::new(Approval::PersonsCode);
+        let app = rig.connect(true, false);
+        let mut begun = begin_and_prove(&mut rig, &app, seed, &format!("refuse-{seed}"));
+        if !matches!(case, Case::Unapproved | Case::Denied) {
+            code_tests::decide(&mut rig, &app, &begun.request, Some(&begun.code)).unwrap();
+        }
+        match case {
+            Case::Unapproved => {}
+            Case::Denied => {
+                rig.call(
+                    &app,
+                    "device.pair.decide",
+                    json!({"requestId": begun.request, "approve": false}),
+                )
+                .unwrap();
+            }
+            Case::OtherKey => {
+                begun.begin_params["idempotencyKey"] = json!("different-key");
+            }
+            Case::OtherDevice => {
+                let other = STANDARD.encode(code_tests::key(99).verifying_key().to_bytes());
+                begun.begin_params["devicePublicKey"] = json!(other);
+            }
+            Case::Expired => {
+                let past = (rig.core.now_unix() + limits::PAIRING_WINDOW_SECONDS as i64 + 1) * 1000;
+                rig.core.clock = std::sync::Arc::new(FixedClock(past));
+            }
+            Case::Revoked => {
+                let device_id = code_tests::pair_result(&mut rig, &begun.phone).await["deviceId"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned();
+                rig.call(&app, "device.revoke", json!({"deviceId": device_id}))
+                    .unwrap();
+                // Refused already while the app holds the window.
+                let held = rig.call(&begun.phone, "pair.prove", begun.prove_params.clone());
+                assert_eq!(code_tests::kind(&held), ErrorKind::Unauthorized);
+            }
+        }
+        rig.core.disconnect(&app).unwrap();
+        let again = rig.connect(false, false);
+        let begin_err = rig.call(&again, "pair.begin", begun.begin_params);
+        assert_eq!(code_tests::kind(&begin_err), ErrorKind::Unauthorized);
+        if matches!(case, Case::Unapproved | Case::Denied | Case::Revoked) {
+            let prove_err = rig.call(&begun.phone, "pair.prove", begun.prove_params);
+            assert_eq!(code_tests::kind(&prove_err), ErrorKind::Unauthorized);
+            assert_eq!(
+                code_tests::text(&prove_err),
+                "Pairing code expired or invalid"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn repeated_device_pair_start_returns_live_reachability_and_tailnet_change() {
+    let mut rig = code_tests::Rig::new(Approval::PersonsCode);
+    let app = rig.connect(true, false);
+    let start = json!({"idempotencyKey": "start-repeat"});
+    let first = rig.call(&app, "device.pair.start", start.clone()).unwrap();
+    assert_eq!(first["reachability"]["remote"], false);
+    assert!(first.get("tailnetChanged").is_none(), "{first}");
+    let window = first["code"].as_str().unwrap().to_owned();
+
+    // Update live reachability and trigger a tailnet change that waits for confirmation.
+    let loopback = rig.core.pairing.address.clone();
+    rig.core
+        .apply_tailnet(
+            TailnetUpdate {
+                reachability: crate::network::reachable(),
+                pair_address: Some("100.64.0.9:7777".parse().unwrap()),
+            },
+            &loopback,
+        )
+        .unwrap();
+    let phone = rig.connect(false, false);
+    code_tests::begin(&mut rig, &phone, &window, "Test phone", 68).unwrap();
+    trigger_tailnet_change(&mut rig, &app, "changed.example", 69);
+
+    let windows_before = StorePort::active_pair_windows(&rig.core.store, rig.core.now_unix())
+        .unwrap()
+        .len();
+    let repeated = rig.call(&app, "device.pair.start", start).unwrap();
+    let windows_after = StorePort::active_pair_windows(&rig.core.store, rig.core.now_unix())
+        .unwrap()
+        .len();
+    assert_eq!(repeated["code"], first["code"]);
+    assert_eq!(windows_after, windows_before);
+    assert_eq!(repeated["reachability"]["remote"], true);
+    assert_eq!(repeated["tailnetChanged"], true);
+    assert_eq!(repeated["tailnetName"], "changed.example");
+    assert!(repeated["tailnetPin"].is_string());
+}
+
+#[tokio::test]
+async fn repeated_tailnet_confirmation_replays_after_another_tailnet_change() {
+    let mut rig = code_tests::Rig::new(Approval::PersonsCode);
+    let app = rig.connect(true, false);
+    let window = rig.open_window(&app);
+    let phone = rig.connect(false, false);
+    code_tests::begin(&mut rig, &phone, &window, "Test phone", 70).unwrap();
+
+    trigger_tailnet_change(&mut rig, &app, "first.example", 71);
+    let shown = rig.call(&app, "device.pair.start", json!({})).unwrap();
+    let pin = shown["tailnetPin"].as_str().unwrap().to_owned();
+    let confirm = json!({
+        "idempotencyKey": "confirm-repeat",
+        "confirmTailnet": true,
+        "confirmTailnetPin": pin,
+    });
+    let confirmed = rig
+        .call(&app, "device.pair.start", confirm.clone())
+        .unwrap();
+    assert!(confirmed.get("tailnetChanged").is_none(), "{confirmed}");
+
+    // Another tailnet change occurs: repeating the prior confirmation still replays its result
+    // without re-confirming, and a different body with the same key is an idempotency conflict.
+    trigger_tailnet_change(&mut rig, &app, "second.example", 72);
+    let repeated = rig.call(&app, "device.pair.start", confirm).unwrap();
+    assert_eq!(repeated["code"], confirmed["code"]);
+    assert_eq!(repeated["tailnetChanged"], true);
+    assert_eq!(repeated["tailnetName"], "second.example");
+    let pinned = soyeht_store::pairing_nodes::pinned(&rig.core.store)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pinned.tailnet, "first.example");
+
+    let conflict = rig.call(
+        &app,
+        "device.pair.start",
+        json!({
+            "idempotencyKey": "confirm-repeat",
+            "confirmTailnet": true,
+            "confirmTailnetPin": "different-pin",
+        }),
+    );
+    assert_eq!(code_tests::kind(&conflict), ErrorKind::IdempotencyConflict);
+}
