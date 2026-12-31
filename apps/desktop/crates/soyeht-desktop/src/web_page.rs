@@ -16,7 +16,7 @@ use std::{
     path::PathBuf,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
 
@@ -90,8 +90,8 @@ impl AddressBar {
 pub(crate) struct WebPage {
     view: WebView,
     incognito: bool,
-    /// The pane's stored generation when the page was made: navigations count from there.
-    base_generation: u64,
+    /// Navigations count from here; raised to the engine's generation, which another host moved.
+    base_generation: AtomicU64,
     /// Who has the pane, the person or an agent.
     handoff: Arc<Handoff>,
     /// A picture is ready and the window has not taken it yet; another is not announced meanwhile.
@@ -125,6 +125,10 @@ fn limit_of(pane: &Pane) -> Option<PageLimit> {
 /// (`current` empty) is on its way to what it was sent.
 fn served_again(url: &str, current: &str, sent: Option<&str>) -> bool {
     sent != Some(url) && !same_origin(url, current)
+}
+
+fn advance_base(base: &AtomicU64, nav: u64, target: u32) {
+    base.fetch_max(u64::from(target).saturating_sub(nav), Ordering::AcqRel);
 }
 
 impl WebPage {
@@ -207,15 +211,13 @@ impl WebPage {
     }
 
     /// Keeps the page in step with its pane record, at every sync. A pane that shows a project
-    /// file holds the page to the origin of the address the engine holds; when the engine served
-    /// the file again (it restarted, at another port and token) the page goes to the new address,
-    /// which is the new limit.
+    /// file is held to the origin the engine serves it from now, and goes there when that changes.
     pub(crate) fn align(&self, pane: &Pane) {
+        let nav = self.view.navigations();
+        advance_base(&self.base_generation, nav, pane.generation);
         let limit = limit_of(pane);
         let limited = limit.is_some();
         self.view.limit_to_page(limit);
-        // A project pane with no address yet is held to nothing and has nowhere to go; once the
-        // engine records one, the limit above is its origin and the page goes there.
         let Some(url) = pane.url.as_deref().filter(|_| limited) else {
             return;
         };
@@ -303,7 +305,7 @@ impl Page for WebPage {
     }
 
     fn generation(&self) -> u64 {
-        self.base_generation + self.view.navigations()
+        self.base_generation.load(Ordering::Acquire) + self.view.navigations()
     }
 
     fn run_script(&self, source: &str) -> Result<String, HostError> {
@@ -534,7 +536,7 @@ impl WebRegistry {
                 let page = Arc::new(WebPage {
                     view,
                     incognito,
-                    base_generation: u64::from(pane.generation),
+                    base_generation: AtomicU64::new(u64::from(pane.generation)),
                     handoff,
                     frame_ready,
                     reported: Mutex::new((String::new(), String::new())),
@@ -545,8 +547,8 @@ impl WebRegistry {
                 let kept = {
                     let mut state = self.lock();
                     if let Some(current) = state.finish_make(&id, Arc::clone(&page)) {
-                        // The limit is set before the page goes anywhere, using the latest pane
-                        // state recorded while the view was opening.
+                        // Apply the latest pane state recorded while the view was opening.
+                        advance_base(&page.base_generation, 0, current.generation);
                         page.view.limit_to_page(limit_of(&current));
                         if let Some(url) = &current.url {
                             page.go(url);

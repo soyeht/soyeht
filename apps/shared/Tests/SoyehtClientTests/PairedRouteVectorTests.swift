@@ -137,3 +137,46 @@ func engineWelcome() throws -> Welcome {
     "role": .string("human_device"), "capabilities": .array([]), "dbId": .string("d"),
   ]).decoded(Welcome.self)
 }
+
+@MainActor @Test func aLiveConnectionFailureReturnsFromApplyForRouteFailureAndStopsRetrying()
+  async throws
+{
+  let client = EngineClient(credential: try savedAccess(address: "ws://127.0.0.1:1"))
+  client.remote = RemoteMachineState(scope: "m1")
+  let wire = client.makeWire()
+  client.channel.attach(wire)
+  client.connected = true
+  defer { client.disconnect() }
+
+  let dropQueue = IncomingQueue(limitBytes: ClientPolicy.capsIncomingQueueBytes)
+  _ = dropQueue.push(.failure(ClientFailure.disconnected))
+  let dropped = try #require(await client.apply(dropQueue, from: wire))
+  #expect(client.connected)
+  let dropMapped = client.routeFailure(dropped)
+  #expect(client.remote.lastEnd == .ended)
+  #expect(!client.stopsRetrying(after: dropMapped))
+
+  let overflow = IncomingQueue(limitBytes: 1)
+  overflow.finish(failing: ClientFailure.invalidStream)
+  let streamError = try #require(await client.apply(overflow, from: wire))
+  #expect(streamError.localizedDescription == ClientFailure.invalidStream.localizedDescription)
+
+  let revokeQueue = IncomingQueue(limitBytes: ClientPolicy.capsIncomingQueueBytes)
+  _ = revokeQueue.push(
+    .message(
+      .object([
+        "jsonrpc": .string("2.0"),
+        "error": .object([
+          "message": .string("Revoked"),
+          "data": .object(["kind": .string(ErrorKind.unauthorized.rawValue)]),
+        ]),
+      ])))
+  let refused = try #require(await client.apply(revokeQueue, from: wire))
+  #expect(client.connected)
+  _ = revokeQueue.push(.message(.object(["jsonrpc": .string("2.0")])))
+  #expect(revokeQueue.queuedBytes == 0, "nothing waits in a queue that nobody applies")
+  let revokeMapped = client.routeFailure(refused)
+  #expect(client.remote.deviceRevoked && client.remote.lastEnd == .revoked)
+  #expect(client.stopsRetrying(after: revokeMapped))
+  #expect(client.routeProblem != nil)
+}

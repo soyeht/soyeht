@@ -467,3 +467,55 @@ async fn repeated_tailnet_confirmation_replays_after_another_tailnet_change() {
     );
     assert_eq!(code_tests::kind(&conflict), ErrorKind::IdempotencyConflict);
 }
+
+async fn tailnet_events(rig: &mut code_tests::Rig, connection: &str) -> Vec<Value> {
+    rig.notifications(connection)
+        .await
+        .into_iter()
+        .filter(|message| message["method"] == "device.pair_tailnet_changed")
+        .map(|message| message["params"].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn clearing_a_tailnet_change_notifies_open_windows_on_confirm_and_revert() {
+    let mut rig = code_tests::Rig::new(Approval::PersonsCode);
+    let app = rig.connect(true, false);
+    let second = rig.connect(true, false);
+    for conn in [&app, &second] {
+        rig.call(conn, "events.subscribe", json!({"since":"0"}))
+            .unwrap();
+    }
+    let window = rig.open_window(&app);
+    let phone = rig.connect(false, false);
+    code_tests::begin(&mut rig, &phone, &window, "Test phone", 73).unwrap();
+    rig.notifications(&second).await;
+
+    // Confirming in window 1 clears the banner in window 2.
+    trigger_tailnet_change(&mut rig, &app, "first.example", 74);
+    assert_eq!(tailnet_events(&mut rig, &second).await.len(), 1);
+    rig.call(&app, "device.pair.start", json!({"confirmTailnet": true}))
+        .unwrap();
+    assert_eq!(
+        tailnet_events(&mut rig, &second).await,
+        vec![json!({"tailnetChanged": false})]
+    );
+
+    // Reverting to the pinned identity clears the banner when a pairing proceeds.
+    trigger_tailnet_change(&mut rig, &app, "second.example", 75);
+    assert_eq!(tailnet_events(&mut rig, &second).await.len(), 1);
+    let pinned =
+        crate::test_hooks::fixture_identity("first.example", crate::test_hooks::FIXTURE_NODE_KEY);
+    rig.peers.set_identity(Some(pinned));
+    let w2 = rig.open_window(&app);
+    let phone2 = rig.connect(false, false);
+    code_tests::begin(&mut rig, &phone2, &w2, "Test phone", 76).unwrap();
+    assert_eq!(
+        tailnet_events(&mut rig, &second).await,
+        vec![json!({"tailnetChanged": false})]
+    );
+    // A further pairing with nothing waiting sends no extra clearing event.
+    let phone3 = rig.connect(false, false);
+    code_tests::begin(&mut rig, &phone3, &w2, "Test phone", 77).unwrap();
+    assert!(tailnet_events(&mut rig, &second).await.is_empty());
+}

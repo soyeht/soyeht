@@ -88,6 +88,25 @@ private func file(_ name: String) -> AgentAttachmentDraft {
   #expect(client.problem == "The agent is busy.")
 }
 
+@MainActor @Test func submittingWhileDisconnectedLeavesDraftAndSendsNothing() throws {
+  let engine = FakePromptEngine()
+  let (client, drafts) = try composer(engine: engine)
+  client.connected = false
+  let notes = file("notes.txt")
+  drafts.set("wait for reconnect", for: paneId)
+  attachments(drafts).add([.success(notes)])
+  var ranBeforeSend = false
+
+  let sent = drafts.submit(
+    paneId, to: client, expanding: { $0 }, beforeSend: { ranBeforeSend = true })
+
+  #expect(!sent)
+  #expect(!ranBeforeSend)
+  #expect(engine.prompts.isEmpty)
+  #expect(drafts.text(for: paneId) == "wait for reconnect")
+  #expect(attachments(drafts).items == [notes])
+}
+
 private func picked(in page: String) -> AgentWebAttachmentDraft {
   AgentWebAttachmentDraft(
     sourcePaneId: page,

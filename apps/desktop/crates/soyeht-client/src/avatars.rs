@@ -101,6 +101,7 @@ impl Avatars {
             self.avatars
                 .retain(|avatar| avatar.avatar_id != event.avatar_id);
             self.steps.remove(&event.avatar_id);
+            self.requested.remove(&event.avatar_id);
             return;
         }
         if let Some(avatar) = event.avatar {
@@ -119,6 +120,9 @@ impl Avatars {
             .is_none_or(|build| build.state != "building")
         {
             self.steps.remove(&avatar.avatar_id);
+        }
+        if lost_its_package(&avatar) {
+            self.requested.remove(&avatar.avatar_id);
         }
         match self
             .avatars
@@ -215,6 +219,14 @@ impl Avatars {
         self.avatars.iter().map(|a| a.avatar_id.clone()).collect()
     }
 
+    /// The avatars whose face the engine is making again or could not make: it holds no package of
+    /// them any more, so none is drawn here either.
+    pub fn without_a_package(&self) -> impl Iterator<Item = &Avatar> {
+        self.avatars
+            .iter()
+            .filter(|avatar| lost_its_package(avatar))
+    }
+
     pub fn forget(&mut self, workspace_id: &str) {
         self.bindings.remove(workspace_id);
     }
@@ -240,6 +252,13 @@ fn is_chief_agent(pane: &Pane) -> bool {
 /// Revisions are decimal strings that grow without a limit: by length, then by digits.
 fn revision_exceeds(a: &str, b: &str) -> bool {
     (a.len(), a) > (b.len(), b)
+}
+
+fn lost_its_package(avatar: &Avatar) -> bool {
+    avatar
+        .build
+        .as_ref()
+        .is_some_and(|build| build.state != "ready")
 }
 
 #[cfg(test)]
@@ -347,5 +366,32 @@ mod tests {
         assert!(avatars.binding_of(&pane("agent", "chief")).is_some());
         assert!(avatars.binding_of(&pane("agent", "worker")).is_none());
         assert!(avatars.binding_of(&pane("terminal", "chief")).is_none());
+    }
+
+    #[test]
+    fn a_face_made_again_loses_its_package_and_is_fetched_when_it_is_ready() {
+        let mut avatars = Avatars::default();
+        let build = |state: &str, hash: Option<&str>| {
+            serde_json::from_value(json!({"state": state, "packageHash": hash})).ok()
+        };
+        let mut ada = avatar("a1", "Ada");
+        ada.build = build("ready", Some("h1"));
+        avatars.adopt(AvatarListResult {
+            avatars: vec![ada.clone(), avatar("a2", "Bo")],
+            bindings: vec![binding("1", "")],
+        });
+        assert_eq!(avatars.without_a_package().count(), 0);
+        assert_eq!(avatars.wanted_packages().len(), 1);
+        assert!(avatars.wanted_packages().is_empty());
+
+        for state in ["building", "failed"] {
+            let mut next = ada.clone();
+            next.build = build(state, None);
+            avatars.changed(event("a1", Some(next), None, false));
+            let lost: Vec<_> = avatars.without_a_package().map(|a| &a.avatar_id).collect();
+            assert_eq!(lost, ["a1"], "{state}");
+        }
+        avatars.changed(event("a1", Some(ada), None, false));
+        assert_eq!(avatars.wanted_packages().len(), 1);
     }
 }

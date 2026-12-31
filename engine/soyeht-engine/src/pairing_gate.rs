@@ -181,7 +181,9 @@ fn check_tailnet_pin(core: &mut Core, identity: &Identity) -> Result<()> {
         Some(pinned)
             if pinned.tailnet == identity.tailnet && pinned.node_key == identity.node_key =>
         {
-            core.pairing.unconfirmed = None;
+            if core.pairing.unconfirmed.take().is_some() {
+                tell_windows_of_tailnet_change(core);
+            }
             Ok(())
         }
         Some(_) => {
@@ -222,13 +224,15 @@ pub(crate) fn check_confirmation(core: &Core, pin: Option<&str>) -> Result<()> {
     ))
 }
 
-/// Tells the person's own connections that a pairing waits for the tailnet change to be confirmed,
-/// so that a pairing sheet that is open says so. A paired device is not told: what it can do about
-/// it is nothing, and it is no business of its own.
+/// Tells the person's own connections whether a pairing waits for a tailnet change to be
+/// confirmed, so that a pairing sheet that is open shows or clears the warning. A paired device is
+/// not told: what it can do about it is nothing, and it is no business of its own.
 fn tell_windows_of_tailnet_change(core: &Core) {
-    let (tailnet_name, tailnet_pin) = tailnet_change(core).unzip();
+    let change = tailnet_change(core);
+    let tailnet_changed = change.is_some();
+    let (tailnet_name, tailnet_pin) = change.unzip();
     let told = model::to_value(&DevicePairTailnetChangedEvent {
-        tailnet_changed: true,
+        tailnet_changed,
         tailnet_name: tailnet_name.flatten(),
         tailnet_pin,
     })
@@ -259,6 +263,7 @@ pub(crate) fn confirm_tailnet(core: &mut Core) -> Result<()> {
         core.now_unix(),
     )
     .map_err(errors::storage)?;
+    tell_windows_of_tailnet_change(core);
     log::event("engine.pairing_tailnet_confirmed", &[]);
     Ok(())
 }

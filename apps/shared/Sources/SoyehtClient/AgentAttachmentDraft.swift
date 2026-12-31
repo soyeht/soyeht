@@ -100,8 +100,10 @@ public struct AgentAttachmentList: Sendable, Equatable {
 
   public var isEmpty: Bool { items.isEmpty }
 
-  public mutating func add(_ draft: AgentAttachmentDraft) throws(AgentAttachmentRejection) {
-    guard items.count < ProtocolLimits.promptAttachments else { throw .tooMany }
+  public mutating func add(
+    _ draft: AgentAttachmentDraft, otherCount: Int = 0
+  ) throws(AgentAttachmentRejection) {
+    guard items.count + otherCount < ProtocolLimits.promptAttachments else { throw .tooMany }
     if case .bytes(let data) = draft.source, data.isEmpty { throw .empty(name: draft.name) }
     guard draft.uploadedBytes <= ProtocolLimits.promptAttachmentBytes else {
       throw .tooLarge(name: draft.name)

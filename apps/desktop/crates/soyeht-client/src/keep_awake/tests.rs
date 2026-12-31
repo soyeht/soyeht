@@ -176,7 +176,7 @@ fn a_failure_reads_as_asked_and_waiting_and_an_unsupported_system_still_lets_the
     );
     assert!(!asked.view().can_choose_floor);
     assert_eq!(asked.choose_floor(50), None);
-    assert_eq!(asked.ask(false), Some(Command::SetKeepAwake(false)));
+    assert_eq!(asked.ask(false), Some(Command::SetKeepAwake(false, 1)));
 }
 
 #[test]
@@ -288,7 +288,7 @@ fn a_lost_connection_ends_a_wait_with_no_message() {
 #[test]
 fn the_switch_is_pending_until_the_engine_answers() {
     let mut power = loaded(status(PowerState::Off, false), 20);
-    assert_eq!(power.ask(true), Some(Command::SetKeepAwake(true)));
+    assert_eq!(power.ask(true), Some(Command::SetKeepAwake(true, 1)));
     let waiting = power.view();
     assert_eq!(
         (waiting.on, waiting.busy, waiting.can_change),
@@ -306,7 +306,7 @@ fn the_switch_is_pending_until_the_engine_answers() {
 
 #[test]
 fn an_answer_or_a_refusal_ends_the_wait_and_the_switch_goes_back_to_the_engines_state() {
-    for ending in [Event::Answered, Event::Refused] {
+    for ending in [Event::Answered(1), Event::Refused(1)] {
         let mut power = loaded(status(PowerState::Off, false), 20);
         power.ask(true);
         power.apply(ending);
@@ -331,9 +331,11 @@ fn a_floor_is_chosen_from_the_choices_only_and_shown_at_once() {
     let mut power = loaded(status(PowerState::Off, false), 20);
     assert_eq!(power.choose_floor(35), None);
     assert_eq!(power.choose_floor(20), None, "it is the floor already");
-    assert_eq!(power.choose_floor(50), Some(Command::SetBatteryFloor(50)));
+    let Some(Command::SetBatteryFloor(50, version)) = power.choose_floor(50) else {
+        panic!("expected SetBatteryFloor(50)");
+    };
     assert_eq!(power.view().floor, 20, "shown once the engine has taken it");
-    power.apply(Event::FloorSet(50));
+    power.apply(Event::FloorSet(50, version));
     assert_eq!(power.view().floor, 50);
     assert!(power.setting_changed("power.batteryFloorPercent", &json!(30)));
     assert_eq!(power.view().floor, 30);
@@ -341,15 +343,50 @@ fn a_floor_is_chosen_from_the_choices_only_and_shown_at_once() {
 }
 
 #[test]
+fn a_late_floor_reply_does_not_overwrite_a_newer_floor() {
+    let mut power = loaded(status(PowerState::Off, false), 20);
+    let Some(Command::SetBatteryFloor(30, v1)) = power.choose_floor(30) else {
+        panic!("expected first floor command");
+    };
+    assert!(power.setting_changed(setting::POWER_BATTERY_FLOOR_PERCENT, &json!(50)));
+    power.apply(Event::FloorSet(30, v1));
+    assert_eq!(power.view().floor, 50);
+    let Some(Command::SetBatteryFloor(10, v2)) = power.choose_floor(10) else {
+        panic!("expected second floor command");
+    };
+    power.apply(Event::FloorSet(10, v2));
+    assert_eq!(power.view().floor, 10);
+}
+
+#[test]
+fn a_first_switch_reply_does_not_clear_a_second_clicks_pending_state() {
+    let mut power = loaded(status(PowerState::Off, false), 20);
+    let Some(Command::SetKeepAwake(true, first)) = power.ask(true) else {
+        panic!("expected first switch command");
+    };
+    power.changed(status(PowerState::Held, true));
+    let Some(Command::SetKeepAwake(false, second)) = power.ask(false) else {
+        panic!("expected second switch command");
+    };
+    power.apply(Event::Answered(first));
+    let view = power.view();
+    assert_eq!((view.busy, view.on, view.can_change), (true, false, false));
+    power.apply(Event::Refused(first));
+    assert!(power.view().busy);
+    power.apply(Event::Answered(second));
+    assert!(!power.view().busy);
+}
+
+#[test]
 fn the_requests_are_settings_under_the_keys_the_engine_names() {
-    let on = body(&Command::SetKeepAwake(true));
+    let on = body(&Command::SetKeepAwake(true, 1));
     assert_eq!(on["method"], "settings.set");
     assert_eq!(on["params"]["key"], "power.keepAwake");
     assert_eq!(on["params"]["value"], json!(true));
-    let floor = body(&Command::SetBatteryFloor(30));
+    let floor = body(&Command::SetBatteryFloor(30, 1));
     assert_eq!(floor["params"]["key"], "power.batteryFloorPercent");
     assert_eq!(floor["params"]["value"], json!(30));
-    assert!(super::commands::change(&Command::SetBatteryFloor(35)).is_err());
+    assert!(super::commands::change(&Command::SetBatteryFloor(35, 1)).is_err());
     let status = serde_json::to_value(super::commands::status_request()).unwrap();
     assert_eq!(status["method"], "power.status");
 }
@@ -358,13 +395,16 @@ fn the_requests_are_settings_under_the_keys_the_engine_names() {
 fn a_read_that_fails_is_silent_and_only_a_switch_refusal_ends_the_wait() {
     assert_eq!(Command::Load.failure(), None);
     assert!(Command::Load.failure_is_shown_in_place());
-    assert_eq!(Command::SetKeepAwake(true).failure(), Some(Event::Refused));
     assert_eq!(
-        Command::SetBatteryFloor(50).failure(),
+        Command::SetKeepAwake(true, 7).failure(),
+        Some(Event::Refused(7))
+    );
+    assert_eq!(
+        Command::SetBatteryFloor(50, 1).failure(),
         None,
         "a refused battery floor change does not end the switch wait"
     );
-    assert!(!Command::SetBatteryFloor(50).failure_is_shown_in_place());
+    assert!(!Command::SetBatteryFloor(50, 1).failure_is_shown_in_place());
 }
 
 #[test]

@@ -92,7 +92,7 @@ public struct AgentConversationFollow: Equatable, Sendable {
   /// is not taken back down by what the agent adds.
   public mutating func messagesChanged(isVisible: Bool, staysAtBottom: Bool) -> Bool {
     if isVisible { return staysAtBottom }
-    hasUnseenMessages = true
+    if staysAtBottom { hasUnseenMessages = true }
     return false
   }
 
@@ -132,7 +132,8 @@ public enum WebElementAttachFailure: Error, LocalizedError, Equatable, Sendable 
     switch self {
     case .missingAgent: "That agent pane is no longer open."
     case .tooLarge: "The selected element screenshots are too large to attach."
-    case .tooMany: "At most 20 elements can be attached at once."
+    case .tooMany:
+      "At most \(ProtocolLimits.promptAttachments) elements can be attached at once."
     case .invalidSelection: "The selected elements could not be attached."
     }
   }
@@ -642,6 +643,12 @@ extension EngineClient {
     }
   }
 
+  func composerAttachments(for paneId: String) -> AgentComposerAttachments {
+    drafts.attachments(for: paneId, linkHostFiles: sharesHostFiles) { [weak self] in
+      self?.agentWebDrafts[paneId]?.images.count ?? 0
+    }
+  }
+
   public func attachWebElements(
     from sourcePaneId: String, package: WebElementPackage,
     images: [WebHostAttachment], to agentPaneId: String
@@ -649,7 +656,10 @@ extension EngineClient {
     guard package.elements.count == images.count, !package.elements.isEmpty else {
       throw .invalidSelection
     }
-    guard package.elements.count <= 20 else { throw .tooMany }
+    let staged = composerAttachments(for: agentPaneId)
+    guard package.elements.count + staged.items.count <= ProtocolLimits.promptAttachments else {
+      throw .tooMany
+    }
     guard panes.contains(where: { $0.paneId == agentPaneId && $0.mode == .agent }) else {
       throw .missingAgent
     }
@@ -737,7 +747,11 @@ extension EngineClient {
         idempotencyKey: UUID().uuidString),
       timeoutSeconds: engineDeadlineTimeout(ProtocolLimits.harnessSwitchTimeoutSec)
     ).decoded(PaneHarnessSwitchResult.self)
-    try await loadAgentPane(paneId, replacing: false)
+    do {
+      try await loadAgentPane(paneId, replacing: false)
+    } catch {
+      settleUnrequested(error, kind: "switch_transcript", key: paneId, rereading: paneId)
+    }
     return result
   }
 

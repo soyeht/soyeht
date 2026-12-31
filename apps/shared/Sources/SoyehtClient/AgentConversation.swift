@@ -209,7 +209,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
   }
   /// The files attached and not sent; they outlive this view with the typed text.
   private var attachments: AgentComposerAttachments {
-    client.drafts.attachments(for: paneId, linkHostFiles: client.sharesHostFiles)
+    client.composerAttachments(for: paneId)
   }
   private var promptBinding: Binding<String> { Binding(get: { prompt }, set: { prompt = $0 }) }
   private var view: AgentPaneView { client.agentPanes[paneId] ?? AgentPaneView() }

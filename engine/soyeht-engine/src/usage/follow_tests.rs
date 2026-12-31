@@ -452,3 +452,39 @@ fn a_restored_opencode_reading_from_another_provider_is_not_kept_on_failure() {
     assert_eq!(kept.state, UsageState::Stale);
     assert_eq!(kept.primary.unwrap().used, 0.42);
 }
+
+#[test]
+fn a_cleared_opencode_reading_stays_cleared_across_a_restart() {
+    let host = host();
+    let (mut core, directory) = open_core(host.clone(), 100_000_000);
+    let _client = crate::test_panes::human_client(&mut core);
+
+    let first = core
+        .usage
+        .prepare_automatic(100_000, "t", pane_uses("openai/gpt-5"))
+        .unwrap()
+        .read();
+    core.usage_automatic_commit(first).unwrap();
+    assert_eq!(core.usage_list().unwrap()["providers"][3]["state"], "ok");
+
+    // Switching to another provider whose read fails clears the reading in memory and on disk.
+    host.record_opencode(LocalUsageRead::NoHistory);
+    let second = core
+        .usage
+        .prepare_automatic(100_100, "t2", pane_uses("zai-coding-plan/glm-5"))
+        .unwrap()
+        .read();
+    core.usage_automatic_commit(second).unwrap();
+    assert_eq!(
+        core.usage_list().unwrap()["providers"][3]["state"],
+        "login_needed"
+    );
+
+    drop(core);
+    let restored = crate::core::Core::open(&directory).unwrap();
+    let opencode = &restored.usage_list().unwrap()["providers"][3];
+    assert_eq!(opencode["state"], "login_needed");
+    assert!(opencode.get("activity").is_none());
+    drop(restored);
+    std::fs::remove_dir_all(directory).unwrap();
+}
