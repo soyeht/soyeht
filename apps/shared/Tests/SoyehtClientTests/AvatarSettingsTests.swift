@@ -84,6 +84,7 @@ private func binding(
 
   init(
     bound: AvatarBinding? = nil, avatars: [Avatar] = [avatar("a1", "Maya"), avatar("a2", "Noor")],
+    harnesses: [HarnessInfo]? = nil,
     voices: SpeechSynthesisRegistry = SpeechSynthesisRegistry(
       fallback: provider("local"),
       others: [
@@ -96,7 +97,8 @@ private func binding(
       ])
   ) {
     client.connected = true
-    client.harnesses = [harness("claude"), harness("codex"), harness("gone", available: false)]
+    client.harnesses =
+      harnesses ?? [harness("claude"), harness("codex"), harness("gone", available: false)]
     client.agentCatalogues["claude"] = AgentCatalogue()
     client.agentCatalogues["codex"] = AgentCatalogue()
     client.avatars.load(
@@ -637,4 +639,45 @@ private func binding(
   let created = await adding.value
   #expect(created?.name == "First")
   #expect(!intake.isWorking && intake.picture == nil)
+}
+
+@MainActor @Test func saveSendsTheDraftsRevisionEvenWhenALiveUpdateArrivedMeanwhile() async {
+  let bench = Bench(bound: binding(revision: "1", harness: "claude", persona: "Be brief."))
+  let model = bench.model
+  // Another device updates the binding while the sheet is open.
+  bench.client.avatars.record(binding(revision: "2", harness: "codex", persona: "Theirs."))
+  model.persona = "Mine."
+  bench.calls.refuseAssign = .remote(ErrorKind.stale_version.rawValue, "stale")
+
+  #expect(!(await model.save()))
+  #expect(bench.calls.params[.avatarAssign]?["baseRevision"].string == "1")
+  #expect(model.harnessId == "codex" && model.persona == "Mine.")
+
+  bench.calls.refuseAssign = nil
+  #expect(await model.save())
+  #expect(bench.calls.params[.avatarAssign]?["baseRevision"].string == "2")
+
+  model.persona = "Again."
+  #expect(await model.save())
+  #expect(bench.calls.params[.avatarAssign]?["baseRevision"].string == "3")
+}
+
+@MainActor @Test func defaultHarnessSettlesWhenHarnessesArriveWithoutOverwritingAChoice() async {
+  let bench = Bench(harnesses: [])
+  let model = bench.model
+  #expect(model.harnessId.isEmpty && !model.hasChanges)
+  model.select(model.avatars[0])
+  #expect(model.blocker == .noAgent && !model.canSave)
+
+  bench.client.harnesses = [harness("claude"), harness("codex")]
+  await settle { !model.harnessId.isEmpty }
+  #expect(model.harnessId == "claude" || model.harnessId == "codex")
+  #expect(model.blocker == nil && model.canSave)
+
+  let chosenBench = Bench(harnesses: [])
+  chosenBench.client.preferredHarnessId = "claude"
+  chosenBench.model.chooseHarness("codex")
+  chosenBench.client.harnesses = [harness("claude"), harness("codex")]
+  await Task.yield()
+  #expect(chosenBench.model.harnessId == "codex")
 }

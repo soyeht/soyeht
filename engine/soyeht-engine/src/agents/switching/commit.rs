@@ -2,8 +2,11 @@
 
 use super::*;
 use crate::agents::{
-    configuration::MODE_CEILING_STOP, continuation::PROMPT_PREFIX, mode_ceiling::Verdict,
-    purpose::Purpose, sign_in,
+    configuration::MODE_CEILING_STOP,
+    continuation::{self, PROMPT_PREFIX},
+    mode_ceiling::Verdict,
+    purpose::Purpose,
+    sign_in,
 };
 
 impl Core {
@@ -109,7 +112,7 @@ impl Core {
             "Candidate session did not open",
         )?;
         let carried = first_turn.as_ref().map(|turn| turn.carried.as_slice());
-        self.carry_queue(candidate, &original, carried.unwrap_or_default())?;
+        self.carry_queue(candidate, &original, carried)?;
         // The original may have written to the transcript since the candidate was drafted.
         candidate.state.next_message_seq = original
             .next_message_seq
@@ -255,16 +258,32 @@ impl Core {
     }
 
     /// The queue of the pane the candidate replaces, less what the continuation took in, which
-    /// waits for the turn that answers it (`agents::carried`). A harness
-    /// with no system prompt of its own is owed the avatar's persona by its next prompt.
+    /// waits for the turn that answers it (`agents::carried`), and any waiting package that only
+    /// repeats the conversation when a new package replaces it. A harness with no system prompt
+    /// of its own is owed the avatar's persona by its next prompt.
     pub(super) fn carry_queue(
         &self,
         candidate: &mut Candidate,
         original: &State,
-        carried: &[String],
+        carried: Option<&[String]>,
     ) -> Result<()> {
         candidate.state.adopt_queue(original);
-        candidate.state.carry(carried)?;
+        if let Some(carried) = carried {
+            candidate.state.carry(carried)?;
+            let replaced: Vec<String> = candidate
+                .state
+                .queue
+                .iter()
+                .filter(|prompt| {
+                    continuation::is_package(&prompt.prompt_id)
+                        && !continuation::is_move_prompt(&prompt.prompt_id)
+                })
+                .map(|prompt| prompt.prompt_id.clone())
+                .collect();
+            for id in replaced {
+                candidate.state.remove(&id)?;
+            }
+        }
         crate::agents::persona::mark_pending(&mut candidate.state);
         Ok(())
     }

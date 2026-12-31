@@ -27,6 +27,8 @@ import SoyehtWatchRelay
 
   var draft: AvatarSettingsDraft
   private var saved: AvatarSettingsDraft
+  private var savedRevision: String
+  @ObservationIgnored private var watchingHarnesses = false
   @ObservationIgnored let client: EngineClient
   @ObservationIgnored private let kit: AvatarVoiceKit
   @ObservationIgnored private let cache: AvatarPictureCache
@@ -49,8 +51,10 @@ import SoyehtWatchRelay
     kit.models.loadInstalled()
     let start = Self.startingDraft(
       client: client, workspaceId: workspaceId, kit: kit, languages: languages)
-    draft = start
-    saved = start
+    draft = start.draft
+    saved = start.draft
+    savedRevision = start.revision
+    watchHarnesses()
   }
 
   // MARK: What the person chose
@@ -133,13 +137,36 @@ import SoyehtWatchRelay
   /// one. Called when the screen opens.
   public func refresh() {
     if client.harnesses.isEmpty { client.refreshHarnesses() }
-    if draft.harness.isEmpty, !hasBinding {
-      draft.harness =
-        HarnessPickerModel.defaultHarness(
-          in: client.harnesses, preferredId: client.preferredHarnessId)?.id ?? ""
-      saved.harness = draft.harness
-    }
+    settleDefaults()
     refreshCatalogue()
+  }
+
+  private func settleDefaults() {
+    guard draft.harness.isEmpty, !hasBinding else { return }
+    guard
+      let id = HarnessPickerModel.defaultHarness(
+        in: client.harnesses, preferredId: client.preferredHarnessId)?.id
+    else {
+      watchHarnesses()
+      return
+    }
+    draft.harness = id
+    saved.harness = id
+    refreshCatalogue()
+  }
+
+  private func watchHarnesses() {
+    guard !watchingHarnesses, draft.harness.isEmpty, !hasBinding else { return }
+    watchingHarnesses = true
+    withObservationTracking {
+      _ = (client.harnesses, client.preferredHarnessId)
+    } onChange: { [weak self] in
+      Task { @MainActor in
+        guard let self else { return }
+        self.watchingHarnesses = false
+        self.settleDefaults()
+      }
+    }
   }
 
   private func refreshCatalogue() {
@@ -303,7 +330,7 @@ import SoyehtWatchRelay
     do {
       binding = try await client.avatars.assign(
         draft.assignment(workspaceId: workspaceId, languageTag: hearingLanguageTag),
-        through: client)
+        baseRevision: savedRevision, through: client)
     } catch let error as ClientFailure {
       if case .remote(let kind, _, _) = error, kind == ErrorKind.stale_version.rawValue {
         do {
@@ -322,6 +349,7 @@ import SoyehtWatchRelay
       return false
     }
     saved = AvatarSettingsDraft(binding: binding)
+    savedRevision = binding.revision
     if typed != avatar.name {
       do {
         _ = try await client.avatars.rename(avatar.avatarId, to: typed, through: client)
@@ -348,8 +376,9 @@ import SoyehtWatchRelay
   private func mergeWithWhatTheEngineHas() {
     let current = Self.startingDraft(
       client: client, workspaceId: workspaceId, kit: kit, languages: languages)
-    draft = draft.merged(base: saved, remote: current)
-    saved = current
+    draft = draft.merged(base: saved, remote: current.draft)
+    saved = current.draft
+    savedRevision = current.revision
   }
 
   /// The draft a screen opens with: the workspace's binding, or the choices a workspace with no
@@ -357,9 +386,9 @@ import SoyehtWatchRelay
   /// agent, and the persona the screen suggests).
   private static func startingDraft(
     client: EngineClient, workspaceId: String, kit: AvatarVoiceKit, languages: [String]
-  ) -> AvatarSettingsDraft {
+  ) -> (draft: AvatarSettingsDraft, revision: String) {
     if let binding = client.avatars.binding(for: workspaceId) {
-      return AvatarSettingsDraft(binding: binding)
+      return (AvatarSettingsDraft(binding: binding), binding.revision)
     }
     var start = AvatarSettingsDraft()
     start.harness =
@@ -371,6 +400,6 @@ import SoyehtWatchRelay
     start.voiceId =
       SpeechVoiceDefault.voice(in: provider.voices(), languages: languages)?.id ?? ""
     start.persona = AvatarSettingsText.personaSuggestion
-    return start
+    return (start, AvatarAssignment.noRevision)
   }
 }

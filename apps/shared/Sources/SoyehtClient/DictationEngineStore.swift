@@ -208,7 +208,7 @@ public enum DictationCycleResult: Equatable, Sendable {
 
   /// The stored language when `engine` supports it, otherwise System default, so switching to
   /// an engine without that language never leaves a dead selection.
-  private func resolvedLanguage(for engine: DictationEngine) -> DictationLanguage {
+  func resolvedLanguage(for engine: DictationEngine) -> DictationLanguage {
     engine.languages.first { $0.id == storedLanguage } ?? .system
   }
 

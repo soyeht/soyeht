@@ -478,3 +478,33 @@ async fn a_new_kind_of_failure_is_told_again_and_a_recovery_starts_the_count_ove
     rig.fail_until(1);
     assert_eq!(rig.reasons_told().await, ["denied"]);
 }
+
+#[tokio::test]
+async fn ending_a_failed_save_via_conflict_resets_the_backoff_so_the_next_failure_is_told() {
+    let (mut rig, disk) = scripted_rig().await;
+    rig.type_text("// ");
+    disk.fail_with(Some(io::ErrorKind::PermissionDenied));
+    rig.fail_until(2);
+    assert_eq!(rig.reasons_told().await, ["denied", "denied"]);
+
+    fs::write(rig.path(), "external\n").unwrap();
+    rig.tick_for(61_000);
+    let read = rig.fixture.read(&rig.file_id.clone());
+    assert_eq!(read["file"]["conflicted"], true);
+    assert_eq!(read["saveFailure"], Value::Null);
+    assert_eq!(rig.attempts(), 0);
+
+    let file_id = rig.file_id.clone();
+    rig.fixture.call(
+        "file.save",
+        json!({
+            "fileId":file_id,
+            "keep":"disk",
+            "baseRevision":read["file"]["revision"],
+            "diskRevision":read["file"]["diskRevision"]
+        }),
+    );
+    rig.type_text("// ");
+    rig.fail_until(1);
+    assert_eq!(rig.reasons_told().await, ["denied"]);
+}

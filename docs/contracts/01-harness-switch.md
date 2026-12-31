@@ -86,6 +86,10 @@ Included, in this order:
    engine knows those rows by their id. This is a rule of every package, the
    one of a lost session included, and of the package a moved session starts
    from: its source does not send those rows (contract 26, section 9.2).
+
+   The package holds text only. A queued prompt with files, and each one after
+   it, stays in the queue in its order, and runs with its files after the
+   package.
 4. The **file location** where the previous harness saved the conversation,
    when known (19 harnesses today; see
    (internal analysis, outside the repository)). Read-only.
