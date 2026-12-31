@@ -515,14 +515,8 @@ impl Core {
     pub fn choose_option(&self, pane_id: String, config_id: String, value: String) {
         let engine = lock(&self.engine);
         let mut replica = lock(&self.replica);
-        if replica.state.connection != Connection::Connected
-            || replica.pending.contains_key(&pane_id)
-            || replica
-                .state
-                .pane(&pane_id)
-                .and_then(|pane| pane.agent.as_ref())
-                .is_none_or(|agent| agent.operation.is_some())
-        {
+        let pending = replica.pending.get(&pane_id).copied();
+        if composer::configuring(&replica.state, &pane_id, pending) {
             return;
         }
         let command = Command::SetConfig {

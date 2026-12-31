@@ -52,7 +52,7 @@ pub struct ComposerControls {
     pub model: Option<ChoiceMenu>,
     pub effort: Option<ChoiceMenu>,
     pub permission: Option<ChoiceMenu>,
-    /// A change of configuration is being applied; the menus wait for it.
+    /// A configuration change or switch is in flight; the menus wait for it.
     pub configuring: bool,
 }
 
@@ -155,9 +155,19 @@ pub(crate) fn composer(
         model: controls.model.map(menu),
         effort: controls.effort.map(menu),
         permission: controls.permission.map(menu),
-        // A change of configuration is being applied; the menus wait for it.
-        configuring: agent.operation.is_some() || pending == Some(Pending::Config),
+        configuring: configuring(state, pane_id, pending),
     })
+}
+
+/// Whether option menus cannot take a choice: disconnected, a pending composer action, or an
+/// engine configuration operation in flight.
+pub(crate) fn configuring(state: &State, pane_id: &str, pending: Option<Pending>) -> bool {
+    state.connection != Connection::Connected
+        || pending.is_some()
+        || state
+            .pane(pane_id)
+            .and_then(|pane| pane.agent.as_ref())
+            .is_none_or(|agent| agent.operation.is_some())
 }
 
 pub(crate) fn harness_choices(
