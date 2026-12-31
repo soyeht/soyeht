@@ -520,4 +520,53 @@ mod tests {
         assert!(core.task_notices().waiting_chiefs().is_empty());
         crate::test_paths::remove_after(core, directory);
     }
+
+    #[test]
+    fn updating_dependencies_of_an_active_task_enters_attention_and_notifies_the_chief() {
+        let (mut core, directory) = crate::test_panes::core_with_workspace("w");
+        seed_chief(&mut core, &directory, "chief-1");
+        crate::test_panes::insert_agent_pane(&mut core, &directory, "pane-1", "w");
+        let (conn, _rx) = crate::test_panes::human_client(&mut core);
+        core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
+        let mut active = crate::tasks::rules::tests::task_fixture(TaskState::InProgress);
+        active.workspace_id = "w".into();
+        active.task_id = "WS-1".into();
+        active.created_by = "chief-1".into();
+        active.owner_pane_id = Some("pane-1".into());
+        let mut dep = crate::tasks::rules::tests::task_fixture(TaskState::Todo);
+        dep.workspace_id = "w".into();
+        dep.task_id = "WS-2".into();
+        dep.owner_pane_id = None;
+        StorePort::mutate(&mut core.store, "test", "seed-dep", "seed", |change| {
+            change.insert_task(&active)?;
+            change.insert_task(&dep)?;
+            change.schedule_task_retry("w", "WS-1", 1_000)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+
+        let raw = json!({
+            "workspaceId": "w",
+            "taskId": "WS-1",
+            "version": active.version,
+            "dependencies": ["WS-2"],
+            "idempotencyKey": "upd-dep-1"
+        });
+        core.task_author(&conn, soyeht_protocol::method::TASK_UPDATE, &raw)
+            .unwrap();
+        advance(&mut core).unwrap();
+
+        let attention = soyeht_store::agents::attention(&core.store, "w").unwrap();
+        assert_eq!(attention.len(), 1);
+        assert_eq!(
+            attention[0].attention_id,
+            crate::tasks::blocking::attention_id("WS-1")
+        );
+        assert!(core.store.due_task_retries(i64::MAX).unwrap().is_empty());
+        assert!(core.agents.agent("chief-1").state.queue.iter().any(|item| {
+            item.text
+                .contains("Task WS-1 is blocked (missing_information)")
+        }));
+        crate::test_paths::remove_after(core, directory);
+    }
 }

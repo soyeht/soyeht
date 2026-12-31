@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use soyeht_protocol::{
     Actor, Comment, Role, Subitem, SubitemState, Task, TaskCommentParams, TaskCommentsParams,
     TaskCommentsResult, TaskCreateParams, TaskCreateResult, TaskDispatchParams, TaskDispatchResult,
-    TaskListParams, TaskListResult, TaskShowParams, TaskSubitemAddParams, TaskSubitemDoneParams,
-    TaskUpdateParams, method,
+    TaskListParams, TaskListResult, TaskShowParams, TaskState, TaskSubitemAddParams,
+    TaskSubitemDoneParams, TaskUpdateParams, method,
 };
 use soyeht_store::database::Error as StoreError;
 use uuid::Uuid;
@@ -360,6 +360,9 @@ impl Core {
             )?;
         }
         let updated = apply_update(&current, &params)?;
+        if params.dependencies.is_some() && current.state == TaskState::InProgress {
+            return self.persist_block(connection, method::TASK_UPDATE, raw, &current, updated);
+        }
         let expected = current.version;
         let phrase_changed = current.phrase != updated.phrase;
         let mutation = self.mutate(connection, method::TASK_UPDATE, raw, move |change| {

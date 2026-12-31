@@ -152,8 +152,18 @@ pub(super) fn persist_review_start(
     movement: &TaskMove,
     prepared: &PreparedReviewer,
     prior_version: Option<u32>,
-) -> soyeht_store::Result<()> {
+) -> soyeht_store::Result<Option<(String, Value)>> {
     change.replace_task(updated, expected_task)?;
+    let attention_event = if current.blocking.is_some() {
+        change.clear_task_retry(&current.workspace_id, &current.task_id)?;
+        crate::tasks::blocking::clear_blocking_attention(
+            change,
+            &current.workspace_id,
+            &current.task_id,
+        )?
+    } else {
+        None
+    };
     change.insert_move(&current.workspace_id, &current.task_id, movement)?;
     persist_new_pane(change, &prepared.saved, Some(&prepared.state))?;
     agents::enqueue_prompt(change, &prepared.saved.pane.pane_id, &prepared.prompt)?;
@@ -184,7 +194,7 @@ pub(super) fn persist_review_start(
             &prepared.checkpoint,
         )?;
     }
-    Ok(())
+    Ok(attention_event)
 }
 
 pub(super) fn review_start_events(

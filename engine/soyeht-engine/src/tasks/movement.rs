@@ -101,16 +101,13 @@ impl Core {
 
     fn cleared_move_attention(&self, current: &Task, updated: &Task) -> Result<Vec<AttentionItem>> {
         let refused = format!("task:{}:move-refused", current.task_id);
-        let clear_blocking = updated.blocking.is_none() || updated.owner_pane_id.is_none();
-        let blocking = clear_blocking.then(|| super::blocking::attention_id(&current.task_id));
-        Ok(agents::attention(&self.store, &current.workspace_id)
-            .map_err(errors::storage)?
-            .into_iter()
-            .filter(|item| {
-                item.attention_id == refused
-                    || blocking.as_deref() == Some(item.attention_id.as_str())
-            })
-            .collect())
+        let blocking = (updated.blocking.is_none() || updated.owner_pane_id.is_none())
+            .then(|| super::blocking::attention_id(&current.task_id));
+        let mut ids = vec![refused.as_str()];
+        if let Some(id) = blocking.as_deref() {
+            ids.push(id);
+        }
+        super::blocking::matching_attention(&self.store, &current.workspace_id, &ids)
     }
 
     fn refused_move_attention(&self, task: &Task) -> Result<Option<AttentionItem>> {
@@ -242,16 +239,12 @@ impl Core {
         let mutation = self.mutate(connection, method::TASK_MOVE, raw, move |change| {
             movement.persist(change)?;
             let mut emitted = movement.events();
-            if !cleared_attention.is_empty() {
-                for item in &cleared_attention {
-                    change.remove_attention(&item.pane_id, &item.attention_id)?;
-                }
-                let items = agents::attention_in_change(change, &movement.task.workspace_id)?;
-                emitted.push(crate::model::attention_changed(
-                    &movement.task.workspace_id,
-                    &items,
-                ));
-            }
+            let cleared = super::blocking::remove_attention(
+                change,
+                &movement.task.workspace_id,
+                &cleared_attention,
+            )?;
+            emitted.extend(cleared);
             Ok((result, emitted))
         })?;
         Ok(mutation.result)
@@ -276,7 +269,7 @@ mod tests {
     }
 
     #[test]
-    fn moving_blocked_task_clears_in_use_blocking_attention_on_both_paths() {
+    fn moving_or_unblocking_a_task_clears_its_blocking_attention_with_or_without_a_pane() {
         let (mut core, directory) = crate::test_panes::core_with_workspace("workspace-1");
         crate::test_panes::insert_agent_pane(&mut core, &directory, "pane-1", "workspace-1");
         let (conn, _rx) = crate::test_panes::human_client(&mut core);
@@ -285,8 +278,13 @@ mod tests {
             serde_json::from_value(json!({"kind":"missing_information","reason":"need input"}))
                 .unwrap();
         StorePort::mutate(&mut core.store, "test", "seed", "seed", |tx| {
-            for (id, owner) in [("A-1", Some("pane-1")), ("A-2", None)] {
-                let mut task = crate::tasks::task_fixture(TaskState::InProgress);
+            for (id, state, owner) in [
+                ("A-1", TaskState::InProgress, Some("pane-1")),
+                ("A-2", TaskState::InProgress, None),
+                // The agent gave it back, blocked as it was.
+                ("A-3", TaskState::Todo, None),
+            ] {
+                let mut task = crate::tasks::task_fixture(state);
                 task.workspace_id = "workspace-1".into();
                 task.task_id = id.into();
                 task.owner_pane_id = owner.map(str::to_owned);
@@ -308,14 +306,22 @@ mod tests {
             Ok((json!({}), Vec::new()))
         })
         .unwrap();
-        for (id, target, key) in [("A-1", "todo", "m1"), ("A-2", "cancelled", "m2")] {
+        for (id, target, key) in [
+            ("A-1", Some("todo"), "m1"),
+            ("A-2", Some("cancelled"), "m2"),
+            ("A-3", None, "m3"),
+        ] {
             let before = core.store.replay(0).unwrap().0;
-            let raw = json!({
-                "workspaceId":"workspace-1","taskId":id,"state":target,"reason":"moving",
-                "idempotencyKey":key
+            let mut raw = json!({
+                "workspaceId":"workspace-1","taskId":id,"reason":"moving","idempotencyKey":key
             });
-            let params: TaskMoveParams = serde_json::from_value(raw.clone()).unwrap();
-            core.task_move(&conn, &raw, params).unwrap();
+            if let Some(target) = target {
+                raw["state"] = target.into();
+                let params: TaskMoveParams = serde_json::from_value(raw.clone()).unwrap();
+                core.task_move(&conn, &raw, params).unwrap();
+            } else {
+                core.task_author(&conn, method::TASK_UNBLOCK, &raw).unwrap();
+            }
             let changed = core
                 .store
                 .replay(before)
