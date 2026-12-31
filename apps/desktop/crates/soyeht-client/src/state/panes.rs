@@ -483,7 +483,7 @@ mod tests {
         };
         state
             .race_closing
-            .insert(("w".into(), "T-1".into()), "a".into());
+            .insert(("w".into(), "T-1".into()), Some("a".into()));
         state.writing_list("w", &section, false);
         state.apply(event(
             EventName::PaneClosed,
@@ -499,7 +499,7 @@ mod tests {
 
         state
             .race_closing
-            .insert(("v".into(), "T-2".into()), "b".into());
+            .insert(("v".into(), "T-2".into()), Some("b".into()));
         state.writing_list("v", &section, false);
         state.apply(Event::Connected(Snapshot::default()));
         assert!(dropped(&state, "v"));
