@@ -483,3 +483,58 @@ fn disconnecting_clears_in_flight_avatar_settings_flags() {
     assert!(!sheet.intake.working);
     assert!(!sheet.face.busy);
 }
+
+#[test]
+fn late_assigned_or_renamed_leaves_another_sheet_open_while_updating_the_replica() {
+    use crate::avatar_settings::{Choices, Event as AvatarEvent, Saving};
+    use crate::testing::{avatar, binding, harness};
+
+    let (mut state, _) = with_an_avatar(Vec::new());
+    state.harnesses = vec![harness("claude", true)];
+    state.avatars.record_avatar(avatar("a2", "Bo"));
+    let choices = Choices::default();
+
+    // Start saving w1, then open w2's sheet before the answer arrives.
+    state.open_avatar_settings("w1", &choices);
+    state.edit_avatar_settings(&choices, |sheet, facts| {
+        sheet.set_name("Ada Lovelace", facts);
+        sheet.draft.persona = "Warm.".into();
+    });
+    assert!(!state.save_avatar_settings(&choices).is_empty());
+    state.open_avatar_settings("w2", &choices);
+    state.edit_avatar_settings(&choices, |sheet, _| sheet.draft.avatar_id = "a2".into());
+
+    // A late Assigned for w1 records w1's binding without closing or overwriting w2's sheet.
+    let mut w1_bound = binding("2", "Warm.");
+    w1_bound.workspace_id = "w1".into();
+    let effects = state.apply(Event::Avatar(AvatarEvent::Assigned(w1_bound)));
+    assert!(effects.is_empty());
+    assert_eq!(
+        state.avatars.binding_for("w1").map(|b| b.revision.as_str()),
+        Some("2")
+    );
+    let sheet = state.avatar_settings().unwrap();
+    assert_eq!(sheet.workspace_id, "w2");
+    assert_eq!(sheet.draft.avatar_id, "a2");
+    assert!(!sheet.is_saving());
+
+    // A late Renamed for a1 updates the avatar without closing w2's sheet (idle or renaming a2).
+    state.avatar_sheet.as_mut().unwrap().saving = Saving::Renaming;
+    state.apply(Event::Avatar(AvatarEvent::Renamed(avatar(
+        "a1",
+        "Ada Lovelace",
+    ))));
+    assert_eq!(
+        state.avatars.avatar("a1").map(|a| a.name.as_str()),
+        Some("Ada Lovelace")
+    );
+    assert_eq!(state.avatar_settings().unwrap().workspace_id, "w2");
+
+    // The rename that w2's sheet is waiting for closes it.
+    state.apply(Event::Avatar(AvatarEvent::Renamed(avatar("a2", "Bo Two"))));
+    assert!(state.avatar_settings().is_none());
+    assert_eq!(
+        state.avatars.avatar("a2").map(|a| a.name.as_str()),
+        Some("Bo Two")
+    );
+}
