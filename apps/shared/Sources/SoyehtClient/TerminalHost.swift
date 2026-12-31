@@ -132,15 +132,7 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
 
   /// Replays the screen after the view changed its grid, so the lines are laid out again from
   /// the pane's own bytes instead of reflowed in place.
-  func redraw() {
-    guard let paneId else { return client.refreshTerminal() }
-    #if os(macOS)
-      client.refreshTerminal(paneId)
-    #else
-      // A board terminal asks again whatever stream exists: its own screen is what is stale.
-      client.attachBoardTerminal(paneId: paneId, owner: self)
-    #endif
-  }
+  func redraw() { client.redrawTerminal(paneId) }
 
   func update(_ view: TerminalView) {
     guard client.connected, let pane = representedPane else { return }

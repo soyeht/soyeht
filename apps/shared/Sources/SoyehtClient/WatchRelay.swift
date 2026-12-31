@@ -252,11 +252,13 @@ import SoyehtWatchRelay
 
   /// The welcome as it fits in one message: it carries the list, a state with a question and the
   /// reply's text, and when all of them are too much the list gives way first, then the reply.
-  func fitted(_ welcome: WatchWelcome) -> WatchWelcome {
+  func fitted(_ welcome: WatchWelcome, session: String = WatchEnvelope.contextSession)
+    -> WatchWelcome
+  {
     var welcome = welcome
     while true {
       do {
-        _ = try WatchMessage.welcome(welcome).envelope(session: WatchEnvelope.contextSession)
+        _ = try WatchMessage.welcome(welcome).envelope(session: session)
         return welcome
       } catch WatchRelayError.tooLarge {
         if !welcome.workspaces.isEmpty {
