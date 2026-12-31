@@ -267,6 +267,10 @@ import SoyehtWatchRelay
 
   /// Speaks a sample line with the chosen voice, or stops it when it is speaking.
   public func toggleVoiceTest() {
+    if voiceTest.isSpeaking {
+      voiceTest.stop()
+      return
+    }
     guard let provider = kit.speechProvider(id: draft.voiceProvider),
       usable(voiceRow: provider.id)
     else {

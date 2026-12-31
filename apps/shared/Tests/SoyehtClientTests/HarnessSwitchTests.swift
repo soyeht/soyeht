@@ -248,3 +248,34 @@ private func switchHarness(id: String, name: String, state: HarnessSetupState) -
     id: id, name: name, available: state != .not_installed, capabilities: [], options: [],
     authMethods: [], source: .built_in, setupState: state)
 }
+
+@MainActor @Test func resetAndHarnessSwitchSucceedWhenTranscriptReloadFails() async throws {
+  let client = EngineClient(socket: "/tmp/sn-reset-switch-reload/engine.sock")
+  client.connected = true
+  let paneId = "pane-agent"
+  client.upsertPane(PaneLayoutFixture.pane(paneId, workspace: "w", mode: .agent))
+  var resetSent = false
+  client.requestStub = { method, _ in
+    switch method {
+    case .paneSessionReset:
+      resetSent = true
+      return .object([:])
+    case .paneHarnessSwitch:
+      return try .encoded(
+        PaneHarnessSwitchResult(
+          paneId: paneId, fromHarness: "claude", toHarness: "codex", newSessionId: "s2",
+          markerSeq: "8"))
+    case .paneTranscript, .paneQueueList:
+      throw ClientFailure.requestTimeout(method.rawValue)
+    default: throw ClientFailure.invalidFrame
+    }
+  }
+  client.startConversationOver(paneId)
+  try await waitUntil { resetSent && client.quietFailures >= 1 }
+  #expect(client.problem == nil)
+
+  let codex = switchHarness(id: "codex", name: "Codex", state: .ready)
+  let outcome = await client.requestAgentHarnessSwitch(paneId, to: codex)
+  #expect(outcome == .switched(toHarness: "codex"))
+  #expect(client.problem == nil)
+}

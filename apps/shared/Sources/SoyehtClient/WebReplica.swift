@@ -57,6 +57,12 @@ public struct WebControlHandoff: Sendable {
   public mutating func handBack() {
     humanHasControl = false
   }
+
+  /// Whether a step of an in-flight command may still run: an agent command stops as soon as the
+  /// person has taken control, while the person's own commands continue.
+  public func allowsCommandStep(agentCommand: Bool) -> Bool {
+    !agentCommand || !humanHasControl
+  }
 }
 
 /// What a web pane says of who is driving it: `soyeht_client::web_host::Badge`, with the `badges`

@@ -181,6 +181,15 @@
       try await phoneWait("this computer stayed in the engine's list") { rig.host.devices.isEmpty }
     }
 
+    @Test func aQuestionStillOpenAtTheLimitIsNotWaitedFor() async {
+      // Ends only after the call has returned: a call that waited for it would never return.
+      let (silence, over) = AsyncStream.makeStream(of: Void.self)
+      let question: @MainActor @Sendable () async -> Void = { for await _ in silence {} }
+      let answers = await MachineRegistry.answers(to: [question], within: .milliseconds(300))
+      over.finish()
+      #expect(answers.isEmpty)
+    }
+
     @Test func anUninstallDoesNotWaitForAPairedMachineThatIsSilent() async throws {
       let rig = try await start()
       defer { stop(rig) }
@@ -189,10 +198,7 @@
       let engine = try #require(rig.engine?.processIdentifier)
       #expect(kill(engine, SIGSTOP) == 0)
       defer { kill(engine, SIGCONT) }
-      let started = ContinuousClock.now
       await rig.registry.leavePairedMachines(within: .milliseconds(300))
-      // Well under the deadline one request has of its own.
-      #expect(ContinuousClock.now - started < .milliseconds(ClientPolicy.machineProbeMs))
       #expect(rig.vault.count == 1 && rig.registry.handles.map(\.id) == [handle.id])
       #expect(try rig.store.load().map(\.id) == [handle.id])
     }

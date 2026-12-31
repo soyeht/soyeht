@@ -85,6 +85,18 @@ private let backgroundReload = WebCommandParams(
   }
 }
 
+@Test func personInputMidCommandStopsInFlightAgentStepButAllowsHumanCommands() {
+  var handoff = WebControlHandoff()
+  let admitted = handoff.beginAgentCommand()
+  #expect(admitted)
+  #expect(handoff.allowsCommandStep(agentCommand: true))
+  handoff.noteHumanInput()
+  #expect(!handoff.allowsCommandStep(agentCommand: true))
+  #expect(handoff.allowsCommandStep(agentCommand: false))
+  handoff.handBack()
+  #expect(handoff.allowsCommandStep(agentCommand: true))
+}
+
 @Test func thePaneSaysWhoDrivesItAsTheVectorSays() throws {
   let cases = try ContractVector.load("web-control")["badges"].array ?? []
   #expect(!cases.isEmpty)
