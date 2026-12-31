@@ -614,7 +614,7 @@ fn a_harness_switch_is_busy_from_the_press_and_ends_on_reply_or_reset() {
         let core = agent_core();
         core.switch_harness("a".to_owned(), "registry.b".to_owned());
         let during = core.composer("a".to_owned()).unwrap();
-        assert!(during.harness.busy && !during.harness.can_switch);
+        assert!(during.harness.busy && !during.harness.can_switch && during.configuring);
         assert!(
             composer::switch_command(
                 &lock(&core.replica).state,
