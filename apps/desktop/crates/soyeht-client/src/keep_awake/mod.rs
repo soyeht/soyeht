@@ -51,7 +51,7 @@ pub struct KeepAwake {
     /// The `power.batteryFloorPercent` the engine holds.
     floor: Option<i64>,
     /// The position of the switch the person asked for, until the engine answers.
-    pending: Option<bool>,
+    pending: Option<(u64, bool)>,
     /// The engine has told the state (`power.changed`) since the connection was made. Every state
     /// a read answers was sent as an event on the same ordered connection before the answer, so an
     /// event heard in that window is the answer or newer than it. The engine sends an event only
@@ -60,6 +60,10 @@ pub struct KeepAwake {
     heard_status: bool,
     /// The same for the floor, from `settings.changed`.
     heard_floor: bool,
+    /// Monotonic version of the battery floor, incremented on local picks and `settings.changed`.
+    floor_version: u64,
+    /// Monotonic id for `ask()` requests so an earlier reply cannot clear a newer pending switch.
+    ask_id: u64,
 }
 
 /// What the replica learns from the engine about the lock.
@@ -69,11 +73,11 @@ pub enum Event {
     Loaded { status: PowerStatus, floor: i64 },
     /// The engine took the switch's change: the state that follows is the one it sends as
     /// `power.changed`.
-    Answered,
+    Answered(u64),
     /// The engine took a new floor.
-    FloorSet(i64),
+    FloorSet(i64, u64),
     /// The engine did not take a change, or the connection ended before it answered.
-    Refused,
+    Refused(u64),
 }
 
 impl KeepAwake {
@@ -85,10 +89,18 @@ impl KeepAwake {
                 }
                 if !self.heard_floor || self.floor.is_none() {
                     self.floor = Some(floor);
+                    self.floor_version += 1;
                 }
             }
-            Event::Answered | Event::Refused => self.pending = None,
-            Event::FloorSet(percent) => self.floor = Some(percent),
+            Event::Answered(id) | Event::Refused(id) => {
+                if self.pending.is_some_and(|(pending_id, _)| pending_id == id) {
+                    self.pending = None;
+                }
+            }
+            Event::FloorSet(percent, version) if version == self.floor_version => {
+                self.floor = Some(percent);
+            }
+            Event::FloorSet(..) => {}
         }
     }
 
@@ -102,12 +114,13 @@ impl KeepAwake {
     /// The connection ended: nothing asked of the engine will be answered.
     pub(crate) fn disconnected(&mut self) {
         self.pending = None;
+        self.floor_version += 1;
     }
 
     /// `power.changed`: the engine let go of the lock, took it, or paused it. A state that arrives
     /// is also an answer to a switch that waited for it.
     pub fn changed(&mut self, status: PowerStatus) {
-        if self.pending == Some(status.keep_awake) {
+        if self.pending.is_some_and(|(_, on)| on == status.keep_awake) {
             self.pending = None;
         }
         self.heard_status = true;
@@ -121,6 +134,7 @@ impl KeepAwake {
                 if let Some(percent) = value.as_i64() {
                     self.floor = Some(percent);
                     self.heard_floor = true;
+                    self.floor_version += 1;
                 }
                 true
             }
@@ -144,23 +158,31 @@ impl KeepAwake {
         if !self.view().can_change {
             return None;
         }
-        self.pending = Some(on);
-        Some(Command::SetKeepAwake(on))
+        self.ask_id += 1;
+        self.pending = Some((self.ask_id, on));
+        Some(Command::SetKeepAwake(on, self.ask_id))
     }
 
     /// The person chose a floor. Returns the command to send, or none for a value that is not one
     /// of the setting's choices or the floor it already is. The choice is shown once the engine
     /// has taken it.
-    pub fn choose_floor(&self, percent: i64) -> Option<Command> {
-        if !self.view().can_choose_floor {
+    pub fn choose_floor(&mut self, percent: i64) -> Option<Command> {
+        if !self.view().can_choose_floor
+            || !floors().contains(&percent)
+            || self.floor == Some(percent)
+        {
             return None;
         }
-        (floors().contains(&percent) && self.floor != Some(percent))
-            .then_some(Command::SetBatteryFloor(percent))
+        self.floor_version += 1;
+        Some(Command::SetBatteryFloor(percent, self.floor_version))
     }
 
     /// What the switch, its popover and Preferences show.
     pub fn view(&self) -> View {
-        View::of(self.status.as_ref(), self.floor, self.pending)
+        View::of(
+            self.status.as_ref(),
+            self.floor,
+            self.pending.map(|(_, on)| on),
+        )
     }
 }
