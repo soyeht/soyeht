@@ -152,7 +152,7 @@ pub(crate) fn wait_for(what: &str, mut ready: impl FnMut() -> bool) {
     }
 }
 
-fn resize_of(instance: &str, cols: u16) -> Request {
+pub(super) fn resize_of(instance: &str, cols: u16) -> Request {
     Request::Resize {
         instance_id: instance.into(),
         cols,
@@ -460,7 +460,7 @@ fn the_tick_drops_a_broken_link_at_once_and_a_request_under_the_lock_fails_fast(
 }
 
 /// The pane of `open_core` and its process.
-const INSTANCE: &str = "shell-instance";
+pub(super) const INSTANCE: &str = "shell-instance";
 
 fn type_into(core: &mut Core, ids: &str, key: &str, bytes: &str) -> crate::offload::Offload {
     let (connection, pane) = ids.split_once('|').unwrap();
@@ -584,6 +584,7 @@ fn typing_does_not_wait_for_a_free_worker() {
 #[test]
 fn sends_an_input_took_come_back_when_its_request_ran_out_of_time_first() {
     let (mut core, root, ids, release, asked) = core_with_a_size_on_its_way(INSTANCE);
+    core.panes.values_mut().next().unwrap().stored.pane.cols = 90;
     core.send_later(resize_of(INSTANCE, 90));
     let (_, work, expire) = type_into(&mut core, &ids, "typed", "bHMK").into_parts();
     assert!(core.supervisor_later.is_empty());
@@ -742,6 +743,7 @@ fn core_with_a_size_queued() -> (Core, std::path::PathBuf) {
     let (stub, _, _) = Stub::new(Duration::ZERO);
     core.link_supervisor(Box::new(stub));
     core.background.busy("supervisor.later");
+    core.panes.values_mut().next().unwrap().stored.pane.cols = 90;
     core.supervisor_later.push(resize_of(INSTANCE, 90));
     (core, root)
 }
@@ -753,7 +755,7 @@ fn assert_size_queued(core: &Core) {
     ));
 }
 
-fn typed_bytes() -> Request {
+pub(super) fn typed_bytes() -> Request {
     Request::Input {
         instance_id: INSTANCE.into(),
         bytes: "bHMK".into(),
