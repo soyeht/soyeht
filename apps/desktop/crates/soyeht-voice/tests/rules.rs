@@ -33,3 +33,13 @@ fn a_maximum_under_one_is_one_and_cannot_hang_the_run() {
     let emitted = receiver.recv_timeout(Duration::from_secs(10)).unwrap();
     assert_eq!(emitted, ["a", "b", "c", "d"]);
 }
+
+#[test]
+fn streaming_hold_back_matches_fenced_code_block_rules() {
+    assert_eq!(speakable("```\n~~~\n```\nSee [the docs", true), "See");
+    assert_eq!(speakable("~~~\n```lang\n~~~\nIt is *very", true), "It is");
+    assert_eq!(speakable("````\n```\n````\nSee [the docs", true), "See");
+    assert_eq!(speakable("  ```\n  ~~~\n  ```\nSee [the docs", true), "See");
+    assert_eq!(speakable("```\ncode\n```   \nSee [the docs", true), "See");
+    assert!(!speakable("```foo`bar\nSee [the docs", true).contains("[the"));
+}

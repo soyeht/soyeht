@@ -322,6 +322,11 @@ fn poll_runs_the_program_and_reads_its_output() {
 }
 
 #[cfg(unix)]
+fn batch(range: std::ops::RangeInclusive<usize>) -> Vec<Value> {
+    range.map(|n| user(&format!("msg_{n}"), "hi")).collect()
+}
+
+#[cfg(unix)]
 #[test]
 fn a_page_too_big_is_asked_again_for_half_as_many_messages_and_the_smaller_number_is_kept() {
     // Pages of 30 and 15 messages are over the budget; 7 fit.
@@ -329,9 +334,10 @@ fn a_page_too_big_is_asked_again_for_half_as_many_messages_and_the_smaller_numbe
         "case \"$*\" in *limit=30*|*limit=15*) head -c 5000000 /dev/zero | tr '\\0' x;; \
          *) cat \"$(dirname \"$0\")/page.json\";; esac",
     );
+    fs::write(folder.join("page.json"), page(&batch(1..=7))).unwrap();
     let mut source = listing(program.to_str().unwrap());
     let step = source.poll().unwrap();
-    assert_eq!(step.drafts.len(), 1);
+    assert_eq!(step.drafts.len(), 7);
     assert!(step.earlier);
     let args = fs::read_to_string(folder.join("args")).unwrap();
     assert!(args.contains("limit=7&"), "{args}");
@@ -342,6 +348,47 @@ fn a_page_too_big_is_asked_again_for_half_as_many_messages_and_the_smaller_numbe
             .unwrap()
             .contains("limit=7&")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn halving_the_limit_does_not_claim_earlier_history_when_the_view_holds_everything() {
+    let (folder, program) = fake_program(
+        "dir=\"$(dirname \"$0\")\"; \
+         case \"$*\" in *limit=30*) [ -f \"$dir/big\" ] && \
+         head -c 5000000 /dev/zero | tr '\\0' x && exit 0;; esac; \
+         cat \"$dir/page.json\"",
+    );
+    let mut source = listing(program.to_str().unwrap());
+    let mut view = View::default();
+
+    // First poll: 20 messages (< 30), so the whole conversation is in the view.
+    fs::write(folder.join("page.json"), page(&batch(1..=20))).unwrap();
+    let step = source.poll().unwrap();
+    assert!(!step.earlier);
+    view.apply(step.drafts, step.ignored, step.reset, step.earlier);
+    assert!(!view.page(None, None).earlier);
+
+    // Adding msg_21 makes limit=30 too big; halving to 15 returns msg_7..=msg_21, which overlaps
+    // what was already seen so the view still holds msg_1..=msg_21.
+    fs::write(folder.join("big"), b"").unwrap();
+    fs::write(folder.join("page.json"), page(&batch(7..=21))).unwrap();
+    let step = source.poll().unwrap();
+    assert!(!step.reset && !step.earlier);
+    view.apply(step.drafts, step.ignored, step.reset, step.earlier);
+    assert!(!view.page(None, None).earlier);
+    assert_eq!(drawn(&view).len(), 21);
+
+    // Rewinding to 3 messages (< 15) resets the view and keeps earlier false on subsequent polls.
+    fs::write(folder.join("page.json"), page(&batch(1..=3))).unwrap();
+    let step = source.poll().unwrap();
+    assert!(step.reset && !step.earlier);
+    view.apply(step.drafts, step.ignored, step.reset, step.earlier);
+    assert!(!view.page(None, None).earlier);
+    let again = source.poll().unwrap();
+    assert!(!again.reset && !again.earlier);
+    view.apply(again.drafts, again.ignored, again.reset, again.earlier);
+    assert!(!view.page(None, None).earlier);
 }
 
 #[cfg(unix)]

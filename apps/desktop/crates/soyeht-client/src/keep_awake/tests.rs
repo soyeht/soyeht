@@ -41,12 +41,13 @@ fn before_the_engine_answers_the_switch_is_off_and_cannot_be_moved() {
     let mut power = KeepAwake::default();
     let view = power.view();
     assert_eq!(
-        (view.look, view.on, view.can_change),
-        (Look::Off, false, false)
+        (view.look, view.on, view.can_change, view.can_choose_floor),
+        (Look::Off, false, false, false)
     );
     assert!(!view.loaded);
     assert_eq!(view.floor, 20, "the default of the setting");
     assert_eq!(power.ask(true), None);
+    assert_eq!(power.choose_floor(50), None);
 }
 
 #[test]
@@ -148,8 +149,13 @@ fn a_pause_with_no_agent_working_is_quiet_and_an_unknown_or_missing_reason_says_
 fn a_failure_reads_as_asked_and_waiting_and_an_unsupported_system_still_lets_the_wish_go_off() {
     let failed = loaded(status(PowerState::Failed, true), 20).view();
     assert_eq!(
-        (failed.look, failed.on, failed.can_change),
-        (Look::Waiting, true, true),
+        (
+            failed.look,
+            failed.on,
+            failed.can_change,
+            failed.can_choose_floor
+        ),
+        (Look::Waiting, true, true, true),
         "the wish stands, and a press turns it off"
     );
     assert_eq!(
@@ -158,6 +164,7 @@ fn a_failure_reads_as_asked_and_waiting_and_an_unsupported_system_still_lets_the
     );
     let unsupported = loaded(status(PowerState::Unsupported, false), 20).view();
     assert!(!unsupported.can_change, "nothing can be held here");
+    assert!(!unsupported.can_choose_floor);
     assert_eq!(
         unsupported.line,
         Some(client_policy::KEEP_AWAKE_UNSUPPORTED.to_owned())
@@ -167,7 +174,24 @@ fn a_failure_reads_as_asked_and_waiting_and_an_unsupported_system_still_lets_the
         asked.view().can_change,
         "an existing wish can be turned off"
     );
+    assert!(!asked.view().can_choose_floor);
+    assert_eq!(asked.choose_floor(50), None);
     assert_eq!(asked.ask(false), Some(Command::SetKeepAwake(false)));
+}
+
+#[test]
+fn needs_approval_reads_as_waiting_with_its_explanation() {
+    let mut waiting = status(PowerState::NeedsApproval, true);
+    waiting.lid_covered = false;
+    let view = loaded(waiting, 20).view();
+    assert_eq!(
+        (view.look, view.on, view.can_change, view.can_choose_floor),
+        (Look::Waiting, true, true, true)
+    );
+    assert_eq!(
+        view.line.as_deref(),
+        Some(client_policy::KEEP_AWAKE_NEEDS_APPROVAL)
+    );
 }
 
 #[test]
