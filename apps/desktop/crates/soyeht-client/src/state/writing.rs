@@ -82,6 +82,9 @@ impl State {
         match event {
             WritingEvent::Opened(opened) => {
                 let opened = *opened;
+                if self.closed.contains(&opened.pane.pane_id) {
+                    return Vec::new();
+                }
                 let mut effects = self.upsert_pane(opened.pane.clone());
                 effects.extend(self.focus_document(&opened.pane));
                 let file = FileOpenResult {
