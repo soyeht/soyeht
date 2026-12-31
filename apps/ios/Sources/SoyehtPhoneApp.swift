@@ -29,6 +29,7 @@ struct SoyehtPhoneApp: App {
           // Asked once the paired Mac is reachable, never at launch.
           guard let client = model.client, client.connected else { return }
           Task { await model.push.connected(client) }
+          Task { await PhonePush.removeSettled(open: client.openRequestIds) }
         }
         .onChange(of: model.client?.openRequestIds, initial: true) { _, open in
           guard let open, model.client?.connected == true else { return }

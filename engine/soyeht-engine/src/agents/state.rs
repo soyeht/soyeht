@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::early_rows::EarlyRows;
 
-pub(crate) use super::continuation::InternalContinuation;
+pub(crate) use super::continuation::{self, InternalContinuation};
 
 /// The native session a move placed for a pane, and the move.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -264,6 +264,11 @@ impl State {
     }
 
     pub fn new(launch: HarnessLaunch, binary_digest: String, mode: Option<String>) -> Result<Self> {
+        let key = super::configuration::MODE_KEY;
+        let requested_options = mode
+            .iter()
+            .map(|m| (key.to_owned(), ConfigValue::V0(m.clone())))
+            .collect();
         Ok(Self {
             binding: Binding::generate()?,
             hook_binding: Binding::generate()?,
@@ -283,15 +288,7 @@ impl State {
             session_id: None,
             options: Options::default(),
             commands: Vec::new(),
-            requested_options: mode
-                .iter()
-                .map(|mode| {
-                    (
-                        super::configuration::MODE_KEY.to_owned(),
-                        ConfigValue::V0(mode.clone()),
-                    )
-                })
-                .collect(),
+            requested_options,
             mode,
             mode_ceiling: None,
             operation: None,
@@ -341,13 +338,11 @@ impl State {
 
     pub(crate) fn ensure_binding(&mut self) -> Result<bool> {
         let mut changed = false;
-        if self.binding.0.is_empty() {
-            self.binding = Binding::generate()?;
-            changed = true;
-        }
-        if self.hook_binding.0.is_empty() {
-            self.hook_binding = Binding::generate()?;
-            changed = true;
+        for slot in [&mut self.binding, &mut self.hook_binding] {
+            if slot.0.is_empty() {
+                *slot = Binding::generate()?;
+                changed = true;
+            }
         }
         Ok(changed)
     }
@@ -407,12 +402,10 @@ impl State {
     /// checked against the ceiling of the agent that started the pane.
     /// A mode the agent moved to by itself is put back only once its turn has ended.
     pub(crate) fn needs_configuration(&self) -> bool {
+        let ceiling = self.mode_ceiling.as_ref();
         !self.requested_options.is_empty()
             || (self.active.is_none()
-                && self
-                    .mode_ceiling
-                    .as_ref()
-                    .is_some_and(super::mode_ceiling::ModeCeiling::pending))
+                && ceiling.is_some_and(super::mode_ceiling::ModeCeiling::pending))
     }
 
     pub fn public(&self, now_ms: i64) -> AgentSession {
@@ -431,20 +424,11 @@ impl State {
             fingerprint: self.fingerprint.clone(),
             session_id: self.session_id.clone(),
             options: self.options.values.clone(),
-            auth_methods: if self.auth_required || self.phase == Phase::NeedsLogin {
-                self.initialized
-                    .as_ref()
-                    .map(|value| {
-                        value
-                            .auth_methods
-                            .iter()
-                            .map(|method| method.public.clone())
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            },
+            auth_methods: (self.auth_required || self.phase == Phase::NeedsLogin)
+                .then_some(self.initialized.as_ref())
+                .flatten()
+                .map(|v| v.auth_methods.iter().map(|m| m.public.clone()).collect())
+                .unwrap_or_default(),
             operation: self.operation.clone(),
             queue: self
                 .queue
@@ -600,24 +584,32 @@ impl State {
             )
     }
 
-    /// Whether the prompt a move starts its arrival with is next, which a paused queue lets run.
+    /// Whether a move's prompt, or a package ahead of it, is next; a paused queue lets them run.
     pub(crate) fn move_prompt_waits(&self) -> bool {
-        self.queue
-            .front()
-            .is_some_and(|prompt| super::continuation::is_move_prompt(&prompt.prompt_id))
+        let front = self.queue.front();
+        self.harness_switch.is_none()
+            && front.is_some_and(|p| continuation::is_package(&p.prompt_id))
+            && self
+                .queue
+                .iter()
+                .any(|p| continuation::is_move_prompt(&p.prompt_id))
     }
 
-    /// Whether a queued prompt is to run with nobody's word: the queue is not paused, or holds
-    /// the prompt of a move, which runs whatever the pause.
+    /// Whether a queued prompt is to run with nobody's word: no switch is running, and the queue
+    /// is not paused or holds the prompt of a move, which runs whatever the pause.
     pub(crate) fn queued_work(&self) -> bool {
-        !self.queue.is_empty() && (!self.queue_paused || self.move_prompt_waits())
+        self.harness_switch.is_none()
+            && !self.queue.is_empty()
+            && (!self.queue_paused || self.move_prompt_waits())
     }
 
     /// The place in the queue of the prompt to take next, `held` while a draft holds the queue.
     pub(super) fn next_index(&self, held: bool) -> Option<usize> {
-        if self.queue.iter().any(|p| {
-            super::continuation::is_package(&p.prompt_id) || is_task_first_prompt(&p.prompt_id)
-        }) {
+        if self
+            .queue
+            .iter()
+            .any(|p| continuation::is_package(&p.prompt_id) || is_task_first_prompt(&p.prompt_id))
+        {
             // A package or a task's first prompt opens its session: nothing runs before it, so a
             // draft that holds it holds the person's prompts too, until the draft is sent.
             (!held).then_some(0)
@@ -644,7 +636,7 @@ impl State {
         has_open_requests: bool,
     ) -> Result<Option<PromptItem>> {
         if self.phase != Phase::Ready
-            || (self.queue_paused && !self.move_prompt_waits())
+            || !self.queued_work()
             || !self.requested_options.is_empty()
             || self.active.is_some()
             || self.operation.is_some()
@@ -672,7 +664,7 @@ impl State {
     pub(super) fn waiting_messages(&self) -> impl Iterator<Item = &PromptItem> {
         self.queue
             .iter()
-            .filter(|prompt| !super::continuation::is_package(&prompt.prompt_id))
+            .filter(|p| !continuation::is_package(&p.prompt_id))
     }
 
     pub(crate) fn only_packages_wait(&self) -> bool {
@@ -714,7 +706,7 @@ impl State {
         let mut bytes = 0;
         for item in waiting.iter().copied().skip(start).take(limit) {
             let size = errors::json_bytes(item)?.len() + 1;
-            if bytes + size > limits::TRANSCRIPT_PAGE_BYTES - 256 {
+            if !items.is_empty() && bytes + size > limits::TRANSCRIPT_PAGE_BYTES - 256 {
                 break;
             }
             bytes += size;
@@ -770,8 +762,7 @@ fn belongs_to_session(prompt_id: &str) -> bool {
     ["loop:", "task:", "task-feedback:"]
         .iter()
         .any(|kind| prompt_id.starts_with(kind))
-        || super::continuation::is_package(prompt_id)
-        || super::continuation::is_move_prompt(prompt_id)
+        || continuation::is_package(prompt_id)
 }
 
 fn is_task_first_prompt(prompt_id: &str) -> bool {
@@ -779,10 +770,10 @@ fn is_task_first_prompt(prompt_id: &str) -> bool {
 }
 
 fn prompt_priority(item: &PromptItem) -> u8 {
-    if super::continuation::is_move_follow_up(&item.prompt_id) {
+    if continuation::is_move_follow_up(&item.prompt_id) {
         // After the package a lost session queues in its place, before every other prompt.
         1
-    } else if super::continuation::is_package(&item.prompt_id) {
+    } else if continuation::is_package(&item.prompt_id) {
         0
     } else if is_task_first_prompt(&item.prompt_id) {
         // A claimed task opens its new session as its first prompt (contract 03, R08).

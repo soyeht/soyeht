@@ -17,8 +17,8 @@ use std::{
 };
 
 /// What a terminal is told when it cannot hand the work on.
-const STUCK: &str = "This is a Soyeht terminal, and ending Soyeht would end this command half \
-    way. Run `soyeht uninstall` from a terminal outside Soyeht; nothing was changed";
+pub(super) const STUCK: &str = "This is a Soyeht terminal, and ending Soyeht would end this \
+    command half way. Run `soyeht uninstall` from a terminal outside Soyeht; nothing was changed";
 
 /// What ending the profile's programs would do to this command.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

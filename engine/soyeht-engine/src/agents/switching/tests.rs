@@ -418,16 +418,16 @@ fn the_candidate_of_an_avatar_pane_is_the_avatars_and_is_owed_its_persona() {
     let original = core.agent_state("agent").unwrap();
     let mut candidate = candidate_under_ceiling("codex", "agent", "auto");
     candidate.state.avatar = true;
-    core.carry_queue(&mut candidate, &original, &[]).unwrap();
+    core.carry_queue(&mut candidate, &original, None).unwrap();
     assert!(candidate.state.persona_pending);
     let mut taking = candidate_under_ceiling("codex", "agent", "auto");
     taking.state.avatar = true;
     taking.state.initialized = Some(crate::test_panes::initialization(true));
-    core.carry_queue(&mut taking, &original, &[]).unwrap();
+    core.carry_queue(&mut taking, &original, None).unwrap();
     assert!(!taking.state.persona_pending);
     // A pane that is not an avatar's is owed nothing.
     let mut ordinary = candidate_under_ceiling("codex", "agent", "auto");
-    core.carry_queue(&mut ordinary, &original, &[]).unwrap();
+    core.carry_queue(&mut ordinary, &original, None).unwrap();
     assert!(!ordinary.state.persona_pending);
 }
 
@@ -754,5 +754,44 @@ fn switching_harnesses_drops_permission_rules_and_rollback_keeps_them() {
             .get("shell:rm"),
         Some(&true)
     );
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn switching_replaces_waiting_packages_on_commit_and_keeps_move_prompts() {
+    let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+    let agent = &mut core.agents.get_mut("agent").unwrap().state;
+    let pkgs = [
+        "continuation:old",
+        "continuation:move:1",
+        "continuation:move:continue:2",
+    ];
+    for id in pkgs {
+        agent
+            .enqueue_identified(id.into(), id.into(), PromptOrigin::Automatic, "now".into())
+            .unwrap();
+    }
+    let queued = agent
+        .enqueue("queued".into(), PromptOrigin::Human, "now".into())
+        .unwrap();
+    let original = core.agent_state("agent").unwrap();
+    fn ids(s: &State) -> Vec<&str> {
+        s.queue.iter().map(|p| p.prompt_id.as_str()).collect()
+    }
+    let saved = core.panes["agent"].stored.clone();
+    let mut committed = candidate_with(saved.clone(), original.clone(), CandidatePhase::Opening);
+    let carried = std::slice::from_ref(&queued.prompt_id);
+    core.carry_queue(&mut committed, &original, Some(carried))
+        .unwrap();
+    assert_eq!(ids(&committed.state), &pkgs[1..]);
+    assert_eq!(committed.state.carried.len(), 1);
+    assert_eq!(committed.state.carried[0].prompt_id, queued.prompt_id);
+    let mut empty_pkg = candidate_with(saved, original.clone(), CandidatePhase::Opening);
+    core.carry_queue(&mut empty_pkg, &original, None).unwrap();
+    assert_eq!(ids(&empty_pkg.state), ids(&original));
+    arm_switch(&mut core, Instant::now() + SWITCH_TIMEOUT);
+    await_switch_result(&mut core);
+    core.restore_failed_switch("agent", "failed", None).unwrap();
+    assert_eq!(ids(&core.agents.agent("agent").state), ids(&original));
     crate::test_paths::remove_after(core, directory);
 }

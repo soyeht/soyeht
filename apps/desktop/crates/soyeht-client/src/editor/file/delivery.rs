@@ -66,7 +66,7 @@ impl EditorFile {
         self.offline || self.is_held_up()
     }
 
-    pub(super) fn is_held_up(&self) -> bool {
+    pub(in crate::editor) fn is_held_up(&self) -> bool {
         self.has_unsent() && (!self.queue.is_sending() || self.queue.is_unanswered())
     }
 
@@ -101,7 +101,7 @@ impl EditorFile {
         effects
     }
 
-    fn not_done_line(&self) -> Effect {
+    pub(in crate::editor) fn not_done_line(&self) -> Effect {
         self.say(if self.has_unsent() {
             EDITOR_EDITS_HELD
         } else {
@@ -271,7 +271,7 @@ impl EditorFile {
     /// What was asked to be done after the edits, and would be done later than the person thinks,
     /// is not done: a save, an undo, a redo, a format. The keys that waited for the undo go with
     /// it. Whether there was any.
-    fn give_up_commands(&mut self) -> bool {
+    pub(in crate::editor) fn give_up_commands(&mut self) -> bool {
         let asked = self.deferred.len();
         let undoing = self
             .deferred
