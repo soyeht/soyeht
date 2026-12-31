@@ -18,7 +18,7 @@ class PairingGateTest {
         assertNotNull(first)
         assertNull(gate.begin())
         assertTrue(gate.isWorking(first!!))
-        assertTrue(gate.cancel())
+        assertEquals(first, gate.cancel())
         assertNotNull(gate.begin())
     }
 
@@ -26,7 +26,7 @@ class PairingGateTest {
     fun cancelBeforeCommitWritesNothing() {
         val gate = PairingGate()
         val attempt = gate.begin()!!
-        assertTrue(gate.cancel())
+        assertEquals(attempt, gate.cancel())
         var wrote = false
         assertFalse(gate.commit(attempt) { wrote = true })
         assertFalse(wrote)
@@ -47,7 +47,7 @@ class PairingGateTest {
         }
         writer.start()
         assertTrue(entered.await(5, TimeUnit.SECONDS))
-        assertFalse(gate.cancel())
+        assertNull(gate.cancel())
         release.countDown()
         writer.join(5000)
         assertTrue(committed.get())

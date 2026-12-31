@@ -65,16 +65,10 @@ fn is_message_id(id: &str) -> bool {
 /// workspace. `--reply-to` is the `m:ID` of the message being answered, which tells the engine
 /// which of two panes of one name to answer. A TARGET that is an `m:ID` answers that message with all
 /// the words after it: an old PowerShell splits a quoted text at the double quotes inside it.
-fn message(
-    client: &mut Client,
-    target: &str,
-    text: &str,
-    rest: &[&str],
-    key: &str,
-) -> Result<Value> {
-    let params = if target.strip_prefix("m:").is_some_and(is_message_id) {
+fn message_params(target: &str, text: &str, rest: &[&str], key: &str) -> Result<Value> {
+    if target.strip_prefix("m:").is_some_and(is_message_id) {
         let text = [&[text], rest].concat().join(" ");
-        json!({"text":text,"idempotencyKey":key,"inReplyTo":target})
+        Ok(json!({"text":text,"idempotencyKey":key,"inReplyTo":target}))
     } else {
         let flags = Flags::parse(rest, &["--reply-to"])?;
         let mut params = json!({"text":text,"idempotencyKey":key});
@@ -82,12 +76,22 @@ fn message(
             params["targetPaneId"] = json!(target);
         } else {
             params["targetName"] = json!(target);
-            if let Some(id) = flags.get("--reply-to") {
-                params["inReplyTo"] = json!(id);
-            }
         }
-        params
-    };
+        if let Some(id) = flags.get("--reply-to") {
+            params["inReplyTo"] = json!(id);
+        }
+        Ok(params)
+    }
+}
+
+fn message(
+    client: &mut Client,
+    target: &str,
+    text: &str,
+    rest: &[&str],
+    key: &str,
+) -> Result<Value> {
+    let params = message_params(target, text, rest, key)?;
     // The engine refuses a binding of a process the pane no longer runs at the request, too.
     rpc::<AgentMessageResult>(client, method::AGENT_MESSAGE, params)
         .map_err(Error::for_pane_binding)
@@ -442,5 +446,28 @@ mod tests {
             json!({"mode":"editor","path":"src/main.rs"})
         );
         assert!(pane_request(&[]).is_err());
+    }
+
+    #[test]
+    fn message_forwards_reply_to_for_both_pane_ids_and_names() {
+        let id = "11111111-1111-1111-1111-111111111111";
+        assert_eq!(
+            message_params(id, "hello", &["--reply-to", "m:1234"], "k1").unwrap(),
+            json!({
+                "text": "hello",
+                "idempotencyKey": "k1",
+                "targetPaneId": id,
+                "inReplyTo": "m:1234",
+            })
+        );
+        assert_eq!(
+            message_params("worker", "hello", &["--reply-to", "m:1234"], "k2").unwrap(),
+            json!({
+                "text": "hello",
+                "idempotencyKey": "k2",
+                "targetName": "worker",
+                "inReplyTo": "m:1234",
+            })
+        );
     }
 }
