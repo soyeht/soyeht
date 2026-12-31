@@ -510,12 +510,12 @@ fn task_record(workspace_id: &str, id: &str) -> soyeht_protocol::Task {
             dependency_task_id: None,
             retry_count: Some(0),
         }),
-        pr: Some(soyeht_protocol::TaskPullRequest {
-            url: "https://example.invalid/pull/1".into(),
-            check_state: soyeht_protocol::TaskCheckState::Pending,
-            review_state: soyeht_protocol::TaskReviewState::None,
-            head: None,
-        }),
+        pr: Some(
+            serde_json::from_value(json!({
+                "url": "https://example.invalid/pull/1", "checkState": "pending", "reviewState": "none"
+            }))
+            .unwrap(),
+        ),
         pr_contract: false,
         created_at: "2026-09-11T00:00:00Z".into(),
         created_by: "you".into(),
