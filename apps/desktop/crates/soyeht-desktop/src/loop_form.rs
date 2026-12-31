@@ -115,12 +115,15 @@ impl Workbench {
         if self
             .loop_form(pane_id)
             .is_some_and(|form| form.submitting == Some(ticket))
-            && self.menus.is_open(&Menu::Loop(pane_id.to_owned()))
         {
             if let Some(ui) = self.panes.get_mut(pane_id) {
                 ui.loop_form = None;
             }
-            self.close_menu(cx);
+            if self.menus.is_open(&Menu::Loop(pane_id.to_owned())) {
+                self.close_menu(cx);
+            } else {
+                cx.notify();
+            }
         }
     }
 
@@ -143,28 +146,59 @@ mod tests {
     use soyeht_client::Event;
     use soyeht_protocol::LoopConfig;
 
+    fn loop_config(prompt: &str) -> LoopConfig {
+        testing::typed(json!({
+            "prompt": prompt, "interval": 60, "maxRounds": 10,
+            "stopWhen": "round_limit", "enabled": true,
+        }))
+    }
+
+    fn loop_set(pane: &Pane, prompt: &str, ticket: u64) -> Event {
+        Event::LoopSet {
+            pane_id: pane.pane_id.clone(),
+            config: loop_config(prompt),
+            ticket,
+        }
+    }
+
+    /// Opens the panel of `pane` and gives what it shows: the text and the change on its way.
+    fn opened(
+        this: &mut Workbench,
+        pane: &Pane,
+        cx: &mut Context<Workbench>,
+    ) -> (String, Option<u64>) {
+        this.toggle_menu(Menu::Loop(pane.pane_id.clone()), cx);
+        this.ensure_loop_form(pane, cx);
+        let form = this.loop_form(&pane.pane_id).unwrap();
+        (form.prompt.read(cx).draft().text().into(), form.submitting)
+    }
+
+    fn edit_loop_prompt(
+        this: &mut Workbench,
+        pane: &Pane,
+        text: &str,
+        cx: &mut Context<Workbench>,
+    ) {
+        opened(this, pane, cx);
+        let prompt = this.loop_form(&pane.pane_id).unwrap().prompt.clone();
+        prompt.update(cx, |field, cx| field.replace(text, cx));
+        this.toggle_loop(&pane.pane_id, cx);
+    }
+
     #[gpui::test]
     fn the_panel_keeps_its_text_after_a_refusal_and_closes_after_loop_set(cx: &mut TestAppContext) {
         let snapshot = testing::snapshot("agent");
         let pane = snapshot.panes[0].clone();
         let pane_id = pane.pane_id.clone();
         let menu = Menu::Loop(pane_id.clone());
-        let config: LoopConfig = testing::typed(json!({
-            "prompt": "keep me", "interval": 60, "maxRounds": 10,
-            "stopWhen": "round_limit", "enabled": true,
-        }));
+        let config = loop_config("keep me");
         assert_ticketed_form(
             cx,
             {
                 let pane = pane.clone();
-                let menu = menu.clone();
                 move |this, cx| {
                     testing::tell(this, vec![Event::Connected(snapshot)], cx);
-                    this.toggle_menu(menu, cx);
-                    this.ensure_loop_form(&pane, cx);
-                    let prompt = this.loop_form(&pane.pane_id).unwrap().prompt.clone();
-                    prompt.update(cx, |field, cx| field.replace("keep me", cx));
-                    this.toggle_loop(&pane.pane_id, cx);
+                    edit_loop_prompt(this, &pane, "keep me", cx);
                 }
             },
             move |this, cx| this.apply_loop(&pane, cx),
@@ -190,5 +224,33 @@ mod tests {
                 ticket,
             },
         );
+    }
+
+    #[gpui::test]
+    fn a_panel_closed_during_a_change_can_be_used_again(cx: &mut TestAppContext) {
+        testing::agent_window(cx).update(cx, |this, cx| {
+            let pane = this.state.panes()[0].clone();
+            edit_loop_prompt(this, &pane, "check", cx);
+            this.apply_loop(&pane, cx);
+            let form = this.loop_form(&pane.pane_id).unwrap();
+            let ticket = form.submitting.unwrap();
+            this.close_menu(cx);
+            assert!(this.loop_form(&pane.pane_id).is_some());
+            this.toggle_menu(Menu::Overflow, cx);
+            testing::tell(this, vec![loop_set(&pane, "check", ticket)], cx);
+            assert!(this.menus.is_open(&Menu::Overflow));
+            assert_eq!(opened(this, &pane, cx), ("check".into(), None));
+        });
+    }
+
+    #[gpui::test]
+    fn a_closed_panel_forgets_its_edits_and_opens_with_the_loop_as_it_is(cx: &mut TestAppContext) {
+        testing::agent_window(cx).update(cx, |this, cx| {
+            let pane = this.state.panes()[0].clone();
+            edit_loop_prompt(this, &pane, "discard me", cx);
+            this.close_menu(cx);
+            testing::tell(this, vec![loop_set(&pane, "from phone", 999)], cx);
+            assert_eq!(opened(this, &pane, cx), ("from phone".into(), None));
+        });
     }
 }

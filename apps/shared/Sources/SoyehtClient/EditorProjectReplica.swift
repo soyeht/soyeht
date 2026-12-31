@@ -26,20 +26,27 @@ extension EngineClient {
   public func synchronizeProjectTree(_ workspaceId: String) async {
     guard connected else { return }
     if editorWorkspace.treeConnection[workspaceId] != connectionRevision {
-      editorWorkspace.treeConnection[workspaceId] = connectionRevision
+      let revision = connectionRevision
       editorWorkspace.watched[workspaceId] = nil
-      await refreshProjectDirectories(
-        workspaceId, paths: projectTree(workspaceId).watchedDirectories)
+      guard
+        await refreshDirectories(workspaceId, paths: projectTree(workspaceId).watchedDirectories)
+      else { return }
+      guard connected, connectionRevision == revision else { return }
+      editorWorkspace.treeConnection[workspaceId] = revision
     }
     while let directory = projectTree(workspaceId).directoriesToLoad.first {
       do {
         try await loadProjectDirectory(workspaceId, path: directory)
       } catch is CancellationError {
         return
+      } catch ClientFailure.disconnected {
+        return
       } catch {
         guard directory != EditorProjectTree.root else {
           // A workspace whose folder is gone is a state of the workspace, not an action that failed.
-          if !noteMissingWorkspaceFolder(error, workspaceId: workspaceId) {
+          if noteMissingWorkspaceFolder(error, workspaceId: workspaceId) {
+            editorWorkspace.watched[workspaceId] = nil
+          } else {
             tell(error)
           }
           return
@@ -63,16 +70,29 @@ extension EngineClient {
 
   /// Relists folders the engine reported as changed, or that this client changed.
   public func refreshProjectDirectories(_ workspaceId: String, paths: [String]) async {
+    _ = await refreshDirectories(workspaceId, paths: paths)
+  }
+
+  /// Whether the engine answered for every folder. Without its answer the folders stay as they are.
+  func refreshDirectories(_ workspaceId: String, paths: [String]) async -> Bool {
     let listed = Set(projectTree(workspaceId).watchedDirectories)
     for path in paths where listed.contains(path) {
+      guard projectTree(workspaceId).watchedDirectories.contains(path) else { continue }
       do {
         try await loadProjectDirectory(workspaceId, path: path)
+      } catch is CancellationError {
+        return false
       } catch {
+        guard case ClientFailure.remote = error else {
+          settleUnrequested(error, kind: "project_folder", key: workspaceId)
+          return false
+        }
         if projectTree(workspaceId).watchedDirectories.contains(path) {
           closeUnreadDirectory(workspaceId, path: path, error)
         }
       }
     }
+    return true
   }
 
   /// Takes what could not be listed out of the panel. A folder that vanished simply closes, as its
@@ -82,6 +102,7 @@ extension EngineClient {
     guard path != EditorProjectTree.root else {
       if noteMissingWorkspaceFolder(error, workspaceId: workspaceId) {
         editorWorkspace.trees[workspaceId]?.forgetListings()
+        editorWorkspace.watched[workspaceId] = nil
       }
       return
     }
@@ -165,10 +186,18 @@ extension EngineClient {
       .encoded(
         ProjectTreeListParams(workspaceId: workspaceId, path: path, showIgnored: showIgnored))
     ).decoded(ProjectTreeListResult.self)
-    if path == EditorProjectTree.root { editorWorkspace.missingFolders.remove(workspaceId) }
-    // A listing that raced a toggle of ignored files describes the old view.
-    guard projectTree(workspaceId).showIgnored == showIgnored else { return }
+    applyProjectListing(workspaceId, listing, showIgnored: showIgnored)
+  }
+
+  func applyProjectListing(
+    _ workspaceId: String, _ listing: ProjectTreeListResult, showIgnored: Bool
+  ) {
+    if listing.path == EditorProjectTree.root {
+      editorWorkspace.missingFolders.remove(workspaceId)
+    }
+    // A listing that raced a toggle or collapse describes a view the panel no longer shows.
     var tree = projectTree(workspaceId)
+    guard tree.showIgnored == showIgnored, tree.wants(listing.path) else { return }
     tree.apply(listing)
     editorWorkspace.trees[workspaceId] = tree
   }
