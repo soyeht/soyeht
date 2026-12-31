@@ -2,12 +2,15 @@
 //! 14a and 15): the draft goes to it before it is kept, and stays here when the disk is chosen.
 
 use super::{
-    EditorCommand, EditorEvent,
-    conflict_tests::{capabilities, choose, failed, keep_of, view},
+    Because, EditorCommand, EditorEvent, Unsent,
+    conflict_tests::{
+        capabilities, changed_on_disk, choose, conflict, failed, file, in_conflict, keep_of, kept,
+        read_at, view,
+    },
     delivery_tests::held_behind_a_conflict,
-    tests::{doc, sent, writes, written},
+    tests::{doc, page_text, sent, writes, written},
 };
-use crate::{Event, State};
+use crate::{Event, State, testing::fail_write};
 use serde_json::json;
 use soyeht_protocol::{FileConflictChoice, client_policy::EDITOR_CONFLICT_CHANGED};
 
@@ -137,4 +140,38 @@ fn a_draft_kept_over_a_disk_that_changes_again_asks_once_more() {
     assert!(!view(&state).unwrap().sending);
     let effects = choose(&mut state, FileConflictChoice::Draft);
     assert_eq!(writes(&effects).len(), 1, "{effects:?}");
+}
+
+#[test]
+fn discarding_against_an_older_disk_revision_keeps_the_refusal() {
+    let mut state = in_conflict();
+    state.editors.insert("e1", "x");
+    fail_write(&mut state, "main", Unsent::Refused(Because::FileChanged));
+    file(&mut state).ask_discard();
+    assert!(!file(&mut state).answer_discard(true).is_empty());
+    state.apply(conflict(3));
+
+    let Event::Editor(EditorEvent::Page(stale)) = read_at(1, 2, false, "mine") else {
+        unreachable!()
+    };
+    let effects = file(&mut state).current(1, &stale);
+    assert!(effects.is_empty(), "{effects:?}");
+    assert!(file(&mut state).paused().unwrap().load_failed);
+    assert!(!file(&mut state).takes_keys());
+    assert!(has_unsent(&state));
+    assert_eq!(page_text(&state), ["xmine"]);
+}
+
+#[test]
+fn an_overtaken_draft_choice_keeps_the_newer_page_revision_for_held_keys() {
+    let mut state = in_conflict();
+    choose(&mut state, FileConflictChoice::Draft);
+    assert!(sent(&state.editors.insert("e1", "!")).is_empty());
+    state.apply(changed_on_disk(2));
+    state.apply(read_at(2, 2, false, "newer"));
+
+    let effects = state.apply(kept(FileConflictChoice::Draft));
+    assert_eq!(page_text(&state), ["!newer"]);
+    assert_eq!(file(&mut state).page.as_ref().unwrap().revision, "2");
+    assert_eq!(writes(&effects)[0].0, "2");
 }

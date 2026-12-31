@@ -148,7 +148,7 @@ impl Core {
         let Some(request) = worktree_step::request(self, workspace, task_id)? else {
             self.advance_dispatches_for(workspace, task_id)?;
             retry::failure(self, workspace, task_id)?;
-            return Ok(Outcome::Reply(result));
+            return self.reply_with_current_task(workspace, task_id, result);
         };
         let claimed = super::api::task(&self.store, workspace, task_id)?;
         let (done, outcome) = worktree_step::start(self, &claimed, request)?;
@@ -161,9 +161,23 @@ impl Core {
                 worktree_step::outcome(&outcome)?;
                 core.advance_dispatches_for(&claimed.workspace_id, &claimed.task_id)?;
                 retry::failure(core, &claimed.workspace_id, &claimed.task_id)?;
-                Ok(Outcome::Reply(result))
+                core.reply_with_current_task(&claimed.workspace_id, &claimed.task_id, result)
             },
         )))
+    }
+
+    fn reply_with_current_task(
+        &self,
+        workspace: &str,
+        task_id: &str,
+        mut result: Value,
+    ) -> Result<Outcome> {
+        if let Some(slot) = result.get_mut("task") {
+            let current = super::api::task(&self.store, workspace, task_id)?;
+            *slot = serde_json::to_value(current)
+                .map_err(|_| errors::internal("Task dispatch result could not be encoded"))?;
+        }
+        Ok(Outcome::Reply(result))
     }
 
     pub(crate) fn task_next(&mut self, connection: &str, raw: &Value) -> Result<Value> {
@@ -270,7 +284,7 @@ impl Core {
             )?;
             Ok((
                 json!({"task":task,"paneId":reserved_pane,"attempt":task.current_attempt,"resumed":false}),
-                Vec::new(),
+                vec![events::updated(&task), events::phrase_changed(&task)],
             ))
         })?;
         if !mutation.repeated {
