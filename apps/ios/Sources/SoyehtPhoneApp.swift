@@ -18,6 +18,7 @@ struct SoyehtPhoneApp: App {
     WindowGroup {
       PhoneHome(model: model)
         .environment(themeStore)
+        .opensWebLinks(with: model.client)
         .preferredColorScheme(themeStore.activeTheme.palette.isDark ? .dark : .light)
         .task { model.resume() }
         .onChange(of: phase) { _, phase in

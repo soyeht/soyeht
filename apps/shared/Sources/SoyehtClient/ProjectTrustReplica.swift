@@ -17,6 +17,8 @@ public final class ProjectTrustReplica: ClientReplica {
   /// engine reports a trust change for that workspace. A disconnect keeps it: it is often what
   /// the sheet has to say.
   public private(set) var notice: ProjectTrustNotice?
+  @ObservationIgnored private var noticePriorTrust: ProjectTrust?
+  @ObservationIgnored private var entriesBeforeReset: [String: ProjectTrust] = [:]
   /// Workspaces whose prompt was dismissed in this app session. A disconnect keeps them: the
   /// answer is owed to the person, not to the connection. Observed, because putting a question
   /// off is what closes the sheet.
@@ -27,7 +29,12 @@ public final class ProjectTrustReplica: ClientReplica {
 
   /// Replaces every entry with the engine's list.
   func load(_ items: [ProjectTrustEntry]) {
+    entriesBeforeReset = [:]
     entries = Dictionary(items.map { ($0.workspaceId, $0.trust) }) { _, last in last }
+    if let notice {
+      let current = entries[notice.workspaceId]
+      if current == nil || current != noticePriorTrust { self.notice = nil }
+    }
   }
 
   /// A change for the workspace a notice is about ends the notice: after a timeout the engine may
@@ -48,12 +55,14 @@ public final class ProjectTrustReplica: ClientReplica {
 
   func forget(_ workspaceId: String) {
     entries[workspaceId] = nil
+    entriesBeforeReset[workspaceId] = nil
     deferred.remove(workspaceId)
     if requested == workspaceId { requested = nil }
     if notice?.workspaceId == workspaceId { notice = nil }
   }
 
   func reset() {
+    if !entries.isEmpty { entriesBeforeReset = entries }
     entries = [:]
     requested = nil
   }
@@ -104,6 +113,7 @@ public final class ProjectTrustReplica: ClientReplica {
   func notRecorded(_ notice: ProjectTrustNotice, folder: String?) {
     putOff(notice.workspaceId)
     if let folder { unrecordedFolders.insert(folder) }
+    noticePriorTrust = entries[notice.workspaceId] ?? entriesBeforeReset[notice.workspaceId]
     self.notice = notice
   }
 
