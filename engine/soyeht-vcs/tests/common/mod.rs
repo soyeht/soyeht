@@ -491,3 +491,33 @@ pub fn unsafe_name(
         Err(other) => panic!("{other:?}"),
     }
 }
+
+/// A git probe that prepends `dir` to the system PATH, for tests wrapping git.
+pub fn probe_prepending(dir: &Path) -> soyeht_platform::git::Probe {
+    let base = soyeht_platform::git::Probe::system();
+    let paths = std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&base.path));
+    soyeht_platform::git::Probe {
+        path: std::env::join_paths(paths).unwrap(),
+        ..base
+    }
+}
+
+/// The real `git` of the current PATH.
+pub fn real_git_path() -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|d| d.join("git"))
+        .find(|p| p.is_file())
+        .unwrap()
+}
+
+/// Puts a `git` in the new folder `bin` that runs the shell text `first` and then the real one.
+#[cfg(unix)]
+pub fn wrap_git(bin: &Path, first: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(bin).unwrap();
+    let wrapper = bin.join("git");
+    let real = real_git_path();
+    let text = format!("#!/bin/sh\n{first}\nexec '{}' \"$@\"\n", real.display());
+    fs::write(&wrapper, text).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+}
