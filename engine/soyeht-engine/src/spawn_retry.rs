@@ -103,12 +103,13 @@ impl Core {
     /// [`Core::stop_unrestartable_pane`]). Another failure on a working link is logged and
     /// the pane is tried again by the tick; a lost link is left to the reconciliation.
     pub(crate) fn settle_spawn(&mut self, id: &str, result: Result<()>) {
+        let open = self.panes.get(id).is_some_and(|pane| !pane.stored.closed);
         let error = match result {
-            Ok(()) => {
+            Err(error) if open => error,
+            other => {
                 self.supervisor_retry.spawn_retries.0.remove(id);
-                return self.settle_supervisor_call(SPAWN_FAILED_EVENT, Ok(()));
+                return self.settle_supervisor_call(SPAWN_FAILED_EVENT, other);
             }
-            Err(error) => error,
         };
         // A package nobody acknowledged, or an adapter version the engine no longer installs,
         // will not be started by trying again: the pane stops at once and says what to do (ADR
@@ -742,5 +743,26 @@ mod tests {
         let mut next = Next::default();
         pending.pause.due(&mut next, earlier);
         assert_eq!(next.soonest(), Some(std::time::Duration::ZERO));
+    }
+
+    #[test]
+    fn a_failed_start_settled_after_closing_touches_nothing_and_still_notices_a_lost_link() {
+        let (mut core, directory, id, _calls, _clock) = failed_first_start(vec![failed_start()]);
+        core.panes.get_mut(&id).unwrap().stored.closed = true;
+        let updated = events_named(&mut core, event::PANE_UPDATED);
+
+        core.settle_spawn(&id, Err(remote(wire_kind::SPAWN_REFUSED)));
+        assert_ne!(core.panes[&id].stored.pane.state, PaneState::Dead);
+        assert_eq!(events_named(&mut core, event::PANE_UPDATED), updated);
+        assert_eq!(core.supervisor_retry.spawn_retries.attempts(&id), 0);
+        assert!(core.ptyd.is_some());
+
+        core.settle_spawn(
+            &id,
+            Err(errors::Error::Supervisor(PtydError::InvalidResponse)),
+        );
+        assert!(core.ptyd.is_none());
+        assert_eq!(events_named(&mut core, event::PANE_UPDATED), updated);
+        crate::test_paths::remove_after(core, directory);
     }
 }
