@@ -327,6 +327,7 @@ impl Workbench {
 
     pub(crate) fn open_task(&mut self, workspace_id: &str, task_id: &str, cx: &mut Context<Self>) {
         if self.state.task(workspace_id, task_id).is_some() {
+            self.state.forget_task_load_failure(workspace_id, task_id);
             self.send(Command::LoadTask {
                 workspace_id: workspace_id.to_owned(),
                 task_id: task_id.to_owned(),

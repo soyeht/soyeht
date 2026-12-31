@@ -285,3 +285,20 @@ fn opening_a_pane_hidden_by_the_current_place_switches_to_agents(cx: &mut TestAp
         }
     });
 }
+
+#[gpui::test]
+fn a_pane_that_could_not_be_asked_for_changes_nothing_and_frees_the_form(cx: &mut TestAppContext) {
+    testing::agent_window(cx).update(cx, |this, cx| {
+        this.begin_skill(cx);
+        let ticket = this.next_ticket();
+        this.prefs.skill_form.as_mut().unwrap().submitting = Some(ticket);
+        this.stage.zoom.toggle(Some("t"));
+        this.toggle_menu(crate::open_menu::Menu::NewPane, cx);
+        this.machines = stopped_roster();
+        let cmd = this.state.open_pane_request("w".into(), None, None, ticket);
+        this.send_open(cmd, ticket, cx);
+        assert!(this.stage.zoom.is_zoomed());
+        assert!(this.menus.is_open(&crate::open_menu::Menu::NewPane));
+        assert!(this.prefs.skill_form.as_ref().unwrap().submitting.is_none());
+    });
+}

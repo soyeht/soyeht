@@ -10,23 +10,17 @@ use std::collections::{HashMap, HashSet};
 pub struct Trusts {
     /// What the engine last said, by workspace.
     known: HashMap<String, ProjectTrust>,
-    /// Whether the engine has shown that it keeps the state on this connection: its snapshot
-    /// listed a workspace, or it announced a change. An engine that never does is asked nothing,
-    /// and once it has, a workspace with no entry (one created after the snapshot, whose
-    /// announcement has not come yet) counts as undecided.
-    announced: bool,
     /// The workspaces whose prompt the person dismissed without answering. It is kept for the
     /// session, so a reconnect does not ask again, and an answer clears it.
     deferred: HashSet<String>,
     /// The workspaces whose question the person asked to see again, whatever the answer is. An
-    /// answer, dismissing the sheet and a new connection clear it.
+    /// answer, dismissing the sheet, losing the connection and a new connection clear it.
     reopened: HashSet<String>,
 }
 
 impl Trusts {
     /// The engine's list on a new connection replaces whatever was known.
     pub fn adopt(&mut self, entries: Vec<ProjectTrustEntry>) {
-        self.announced = !entries.is_empty();
         self.known = entries
             .into_iter()
             .map(|entry| (entry.workspace_id, entry.trust))
@@ -38,7 +32,6 @@ impl Trusts {
     /// The engine changed the trust of the folder that `workspace_ids` share. It names workspaces
     /// the list did not (one created since), and each gets an entry.
     pub fn changed(&mut self, workspace_ids: Vec<String>, trust: ProjectTrust) {
-        self.announced = true;
         for id in workspace_ids {
             if trust != ProjectTrust::Undecided {
                 self.deferred.remove(&id);
@@ -59,24 +52,17 @@ impl Trusts {
     /// stays dismissed until the application restarts.
     pub fn connection_lost(&mut self) {
         self.known.clear();
-        self.announced = false;
+        self.reopened.clear();
     }
 
-    /// What the engine said of the workspace's folder: an undecided one for a workspace it listed
-    /// no entry for, and nothing from an engine that keeps no such state.
+    /// What the engine last said of the workspace's folder, or nothing until it has.
     pub fn state(&self, workspace_id: &str) -> Option<ProjectTrust> {
-        match self.known.get(workspace_id) {
-            Some(trust) => Some(trust.clone()),
-            None => self.announced.then_some(ProjectTrust::Undecided),
-        }
+        self.known.get(workspace_id).cloned()
     }
 
     /// Nobody has answered for this workspace's folder.
     fn is_undecided(&self, workspace_id: &str) -> bool {
-        match self.known.get(workspace_id) {
-            Some(trust) => *trust == ProjectTrust::Undecided,
-            None => self.announced,
-        }
+        self.known.get(workspace_id) == Some(&ProjectTrust::Undecided)
     }
 
     /// The window asks about this workspace: the engine has no answer yet for its folder and the
@@ -111,8 +97,7 @@ mod tests {
         }
     }
 
-    /// The folder is not trusted: undecided, restricted, or not yet named by an engine that keeps
-    /// the state.
+    /// The folder is not trusted: undecided or restricted.
     fn restricted(trusts: &Trusts, workspace_id: &str) -> bool {
         trusts
             .state(workspace_id)
@@ -136,8 +121,8 @@ mod tests {
         assert!(!trusts.needs_decision("b"));
         assert!(!trusts.needs_decision("c"));
         assert!(
-            trusts.needs_decision("unknown"),
-            "the engine keeps the state and has no entry: undecided"
+            !trusts.needs_decision("unknown"),
+            "a workspace waits for its trust event"
         );
     }
 
@@ -164,8 +149,11 @@ mod tests {
     #[test]
     fn a_disconnect_forgets_what_the_engine_said() {
         let mut trusts = loaded();
+        trusts.reopen("b");
+        assert!(trusts.needs_decision("b"));
         trusts.connection_lost();
         assert!(!trusts.needs_decision("a"));
+        assert!(!trusts.needs_decision("b"));
         assert!(trusts.known.is_empty());
     }
 
@@ -198,13 +186,14 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_with_no_entry_is_undecided_once_the_engine_keeps_the_state() {
-        let mut trusts = Trusts::default();
-        trusts.changed(Vec::new(), ProjectTrust::Trusted);
+    fn a_workspace_with_no_entry_waits_for_the_engines_announcement() {
+        let mut trusts = loaded();
+        assert_eq!(trusts.state("no-entry"), None);
+        assert!(!trusts.needs_decision("no-entry"));
+        assert!(!restricted(&trusts, "no-entry"));
+        trusts.changed(vec!["no-entry".into()], ProjectTrust::Undecided);
         assert!(trusts.needs_decision("no-entry"));
         assert!(restricted(&trusts, "no-entry"));
-        trusts.defer("no-entry");
-        assert!(!trusts.needs_decision("no-entry"));
     }
 
     #[test]

@@ -482,6 +482,14 @@ impl Command {
                     reason: error.to_string(),
                 }),
             },
+            Self::LoadTask {
+                workspace_id,
+                task_id,
+            } => Some(Event::TaskLoadFailed {
+                workspace_id: workspace_id.clone(),
+                task_id: task_id.clone(),
+                reason: error.to_string(),
+            }),
             Self::MoveTask {
                 workspace_id,
                 task_id,
