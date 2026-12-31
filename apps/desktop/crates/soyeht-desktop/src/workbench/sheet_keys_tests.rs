@@ -485,3 +485,13 @@ fn create_task_ignores_covered_folder_picker_and_new_task_form_behind_menu(
         },
     );
 }
+
+#[gpui::test]
+fn escape_closes_add_machine_sheet_after_focus_leaves_fields(cx: &mut TestAppContext) {
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    open_add_machine(&mut person);
+    person.does(|this, window, cx| window.focus(&this.focus, cx));
+    person.types_in(window_itself);
+    person.escapes();
+    person.sees(|this| this.machines.adding().is_none());
+}

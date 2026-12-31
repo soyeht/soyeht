@@ -174,9 +174,13 @@ struct PaneGrid: View {
   }
 
   private func openEditorFile() {
-    guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId }),
-      let root = client.hostFile(workspace.path, isDirectory: true)
-    else { return }
+    guard let workspace = client.workspaces.first(where: { $0.workspaceId == workspaceId }) else {
+      return
+    }
+    guard let root = client.hostFile(workspace.path, isDirectory: true) else {
+      client.problem = "The folder of this workspace is on another computer."
+      return
+    }
     let panel = NSOpenPanel()
     panel.directoryURL = root
     panel.canChooseDirectories = false

@@ -193,7 +193,12 @@ func draftWithLivePanesKeepsTheStoredTreeAndRejectsAnUnknownWorkspace() throws {
 
   #expect(
     try controller.beginDraft(
-      workspaceId: "workspace", livePanes: [terminalPane("a")], sizing: testSizing) == stored)
+      workspaceId: "workspace", livePanes: [terminalPane("a"), terminalPane("b")],
+      sizing: testSizing) == stored)
+  #expect(
+    try controller.beginDraft(
+      workspaceId: "workspace", livePanes: [terminalPane("a")], sizing: testSizing)
+      == .leaf(PaneLayoutLeaf(paneId: "a", kind: .terminal)))
   #expect(throws: PaneLayoutControllerError.missingWorkspace("other")) {
     try controller.beginDraft(workspaceId: "other", livePanes: [Pane](), sizing: testSizing)
   }

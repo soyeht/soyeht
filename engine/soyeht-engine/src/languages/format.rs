@@ -19,6 +19,9 @@ impl Core {
         request_id: Value,
         params: &Value,
     ) -> Result<Outcome> {
+        if let Some(result) = self.repeated_mutation(connection, method::FILE_FORMAT, params)? {
+            return Ok(Outcome::Reply(result));
+        }
         let (file, query, context) = self.prepare_language_format(connection, params)?;
         let key = self.require_language_server(&file)?;
         if let Some(result) = self.complete_language_format(&key, &context)? {

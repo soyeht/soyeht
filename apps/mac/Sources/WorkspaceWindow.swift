@@ -602,7 +602,9 @@ struct WorkspaceWindow: View {
     }
   }
   private func openWebLink(workspaceId: String, url: URL) {
-    switch webLinkPreferences.destination(for: url.absoluteString) {
+    let webPanes = client.allowsDestination(.web)
+    switch webLinkPreferences.destination(for: url.absoluteString, webPanes: webPanes) {
+    case .soyeht where !webPanes: client.problem = "This address is on the other computer."
     case .soyeht(let target):
       let (key, started) = ("web:\(workspaceId):\(target.absoluteString)", navigation.destination)
       client.runOnce(key) {
@@ -611,8 +613,7 @@ struct WorkspaceWindow: View {
           if stillAt(workspaceId, started) { selectDestination(.web) }
         } catch { client.problem = error.localizedDescription }
       }
-    case .system(let target):
-      client.openSystemLink(target) { NSWorkspace.shared.open($0) }
+    case .system(let target): client.openSystemLink(target) { NSWorkspace.shared.open($0) }
     case nil: client.problem = "Only HTTP and HTTPS links can be opened."
     }
   }

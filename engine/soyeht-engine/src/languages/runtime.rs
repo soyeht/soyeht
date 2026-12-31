@@ -457,7 +457,6 @@ impl Core {
             &stale,
             errors::stale_version("File revision changed during language request"),
         )?;
-        let current = language(&self.languages, key)?.documents.get(&uri).cloned();
         let ready = language(&self.languages, key)?.state == soyeht_protocol::LspState::Ready;
         let text = file.draft_text.as_ref().unwrap_or(&file.disk_text);
         if text.len() > soyeht_lsp::DOCUMENT_BYTES {
@@ -474,6 +473,8 @@ impl Core {
             }
             return Ok(());
         }
+        parking::close_stale_documents(self, key, &file.file_id)?;
+        let current = language(&self.languages, key)?.documents.get(&uri).cloned();
         if current.as_ref().is_some_and(|item| {
             item.file_id == file.file_id
                 && item.revision == file.revision

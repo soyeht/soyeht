@@ -208,6 +208,14 @@ private func harness(
   #expect(
     HarnessPickerModel.moreExpanded(
       requested: false, query: "", layout: HarnessPickerModel.layout([missing]), selectedId: ""))
+  #expect(!HarnessPickerModel.moreForcedExpanded(query: "", layout: layout, selectedId: ""))
+  #expect(
+    !HarnessPickerModel.moreForcedExpanded(query: "   ", layout: layout, selectedId: "ready"))
+  #expect(HarnessPickerModel.moreForcedExpanded(query: " x ", layout: layout, selectedId: ""))
+  #expect(HarnessPickerModel.moreForcedExpanded(query: "", layout: layout, selectedId: "missing"))
+  #expect(
+    HarnessPickerModel.moreForcedExpanded(
+      query: "", layout: HarnessPickerModel.layout([missing]), selectedId: ""))
 }
 
 @Test func everySetupStateHasItsOwnSymbol() {
