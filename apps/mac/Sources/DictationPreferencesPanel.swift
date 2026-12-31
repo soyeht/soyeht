@@ -17,8 +17,8 @@ extension View {
   /// Runs `open` when the dictation shortcut found only one engine installed and points at an
   /// install step: now, if that happened before this view appeared, and whenever it happens.
   func dictationInstallPrompt(_ open: @escaping () -> Void) -> some View {
-    onChange(of: DictationEngineStore.shared.installPrompt, initial: true) { _, prompt in
-      if prompt != nil { open() }
+    onChange(of: DictationEngineStore.shared.installPromptCount, initial: true) { _, _ in
+      if DictationEngineStore.shared.installPrompt != nil { open() }
     }
   }
 }
