@@ -289,9 +289,9 @@
     #expect(asked == 0)
   }
 
-  /// A history drawn after replay ended suppresses both OSC 52 copies and bells, while live output
-  /// afterwards fires both.
-  @MainActor @Test func aDrawnHistorySuppressesClipboardAndBellWhileLiveOutputFires() throws {
+  @MainActor private func recordingReader() throws
+    -> (reader: Reader, host: TerminalHost, events: () -> (copied: [String], bells: Int))
+  {
     let reader = try Reader(cols: 40, rows: 10)
     var copied: [String] = []
     var bells = 0
@@ -299,16 +299,45 @@
       client: reader.client, paneId: paneId, acceptsInput: true,
       ringBell: { bells += 1 }, writeClipboard: { text, _ in copied.append(text) })
     reader.surface.terminalDelegate = host
-    let payload = Data("\u{1b}]52;c;b2xk\u{07}\u{07}".utf8)
-    var replay = SentReplay()
-    replay.output = payload
-    replay.sizes = [StreamSize(fromOffset: "0", cols: 80, rows: 24)]
-    try reader.play(replay)
-    #expect(copied.isEmpty && bells == 0)
+    return (reader, host, { (copied, bells) })
+  }
 
-    try reader.send(Data("\u{1b}]52;c;bmV3\u{07}\u{07}".utf8), at: payload.count)
-    reader.surface.flushOutput()
-    #expect(copied == ["new"] && bells == 1)
+  /// A history drawn after replay ended suppresses both OSC 52 copies and bells, while live output
+  /// afterwards fires both.
+  @MainActor @Test func aDrawnHistorySuppressesClipboardAndBellWhileLiveOutputFires() throws {
+    let (reader, host, events) = try recordingReader()
+    try withExtendedLifetime(host) {
+      let payload = Data("\u{1b}]52;c;b2xk\u{07}\u{07}".utf8)
+      var replay = SentReplay()
+      replay.output = payload
+      replay.sizes = [StreamSize(fromOffset: "0", cols: 80, rows: 24)]
+      try reader.play(replay)
+      #expect(events().copied.isEmpty && events().bells == 0)
+
+      try reader.send(Data("\u{1b}]52;c;bmV3\u{07}\u{07}".utf8), at: payload.count)
+      reader.surface.flushOutput()
+      #expect(events().copied == ["new"] && events().bells == 1)
+    }
+  }
+
+  /// A hidden tab whose program writes a bell or copy before its waiting replay is drawn suppresses
+  /// only the replay's and fires the live one when its turn runs.
+  @MainActor @Test func aHiddenTabFiresLiveBellAndCopyWhenItsTurnDrawsAWaitingReplay() throws {
+    let (reader, host, events) = try recordingReader()
+    try withExtendedLifetime(host) {
+      var frames: [@MainActor () -> Void] = []
+      reader.surface.history.turns = TerminalHistoryTurns { _, action in frames.append(action) }
+      var replay = SentReplay()
+      replay.output = Data("\u{1b}]52;c;b2xk\u{07}\u{07}".utf8)
+      replay.sizes = [StreamSize(fromOffset: "0", cols: 80, rows: 24)]
+      try reader.start(replay)
+      try reader.send(replay.output, at: 0)
+      try reader.finish(at: replay.output.count)
+      try reader.send(Data("\u{1b}]52;c;bmV3\u{07}\u{07}".utf8), at: replay.output.count)
+      #expect(frames.count == 1 && events().copied.isEmpty && events().bells == 0)
+      frames.removeFirst()()
+      #expect(events().copied == ["new"] && events().bells == 1)
+    }
   }
 
   /// Each size costs a layout of all that is drawn so far, so sizes without end, as a wrong or a

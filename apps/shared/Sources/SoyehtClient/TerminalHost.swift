@@ -296,7 +296,7 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
 
   /// Whether `view` is being fed recorded output (a replay in flight or a history drawn from one).
   private func isReplaying(_ view: TerminalView) -> Bool {
-    isReplaying || drawnHistory(of: view)?.isDrawing == true
+    isReplaying || drawnHistory(of: view)?.isDrawingReplay == true
   }
 
   private var isReplaying: Bool {
