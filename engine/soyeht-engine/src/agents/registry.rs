@@ -373,7 +373,7 @@ pub(crate) fn update_custom(directory: &Path, launch: HarnessLaunch) -> Result<H
     Ok(launch)
 }
 
-pub(crate) fn remove_custom(directory: &Path, id: &str) -> Result<()> {
+pub(crate) fn remove_custom(directory: &Path, id: &str) -> Result<bool> {
     if id.is_empty() || id.chars().count() > 128 || id.starts_with(BUILTIN_PREFIX) {
         return Err(errors::invalid("Invalid custom harness identifier"));
     }
@@ -382,9 +382,10 @@ pub(crate) fn remove_custom(directory: &Path, id: &str) -> Result<()> {
     let count = entries.len();
     entries.retain(|entry| entry.id != id);
     if entries.len() == count {
-        return Ok(());
+        return Ok(false);
     }
-    write_custom_entries(directory, prior.as_deref(), &entries)
+    write_custom_entries(directory, prior.as_deref(), &entries)?;
+    Ok(true)
 }
 
 pub(crate) fn catalogue_entries(directory: &Path) -> Result<Vec<RegistryEntry>> {
