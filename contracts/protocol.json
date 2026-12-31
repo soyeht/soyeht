@@ -19934,7 +19934,9 @@
       "previousPane": { "key": "[", "typed": "{", "label": "[" },
       "newPane": { "key": "n", "label": "N" },
       "closePane": { "key": "w", "label": "W" },
-      "zoomPane": { "key": "z", "label": "Z" }
+      "zoomPane": { "key": "z", "label": "Z" },
+      "nextWorkspace": { "key": "pagedown", "label": "Page Down" },
+      "previousWorkspace": { "key": "pageup", "label": "Page Up" }
     }
   },
   "x-readiness": {

@@ -813,6 +813,14 @@ export const clientPolicy = {
     "zoomPane": {
       "key": "z",
       "label": "Z"
+    },
+    "nextWorkspace": {
+      "key": "pagedown",
+      "label": "Page Down"
+    },
+    "previousWorkspace": {
+      "key": "pageup",
+      "label": "Page Up"
     }
   }
 } as const;

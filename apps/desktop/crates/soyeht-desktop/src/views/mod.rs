@@ -174,6 +174,7 @@ impl Render for Workbench {
             root,
             self.pane_keys_enabled(),
             self.new_pane_enabled(),
+            self.workspace_keys_enabled(),
             cx,
         );
         let uninstall_keys = self.uninstall_keys(cx);

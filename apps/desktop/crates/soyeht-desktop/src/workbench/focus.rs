@@ -64,6 +64,47 @@ impl Workbench {
         self.state.connection == soyeht_client::Connection::Connected && !self.sheet_is_modal()
     }
 
+    /// Whether the workspace-switch keys act: more than one workspace, nothing over the stage, no
+    /// form open and no name being edited.
+    pub(crate) fn workspace_keys_enabled(&self) -> bool {
+        let covered = self.stage_covered() || self.form_open() || self.rename.is_some();
+        !covered && self.state.workspaces().len() > 1
+    }
+
+    /// Selects `workspace_id` as a click on its tab does, and focuses its active pane.
+    pub(crate) fn choose_workspace(
+        &mut self,
+        workspace_id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.select_workspace(workspace_id, cx);
+        if let Some(pane_id) = self.focused_pane_id() {
+            self.focus_input(&pane_id, window, cx);
+        }
+    }
+
+    pub(super) fn step_workspace(
+        &mut self,
+        by: isize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.workspace_keys_enabled() {
+            return;
+        }
+        let workspaces = self.state.workspaces();
+        let len = workspaces.len();
+        let current = self
+            .state
+            .selected_workspace_id()
+            .and_then(|id| workspaces.iter().position(|w| w.workspace_id == id))
+            .unwrap_or(0);
+        let next = (current as isize + by).rem_euclid(len as isize) as usize;
+        let target = workspaces[next].workspace_id.clone();
+        self.choose_workspace(&target, window, cx);
+    }
+
     /// Whether the rail's buttons take the Tab key: no pane, sheet, menu, form or rename holds
     /// the keyboard.
     pub(crate) fn rail_reachable(&self) -> bool {

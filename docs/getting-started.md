@@ -147,6 +147,7 @@ tooltips of the pane's header buttons on Windows and Linux).
 | Shift-Command-N / Ctrl+Shift+N | New pane: the menu of the "+" button (Mac: the new pane form) |
 | Shift-Command-Z / Ctrl+Shift+Z | Zoom the focused pane to the whole stage; the same key brings the others back. Escape does too, unless a terminal or a text field needs it. The other panes keep running |
 | Shift-Command-W / Ctrl+Shift+W | Close the pane (it asks first when it runs a process or holds unsaved text) |
+| Shift-Command-Page Down and Page Up / Ctrl+Shift+Page Down and Page Up | Switch to the next or the previous workspace, in the order of the tabs on the top bar |
 
 The bar is the key to the left of Return and the minus is the key next to 0, on a US keyboard.
 In a code editor, in a text and in an agent's message box that holds text, Shift-Command-arrow
