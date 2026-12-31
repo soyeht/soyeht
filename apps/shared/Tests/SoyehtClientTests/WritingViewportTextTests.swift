@@ -45,16 +45,16 @@ private let viewport = WritingViewportText(source: "one\ntwo\n\nfour", firstLine
 }
 
 @Test func focusModeDimsEveryNonEmptyLineButTheActiveOne() {
+  let all = [
+    NSRange(location: 0, length: 3), NSRange(location: 4, length: 3),
+    NSRange(location: 9, length: 4),
+  ]
   #expect(
     viewport.inactiveLineRanges(activeLine: 11) == [
       NSRange(location: 0, length: 3), NSRange(location: 9, length: 4),
     ])
-  #expect(
-    viewport.inactiveLineRanges(activeLine: 99) == [
-      NSRange(location: 0, length: 3), NSRange(location: 4, length: 3),
-      NSRange(location: 9, length: 4),
-    ])
-  #expect(viewport.inactiveLineRanges(activeLine: 3).isEmpty)
+  #expect(viewport.inactiveLineRanges(activeLine: 99) == all)
+  #expect(viewport.inactiveLineRanges(activeLine: 3) == all)
 }
 
 @Test func replacingARangeEditsTheTextAndNamesTheWireEdit() throws {
