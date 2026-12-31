@@ -90,6 +90,28 @@ private func paths(_ tree: EditorProjectTree) -> [String] { tree.rows.map(\.node
   #expect(EditorProjectTree.ancestors(of: "src/ui/view.swift") == ["src/ui", "src", ""])
 }
 
+@Test func aNameIsTypedAtARowOnlyWhileTheRowIsShown() {
+  var tree = loadedTree()
+  tree.expand("src/ui")
+  tree.apply(listing("src/ui", [("view.swift", false)]))
+  #expect(tree.hasEditRow(path: "src/lib.rs", creating: false))
+  #expect(tree.hasEditRow(path: "src/ui", creating: true))
+
+  tree.apply(listing("src", [("ui", true)]))
+  #expect(!tree.hasEditRow(path: "src/lib.rs", creating: false))
+  tree.collapse("src")
+  #expect(!tree.hasEditRow(path: "src/ui", creating: true))
+  tree.apply(listing("", [("src", false)]))
+  #expect(!tree.hasEditRow(path: "src", creating: true))
+  #expect(tree.hasEditRow(path: "src", creating: false))
+
+  // Nothing is shown while the folders are read again, and they say so.
+  tree.forgetListings()
+  #expect(tree.hasEditRow(path: EditorProjectTree.root, creating: true))
+  #expect(!tree.hasEditRow(path: "src", creating: false))
+  #expect(!tree.directoriesToLoad.isEmpty)
+}
+
 @Test func keyboardMovesLikeZedsProjectPanel() {
   var tree = loadedTree()
   tree.handle(.down)
