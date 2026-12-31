@@ -310,8 +310,8 @@ fn the_commands_the_new_agent_announces_at_start_up_are_the_panes() {
     client.wait_state(&pane, "idle");
 }
 
-/// Queues two prompts behind a turn that runs, so that the package of the switch takes them in.
-/// The first has `attachments`.
+/// Queues two prompts behind a turn that runs, so that the package of the switch takes in those with
+/// no files. The second has `attachments`.
 fn queue_two_behind_a_turn(client: &mut Client, pane: &str, attachments: &Value) {
     client.call(
         "pane.prompt",
@@ -320,7 +320,7 @@ fn queue_two_behind_a_turn(client: &mut Client, pane: &str, attachments: &Value)
     client.wait_state(pane, "working");
     for text in WAITING {
         let mut prompt = json!({"paneId":pane,"text":text,"idempotencyKey":text});
-        if text == WAITING[0] && !attachments.is_null() {
+        if text == WAITING[1] && !attachments.is_null() {
             prompt["attachments"] = attachments.clone();
         }
         let queued = client.call("pane.prompt", prompt);
@@ -358,7 +358,8 @@ fn assert_both_on_screen(client: &mut Client, pane: &str) -> (Vec<String>, Vec<V
 }
 
 /// Contract 04, R17: the prompts that a switch gives to the new agent inside the package have their
-/// rows from the commit that takes them out of the queue.
+/// rows from the commit that takes them out of the queue. One with files stays in the queue, for a
+/// package is text only, and runs with them after the package.
 #[test]
 fn the_prompts_in_the_package_are_on_screen_at_every_moment_of_the_switch() {
     let (rig, mut client, pane) = handover(HELD);
@@ -378,30 +379,28 @@ fn the_prompts_in_the_package_are_on_screen_at_every_moment_of_the_switch() {
     let switched = client.wait(request);
     let session = switched["result"]["newSessionId"].as_str().unwrap();
 
-    // The new agent works on them: they left the queue, and stand after the marker in their order.
+    // The new agent works on the first: it left the queue, and stands after the marker.
     let (queue, items) = assert_both_on_screen(&mut reader, &pane);
-    assert!(queue.is_empty(), "{queue:?}");
+    assert_eq!(queue, WAITING[1..]);
     let marker = items.iter().position(|item| item["kind"] == "handover");
-    let places = WAITING.map(|text| asked_at(&items, text)[0]);
-    assert!(
-        marker.unwrap() < places[0] && places[0] < places[1],
-        "{items:?}"
-    );
-    let files = places.map(|at| items[at]["attachments"].as_array().map_or(0, Vec::len));
-    assert_eq!(files, [1, 0], "{items:?}");
+    let first = asked_at(&items, WAITING[0])[0];
+    assert!(marker.unwrap() < first, "{items:?}");
 
     release(&rig, session);
     wait_for_transcript(&mut client, &pane, "the turn did not go on", |item| {
         item["text"] == HELD_REPLY
     });
+    wait_for_transcript(&mut client, &pane, "the second did not run", |item| {
+        item["text"] == WAITING[1]
+    });
     client.wait_state(&pane, "idle");
     let (queue, items) = assert_both_on_screen(&mut reader, &pane);
     assert!(queue.is_empty(), "{queue:?}");
     let reply = items.iter().position(|item| item["text"] == HELD_REPLY);
-    assert!(
-        asked_at(&items, WAITING[1])[0] < reply.unwrap(),
-        "{items:?}"
-    );
+    let second = asked_at(&items, WAITING[1])[0];
+    assert!(reply.unwrap() < second, "{items:?}");
+    let files = [first, second].map(|at| items[at]["attachments"].as_array().map_or(0, Vec::len));
+    assert_eq!(files, [0, 1], "{items:?}");
 }
 
 /// Waits until the queue holds the two prompts again, in their order, and waits for the person.

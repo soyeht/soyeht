@@ -88,15 +88,29 @@ fn package_of(
             TranscriptRole::System => None,
         })
         .collect();
-    if with_queue {
-        owned.extend(state.queue.iter().map(|prompt| {
-            (
-                Role::User,
-                continuation::State::Pending,
-                prompt.text.clone(),
-            )
-        }));
-    }
+    let transcript_messages = owned.len();
+    // A package that only repeats the conversation is replaced by this one. A move's prompt stays in
+    // the queue, as does a prompt with files, which a package cannot hold: nothing passes them.
+    let pending: Vec<_> = if with_queue {
+        state
+            .queue
+            .iter()
+            .take_while(|prompt| {
+                !engine_continuation::is_move_prompt(&prompt.prompt_id)
+                    && prompt.attachments.as_ref().is_none_or(Vec::is_empty)
+            })
+            .filter(|prompt| !engine_continuation::is_package(&prompt.prompt_id))
+            .collect()
+    } else {
+        Vec::new()
+    };
+    owned.extend(pending.iter().map(|prompt| {
+        (
+            Role::User,
+            continuation::State::Pending,
+            prompt.text.clone(),
+        )
+    }));
     if owned.is_empty() {
         return Ok(None);
     }
@@ -109,7 +123,6 @@ fn package_of(
         })
         .collect::<Vec<_>>();
     let task = TaskStorePort::active_task_for_pane(store, pane).map_err(errors::storage)?;
-    let transcript_messages = owned.len() - if with_queue { state.queue.len() } else { 0 };
     let built = continuation::build_with_receipt(
         template,
         Fields {
@@ -134,7 +147,7 @@ fn package_of(
     let incorporated = built
         .included
         .filter_map(|index| index.checked_sub(transcript_messages))
-        .filter_map(|index| state.queue.get(index))
+        .filter_map(|index| pending.get(index))
         .map(|prompt| prompt.prompt_id.clone())
         .collect();
     Ok(Some((built.text, incorporated)))
@@ -474,5 +487,97 @@ mod tests {
                 .any(|prompt| engine_continuation::is_package(&prompt.prompt_id))
         );
         assert_eq!(queued_ids(&state).len(), limits::PROMPT_QUEUE_COUNT);
+    }
+
+    #[test]
+    fn a_package_stops_before_the_first_queued_prompt_with_attachments() {
+        let (core, root, mut state) = early_rows::pane_with_rows(&["delivered"]);
+        let delivered = queued_ids(&state)[0].clone();
+        state.remove(&delivered).unwrap();
+        let before = state
+            .enqueue("before".into(), PromptOrigin::Human, "now".into())
+            .unwrap();
+        let attachment: soyeht_protocol::PromptAttachment =
+            serde_json::from_value(serde_json::json!({
+                "kind": "image",
+                "attachmentId": "att-1",
+                "name": "a.png",
+                "mimeType": "image/png",
+                "bytes": "4",
+            }))
+            .unwrap();
+        state
+            .enqueue_with_attachments(
+                "with-file".into(),
+                PromptOrigin::Human,
+                "now".into(),
+                Some(vec![attachment.clone()]),
+            )
+            .unwrap();
+        state
+            .enqueue("after".into(), PromptOrigin::Human, "now".into())
+            .unwrap();
+
+        let (text, incorporated) = package(&core.store, "agent", "/w", &state, "Next", true)
+            .unwrap()
+            .unwrap();
+        assert!(
+            text.contains("delivered") && text.contains("before"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("with-file") && !text.contains("after"),
+            "{text}"
+        );
+        assert_eq!(incorporated, vec![before.prompt_id]);
+
+        // With no delivered history and an attached prompt first, nothing goes into a package.
+        let (empty_core, empty_root) = crate::test_panes::core_with_agent(&[]);
+        let mut empty_state = empty_core.agent_state("agent").unwrap();
+        empty_state
+            .enqueue_with_attachments(
+                "first-file".into(),
+                PromptOrigin::Human,
+                "now".into(),
+                Some(vec![attachment]),
+            )
+            .unwrap();
+        assert!(
+            package(&empty_core.store, "agent", "/w", &empty_state, "Next", true)
+                .unwrap()
+                .is_none()
+        );
+        crate::test_paths::remove_after(empty_core, &empty_root);
+        crate::test_paths::remove_after(core, &root);
+    }
+
+    #[test]
+    fn a_package_takes_messages_behind_an_old_package_and_none_behind_a_moves_prompt() {
+        let (core, root, mut state) = early_rows::pane_with_rows(&["delivered"]);
+        let delivered = queued_ids(&state)[0].clone();
+        state.remove(&delivered).unwrap();
+        queue_package(&mut state, "x".repeat(20_000), "now");
+        let after = state
+            .enqueue("after-package".into(), PromptOrigin::Human, "now".into())
+            .unwrap();
+        let take = |state: &State| {
+            package(&core.store, "agent", "/w", state, "Next", true)
+                .unwrap()
+                .unwrap()
+        };
+        let (text, incorporated) = take(&state);
+        assert!(text.contains("delivered") && text.contains("after-package"));
+        assert!(!text.contains("xxxx"), "{text}");
+        assert_eq!(incorporated, vec![after.prompt_id]);
+
+        let moved = move_prompt_id(engine_continuation::MOVE_CONTINUE_KIND);
+        let text = CONTINUE_PROMPT.to_owned();
+        state
+            .enqueue_identified(moved, text, PromptOrigin::Automatic, "now".into())
+            .unwrap();
+        let (text, incorporated) = take(&state);
+        assert!(text.contains("delivered") && !text.contains(CONTINUE_PROMPT));
+        assert!(incorporated.is_empty() && !text.contains("after-package"));
+        crate::test_paths::remove_after(core, &root);
     }
 }

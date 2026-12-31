@@ -462,6 +462,43 @@ async fn an_agent_opens_a_project_page_with_its_address_set_before_the_host_load
         snapshot["params"]["args"]["_soyehtAccess"]["session"],
         "granted"
     );
+    // Navigating to another file of the same project page never probes or asks about 127.0.0.1. A
+    // page the engine does not serve, as after a restart without its file, leaves its address to
+    // any program: the session there is asked about like any other.
+    let sibling = url.replace("cards.html", "other.html");
+    let mut served = None;
+    for (id, session) in [(41, "granted"), (44, "probe")] {
+        if session == "probe" {
+            served = core.web.pages.pages.remove(&pane);
+        }
+        let params =
+            json!({"paneId":pane,"url":sibling,"idempotencyKey":format!("nav-sibling-{id}")});
+        let navigate = request(id, soyeht_protocol::method::WEB_NAVIGATE, params);
+        assert!(matches!(
+            core.dispatch(&agent, navigate),
+            Ok(Outcome::Queued)
+        ));
+        let nav = next_json(&mut host_receiver).await;
+        assert_eq!(nav["params"]["args"]["_soyehtAccess"]["session"], session);
+        assert!(core.store.open_web_permissions().unwrap().is_empty());
+    }
+    core.web.pages.pages.insert(pane.clone(), served.unwrap());
+    // Navigating off the project page's origin is refused before permission planning or host send.
+    for (id, foreign) in [(42, "http://127.0.0.1:1/"), (43, "https://example.com/")] {
+        let Err(error) = core.dispatch(
+            &agent,
+            request(
+                id,
+                soyeht_protocol::method::WEB_NAVIGATE,
+                json!({"paneId":pane,"url":foreign,"idempotencyKey":format!("nav-off-{id}")}),
+            ),
+        ) else {
+            panic!("{foreign} should be refused for an agent on a project page")
+        };
+        assert_eq!(errors::kind(&error), ErrorKind::NavigationRefused);
+    }
+    assert!(nothing_sent(&mut host_receiver).await);
+    assert!(core.store.open_web_permissions().unwrap().is_empty());
     // The same file focuses it again, for the agent as for a person.
     let again = reply(
         &mut core,
