@@ -288,11 +288,34 @@ impl Service {
 
     /// Whether `provider` follows something else than its last read did.
     fn follow_changed(&self, provider: &UsageProvider, hints: &ReadHints) -> bool {
-        *provider == UsageProvider::Opencode
-            && self
-                .opencode_followed
-                .as_ref()
-                .is_some_and(|followed| followed.as_deref() != hints.opencode_provider())
+        if *provider != UsageProvider::Opencode {
+            return false;
+        }
+        match self.opencode_followed.as_ref() {
+            Some(followed) => followed.as_deref() != hints.opencode_provider(),
+            None => self.opencode_source_mismatched(hints),
+        }
+    }
+
+    /// Whether a restored OpenCode reading came from a source that cannot belong to the active
+    /// pane's provider hint.
+    fn opencode_source_mismatched(&self, hints: &ReadHints) -> bool {
+        let Some(provider) = hints.opencode_provider() else {
+            return false;
+        };
+        let Some(previous) = self.reading(&UsageProvider::Opencode) else {
+            return false;
+        };
+        match previous.source {
+            UsageSource::OpencodeGoAllowance => !matches!(provider, "opencode" | "opencode-go"),
+            UsageSource::OpencodeZaiPlan => {
+                !matches!(provider, "zai-coding-plan" | "zhipuai-coding-plan")
+            }
+            UsageSource::OpencodeLocalHistory => {
+                matches!(provider, "zai-coding-plan" | "zhipuai-coding-plan")
+            }
+            _ => false,
+        }
     }
 
     fn prepare(
