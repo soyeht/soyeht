@@ -143,6 +143,9 @@ struct Tried {
 impl Try {
     fn run(self) -> Tried {
         let scanned = self.scan.run();
+        // The turn is waited for whole, also when nothing is written or past the time of the
+        // answer: ending it early would let the sends behind it pass the ones ahead.
+        self.answer.turn.wait();
         // A read that failed names no process; `finish` settles its error.
         let front = scanned.iter().find_map(Scanned::only_front);
         let process = front
@@ -154,9 +157,6 @@ impl Try {
 
 impl Answer {
     fn write(&self, pid: u32) -> Result<()> {
-        // The turn is waited for whole, also past the time of the answer: ending it early would let
-        // the sends behind it pass the ones ahead.
-        self.turn.wait();
         if !self.question.is_in_time(self.clock.now_ms()) {
             return Err(errors::io(io::ErrorKind::TimedOut.into()));
         }

@@ -224,6 +224,7 @@ impl Updates {
         self.enabled = enabled;
         if !enabled {
             self.status = Status::Unknown;
+            self.logged = None;
         } else if self.in_flight {
             self.status = Status::Checking;
         }
@@ -549,7 +550,12 @@ mod tests {
         assert_eq!(updates.offer(), None);
         assert!(!updates.last_failed());
         updates.finish(Ok(checked(Outcome::Available(offer.clone()), 2)));
+        updates.finish(Err(Failure::Unreachable));
+        assert!(updates.last_failed());
         updates.set_enabled(false);
         assert_eq!(updates.offer(), None);
+        assert!(!updates.last_failed());
+        updates.set_enabled(true);
+        assert!(!updates.last_failed());
     }
 }

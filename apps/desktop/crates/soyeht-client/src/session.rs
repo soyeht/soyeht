@@ -36,20 +36,28 @@ use std::{
 const GREETING_DEADLINE: Duration = Duration::from_millis(client_policy::GREETING_TIMEOUT_MS);
 
 pub type EventSink = async_channel::Sender<Event>;
+type EarlyCommands = Arc<Mutex<Option<Vec<(Value, Value)>>>>;
+/// How many `web.command` requests wait for the welcome to be accepted. The other end is not
+/// known to be the engine yet, so it cannot make this grow.
+const EARLY_COMMANDS: usize = 8;
 
 pub struct Session {
     pub rpc: Arc<Rpc>,
     assembly: Arc<Mutex<SnapshotAssembler>>,
     cursor: Arc<AtomicU64>,
     reader: JoinHandle<Error>,
-    /// This connection answers `web.command`, and says so in `hello`.
-    hosting: bool,
+    /// This connection answers `web.command` when present, and says so in `hello`.
+    host: Option<Arc<Host>>,
     /// The engine's greeting, which a device signs in `hello`.
     challenge: AuthChallengeEvent,
-    /// The welcome was accepted (for a device, its proof and role too). Until then the reader answers
-    /// the requests and drops everything else the other end sends, so a server that has not proved
-    /// itself cannot put state in the replica.
+    /// The welcome was accepted (for a device, its proof and role too). Until then the reader
+    /// answers the requests, keeps `web.command` requests for [`Session::accept`], and drops
+    /// everything else the other end sends, so a server that has not proved itself cannot put
+    /// state in the replica.
     accepted: Arc<AtomicBool>,
+    /// `web.command` requests that arrived after `welcome` was written and before
+    /// [`Session::accept`] ran. `None` once accepted.
+    early_commands: EarlyCommands,
     /// The welcome said the engine runs on a Mac. A Mac reached by `ssh` is the one machine whose
     /// refusals for the role are the signed app's decision (contract 22, section 3).
     on_a_mac: AtomicBool,
@@ -85,20 +93,21 @@ impl Session {
         drop(greeted);
         let challenge = greeting?;
 
-        let hosting = host.is_some();
         let rpc = Arc::new(Rpc::new(writer, close, 1));
         let assembly = Arc::new(Mutex::new(SnapshotAssembler::default()));
         let cursor = Arc::new(AtomicU64::new(0));
         let accepted = Arc::new(AtomicBool::new(false));
+        let early_commands = Arc::new(Mutex::new(Some(Vec::new())));
         let routing = Router {
             accepted: Arc::clone(&accepted),
+            early_commands: Arc::clone(&early_commands),
             rpc: Arc::clone(&rpc),
             assembly: Arc::clone(&assembly),
             cursor: Arc::clone(&cursor),
             events,
             streams: TerminalStreams::default(),
             attachments: ResponseAttachments::default(),
-            host,
+            host: host.clone(),
             moves,
         };
         let thread = std::thread::spawn(move || routing.run(reader));
@@ -107,9 +116,10 @@ impl Session {
             assembly,
             cursor,
             reader: thread,
-            hosting,
+            host,
             challenge,
             accepted,
+            early_commands,
             on_a_mac: AtomicBool::new(false),
             machine: Mutex::new(None),
         })
@@ -137,7 +147,7 @@ impl Session {
     /// `hello`, then the full state. Afterwards [`Session::subscribe_events`] starts the feed.
     pub fn handshake(&self, client: &str) -> Result<Snapshot> {
         let mut hello = handshake::hello(client, env!("CARGO_PKG_VERSION"), None);
-        if self.hosting {
+        if self.host.is_some() {
             hello.capabilities = Some(vec![ClientCapability::WebHost]);
         }
         let welcome = self.hello(hello)?;
@@ -169,7 +179,17 @@ impl Session {
             Ordering::Relaxed,
         );
         *self.machine.lock().unwrap_or_else(PoisonError::into_inner) = welcome.machine.clone();
-        self.accepted.store(true, Ordering::Release);
+        let queued = {
+            let mut early = self
+                .early_commands
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            self.accepted.store(true, Ordering::Release);
+            early.take().unwrap_or_default()
+        };
+        for (id, message) in queued {
+            dispatch_web_command(&self.host, &self.rpc, method::WEB_COMMAND, &id, &message);
+        }
     }
 
     fn hello(&self, hello: HelloParams) -> Result<Welcome> {
@@ -215,6 +235,7 @@ fn read_greeting(reader: &mut impl Read) -> Result<AuthChallengeEvent> {
 struct Router {
     /// See [`Session::accepted`].
     accepted: Arc<AtomicBool>,
+    early_commands: EarlyCommands,
     rpc: Arc<Rpc>,
     assembly: Arc<Mutex<SnapshotAssembler>>,
     cursor: Arc<AtomicU64>,
@@ -272,16 +293,31 @@ impl Router {
     fn message(&mut self, message: Value) -> Result<()> {
         if let Some(name) = message.get("method").and_then(Value::as_str) {
             // Before the welcome is accepted the other end is not known to be the engine: its
-            // notifications and requests are ignored, only the answers to ours are read.
+            // notifications are ignored, and any `web.command` is kept until `accept` runs.
             if !self.accepted.load(Ordering::Acquire) {
-                return Ok(());
+                let Some(id) = message.get("id") else {
+                    return Ok(());
+                };
+                if name != method::WEB_COMMAND || self.host.is_none() {
+                    return Ok(());
+                }
+                let mut early = self
+                    .early_commands
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                if let Some(queued) = &mut *early {
+                    if queued.len() < EARLY_COMMANDS {
+                        queued.push((id.clone(), message.clone()));
+                    }
+                    return Ok(());
+                }
             }
             match message.get("id") {
                 None => {
                     self.notification(name, message.get("params").cloned().unwrap_or(Value::Null))?
                 }
                 // The only request an engine makes of a client is a web host call.
-                Some(id) => self.web_command(name, id, &message),
+                Some(id) => dispatch_web_command(&self.host, &self.rpc, name, id, &message),
             }
             return Ok(());
         }
@@ -295,59 +331,6 @@ impl Router {
                 None => Ok(()),
             },
         }
-    }
-
-    /// Runs the engine's `web.command` on a thread of its own: the page may take a while, and
-    /// the reader must go on taking what the engine sends. A connection that claimed no host
-    /// role is never asked, and one that is, by an engine that is not the local one, is refused
-    /// and nothing is drawn: a remote engine is shown, never obeyed (contract 22, section 7).
-    fn web_command(&self, name: &str, id: &Value, message: &Value) {
-        if name != method::WEB_COMMAND {
-            return;
-        }
-        let Some(host) = &self.host else {
-            let refusal = Host::refusal("This connection does not host web panes.");
-            if let Err(error) = self.rpc.respond(id, refusal) {
-                soyeht_platform::log::failure("desktop.web_command_refusal_failed", &error);
-            }
-            return;
-        };
-        let (host, rpc, id) = (Arc::clone(host), Arc::clone(&self.rpc), id.clone());
-        let params = message.get("params").cloned().unwrap_or(Value::Null);
-        std::thread::spawn(move || {
-            let started = std::time::Instant::now();
-            let mut command = String::new();
-            let outcome = match serde_json::from_value::<WebCommandParams>(params) {
-                Ok(params) => {
-                    command = serde_json::to_string(&params.command).unwrap_or_default();
-                    host.execute(&params)
-                }
-                Err(error) => {
-                    soyeht_platform::log::failure(
-                        "desktop.web_command_unreadable",
-                        &Error::from(error),
-                    );
-                    Host::refusal("The web command is invalid.")
-                }
-            };
-            // What the host did and how long it took: a command slower than the engine's own wait
-            // is otherwise a silence on both sides.
-            let result = match &outcome.result {
-                Ok(_) => "ok".to_owned(),
-                Err(refusal) => format!("{:?}", refusal.data.kind),
-            };
-            soyeht_platform::log::event(
-                "desktop.web_command",
-                &[
-                    ("command", command.trim_matches('"')),
-                    ("result", &result),
-                    ("ms", &started.elapsed().as_millis().to_string()),
-                ],
-            );
-            if let Err(error) = rpc.respond(&id, outcome) {
-                soyeht_platform::log::failure("desktop.web_host_response_failed", &error);
-            }
-        });
     }
 
     fn response(&mut self, id: u64, message: &Value) -> Result<()> {
@@ -462,6 +445,65 @@ impl Router {
             .send_blocking(event)
             .map_err(|_| Error::Disconnected)
     }
+}
+
+/// Runs the engine's `web.command` on a thread of its own: the page may take a while, and
+/// the reader must go on taking what the engine sends. A connection that claimed no host
+/// role is never asked, and one that is, by an engine that is not the local one, is refused
+/// and nothing is drawn: a remote engine is shown, never obeyed (contract 22, section 7).
+fn dispatch_web_command(
+    host: &Option<Arc<Host>>,
+    rpc: &Arc<Rpc>,
+    name: &str,
+    id: &Value,
+    message: &Value,
+) {
+    if name != method::WEB_COMMAND {
+        return;
+    }
+    let Some(host) = host else {
+        let refusal = Host::refusal("This connection does not host web panes.");
+        if let Err(error) = rpc.respond(id, refusal) {
+            soyeht_platform::log::failure("desktop.web_command_refusal_failed", &error);
+        }
+        return;
+    };
+    let (host, rpc, id) = (Arc::clone(host), Arc::clone(rpc), id.clone());
+    let params = message.get("params").cloned().unwrap_or(Value::Null);
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let mut command = String::new();
+        let outcome = match serde_json::from_value::<WebCommandParams>(params) {
+            Ok(params) => {
+                command = serde_json::to_string(&params.command).unwrap_or_default();
+                host.execute(&params)
+            }
+            Err(error) => {
+                soyeht_platform::log::failure(
+                    "desktop.web_command_unreadable",
+                    &Error::from(error),
+                );
+                Host::refusal("The web command is invalid.")
+            }
+        };
+        // What the host did and how long it took: a command slower than the engine's own wait
+        // is otherwise a silence on both sides.
+        let result = match &outcome.result {
+            Ok(_) => "ok".to_owned(),
+            Err(refusal) => format!("{:?}", refusal.data.kind),
+        };
+        soyeht_platform::log::event(
+            "desktop.web_command",
+            &[
+                ("command", command.trim_matches('"')),
+                ("result", &result),
+                ("ms", &started.elapsed().as_millis().to_string()),
+            ],
+        );
+        if let Err(error) = rpc.respond(&id, outcome) {
+            soyeht_platform::log::failure("desktop.web_host_response_failed", &error);
+        }
+    });
 }
 
 #[cfg(test)]

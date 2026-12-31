@@ -154,6 +154,22 @@ impl Rig {
     fn queued(&self) -> usize {
         self.core.clients[&self.connection].outbox.queued()
     }
+
+    fn wait_for_disk_read(&mut self) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while self.core.clients[&self.connection].replays.reading {
+            assert!(Instant::now() < deadline, "the disk read never ended");
+            self.core.apply_background();
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+fn remove_segments(root: &std::path::Path, pane: &str) {
+    let segments = root.join("sessions").join(pane);
+    for file in std::fs::read_dir(segments).unwrap() {
+        std::fs::remove_file(file.unwrap().path()).unwrap();
+    }
 }
 
 /// The parameters of a stream request for `pane`, from where `from` says unless it is null.
@@ -274,10 +290,7 @@ async fn a_disk_that_cannot_be_read_ends_the_connection_instead_of_leaving_the_r
     let mut rig = Rig::new(1);
     let pane = rig.panes[0].clone();
     // What retention does, with nothing the screen could tell: the segments are gone.
-    let segments = rig.root.join("sessions").join(&pane);
-    for file in std::fs::read_dir(segments).unwrap() {
-        std::fs::remove_file(file.unwrap().path()).unwrap();
-    }
+    remove_segments(&rig.root, &pane);
     rig.subscribe_from_start(&pane);
     let deadline = Instant::now() + Duration::from_secs(30);
     while !rig.core.clients[&rig.connection].outbox.is_closed() {
@@ -313,5 +326,36 @@ async fn a_subscription_that_is_dropped_while_its_slice_is_read_is_not_sent() {
     }
     assert_eq!(rig.queued(), sent, "bytes were sent after the unsubscribe");
     assert!(!rig.core.clients[&rig.connection].replays.reading);
+    remove_after(rig.core, rig.root);
+}
+
+#[tokio::test]
+async fn a_recovered_retention_race_does_not_close_the_connection_on_the_next_pane() {
+    let mut rig = Rig::new(2);
+    let (first, second) = (rig.panes[0].clone(), rig.panes[1].clone());
+    remove_segments(&rig.root, &first);
+    rig.subscribe_from_start(&first);
+    rig.core.pump_streams().unwrap();
+    rig.wait_for_disk_read();
+    assert!(!rig.core.clients[&rig.connection].outbox.is_closed());
+
+    // Retention moved past the removed segment: the retry finishes from memory.
+    let mut screen =
+        crate::screen::Screen::open(&rig.root.join("sessions").join(&first), false).unwrap();
+    screen
+        .append_deferred(soyeht_store::segments::SharedRecord::Gap {
+            from: 0,
+            to: PANE_BYTES as u64,
+        })
+        .unwrap();
+    rig.core.panes.get_mut(&first).unwrap().screen = screen;
+    rig.read_until(|frame| is_done(&frame)).await;
+
+    // A single retention race on another pane must not close the connection.
+    remove_segments(&rig.root, &second);
+    rig.subscribe_from_start(&second);
+    rig.core.pump_streams().unwrap();
+    rig.wait_for_disk_read();
+    assert!(!rig.core.clients[&rig.connection].outbox.is_closed());
     remove_after(rig.core, rig.root);
 }
