@@ -391,6 +391,24 @@ fn pairing_with_a_second_machine_keeps_the_first_and_each_keeps_its_own_credenti
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+fn saved_ids(directory: &std::path::Path) -> Vec<MachineId> {
+    soyeht_client::machines::Saved::load(directory)
+        .machines
+        .into_iter()
+        .map(|record| record.id)
+        .collect()
+}
+
+fn silent_credential(name: &str) -> (TcpListener, soyeht_client::device::Credential) {
+    let silent = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let mut said_nothing: serde_json::Value =
+        serde_json::from_str(&dead_credential(name).to_json().unwrap()).unwrap();
+    said_nothing["address"] = silent.local_addr().unwrap().to_string().into();
+    let credential =
+        soyeht_client::device::Credential::from_json(&said_nothing.to_string()).unwrap();
+    (silent, credential)
+}
+
 /// An uninstall that deletes the data takes this computer off every paired machine that answers,
 /// all at once and in no more than the deadline: one that does not answer stays saved, which the
 /// command line names.
@@ -403,12 +421,8 @@ fn leaving_revokes_on_the_machines_that_answer_and_keeps_the_others() {
     connected(&session, &answers);
     // Nothing listens at one address, and something that says nothing is at the other.
     let gone = session.add_paired("nas", dead_credential("nas"));
-    let silent = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-    let mut said_nothing: serde_json::Value =
-        serde_json::from_str(&dead_credential("mini").to_json().unwrap()).unwrap();
-    said_nothing["address"] = silent.local_addr().unwrap().to_string().into();
-    let said_nothing = soyeht_client::device::Credential::from_json(&said_nothing.to_string());
-    let silent_one = session.add_paired("mini", said_nothing.unwrap());
+    let (_silent, said_nothing) = silent_credential("mini");
+    let silent_one = session.add_paired("mini", said_nothing);
     let Session {
         set,
         directory,
@@ -422,12 +436,34 @@ fn leaving_revokes_on_the_machines_that_answer_and_keeps_the_others() {
     soyeht_client::machines::leave_paired(&directory, within);
     // Its own deadline, not the sum of the ones of each request.
     assert!(started.elapsed() < within * 2, "{:?}", started.elapsed());
-    let kept: Vec<MachineId> = soyeht_client::machines::Saved::load(&directory)
-        .machines
-        .into_iter()
-        .map(|record| record.id)
-        .collect();
-    assert_eq!(kept, [ssh, gone, silent_one]);
+    assert_eq!(saved_ids(&directory), [ssh, gone, silent_one]);
+    std::fs::remove_dir_all(&program.directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn leaving_preserves_a_machine_added_while_revoking() {
+    let mut session = session("paired-leave-concurrent", &[]);
+    let answers = session.add_paired("studio", paired_engine("studio").credential);
+    connected(&session, &answers);
+    let (_silent, said_nothing) = silent_credential("mini");
+    let silent_one = session.add_paired("mini", said_nothing);
+    let Session {
+        mut set,
+        directory,
+        ssh: program,
+        ..
+    } = session;
+    let dir_for_leave = directory.clone();
+    let leave = std::thread::spawn(move || {
+        soyeht_client::machines::leave_paired(&dir_for_leave, Duration::from_millis(400));
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    let target = soyeht_client::machines::Target::parse("added-box").unwrap();
+    let added = set.add("added", Route::Ssh { target }).unwrap();
+    leave.join().unwrap();
+    drop(set);
+    assert_eq!(saved_ids(&directory), [silent_one, added]);
     std::fs::remove_dir_all(&program.directory).unwrap();
     std::fs::remove_dir_all(&directory).unwrap();
 }

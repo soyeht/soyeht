@@ -176,12 +176,10 @@ impl State {
         plan.others
             .iter()
             .map(|(task_id, pane_id)| {
-                if let Some(pane_id) = pane_id {
-                    self.race_closing.insert(
-                        (plan.workspace_id.clone(), task_id.clone()),
-                        pane_id.clone(),
-                    );
-                }
+                self.race_closing.insert(
+                    (plan.workspace_id.clone(), task_id.clone()),
+                    pane_id.clone(),
+                );
                 Command::MoveTask {
                     workspace_id: plan.workspace_id.clone(),
                     task_id: task_id.clone(),
@@ -207,6 +205,7 @@ impl State {
         // Task ids repeat across workspaces: the key is the pair.
         self.race_closing
             .remove(&(task.workspace_id.clone(), task.task_id.clone()))
+            .and_then(|pane_id| task.owner_pane_id.clone().or(pane_id))
             .map(|pane_id| Effect::Send(Command::ClosePane { pane_id }))
             .into_iter()
             .collect()
@@ -459,6 +458,36 @@ mod tests {
                 pane_id: "q2".into()
             })]
         );
+    }
+
+    #[test]
+    fn keeping_while_another_task_has_no_pane_tracks_cancel_and_closes_a_late_pane() {
+        let mut state = State::default();
+        state.tasks = [
+            task(
+                &json!({"workspaceId": "w", "taskId": "T1", "state": "in_progress",
+                "ownerPaneId": "p1", "raceId": "r-w"}),
+            ),
+            task(&json!({"workspaceId": "w", "taskId": "T2", "state": "todo", "raceId": "r-w"})),
+        ]
+        .into();
+        let plan = state.race_keep_plan("p1").unwrap();
+        state.keep_race(&plan);
+        assert_eq!(state.race_keep_plan("p1"), None);
+        state.apply(crate::event::Event::TaskMoveFailed {
+            workspace_id: "w".into(),
+            task_id: "T2".into(),
+        });
+        let plan = state.race_keep_plan("p1").unwrap();
+        state.keep_race(&plan);
+        assert_eq!(state.race_keep_plan("p1"), None);
+        let mut attached = cancelled("w", "T2");
+        attached.owner_pane_id = Some("p2".into());
+        let expected = [Effect::Send(Command::ClosePane {
+            pane_id: "p2".into(),
+        })];
+        assert_eq!(state.race_closes(&attached), expected);
+        assert!(state.race_closes(&attached).is_empty());
     }
 
     #[test]

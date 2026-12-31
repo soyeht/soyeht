@@ -79,12 +79,17 @@ struct PreferencesPanel: View {
         }
       }
       .foregroundStyle(MacTheme.ink)
-      .onAppear { refreshCatalogues() }
+      .onAppear {
+        client.refreshHarnesses()
+        refreshCatalogues()
+      }
       .dictationInstallPrompt {
         section = .dictation
         compactSection = .dictation
       }
-      .onChange(of: client.harnesses.map(\.id)) { _, _ in refreshCatalogues() }
+      .onChange(of: HarnessPickerModel.availabilityKeys(client.harnesses)) { _, _ in
+        refreshCatalogues()
+      }
     }
     .floatingSurface(.sheet)
   }
@@ -179,7 +184,6 @@ struct PreferencesPanel: View {
   }
 
   private func refreshCatalogues() {
-    client.refreshHarnesses()
     client.refreshDefaultPermissionModes()
     for harness in client.harnesses where harness.available {
       client.refreshCatalogue(harness: harness.id)

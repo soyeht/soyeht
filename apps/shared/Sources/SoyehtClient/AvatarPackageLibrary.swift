@@ -168,7 +168,11 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     sweepOnce()
     if listed {
       failed.removeAll()
-      forget(keeping: Set(client.avatars.avatars.map(\.avatarId)))
+      let kept = Set(
+        client.avatars.avatars
+          .filter { $0.build == nil || $0.build?.state == Self.ready }
+          .map(\.avatarId))
+      forget(keeping: kept)
     }
     reconcile(
       avatars: client.avatars.avatars, bindings: Array(client.avatars.bindings.values),
@@ -201,6 +205,10 @@ enum AvatarPackageFetchFailure: Error, Equatable {
 
   public func currentAvatarPackageFolder(_ avatarId: String) async throws -> URL? {
     if let client, let avatar = client.avatars.avatar(avatarId) {
+      if let build = avatar.build, build.state != Self.ready {
+        await forget(avatarId).value
+        return nil
+      }
       do {
         try await bring(avatar, reader: EnginePackageReader(client))
       } catch {
@@ -219,8 +227,14 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     avatars: [Avatar], bindings: [AvatarBinding], reader: any AvatarPackageReading
   ) {
     let bound = Set(bindings.map(\.avatarId))
-    for avatar in avatars where bound.contains(avatar.avatarId) {
-      guard let hash = avatar.build?.packageHash, avatar.build?.state == Self.ready else {
+    for avatar in avatars {
+      if let build = avatar.build, build.state != Self.ready {
+        forget(avatar.avatarId)
+        continue
+      }
+      guard bound.contains(avatar.avatarId), let hash = avatar.build?.packageHash,
+        avatar.build?.state == Self.ready
+      else {
         failed.removeValue(forKey: avatar.avatarId)
         continue
       }
@@ -278,28 +292,45 @@ enum AvatarPackageFetchFailure: Error, Equatable {
     guard isLocal else { return Task {} }
     failed = failed.filter { library.contains($0.key) }
     let store = store
-    return Task { await inTurn { await Self.prune(store, keeping: library) } }
-  }
-
-  /// Forgets the package of an avatar the engine deleted.
-  @discardableResult
-  func forget(_ avatarId: String) -> Task<Void, Never> {
-    guard isLocal else { return Task {} }
-    failed.removeValue(forKey: avatarId)
-    let store = store
     return Task {
       await inTurn {
-        await Self.remove(avatarId, from: store)
-        self.faceVersions[avatarId, default: 0] &+= 1
+        for avatarId in await Self.prune(store, keeping: library) {
+          self.faceVersions[avatarId, default: 0] &+= 1
+          self.onKept?(avatarId)
+        }
       }
     }
   }
 
-  @concurrent private static func prune(_ store: AvatarPackageStore, keeping: Set<String>) async {
+  /// Forgets the package of an avatar the engine deleted or whose face is no longer ready.
+  @discardableResult
+  func forget(_ avatarId: String) -> Task<Void, Never> {
+    guard isLocal else { return Task {} }
+    failed.removeValue(forKey: avatarId)
+    let prefix = avatarId + "/"
+    for key in fetching.keys where key.hasPrefix(prefix) {
+      fetching.removeValue(forKey: key)?.task.cancel()
+    }
+    let store = store
+    return Task {
+      await inTurn {
+        if await Self.remove(avatarId, from: store) {
+          self.faceVersions[avatarId, default: 0] &+= 1
+          self.onKept?(avatarId)
+        }
+      }
+    }
+  }
+
+  @concurrent private static func prune(_ store: AvatarPackageStore, keeping: Set<String>) async
+    -> [String]
+  {
     store.prune(keeping: keeping)
   }
 
-  @concurrent private static func remove(_ avatarId: String, from store: AvatarPackageStore) async {
+  @concurrent private static func remove(_ avatarId: String, from store: AvatarPackageStore) async
+    -> Bool
+  {
     store.remove(avatarId)
   }
 

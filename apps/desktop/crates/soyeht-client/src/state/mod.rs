@@ -111,7 +111,7 @@ pub struct State {
     pub(crate) task_details: HashMap<(String, String), TaskShowResult>,
     /// The panes of the race tasks being cancelled, which close once the engine says so
     /// (`race`): the workspace and task, and the pane.
-    pub(crate) race_closing: HashMap<(String, String), String>,
+    pub(crate) race_closing: HashMap<(String, String), Option<String>>,
     /// What needs the person's attention, by workspace.
     pub(crate) attention: HashMap<String, Vec<AttentionItem>>,
     pub(crate) usage: Vec<UsageReading>,

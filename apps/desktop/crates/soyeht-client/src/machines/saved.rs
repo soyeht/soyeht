@@ -6,11 +6,46 @@
 use super::Target;
 use crate::device::Credential;
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path};
+use soyeht_platform::fs::FileLock;
+use std::{
+    fs, io,
+    path::Path,
+    sync::{Mutex, PoisonError},
+    thread,
+    time::{Duration, Instant},
+};
 
 /// The file, inside the profile directory. It holds the list of engines and, for a paired one, its
 /// credential, so only the account reads it (`soyeht_platform::fs`, owner only).
 const FILE: &str = soyeht_protocol::client_policy::SAVED_MACHINES_FILE;
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+const LOCK_POLL: Duration = Duration::from_millis(10);
+
+static EDIT_MUTEX: Mutex<()> = Mutex::new(());
+
+fn acquire_lock(path: &Path) -> io::Result<fs::File> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    let deadline = Instant::now() + LOCK_WAIT;
+    loop {
+        match soyeht_platform::fs::try_lock_file(&file)? {
+            FileLock::Taken | FileLock::Unsupported => return Ok(file),
+            FileLock::Held => {
+                if Instant::now() >= deadline {
+                    return Err(io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        "machines list lock held",
+                    ));
+                }
+                thread::sleep(LOCK_POLL);
+            }
+        }
+    }
+}
 
 /// The id the client gave a machine. The local engine's is [`MachineId::local`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -90,6 +125,14 @@ impl Saved {
     /// the others or is lost with them. A file that cannot be read at all is not intact, and
     /// nothing is written over it.
     pub fn load(directory: &Path) -> Loaded {
+        Self::read_existing(directory).unwrap_or(Loaded {
+            machines: Vec::new(),
+            foreign: Vec::new(),
+            intact: true,
+        })
+    }
+
+    fn read_existing(directory: &Path) -> Option<Loaded> {
         let mut loaded = Loaded {
             machines: Vec::new(),
             foreign: Vec::new(),
@@ -97,17 +140,17 @@ impl Saved {
         };
         let text = match fs::read_to_string(directory.join(FILE)) {
             Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return loaded,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return None,
             Err(error) => {
                 soyeht_platform::log::failure("desktop.machines_unreadable", &error);
                 loaded.intact = false;
-                return loaded;
+                return Some(loaded);
             }
         };
         let Ok(document) = serde_json::from_str::<Document>(&text) else {
             soyeht_platform::log::event("desktop.machines_invalid", &[]);
             loaded.intact = false;
-            return loaded;
+            return Some(loaded);
         };
         for record in document.machines {
             if let Ok(saved) = serde_json::from_value(record.clone()) {
@@ -117,7 +160,43 @@ impl Saved {
                 loaded.foreign.push(record);
             }
         }
-        loaded
+        Some(loaded)
+    }
+
+    /// Locks the list file, reads what is on disk, applies `change` and writes atomically. Never
+    /// overwrites a file that could not be read.
+    pub(super) fn edit(
+        directory: &Path,
+        fallback: Option<(&[Self], &[serde_json::Value])>,
+        change: impl FnOnce(&mut Vec<Self>),
+    ) -> io::Result<()> {
+        let _guard = EDIT_MUTEX.lock().unwrap_or_else(PoisonError::into_inner);
+        fs::create_dir_all(directory)?;
+        soyeht_platform::fs::set_private_dir(directory)?;
+        let _lock = acquire_lock(&directory.join(format!("{FILE}.lock")))?;
+        let mut loaded = match Self::read_existing(directory) {
+            Some(loaded) if !loaded.intact => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "machines list could not be read",
+                ));
+            }
+            Some(loaded) => loaded,
+            None => match fallback {
+                Some((machines, foreign)) => Loaded {
+                    machines: machines.to_vec(),
+                    foreign: foreign.to_vec(),
+                    intact: true,
+                },
+                None => Loaded {
+                    machines: Vec::new(),
+                    foreign: Vec::new(),
+                    intact: true,
+                },
+            },
+        };
+        change(&mut loaded.machines);
+        Self::store(directory, &loaded.machines, &loaded.foreign)
     }
 
     /// Writes the list to `directory`, replacing the file in one step.

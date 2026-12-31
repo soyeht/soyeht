@@ -240,33 +240,32 @@ impl Workbench {
     /// Loads saved permission modes and catalogues for any harnesses that arrived or became
     /// available while Preferences is open.
     pub(crate) fn sync_harness_loads(&mut self, initial: bool) {
-        let harnesses: Vec<String> = self
-            .state
-            .harnesses()
-            .iter()
-            .map(|harness| harness.id.clone())
-            .collect();
-        if initial
+        self.sync_loads(initial, Self::send);
+    }
+
+    fn sync_loads(&mut self, initial: bool, mut send: impl FnMut(&mut Self, Command) -> bool) {
+        let harnesses = self.state.harnesses().iter();
+        let harnesses: Vec<_> = harnesses.map(|h| h.id.clone()).collect();
+        let need = initial
             || harnesses
                 .iter()
-                .any(|id| !self.prefs.loaded_preference_harnesses.contains(id))
-        {
-            self.send(Command::LoadPreferences {
-                harnesses: harnesses.clone(),
-            });
+                .any(|id| !self.prefs.loaded_preference_harnesses.contains(id));
+        let load = Command::LoadPreferences {
+            harnesses: harnesses.clone(),
+        };
+        if need && send(self, load) {
             self.prefs.loaded_preference_harnesses = harnesses;
         }
-        let available: Vec<String> = self
-            .state
-            .available_harnesses()
-            .map(|harness| harness.id.clone())
-            .collect();
+        let avail = self.state.available_harnesses();
+        let available: Vec<_> = avail.map(|h| h.id.clone()).collect();
         for harness in available {
             if !self.prefs.loaded_catalogue_harnesses.contains(&harness) {
-                self.send(Command::LoadCatalogue {
+                let load = Command::LoadCatalogue {
                     harness: harness.clone(),
-                });
-                self.prefs.loaded_catalogue_harnesses.push(harness);
+                };
+                if send(self, load) {
+                    self.prefs.loaded_catalogue_harnesses.push(harness);
+                }
             }
         }
     }
@@ -364,12 +363,11 @@ impl Workbench {
 
     /// Opens Preferences on the usage of `provider`: what a click on its ring does.
     pub(crate) fn open_usage(&mut self, provider: UsageProvider, cx: &mut Context<Self>) {
-        self.prefs.section = Some(Section::Usage);
         self.prefs.usage_provider = Some(provider);
+        self.select_section(Section::Usage, cx);
         if !self.prefs_open() {
             self.toggle_menu(Menu::Settings, cx);
         }
-        cx.notify();
     }
 
     pub(crate) fn select_usage_provider(
@@ -565,24 +563,19 @@ pub(crate) mod tests {
         };
         assert_eq!(saved_theme(&milk), ThemeName::NeoMilk);
         assert_ne!(saved_theme(&milk), ThemeName::DEFAULT);
-        assert_eq!(
-            saved_theme(&LocalPreferences::default()),
-            ThemeName::NeoSunriseGold
-        );
+        let default = LocalPreferences::default();
+        assert_eq!(saved_theme(&default), ThemeName::NeoSunriseGold);
     }
 
     #[test]
     fn a_theme_this_build_does_not_know_falls_back_to_the_default() {
-        let removed = LocalPreferences {
-            theme: Some("neoRemovedYesterday".into()),
-            ..LocalPreferences::default()
-        };
-        assert_eq!(saved_theme(&removed), ThemeName::DEFAULT);
-        let empty = LocalPreferences {
-            theme: Some(String::new()),
-            ..LocalPreferences::default()
-        };
-        assert_eq!(saved_theme(&empty), ThemeName::DEFAULT);
+        for theme in ["neoRemovedYesterday", ""] {
+            let saved = LocalPreferences {
+                theme: Some(theme.into()),
+                ..LocalPreferences::default()
+            };
+            assert_eq!(saved_theme(&saved), ThemeName::DEFAULT);
+        }
     }
 
     #[test]
@@ -643,14 +636,13 @@ pub(crate) mod tests {
             |this, cx| {
                 this.begin_skill(cx);
                 let form = this.prefs.skill_form.as_ref().unwrap();
-                let (name, description, instructions) = (
-                    form.name.clone(),
-                    form.description.clone(),
-                    form.instructions.clone(),
-                );
-                name.update(cx, |field, cx| field.replace("review", cx));
-                description.update(cx, |field, cx| field.replace("Checks diffs", cx));
-                instructions.update(cx, |field, cx| field.replace("Keep every word", cx));
+                for (field, text) in [
+                    (form.name.clone(), "review"),
+                    (form.description.clone(), "Checks diffs"),
+                    (form.instructions.clone(), "Keep every word"),
+                ] {
+                    field.update(cx, |field, cx| field.replace(text, cx));
+                }
             },
             Workbench::create_skill,
             |this| this.prefs.skill_form.as_ref().map(|form| form.submitting),
@@ -722,8 +714,7 @@ pub(crate) mod tests {
         let workbench = opened(cx);
         workbench.update(cx, |this, cx| {
             let name = named_skill(this, cx);
-            let form = this.prefs.skill_form.as_ref().unwrap();
-            let instructions = form.instructions.clone();
+            let instructions = this.prefs.skill_form.as_ref().unwrap().instructions.clone();
             instructions.update(cx, |_, cx| cx.emit(ComposerEvent::Submit));
 
             this.select_section(Section::Voice, cx);
@@ -739,6 +730,18 @@ pub(crate) mod tests {
             assert_eq!(cloud_name.read(cx).draft().text(), "Speech");
             assert_ne!(key(this), typed);
             assert_eq!(key(this).read(cx).draft().text(), "");
+
+            this.toggle_mode_menu("claude", cx);
+            this.delete_skill("review", 1, cx);
+            key(this).update(cx, |field, cx| field.replace("sk-secret", cx));
+            this.field_request = None;
+            this.open_usage(UsageProvider::Claude, cx);
+            assert_eq!(this.prefs.section(), Section::Usage);
+            assert_eq!(this.prefs.usage_provider, Some(UsageProvider::Claude));
+            assert!(this.prefs.mode_menu.is_none() && this.prefs.skill_to_delete.is_none());
+            assert_eq!(key(this).read(cx).draft().text(), "");
+            let usage = this.prefs.section_handle(Section::Usage, cx);
+            assert_eq!(this.field_request, Some(usage));
 
             key(this).update(cx, |field, cx| field.replace("sk-secret", cx));
             this.dismiss_menu(cx);
@@ -760,7 +763,7 @@ pub(crate) mod tests {
     fn preferences_loads_modes_and_catalogues_when_harnesses_arrive_or_grow(
         cx: &mut gpui::TestAppContext,
     ) {
-        let harness = |id: &str, available: bool| -> soyeht_protocol::HarnessInfo {
+        let h = |id: &str, available: bool| -> soyeht_protocol::HarnessInfo {
             serde_json::from_value(serde_json::json!({
                 "id": id, "name": id, "available": available,
                 "capabilities": [], "options": [], "authMethods": []
@@ -773,23 +776,22 @@ pub(crate) mod tests {
             assert!(this.prefs.loaded_catalogue_harnesses.is_empty());
 
             fail_harnesses(this, cx);
-            this.apply(
-                vec![soyeht_client::Event::Harnesses(
-                    vec![harness("claude", true), harness("codex", false)],
-                    None,
-                )],
-                cx,
-            );
+            let apply = |this: &mut Workbench, list, cx: &mut Context<Workbench>| {
+                this.apply(vec![soyeht_client::Event::Harnesses(list, None)], cx);
+            };
+            apply(this, vec![h("claude", true), h("codex", false)], cx);
             assert_eq!(this.prefs.loaded_preference_harnesses, ["claude", "codex"]);
             assert_eq!(this.prefs.loaded_catalogue_harnesses, ["claude"]);
 
-            this.apply(
-                vec![soyeht_client::Event::Harnesses(
-                    vec![harness("claude", true), harness("codex", true)],
-                    None,
-                )],
-                cx,
-            );
+            apply(this, vec![h("claude", true), h("codex", true)], cx);
+            assert_eq!(this.prefs.loaded_catalogue_harnesses, ["claude", "codex"]);
+
+            this.prefs.close();
+            this.sync_loads(true, |_, _| false);
+            assert!(this.prefs.loaded_preference_harnesses.is_empty());
+            assert!(this.prefs.loaded_catalogue_harnesses.is_empty());
+            this.sync_loads(false, Workbench::send);
+            assert_eq!(this.prefs.loaded_preference_harnesses, ["claude", "codex"]);
             assert_eq!(this.prefs.loaded_catalogue_harnesses, ["claude", "codex"]);
         });
     }
