@@ -24,6 +24,9 @@ struct Tree {
     root_failed: bool,
     /// The engine refused the folders to watch: told again after the next listing, or as above.
     watch_failed: bool,
+    /// The open folders when the root could not be read. Nothing tells what changed in them until
+    /// they are watched again, so they are listed again first.
+    unread: Vec<String>,
 }
 
 #[derive(Default)]
@@ -45,6 +48,7 @@ impl Tree {
             watched: None,
             root_failed: false,
             watch_failed: false,
+            unread: Vec::new(),
         }
     }
 
@@ -52,6 +56,7 @@ impl Tree {
         self.view += 1;
         self.loading.clear();
         self.stale.clear();
+        self.unread.clear();
         self.watched = None;
         self.retry();
     }
@@ -85,6 +90,10 @@ impl Tree {
         let mut to_load = self.tree.directories_to_load();
         if self.root_failed {
             to_load.retain(|path| path != ROOT);
+        } else {
+            let mut unread = std::mem::take(&mut self.unread);
+            unread.retain(|path| self.tree.wants(path));
+            to_load.extend(unread);
         }
         let mut effects = self.ask(workspace_id, to_load);
         if self.watch_failed || (self.root_failed && self.watched.is_none()) {
@@ -184,6 +193,7 @@ impl ProjectTrees {
         known.watch_failed = false;
         if listing.path == ROOT {
             known.root_failed = false;
+            known.unread.retain(|path| path != ROOT);
         }
         let wanted = known.tree.wants(&listing.path);
         if wanted {
@@ -212,6 +222,7 @@ impl ProjectTrees {
         if path == ROOT {
             known.root_failed = true;
             known.watched = None;
+            known.unread = known.tree.watched_directories();
             return Vec::new();
         }
         known.tree.collapse(path);
@@ -484,7 +495,16 @@ mod tests {
         assert_eq!(commands(trees.changed("w", &root)), [list("", false, 0)]);
         assert_eq!(
             commands(trees.listed(&listing("", &[("src", true)]), Some(0))),
-            [watch(&["", "src"])]
+            [list("src", false, 0)]
         );
+        let src = listing("src", &[("lib.rs", false)]);
+        assert_eq!(commands(trees.listed(&src, Some(0))), [watch(&["", "src"])]);
+
+        // The engine tells nothing of a folder that is gone: a click asks for all of it again.
+        trees.changed("w", &root);
+        trees.list_failed("w", "", 0);
+        trees.select("w", "src");
+        let again = [list("", false, 0), list("src", false, 0)];
+        assert_eq!(commands(trees.sync("w")), again);
     }
 }
