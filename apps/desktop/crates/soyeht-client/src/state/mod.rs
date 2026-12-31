@@ -383,6 +383,7 @@ impl State {
     fn disconnected(&mut self, reason: String) -> Vec<Effect> {
         self.connection = Connection::Disconnected(reason);
         self.forget_requests();
+        self.layout_draft = None;
         // A cancel in flight is lost with the connection, and so is the pane it would close.
         self.race_closing.clear();
         let effects = self.editors.connection_lost();
@@ -545,6 +546,7 @@ impl State {
         let open = |ws: &str| self.workspaces.iter().any(|w| w.workspace_id == ws);
         self.race_closing.retain(|(ws, _), _| open(ws));
         self.confirmed_layouts.retain(|ws, _| open(ws));
+        self.layout_draft = None;
         self.replace_restarted(&snapshot.panes);
         self.panes = snapshot.panes;
         self.forget_unlisted_returns();
