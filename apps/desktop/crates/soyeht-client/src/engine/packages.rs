@@ -64,8 +64,11 @@ pub(super) fn run(shared: &Shared, command: &Command, events: &EventSink) -> Opt
             on_package_thread(root, move |packages| packages.prune(&ids));
         }
         Command::ForgetAvatarPackage(id) => {
-            let id = id.clone();
-            on_package_thread(root, move |packages| packages.forget(&id));
+            let (id, events) = (id.clone(), events.clone());
+            on_package_thread(root, move |packages| {
+                packages.forget(&id);
+                report(&events, id, PackageOutcome::Forgotten);
+            });
         }
         _ => {}
     }
@@ -103,17 +106,18 @@ fn fetch_package(
             Some(rpc) => fetch_with_retries(&rpc, &root, &avatar),
             None => PackageOutcome::Failed,
         };
-        // The window quit while the package came: nobody is told.
-        if events
-            .send_blocking(Event::AvatarPackage(PackageReport {
-                avatar_id: avatar.avatar_id,
-                outcome,
-            }))
-            .is_err()
-        {
-            soyeht_platform::log::event("desktop.avatar_package_unreported", &[]);
-        }
+        report(&events, avatar.avatar_id, outcome);
     });
+}
+
+fn report(events: &EventSink, avatar_id: String, outcome: PackageOutcome) {
+    // The window quit while the package came or went: nobody is told.
+    if events
+        .send_blocking(Event::AvatarPackage(PackageReport { avatar_id, outcome }))
+        .is_err()
+    {
+        soyeht_platform::log::event("desktop.avatar_package_unreported", &[]);
+    }
 }
 
 fn fetch_with_retries(

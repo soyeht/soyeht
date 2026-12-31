@@ -335,6 +335,9 @@ impl Workbench {
         let mut repaint = false;
         let previous_workspace = self.state.selected_workspace_id();
         let web_panes_may_change = Self::may_change_web_panes(&events);
+        let connected = events
+            .iter()
+            .any(|event| matches!(event, Event::Connected(_)));
         let library_grew = events.iter().any(|event| {
             matches!(
                 event,
@@ -388,7 +391,10 @@ impl Workbench {
             }
             self.tell_waiting_forms(&event, cx);
             if let Event::AvatarPackage(report) = &event
-                && report.outcome == PackageOutcome::Kept
+                && matches!(
+                    report.outcome,
+                    PackageOutcome::Kept | PackageOutcome::Forgotten
+                )
             {
                 self.panes.face_changed(&report.avatar_id);
             }
@@ -407,6 +413,9 @@ impl Workbench {
             self.tasks_ui.workspace_changed(cx);
         }
         self.sync_comment_drafts(cx);
+        if connected {
+            self.read_open_task_again();
+        }
         self.state.draw_one_overdue_history();
         if web_panes_may_change {
             self.sync_web();
