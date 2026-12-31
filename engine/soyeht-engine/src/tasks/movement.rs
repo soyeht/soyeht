@@ -60,6 +60,9 @@ impl Core {
         if !actor.role.is_person() {
             return Err(errors::forbidden_role("Only a person may move task cards"));
         }
+        if let Some(result) = self.repeated_mutation(connection, method::TASK_MOVE, raw)? {
+            return Ok(result);
+        }
         let current = task(&self.store, &params.workspace_id, &params.task_id)?;
         let subitems = self
             .store
@@ -103,8 +106,13 @@ impl Core {
         let refused = format!("task:{}:move-refused", current.task_id);
         let blocking = (updated.blocking.is_none() || updated.owner_pane_id.is_none())
             .then(|| super::blocking::attention_id(&current.task_id));
+        let feedback = (updated.state != TaskState::InReview || updated.owner_pane_id.is_none())
+            .then(|| feedback::attention_id(&current.task_id));
         let mut ids = vec![refused.as_str()];
         if let Some(id) = blocking.as_deref() {
+            ids.push(id);
+        }
+        if let Some(id) = feedback.as_deref() {
             ids.push(id);
         }
         super::blocking::matching_attention(&self.store, &current.workspace_id, &ids)
@@ -268,12 +276,23 @@ mod tests {
         );
     }
 
-    #[test]
-    fn moving_or_unblocking_a_task_clears_its_blocking_attention_with_or_without_a_pane() {
+    fn human_core() -> (Core, std::path::PathBuf, String) {
         let (mut core, directory) = crate::test_panes::core_with_workspace("workspace-1");
         crate::test_panes::insert_agent_pane(&mut core, &directory, "pane-1", "workspace-1");
         let (conn, _rx) = crate::test_panes::human_client(&mut core);
         core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
+        (core, directory, conn)
+    }
+
+    fn ends_with_no_attention(core: Core, directory: std::path::PathBuf) {
+        let left = agents::attention(&core.store, "workspace-1").unwrap();
+        assert!(left.is_empty(), "{left:?}");
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn moving_or_unblocking_a_task_clears_its_attention_with_or_without_a_pane() {
+        let (mut core, directory, conn) = human_core();
         let blocking: soyeht_protocol::Blocking =
             serde_json::from_value(json!({"kind":"missing_information","reason":"need input"}))
                 .unwrap();
@@ -283,12 +302,16 @@ mod tests {
                 ("A-2", TaskState::InProgress, None),
                 // The agent gave it back, blocked as it was.
                 ("A-3", TaskState::Todo, None),
+                // In review, with failed checks.
+                ("A-4", TaskState::InReview, Some("pane-1")),
+                ("A-5", TaskState::InReview, None),
             ] {
+                let in_review = state == TaskState::InReview;
                 let mut task = crate::tasks::task_fixture(state);
                 task.workspace_id = "workspace-1".into();
                 task.task_id = id.into();
                 task.owner_pane_id = owner.map(str::to_owned);
-                task.blocking = Some(blocking.clone());
+                task.blocking = (!in_review).then(|| blocking.clone());
                 tx.insert_task(&task)?;
                 if owner.is_some() {
                     let mut attempt = crate::tasks::rules::tests::attempt_fixture(&task);
@@ -296,11 +319,11 @@ mod tests {
                     attempt.pane_id = "pane-1".into();
                     tx.insert_attempt("workspace-1", id, &attempt)?;
                 }
-                let item = crate::tasks::blocking::attention(
-                    &task,
-                    "pane-1",
-                    "2026-01-01T00:00:00Z".into(),
-                );
+                let item = if in_review {
+                    feedback::attention_fixture(id)
+                } else {
+                    crate::tasks::blocking::attention(&task, "pane-1", "then".into())
+                };
                 agents::save_attention(tx, "workspace-1", &item)?;
             }
             Ok((json!({}), Vec::new()))
@@ -310,6 +333,8 @@ mod tests {
             ("A-1", Some("todo"), "m1"),
             ("A-2", Some("cancelled"), "m2"),
             ("A-3", None, "m3"),
+            ("A-4", Some("completed"), "m4"),
+            ("A-5", Some("cancelled"), "m5"),
         ] {
             let before = core.store.replay(0).unwrap().0;
             let mut raw = json!({
@@ -322,21 +347,64 @@ mod tests {
             } else {
                 core.task_author(&conn, method::TASK_UNBLOCK, &raw).unwrap();
             }
-            let changed = core
-                .store
-                .replay(before)
-                .unwrap()
-                .1
-                .into_iter()
-                .filter(|e| e.method == soyeht_protocol::event::ATTENTION_CHANGED)
-                .count();
-            assert_eq!(changed, 1, "expected one attention_changed for {id}");
+            assert_eq!(
+                crate::tasks::attention_changed_since(&mut core, before),
+                1,
+                "expected one attention_changed for {id}"
+            );
         }
-        assert!(
-            agents::attention(&core.store, "workspace-1")
-                .unwrap()
-                .is_empty()
-        );
-        crate::test_paths::remove_after(core, directory);
+        ends_with_no_attention(core, directory);
+    }
+
+    fn author_reply(core: &mut Core, conn: &str, method: &str, raw: &Value) -> Value {
+        let crate::dispatch::Outcome::Reply(reply) = core.task_author(conn, method, raw).unwrap()
+        else {
+            panic!("{method} must reply");
+        };
+        reply
+    }
+
+    #[test]
+    fn idempotent_retries_replay_task_update_and_task_move() {
+        let (mut core, directory, conn) = human_core();
+        let mut task = crate::tasks::task_fixture(TaskState::InProgress);
+        task.workspace_id = "workspace-1".into();
+        task.task_id = "WS-1".into();
+        let version = task.version;
+        StorePort::mutate(&mut core.store, "test", "seed-idem", "seed", |tx| {
+            tx.insert_task(&task)?;
+            tx.insert_attempt(
+                "workspace-1",
+                "WS-1",
+                &crate::tasks::rules::tests::attempt_fixture(&task),
+            )?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+
+        let update_raw = json!({
+            "workspaceId": "workspace-1",
+            "taskId": "WS-1",
+            "version": version,
+            "title": "Updated title",
+            "idempotencyKey": "upd-1"
+        });
+        let first_update = author_reply(&mut core, &conn, method::TASK_UPDATE, &update_raw);
+        let retry_update = author_reply(&mut core, &conn, method::TASK_UPDATE, &update_raw);
+        assert_eq!(retry_update, first_update);
+
+        for (target, key) in [("in_review", "mv-review"), ("completed", "mv-done")] {
+            let move_raw = json!({
+                "workspaceId": "workspace-1",
+                "taskId": "WS-1",
+                "state": target,
+                "reason": "advance",
+                "idempotencyKey": key
+            });
+            let first = author_reply(&mut core, &conn, method::TASK_MOVE, &move_raw);
+            let retry = author_reply(&mut core, &conn, method::TASK_MOVE, &move_raw);
+            assert_eq!(retry, first);
+        }
+        ends_with_no_attention(core, directory);
     }
 }

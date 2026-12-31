@@ -202,7 +202,7 @@ impl Core {
         decision: &FeedbackDecision,
         pane: Option<&str>,
     ) -> Result<AttentionChange> {
-        let id = format!("task:{}:feedback", decision.task.task_id);
+        let id = attention_id(&decision.task.task_id);
         let prior = agents::attention(&self.store, &decision.task.workspace_id)
             .map_err(errors::storage)?
             .into_iter()
@@ -449,6 +449,23 @@ fn rearmed(previous: Option<&FeedbackState>, revision: &RevisionSnapshot) -> Fee
     state.fingerprint.clone_from(&revision.fingerprint);
     state.armed = revision.check_state == TaskCheckState::Green;
     state
+}
+
+/// The attention id used for a task's CI/review feedback alert.
+pub(super) fn attention_id(task_id: &str) -> String {
+    format!("task:{task_id}:feedback")
+}
+
+/// What tells the person that the checks of the task `task_id` failed.
+#[cfg(test)]
+pub(super) fn attention_fixture(task_id: &str) -> soyeht_protocol::AttentionItem {
+    soyeht_protocol::AttentionItem {
+        attention_id: attention_id(task_id),
+        pane_id: "pane-1".into(),
+        request_id: None,
+        message: format!("{task_id}: CI failed"),
+        created_at: "2026-01-01T00:00:00Z".into(),
+    }
 }
 
 /// What the id of every feedback prompt of the task `task_id` begins with, and of no other's.

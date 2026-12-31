@@ -162,17 +162,24 @@ pub(crate) fn matching_attention(
         .collect())
 }
 
+pub(crate) fn clear_attention_id(
+    change: &Change<'_>,
+    workspace: &str,
+    attention_id: &str,
+) -> StoreResult<Option<(String, Value)>> {
+    let items: Vec<_> = soyeht_store::agents::attention_in_change(change, workspace)?
+        .into_iter()
+        .filter(|item| item.attention_id == attention_id)
+        .collect();
+    remove_attention(change, workspace, &items)
+}
+
 pub(crate) fn clear_blocking_attention(
     change: &Change<'_>,
     workspace: &str,
     task_id: &str,
 ) -> StoreResult<Option<(String, Value)>> {
-    let id = attention_id(task_id);
-    let items: Vec<_> = soyeht_store::agents::attention_in_change(change, workspace)?
-        .into_iter()
-        .filter(|item| item.attention_id == id)
-        .collect();
-    remove_attention(change, workspace, &items)
+    clear_attention_id(change, workspace, &attention_id(task_id))
 }
 
 pub(crate) fn remove_attention(
@@ -317,7 +324,12 @@ impl Core {
             current.blocking.as_ref(),
             "Retryable task lost its blocking value",
         )?;
-        let prompt = state.enqueue(
+        let prompt = state.enqueue_identified(
+            format!(
+                "{}retry:{}",
+                super::feedback::prompt_prefix(&current.task_id),
+                Uuid::new_v4()
+            ),
             format!(
                 "Retry the task after this external error: {}",
                 blocking.reason
@@ -631,6 +643,54 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn external_error_retry_prompt_is_cancelled_when_task_is_moved() {
+        let (mut core, directory) = crate::test_panes::core_with_workspace("workspace-1");
+        crate::test_panes::insert_agent_pane(&mut core, &directory, "pane-1", "workspace-1");
+        let mut task = task_fixture(TaskState::InProgress);
+        task.workspace_id = "workspace-1".into();
+        task.task_id = "A-1".into();
+        task.blocking = Some(Blocking {
+            kind: BlockingKind::ExternalError,
+            reason: "upstream timeout".into(),
+            dependency_task_id: None,
+            retry_count: Some(0),
+        });
+        StorePort::mutate(&mut core.store, "test", "ext-retry", "seed", |change| {
+            change.insert_task(&task)?;
+            change.schedule_task_retry("workspace-1", "A-1", 0)?;
+            let attempt = crate::tasks::rules::tests::attempt_fixture(&task);
+            change.insert_attempt("workspace-1", "A-1", &attempt)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+
+        core.advance_task_blocking().unwrap();
+        let queue = &core.agents.agent("pane-1").state.queue;
+        assert_eq!(queue.len(), 1);
+        assert!(
+            queue[0]
+                .prompt_id
+                .starts_with(&super::super::feedback::prompt_prefix("A-1")),
+            "retry prompt id must use feedback prefix: {}",
+            queue[0].prompt_id
+        );
+
+        let (conn, _rx) = crate::test_panes::human_client(&mut core);
+        core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
+        let raw = json!({
+            "workspaceId": "workspace-1",
+            "taskId": "A-1",
+            "state": "todo",
+            "reason": "returning to queue",
+            "idempotencyKey": "mv-retry"
+        });
+        core.task_author(&conn, soyeht_protocol::method::TASK_MOVE, &raw)
+            .unwrap();
+        assert!(core.agents.agent("pane-1").state.queue.is_empty());
         crate::test_paths::remove_after(core, directory);
     }
 }
