@@ -36,13 +36,14 @@ extension EngineClient {
   @discardableResult
   public func setProjectTrust(workspaceId: String, to choice: ProjectTrustChoice) async -> Bool {
     let folder = workspaceFolder(workspaceId)
+    let since = projectTrust.version
     do {
       let result = try await mutation(
         .projectTrustSet,
         ProjectTrustSetParams(
           workspaceId: workspaceId, trust: choice, idempotencyKey: UUID().uuidString)
       ).decoded(ProjectTrustSetResult.self)
-      projectTrust.apply(result)
+      projectTrust.apply(result, since: since)
       projectTrust.recorded(folder: folder)
       return true
     } catch is CancellationError {

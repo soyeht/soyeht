@@ -507,3 +507,24 @@ private func server(
   refused.projectTrust.load([])
   #expect(refused.projectTrust.notice == nil)
 }
+
+@MainActor @Test func aLateSetResultDoesNotOverwriteANewerEventOrDismissANewReview() async {
+  let client = undecidedClient(failing: refusal)
+  client.requestStub = { [unowned client] _, _ in
+    client.projectTrust.apply(changed(["a"], .trusted))
+    client.projectTrust.apply(changed(["a"], .restricted))
+    client.projectTrust.requestReview("a")
+    return try .encoded(ProjectTrustSetResult(workspaceIds: ["a"], trust: .trusted))
+  }
+
+  #expect(await client.setProjectTrust(workspaceId: "a", to: .trusted))
+  #expect(client.projectTrust.trust(for: "a") == .restricted)
+  #expect(client.projectTrust.requested == "a")
+
+  client.requestStub = { _, _ in
+    try .encoded(ProjectTrustSetResult(workspaceIds: ["a"], trust: .restricted))
+  }
+  #expect(await client.setProjectTrust(workspaceId: "a", to: .restricted))
+  #expect(client.projectTrust.requested == nil)
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+}
