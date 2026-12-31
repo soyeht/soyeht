@@ -41,13 +41,15 @@ import UniformTypeIdentifiers
   }
 
   /// Puts back the drafts of a prompt the engine did not accept, in front of any staged since.
-  /// The limits of a prompt still hold: when both do not fit, the returned drafts stay and the
-  /// ones staged later are left out, with the notice saying why.
-  func restore(_ drafts: [AgentAttachmentDraft]) {
+  /// Drafts whose ids are in `earlier` stay ahead of these, so failed prompts return in the order
+  /// they were sent. The limits of a prompt still hold: when both do not fit, the earlier drafts
+  /// stay and the later ones are left out, with the notice saying why.
+  func restore(_ drafts: [AgentAttachmentDraft], after earlier: Set<UUID> = []) {
     guard !drafts.isEmpty else { return }
     var restored = AgentAttachmentList()
     notice = nil
-    for draft in drafts + list.items {
+    let split = list.items.firstIndex { !earlier.contains($0.id) } ?? list.items.endIndex
+    for draft in list.items[..<split] + drafts + list.items[split...] {
       do {
         try restored.add(draft)
       } catch {

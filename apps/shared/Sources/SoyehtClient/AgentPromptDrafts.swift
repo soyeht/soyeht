@@ -24,6 +24,17 @@ public final class AgentPromptDrafts {
     let web: AgentWebAttachmentDraft?
   }
 
+  private struct RestoredPrompt {
+    let order: UInt64
+    let text: String
+    let fileIds: Set<UUID>
+  }
+
+  private struct KeptFiles {
+    let sent: SentFiles
+    let order: UInt64
+  }
+
   private struct ElicitationDraft: Equatable {
     let requestId: String
     var values: [String: String]
@@ -52,7 +63,9 @@ public final class AgentPromptDrafts {
   @ObservationIgnored private var staged: [String: AgentComposerAttachments] = [:]
   /// What went with the messages this client sent and that still wait in a pane's queue, by
   /// pane and prompt: the engine gives back their text only.
-  @ObservationIgnored private var queued: [String: [String: SentFiles]] = [:]
+  @ObservationIgnored private var queued: [String: [String: KeptFiles]] = [:]
+  @ObservationIgnored private var nextOrder: UInt64 = 0
+  @ObservationIgnored private var restored: [String: [RestoredPrompt]] = [:]
   /// The panes whose composer had the keyboard when its view went away, or when a pane beside it
   /// was selected. The keyboard goes back to the composer that had it.
   @ObservationIgnored private var composersWithFocus: Set<String> = []
@@ -141,22 +154,28 @@ public final class AgentPromptDrafts {
   func takeBack(_ removed: String, with sent: SentFiles?, for paneId: String, client: EngineClient)
   {
     guard text(for: paneId).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    restored[paneId] = nil
     set(removed, for: paneId)
     if let sent { restore(sent, to: paneId, client: client) }
   }
 
   func sentFiles(with promptId: String, in paneId: String) -> SentFiles? {
-    queued[paneId]?[promptId]
+    queued[paneId]?[promptId]?.sent
   }
 
   func keep(_ sent: SentFiles, with promptId: String, in paneId: String) {
     guard !sent.files.isEmpty || sent.web != nil else { return }
-    queued[paneId, default: [:]][promptId] = sent
+    nextOrder &+= 1
+    queued[paneId, default: [:]][promptId] = KeptFiles(sent: sent, order: nextOrder)
   }
 
-  /// The files of a message that left the queue of `paneId` are let go.
-  func queueHolds(_ promptIds: [String], in paneId: String) {
-    queued[paneId] = queued[paneId]?.filter { promptIds.contains($0.key) }
+  /// The files of a message that left the queue of `paneId` are let go. When `knownThrough` is
+  /// set, messages kept after that point cannot be in this reading yet and keep their files.
+  func queueHolds(_ promptIds: [String], in paneId: String, knownThrough: UInt64? = nil) {
+    let held = Set(promptIds)
+    queued[paneId] = queued[paneId]?.filter { id, kept in
+      held.contains(id) || knownThrough.map { kept.order > $0 } ?? false
+    }
   }
 
   func elicitationValues(for paneId: String, requestId: String) -> [String: String] {
@@ -193,6 +212,7 @@ public final class AgentPromptDrafts {
     }
     staged = staged.filter { paneIds.contains($0.key) }
     queued = queued.filter { paneIds.contains($0.key) }
+    restored = restored.filter { paneIds.contains($0.key) }
     carets = carets.filter { paneIds.contains($0.key) }
     composersWithFocus.formIntersection(paneIds)
     left.formIntersection(paneIds)
@@ -232,8 +252,11 @@ public final class AgentPromptDrafts {
       !HarnessSwitchModel.isSwitching(client.agentPanes[paneId]?.harnessSwitch)
     else { return false }
     let flight = UUID()
+    nextOrder &+= 1
+    let order = nextOrder
     inFlight[paneId, default: []].append((flight, typed))
     texts[paneId] = nil
+    restored[paneId] = nil
     noteChanged()
     beforeSend()
     let sent = (
@@ -249,15 +272,18 @@ public final class AgentPromptDrafts {
         if let promptId { keep(sent.with, with: promptId, in: paneId) }
       } catch {
         finishFlight(flight, for: paneId)
-        restore(typed: typed, sent.with, to: paneId, client: client)
+        restore(order: order, typed: typed, sent.with, to: paneId, client: client)
         client.tell(error)
         return
       }
       finishFlight(flight, for: paneId)
+      let knownThrough = nextOrder
       do {
         try await client.loadAgentPane(paneId, replacing: false)
         // A message that did not have to wait is in no queue.
-        queueHolds(client.agentPanes[paneId]?.queue.map(\.promptId) ?? [], in: paneId)
+        queueHolds(
+          client.agentPanes[paneId]?.queue.map(\.promptId) ?? [], in: paneId,
+          knownThrough: knownThrough)
       } catch {
         // The prompt was delivered: only the reading of what it brought failed. A modal here
         // takes the Return of the next prompt.
@@ -275,19 +301,45 @@ public final class AgentPromptDrafts {
     submit(paneId, to: client, expanding: { $0 })
   }
 
-  /// Puts a refused prompt back in its composer, in front of whatever was typed since.
+  /// Puts a refused prompt back in its composer, in the order it was sent and in front of
+  /// whatever was typed since.
   private func restore(
-    typed: String, _ sent: SentFiles, to paneId: String, client: EngineClient
+    order: UInt64, typed: String, _ sent: SentFiles, to paneId: String, client: EngineClient
   ) {
     guard client.panes.contains(where: { $0.paneId == paneId }) else { return }
     let since = text(for: paneId)
-    let blank = since.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    set(blank ? typed : typed + "\n\n" + since, for: paneId)
-    restore(sent, to: paneId, client: client)
+    var prior = restored[paneId] ?? []
+    let tail: String
+    if prior.isEmpty {
+      tail = since
+    } else {
+      let prefix = prior.map(\.text).joined(separator: "\n\n")
+      if since == prefix {
+        tail = ""
+      } else if since.hasPrefix(prefix + "\n\n") {
+        tail = String(since.dropFirst(prefix.count + 2))
+      } else {
+        prior = []
+        tail = since
+      }
+    }
+    let insertAt = prior.firstIndex { $0.order > order } ?? prior.endIndex
+    let beforeFileIds = Set(prior[..<insertAt].flatMap(\.fileIds))
+    prior.insert(
+      RestoredPrompt(order: order, text: typed, fileIds: Set(sent.files.map(\.id))),
+      at: insertAt)
+    restored[paneId] = prior
+    let combined = prior.map(\.text).joined(separator: "\n\n")
+    let blank = tail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    set(blank ? combined : combined + "\n\n" + tail, for: paneId)
+    restore(sent, after: beforeFileIds, to: paneId, client: client)
   }
 
-  private func restore(_ sent: SentFiles, to paneId: String, client: EngineClient) {
-    attachments(for: paneId, linkHostFiles: client.sharesHostFiles).restore(sent.files)
+  private func restore(
+    _ sent: SentFiles, after beforeFileIds: Set<UUID> = [], to paneId: String, client: EngineClient
+  ) {
+    attachments(for: paneId, linkHostFiles: client.sharesHostFiles).restore(
+      sent.files, after: beforeFileIds)
     client.restoreWebAttachmentDraft(sent.web, for: paneId)
   }
 
@@ -297,6 +349,7 @@ public final class AgentPromptDrafts {
     elicitations.removeValue(forKey: paneId)
     staged[paneId] = nil
     queued[paneId] = nil
+    restored[paneId] = nil
     _ = takeFocus(for: paneId)
     carets[paneId] = nil
     if hadText || hadFlight { noteChanged() }
