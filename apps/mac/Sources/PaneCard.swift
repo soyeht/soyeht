@@ -113,6 +113,7 @@ struct PaneCard: View {
   /// A panel a header control opens, over the card and inside it, under the header's trailing edge.
   @ViewBuilder private func cardPanel<Panel: View>(@ViewBuilder _ panel: () -> Panel) -> some View {
     panel()
+      .coversPanes("card-panel-\(pane.paneId)")
       .offset(x: -6, y: 38)
       .transition(.scale(scale: 0.98, anchor: .topTrailing).combined(with: .opacity))
       .zIndex(20)

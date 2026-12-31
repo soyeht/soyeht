@@ -54,10 +54,14 @@ pub(crate) fn settle(core: &mut Core) -> Result<()> {
             Found::Loaded => false,
             Found::Lost => true,
         };
+        let mut saved = core.pane(&pane)?.stored.clone();
         let mut state = core.agent_state(&pane)?;
         state.moved_session = None;
         let mut changes = Changes::default();
         if lost {
+            if let Some(arrival) = saved.pane.arrival.as_mut() {
+                arrival.continuation = soyeht_protocol::MoveContinuation::Package;
+            }
             let held = moves::get(&core.store, &moved.move_id).map_err(errors::storage)?;
             if let Some(mut row) = held {
                 row.reason = Some(super::reason::LOST.into());
@@ -66,13 +70,7 @@ pub(crate) fn settle(core: &mut Core) -> Result<()> {
                 changes.moves = Some(row);
             }
         }
-        core.commit_agent(
-            core.pane(&pane)?.stored.clone(),
-            state,
-            changes,
-            None,
-            serde_json::json!({}),
-        )?;
+        core.commit_agent(saved, state, changes, None, serde_json::json!({}))?;
     }
     Ok(())
 }

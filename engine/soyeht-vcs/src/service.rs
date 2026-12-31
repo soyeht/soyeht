@@ -1,33 +1,29 @@
 use crate::{Blame, CommandPort, Diff, Error, Result, diff};
 use std::{
     path::{Component, Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 /// Clones share one command port, so a clone can inspect on a worker thread.
 #[derive(Clone)]
 pub struct Service {
-    commands: Arc<Mutex<Box<dyn CommandPort>>>,
+    commands: Arc<dyn CommandPort>,
 }
 
 impl Service {
     pub fn new(commands: Box<dyn CommandPort>) -> Self {
         Self {
-            commands: Arc::new(Mutex::new(commands)),
+            commands: Arc::from(commands),
         }
     }
 
     /// Runs git, so the engine calls it off its Core lock.
     pub fn inspect(&self, workspace: &Path, path: &Path, current: &str) -> Result<Diff> {
-        let mut commands = self
-            .commands
-            .lock()
-            .map_err(|_| Error::CommandUnavailable)?;
         // Once: every command of this inspection runs the same git on the same search path, also
         // when the answer changes meanwhile.
-        let git = commands.probe();
+        let git = self.commands.probe();
         let (target, full) = lookup_target(workspace, path)?;
-        let root = match commands.repository_root(&git, &target) {
+        let root = match self.commands.repository_root(&git, &target) {
             Ok(root) => root,
             // A folder that is not a repository has no baseline to compare with: no hunks.
             Err(Error::InvalidRepository) => {
@@ -42,10 +38,10 @@ impl Service {
             .strip_prefix(&root)
             .map(Path::to_path_buf)
             .map_err(|_| Error::InvalidRepository)?;
-        let Some(baseline) = commands.head_file(&git, &root, &path)? else {
+        let Some(baseline) = self.commands.head_file(&git, &root, &path)? else {
             return diff::build(current, "", vec![]);
         };
-        let blame = parse_blame(&commands.blame(&git, &root, &path)?)?;
+        let blame = parse_blame(&self.commands.blame(&git, &root, &path)?)?;
         diff::build(current, &baseline, blame)
     }
 
@@ -197,35 +193,38 @@ mod tests {
         collections::VecDeque,
         fs,
         process::Command,
-        sync::atomic::{AtomicUsize, Ordering},
+        sync::{
+            Mutex,
+            atomic::{AtomicUsize, Ordering},
+        },
     };
 
     struct FakeCommands {
         root: PathBuf,
         baseline: Option<String>,
         blame: String,
-        calls: VecDeque<&'static str>,
+        calls: Mutex<VecDeque<&'static str>>,
     }
 
     impl CommandPort for FakeCommands {
-        fn probe(&mut self) -> Probe {
+        fn probe(&self) -> Probe {
             Probe::system()
         }
 
-        fn repository_root(&mut self, _: &Probe, _: &Path) -> Result<PathBuf> {
-            self.calls.push_back("root");
+        fn repository_root(&self, _: &Probe, _: &Path) -> Result<PathBuf> {
+            self.calls.lock().unwrap().push_back("root");
             Ok(self.root.clone())
         }
 
-        fn head_file(&mut self, _: &Probe, _: &Path, path: &Path) -> Result<Option<String>> {
+        fn head_file(&self, _: &Probe, _: &Path, path: &Path) -> Result<Option<String>> {
             assert_eq!(path, Path::new("nested/src/lib.rs"));
-            self.calls.push_back("head");
+            self.calls.lock().unwrap().push_back("head");
             Ok(self.baseline.clone())
         }
 
-        fn blame(&mut self, _: &Probe, _: &Path, path: &Path) -> Result<String> {
+        fn blame(&self, _: &Probe, _: &Path, path: &Path) -> Result<String> {
             assert_eq!(path, Path::new("nested/src/lib.rs"));
-            self.calls.push_back("blame");
+            self.calls.lock().unwrap().push_back("blame");
             Ok(self.blame.clone())
         }
     }
@@ -240,7 +239,7 @@ mod tests {
             root: canonical_root,
             baseline: Some("one\ntwo\n".into()),
             blame: blame_fixture(),
-            calls: VecDeque::new(),
+            calls: Mutex::new(VecDeque::new()),
         };
         let service = Service::new(Box::new(commands));
         let result = service
@@ -250,6 +249,84 @@ mod tests {
         assert_eq!(result.blame.len(), 1);
         assert_eq!(result.blame[0].line, 0);
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn concurrent_inspections_of_different_repositories_do_not_serialize() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        struct BlockingPort {
+            slow: PathBuf,
+            entered: mpsc::Sender<()>,
+            release: Mutex<mpsc::Receiver<()>>,
+        }
+
+        impl CommandPort for BlockingPort {
+            fn probe(&self) -> Probe {
+                Probe::system()
+            }
+
+            fn repository_root(&self, _: &Probe, workspace: &Path) -> Result<PathBuf> {
+                if workspace == self.slow {
+                    let _ = self.entered.send(());
+                    let _ = self
+                        .release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(2));
+                }
+                Ok(workspace.to_path_buf())
+            }
+
+            fn head_file(&self, _: &Probe, _: &Path, _: &Path) -> Result<Option<String>> {
+                Ok(None)
+            }
+
+            fn blame(&self, _: &Probe, _: &Path, _: &Path) -> Result<String> {
+                Ok(String::new())
+            }
+        }
+
+        let root = temporary("concurrent");
+        let slow = root.join("slow");
+        let fast = root.join("fast");
+        fs::create_dir_all(&slow).unwrap();
+        fs::create_dir_all(&fast).unwrap();
+        let slow_canon = soyeht_platform::fs::canonicalize(&slow).unwrap();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let service = Service::new(Box::new(BlockingPort {
+            slow: slow_canon,
+            entered: entered_tx,
+            release: Mutex::new(release_rx),
+        }));
+        let slow_service = service.clone();
+        let slow_path = slow.clone();
+        let slow_thread = std::thread::spawn(move || {
+            slow_service
+                .inspect(&slow_path, Path::new("a.txt"), "x\n")
+                .unwrap()
+        });
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let (fast_tx, fast_rx) = mpsc::channel();
+        let fast_service = service.clone();
+        let fast_path = fast.clone();
+        let fast_thread = std::thread::spawn(move || {
+            let diff = fast_service
+                .inspect(&fast_path, Path::new("b.txt"), "y\n")
+                .unwrap();
+            let _ = fast_tx.send(diff);
+        });
+        let fast_done = fast_rx.recv_timeout(Duration::from_millis(500));
+        let _ = release_tx.send(());
+        slow_thread.join().unwrap();
+        fast_thread.join().unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert!(
+            fast_done.is_ok(),
+            "healthy repository blocked behind slow repository"
+        );
     }
 
     /// A rescan of the login shell can land between two commands of one inspection.

@@ -116,11 +116,19 @@ fn device_pair_start(
     params: &Value,
 ) -> Result<Value> {
     let start: DevicePairStartParams = model::typed_params(params)?;
+    let repeat = match core.clients.get(connection) {
+        Some(client) => {
+            StorePort::idempotency_receipt(&core.store, &client.scope, &start.idempotency_key)
+                .map_err(errors::storage)?
+                .is_some()
+        }
+        None => false,
+    };
     // The person's confirmation of a tailnet change, which only the local human can make
     // (`authorize_device_management` has already seen to that). Pinned only when the window is
     // made now: a replayed call confirms nothing.
     let confirms = core.approval().asks_for_code() && start.confirm_tailnet == Some(true);
-    if confirms {
+    if confirms && !repeat {
         // Before a window is made: a confirmation of what is no longer there opens none.
         pairing_gate::check_confirmation(core, start.confirm_tailnet_pin.as_deref())?;
     }

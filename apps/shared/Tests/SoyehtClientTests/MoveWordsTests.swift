@@ -109,6 +109,19 @@ struct MoveWordsTests {
     #expect(stays[1].contains("big.bin") && stays[2].contains(".env"))
   }
 
+  @Test("staysBehind reports unlisted large and secret-looking files")
+  func staysBehindOverflow() {
+    let summary = MoveSummary(
+      branch: "feat/x", head: "abc", repoKey: "host/a/b", changedFiles: 1, newFiles: 0,
+      leftBehind: MoveLeftBehind(
+        ignored: 0, large: MoveFileList(names: ["big.bin"], count: 13),
+        secret: MoveFileList(names: [".env"], count: 2)),
+      estimatedBytes: "10", harness: "h", turnRunning: false, nativeLikely: true)
+    let stays = MoveWords.staysBehind(summary)
+    #expect(stays.contains("and 12 more large files"), "\(stays)")
+    #expect(stays.contains("and 1 more secret-looking file"), "\(stays)")
+  }
+
   /// The `sourceNamed` section of `contracts/vectors/move.json`, which the Windows and Linux app
   /// passes too.
   @Test("the sheet names the source and the end it waits for as the vector says")

@@ -731,6 +731,29 @@ fn a_read_whose_step_adopts_from_log_or_meets_a_bind_answers_pending_with_the_ne
 }
 
 #[test]
+fn a_timed_out_or_unstartable_step_resets_the_view_on_the_next_read() {
+    for times_out in [true, false] {
+        let mut rig = Rig::read_once();
+        rig.advance(interval());
+        if times_out {
+            let work = begin_step(&mut rig.core, &rig.pane).unwrap();
+            let late = Err(errors::internal("timed out"));
+            finish_step(&mut rig.core, &rig.pane, &work.epoch, late).unwrap();
+        } else {
+            rig.core.background = crate::offload::Background::unstartable();
+            assert!(advance(&mut rig.core).is_err());
+            rig.core.background = crate::offload::Background::inline();
+        }
+        std::fs::write(rig.record(), user_line("b")).unwrap();
+        rig.advance(interval());
+        let page = rig.read(Some("1")).unwrap();
+        let first = &page["items"][0]["localId"];
+        assert_eq!((&page["reset"], first), (&json!(true), &json!("b")));
+        assert!(page["items"][1].is_null());
+    }
+}
+
+#[test]
 fn a_clock_step_back_makes_a_records_next_step_due_now() {
     let mut rig = Rig::read_once();
     rig.append(&user_line("b"));

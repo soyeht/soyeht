@@ -137,14 +137,17 @@ public enum WorkspaceTabStripPolicy {
   /// Returns the smallest content offset that makes the requested canonical cell whole.
   public static func revealOffset(
     workspaceId: String, items: [WorkspaceTabStripItem],
-    viewport: WorkspaceTabStripViewport, contentWidth: Double
+    viewport: WorkspaceTabStripViewport, contentWidth: Double, sideRoom: Double = 0
   ) -> Double? {
     guard let item = items.first(where: { $0.workspaceId == workspaceId }) else { return nil }
+    let room = max(0, sideRoom)
     let target: Double
-    if item.width > viewport.width || item.minX < viewport.offset {
-      target = item.minX
+    if item.width > viewport.width {
+      target = item.minX - room
+    } else if item.minX < viewport.offset {
+      target = max(item.minX - room, item.maxX - viewport.width)
     } else if item.maxX > viewport.maxX {
-      target = item.maxX - viewport.width
+      target = min(item.minX, item.maxX + room - viewport.width)
     } else {
       return nil
     }

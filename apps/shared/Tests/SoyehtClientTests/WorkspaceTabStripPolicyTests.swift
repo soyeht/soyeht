@@ -7,8 +7,8 @@ private let measuredLongNameWidths: [Double] = [
   178, 177, 183, 216, 155, 216, 118, 216,
 ]
 
-private func stripItems(spacing: Double = 10) -> [WorkspaceTabStripItem] {
-  var x = 0.0
+private func stripItems(spacing: Double = 10, sideRoom: Double = 0) -> [WorkspaceTabStripItem] {
+  var x = sideRoom
   return measuredLongNameWidths.enumerated().map { index, width in
     defer { x += width + spacing }
     return WorkspaceTabStripItem(workspaceId: "workspace-\(index)", minX: x, width: width)
@@ -139,6 +139,39 @@ private func stripItems(spacing: Double = 10) -> [WorkspaceTabStripItem] {
     WorkspaceTabStripPolicy.revealOffset(
       workspaceId: "workspace-15", items: items, viewport: viewport,
       contentWidth: contentWidth) == contentWidth - viewport.width)
+}
+
+@Test func revealingTabsAccountsForStripSideRoomSoEdgeTabsClearOverflow() {
+  let sideRoom = 12.0
+  let items = stripItems(sideRoom: sideRoom)
+  let contentWidth = items.last!.maxX + sideRoom
+  let viewport = WorkspaceTabStripViewport(offset: 700, width: 375)
+
+  let leading = WorkspaceTabStripPolicy.revealOffset(
+    workspaceId: "workspace-0", items: items, viewport: viewport,
+    contentWidth: contentWidth, sideRoom: sideRoom)
+  #expect(leading == 0)
+  #expect(
+    !WorkspaceTabStripPolicy.overflow(
+      contentWidth: contentWidth,
+      viewport: WorkspaceTabStripViewport(offset: leading ?? -1, width: viewport.width)
+    ).hiddenLeading)
+
+  let trailing = WorkspaceTabStripPolicy.revealOffset(
+    workspaceId: "workspace-15", items: items, viewport: viewport,
+    contentWidth: contentWidth, sideRoom: sideRoom)
+  #expect(trailing == contentWidth - viewport.width)
+  #expect(
+    !WorkspaceTabStripPolicy.overflow(
+      contentWidth: contentWidth,
+      viewport: WorkspaceTabStripViewport(offset: trailing ?? -1, width: viewport.width)
+    ).hiddenTrailing)
+
+  let middle = WorkspaceTabStripPolicy.revealOffset(
+    workspaceId: "workspace-10", items: items,
+    viewport: WorkspaceTabStripViewport(offset: 0, width: 375),
+    contentWidth: contentWidth, sideRoom: sideRoom)
+  #expect(middle == items[10].maxX + sideRoom - 375)
 }
 
 @Test func closingTheActiveWorkspaceSelectsNextThenPreviousAtTheEnd() {

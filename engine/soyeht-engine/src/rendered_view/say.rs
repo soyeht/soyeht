@@ -29,7 +29,7 @@ use crate::{
     model::TerminalInstance,
     offload::Offload,
     screen::{GaveUp, Look},
-    tick_due::Next,
+    tick_due::{Next, Pause},
 };
 use entering::{Before, Entering};
 use serde_json::Value;
@@ -67,7 +67,7 @@ pub(super) struct Screen {
 /// The looks for the prompt of a turn that was interrupted.
 #[derive(Clone, Copy)]
 struct Rest {
-    next_ms: i64,
+    next: Pause,
     left: u8,
 }
 
@@ -83,13 +83,10 @@ pub(super) fn told_of(core: &Core, pane_id: &str) -> u64 {
     current(core, pane_id).map_or(0, |screen| screen.changes)
 }
 
-/// Records one thing told of or typed into the process `terminal`, and tells the clients when
-/// the harness's waiting at its prompt changed with it.
-fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut Screen)) {
-    // What was typed before the engine knew of this process is not recorded: it may be just now.
-    let last_input_ms = core.now_ms();
-    let fresh = || Screen {
-        terminal: terminal.clone(),
+/// The screen of a process nothing was told of yet.
+fn fresh_screen(terminal: TerminalInstance, last_input_ms: i64) -> Screen {
+    Screen {
+        terminal,
         started: false,
         idle: false,
         left: false,
@@ -97,7 +94,15 @@ fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut S
         last_input_ms,
         rest: None,
         changes: 0,
-    };
+    }
+}
+
+/// Records one thing told of or typed into the process `terminal`, and tells the clients when
+/// the harness's waiting at its prompt changed with it.
+fn change(core: &mut Core, terminal: &TerminalInstance, told: impl FnOnce(&mut Screen)) {
+    // What was typed before the engine knew of this process is not recorded: it may be just now.
+    let last_input_ms = core.now_ms();
+    let fresh = || fresh_screen(terminal.clone(), last_input_ms);
     let screen = core
         .rendered_views_mut()
         .screens
@@ -158,7 +163,7 @@ pub(super) fn settled(core: &mut Core, terminal: &TerminalInstance, turn_ended: 
 /// `rest` holds. Real `input` also records `last_input_ms`.
 fn not_at_rest(core: &mut Core, pane_id: &str, rest: bool, input: bool) {
     let now = core.now_ms();
-    let next_ms = now.saturating_add(look::LOOK_AFTER_MS);
+    let next = Pause::new(now, look::LOOK_AFTER_MS);
     if let Some(terminal) = current(core, pane_id).map(|screen| screen.terminal.clone()) {
         change(core, &terminal, |screen| {
             screen.idle = false;
@@ -166,7 +171,7 @@ fn not_at_rest(core: &mut Core, pane_id: &str, rest: bool, input: bool) {
                 screen.last_input_ms = now;
             }
             screen.rest = (rest && screen.started).then_some(Rest {
-                next_ms,
+                next,
                 left: REST_LOOKS,
             });
         });
@@ -217,14 +222,25 @@ fn left(core: &Core, pane_id: &str) -> bool {
     current(core, pane_id).is_some_and(|screen| screen.left)
 }
 
-/// Records whether a message the engine pasted may still be in the input line. It is not something
-/// told or typed: it changes no count and announces nothing.
-fn set_left(core: &mut Core, pane_id: &str, left: bool) {
-    if current(core, pane_id).is_none() {
-        return;
+/// Records whether a message the engine pasted may still be in the input line: it is in the one of
+/// the process `typed_into`, or in none. It is not something told or typed: it changes no count
+/// and announces nothing.
+fn set_left(core: &mut Core, pane_id: &str, typed_into: Option<&TerminalInstance>) {
+    if let Some(terminal) = typed_into {
+        if require_current(&core.panes, terminal).is_err() {
+            return;
+        }
+        // Its hooks told nothing yet. One started by hand has none, and is read off its screen.
+        if current(core, pane_id).is_none() && inbox::told_by_hooks(core, pane_id) {
+            let screen = fresh_screen(terminal.clone(), core.now_ms());
+            let screens = &mut core.rendered_views_mut().screens;
+            screens.insert(pane_id.to_owned(), screen);
+        }
     }
-    if let Some(screen) = core.rendered_views_mut().screens.get_mut(pane_id) {
-        screen.left = left;
+    if current(core, pane_id).is_some()
+        && let Some(screen) = core.rendered_views_mut().screens.get_mut(pane_id)
+    {
+        screen.left = typed_into.is_some();
         screen.typed_since_left = false;
     }
 }
@@ -299,7 +315,11 @@ pub(super) fn look_for_rest(
     job: String,
     sight: Sight,
     then: impl FnOnce(&mut Core, Seen, Duration) + Send + 'static,
-) {
+) -> bool {
+    if !core.background.accepts(&job) {
+        return false;
+    }
+    let started = Instant::now();
     let spawned = core.spawn_prompt_background(
         job,
         move || {
@@ -307,14 +327,15 @@ pub(super) fn look_for_rest(
             Ok((sight.read(ShownPrompt::rests), started.elapsed()))
         },
         move |core, seen| {
-            let (seen, took) = seen?;
+            let (seen, took) =
+                seen.unwrap_or_else(|_| (Seen::GaveUp(GaveUp::TooSlow), started.elapsed()));
             then(core, seen, took);
             Ok(())
         },
         |seen| matches!(seen, Ok((Seen::Shown, _))),
     );
     // ignored: a look that could not be run is reported by `Background`, once per streak.
-    let _ = spawned;
+    spawned.is_ok()
 }
 
 /// A look at the screen `pane_id` has now, for the given `harness_id`.
@@ -346,7 +367,7 @@ pub(super) fn offer(core: &mut Core) {
         .rendered_views()
         .screens
         .iter()
-        .filter(|(_, screen)| screen.rest.is_some_and(|rest| now >= rest.next_ms))
+        .filter(|(_, screen)| screen.rest.is_some_and(|rest| rest.next.is_over(now)))
         .map(|(pane, _)| pane.clone())
         .collect();
     for pane_id in due {
@@ -354,7 +375,7 @@ pub(super) fn offer(core: &mut Core) {
             continue;
         };
         screen.rest = screen.rest.filter(|rest| rest.left > 1).map(|rest| Rest {
-            next_ms: now.saturating_add(look::LOOK_AFTER_MS),
+            next: Pause::new(now, look::LOOK_AFTER_MS),
             left: rest.left - 1,
         });
         let changes = screen.changes;
@@ -405,7 +426,7 @@ pub(super) fn dues(core: &Core, next: &mut Next, now: i64) {
     inbox::dues(core, next, now);
     for screen in core.rendered_views().screens.values() {
         if let Some(rest) = screen.rest {
-            next.at_ms(now, rest.next_ms);
+            rest.next.due(next, now);
         }
     }
 }
@@ -492,7 +513,7 @@ fn free(core: &mut Core, pane_id: &str, prompt: &Prompted, require_bare: bool) -
                 "A message that was not sent may still be in the input line",
             ));
         }
-        set_left(core, pane_id, false);
+        set_left(core, pane_id, None);
         if !current(core, pane_id).is_some_and(|screen| screen.idle) {
             look_until_at_rest(core, pane_id);
             return Err(busy());
@@ -613,13 +634,16 @@ fn paste(
     let text = rendered_input::message(target.text()).unwrap_or_default();
     let before = Before { at, input };
     let screen_seen = seen.screen_changes;
+    let terminal = inbox::instance_of(core, &pane_id);
     Ok(message.type_then_check(
         paste.into_bytes(),
         RENDERED_INPUT_SUBMIT,
         pauses,
         move |core, reached| {
             let reached = reached != Reached::Nothing;
-            set_left(core, &pane_id, reached);
+            if reached && terminal.is_some() {
+                set_left(core, &pane_id, terminal.as_ref());
+            }
             // Nothing reached the terminal: the screen is what it was.
             let same = current(core, &pane_id).filter(|screen| Some(screen.changes) == screen_seen);
             if let Some(terminal) = same.map(|screen| screen.terminal.clone())
