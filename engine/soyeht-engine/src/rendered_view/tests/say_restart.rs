@@ -329,3 +329,20 @@ fn a_harness_gone_or_not_started_by_soyeht_is_not_looked_at_after_a_restart() {
         assert_eq!(terminal.typed(), "", "{name}");
     }
 }
+
+#[test]
+fn an_unstartable_restart_look_retries_once_workers_are_available() {
+    let (mut rig, _, _) = started();
+    restart(&mut rig);
+    rig.read(None).unwrap();
+    tick(&mut rig);
+    rig.core.background = Background::unstartable();
+    rig.advance(look::LOOK_AFTER_MS);
+    assert!(advance(&mut rig.core).is_err());
+    assert_eq!(gates(&mut rig), (false, false));
+
+    rig.core.background = Background::inline();
+    rig.advance(look::LOOK_AFTER_MS);
+    advance(&mut rig.core).unwrap();
+    assert_eq!(gates(&mut rig), (true, true));
+}

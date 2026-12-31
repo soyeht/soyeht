@@ -135,7 +135,7 @@ impl Entering {
         let stored_id = self.target.stored_id().map(str::to_owned);
         let reports = terminal_status::current_count(core);
         Ok(self.pasted.submit(move |core| {
-            set_left(core, &pane_id, false);
+            set_left(core, &pane_id, None);
             if let Some(id) = stored_id {
                 inbox::mark_typed(core, &pane_id, &id, reports);
             }

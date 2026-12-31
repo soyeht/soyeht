@@ -100,7 +100,7 @@ struct LateConfirm {
     pid: u32,
 }
 
-fn instance_of(core: &Core, pane_id: &str) -> Option<TerminalInstance> {
+pub(super) fn instance_of(core: &Core, pane_id: &str) -> Option<TerminalInstance> {
     let running = core.panes.get(pane_id)?;
     let stored = &running.stored;
     (!stored.closed && stored.pane.state != PaneState::Dead).then(|| TerminalInstance {
@@ -296,7 +296,7 @@ pub(super) fn forget_stale(core: &mut Core) {
     }
 }
 
-fn told_by_hooks(core: &Core, pane_id: &str) -> bool {
+pub(super) fn told_by_hooks(core: &Core, pane_id: &str) -> bool {
     core.panes
         .get(pane_id)
         .is_some_and(|running| terminal_harness::told_by_hooks(core, &running.stored.pane))
