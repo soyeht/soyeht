@@ -211,7 +211,7 @@ private func pane() -> Pane {
   let client = EngineClient(socket: "/tmp/sn-task-refused/engine.sock")
   let record = task()
   let key = TaskKey(record)
-  client.openTask = key
+  client.showTaskDetail(key)
   client.change(key, \.tasksInFlight) { throw ClientFailure.disconnected }
   #expect(client.isTaskInFlight(record))
   // The first one is on its way: this one is not sent.
@@ -219,9 +219,23 @@ private func pane() -> Pane {
   while client.isTaskInFlight(record) { await Task.yield() }
   #expect(client.openTaskRefusal != nil && client.problem == nil)
 
+  // Closing the detail clears the refusal so the next task opened does not inherit it.
+  client.showTaskDetail(nil)
+  #expect(client.openTask == nil && client.openTaskRefusal == nil)
+
+  // Switching directly to another task also clears a prior refusal.
+  client.showTaskDetail(key)
+  client.change(key, \.tasksInFlight) { throw ClientFailure.disconnected }
+  while client.isTaskInFlight(record) { await Task.yield() }
+  #expect(client.openTaskRefusal != nil)
+  let other = TaskKey(workspaceId: "workspace", taskId: "WS-2")
+  client.showTaskDetail(other)
+  #expect(client.openTask == other && client.openTaskRefusal == nil)
+
   // The detail was closed before the answer: the window says it, and not the next detail.
+  client.showTaskDetail(key)
   client.change(key, \.taskCommentsInFlight) { throw ClientFailure.disconnected }
-  client.openTask = nil
+  client.showTaskDetail(nil)
   while !client.taskCommentsInFlight.isEmpty { await Task.yield() }
   #expect(client.openTaskRefusal == nil && client.problem != nil)
 
