@@ -58,6 +58,8 @@ final class PhoneModel {
   /// change what the person is deciding, and its own question could not be shown.
   func receive(link: String) {
     guard pairTask == nil, incomingPairing == nil, problem == nil, !Self.isCovered else { return }
+    // A link can start the app: the computer it would replace is named in the question.
+    loadCredential(quiet: true)
     do {
       incomingPairing = try IncomingPairing(link, replacing: credential)
     } catch { problem = error.localizedDescription }
@@ -102,6 +104,7 @@ final class PhoneModel {
         try CredentialVault.save(paired)
         client?.stop()
         credential = paired
+        loaded = true
         requestedPaneId = nil
         client = EngineClient(credential: paired)
         watch.attach(client)
