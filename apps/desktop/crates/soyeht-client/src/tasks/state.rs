@@ -58,12 +58,7 @@ impl State {
                 format!("The tasks could not be read ({error})."),
             ),
         }
-        let known: Vec<(String, String)> = self
-            .tasks
-            .iter()
-            .map(|task| task_key(&task.workspace_id, &task.task_id))
-            .collect();
-        self.task_details.retain(|key, _| known.contains(key));
+        self.details_follow_tasks();
         self.attention.clear();
         match decode_all::<AttentionItem>(attention) {
             Ok(items) => {
@@ -150,15 +145,17 @@ impl State {
             } => {
                 self.tasks.retain(|task| task.workspace_id != workspace_id);
                 self.tasks.extend(tasks);
+                self.details_follow_tasks();
                 Vec::new()
             }
             TaskUpdate::Detail(detail) => {
                 self.forget_task_load_failure(&detail.task.workspace_id, &detail.task.task_id);
-                self.upsert_task(detail.task.clone());
-                self.task_details.insert(
-                    task_key(&detail.task.workspace_id, &detail.task.task_id),
-                    *detail,
-                );
+                if self.replace_task(detail.task.clone()) {
+                    self.task_details.insert(
+                        task_key(&detail.task.workspace_id, &detail.task.task_id),
+                        *detail,
+                    );
+                }
                 Vec::new()
             }
             TaskUpdate::Changed(task) => {
@@ -178,8 +175,33 @@ impl State {
         }
     }
 
-    /// A task replaces the one with its key and goes to the end, as on the Mac.
+    /// The details that are held show the tasks of the lists; one whose task is gone goes too.
+    fn details_follow_tasks(&mut self) {
+        let tasks = &self.tasks;
+        self.task_details.retain(|key, detail| {
+            let listed = tasks
+                .iter()
+                .find(|task| task.workspace_id == key.0 && task.task_id == key.1);
+            if let Some(task) = listed {
+                detail.task = task.clone();
+            }
+            listed.is_some()
+        });
+    }
+
+    /// A task replaces the one with its key and goes to the end, as on the Mac, unless the
+    /// replica already holds a newer version.
     pub(crate) fn upsert_task(&mut self, task: Task) {
+        self.replace_task(task);
+    }
+
+    fn replace_task(&mut self, task: Task) -> bool {
+        if self
+            .task(&task.workspace_id, &task.task_id)
+            .is_some_and(|known| task.version < known.version)
+        {
+            return false;
+        }
         self.tasks.retain(|known| {
             known.workspace_id != task.workspace_id || known.task_id != task.task_id
         });
@@ -190,6 +212,7 @@ impl State {
             detail.task = task.clone();
         }
         self.tasks.push(task);
+        true
     }
 
     pub(crate) fn task_notification(
@@ -453,6 +476,78 @@ mod tests {
         let mut other = task(id, state, phrase);
         other["workspaceId"] = json!("v");
         serde_json::from_value(other).unwrap()
+    }
+
+    fn versioned(id: &str, state: &str, phrase: &str, version: u64) -> Value {
+        let mut value = task(id, state, phrase);
+        value["version"] = json!(version);
+        value
+    }
+
+    fn detail_update(task: Value) -> Event {
+        let detail = json!({"task": task, "subitems": [], "comments": [], "attempts": [],
+                            "history": []});
+        Event::Task(TaskUpdate::Detail(Box::new(
+            serde_json::from_value(detail).unwrap(),
+        )))
+    }
+
+    #[test]
+    fn an_older_task_version_does_not_overwrite_a_newer_one() {
+        let mut state = connected();
+        state.apply(detail_update(versioned("WS-1", "cancelled", "stopped", 3)));
+        state.expect_open(9, "w");
+        state.apply(Event::TaskPane {
+            task: serde_json::from_value(versioned("WS-1", "in_progress", "stale", 1)).unwrap(),
+            ticket: 9,
+            pane_id: Some("a".into()),
+        });
+        state.apply(Event::Task(TaskUpdate::Changed(
+            serde_json::from_value(versioned("WS-1", "todo", "older", 2)).unwrap(),
+        )));
+        state.apply(detail_update(versioned("WS-1", "todo", "older-detail", 2)));
+        assert_eq!(state.task("w", "WS-1").unwrap().version, 3);
+        assert_eq!(state.task("w", "WS-1").unwrap().phrase, "stopped");
+        assert_eq!(state.task_detail("w", "WS-1").unwrap().task.version, 3);
+        state.apply(Event::Task(TaskUpdate::Changed(
+            serde_json::from_value(versioned("WS-1", "todo", "reopened", 4)).unwrap(),
+        )));
+        assert_eq!(state.task("w", "WS-1").unwrap().version, 4);
+        assert_eq!(
+            state.task_detail("w", "WS-1").unwrap().task.phrase,
+            "reopened"
+        );
+    }
+
+    #[test]
+    fn held_details_follow_the_list_of_a_workspace_and_a_snapshot() {
+        let mut state = connected();
+        let mut other = task("WS-1", "todo", "theirs");
+        other["workspaceId"] = json!("v");
+        state.apply(detail_update(task("WS-1", "todo", "free")));
+        state.apply(detail_update(task("WS-2", "todo", "free")));
+        state.apply(detail_update(other));
+        state.apply(Event::Task(TaskUpdate::Workspace {
+            workspace_id: "w".into(),
+            tasks: vec![
+                serde_json::from_value(versioned("WS-1", "in_progress", "updated", 2)).unwrap(),
+            ],
+        }));
+        assert!(state.task_detail("w", "WS-2").is_none());
+        assert_eq!(
+            state.task_detail("w", "WS-1").unwrap().task.phrase,
+            "updated"
+        );
+        assert!(state.task_detail("v", "WS-1").is_some());
+        state.apply(Event::Disconnected("gone".into()));
+        state.apply(Event::Connected(Snapshot {
+            workspaces: vec![workspace("w")],
+            tasks: vec![versioned("WS-1", "in_review", "after", 3)],
+            ..Snapshot::default()
+        }));
+        assert_eq!(state.task("w", "WS-1").unwrap().phrase, "after");
+        assert_eq!(state.task_detail("w", "WS-1").unwrap().task.phrase, "after");
+        assert!(state.task_detail("v", "WS-1").is_none());
     }
 
     #[test]
