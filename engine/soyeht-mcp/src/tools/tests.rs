@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 struct FakeEngine {
     role: Role,
     calls: VecDeque<(String, Value)>,
+    responses: VecDeque<Value>,
 }
 impl EnginePort for FakeEngine {
     fn role(&self) -> &Role {
@@ -13,7 +14,10 @@ impl EnginePort for FakeEngine {
     }
     fn request(&mut self, method: &str, params: Value) -> Result<Value> {
         self.calls.push_back((method.into(), params));
-        Ok(json!({"accepted":true}))
+        Ok(self
+            .responses
+            .pop_front()
+            .unwrap_or_else(|| json!({"accepted":true})))
     }
 }
 fn context(task: bool) -> TaskContext {
@@ -72,11 +76,16 @@ fn agent_tools_refuse_other_task_id_accept_own_and_require_a_current_attempt() {
     ));
 }
 
-fn agent_engine() -> FakeEngine {
+fn engine(role: Role) -> FakeEngine {
     FakeEngine {
-        role: Role::Agent,
+        role,
         calls: VecDeque::new(),
+        responses: VecDeque::new(),
     }
+}
+
+fn agent_engine() -> FakeEngine {
+    engine(Role::Agent)
 }
 
 fn names(service: &Service<FakeEngine>) -> Vec<String> {
@@ -149,11 +158,7 @@ fn a_server_outside_a_soyeht_pane_has_no_tools_and_no_engine() {
 
 #[test]
 fn peer_tools_use_binding_identity_and_validate_target() {
-    let engine = FakeEngine {
-        role: Role::Agent,
-        calls: VecDeque::new(),
-    };
-    let mut service = Service::new(engine, context(false));
+    let mut service = Service::new(agent_engine(), context(false));
     let listing = service.list();
     let names = listing["tools"]
         .as_array()
@@ -214,20 +219,8 @@ fn peer_tools_use_binding_identity_and_validate_target() {
 
 #[test]
 fn role_lists_are_closed_and_the_lead_cannot_complete() {
-    let agent = Service::new(
-        FakeEngine {
-            role: Role::Agent,
-            calls: VecDeque::new(),
-        },
-        context(false),
-    );
-    let chief = Service::new(
-        FakeEngine {
-            role: Role::Chief,
-            calls: VecDeque::new(),
-        },
-        context(false),
-    );
+    let agent = Service::new(agent_engine(), context(false));
+    let chief = Service::new(engine(Role::Chief), context(false));
     let names = |value: Value| {
         value["tools"]
             .as_array()
@@ -317,13 +310,7 @@ fn a_resize_takes_sides_up_to_the_contracts_extent() {
 #[test]
 fn every_advertised_tool_builds_protocol_valid_parameters() {
     let mut covered = std::collections::BTreeSet::new();
-    let mut agent = Service::new(
-        FakeEngine {
-            role: Role::Agent,
-            calls: VecDeque::new(),
-        },
-        context(true),
-    );
+    let mut agent = Service::new(agent_engine(), context(true));
     assert_valid_tools(
         &mut agent,
         &mut covered,
@@ -344,12 +331,12 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
                 "task_block",
                 json!({"type":"missing_information","reason":"Input required"}),
             ),
-            ("task_release", json!({})),
             ("task_request_review", json!({})),
             (
                 "task_complete",
                 json!({"summary":"Done","contractChanges":[],"outOfScopeEdits":[]}),
             ),
+            ("task_release", json!({})),
             (
                 "loop_set",
                 json!({"prompt":"Continue","interval":5,"maxRounds":10,"stopWhen":"round_limit","enabled":true}),
@@ -379,13 +366,7 @@ fn every_advertised_tool_builds_protocol_valid_parameters() {
     assert_eq!(web_open["workspaceId"], "workspace");
     assert_calls_match_mutating(&agent.engine.calls);
 
-    let mut chief = Service::new(
-        FakeEngine {
-            role: Role::Chief,
-            calls: VecDeque::new(),
-        },
-        context(false),
-    );
+    let mut chief = Service::new(engine(Role::Chief), context(false));
     assert_chief_tools(&mut chief, &mut covered);
     assert_calls_match_mutating(&chief.engine.calls);
 
@@ -593,13 +574,7 @@ fn read_tool_bounds_its_screens_and_returns_the_image_with_the_page_text() {
 }
 
 fn listed(role: Role) -> Vec<Value> {
-    let service = Service::new(
-        FakeEngine {
-            role,
-            calls: VecDeque::new(),
-        },
-        context(true),
-    );
+    let service = Service::new(engine(role), context(true));
     service.list()["tools"].as_array().unwrap().clone()
 }
 
@@ -663,13 +638,7 @@ fn an_executor_is_not_offered_how_its_task_is_verified_and_cannot_send_it() {
         );
     }
     assert!(update["inputSchema"]["properties"]["title"].is_object());
-    let mut service = Service::new(
-        FakeEngine {
-            role: Role::Agent,
-            calls: VecDeque::new(),
-        },
-        context(true),
-    );
+    let mut service = Service::new(agent_engine(), context(true));
     let refused = service
         .call(
             "task_update",
@@ -678,6 +647,17 @@ fn an_executor_is_not_offered_how_its_task_is_verified_and_cannot_send_it() {
         .unwrap_err()
         .to_string();
     assert!(refused.contains("from the chief only"), "{refused}");
+    let unknown = service
+        .call("task_update", json!({"version":1,"name":"New"}))
+        .unwrap_err()
+        .to_string();
+    for hidden in ["howToVerify", "mustNotChange", "taskId"] {
+        assert!(!unknown.contains(hidden), "{unknown}");
+    }
+    assert!(
+        unknown.contains("title") && unknown.contains("version"),
+        "{unknown}"
+    );
     assert!(
         service
             .call("task_update", json!({"version":1,"title":"Revised"}))
@@ -687,13 +667,7 @@ fn an_executor_is_not_offered_how_its_task_is_verified_and_cannot_send_it() {
 
 #[test]
 fn a_call_that_cannot_be_made_says_which_part_of_it_is_wrong() {
-    let mut service = Service::new(
-        FakeEngine {
-            role: Role::Agent,
-            calls: VecDeque::new(),
-        },
-        context(true),
-    );
+    let mut service = Service::new(agent_engine(), context(true));
     let cause = |service: &mut Service<FakeEngine>, tool: &str, arguments: Value| {
         service.call(tool, arguments).unwrap_err().to_string()
     };
@@ -723,36 +697,18 @@ fn a_call_that_cannot_be_made_says_which_part_of_it_is_wrong() {
     assert!(range.contains("`screens`"), "{range}");
     let pane = cause(&mut service, "web_navigate", json!({"action":"reload"}));
     assert!(pane.contains("needs the argument paneId"), "{pane}");
-    let mut chief = Service::new(
-        FakeEngine {
-            role: Role::Chief,
-            calls: VecDeque::new(),
-        },
-        context(false),
-    );
+    let mut chief = Service::new(engine(Role::Chief), context(false));
     let task = cause(&mut chief, "task_show", json!({}));
     assert!(task.contains("needs the argument taskId"), "{task}");
     assert!(cause(&mut service, "task_comment", json!([])).contains("one object"));
-    let mut none = Service::new(
-        FakeEngine {
-            role: Role::Agent,
-            calls: VecDeque::new(),
-        },
-        context(false),
-    );
+    let mut none = Service::new(agent_engine(), context(false));
     let without = cause(&mut none, "task_request_review", json!({}));
     assert!(without.contains("the pane has none"), "{without}");
 }
 
 #[test]
 fn the_review_tools_say_what_comes_next_and_which_labels_a_declaration_may_carry() {
-    let service = Service::new(
-        FakeEngine {
-            role: Role::Agent,
-            calls: VecDeque::new(),
-        },
-        context(true),
-    );
+    let service = Service::new(agent_engine(), context(true));
     let listed = service.list();
     let tool = |name: &str| {
         listed["tools"]
@@ -787,4 +743,56 @@ fn the_review_tools_say_what_comes_next_and_which_labels_a_declaration_may_carry
             "external_effects"
         ])
     );
+}
+
+#[test]
+fn task_next_updates_task_context_and_release_or_complete_clears_it() {
+    let claim = |id, attempt| {
+        json!({
+            "empty": false,
+            "willRestartSession": false,
+            "task": {"taskId": id, "currentAttempt": attempt}
+        })
+    };
+    let mut mock = agent_engine();
+    mock.responses = VecDeque::from([
+        json!({"empty":true,"willRestartSession":false}),
+        claim("WS-2", 1),
+        json!({"task":{"taskId":"WS-2"}}),
+        json!({"task":{"taskId":"WS-2","currentAttempt":1,"state":"in_progress"}}),
+        json!({"task":{"taskId":"WS-2"}}),
+        json!({"task":{"taskId":"WS-2","currentAttempt":1,"state":"completed"}}),
+        claim("WS-3", 2),
+        json!({"task":{"taskId":"WS-3"}}),
+        json!({"task":{"taskId":"WS-3","currentAttempt":2,"state":"todo"}}),
+    ]);
+    let no_task = |service: &mut Service<FakeEngine>| {
+        assert!(matches!(
+            service.call("task_show", json!({})),
+            Err(Error::TaskContextRequired("task_show"))
+        ));
+    };
+    let mut service = Service::new(mock, context(false));
+    service.call("task_next", json!({})).unwrap();
+    no_task(&mut service);
+
+    service.call("task_next", json!({})).unwrap();
+    service.call("task_show", json!({})).unwrap();
+    let (_, show) = service.engine.calls.back().unwrap();
+    assert_eq!(show["taskId"], "WS-2");
+    assert_eq!(show["attempt"], 1);
+
+    let done = json!({"summary":"Done","contractChanges":[],"outOfScopeEdits":[]});
+    service.call("task_complete", done.clone()).unwrap();
+    service.call("task_show", json!({})).unwrap();
+    service.call("task_complete", done).unwrap();
+    no_task(&mut service);
+
+    service.call("task_next", json!({})).unwrap();
+    service.call("task_show", json!({})).unwrap();
+    let (_, show) = service.engine.calls.back().unwrap();
+    assert_eq!(show["taskId"], "WS-3");
+    assert_eq!(show["attempt"], 2);
+    service.call("task_release", json!({})).unwrap();
+    no_task(&mut service);
 }

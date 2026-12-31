@@ -449,6 +449,7 @@ impl<P: EnginePort> Service<P> {
         }
         let params = self.parameters(tool, arguments)?;
         let response = self.engine.request_with_attachment(tool.method, params)?;
+        self.sync_task_context(tool.method, &response.value);
         let text = serde_json::to_string(&response.value)?;
         let mut content = vec![json!({"type":"text","text":text})];
         if let Some(attachment) = response.attachment {
@@ -475,6 +476,33 @@ impl<P: EnginePort> Service<P> {
         }))
     }
 
+    fn sync_task_context(&mut self, method: &str, result: &Value) {
+        let Scope::Pane(context) = &mut self.scope else {
+            return;
+        };
+        match method {
+            method::TASK_NEXT => {
+                if let Some(task) = result.get("task")
+                    && let Some(task_id) = task["taskId"].as_str()
+                    && let Some(attempt) = task["currentAttempt"].as_u64()
+                    && let Ok(attempt) = u32::try_from(attempt)
+                {
+                    context.task_id = Some(task_id.to_owned());
+                    context.attempt = Some(attempt);
+                }
+            }
+            method::TASK_RELEASE => {
+                context.task_id = None;
+                context.attempt = None;
+            }
+            method::TASK_COMPLETE if result["task"]["state"] == "completed" => {
+                context.task_id = None;
+                context.attempt = None;
+            }
+            _ => {}
+        }
+    }
+
     /// The agent pane this server speaks for. A tool that needs it is never offered by another
     /// scope, so the error is for a tool added without that being true.
     fn context(&self, tool: &'static str) -> Result<&TaskContext> {
@@ -492,8 +520,12 @@ impl<P: EnginePort> Service<P> {
         let properties = schema["properties"].as_object().ok_or_else(|| {
             Error::InvalidArguments(format!("`{}` declares no arguments", tool.name))
         })?;
+        let role_schema = schema_for(tool, self.engine.role());
         if let Some(unknown) = params.keys().find(|name| !properties.contains_key(*name)) {
-            let known = properties.keys().cloned().collect::<Vec<_>>().join(", ");
+            let known = role_schema["properties"]
+                .as_object()
+                .map(|properties| properties.keys().cloned().collect::<Vec<_>>().join(", "))
+                .unwrap_or_default();
             return Err(Error::InvalidArguments(format!(
                 "`{}` has no argument `{}`; it takes: {known}",
                 tool.name,
@@ -510,7 +542,6 @@ impl<P: EnginePort> Service<P> {
                 "`task_update` takes `{name}` from the chief only: an executor does not change how its own task is judged"
             )));
         }
-        let role_schema = schema_for(tool, self.engine.role());
         let missing = missing_required(&role_schema, &params);
         if !missing.is_empty() {
             return Err(Error::InvalidArguments(format!(
