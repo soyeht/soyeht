@@ -172,13 +172,20 @@ public enum HarnessPickerModel {
       ? .ready : state
   }
 
-  /// Whether a picker shows the "More agents" entries: on request, while searching, when
-  /// nothing installed is left to show, or when the chosen harness lives there.
+  /// Whether "More agents" is kept open without asking: while searching, when nothing installed
+  /// is left to show, or when the chosen harness lives there.
+  public static func moreForcedExpanded(
+    query: String, layout: HarnessPickerLayout, selectedId: String
+  ) -> Bool {
+    !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || layout.sections.isEmpty || layout.more.contains { $0.id == selectedId }
+  }
+
+  /// Whether a picker shows the "More agents" entries: on request, or when kept open.
   public static func moreExpanded(
     requested: Bool, query: String, layout: HarnessPickerLayout, selectedId: String
   ) -> Bool {
-    requested || !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      || layout.sections.isEmpty || layout.more.contains { $0.id == selectedId }
+    requested || moreForcedExpanded(query: query, layout: layout, selectedId: selectedId)
   }
 
   /// The symbol a picker row shows for a setup state.
