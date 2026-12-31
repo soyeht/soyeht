@@ -230,8 +230,13 @@ impl Host {
     fn run(&self, params: &WebCommandParams) -> Result<Outcome, HostError> {
         let page = self.page_of(&params.pane_id)?;
         let access = access(&params.command, &params.args, page.incognito())?;
-        // An agent drives only a pane the person has not taken.
-        if access.is_agents() {
+        // An agent drives only a pane the person has not taken. A cookie probe does not drive the
+        // pane until cookies are known to be absent, so it does not mark the pane as used yet.
+        if access.session == Session::Probe {
+            if page.handoff().person_has_control() {
+                return Err(Handoff::took_over());
+            }
+        } else if access.is_agents() {
             page.handoff().agent_may_drive()?;
         }
         // The site first: the cookies of another one are not what the person is asked about.
