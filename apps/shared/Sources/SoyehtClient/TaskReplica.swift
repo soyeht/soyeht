@@ -159,6 +159,12 @@ extension EngineClient {
     tasksInFlight.contains(TaskKey(task))
   }
 
+  /// Marks `key` as the task open in its detail sheet (or none) and drops any prior refusal.
+  public func showTaskDetail(_ key: TaskKey?) {
+    openTask = key
+    openTaskRefusal = nil
+  }
+
   /// One request of a kind about a task at a time: a second one asked for before the answer is not
   /// sent. A refusal is told in the detail of the task while that is open, else by the window.
   func change(

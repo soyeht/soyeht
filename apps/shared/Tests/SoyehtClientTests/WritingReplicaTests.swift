@@ -332,18 +332,24 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
     #expect(formatAttempts == 0)
   }
 
-  @MainActor @Test func writingEventReloadsRemoteChangeBlocksStaleFormatAndAvoidsDoubleRead()
-    async throws
-  {
-    let engine = try TextEngine("first line\ntarget phrase")
-    let client = engine.client
+  @MainActor private func textWritingEngine(
+    _ content: String
+  ) throws -> (TextEngine, FileDocument) {
+    let engine = try TextEngine(content)
     let file = try #require(engine.view?.file)
-    let fileId = file.fileId
-    let baseStub = try #require(client.requestStub)
-    client.writingDocuments[fileId] = WritingDocumentView(
+    engine.client.writingDocuments[file.fileId] = WritingDocumentView(
       document: WritingDocument(
         file: file, kind: .text, section: .texts, sidecarRevision: "0",
         font: .reading_serif, focusMode: false, fullWidth: false))
+    return (engine, file)
+  }
+
+  @MainActor @Test func writingEventReloadsRemoteChangeBlocksStaleFormatAndAvoidsDoubleRead()
+    async throws
+  {
+    let (engine, file) = try textWritingEngine("first line\ntarget phrase")
+    let (client, fileId) = (engine.client, file.fileId)
+    let baseStub = try #require(client.requestStub)
 
     var formatAttempts = 0
     var emitChangedDuringFormat = false
@@ -420,6 +426,42 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
     try await until { client.editorRefreshTasks[fileId] == nil }
     #expect(client.hasUnacknowledgedEdits(fileId))
     #expect(engine.reads == readsBeforeUnsent)
+  }
+
+  @MainActor @Test func formatSucceedsOnFreshlyTypedTextWhenExpectedTextComesFromViewportSource()
+    async throws
+  {
+    let (engine, file) = try textWritingEngine("hello world")
+    let (client, fileId) = (engine.client, file.fileId)
+    let baseStub = try #require(client.requestStub)
+
+    var text = WritingViewportText()
+    let caret = EditorCaretKeeper()
+    _ = text.take(try #require(engine.view), selection: NSRange(), caret: caret, in: client)
+
+    let inserted = client.type(
+      "very ", over: NSRange(location: 0, length: 0), in: &text, caret: caret, of: fileId)
+    #expect(inserted != nil)
+    #expect(text.source == "very hello world")
+    #expect(client.editorFiles[fileId]?.viewport?.lines.first?.text == "hello world")
+
+    var formatted = false
+    client.requestStub = { method, params in
+      guard method == .writingFormat else { return try await baseStub(method, params) }
+      formatted = true
+      engine.change(to: "**very **hello world")
+      return try .encoded(WritingFormatResult(file: try #require(engine.view?.file)))
+    }
+
+    let selected = NSRange(location: 0, length: 5)
+    let range = try #require(text.wireRange(selected))
+    let expected = try #require(text.text(in: selected))
+    #expect(expected == "very ")
+
+    _ = try await client.formatWritingDocument(
+      fileId: fileId, range: range, kind: .bold, expectedText: expected)
+    #expect(formatted)
+    #expect(client.editorFiles[fileId]?.viewport?.lines.first?.text == "**very **hello world")
   }
 #endif
 
