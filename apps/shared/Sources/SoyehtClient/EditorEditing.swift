@@ -153,16 +153,29 @@ public enum EditorEditing {
 
   public static func nextOccurrence(text: String, ranges: [NSRange]) -> NSRange? {
     let source = text as NSString
-    guard let selected = ranges.first(where: { $0.length > 0 && NSMaxRange($0) <= source.length })
+    guard
+      let selected = ranges.last(where: { $0.length > 0 && NSMaxRange($0) <= source.length })
     else { return nil }
     let needle = source.substring(with: selected)
-    let after = NSRange(
-      location: NSMaxRange(selected), length: source.length - NSMaxRange(selected))
-    let found = source.range(of: needle, options: [], range: after)
-    if found.location != NSNotFound, !ranges.contains(found) { return found }
-    let before = NSRange(location: 0, length: selected.location)
-    let wrapped = source.range(of: needle, options: [], range: before)
-    return wrapped.location != NSNotFound && !ranges.contains(wrapped) ? wrapped : nil
+    let spans = [
+      NSRange(location: NSMaxRange(selected), length: source.length - NSMaxRange(selected)),
+      NSRange(location: 0, length: selected.location),
+    ]
+    for span in spans {
+      var cursor = span.location
+      let end = NSMaxRange(span)
+      while cursor < end {
+        let found = source.range(
+          of: needle, options: [], range: NSRange(location: cursor, length: end - cursor))
+        guard found.location != NSNotFound else { break }
+        let taken = ranges.first {
+          $0.location < NSMaxRange(found) && NSMaxRange($0) > found.location
+        }
+        guard let taken else { return found }
+        cursor = NSMaxRange(taken)
+      }
+    }
+    return nil
   }
 
   public static func wordRange(text: String, at offset: Int) -> NSRange? {

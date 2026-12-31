@@ -217,3 +217,24 @@ private func avatar(build: AvatarBuild? = nil) -> Avatar {
   await model.clearKey()
   #expect(engine.params(.avatarProviderKeyClear)?["endpoint"].string == defaultEndpoint)
 }
+
+@MainActor @Test func advancedAddressAndModelCanBeEmptiedAndResetWhenSwitchingProvider() async {
+  let (client, model, engine) = await bench()
+  engine.providers = [
+    imageProvider(
+      "cloud", needsKey: true, endpoint: "https://images.example.com/v1", model: "default-model"),
+    imageProvider(
+      "other", needsKey: true, endpoint: "https://other.example.com/v1", model: "other-model"),
+  ]
+  await model.refresh()
+  #expect(model.endpointShown == "https://images.example.com/v1")
+  #expect(model.modelShown == "default-model")
+
+  model.endpoint = ""
+  model.modelName = ""
+  #expect(model.endpointShown.isEmpty && model.modelShown.isEmpty)
+
+  model.choose(client.avatarFace.providers[1])
+  #expect(model.endpointShown == "https://other.example.com/v1")
+  #expect(model.modelShown == "other-model")
+}

@@ -402,12 +402,8 @@ fn the_file_an_agent_writes_is_not_looked_up_under_the_lock() {
     assert!(refused.contains("the Core lock is held"), "{refused}");
 }
 
-#[test]
-fn replace_command_skips_undo_step_when_edits_do_not_match_new_text() {
-    use soyeht_protocol::{Actor, FileAuthor, Role, TextPosition, TextRange};
-
-    let mut service = Service::new(Box::new(FakeFiles::default()));
-    let file = EditorFile {
+fn open_test_file(text: &str) -> EditorFile {
+    EditorFile {
         file_id: "file-1".into(),
         pane_id: Some("pane-1".into()),
         workspace_id: "workspace-1".into(),
@@ -415,13 +411,21 @@ fn replace_command_skips_undo_step_when_edits_do_not_match_new_text() {
         language: EditorLanguage::PlainText,
         revision: 1,
         disk_revision: 1,
-        disk_text: "foo foo\n".into(),
+        disk_text: text.into(),
         draft_text: None,
         draft_author: None,
         conflict_text: None,
         watching: true,
         updated_ms: 0,
-    };
+    }
+}
+
+#[test]
+fn replace_command_skips_undo_step_when_edits_do_not_match_new_text() {
+    use soyeht_protocol::{Actor, FileAuthor, Role, TextPosition, TextRange};
+
+    let mut service = Service::new(Box::new(FakeFiles::default()));
+    let file = open_test_file("foo foo\n");
     service.insert(file.clone());
     let mut updated = file;
     updated.revision = 2;
@@ -462,5 +466,45 @@ fn replace_command_skips_undo_step_when_edits_do_not_match_new_text() {
             .prepare_replay("file-1", 2, HistoryDirection::Undo, author, 200)
             .unwrap()
             .is_none()
+    );
+}
+
+#[test]
+fn replace_command_clears_save_backoff_with_save_state() {
+    use soyeht_protocol::{EditorSaveFailure, TextPosition, TextRange};
+
+    let mut service = Service::new(Box::new(FakeFiles::default()));
+    let file = open_test_file("foo\n");
+    service.insert(file.clone());
+    service.effect_failed(
+        "file-1",
+        super::super::Effect::Save,
+        "denied",
+        EditorSaveFailure::Denied,
+        10,
+    );
+    assert_eq!(
+        service.effect_attempts("file-1", super::super::Effect::Save),
+        1
+    );
+
+    let updated = EditorFile {
+        revision: 2,
+        disk_revision: 2,
+        disk_text: "bar\n".into(),
+        ..file
+    };
+    let edit = [TextEdit {
+        range: TextRange {
+            start: TextPosition { line: 0, column: 0 },
+            end: TextPosition { line: 0, column: 3 },
+        },
+        text: "bar".into(),
+    }];
+    service.replace_command(updated, 1, &edit, 100).unwrap();
+    assert_eq!(service.save_failure("file-1"), None);
+    assert_eq!(
+        service.effect_attempts("file-1", super::super::Effect::Save),
+        0
     );
 }

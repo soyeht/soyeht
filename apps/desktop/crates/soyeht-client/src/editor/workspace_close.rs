@@ -148,7 +148,7 @@ impl Editors {
         self.cancel_workspace_close(&workspace_id);
     }
 
-    /// A close that waits for edits a conflict now holds would wait for ever.
+    /// A close or command that waits for edits a conflict now holds would wait for ever.
     pub(super) fn conflicted_closes(&mut self) -> Vec<Effect> {
         let held: Vec<String> = self
             .files
@@ -156,9 +156,23 @@ impl Editors {
             .filter(|file| file.has_unsent() && file.waits_for_choice())
             .map(|file| file.doc.file_id.clone())
             .collect();
-        held.iter()
-            .filter_map(|file_id| self.stop_close(file_id, Ended::Conflict))
-            .collect()
+        let mut effects = Vec::new();
+        for file_id in held {
+            let stopped = self.stop_close(&file_id, Ended::Conflict);
+            // What is on its way may leave nothing for the conflict to hold.
+            let held_up = self
+                .files
+                .get_mut(&file_id)
+                .filter(|file| file.is_held_up());
+            let gave_up = held_up.and_then(|file| {
+                let gave_up = file.give_up_commands().then(|| file.not_done_line());
+                effects.extend(file.choice_overtaken());
+                gave_up
+            });
+            // A close that stops says more than a command that is not done.
+            effects.extend(stopped.or(gave_up));
+        }
+        effects
     }
 
     /// The connection was lost: a place asked for will not be answered, what was typed waits,

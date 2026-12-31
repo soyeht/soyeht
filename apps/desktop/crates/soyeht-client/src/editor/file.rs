@@ -658,6 +658,11 @@ impl EditorFile {
             }
             self.adopt_doc(doc);
         }
+        self.reload_after_change(held)
+    }
+
+    /// Reads the page again after an external change, and sends what a conflict held once it ended.
+    pub(super) fn reload_after_change(&mut self, held: bool) -> Vec<Effect> {
         let mut effects = self.reload();
         // Nothing else sends what a conflict held, once somebody else has ended it.
         if held {
