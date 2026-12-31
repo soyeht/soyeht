@@ -57,6 +57,7 @@ struct WorkspaceTopBar: View {
     fullyVisibleWorkspaceIds: [], hiddenWorkspaceIds: [], sticky: nil)
   @State private var showsOverflowControl = false
   @State private var overflowPresented = false
+  @State private var pendingFocusWorkspaceId: String?
   @FocusState private var focusedWorkspaceId: String?
 
   private static let contentSpace = "workspace-tab-strip-content"
@@ -183,12 +184,20 @@ struct WorkspaceTopBar: View {
       }
       .frame(height: MacPaneLayoutMetrics.topBarHeight)
       .onChange(of: workspaceId) { _, selectedId in
+        pendingFocusWorkspaceId = nil
         let nextPlan = planned(from: measurement, activeWorkspaceId: selectedId)
         plan = nextPlan
         guard let selectedId, !nextPlan.fullyVisibleWorkspaceIds.contains(selectedId) else {
           return
         }
         reveal(selectedId, edge: nextPlan.sticky?.edge, using: proxy)
+      }
+      .onChange(of: plan.sticky) { _, sticky in
+        guard let pending = pendingFocusWorkspaceId, sticky?.workspaceId != pending else { return }
+        pendingFocusWorkspaceId = nil
+        if client.workspaces.contains(where: { $0.workspaceId == pending }) {
+          focusedWorkspaceId = pending
+        }
       }
       .onChange(of: client.workspaces.map(\.workspaceId)) { _, workspaceIds in
         let liveIds = Set(workspaceIds)
@@ -460,7 +469,12 @@ struct WorkspaceTopBar: View {
         of: focusedWorkspaceId ?? workspaceId, direction: direction,
         orderedWorkspaceIds: orderedIds)
     else { return }
-    focusedWorkspaceId = neighbor
+    if neighbor == plan.sticky?.workspaceId {
+      pendingFocusWorkspaceId = neighbor
+    } else {
+      pendingFocusWorkspaceId = nil
+      focusedWorkspaceId = neighbor
+    }
     reveal(neighbor, edge: edge, using: proxy)
   }
 
@@ -473,7 +487,7 @@ struct WorkspaceTopBar: View {
       guard
         let offset = WorkspaceTabStripPolicy.revealOffset(
           workspaceId: workspaceId, items: measurement.items, viewport: viewport,
-          contentWidth: measurement.contentWidth)
+          contentWidth: measurement.contentWidth, sideRoom: stripSideRoom)
       else { return }
       if scroller.scroll(to: offset) { return }
     }

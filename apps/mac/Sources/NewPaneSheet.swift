@@ -237,6 +237,7 @@ struct NewPaneSheet: View {
         Label(title, systemImage: mode == .agent ? "terminal" : "cpu")
       }
       .buttonStyle(.paneSecondary)
+      .disabled(submitting)
       .help("\(title) (⌘⇧M)")
     }
     if horizontal {
@@ -248,6 +249,7 @@ struct NewPaneSheet: View {
 
   /// The shortcut goes on to the message; the button opens the list of agents first.
   private func toggleMode() {
+    guard !submitting else { return }
     mode = mode == .agent ? .terminal : .agent
     if mode == .agent {
       asksForPrompt = true
@@ -379,7 +381,7 @@ struct NewPaneSheet: View {
       do {
         let paneId = try await client.createPane(request, room: room, slot: slot)
         submitting = false
-        onCreated(paneId, PaneLayoutKind(mode: mode))
+        onCreated(paneId, request.kind == .agent ? .agent : .terminal)
         if request.kind == .agent, !request.firstPrompt.isEmpty {
           client.sendFirstPrompt(paneId, text: request.firstPrompt)
         }

@@ -135,6 +135,7 @@ struct PaneGrid: View {
     .onChange(of: workspaceId) { previous, _ in
       if let previous { client.paneLayouts.cancelDraft(workspaceId: previous) }
       interaction.clear()
+      handleLayoutFailure()
     }
     .onDisappear {
       if let workspaceId { client.paneLayouts.cancelDraft(workspaceId: workspaceId) }
