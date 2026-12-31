@@ -58,7 +58,9 @@ struct PaneCard: View {
             interaction: interaction, dragConfiguration: dragConfiguration, capture: capture,
             showingAutomation: $showingAutomation, actionsMenu: $actionsMenu,
             onTasks: onTasks, onSplit: onSplit, onClose: onClose)
-          PaneCardBody(client: client, webHost: webHost, pane: pane, isVisible: isVisible)
+          PaneCardBody(
+            client: client, webHost: webHost, pane: pane, isVisible: isVisible,
+            onTasks: onTasks)
         }
         .padding(PaneLayoutContentMetrics.paneCardInset)
         .paneShell()

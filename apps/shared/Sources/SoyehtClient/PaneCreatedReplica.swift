@@ -4,6 +4,7 @@ import SoyehtProtocol
 extension EngineClient {
   func applyPaneCreated(_ event: PaneCreatedEvent) throws {
     let pane = event.pane
+    guard !closedPaneIds.contains(pane.paneId) else { return }
     switch pane.mode {
     case .editor:
       // A file that opened, whoever asked (an agent or the CLI too), is what the editor shows.

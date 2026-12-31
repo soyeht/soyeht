@@ -151,3 +151,35 @@ import os
     .reply(WatchReply(workspaceId: "w1", replyId: "r1", text: "OK", clipped: false, final: true)))
   #expect(watch.model.replyText == "OK")
 }
+
+@MainActor @Test func sentencesArrivingWhileInputIsOpenDoNotPlayAndStillResolve() async throws {
+  let watch = Companion()
+  try await watch.start()
+  watch.model.inputOpen = true
+  try await sayAudio(watch, n: 1)
+  try await watch.eventually { watch.phone.played == [1] }
+  #expect(watch.speaker.heard.isEmpty && !watch.model.speaking)
+}
+
+/// The phone sends a permission question with one answer, "o1".
+@MainActor func askOnTheWatch(_ watch: Companion) async throws -> WatchPermissionAsk {
+  let ask = WatchPermissionAsk(
+    requestId: "r1", title: "Run it?", detail: "",
+    options: [WatchPermissionOption(optionId: "o1", kind: "allow_once", name: "Yes")])
+  try await watch.phone.say(.state(WatchState(workspaceId: "w1", working: true, ask: ask)))
+  return ask
+}
+
+@MainActor @Test func aPermissionAnswerThatFailsUpdatesConnectionOrEngineStatus() async throws {
+  let watch = Companion()
+  try await watch.start()
+  let ask = try await askOnTheWatch(watch)
+
+  watch.phone.answer = { _ in .ack(.refused(WatchAck.Code.engineOffline)) }
+  await watch.model.answer("o1")
+  #expect(watch.model.engine == .offline && watch.model.ask == ask)
+
+  watch.phone.isReachable = false
+  await watch.model.answer("o1")
+  #expect(watch.model.connection == .phoneUnreachable && watch.model.ask == ask)
+}

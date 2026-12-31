@@ -155,6 +155,8 @@
       #expect(desk.menu.overlay == .slideShow, "it ends itself")
       try desk.press("z")
       #expect(desk.model.composer == "draft")
+      try desk.press("w", code: 13, .command)
+      #expect(desk.menu.overlay == nil, "Command-W closes the slide show")
     }
 
     @Test func onlyAClickInAPaneTakesTheKeyboardFromTheNewPaneForm() async throws {

@@ -160,7 +160,7 @@ pub(super) fn spawn<T: Send + 'static>(
             let Some(row) = materializing(core, move_id)? else {
                 return Ok(());
             };
-            fail(core, row, &error)
+            fail_with(core, row, error)
         }
     }
 }
@@ -173,7 +173,7 @@ pub(super) fn begin(
 ) -> Result<()> {
     let manifest = match errors::required(row.manifest.clone(), "The move has no manifest") {
         Ok(manifest) => manifest,
-        Err(error) => return fail(core, row.clone(), &error),
+        Err(error) => return fail_with(core, row.clone(), error),
     };
     let job = Arc::new(Job {
         data: core.directory.clone(),
@@ -321,6 +321,12 @@ fn record(core: &mut Core, row: &mut MoveRow, step: &str) -> Result<()> {
 pub(super) fn fail(core: &mut Core, row: MoveRow, error: &errors::Error) -> Result<()> {
     soyeht_platform::log::failure("engine.move_materialize_failed", error);
     stage::cancel_row(core, row, &reason_of(error), None).map(drop)
+}
+
+/// Ends the move with the reason `error` gives and returns `error`.
+pub(super) fn fail_with(core: &mut Core, row: MoveRow, error: errors::Error) -> Result<()> {
+    fail(core, row, &error)?;
+    Err(error)
 }
 
 /// The reason a step that failed gives the move: the refusal's own, or `failed`.
@@ -492,9 +498,9 @@ mod tests {
             // Without a manifest, or when the background job cannot start, the move must fail.
             core.background.busy(&work_key(move_id, step));
             if clone {
-                super::super::clone::begin(&mut core, &row, true).unwrap();
+                super::super::clone::begin(&mut core, &row, true).unwrap_err();
             } else {
-                begin(&mut core, &row, directory.clone(), false).unwrap();
+                begin(&mut core, &row, directory.clone(), false).unwrap_err();
             }
             let saved = moves::get(&core.store, move_id).unwrap().unwrap();
             assert_eq!(saved.state, MoveState::Cancelled, "{move_id}");
@@ -502,5 +508,35 @@ mod tests {
             assert!(!folder.exists(), "{move_id} left staged files behind");
             crate::test_paths::remove_after(core, directory);
         }
+    }
+
+    #[test]
+    fn materialize_returns_the_error_when_the_first_step_cannot_start() {
+        let (mut core, directory) = core_with_agent(&[]);
+        core.background = Background::inline();
+        let conn =
+            crate::test_panes::connect_as(&mut core, soyeht_protocol::Role::HumanLocal, None);
+        let mut row = super::super::receive::test_row("move-fail-start");
+        row.state = MoveState::Received;
+        row.manifest = Some(super::super::receive::test_manifest("move-fail-start"));
+        stage::save_engine_row(&mut core, &row, json!({}), Vec::new()).unwrap();
+
+        core.background.busy(&work_key("move-fail-start", "clone"));
+        let params = json!({
+            "moveId": "move-fail-start",
+            "trustWorktree": true,
+            "idempotencyKey": "mat-fail-1",
+        });
+        let error = materialize(&mut core, &conn, &params)
+            .map(drop)
+            .unwrap_err();
+        assert_eq!(
+            errors::kind(&error),
+            soyeht_protocol::ErrorKind::InternalError
+        );
+        let saved = moves::get(&core.store, "move-fail-start").unwrap().unwrap();
+        assert_eq!(saved.state, MoveState::Cancelled);
+        assert_eq!(saved.reason.as_deref(), Some("failed"));
+        crate::test_paths::remove_after(core, directory);
     }
 }
