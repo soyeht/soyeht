@@ -472,6 +472,17 @@ fn a_conflict_found_on_reconnecting_is_not_chosen_by_what_was_typed_before_it() 
     assert_eq!(typed.len(), 1);
 }
 
+fn acknowledge_conflicted(state: &mut State) -> Vec<Effect> {
+    let mut taken = written("main", "e1", 2, 1);
+    if let Event::Editor(super::EditorEvent::Written { result, .. }) = &mut taken {
+        result.file = serde_json::from_value(conflicted(2)).unwrap();
+        result.file.revision = "2".into();
+    }
+    let effects = answer(state, taken);
+    assert!(writes(&effects).is_empty());
+    effects
+}
+
 /// `x` sent and `y` behind it, then a conflict the engine tells of and keeps over the write of
 /// `x`.
 pub(super) fn held_behind_a_conflict() -> State {
@@ -485,12 +496,7 @@ pub(super) fn held_behind_a_conflict() -> State {
             "draftRevision": "2", "diskRevision": "2"
         }),
     ));
-    let mut taken = written("main", "e1", 2, 1);
-    if let Event::Editor(super::EditorEvent::Written { result, .. }) = &mut taken {
-        result.file = serde_json::from_value(conflicted(2)).unwrap();
-        result.file.revision = "2".into();
-    }
-    assert!(writes(&answer(&mut state, taken)).is_empty());
+    acknowledge_conflicted(&mut state);
     state
 }
 
@@ -503,15 +509,57 @@ fn a_conflict_told_while_a_key_waits_holds_it() {
 
 #[test]
 fn what_a_conflict_held_is_sent_once_somebody_else_ends_it() {
-    let mut state = held_behind_a_conflict();
     let mut saved = super::tests::saved("main", "e1", 3, 1);
     if let Event::Notification { params, .. } = &mut saved {
         params["file"]["diskRevision"] = json!("3");
     }
-    let ended = state.apply(saved);
-    let next = writes(&ended).remove(0);
-    assert_eq!((next.base.as_str(), next.text.as_str()), ("2", "y"));
-    assert_eq!(notice(&state), None);
+    for ending in [saved, super::conflict_tests::changed_on_disk(3)] {
+        let mut state = held_behind_a_conflict();
+        let ended = state.apply(ending);
+        let next = writes(&ended).remove(0);
+        assert_eq!((next.base.as_str(), next.text.as_str()), ("2", "y"));
+        assert_eq!(notice(&state), None);
+    }
+
+    // Word of an older disk text ends nothing.
+    let mut state = held_behind_a_conflict();
+    assert!(
+        state
+            .apply(super::conflict_tests::changed_on_disk(1))
+            .is_empty()
+    );
+    assert!(state.editors.file("main").unwrap().doc.conflicted);
+}
+
+#[test]
+fn a_conflict_holding_edits_gives_up_deferred_commands_and_says_so() {
+    let mut state = ab();
+    type_text(&mut state, "x");
+    type_text(&mut state, "y");
+    state.editors.replay("e1", false);
+    state.editors.save("e1");
+    assert!(state.editors.file("main").unwrap().is_landing());
+
+    // Nothing is given up while a write that may be the last is on its way.
+    let says = |effects: &[Effect]| {
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Say(words) if words.contains(EDITOR_EDITS_HELD)))
+    };
+    assert!(!says(&state.apply(super::conflict_tests::conflict(2))));
+    assert!(says(&acknowledge_conflicted(&mut state)));
+    assert!(!state.editors.file("main").unwrap().is_landing());
+
+    type_text(&mut state, "z");
+    assert_eq!(page_text(&state), ["xyzab"]);
+    let after = answer(&mut state, written("main", "e1", 3, 1));
+    assert!(!replays(&after), "{after:?}");
+    assert!(
+        !sent(&after)
+            .iter()
+            .any(|command| matches!(command, EditorCommand::Save(_))),
+        "{after:?}"
+    );
 }
 
 #[test]

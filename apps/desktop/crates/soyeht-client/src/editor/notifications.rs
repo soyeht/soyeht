@@ -46,6 +46,10 @@ impl Editors {
             EventName::FileChangedOnDisk => {
                 let event: FileChangedOnDiskEvent = serde_json::from_value(params)?;
                 match self.files.get_mut(&event.file_id) {
+                    // What the engine says of an older disk text is not what this file is at.
+                    Some(file) if !at_least(&event.disk_revision, &file.doc.disk_revision) => {
+                        Vec::new()
+                    }
                     Some(file) => {
                         // With no line changed on the same version of the disk, a conflict
                         // ended with the draft kept: the marks on screen are still true.
@@ -54,9 +58,7 @@ impl Editors {
                         {
                             file.changed_lines = event.changed_lines;
                         }
-                        file.doc.disk_revision = event.disk_revision;
-                        file.conflict_ended();
-                        file.reload()
+                        file.conflict_ended(event.disk_revision)
                     }
                     None => Vec::new(),
                 }
