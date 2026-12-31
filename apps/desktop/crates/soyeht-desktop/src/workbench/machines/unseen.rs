@@ -226,4 +226,24 @@ mod tests {
             assert!(registry.has_live("t"));
         });
     }
+
+    #[gpui::test]
+    fn machine_event_refreshes_local_computer_name_for_moves(cx: &mut gpui::TestAppContext) {
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, cx| {
+            let local = MachineId::local();
+            this.machines
+                .set
+                .replay_engine(&local, ("e-this", ""), Vec::new());
+            testing::tell(this, vec![Event::Connected(testing::snapshot("agent"))], cx);
+            let before = this.computers.source.as_ref().unwrap();
+            assert_eq!(before.peer.name, "another computer");
+            this.machines
+                .set
+                .replay_engine(&local, ("e-this", "Studio"), Vec::new());
+            testing::tell(this, vec![testing::runs("macos")], cx);
+            let after = this.computers.source.as_ref().unwrap();
+            assert_eq!((&*after.peer.name, &*after.name), ("Studio", "Studio"));
+        });
+    }
 }
