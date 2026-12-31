@@ -44,9 +44,15 @@ fn credential(host: &dyn Host, context: &ReadContext) -> Result<Secret, Failure>
     let from_file = credentials_path(host)
         .ok_or(Failure::NotConfigured)
         .and_then(|path| read_json_file(host, &path))
-        .and_then(|document| usable_token(&document, now_sec));
+        .and_then(|document| usable_token(&document, now_sec))
+        .map_err(|failure| match failure {
+            Failure::InvalidResponse => Failure::NotConfigured,
+            other => other,
+        });
     context.file_then_keychain(host, from_file, (KEYCHAIN_SERVICE, None), |secret| {
-        json(secret.expose().as_bytes()).and_then(|document| usable_token(&document, now_sec))
+        json(secret.expose().as_bytes())
+            .map_err(|_| Failure::NotConfigured)
+            .and_then(|document| usable_token(&document, now_sec))
     })
 }
 
@@ -68,7 +74,7 @@ pub(super) fn stored_login(host: &dyn Host, context: &ReadContext) -> Result<(),
         return Ok(());
     }
     if host.platform() != Platform::MacOs {
-        return Err(Failure::LoginNeeded);
+        return Err(Failure::NotConfigured);
     }
     match context.keychain_password(host, KEYCHAIN_SERVICE, None) {
         SecretRead::Found(secret)
@@ -78,7 +84,7 @@ pub(super) fn stored_login(host: &dyn Host, context: &ReadContext) -> Result<(),
         }
         SecretRead::Denied => Err(Failure::NoAccess),
         SecretRead::Found(_) | SecretRead::Missing | SecretRead::Unsupported => {
-            Err(Failure::LoginNeeded)
+            Err(Failure::NotConfigured)
         }
     }
 }

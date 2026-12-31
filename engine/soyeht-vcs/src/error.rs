@@ -7,6 +7,10 @@ pub enum Error {
     CommandUnavailable,
     /// `git` was not started: it would open the system installer, or it is not installed.
     GitUnavailable,
+    /// `git` is older than 2.31, which is needed to pass settings through the environment.
+    GitTooOld {
+        found: String,
+    },
     CommandFailed,
     TimedOut,
     InvalidUtf8,
@@ -24,6 +28,12 @@ impl fmt::Display for Error {
             Self::InvalidPath => "source-control path is outside the repository",
             Self::CommandUnavailable => "source-control command is unavailable",
             Self::GitUnavailable => soyeht_process::GIT_UNAVAILABLE_MESSAGE,
+            Self::GitTooOld { found } => {
+                return write!(
+                    formatter,
+                    "Soyeht needs Git 2.31 or newer ({found}). Update Git, then try again."
+                );
+            }
             Self::CommandFailed => "source-control command failed",
             Self::TimedOut => "source-control command timed out and was stopped",
             Self::InvalidUtf8 => "source-control output is not UTF-8",
