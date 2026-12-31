@@ -369,3 +369,58 @@ import Testing
   #expect(client.agentWebDrafts["gone"] == nil)
   #expect(client.agentWebDrafts["kept"]?.sourcePaneId == "web-1")
 }
+
+@MainActor @Test func customHarnessMutationsSucceedWhenFollowUpRefreshFails() async throws {
+  let client = EngineClient(socket: "/tmp/sn-custom-harness-refresh/engine.sock")
+  client.connected = true
+  let launch = HarnessLaunch(
+    id: "custom.demo", name: "Demo", command: "/bin/demo", args: [], version: "1")
+  client.requestStub = { method, _ in
+    switch method {
+    case .harnessCustomCreate, .harnessCustomUpdate:
+      return try .encoded(HarnessCustomMutationResult(harness: launch))
+    case .harnessCustomRemove:
+      return .object(["harnessId": .string(launch.id), "removed": .bool(true)])
+    case .harnessCustomList, .harnessList:
+      throw ClientFailure.requestTimeout(method.rawValue)
+    default:
+      throw ClientFailure.invalidFrame
+    }
+  }
+  let created = try await client.createCustomHarness(launch)
+  let updated = try await client.updateCustomHarness(launch)
+  try await client.removeCustomHarness(launch.id)
+  #expect(created.id == launch.id && updated.id == launch.id)
+  #expect(client.problem == nil && client.quietFailures == 6)
+}
+
+@MainActor @Test func removingQueuedPromptRestoresDraftOnlyWhenEngineRemovedIt() async throws {
+  let client = EngineClient(socket: "/tmp/sn-queue-remove/engine.sock")
+  client.drafts = AgentPromptDrafts()
+  let paneId = "pane-queue"
+  client.upsertPane(PaneLayoutFixture.pane(paneId, workspace: "w", mode: .agent))
+  var view = AgentPaneView()
+  func queued(_ id: String, _ text: String) throws -> PromptItem {
+    try JsonValue.object([
+      "promptId": .string(id), "text": .string(text), "origin": .string("human"),
+      "status": .string("queued"), "queuedAt": .string("2026-09-11T00:00:00Z"),
+    ]).decoded(PromptItem.self)
+  }
+  view.queue = [try queued("pr-1", "already running"), try queued("pr-2", "still waiting")]
+  client.agentPanes[paneId] = view
+  var removed = false
+  var done = false
+  client.requestStub = { method, _ in
+    guard method == .paneQueueRemove else { throw ClientFailure.invalidFrame }
+    done = true
+    return .object(["removed": .bool(removed)])
+  }
+  client.removeQueuedPrompt(paneId, promptId: "pr-1")
+  try await waitUntil { done }
+
+  removed = true
+  done = false
+  client.removeQueuedPrompt(paneId, promptId: "pr-2")
+  try await waitUntil { client.drafts.text(for: paneId) == "still waiting" }
+  #expect(client.problem == nil)
+}
