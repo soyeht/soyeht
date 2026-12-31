@@ -86,6 +86,10 @@ struct PhoneWritingLeaf: View {
         PhoneWritingIdeaBoard(
           client: client, writing: writing, structure: structure,
           accessibilityName: leaf.name)
+      } else {
+        unavailableSheet("Idea board", systemImage: "rectangle.3.group", kind: .ideaBoard) {
+          showingIdeaBoard = false
+        }
       }
     }
     .sheet(isPresented: $showingScenes) {
@@ -93,6 +97,10 @@ struct PhoneWritingLeaf: View {
         PhoneWritingScenes(
           client: client, writing: writing, file: file, structure: structure,
           accessibilityName: leaf.name)
+      } else {
+        unavailableSheet("Scenes", systemImage: "list.number", kind: .scenes) {
+          showingScenes = false
+        }
       }
     }
     .fullScreenCover(isPresented: $presentingSlides) {
@@ -130,6 +138,30 @@ struct PhoneWritingLeaf: View {
       guard leaf.expanded else { return }
       await client.loadWritingPaneForItsView(leaf.identity.paneId)
     }
+  }
+
+  private func unavailableSheet(
+    _ title: String, systemImage: String, kind: PhoneWritingSheetKind,
+    dismiss: @escaping () -> Void
+  ) -> some View {
+    NavigationStack {
+      ContentUnavailableView {
+        Label("\(title) unavailable", systemImage: systemImage)
+      } description: {
+        if let writing, writing.isPastLimits {
+          Text(WritingDisplayText.pastLimits(writing.document.kind))
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(PhonePalette.canvas)
+      .phoneWritingSheetNavigation(title)
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Done", action: dismiss)
+        }
+      }
+    }
+    .phoneWritingSheet(kind)
   }
 
   private func loadFailure(_ reason: String) -> some View {

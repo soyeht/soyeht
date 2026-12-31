@@ -149,6 +149,7 @@ struct PhoneWritingScreenplaySurface: UIViewRepresentable {
         parent.structure.document.file.revision,
         parent.writing.document.sidecarRevision,
         String(describing: SoyehtThemeStore.shared.activeTheme),
+        String(parent.writing.document.focusMode),
       ].joined(separator: ":")
       let focusLineChanged = parent.writing.document.focusMode && renderedActiveLine != caretLine
       if let taken {

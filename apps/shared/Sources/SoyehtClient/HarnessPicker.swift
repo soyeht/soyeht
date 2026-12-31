@@ -143,6 +143,14 @@ public enum HarnessPickerModel {
     }.first
   }
 
+  /// Keeps `selectedId` while it is still an available choice; otherwise picks the default.
+  public static func resolvedSelection(
+    _ selectedId: String, in available: [HarnessInfo], preferredId: String? = nil
+  ) -> String {
+    if available.contains(where: { $0.id == selectedId }) { return selectedId }
+    return defaultHarness(in: available, preferredId: preferredId)?.id ?? ""
+  }
+
   public static func setupState(for harness: HarnessInfo) -> HarnessSetupState {
     if let state = harness.setupState { return state }
     if !harness.available { return .not_installed }
