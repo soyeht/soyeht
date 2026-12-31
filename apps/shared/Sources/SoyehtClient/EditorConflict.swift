@@ -19,6 +19,15 @@ extension FileDocument {
   }
 }
 
+extension WritingDocument {
+  /// Whether this document has an older text than `held`, or an older look of the same text.
+  func predates(_ held: WritingDocument) -> Bool {
+    if revisionPredates(file.revision, held.file.revision) { return true }
+    return file.revision == held.file.revision
+      && revisionPredates(sidecarRevision, held.sidecarRevision)
+  }
+}
+
 extension FileConflictEvent {
   /// Whether this event is older than `held` or repeats a conflict `held` has already settled.
   /// The engine moves `diskRevision` up when it records a new conflict, so equal revisions only

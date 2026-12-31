@@ -489,14 +489,15 @@ extension EngineClient {
   }
 
   /// Replaces `document` in place so its loaded structure and limit flag survive preference
-  /// updates and wait out structure reloads.
+  /// updates and wait out structure reloads, ignoring an older file or sidecar revision.
   private func updateWritingDocument(_ document: WritingDocument) {
     let fileId = document.file.fileId
-    if writingDocuments[fileId] != nil {
-      writingDocuments[fileId]?.document = document
-    } else {
+    guard let held = writingDocuments[fileId]?.document else {
       writingDocuments[fileId] = writingView(of: document)
+      return
     }
+    guard !document.predates(held) else { return }
+    writingDocuments[fileId]?.document = document
   }
 
   private func acceptWritingOpen(
@@ -715,7 +716,8 @@ extension EngineClient {
     let view = editorFiles[fileId]
     let changed = view?.file.revision != before
     let left = view.flatMap { UInt64($0.file.revision) }.map(WritingHistoryHold.awaitsPage)
-    writingHistoryHolds[fileId] = changed ? left : earlier
+    let hold = changed ? left : earlier
+    writingHistoryHolds[fileId] = writingCounts.hasDrawn(hold, of: fileId) ? nil : hold
     let behind = view?.viewport?.file.revision != view?.file.revision
     if changed, behind {
       // Typing waits for the page of what the engine changed, and a key is answered as after an
@@ -733,6 +735,7 @@ extension EngineClient {
   /// A writing pane drew the page of `revision`: what an Undo or a Redo left is on screen once it
   /// is that page.
   func drewWritingPage(_ fileId: String, revision: UInt64) {
+    writingCounts.drew(fileId, revision: revision)
     if case .awaitsPage(let wanted) = writingHistoryHolds[fileId], revision >= wanted {
       writingHistoryHolds[fileId] = nil
     }
