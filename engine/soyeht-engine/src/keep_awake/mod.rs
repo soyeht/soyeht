@@ -343,6 +343,7 @@ pub(crate) fn set(
     // wish it had.
     let wish = self::wish(core)?;
     let turn = Turn::issue(&core.host.power);
+    let number = turn.number;
     Ok(Outcome::Offload(Offload::new(
         "The system took too long to change the wake lock",
         SYSTEM_WAIT,
@@ -364,13 +365,17 @@ pub(crate) fn set(
                         }
                     }
                 }
-                Ok(_) => core.host.power.reconcile_soon(),
+                Ok(_) => core.host.power.wake.notify_one(),
                 Err(error) => {
                     log::event(
                         "engine.keep_awake_failed",
                         &[("kind", &error.failure_kind())],
                     );
-                    core.host.power.reconcile_soon();
+                    if core.host.power.is_newest(number) {
+                        core.host.power.reconcile_soon();
+                    } else {
+                        core.host.power.wake.notify_one();
+                    }
                 }
             }
             Ok(Outcome::Reply(result))

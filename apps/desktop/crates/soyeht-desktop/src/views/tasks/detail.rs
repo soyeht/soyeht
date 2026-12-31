@@ -131,6 +131,39 @@ impl Workbench {
         !self.tasks_ui.form_shown() && !self.stage_covered()
     }
 
+    /// What the detail panel shows before the task's detail has arrived: a connection notice, the
+    /// failure of the last load with a retry button, or "Loading…".
+    fn task_detail_pending(
+        &self,
+        task: &Task,
+        palette: &'static Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (workspace, task_id) = (task.workspace_id.clone(), task.task_id.clone());
+        let hint = crate::views::connection_hint(&self.state.connection);
+        let failure = self.state.task_load_failure(&workspace, &task_id);
+        let (None, Some(reason)) = (hint, failure) else {
+            return text_block(hint.unwrap_or("Loading\u{2026}"), palette.secondary)
+                .debug_selector(|| "task-detail-pending".to_owned());
+        };
+        let retry = pressable(
+            sheet::button(palette, id("task-detail-retry", &task.task_id), false)
+                .tab_stop(self.detail_reachable())
+                .debug_selector(|| "task-detail-retry".to_owned())
+                .child(soyeht_protocol::client_policy::RETRY),
+            self.connected(),
+            cx,
+            move |this, cx| {
+                this.open_task(&workspace, &task_id, cx);
+            },
+        );
+        column()
+            .gap(px(space::X8))
+            .debug_selector(|| "task-detail-failed".to_owned())
+            .child(text_block(reason.to_owned(), palette.danger()))
+            .child(row().child(retry))
+    }
+
     fn task_content(&self, task: &Task, palette: &'static Palette, cx: &mut Context<Self>) -> Div {
         let detail = self.state.task_detail(&task.workspace_id, &task.task_id);
         let head = self.task_head(task, palette, cx);
@@ -139,11 +172,9 @@ impl Workbench {
             detail.map(|detail| detail.comments.as_slice()),
             palette,
         );
-        let pending = detail.is_none().then(|| {
-            let hint = crate::views::connection_hint(&self.state.connection);
-            let text = hint.unwrap_or("Loading\u{2026}");
-            text_block(text, palette.secondary).debug_selector(|| "task-detail-pending".to_owned())
-        });
+        let pending = detail
+            .is_none()
+            .then(|| self.task_detail_pending(task, palette, cx));
         column()
             .gap(px(space::X12))
             .child(head)
@@ -513,4 +544,54 @@ fn timeline_group(entries: Vec<tasks::TimelineEntry>, palette: &Palette) -> Div 
                     )
             })),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        destination::Destination,
+        workbench::machines::testing::{self, typed},
+    };
+    use gpui::TestAppContext;
+    use serde_json::json;
+    use soyeht_client::{Event, tasks::TaskUpdate};
+
+    #[gpui::test]
+    fn a_task_load_failure_shows_retry_instead_of_loading(cx: &mut TestAppContext) {
+        let window = testing::window(cx, false);
+        let snapshot = testing::snapshot("terminal");
+        let ws = snapshot.workspaces[0].workspace_id.clone();
+        let task = typed(json!({
+            "taskId": "WS-1", "workspaceId": ws, "title": "Fix", "description": "D",
+            "mustNotChange": "M", "state": "todo", "priority": "medium", "prContract": false,
+            "createdAt": "now", "updatedAt": "now", "createdBy": "human",
+            "version": 1, "phrase": "", "currentAttempt": 0, "dependencies": []
+        }));
+        window.update(cx, |this, cx| {
+            let events = vec![
+                Event::Connected(snapshot),
+                Event::Task(TaskUpdate::Moved(task)),
+            ];
+            testing::tell(this, events, cx);
+            this.select_destination(Destination::Tasks, cx);
+            this.open_task(&ws, "WS-1", cx);
+        });
+        let drawn = testing::draw(cx, &window);
+        drawn.run_until_parked();
+        assert!(drawn.debug_bounds("task-detail-pending").is_some());
+        assert!(drawn.debug_bounds("task-detail-failed").is_none());
+
+        window.update(drawn, |this, cx| {
+            let failed = Event::TaskLoadFailed {
+                workspace_id: ws.clone(),
+                task_id: "WS-1".into(),
+                reason: "Timed out.".into(),
+            };
+            testing::tell(this, vec![failed], cx);
+        });
+        drawn.run_until_parked();
+        assert!(drawn.debug_bounds("task-detail-failed").is_some());
+        assert!(drawn.debug_bounds("task-detail-retry").is_some());
+        assert!(drawn.debug_bounds("task-detail-pending").is_none());
+    }
 }

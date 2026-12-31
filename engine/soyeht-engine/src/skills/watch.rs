@@ -133,10 +133,15 @@ impl Watches {
     }
 
     /// The folders to list again, once their burst of events settled.
-    pub(super) fn settled(&mut self, now: i64, live: impl Fn(&str) -> bool) -> Vec<(Key, PathBuf)> {
-        self.workspaces.retain(|_, (_, viewers)| {
+    pub(super) fn settled(
+        &mut self,
+        now: i64,
+        live: impl Fn(&str) -> bool,
+        open: impl Fn(&str) -> bool,
+    ) -> Vec<(Key, PathBuf)> {
+        self.workspaces.retain(|id, (_, viewers)| {
             viewers.retain(|connection| live(connection));
-            !viewers.is_empty()
+            !viewers.is_empty() && open(id)
         });
         let probe = now >= self.probe_due_ms;
         if probe {
@@ -240,7 +245,8 @@ impl Folder {
                 self.events = None;
                 true
             }
-            _ => false,
+            (false, false) => self.fingerprint != fingerprint(&[]),
+            (true, true) => false,
         }
     }
 
@@ -350,18 +356,18 @@ mod tests {
     /// the quiet period.
     fn settle(watches: &mut Watches, now: i64) -> Vec<(Key, PathBuf)> {
         assert!(
-            watches.settled(now, |_| true).is_empty(),
+            watches.settled(now, |_| true, |_| true).is_empty(),
             "a burst settles only after its quiet period"
         );
-        watches.settled(now + QUIET_MS, |_| true)
+        watches.settled(now + QUIET_MS, |_| true, |_| true)
     }
 
     /// The folders read by the end of the burst that begins at `now`, when a real event stream
     /// may go live at any moment of it, from its own thread. A stream that does asks for one more
     /// read, which prolongs the burst, so no quiet period ends it; its longest length does.
     fn read_while_a_stream_starts(watches: &mut Watches, now: i64) -> Vec<(Key, PathBuf)> {
-        assert!(watches.settled(now, |_| true).is_empty());
-        watches.settled(now + BURST_LIMIT_MS, |_| true)
+        assert!(watches.settled(now, |_| true, |_| true).is_empty());
+        watches.settled(now + BURST_LIMIT_MS, |_| true, |_| true)
     }
 
     /// A watched folder whose first read is already done.
@@ -402,7 +408,7 @@ mod tests {
         watches.touch(workspace_key().as_deref(), 100);
         assert_eq!(watches.next_due_ms(), Some(100 + QUIET_MS));
         // Nobody shows the folder any more: nothing is probed.
-        watches.settled(PROBE_INTERVAL_MS, |_| false);
+        watches.settled(PROBE_INTERVAL_MS, |_| false, |_| true);
         assert_eq!(watches.next_due_ms(), None);
     }
 
@@ -418,9 +424,24 @@ mod tests {
         assert!(!watches.record(Some(WORKSPACE), &[]));
         assert!(watches.record(Some(WORKSPACE), &[skill("new")]));
         assert!(!watches.record(Some(WORKSPACE), &[skill("new")]));
-        watches.settled(PROBE_INTERVAL_MS, |_| false);
+        watches.settled(PROBE_INTERVAL_MS, |_| false, |_| true);
         assert!(!watches.record(Some(WORKSPACE), &[]));
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn removing_a_polled_folder_with_skills_triggers_a_final_read() {
+        let root = temp_folder();
+        std::fs::create_dir_all(&root).unwrap();
+        let mut watches = followed(&root, true);
+        assert!(watches.record(Some(WORKSPACE), &[skill("existing")]));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            settle(&mut watches, PROBE_INTERVAL_MS),
+            [(workspace_key(), root.clone())]
+        );
+        assert!(watches.record(Some(WORKSPACE), &[]));
+        assert!(settle(&mut watches, PROBE_INTERVAL_MS * 2).is_empty());
     }
 
     #[test]
@@ -460,7 +481,7 @@ mod tests {
         for step in 0..40 {
             let now = 1_000 + step * 50;
             events.send(Err(notify::Error::generic("dropped"))).unwrap();
-            if !watches.settled(now, |_| true).is_empty() {
+            if !watches.settled(now, |_| true, |_| true).is_empty() {
                 read_at = Some(now);
                 break;
             }
@@ -485,13 +506,13 @@ mod tests {
         // stream that arrives is taken by `a_slow_event_stream_start_..._caught_up`.
         watches.folder_mut(Some(WORKSPACE)).unwrap().polling_only = false;
         let probe = 1_000 + PROBE_INTERVAL_MS;
-        assert!(watches.settled(probe, |_| true).is_empty());
+        assert!(watches.settled(probe, |_| true, |_| true).is_empty());
         assert!(
             watches.workspaces[WORKSPACE].0.starting.is_some(),
             "the stream was asked for again, and only a later turn takes it"
         );
         assert_eq!(
-            watches.settled(probe + BURST_LIMIT_MS, |_| true),
+            watches.settled(probe + BURST_LIMIT_MS, |_| true, |_| true),
             [(workspace_key(), root.clone())]
         );
         std::fs::remove_dir_all(&root).unwrap();
@@ -548,7 +569,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
             let now = 1_000 + started.elapsed().as_millis() as i64;
-            found = !watches.settled(now, |_| true).is_empty();
+            found = !watches.settled(now, |_| true, |_| true).is_empty();
         }
         assert!(found, "no file event reached the watcher");
         std::fs::remove_dir_all(&root).unwrap();

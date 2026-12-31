@@ -307,6 +307,7 @@ public final class EngineClient {
           try await self.session()
           backoff.reset()
         } catch {
+          if self.connected { backoff.reset() }
           let error = self.routeFailure(error)
           self.connectionText = error.localizedDescription
           if case ClientFailure.remote(let kind, _, _) = error {
@@ -450,7 +451,7 @@ public final class EngineClient {
     try await settleConnection()
     await reloadSkills()
     if remote.isRemote { await checkLogoutBehaviour() }
-    await applier.value
+    if let error = await applier.value { throw error }
   }
   func request(
     _ method: RequestMethod, _ params: JsonValue, timeoutSeconds: Double = defaultRequestTimeout,

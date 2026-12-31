@@ -348,10 +348,11 @@ fn a_request_with_no_comparison_code_can_only_be_denied() {
 
 #[test]
 fn a_request_the_engine_no_longer_holds_is_over() {
-    for kind in [
-        ErrorKind::TransitionRefused,
-        ErrorKind::NotFound,
-        ErrorKind::Unauthorized,
+    for (kind, expected_note) in [
+        (ErrorKind::TransitionRefused, copy::REQUEST_GONE),
+        (ErrorKind::NotFound, copy::REQUEST_GONE),
+        (ErrorKind::Unauthorized, copy::REQUEST_GONE),
+        (ErrorKind::ForbiddenRole, "gone"),
     ] {
         let mut pairing = adopted(true);
         requested(&mut pairing, "r1", FINGERPRINT);
@@ -362,7 +363,7 @@ fn a_request_the_engine_no_longer_holds_is_over() {
         });
         let request = &pairing.requests()[0];
         assert!(request.closed && !request.deciding);
-        assert_eq!(request.note.as_deref(), Some(copy::REQUEST_GONE));
+        assert_eq!(request.note.as_deref(), Some(expected_note));
         assert_eq!(pairing.decide("r1", false, ""), Err(Rejected::Unavailable));
         pairing.dismiss("r1");
         assert!(pairing.requests().is_empty());
@@ -718,4 +719,40 @@ fn approving_one_of_two_requests_expires_the_shown_code_until_the_last_is_decide
     });
     assert!(pairing.requests().is_empty());
     assert_eq!(pairing.phase(), &Phase::Closed);
+}
+
+#[test]
+fn pairing_approved_in_another_window_closes_or_expires_the_shown_code() {
+    let paired = |id: &str, fp: &str| {
+        json!({"eventId": "10", "at": "now", "device": {
+            "deviceId": id, "name": "Phone", "fingerprint": fp, "revoked": false}})
+    };
+    let mut single = adopted(false);
+    showing(&mut single, 1000.0);
+    requested(&mut single, "r1", FINGERPRINT);
+    assert!(
+        single
+            .notified(&EventName::DevicePaired, paired("d1", FINGERPRINT))
+            .unwrap()
+    );
+    assert!(single.requests().is_empty());
+    assert_eq!(single.phase(), &Phase::Closed);
+
+    let mut both = two_requests();
+    assert!(
+        both.notified(&EventName::DevicePaired, paired("d1", FINGERPRINT))
+            .unwrap()
+    );
+    assert_eq!(both.requests().len(), 1);
+    assert_eq!(both.phase(), &Phase::Expired);
+    assert!(!both.counting());
+
+    let mut unrelated = adopted(false);
+    showing(&mut unrelated, 1000.0);
+    assert!(
+        unrelated
+            .notified(&EventName::DevicePaired, paired("d2", FINGERPRINT))
+            .unwrap()
+    );
+    assert!(matches!(unrelated.phase(), Phase::Showing(_)));
 }

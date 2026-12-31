@@ -382,6 +382,7 @@ impl Workbench {
                     | Event::Connected(_)
                     | Event::Problem { .. }
                     | Event::ProjectTrustFailed { .. }
+                    | Event::Pairing(soyeht_client::pairing::Event::DecideFailed { .. })
             ) {
                 self.approvals.allow_retry();
             }
