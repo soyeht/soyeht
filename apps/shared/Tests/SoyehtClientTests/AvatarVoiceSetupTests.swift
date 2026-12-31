@@ -34,13 +34,13 @@ private final class FakeModel: @unchecked Sendable {
         if self.failing && self.lock.withLock({ !self.state.removedOnce }) {
           throw CloudSpeechError.badResponse
         }
-        let held = self.lock.withLock { () -> Bool in
+        let held = self.lock.withLock { () -> (Bool, Bool) in
           self.state.runs += 1
-          return self.hold && !self.state.installed
+          return (self.hold, self.state.installed)
         }
-        if held {
-          report(.downloading(0.4))
-          // Only the person's cancel ends a held download: longer than any run of the suite.
+        if held.0 {
+          report(held.1 ? .preparing : .downloading(0.4))
+          // Only the person's cancel ends a held load: longer than any run of the suite.
           try await Task.sleep(for: .seconds(3600))
         }
         self.lock.withLock { self.state.installed = true }
@@ -366,4 +366,110 @@ private func savedList(_ defaults: UserDefaults) throws -> [Any] {
   let locked = CloudSpeechStore(defaults: setup.defaults, vault: setup.vault)
   #expect(locked.add(form()) == nil && locked.configurations.isEmpty)
   #expect(setup.defaults.data(forKey: CloudSpeechStore.defaultsKey) == Data("{}".utf8))
+}
+
+@MainActor @Test func speechUsesInstalledPreparingVoiceButNotMissingOrDownloading() async {
+  let loading = FakeModel(installed: true, hold: true)
+  let missing = FakeModel()
+  let fetching = FakeModel(hold: true)
+  var kit = AvatarVoiceKit(cloud: CloudSpeechStore(defaults: scratchDefaults("speech-prep")))
+  kit.synthesis = SpeechSynthesisRegistry(
+    fallback: voice("apple"),
+    others: [
+      voice("loading", model: loading), voice("missing", model: missing),
+      voice("fetching", model: fetching),
+    ])
+
+  let (_, loadingOptions) = kit.speech(
+    binding: nil, voice: AvatarVoice(providerId: "loading", voiceId: "loading-1"))
+  #expect(loadingOptions.voice == "loading-1")
+
+  let (_, missingOptions) = kit.speech(
+    binding: nil, voice: AvatarVoice(providerId: "missing", voiceId: "missing-1"))
+  #expect(missingOptions.voice == nil)
+
+  let fetchStore = kit.models.store(.voice, "fetching")
+  fetchStore?.install()
+  await settle(until: { fetchStore?.phase == .downloading(0.4) })
+  let (_, fetchingOptions) = kit.speech(
+    binding: nil, voice: AvatarVoice(providerId: "fetching", voiceId: "fetching-1"))
+  #expect(fetchingOptions.voice == nil)
+
+  kit.models.store(.voice, "loading")?.cancel()
+  fetchStore?.cancel()
+}
+
+@MainActor @Test func avatarLoopResolvesStoredLanguageForUsedEngineNotPreferencesSelection() {
+  let en: [DictationLanguage] = [.system, DictationLanguage(tag: "en-US")]
+  let multiLangs = en + [DictationLanguage(tag: "pt-BR")]
+  func makeEngine(_ id: String, languages: [DictationLanguage], model: FakeModel? = nil)
+    -> DictationEngine
+  {
+    DictationEngine(
+      id: id, name: id, badge: id, summary: id, platforms: Set(DictationPlatform.allCases),
+      languages: languages, model: model?.info, make: { LoopFakeRecognizer() })
+  }
+
+  // Preferences selects multi (pt-BR), but active engine is english: pt-BR must not reach english.
+  let defaults1 = scratchDefaults("avatar-lang-1")
+  let store1 = DictationEngineStore(
+    registry: DictationEngineRegistry(
+      fallback: makeEngine("english", languages: en),
+      others: [makeEngine("multi", languages: multiLangs, model: FakeModel(installed: true))]),
+    defaults: defaults1, platform: .mac)
+  store1.select("multi")
+  store1.selectLanguage(DictationLanguage(tag: "pt-BR"))
+  var kit1 = AvatarVoiceKit(cloud: CloudSpeechStore(defaults: defaults1))
+  kit1.recognizers = store1
+  let loop1 = kit1.makeLoop(binding: nil, voice: nil)
+  #expect(loop1.options.language != "pt-BR")
+  kit1.configure(loop1, binding: nil, voice: nil)
+  #expect(loop1.options.language != "pt-BR")
+
+  // Preferences selects english, but active engine is multi: stored pt-BR still applies to multi.
+  let defaults2 = scratchDefaults("avatar-lang-2")
+  let store2 = DictationEngineStore(
+    registry: DictationEngineRegistry(
+      fallback: makeEngine("multi", languages: multiLangs),
+      others: [makeEngine("english", languages: en, model: FakeModel(installed: true))]),
+    defaults: defaults2, platform: .mac)
+  store2.select("english")
+  store2.selectLanguage(DictationLanguage(tag: "pt-BR"))
+  var kit2 = AvatarVoiceKit(cloud: CloudSpeechStore(defaults: defaults2))
+  kit2.recognizers = store2
+  let loop2 = kit2.makeLoop(binding: nil, voice: nil)
+  #expect(loop2.options.language == "pt-BR")
+  kit2.configure(loop2, binding: nil, voice: nil)
+  #expect(loop2.options.language == "pt-BR")
+}
+
+private final class CancelledURLErrorVoice: SpeechSynthesizing, @unchecked Sendable {
+  private let lock = NSLock()
+  private var state = (started: false, ended: false)
+  var started: Bool { lock.withLock { state.started } }
+  var ended: Bool { lock.withLock { state.ended } }
+
+  func synthesize(_ text: String, options: SpeechSynthesisOptions) async throws
+    -> SynthesizedSpeech
+  {
+    lock.withLock { state.started = true }
+    defer { lock.withLock { state.ended = true } }
+    do {
+      try await Task.sleep(for: .seconds(60))
+    } catch {
+      throw URLError(.cancelled)
+    }
+    return SynthesizedSpeech(samples: [0.1], sampleRate: 8_000)
+  }
+}
+
+@MainActor @Test func stoppedVoiceTestIgnoresCancelledNetworkError() async {
+  let voice = CancelledURLErrorVoice()
+  let test = AvatarVoiceTest(makeAudio: { FakeAudio() })
+  test.toggle(speaking: "Hello.", with: voice, options: SpeechSynthesisOptions())
+  await settle(until: { voice.started })
+  test.stop()
+  await settle(until: { voice.ended })
+  for _ in 0..<10 { await Task.yield() }
+  #expect(test.state == .idle)
 }
