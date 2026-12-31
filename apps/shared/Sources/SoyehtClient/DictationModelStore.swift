@@ -166,6 +166,11 @@ public enum DictationModelPhase: Equatable, Sendable {
   /// for a model that is not installed.
   public func loadIfInstalled() {
     guard isInstalled, running == nil, phase == .notInstalled else { return }
+    guard info.isInstalled() else {
+      isInstalled = false
+      hasPartialFiles = info.hasFiles()
+      return
+    }
     run(starting: .preparing)
   }
 
@@ -279,6 +284,7 @@ public enum DictationModelPhase: Equatable, Sendable {
       if running == nil, windingDown == 0 {
         isInstalled = info.isInstalled()
         hasPartialFiles = !isInstalled && info.hasFiles()
+        loadIfInstalled()
       }
       return
     }

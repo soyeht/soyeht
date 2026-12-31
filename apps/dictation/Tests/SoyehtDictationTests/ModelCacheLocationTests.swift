@@ -231,8 +231,8 @@ private func holder(
   #expect(model.isInstalled)
   #expect(model.current == "model")
   #expect(try isLeftOutOfBackups(location.base))
-  // Loading it again takes the installed branch: nothing is fetched.
-  try await model.install { _ in }
+  // The next run of the app takes the installed branch: nothing is fetched.
+  try await holder(location, loads).install { _ in }
   let seen = loads.seen.withLock { $0 }
   #expect(seen.map(\.installed) == [false, true])
   #expect(seen.map(\.excluded) == [true, true])

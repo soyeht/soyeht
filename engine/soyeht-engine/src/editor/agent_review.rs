@@ -509,10 +509,11 @@ fn review_baseline(
     let Some(review) = review else {
         return Ok(file.disk_text.to_string());
     };
-    if review.revision != revision {
+    // Nobody can see or resolve a review of neither the file as it is nor the text replaced.
+    if review.revision != file.revision && review.revision != revision {
         return Ok(file.disk_text.to_string());
     }
-    if review.pane_id != pane_id {
+    if review.pane_id != pane_id || review.revision != revision {
         return Err(errors::stale_version(
             "Another editor review must be resolved first",
         ));
@@ -674,7 +675,10 @@ mod tests {
             review_baseline(Some(&current), &file, 3, "pane-a").unwrap(),
             "before\n"
         );
-        let blocked = review_baseline(Some(&current), &file, 3, "pane-b").unwrap_err();
-        assert_eq!(errors::kind(&blocked), ErrorKind::StaleVersion);
+        // Another agent's write, or one of its own that started before that review.
+        for (revision, pane) in [(3, "pane-b"), (2, "pane-a")] {
+            let blocked = review_baseline(Some(&current), &file, revision, pane).unwrap_err();
+            assert_eq!(errors::kind(&blocked), ErrorKind::StaleVersion);
+        }
     }
 }
