@@ -222,7 +222,8 @@ impl Core {
             .sequence_base
             .checked_add(output.from_seq)
             .ok_or_else(|| errors::internal("Output offset exhausted"))?;
-        if from > running.screen.next_offset() {
+        let dropped = from.saturating_sub(running.screen.next_offset());
+        if dropped > 0 {
             running.screen.append_deferred(SharedRecord::Gap {
                 from: running.screen.next_offset(),
                 to: from,
@@ -241,9 +242,8 @@ impl Core {
             crate::keep_awake::note_output(self, id);
             terminal_writes::owe(self, id);
         }
-        self.acknowledge_when_durable(id, &started.instance_id)?;
-        if !bytes.is_empty() && self.terminal_captures.contains_key(id) {
-            self.observe_terminal(id, bytes)?;
+        if (dropped > 0 || !bytes.is_empty()) && self.terminal_captures.contains_key(id) {
+            self.observe_terminal(id, dropped, bytes)?;
         }
         if output.exited && output.next_seq >= output.end_seq && saved.pane.state != PaneState::Dead
         {
@@ -256,7 +256,7 @@ impl Core {
         } else {
             terminal_status::take_reports(self, id, &started.instance_id, reports)?;
         }
-        Ok(())
+        self.acknowledge_when_durable(id, &started.instance_id)
     }
 
     /// Flushes the output of pane `id` that is written, and then tells the supervisor it may drop it.

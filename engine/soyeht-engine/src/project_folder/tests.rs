@@ -75,3 +75,26 @@ fn folders_of_one_name_are_told_apart_and_none_is_reused() {
     assert_eq!(std::fs::read(first.join("notes.md")).unwrap(), b"mine");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn retrying_project_folder_create_with_same_key_reuses_receipt_without_extra_folder() {
+    let (mut core, _directory) = crate::test_panes::core_with_agent(&[]);
+    let (conn, _rx) = crate::test_panes::handshaken_connection(&mut core);
+    let params = serde_json::json!({"name": "Book", "idempotencyKey": "k-folder"});
+    let first = create(&mut core, &conn, &params).unwrap();
+    let second = create(&mut core, &conn, &params).unwrap();
+    assert_eq!(first, second);
+
+    let conflict = serde_json::json!({"name": "Other", "idempotencyKey": "k-folder"});
+    assert!(matches!(
+        create(&mut core, &conn, &conflict),
+        Err(errors::Error::IdempotencyConflict(_))
+    ));
+
+    let root = projects_root(&core.directory).unwrap();
+    let names: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["book"]);
+}

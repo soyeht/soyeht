@@ -79,6 +79,10 @@ enum ProjectionCommand {
         #[cfg(test)]
         counted: bool,
     },
+    Gap {
+        timestamp_ms: i64,
+        dropped_bytes: u64,
+    },
     Resize {
         rows: u16,
         cols: u16,
@@ -100,9 +104,7 @@ struct RawByteGap {
 }
 
 impl RawByteGap {
-    fn new(timestamp_ms: i64, bytes: usize) -> Result<Self> {
-        let dropped_bytes = u64::try_from(bytes)
-            .map_err(|_| errors::internal("Terminal byte count exceeds the supported range"))?;
+    fn new(timestamp_ms: i64, dropped_bytes: u64) -> Result<Self> {
         if timestamp_ms < 0 || dropped_bytes == 0 {
             return Err(errors::invalid("Terminal byte gap is invalid"));
         }
@@ -113,9 +115,7 @@ impl RawByteGap {
         })
     }
 
-    fn extend(&mut self, timestamp_ms: i64, bytes: usize) -> Result<()> {
-        let bytes = u64::try_from(bytes)
-            .map_err(|_| errors::internal("Terminal byte count exceeds the supported range"))?;
+    fn extend(&mut self, timestamp_ms: i64, bytes: u64) -> Result<()> {
         if timestamp_ms < 0 || bytes == 0 {
             return Err(errors::invalid("Terminal byte gap is invalid"));
         }
@@ -225,24 +225,64 @@ impl TerminalCapture {
         })
     }
 
+    fn sender(&self) -> Result<&channel::Sender<ProjectionCommand>> {
+        self.sender
+            .as_ref()
+            .ok_or_else(|| errors::internal("Terminal projection worker is closed"))
+    }
+
+    fn extend_overflow(&self, timestamp_ms: i64, bytes: u64) -> Result<bool> {
+        if !self.overflow_active.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        let mut overflow = self
+            .overflow
+            .lock()
+            .map_err(|_| errors::internal("Terminal projection gap lock was poisoned"))?;
+        if let Some(gap) = overflow.as_mut() {
+            gap.extend(timestamp_ms, bytes)?;
+            return Ok(true);
+        }
+        self.overflow_active.store(false, Ordering::Release);
+        Ok(false)
+    }
+
+    fn start_overflow(&self, timestamp_ms: i64, bytes: u64) -> Result<()> {
+        *self
+            .overflow
+            .lock()
+            .map_err(|_| errors::internal("Terminal projection gap lock was poisoned"))? =
+            Some(RawByteGap::new(timestamp_ms, bytes)?);
+        self.overflow_active.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    fn record_gap(&self, timestamp_ms: i64, dropped_bytes: u64) -> Result<()> {
+        if dropped_bytes == 0 || self.extend_overflow(timestamp_ms, dropped_bytes)? {
+            return Ok(());
+        }
+        match self.sender()?.try_send(ProjectionCommand::Gap {
+            timestamp_ms,
+            dropped_bytes,
+        }) {
+            Ok(()) => Ok(()),
+            Err(channel::TrySendError::Full(_)) => self.start_overflow(timestamp_ms, dropped_bytes),
+            Err(channel::TrySendError::Disconnected(_)) => {
+                Err(errors::internal("Terminal projection worker stopped"))
+            }
+        }
+    }
+
     fn record(&self, timestamp_ms: i64, bytes: Arc<Vec<u8>>) -> Result<()> {
         if bytes.is_empty() {
             return Ok(());
         }
-        if self.overflow_active.load(Ordering::Acquire) {
-            let mut overflow = self
-                .overflow
-                .lock()
-                .map_err(|_| errors::internal("Terminal projection gap lock was poisoned"))?;
-            if let Some(gap) = overflow.as_mut() {
-                return gap.extend(timestamp_ms, bytes.len());
-            }
-            self.overflow_active.store(false, Ordering::Release);
+        let count = u64::try_from(bytes.len())
+            .map_err(|_| errors::internal("Terminal byte count exceeds the supported range"))?;
+        if self.extend_overflow(timestamp_ms, count)? {
+            return Ok(());
         }
-        let sender = self
-            .sender
-            .as_ref()
-            .ok_or_else(|| errors::internal("Terminal projection worker is closed"))?;
+        let sender = self.sender()?;
         #[cfg(test)]
         let counted = self.test_queue_metrics.enabled.load(Ordering::Relaxed);
         #[cfg(test)]
@@ -270,26 +310,13 @@ impl TerminalCapture {
         }
         match outcome {
             Ok(()) => Ok(()),
-            Err(channel::TrySendError::Full(ProjectionCommand::Bytes {
-                timestamp_ms,
-                bytes,
-                ..
-            })) => {
-                *self
-                    .overflow
-                    .lock()
-                    .map_err(|_| errors::internal("Terminal projection gap lock was poisoned"))? =
-                    Some(RawByteGap::new(timestamp_ms, bytes.len())?);
-                self.overflow_active.store(true, Ordering::Release);
-                Ok(())
+            Err(channel::TrySendError::Full(ProjectionCommand::Bytes { timestamp_ms, .. })) => {
+                self.start_overflow(timestamp_ms, count)
             }
             Err(channel::TrySendError::Disconnected(_)) => {
                 Err(errors::internal("Terminal projection worker stopped"))
             }
-            Err(channel::TrySendError::Full(ProjectionCommand::Resize { .. })) => {
-                Err(errors::internal("Terminal projection command changed kind"))
-            }
-            Err(channel::TrySendError::Full(ProjectionCommand::Label { .. })) => {
+            Err(channel::TrySendError::Full(_)) => {
                 Err(errors::internal("Terminal projection command changed kind"))
             }
         }
@@ -303,10 +330,7 @@ impl TerminalCapture {
         provenance: GroundTruthProvenance,
     ) -> Result<()> {
         let deadline = Instant::now() + LABEL_WRITE_TIMEOUT;
-        let sender = self
-            .sender
-            .as_ref()
-            .ok_or_else(|| errors::internal("Terminal projection worker is closed"))?;
+        let sender = self.sender()?;
         let (reply, result) = channel::bounded(1);
         sender
             .send_timeout(
@@ -334,11 +358,7 @@ impl TerminalCapture {
             .map_err(|_| errors::invalid("Pane rows exceed the observation range"))?;
         let cols = u16::try_from(cols)
             .map_err(|_| errors::invalid("Pane columns exceed the observation range"))?;
-        let sender = self
-            .sender
-            .as_ref()
-            .ok_or_else(|| errors::internal("Terminal projection worker is closed"))?;
-        sender
+        self.sender()?
             .send(ProjectionCommand::Resize { rows, cols })
             .map_err(|_| errors::internal("Terminal projection worker stopped"))
     }
@@ -403,6 +423,16 @@ fn projection_loop(
                     test_queue_metrics.processed.fetch_add(1, Ordering::Release);
                 }
                 result?;
+            }
+            Ok(ProjectionCommand::Gap {
+                timestamp_ms,
+                dropped_bytes,
+            }) => {
+                #[cfg(test)]
+                test_projection_gate.wait();
+                let record =
+                    projection.record_byte_gap(timestamp_ms, timestamp_ms, dropped_bytes)?;
+                recorder.try_record_gap(record)?;
             }
             Ok(ProjectionCommand::Resize { rows, cols }) => {
                 #[cfg(test)]
@@ -558,15 +588,23 @@ impl Core {
         delete_pane(&self.observation_root()?, pane_id)
     }
 
-    pub(crate) fn observe_terminal(&mut self, pane_id: &str, bytes: Arc<Vec<u8>>) -> Result<()> {
-        let timestamp_ms = self.now_ms();
-        let failure = self
+    pub(crate) fn observe_terminal(
+        &mut self,
+        pane_id: &str,
+        dropped_bytes: u64,
+        bytes: Arc<Vec<u8>>,
+    ) -> Result<()> {
+        let ts = self.now_ms();
+        let write = |c: &TerminalCapture| {
+            c.record_gap(ts, dropped_bytes)?;
+            c.record(ts, bytes)
+        };
+        if let Some(err) = self
             .terminal_captures
-            .get_mut(pane_id)
-            .and_then(|capture| capture.record(timestamp_ms, bytes).err())
-            .map(|error| error.to_string());
-        if let Some(failure) = failure {
-            self.fail_experiment_capture(pane_id, Some(failure))?;
+            .get(pane_id)
+            .and_then(|c| write(c).err())
+        {
+            self.fail_experiment_capture(pane_id, Some(err.to_string()))?;
         }
         Ok(())
     }

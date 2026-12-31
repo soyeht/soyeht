@@ -48,9 +48,16 @@ private let claude: [(String, String, String?)] = [
   #expect(modes.currentMode?.name == "Approve for me")
   #expect(modes.pendingMode?.name == "Ask for approval")
   #expect(modes.nextInCycle == nil)
+  #expect(!modes.canSelect("read-only"))
+  #expect(!modes.canSelect("agent"))
+  #expect(!modes.canSelect("agent-full-access"))
   let model = ConfigOperation(
     operationId: "operation", configId: "model", value: .v0("other"), startedAt: "now")
-  #expect(AgentPermissionModes(options: [option], operation: model)?.pending == nil)
+  let idle = try #require(AgentPermissionModes(options: [option], operation: model))
+  #expect(idle.pending == nil)
+  #expect(idle.canSelect("read-only"))
+  #expect(!idle.canSelect("agent"))
+  #expect(!idle.canSelect("unknown"))
 }
 
 @Test func onlyTheHarnessModeSelectorBecomesTheModeMenu() {
@@ -69,4 +76,12 @@ private let claude: [(String, String, String?)] = [
   #expect(
     PermissionModeChoices.title(modes: nil, selection: nil, preferred: "acceptEdits")
       == "Agent default")
+  #expect(PermissionModeChoices.effectiveSelection(nil, preferred: "acceptEdits") == "acceptEdits")
+  #expect(PermissionModeChoices.effectiveSelection("plan", preferred: "acceptEdits") == "plan")
+  #expect(
+    PermissionModeChoices.defaultTitle(modes: modes, preferred: "acceptEdits")
+      == "Default (Accept edits)")
+  #expect(PermissionModeChoices.defaultTitle(modes: modes, preferred: nil) == "Agent default")
+  #expect(
+    PermissionModeChoices.defaultTitle(modes: nil, preferred: "acceptEdits") == "Agent default")
 }

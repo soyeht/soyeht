@@ -50,8 +50,8 @@ struct TaskDetailSheet: View {
     }
     .padding(EdgeInsets(top: 18, leading: 20, bottom: 18, trailing: 20))
     .macSheetSurface(.taskDetail).foregroundStyle(MacTheme.ink).closesOnEscape(close)
-    .onAppear { client.openTask = key }
-    .onDisappear { if client.openTask == key { client.openTask = nil } }
+    .onAppear { client.showTaskDetail(key) }
+    .onDisappear { if client.openTask == key { client.showTaskDetail(nil) } }
     .onChange(of: client.connected) { _, connected in
       if connected && detail == nil {
         client.refreshTask(workspaceId: workspaceId, taskId: taskId)

@@ -37,10 +37,9 @@ import SwiftUI
     WritingDisplayText.fileName(path: writing?.document.file.path, fallback: pane.name)
   }
 
-  /// Loads the document's first viewport. A pane that only needs the text once passes
-  /// `onlyWithoutViewport`.
-  func loadIfNeeded(onlyWithoutViewport: Bool = false) async {
-    guard let writing, !onlyWithoutViewport || file?.viewport == nil else { return }
+  /// Loads the document's viewport and structure.
+  func loadIfNeeded() async {
+    guard let writing else { return }
     await client.loadWritingPaneForItsView(writing.document.file.paneId)
   }
 
@@ -75,12 +74,11 @@ import SwiftUI
 
 private struct WritingPaneLifecycle: ViewModifier {
   let context: WritingPaneContext
-  let loadsOnlyWithoutViewport: Bool
 
   func body(content: Content) -> some View {
     content
       .task(id: context.loadKey) {
-        await context.loadIfNeeded(onlyWithoutViewport: loadsOnlyWithoutViewport)
+        await context.loadIfNeeded()
       }
       .editorDiscardSheet(client: context.client, view: context.file)
   }
@@ -89,11 +87,8 @@ private struct WritingPaneLifecycle: ViewModifier {
 extension View {
   /// Loads the pane's document when it appears or changes and after a reconnect, and asks before a
   /// discard.
-  func writingPaneLifecycle(
-    _ context: WritingPaneContext, loadsOnlyWithoutViewport: Bool = false
-  ) -> some View {
-    modifier(
-      WritingPaneLifecycle(context: context, loadsOnlyWithoutViewport: loadsOnlyWithoutViewport))
+  func writingPaneLifecycle(_ context: WritingPaneContext) -> some View {
+    modifier(WritingPaneLifecycle(context: context))
   }
 }
 

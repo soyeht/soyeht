@@ -189,13 +189,10 @@ fn permission_presentation(
         if item["type"] != "diff" {
             continue;
         }
-        let Some(path) = item["path"].as_str() else {
+        let (Some(path), Some(new_text)) = (item["path"].as_str(), item["newText"].as_str()) else {
+            file_changes.clear();
             preview_omitted = true;
-            continue;
-        };
-        let Some(new_text) = item["newText"].as_str() else {
-            preview_omitted = true;
-            continue;
+            break;
         };
         let (path, new_text) = (
             text_reduction::visible(path),
@@ -277,6 +274,9 @@ fn public_question(
                 _ => true,
             })
             .collect();
+        if public_options.is_empty() {
+            return Err(invalid("it offers only permanent choices"));
+        }
         // Where the title and the reason are: `_meta.permission` for adapters before codex-acp 2,
         // and under the AIR extension's own key, which a client that declares it gets, after.
         let meta = &params["_meta"];

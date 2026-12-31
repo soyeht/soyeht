@@ -204,6 +204,16 @@ private let refusal = ClientFailure.remote(ErrorKind.forbidden_role.rawValue, re
   return client
 }
 
+/// The connection ends in the middle of an answer: the replicas forget what the engine said.
+@MainActor private func losingConnectionClient() -> EngineClient {
+  let client = undecidedClient(failing: .disconnected)
+  client.requestStub = { [unowned client] _, _ in
+    for replica in client.replicas { replica.reset() }
+    throw ClientFailure.disconnected
+  }
+  return client
+}
+
 private func notice(
   _ message: String, reason: String? = nil, about workspaceId: String = "a"
 ) -> ProjectTrustSheetContent {
@@ -312,12 +322,7 @@ private func notice(
 }
 
 @MainActor @Test func aConnectionLostInTheMiddleOfAnAnswerLeavesASheetThatCloses() async {
-  let client = undecidedClient(failing: .disconnected)
-  // What the client does when the connection ends: the replicas forget the engine's answers.
-  client.requestStub = { _, _ in
-    for replica in client.replicas { replica.reset() }
-    throw ClientFailure.disconnected
-  }
+  let client = losingConnectionClient()
 
   #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
 
@@ -479,4 +484,26 @@ private func server(
   #expect(client.projectTrust.notice?.workspaceId == "a")
   client.projectTrust.leave("a")
   #expect(client.projectTrustSheet(selected: "a") == nil)
+}
+
+@MainActor @Test func aReconnectSnapshotClearsTheNoticeWhenTrustChangedOrTheWorkspaceClosed() async
+{
+  let client = losingConnectionClient()
+  #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
+  #expect(client.projectTrust.notice?.workspaceId == "a")
+
+  client.projectTrust.load([entry("a", .undecided)])
+  #expect(client.projectTrust.notice?.workspaceId == "a")
+
+  client.projectTrust.load([entry("a", .trusted)])
+  #expect(client.projectTrust.notice == nil)
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+
+  let refused = undecidedClient(failing: refusal)
+  #expect(await !refused.setProjectTrust(workspaceId: "a", to: .trusted))
+  refused.projectTrust.reset()
+  refused.projectTrust.load([entry("a", .undecided)])
+  #expect(refused.projectTrust.notice?.workspaceId == "a")
+  refused.projectTrust.load([])
+  #expect(refused.projectTrust.notice == nil)
 }
