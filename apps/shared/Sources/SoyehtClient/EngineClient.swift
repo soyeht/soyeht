@@ -449,6 +449,7 @@ public final class EngineClient {
     avatarPackages.settle(in: self, listed: true)
     if route == .local { try await loadLocalServers() }
     try await settleConnection()
+    await reloadSkills()
     if remote.isRemote { await checkLogoutBehaviour() }
     if let error = await applier.value { throw error }
   }

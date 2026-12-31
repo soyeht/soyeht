@@ -60,6 +60,9 @@ extension EngineClient {
     let result = try await request(
       .skillsList, .encoded(SkillsListParams(workspaceId: workspaceId))
     ).decoded(SkillsListResult.self)
+    if let workspaceId, !workspaces.contains(where: { $0.workspaceId == workspaceId }) {
+      return
+    }
     slashSources.skills[workspaceId ?? ""] = result
   }
 
@@ -67,6 +70,7 @@ extension EngineClient {
     let result = try await request(
       .paneCommandsList, .encoded(PaneCommandsListParams(paneId: paneId))
     ).decoded(PaneCommandsListResult.self)
+    guard pane(paneId) != nil else { return }
     slashSources.commands[paneId] = result.items
   }
 
@@ -91,11 +95,22 @@ extension EngineClient {
     await refreshSkills(workspaceId: skill.workspaceId)
   }
 
+  /// After a reconnect: the engine watches the folders for the connection that asked for them.
+  func reloadSkills() async {
+    for key in Array(slashSources.skills.keys) where !Task.isCancelled {
+      await refreshSkills(workspaceId: key.isEmpty ? nil : key)
+    }
+  }
+
   private func refreshSkills(workspaceId: String?) async {
     do {
       try await loadSkills(workspaceId: workspaceId)
+    } catch is CancellationError {
+      // ignored: cancelled reload stops without reporting a failure
     } catch {
-      if !Self.isNotFound(error) {
+      if Self.isNotFound(error) {
+        if let workspaceId { slashSources.forgetWorkspace(workspaceId) }
+      } else {
         settleUnrequested(error, kind: "skills_refresh", key: workspaceId ?? "")
       }
     }
@@ -111,7 +126,12 @@ extension EngineClient {
       }
       for key in keys {
         performUnrequested(kind: "skills_changed", key: key) {
-          try await self.loadSkills(workspaceId: key.isEmpty ? nil : key)
+          do {
+            try await self.loadSkills(workspaceId: key.isEmpty ? nil : key)
+          } catch  where Self.isNotFound(error) {
+            // ignored: closed workspace is dropped instead of surfacing an error
+            self.slashSources.forgetWorkspace(key)
+          }
         }
       }
     case .paneCommandsChanged:
