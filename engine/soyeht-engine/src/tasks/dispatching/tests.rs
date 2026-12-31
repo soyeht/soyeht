@@ -414,3 +414,42 @@ fn reclaiming_the_same_task_still_waits_for_idle_and_restarts_the_pane_session()
         crate::test_paths::remove_after(core, directory);
     }
 }
+
+#[test]
+fn reserving_an_unowned_in_review_task_clears_review_badge() {
+    let (mut core, directory) = core_with_workspace(WORKSPACE);
+    insert_agent_pane(&mut core, &directory, "pane-1", WORKSPACE);
+    let mut task = task_fixture(TaskState::InReview);
+    task.workspace_id = WORKSPACE.into();
+    task.task_id = "A-1".into();
+    task.owner_pane_id = None;
+    task.review_badge = Some(soyeht_protocol::TaskReviewBadge::YourTurn);
+    let preset = TaskExecutor {
+        workspace_default: false,
+        harness: Some("test".into()),
+        model: Some("model".into()),
+        effort: None,
+        permission_mode: None,
+    };
+    StorePort::mutate(&mut core.store, "test", "res-badge", "seed", |change| {
+        change.insert_task(&task)?;
+        let reserved = change.reserve_task(
+            WORKSPACE,
+            "A-1",
+            &preset,
+            &TaskReservation {
+                pane_id: "pane-1",
+                harness: "test",
+                model: "model",
+                started_at: "2026-09-11T00:00:00Z",
+            },
+        )?;
+        assert_eq!(reserved.state, TaskState::InProgress);
+        assert_eq!(reserved.review_badge, None);
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+    let stored = core.store.task(WORKSPACE, "A-1").unwrap().unwrap();
+    assert_eq!(stored.review_badge, None);
+    crate::test_paths::remove_after(core, directory);
+}
