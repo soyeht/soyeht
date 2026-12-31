@@ -19,6 +19,8 @@ import Testing
   #expect(PaneShortcut.focusLeft.keyEquivalent == .leftArrow)
   #expect(PaneShortcut.focusDown.keyEquivalent == .downArrow)
   #expect(PaneShortcut.nextPane.keyEquivalent.character == "}")
+  #expect(PaneShortcut.nextWorkspace.keyEquivalent == .pageDown)
+  #expect(PaneShortcut.previousWorkspace.keyEquivalent == .pageUp)
   #expect(PaneShortcut.modifiers == [.command, .shift])
 }
 

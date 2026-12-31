@@ -75,3 +75,11 @@ key for a split, the focus or closing a pane at all.
   keyboard is a different case); it can move to the table later.
 - A pane key does not act on a pane of the Terminal, Editor or Tasks places: only the Agents place
   shows the arrangement the keys edit.
+
+## Changed since
+
+`nextWorkspace` (`pagedown`, label "Page Down") and `previousWorkspace` (`pageup`, label "Page Up")
+were added to `paneShortcuts`: Command and Shift on the Mac, Control and Shift on Windows and Linux.
+They select the next or previous workspace in the order of the tabs on the top bar, wrapping round
+the ends, through the same path as clicking the tab, and focus its active pane. They do nothing with
+fewer than two workspaces or while a sheet, a question over the window or a menu holds the keys.

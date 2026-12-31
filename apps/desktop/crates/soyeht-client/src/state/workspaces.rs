@@ -308,6 +308,7 @@ impl State {
                 }
             }
             FolderOpening::New { name, path } => {
+                self.expect_workspace(ticket);
                 self.starts.insert(ticket, form.clone());
                 Started {
                     select: None,

@@ -14,6 +14,7 @@ impl Workbench {
             crate::views::menus::control_forgotten(cx);
             self.on_menu_changed(closed, true, cx);
             if self.menus.is_open(&menu) {
+                self.cancel_rename(cx);
                 match &menu {
                     Menu::Harness(pane_id) => self.begin_switch(pane_id, cx),
                     Menu::Race(pane_id) => self.begin_race(pane_id, cx),

@@ -390,6 +390,7 @@ impl State {
         self.pairing.connection_lost();
         self.keep_awake.disconnected();
         self.terminal_messages.disconnected();
+        self.avatar_disconnected();
         effects
     }
 
@@ -540,7 +541,6 @@ impl State {
         }
         let neighbour = self.neighbour_of_a_workspace_gone(&snapshot.workspaces);
         self.workspaces = snapshot.workspaces;
-        self.close_avatar_settings_if_missing();
         let open = |ws: &str| self.workspaces.iter().any(|w| w.workspace_id == ws);
         self.race_closing.retain(|(ws, _), _| open(ws));
         self.confirmed_layouts.retain(|ws, _| open(ws));
@@ -573,6 +573,7 @@ impl State {
         let offered = offers(&snapshot.capabilities, EngineCapability::TerminalMessages);
         self.terminal_messages.adopt(offered);
         self.avatars.note_capabilities(&snapshot.capabilities);
+        effects.extend(self.adopt_avatar_settings());
         effects.extend(self.adopt_agents(&snapshot.requests));
         effects.extend(self.adopt_pairing(
             &snapshot.capabilities,

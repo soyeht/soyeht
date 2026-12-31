@@ -120,9 +120,7 @@ struct WorkspaceWindow: View {
       navigation.toggleAppBar()
     }
     .onReceive(NotificationCenter.default.publisher(for: .selectSoyehtWorkspaceView)) { note in
-      if let destination = note.object as? WorkspaceDestination {
-        selectDestination(destination)
-      }
+      if let destination = note.object as? WorkspaceDestination { selectDestination(destination) }
     }
     .onReceive(NotificationCenter.default.publisher(for: .showSoyehtEditorPalette)) { note in
       showPalette(note.object as? EditorPaletteMode ?? .commands)
@@ -202,6 +200,9 @@ struct WorkspaceWindow: View {
         facts: paneFacts, onNew: presentNewPane, onSplit: { presentSplit($0, $1, on: contentSize) },
         onClose: askToClosePane)
     )
+    .onReceive(NotificationCenter.default.publisher(for: .stepSoyehtWorkspace)) { note in
+      if let by = note.object as? Int { stepWorkspace(by) }
+    }
   }
 
   private var appRail: some View {
@@ -286,6 +287,13 @@ struct WorkspaceWindow: View {
     dropNewPane(choosing: client.paneToReturnTo(in: workspaceId)?.paneId)
     client.selectWorkspace(workspaceId)
   }
+  private func stepWorkspace(_ by: Int) {
+    guard menu.allows(by > 0 ? .nextWorkspace : .previousWorkspace) else { return }
+    let ids = client.workspaces.map(\.workspaceId)
+    guard ids.count > 1 else { return }
+    let current = selectedTaskWorkspaceId.flatMap { ids.firstIndex(of: $0) } ?? 0
+    selectWorkspace(ids[((current + by) % ids.count + ids.count) % ids.count])
+  }
   /// The close of a pane that waits for its answer. What asks is `PaneClosePolicy`, shared with
   /// the iPhone: a process asks, a document only while it holds unsaved changes.
   private var pendingPaneClose: PendingClose? {
@@ -340,9 +348,7 @@ struct WorkspaceWindow: View {
       if let paneId { menu.paneGone(paneId) }
     }
   }
-  private func showTasks() {
-    selectDestination(.tasks)
-  }
+  private func showTasks() { selectDestination(.tasks) }
   private func beginPairing() {
     client.beginPairing()
     showPairing = true
@@ -357,6 +363,7 @@ struct WorkspaceWindow: View {
     facts.revokingDevice = deviceToRevoke != nil
     if case .answers = machines.engineInView { facts.engineAnswers = true }
     facts.hasPanes = selectedTaskWorkspaceId.map { !client.panes(in: $0).isEmpty } ?? false
+    facts.workspaceCount = client.workspaces.count
     if selectedOutline?.workspaceId == selectedTaskWorkspaceId {
       facts.selectedPaneId = client.selectedPaneId
     }
@@ -508,9 +515,7 @@ struct WorkspaceWindow: View {
   }
   private var webPaneKeys: [WebPaneKey] {
     let needed = neededWebSessions
-    return client.panes(mode: .web).map {
-      WebPaneKey($0, needsSession: needed.contains($0.paneId))
-    }
+    return client.panes(mode: .web).map { WebPaneKey($0, needsSession: needed.contains($0.paneId)) }
   }
 
   private var neededWebSessions: Set<String> {
@@ -736,8 +741,7 @@ struct AgentAttentionBadge: View {
     Text(count, format: .number)
       .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
       .foregroundStyle(MacTheme.ink)
-      .padding(.horizontal, MacTheme.Space.x6)
-      .padding(.vertical, MacTheme.Space.x2)
+      .padding(.horizontal, MacTheme.Space.x6).padding(.vertical, MacTheme.Space.x2)
       .background(MacTheme.warning, in: Capsule())
       .accessibilityLabel(label ?? AgentAttentionPolicy.waitingLabel(count: count))
   }
@@ -745,8 +749,7 @@ struct AgentAttentionBadge: View {
 
 struct AgentWorkingDot: View {
   var body: some View {
-    Circle().fill(MacTheme.accent)
-      .frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
+    Circle().fill(MacTheme.accent).frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
       .accessibilityLabel("Agents working")
   }
 }
@@ -757,11 +760,9 @@ private struct EmptyWorkspaceView: View {
 
   var body: some View {
     VStack(spacing: MacTheme.Space.x18) {
-      Image(systemName: icon)
-        .font(.system(size: 42, weight: .light))
+      Image(systemName: icon).font(.system(size: 42, weight: .light))
         .foregroundStyle(MacTheme.secondary)
-      Text(title)
-        .font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
+      Text(title).font(MacTheme.chrome(MacTheme.TypeScale.heading, weight: .bold))
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
   }

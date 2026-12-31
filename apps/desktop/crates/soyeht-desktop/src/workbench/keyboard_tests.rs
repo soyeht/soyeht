@@ -7,8 +7,7 @@ use super::{
     machines::{self, testing},
 };
 use crate::{
-    composer_field::ComposerField, destination::Destination, open_menu::Menu, pairing_ui,
-    prefs::Section, rename::RenameTarget,
+    destination::Destination, open_menu::Menu, pairing_ui, prefs::Section, rename::RenameTarget,
 };
 use gpui::{
     Context, Entity, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
@@ -78,7 +77,7 @@ impl<'a> Person<'a> {
         self.window.run_until_parked();
     }
 
-    fn presses(&mut self, action: impl gpui::Action) {
+    pub(super) fn presses(&mut self, action: impl gpui::Action) {
         self.window.dispatch_action(action);
         self.window.run_until_parked();
     }
@@ -175,15 +174,16 @@ pub(super) fn composer(this: &mut Workbench, cx: &mut Context<Workbench>) -> Foc
 }
 
 /// The field for the code of the pairing request `id`.
-fn code(id: &str) -> impl FnOnce(&mut Workbench, &mut Context<Workbench>) -> FocusHandle {
+pub(super) fn code(
+    id: &str,
+) -> impl FnOnce(&mut Workbench, &mut Context<Workbench>) -> FocusHandle {
     move |this, cx| {
-        let palette = this.theme.palette();
-        let field: Entity<ComposerField> = this.pairing_ui.code_field(id, palette, cx);
-        field.focus_handle(cx)
+        let colors = this.theme.palette();
+        this.pairing_ui.code_field(id, colors, cx).focus_handle(cx)
     }
 }
 
-fn a_phone_asks(id: &str) -> Event {
+pub(super) fn a_phone_asks(id: &str) -> Event {
     Event::Notification {
         name: EventName::DevicePairRequested,
         params: serde_json::json!({
