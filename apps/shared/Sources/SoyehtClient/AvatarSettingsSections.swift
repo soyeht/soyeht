@@ -201,18 +201,16 @@ struct AvatarUploadForm: View {
     }
     .settingsCard(style: style)
     .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.image]) { result in
-      if case .success(let url) = result { Task { await intake.choose(contentsOf: url) } }
+      Task { await intake.choose(result) }
     }
     #if os(iOS)
       .onChange(of: photo) { _, item in
         guard let item else { return }
         Task {
           do {
-            if let data = try await item.loadTransferable(type: Data.self) {
-              await intake.choose(data: data)
-            }
+            await intake.choose(photo: try await item.loadTransferable(type: Data.self))
           } catch {
-            if !intake.isWorking { intake.fail("That photo could not be read.") }
+            intake.fail("That photo could not be read.")
           }
           photo = nil
         }

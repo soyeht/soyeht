@@ -223,3 +223,29 @@ private let twoWorkspaces = [
   let fifth = throttle.recordChange(at: start + .milliseconds(600))
   #expect(fifth == .sendNow)
 }
+
+@Test func unmountedWebViewUsesViewportOrDefaultSize() {
+  let fallback = WebSessionLifecycle.unmountedSize(for: nil)
+  #expect(fallback.width == 1_280 && fallback.height == 720)
+  let zero = WebSessionLifecycle.unmountedSize(
+    for: WebViewport(width: 0, height: 0, preset: .responsive, zoomPercent: 100))
+  #expect(zero.width == 1_280 && zero.height == 720)
+  let mobile = WebSessionLifecycle.unmountedSize(
+    for: WebViewport(width: 375, height: 667, preset: .iphone_se, zoomPercent: 100))
+  #expect(mobile.width == 375 && mobile.height == 667)
+}
+
+@Test func pageStaysOnScreenWhileAnotherWindowStillShowsIt() {
+  var visibility = WebPageVisibility<Int>()
+  #expect(!visibility.isOnScreen)
+  let shownFirst = visibility.setVisible(true, for: 1)
+  #expect(!shownFirst && visibility.isOnScreen)
+  let shownSecond = visibility.setVisible(true, for: 2)
+  #expect(!shownSecond && visibility.isOnScreen)
+  let hidFirst = visibility.setVisible(false, for: 1)
+  #expect(!hidFirst && visibility.isOnScreen)
+  let hidSecond = visibility.setVisible(false, for: 2)
+  #expect(hidSecond && !visibility.isOnScreen)
+  let hidAgain = visibility.setVisible(false, for: 2)
+  #expect(!hidAgain)
+}
