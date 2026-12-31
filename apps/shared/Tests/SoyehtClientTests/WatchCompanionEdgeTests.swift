@@ -62,8 +62,9 @@ import os
   dropped.phone.isReachable = true
   dropped.phone.onReachabilityChange?()
   heldDrop?.resume()
-  try await dropped.eventually { dropped.model.connection == .ready }
-  #expect(dropped.phone.sent.contains(.bye))
+  try await dropped.eventually {
+    dropped.model.connection == .ready && dropped.phone.sent.contains(.bye)
+  }
 }
 
 @MainActor @Test func concurrentFaceTransfersDoNotPruneEachOthersStagingFolder() async throws {
