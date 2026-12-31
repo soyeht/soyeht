@@ -378,8 +378,24 @@ impl Set {
             return Err(NotAdded::SameEngine(removal));
         }
         let kept = registry.add(record.clone());
+        let displaced: Vec<MachineId> = match (kept, &record.route) {
+            (true, Route::Paired { credential }) => registry
+                .saved()
+                .filter(|other| {
+                    other.id != record.id
+                        && other.engine_id.as_deref() == Some(credential.engine_id())
+                })
+                .map(|other| other.id.clone())
+                .collect(),
+            _ => Vec::new(),
+        };
         drop(registry);
         if kept {
+            let mut holders = lock(&self.shared.holders);
+            for id in &displaced {
+                holders.hold(id, Held::SameEngine);
+            }
+            drop(holders);
             self.start(&record);
             Ok(record.id)
         } else {

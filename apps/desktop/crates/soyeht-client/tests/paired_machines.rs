@@ -39,9 +39,12 @@ fn connected(session: &Session, id: &MachineId) {
     wait_for(&session.events(id), |e| matches!(e, Event::Connected(_)));
 }
 
-/// The `ssh` machine greets with `engine_id` and is closed before it is told anything.
-fn ssh_is_closed_as_the_same_engine(session: &Session, ssh: &MachineId, engine_id: &str) {
-    let mut route = FakeEngine::greeting(session.pipes[0].open(), engine_id);
+/// The `route` of the `ssh` machine is closed by the client, which holds the machine.
+fn is_held_as_the_same_engine(
+    session: &Session,
+    ssh: &MachineId,
+    mut route: FakeEngine<fake_ssh::Duplex>,
+) {
     assert!(
         read_json::<serde_json::Value>(&mut route.0)
             .unwrap()
@@ -51,6 +54,12 @@ fn ssh_is_closed_as_the_same_engine(session: &Session, ssh: &MachineId, engine_i
     wait_for(&session.events(ssh), |e| {
         matches!(e, Event::Held(Held::SameEngine))
     });
+}
+
+/// The `ssh` machine greets with `engine_id` and is closed before it is told anything.
+fn ssh_is_closed_as_the_same_engine(session: &Session, ssh: &MachineId, engine_id: &str) {
+    let route = FakeEngine::greeting(session.pipes[0].open(), engine_id);
+    is_held_as_the_same_engine(session, ssh, route);
 }
 
 #[test]
@@ -71,15 +80,7 @@ fn a_paired_route_wins_over_an_ssh_route_to_the_same_engine_whichever_came_first
         )
         .unwrap();
     connected(&first, &paired);
-    assert!(
-        read_json::<serde_json::Value>(&mut route.0)
-            .unwrap()
-            .is_none()
-    );
-    drop(route);
-    wait_for(&first.events(&ssh), |e| {
-        matches!(e, Event::Held(Held::SameEngine))
-    });
+    is_held_as_the_same_engine(&first, &ssh, route);
     first.finish();
 
     // The paired route is first: the ssh route that answers with its engine is closed.
@@ -97,6 +98,20 @@ fn a_paired_route_wins_over_an_ssh_route_to_the_same_engine_whichever_came_first
     let ssh = second.add("a-box");
     ssh_is_closed_as_the_same_engine(&second, &ssh, "mac");
     second.finish();
+}
+
+#[test]
+fn adding_an_unreachable_paired_route_displaces_an_ssh_route_to_the_same_engine_at_once() {
+    let mut session = session("paired-dead-over-ssh", &["a-box"]);
+    let ssh = session.add("a-box");
+    let mut route = FakeEngine::greeting(session.pipes[0].open(), "mac");
+    route.handshake();
+    connected(&session, &ssh);
+    let paired = session.add_paired("mac", dead_credential("mac"));
+    is_held_as_the_same_engine(&session, &ssh, route);
+    assert!(session.set.computers(&ssh).source.is_none());
+    assert!(session.set.computers(&paired).source.is_some());
+    session.finish();
 }
 
 #[test]

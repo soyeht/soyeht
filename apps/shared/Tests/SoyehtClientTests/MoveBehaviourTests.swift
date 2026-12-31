@@ -99,6 +99,10 @@ struct MoveBehaviourTests {
     #expect(outcome["at"].string == "copying")
     let tries = calls(rig, containing: "target move.part.put transcript 0")
     #expect(tries == Int(ClientPolicy.movePartRetries) + 1)
+    // Between them it left the connection the time to come back, without pausing after the last.
+    let expected =
+      UInt64((1 << ClientPolicy.movePartRetries) - 1) * UInt64(ClientPolicy.reconnectDelayMs)
+    #expect(rig.world.clock.withLock { $0 } == expected)
   }
 
   @Test("each end is told who the other is and what the person chose")
@@ -140,13 +144,23 @@ struct MoveBehaviourTests {
     let phases = reports.compactMap { report -> MovePhase? in
       if case .phase(let phase) = report { phase } else { nil }
     }
-    #expect(phases == [.stopping, .packing, .sending, .unpacking, .starting])
+    #expect(phases == [.packing, .sending, .unpacking, .starting])
     let last = reports.reversed().compactMap { report -> (UInt64, UInt64)? in
       if case .sent(let done, let total) = report { (done, total) } else { nil }
     }.first
     #expect(last.map { $0.0 >= $0.1 } == true)
     #expect(reports.contains(.unreachable(.source)))
     #expect(reports.contains(.reached(.source)))
+    // When the person asks to stop a running turn, stopping is reported first.
+    let (stoppingRig, stoppingScenario) = try makeRig()
+    let stoppingTold = Told()
+    var choice = moveChoice(stoppingScenario)
+    choice.stopTurn = true
+    _ = await moveCarrier(stoppingRig, report: stoppingTold.callback).run(MoveControl(), choice)
+    let stoppingPhases = stoppingTold.reports.withLock { $0 }.compactMap { report -> MovePhase? in
+      if case .phase(let phase) = report { phase } else { nil }
+    }
+    #expect(stoppingPhases == [.stopping, .packing, .sending, .unpacking, .starting])
   }
 
   @Test("the person is told what a cancel waits for, at each busy answer, and when it is over")

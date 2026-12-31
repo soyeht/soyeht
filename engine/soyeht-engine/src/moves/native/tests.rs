@@ -335,3 +335,67 @@ fn only_the_same_version_of_the_harness_reads_what_another_wrote() {
     assert!(!same_version("1.2.3", "1.2.4"));
     assert!(!same_version("", ""));
 }
+
+#[test]
+fn settle_updates_pane_arrival_continuation_to_package_when_native_session_is_lost() {
+    use crate::{
+        agents::state::MovedSession,
+        moves::prepare::row_of_a_test,
+        test_panes::{core_with_agent, handshaken_connection, notifications},
+    };
+    use soyeht_protocol::{MoveContinuation, MovePeer, MoveSide, MoveState, PaneArrival};
+    use soyeht_store::moves::{self, MoveRow};
+
+    let (mut core, directory) = core_with_agent(&[]);
+    let (_connection, mut received) = handshaken_connection(&mut core);
+    let peer = MovePeer {
+        engine_id: "other".into(),
+        name: "Studio".into(),
+    };
+    let row = MoveRow {
+        side: MoveSide::Target,
+        state: MoveState::Started,
+        commit_seq: Some(1),
+        ..row_of_a_test(&core, "m1", "agent", peer.clone()).unwrap()
+    };
+    crate::moves::stage::save_engine_row(&mut core, &row, serde_json::json!({}), Vec::new())
+        .unwrap();
+    let mut saved = core.pane("agent").unwrap().stored.clone();
+    saved.pane.arrival = Some(PaneArrival {
+        move_id: "m1".into(),
+        peer,
+        at: None,
+        continuation: MoveContinuation::Native,
+        warnings: None,
+    });
+    let mut state = core.agent_state("agent").unwrap();
+    state.session_id = Some("fresh-session".into());
+    state.moved_session = Some(MovedSession {
+        move_id: "m1".into(),
+        session_id: "placed-session".into(),
+    });
+    core.commit_agent(
+        saved,
+        state,
+        Default::default(),
+        None,
+        serde_json::json!({}),
+    )
+    .unwrap();
+    let _ = notifications(&mut received);
+
+    super::settle::settle(&mut core).unwrap();
+
+    let arrival = core
+        .pane("agent")
+        .unwrap()
+        .stored
+        .pane
+        .arrival
+        .as_ref()
+        .unwrap();
+    assert_eq!(arrival.continuation, MoveContinuation::Package);
+    let row = moves::get(&core.store, "m1").unwrap().unwrap();
+    assert_eq!(row.reason.as_deref(), Some(super::reason::LOST));
+    crate::test_paths::remove_after(core, directory);
+}
