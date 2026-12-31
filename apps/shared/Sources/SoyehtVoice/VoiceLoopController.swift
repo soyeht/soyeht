@@ -98,6 +98,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   @ObservationIgnored private var recognizer: (any SpeechRecognizing)?
   @ObservationIgnored private var recognition = 0
   @ObservationIgnored private var lastPartial = ""
+  @ObservationIgnored private var recognizerFailedInTurn = false
   @ObservationIgnored private var endOfTurnCheck: Task<Void, Never>?
 
   @ObservationIgnored private var replies: ReplyFeed
@@ -278,6 +279,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     endOfTurnCheck?.cancel()
     endOfTurnCheck = nil
     cancelRecognition()
+    recognizerFailedInTurn = false
     dropReplies()
     partialTranscript = ""
     inputLevel = 0
@@ -352,8 +354,9 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   /// Microphone samples, 16 kHz mono, in order: framed and read off the main actor, then given
   /// to the turn machine.
   func feed(_ samples: [Float]) async {
+    let token = startToken
     let result = await frontEnd.process(samples)
-    guard phase != .off else { return }
+    guard !Task.isCancelled, listens, phase != .off, token == startToken else { return }
     if let reason = result.failure { failure = reason }
     for frame in result.frames {
       clock = frame.at
@@ -406,9 +409,14 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   private func beginRecognition(from milliseconds: Int, probe: Bool) {
     cancelRecognition()
     lastPartial = ""
-    if !probe {
-      partialTranscript = ""
-      failure = nil
+    if probe {
+      recognizerFailedInTurn = false
+    } else {
+      partialTranscript = machine.carriedText
+      if phase == .waiting {
+        failure = nil
+        recognizerFailedInTurn = false
+      }
     }
     let id = recognition
     let recognizer = makeRecognizer()
@@ -449,25 +457,26 @@ public enum VoiceLoopError: LocalizedError, Equatable {
     case .final(let text): hear(text, final: true)
     case .failed(let reason):
       failure = reason
-      hear(lastPartial, final: true)
+      if recognizerFailedInTurn, machine.phase == .hearing || machine.phase == .deciding {
+        cancelRecognition()
+        return
+      }
+      recognizerFailedInTurn = true
+      hear(lastPartial, final: true, failed: true)
     }
   }
 
   /// What the recognizer heard. While it listens to someone talking over the avatar, that is mostly
   /// the avatar's own voice, so it is shown only once it has taken the turn.
-  private func hear(_ text: String, final: Bool) {
+  private func hear(_ text: String, final: Bool, failed: Bool = false) {
     lastPartial = text
-    if final {
-      recognizer?.cancel()
-      recognizer = nil
-      recognition += 1
-    }
+    if final { cancelRecognition() }
     let probing = machine.phase == .probing || machine.phase == .probingWait
-    if !probing { partialTranscript = text }
+    if !probing { partialTranscript = machine.joinedTranscript(text) }
     send(.transcript(text, final: final))
     if probing, machine.phase == .hearing {
-      partialTranscript = text
-      failure = nil
+      partialTranscript = machine.carriedText.isEmpty ? text : machine.carriedText
+      if !failed { failure = nil }
     }
   }
 
