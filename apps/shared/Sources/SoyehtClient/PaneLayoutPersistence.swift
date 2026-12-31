@@ -77,6 +77,9 @@ public struct PaneLayoutState: Equatable, Sendable {
     livePanes: [Source], sizing: PaneLayoutSizingPolicy
   ) throws -> [String] {
     tree = tree?.adoptingLiveEditor(livePanes)
+    if let current = tree {
+      tree = PaneBoardPolicy.visibleTree(current, livePaneIds: Set(livePanes.map(\.paneId)))
+    }
     var present = Set(tree?.paneIdsInCanonicalOrder ?? [])
     var inserted: [String] = []
     for pane in livePanes where !present.contains(pane.paneId) {
