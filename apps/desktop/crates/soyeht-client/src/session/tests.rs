@@ -62,6 +62,7 @@ fn plain_answer(id: u64, result: Value) -> Vec<u8> {
 fn router_of(rpc: Arc<Rpc>, events: async_channel::Sender<Event>, moves: Arc<Inbox>) -> Router {
     Router {
         accepted: Arc::new(AtomicBool::new(true)),
+        early_commands: Arc::new(Mutex::new(None)),
         rpc,
         assembly: Arc::new(Mutex::new(SnapshotAssembler::default())),
         cursor: Arc::new(AtomicU64::new(0)),
@@ -242,5 +243,90 @@ fn a_snapshot_is_waited_for_while_its_parts_arrive_and_other_requests_keep_their
     for (request, parts) in [(&snapshot, 1), (&other, 5)] {
         let (late, lost) = call_answered_in_parts(request, parts, false);
         assert!(matches!(late, Err(Error::Timeout(_))) && lost, "{late:?}");
+    }
+}
+
+/// A window that hosts web panes and has none open.
+struct NoPages;
+
+impl crate::web_host::Pages for NoPages {
+    fn page(&self, _: &str) -> Option<Arc<dyn crate::web_host::Page>> {
+        None
+    }
+}
+
+#[test]
+fn a_web_command_right_after_welcome_is_served_only_once_accepted() {
+    for accept in [true, false] {
+        let (client, mut peer) = soyeht_platform::local::pair().unwrap();
+        let peer_task = std::thread::spawn(move || {
+            let greeting = serde_json::json!({
+                "jsonrpc": "2.0",
+                "method": "auth.challenge",
+                "params": {"nonce": "AAAA", "engineId": "e1"},
+            });
+            write_json(&mut peer, &greeting).unwrap();
+            let hello: Value = soyeht_protocol::frame::read_json(&mut peer)
+                .unwrap()
+                .unwrap();
+            let welcome = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": hello["id"],
+                "result": {
+                    "engineVersion": "0",
+                    "protocolVersion": 1,
+                    "connectionId": "c1",
+                    "role": "human_local",
+                    "capabilities": [],
+                    "dbId": "db",
+                }
+            });
+            let command = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": method::WEB_COMMAND,
+                "params": {
+                    "paneId": "p1",
+                    "command": "snapshot",
+                    "args": {},
+                    "timeoutMs": 1000,
+                    "operationKey": "op-1",
+                }
+            });
+            write_json(&mut peer, &welcome).unwrap();
+            write_json(&mut peer, &command).unwrap();
+            let sync: Value = soyeht_protocol::frame::read_json(&mut peer)
+                .unwrap()
+                .unwrap();
+            let sync_reply = serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": sync["id"],
+                "result": {"avatars": [], "bindings": []},
+            });
+            write_json(&mut peer, &sync_reply).unwrap();
+            soyeht_protocol::frame::read_json::<Value>(&mut peer).unwrap()
+        });
+        let (events, _inbox) = async_channel::unbounded();
+        let link = crate::transport::link(client).unwrap();
+        let host = Arc::new(Host::new(Arc::new(NoPages)));
+        let session = Session::open(link, events, Some(host), Arc::default()).unwrap();
+        let welcome = session
+            .hello(handshake::hello("desktop", "0.1.0", None))
+            .unwrap();
+        // Ensure the reader has already processed the `web.command` queued behind `welcome`.
+        session
+            .rpc
+            .call(&Request::AvatarList(AvatarListParams {}))
+            .unwrap();
+        if accept {
+            session.accept(&welcome, "desktop");
+        } else {
+            session.rpc.close();
+        }
+        let reply = peer_task.join().unwrap();
+        session.rpc.close();
+        let _ = session.wait();
+        let expected = accept.then_some(99);
+        assert_eq!(reply.and_then(|msg| msg["id"].as_u64()), expected);
     }
 }
