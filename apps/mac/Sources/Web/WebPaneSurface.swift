@@ -709,18 +709,32 @@ private struct WebObservationPanel: View {
 }
 
 private struct HostedWebView: NSViewRepresentable {
+  final class Coordinator {
+    weak var session: MacWebSession?
+  }
+
   let session: MacWebSession
   let url: String?
   let isVisible: Bool
 
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
   func makeNSView(context: Context) -> WKWebView {
-    session.webView
+    context.coordinator.session = session
+    return session.webView
   }
 
   func updateNSView(_ webView: WKWebView, context: Context) {
-    session.onScreen = isVisible
-    // What is typed after the tab changes must not reach the page left behind.
-    if !isVisible { WebPagePersonInput.releaseKeyboard(of: webView) }
+    let id = ObjectIdentifier(context.coordinator)
+    if context.coordinator.session !== session {
+      context.coordinator.session?.setSurfaceVisible(false, id: id)
+      context.coordinator.session = session
+    }
+    session.setSurfaceVisible(isVisible, id: id)
     session.loadIfNeeded(url)
+  }
+
+  static func dismantleNSView(_ webView: WKWebView, coordinator: Coordinator) {
+    coordinator.session?.setSurfaceVisible(false, id: ObjectIdentifier(coordinator))
   }
 }

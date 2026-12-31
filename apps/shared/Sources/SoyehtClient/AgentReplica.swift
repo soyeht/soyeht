@@ -552,9 +552,13 @@ extension EngineClient {
     performBackground(.customHarnesses) { try await self.loadCustomHarnesses() }
   }
 
-  private func refreshAfterCustomHarnessMutation() async throws {
-    try await loadCustomHarnesses()
-    try await loadHarnesses(rescan: true)
+  private func refreshAfterCustomHarnessMutation() async {
+    do { try await loadCustomHarnesses() } catch {
+      settleUnrequested(error, kind: "custom_harnesses_refresh", key: "custom")
+    }
+    do { try await loadHarnesses(rescan: true) } catch {
+      settleUnrequested(error, kind: "harnesses_refresh", key: "harnesses")
+    }
   }
 
   public func createCustomHarness(_ harness: HarnessLaunch) async throws -> HarnessLaunch {
@@ -562,7 +566,7 @@ extension EngineClient {
       .harnessCustomCreate,
       HarnessCustomCreateParams(harness: harness, idempotencyKey: UUID().uuidString)
     ).decoded(HarnessCustomMutationResult.self)
-    try await refreshAfterCustomHarnessMutation()
+    await refreshAfterCustomHarnessMutation()
     return result.harness
   }
 
@@ -571,7 +575,7 @@ extension EngineClient {
       .harnessCustomUpdate,
       HarnessCustomUpdateParams(harness: harness, idempotencyKey: UUID().uuidString)
     ).decoded(HarnessCustomMutationResult.self)
-    try await refreshAfterCustomHarnessMutation()
+    await refreshAfterCustomHarnessMutation()
     return result.harness
   }
 
@@ -580,7 +584,7 @@ extension EngineClient {
       .harnessCustomRemove,
       HarnessCustomRemoveParams(harnessId: harnessId, idempotencyKey: UUID().uuidString)
     ).decoded(HarnessCustomRemoveResult.self)
-    try await refreshAfterCustomHarnessMutation()
+    await refreshAfterCustomHarnessMutation()
   }
 
   public func refreshCatalogue(harness: String, paneId: String? = nil) {
@@ -759,18 +763,20 @@ extension EngineClient {
     let prompt = agentPanes[paneId]?.queue.first { $0.promptId == promptId }
     let sent = drafts.sentFiles(with: promptId, in: paneId)
     perform {
-      try await self.takeOutQueuedPrompt(paneId, promptId: promptId)
+      guard try await self.takeOutQueuedPrompt(paneId, promptId: promptId) else { return }
       // Another agent's message is not the person's to edit.
       guard let prompt, prompt.agentMessage == nil, self.agentPanes[paneId] != nil else { return }
       self.drafts.takeBack(prompt.text, with: sent, for: paneId, client: self)
     }
   }
 
-  func takeOutQueuedPrompt(_ paneId: String, promptId: String) async throws {
-    _ = try await mutation(
+  @discardableResult
+  func takeOutQueuedPrompt(_ paneId: String, promptId: String) async throws -> Bool {
+    let result = try await mutation(
       .paneQueueRemove,
       PaneQueueRemoveParams(
         paneId: paneId, promptId: promptId, idempotencyKey: UUID().uuidString))
+    return result["removed"] == .bool(true)
   }
 
   public func resumeAgentQueue(_ paneId: String) {

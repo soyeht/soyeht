@@ -78,6 +78,7 @@ import Testing
 
 @MainActor @Test func preferencesVariantsAndBeatsKeepLoadedStructureAndLimitFlag() async throws {
   let (client, document) = loadedWritingClient(kind: .screenplay)
+  client.connected = true
   let fileId = document.file.fileId
   client.writingDocuments[fileId]?.isPastLimits = true
 
@@ -116,15 +117,11 @@ import Testing
   #expect(client.writingDocuments[fileId]?.isPastLimits == true)
   #expect(client.writingPaneLoad(document.file.paneId) == .ready)
 
-  await #expect(throws: ClientFailure.self) {
-    _ = try await client.selectWritingVariant(fileId: fileId, lineId: "l1", variantId: "v2")
-  }
+  _ = try await client.selectWritingVariant(fileId: fileId, lineId: "l1", variantId: "v2")
   #expect(client.writingDocuments[fileId]?.structure != nil)
 
-  await #expect(throws: ClientFailure.self) {
-    _ = try await client.putWritingBeat(
-      fileId: fileId, title: "Hook", body: "", category: .story, order: 0)
-  }
+  _ = try await client.putWritingBeat(
+    fileId: fileId, title: "Hook", body: "", category: .story, order: 0)
   #expect(client.writingDocuments[fileId]?.structure != nil)
 }
 
@@ -251,6 +248,57 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
   gate?.resume(returning: try .encoded(newerStructure))
   _ = try await inFlight.value
   #expect(client.writingDocuments[fileId] == nil)
+}
+
+@MainActor @Test func stalePreferenceReplyNeverRevertsNewerFileOrSidecarRevision() async throws {
+  let (client, original) = loadedWritingClient(kind: .text)
+  let fileId = original.file.fileId
+  var gate: CheckedContinuation<JsonValue, Error>?
+  client.requestStub = { method, _ in
+    guard method == .writingPreferencesSet else { throw ClientFailure.invalidFrame }
+    return try await withCheckedThrowingContinuation { gate = $0 }
+  }
+
+  let prefTask = Task { try await client.setWritingPreferences(fileId: fileId, font: .sans) }
+  while gate == nil { await Task.yield() }
+
+  var newerSidecar = original
+  newerSidecar.sidecarRevision = "2"
+  newerSidecar.focusMode = true
+  client.acceptWritingStructure(writingStructure(newerSidecar))
+
+  var staleSidecar = original
+  staleSidecar.sidecarRevision = "1"
+  staleSidecar.font = .sans
+  staleSidecar.focusMode = false
+  gate?.resume(returning: try .encoded(WritingPreferencesResult(document: staleSidecar)))
+  _ = try await prefTask.value
+
+  let afterSidecar = try #require(client.writingDocuments[fileId]?.document)
+  #expect(afterSidecar.sidecarRevision == "2")
+  #expect(afterSidecar.focusMode == true)
+
+  gate = nil
+  let secondTask = Task { try await client.setWritingPreferences(fileId: fileId, fullWidth: true) }
+  while gate == nil { await Task.yield() }
+
+  try client.applyWritingEvent(
+    .encoded(
+      WritingChangedEvent(
+        eventId: "ev-rev", at: "", fileId: fileId, paneId: original.file.paneId,
+        revision: "2", sidecarRevision: "3")))
+
+  var staleFile = original
+  staleFile.file.revision = "1"
+  staleFile.sidecarRevision = "4"
+  staleFile.fullWidth = true
+  gate?.resume(returning: try .encoded(WritingPreferencesResult(document: staleFile)))
+  _ = try await secondTask.value
+
+  let afterFile = try #require(client.writingDocuments[fileId]?.document)
+  #expect(afterFile.file.revision == "2")
+  #expect(afterFile.sidecarRevision == "3")
+  #expect(afterFile.fullWidth == false)
 }
 
 #if os(macOS)
