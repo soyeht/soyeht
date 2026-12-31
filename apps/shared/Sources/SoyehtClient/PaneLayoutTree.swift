@@ -374,7 +374,7 @@ public struct PaneLayoutSizingPolicy: Equatable, Sendable {
 
   func companionContentSize(
     for split: PaneLayoutSplit, viewport: PaneLayoutSize
-  ) throws -> PaneLayoutSize? {
+  ) throws -> (size: PaneLayoutSize, axis: PaneLayoutAxis?)? {
     guard split.companion != nil, split.children.count == 2,
       split.children.allSatisfy({
         if case .leaf = $0.tree { return true }
@@ -388,17 +388,24 @@ public struct PaneLayoutSizingPolicy: Equatable, Sendable {
     let belowHeight = childSizes.reduce(0) { $0 + $1.height } + gaps.vertical
 
     if viewport.width >= sideWidth {
-      return PaneLayoutSize(
-        width: viewport.width, height: max(viewport.height, maximumHeight))
+      return (
+        PaneLayoutSize(width: viewport.width, height: max(viewport.height, maximumHeight)),
+        .horizontal
+      )
     }
     if viewport.height >= belowHeight {
-      return PaneLayoutSize(
-        width: max(viewport.width, maximumWidth), height: viewport.height)
+      return (
+        PaneLayoutSize(width: max(viewport.width, maximumWidth), height: viewport.height),
+        .vertical
+      )
     }
-    return PaneLayoutSize(
-      width: max(viewport.width, maximumWidth),
-      height: max(
-        viewport.height, maximumHeight + PaneLayoutContentMetrics.companionTabStripHeight))
+    return (
+      PaneLayoutSize(
+        width: max(viewport.width, maximumWidth),
+        height: max(
+          viewport.height, maximumHeight + PaneLayoutContentMetrics.companionTabStripHeight)),
+      nil
+    )
   }
 }
 
