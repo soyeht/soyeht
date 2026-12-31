@@ -96,6 +96,11 @@ public struct EditorProjectTree: Equatable, Sendable {
     children[Self.parent(of: path)]?.first { $0.path == path }
   }
 
+  /// Whether a listing for `directory` still belongs in the tree.
+  func wants(_ directory: String) -> Bool {
+    directory == Self.root || (expanded.contains(directory) && isReachable(directory))
+  }
+
   /// Stores one folder listing. Entries that disappeared take their expanded
   /// descendants and the selection with them.
   public mutating func apply(_ listing: ProjectTreeListResult) {
