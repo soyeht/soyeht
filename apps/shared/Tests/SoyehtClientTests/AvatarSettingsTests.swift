@@ -71,7 +71,27 @@ private func binding(
   var refuseRename: ClientFailure?
   var refuseCreate: ClientFailure?
   var holdCreate: (() async -> Void)?
+  var holdAssign: (() async -> Void)?
   var listed: AvatarListResult?
+}
+
+@MainActor private final class Gate {
+  private var entered = false
+  private var onEnter: CheckedContinuation<Void, Never>?
+  private var release: CheckedContinuation<Void, Never>?
+
+  func hold() async {
+    entered = true
+    onEnter?.resume()
+    onEnter = nil
+    await withCheckedContinuation { release = $0 }
+  }
+
+  func waitUntilHeld() async {
+    if !entered { await withCheckedContinuation { onEnter = $0 } }
+  }
+
+  func open() { release?.resume() }
 }
 
 @MainActor private struct Bench {
@@ -129,6 +149,7 @@ private func binding(
           AvatarRenameResult(
             avatar: avatar(params["avatarId"].string ?? "", params["name"].string ?? "")))
       case .avatarAssign:
+        if let hold = calls.holdAssign { await hold() }
         if let refusal = calls.refuseAssign { throw refusal }
         let held = Int(params["baseRevision"].string ?? "0") ?? 0
         return try .encoded(
@@ -628,21 +649,39 @@ private func binding(
   #expect(otherBench.model.blocker == nil)
 }
 
+@MainActor @Test func editsAreIgnoredWhileSaveIsInFlight() async {
+  let bench = Bench(bound: binding(revision: "1", harness: "claude", persona: "Be brief."))
+  let model = bench.model
+  model.persona = "Be warm."
+  let gate = Gate()
+  bench.calls.holdAssign = { await gate.hold() }
+
+  let saving = Task { await model.save() }
+  await gate.waitUntilHeld()
+  #expect(model.isSaving)
+
+  model.select(model.avatars[1])
+  model.name = "Changed"
+  model.chooseHarness("codex")
+  model.chooseVoiceProvider("cloud")
+  model.persona = "Lost edit."
+  #expect(model.selectedAvatarId == "a1" && model.name == "Maya")
+  #expect(model.harnessId == "claude" && model.voiceProviderId == "local")
+  #expect(model.persona == "Be warm.")
+
+  gate.open()
+  #expect(await saving.value)
+  #expect(!model.isSaving && !model.hasChanges)
+}
+
 @MainActor @Test func aSecondPictureIsIgnoredWhileTheFirstIsBeingAdded() async {
   let bench = Bench()
   let intake = bench.model.intake
   await intake.choose(data: encodedImage(width: 40, height: 40), suggestedName: "First")
-  var started = false
-  var entered: CheckedContinuation<Void, Never>?
-  var release: CheckedContinuation<Void, Never>?
-  bench.calls.holdCreate = {
-    started = true
-    entered?.resume()
-    entered = nil
-    await withCheckedContinuation { release = $0 }
-  }
+  let gate = Gate()
+  bench.calls.holdCreate = { await gate.hold() }
   let adding = Task { await intake.add() }
-  if !started { await withCheckedContinuation { entered = $0 } }
+  await gate.waitUntilHeld()
   #expect(intake.isWorking)
 
   await intake.choose(data: encodedImage(width: 30, height: 30), suggestedName: "Second")
@@ -650,7 +689,7 @@ private func binding(
   #expect(intake.isWorking && intake.name == "First" && intake.picture?.width == 40)
   #expect(intake.failure == nil)
 
-  release?.resume()
+  gate.open()
   let created = await adding.value
   #expect(created?.name == "First")
   #expect(!intake.isWorking && intake.picture == nil)
