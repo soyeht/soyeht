@@ -327,12 +327,8 @@ impl Workbench {
 
     pub(crate) fn open_task(&mut self, workspace_id: &str, task_id: &str, cx: &mut Context<Self>) {
         if self.state.task(workspace_id, task_id).is_some() {
-            self.state.forget_task_load_failure(workspace_id, task_id);
-            self.send(Command::LoadTask {
-                workspace_id: workspace_id.to_owned(),
-                task_id: task_id.to_owned(),
-            });
             let key = (workspace_id.to_owned(), task_id.to_owned());
+            self.read_task(key.clone());
             if self.tasks_ui.selected.as_ref() != Some(&key) {
                 self.tasks_ui.leave_task(cx);
                 if !self.tasks_ui.comments.contains_key(&key) {
@@ -342,6 +338,21 @@ impl Workbench {
                 self.tasks_ui.selected = Some(key);
             }
             cx.notify();
+        }
+    }
+
+    fn read_task(&mut self, (workspace_id, task_id): (String, String)) {
+        self.state.forget_task_load_failure(&workspace_id, &task_id);
+        self.send(Command::LoadTask {
+            workspace_id,
+            task_id,
+        });
+    }
+
+    /// A snapshot has the tasks but not the comments, attempts and history of the open one.
+    pub(crate) fn read_open_task_again(&mut self) {
+        if let Some(key) = self.tasks_ui.selected.clone() {
+            self.read_task(key);
         }
     }
 

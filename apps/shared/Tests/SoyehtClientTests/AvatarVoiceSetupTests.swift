@@ -90,6 +90,7 @@ private func turnModel(_ model: FakeModel) -> EndOfTurnProvider {
   let kit: AvatarVoiceKit
   let vault: MemoryProviderKeyVault
   let defaults: UserDefaults
+  let audio = FakeAudio()
 
   init(
     voices: [SpeechSynthesisProvider] = [], listeners: [DictationEngine] = [],
@@ -110,8 +111,9 @@ private func turnModel(_ model: FakeModel) -> EndOfTurnProvider {
     self.kit = kit
     let client = EngineClient(socket: "/tmp/voice-setup.sock")
     client.connected = true
+    let audio = self.audio
     model = AvatarSettingsModel(
-      client: client, workspaceId: "w", kit: kit, makeAudio: { FakeAudio() },
+      client: client, workspaceId: "w", kit: kit, makeAudio: { audio },
       cache: AvatarPictureCache(
         root: FileManager.default.temporaryDirectory.appending(
           path: "voice-setup-\(UUID().uuidString)")),
@@ -472,4 +474,19 @@ private final class CancelledURLErrorVoice: SpeechSynthesizing, @unchecked Senda
   await settle(until: { voice.ended })
   for _ in 0..<10 { await Task.yield() }
   #expect(test.state == .idle)
+}
+
+@MainActor @Test func stoppingVoiceTestStillStopsPlaybackAfterProviderBecomesUnusable() async {
+  let speech = FakeModel(installed: true)
+  let setup = Setup(voices: [voice("kokoro", model: speech)])
+  await settle(until: { setup.kit.models.store(.voice, "kokoro")?.isReady == true })
+  setup.model.chooseVoiceProvider("kokoro")
+  setup.model.toggleVoiceTest()
+  await settle(until: { !setup.audio.played.isEmpty })
+
+  setup.model.modelEntries[0].actions.remove()
+  setup.model.toggleVoiceTest()
+
+  #expect(setup.model.voiceTest.state == .idle)
+  #expect(setup.audio.stoppedPlayback >= 1 && !setup.audio.started)
 }

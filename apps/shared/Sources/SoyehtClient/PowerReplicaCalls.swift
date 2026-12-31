@@ -40,7 +40,7 @@ extension PowerReplica {
   func applySettingsChanged(_ event: SettingsChangedEvent) -> Bool {
     switch event.key {
     case Setting.powerBatteryFloorPercent: applyFloorEvent(event.value)
-    case Setting.powerKeepAwake: applyKeepAwake(event.value)
+    case Setting.powerKeepAwake: applyKeepAwakeEvent(event.value)
     default: return false
     }
     return true
@@ -64,6 +64,7 @@ extension PowerReplica {
     guard beginChange(keepAwake: wish) else { return false }
     defer { endChange() }
     let askedAt = eventsApplied
+    let keepAwakeAskedAt = keepAwakeEventsApplied
     do {
       let result = try await client.mutation(
         .settingsSet,
@@ -71,11 +72,18 @@ extension PowerReplica {
           key: Setting.powerKeepAwake, value: .bool(wish), idempotencyKey: UUID().uuidString),
         timeoutSeconds: Self.setTimeoutSeconds
       ).decoded(SettingsSetResult.self)
-      // A `power.changed` that arrived while the engine was answering carries the wish too, and
-      // it is the newer word.
-      if eventsApplied == askedAt { applyKeepAwake(result.value) }
-      // The engine took the wish at this computer's switch: only now the helper may be registered.
-      if result.value == .bool(true) { armHelper() }
+      // A `power.changed` or `settings.changed` that arrived while the engine was answering
+      // carries the newer word.
+      if eventsApplied == askedAt, keepAwakeEventsApplied == keepAwakeAskedAt {
+        applyKeepAwake(result.value)
+      }
+      // The engine took the wish at this computer's switch: only now the helper may be registered,
+      // unless a newer `settings.changed` already turned it off.
+      if result.value == .bool(true),
+        keepAwakeEventsApplied == keepAwakeAskedAt || status?.keepAwake == true
+      {
+        armHelper()
+      }
       return true
     } catch is CancellationError {
       return false

@@ -428,7 +428,7 @@ extension EngineClient {
       fileId: fileId, baseRevision: baseRevision, edits: edits)
     // This read is the reload the write scheduled.
     invalidateEditorRefresh(fileId)
-    try await refreshEditorFile(fileId)
+    await rereadEditorFile(fileId)
     return result
   }
 
@@ -556,7 +556,7 @@ extension EngineClient {
       of: fileId
     ).decoded(FileRevertResult.self)
     upsertEditor(result.file)
-    try await refreshEditorFile(fileId)
+    await rereadEditorFile(fileId)
     return result
   }
 
@@ -629,7 +629,7 @@ extension EngineClient {
       of: fileId
     ).decoded(FileFormatResult.self)
     upsertEditor(result.file)
-    try await refreshEditorFile(fileId)
+    await rereadEditorFile(fileId)
     return result
   }
 
@@ -650,6 +650,12 @@ extension EngineClient {
     }
     // A cancelled reload has been replaced or dropped by whoever cancelled it.
     if !Task.isCancelled { scheduleEditorReload(fileId) }
+  }
+
+  /// The page after a command that the engine did: a read that fails is made again, and is no
+  /// failure of the command.
+  private func rereadEditorFile(_ fileId: String) async {
+    do { try await refreshEditorFile(fileId) } catch { scheduleEditorReload(fileId) }
   }
 
   func scheduleEditorReload(_ fileId: String) {
@@ -787,8 +793,8 @@ extension EngineClient {
     }
     let result = try answer.decoded(EditorReviewResult.self)
     upsertEditor(result.file)
-    try await refreshEditorFile(fileId)
     owed = false
+    await rereadEditorFile(fileId)
     return result
   }
 }

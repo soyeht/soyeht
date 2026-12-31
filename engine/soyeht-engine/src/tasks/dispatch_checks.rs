@@ -22,7 +22,7 @@ pub(super) fn preflight(
 ) -> Result<(TaskExecutor, Option<ModeCeiling>)> {
     core.require_person_for_full_access(&actor.role, [requested.permission_mode.as_deref()])?;
     ensure_dependencies_closed(core, task)?;
-    ensure_dispatchable(task)?;
+    ensure_dispatchable(core, task)?;
     let mut preset = core.resolve_new_preset(requested)?;
     let ceiling = core.cap_preset_mode(actor, &mut preset)?;
     // The mode the executor takes from its dispatcher is full access only if the
@@ -34,9 +34,18 @@ pub(super) fn preflight(
 }
 
 /// A task a dispatch may take: no owner, not blocked, still to do or back in review.
-fn ensure_dispatchable(task: &Task) -> Result<()> {
+fn ensure_dispatchable(core: &Core, task: &Task) -> Result<()> {
     if task.owner_pane_id.is_some() {
         return Err(errors::task_has_owner("Task is unavailable for dispatch"));
+    }
+    if core
+        .supervisor_retry
+        .dispatch_retries
+        .is_cleaning(&task.workspace_id, &task.task_id)
+    {
+        return Err(errors::worktree_unavailable(
+            "Task worktree cleanup is in progress",
+        ));
     }
     if task.blocking.is_some() {
         return Err(errors::transition_refused(

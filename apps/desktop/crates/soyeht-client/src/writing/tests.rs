@@ -774,6 +774,7 @@ fn writing_undo_and_redo_replay_formats_through_the_engine() {
 }
 
 mod listing;
+mod look;
 mod presentation;
 mod refusal;
 mod screenplay;

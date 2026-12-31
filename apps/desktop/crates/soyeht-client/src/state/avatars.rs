@@ -34,8 +34,18 @@ impl State {
         }
         // The whole library has been read: the packages of avatars that are gone are forgotten.
         let mut effects = vec![Effect::KeepAvatarPackages(self.avatars.library_ids())];
+        effects.extend(self.lost_packages(|_| true));
         effects.extend(self.avatar_package_effects());
         effects
+    }
+
+    /// Forgets the packages the engine holds no more, of the avatars `which` takes.
+    fn lost_packages(&self, which: impl Fn(&str) -> bool) -> Vec<Effect> {
+        self.avatars
+            .without_a_package()
+            .filter(|avatar| which(&avatar.avatar_id))
+            .map(|avatar| Effect::ForgetAvatarPackage(avatar.avatar_id.clone()))
+            .collect()
     }
 
     /// The packages this window has to have and has not asked for.
@@ -50,9 +60,12 @@ impl State {
     /// The engine changed an avatar, or the avatar a workspace has.
     pub(super) fn avatar_changed(&mut self, params: Value) -> serde_json::Result<Vec<Effect>> {
         let event = serde_json::from_value::<AvatarChangedEvent>(params)?;
-        let gone = (event.removed == Some(true)).then(|| event.avatar_id.clone());
+        let (id, removed) = (event.avatar_id.clone(), event.removed == Some(true));
         self.avatars.changed(event);
-        let mut effects: Vec<Effect> = gone.into_iter().map(Effect::ForgetAvatarPackage).collect();
+        let mut effects = self.lost_packages(|avatar_id| avatar_id == id);
+        if removed {
+            effects.push(Effect::ForgetAvatarPackage(id));
+        }
         effects.extend(self.avatar_package_effects());
         Ok(effects)
     }

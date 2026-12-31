@@ -35,6 +35,9 @@ pub(super) struct SaveState {
     /// next attempt. An autosave never does, so a file deleted on purpose is not brought back
     /// by the draft left in its tab.
     pub recreate: bool,
+    /// When the person last asked for a save: a failure of an attempt made before it says nothing
+    /// of it. It grows with each request, and past those of the same file opened before.
+    pub generation: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,12 +112,17 @@ impl Service {
         if item.file.draft_text.is_none() || item.file.conflict_text.is_some() {
             return;
         }
-        item.save_state = SaveState {
-            failure: None,
-            recreate: true,
-        };
+        item.save_state.failure = None;
+        item.save_state.recreate = true;
+        item.save_state.generation = now_ms.max(item.save_state.generation.saturating_add(1));
         item.save_backoff.succeed();
         item.save_due_ms = Some(now_ms);
+    }
+
+    pub(super) fn save_generation(&self, file_id: &str) -> i64 {
+        self.open
+            .get(file_id)
+            .map_or(0, |item| item.save_state.generation)
     }
 
     /// Whether the next attempt may create the file again; the answer is used up by it.

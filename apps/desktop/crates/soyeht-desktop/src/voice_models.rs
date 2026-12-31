@@ -108,6 +108,7 @@ pub(crate) struct Row {
 
 enum Phase {
     Installing(f32),
+    Removing,
     Failed(String),
 }
 
@@ -215,12 +216,14 @@ impl VoiceModels {
         let jobs = lock(&self.jobs);
         let failures = lock(&self.removal_failures);
         let runtime = lock(&self.runtime);
-        let busy = self.runtime_card.installing() || self.runtime_comes_with(&jobs);
+        let runtime_busy = self.runtime_card.busy() || self.runtime_comes_with(&jobs);
         ENTRIES
             .iter()
             .map(|entry| {
                 let id = entry.model.id;
-                let state = match jobs.get(id).map(|job| &job.phase) {
+                let phase = jobs.get(id).map(|job| &job.phase);
+                let removing = matches!(phase, Some(Phase::Removing));
+                let state = match phase {
                     Some(Phase::Installing(fraction)) => State::Installing {
                         fraction: *fraction,
                         cancelling: jobs
@@ -228,16 +231,17 @@ impl VoiceModels {
                             .is_some_and(|job| job.cancel.load(Ordering::Relaxed)),
                     },
                     Some(Phase::Failed(reason)) => State::Failed(reason.clone()),
-                    None if installed.contains(id) => State::Installed,
-                    None => State::NotInstalled,
+                    Some(Phase::Removing) | None if installed.contains(id) => State::Installed,
+                    Some(Phase::Removing) | None => State::NotInstalled,
                 };
                 let has_partial = partial.contains(id)
+                    && !removing
                     && !matches!(state, State::Installing { .. } | State::Installed);
                 Row {
                     entry,
                     state,
                     runtime: runtime.clone(),
-                    busy,
+                    busy: runtime_busy || removing,
                     partial: has_partial,
                     removal_failure: failures.get(id).cloned(),
                 }
@@ -289,17 +293,14 @@ impl VoiceModels {
 
     /// Starts to install the model `entry`, which is a press of its Install (or Retry) button.
     pub(crate) fn install(self: &Arc<Self>, entry: &'static Entry) {
-        // The runtime's own install writes the folder the models' installs write too.
-        if self.runtime_card.installing() {
-            return;
-        }
         let cancel = Arc::new(AtomicBool::new(false));
         {
             let mut jobs = lock(&self.jobs);
-            if is_installing(&jobs, entry.model.id) {
-                return;
-            }
-            if self.runtime_comes_with(&jobs) {
+            // The runtime's own install or removal uses the folder the models' installs use too.
+            if self.runtime_card.busy()
+                || is_busy(&jobs, entry.model.id)
+                || self.runtime_comes_with(&jobs)
+            {
                 return;
             }
             jobs.insert(
@@ -328,8 +329,18 @@ impl VoiceModels {
 
     /// Takes the model `entry` off the disk, and lets go of it when it is loaded.
     pub(crate) fn remove(self: &Arc<Self>, entry: &'static Entry) {
-        if is_installing(&lock(&self.jobs), entry.model.id) {
-            return;
+        {
+            let mut jobs = lock(&self.jobs);
+            if is_busy(&jobs, entry.model.id) {
+                return;
+            }
+            jobs.insert(
+                entry.model.id,
+                Job {
+                    phase: Phase::Removing,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                },
+            );
         }
         let models = Arc::clone(self);
         spawn("soyeht-voice-models-remove", move || {
@@ -337,10 +348,6 @@ impl VoiceModels {
             match models.catalogue().remove(model) {
                 Ok(()) => {
                     lock(&models.removal_failures).remove(model.id);
-                    let mut jobs = lock(&models.jobs);
-                    if !is_installing(&jobs, model.id) {
-                        jobs.remove(model.id);
-                    }
                 }
                 Err(error) => {
                     soyeht_platform::log::failure_with(
@@ -353,6 +360,8 @@ impl VoiceModels {
                 }
             }
             models.look();
+            lock(&models.jobs).remove(model.id);
+            (models.wake)();
         });
     }
 
@@ -397,11 +406,11 @@ impl VoiceModels {
     }
 }
 
-fn is_installing(jobs: &HashMap<&'static str, Job>, id: &str) -> bool {
+fn is_busy(jobs: &HashMap<&'static str, Job>, id: &str) -> bool {
     matches!(
         jobs.get(id),
         Some(Job {
-            phase: Phase::Installing(_),
+            phase: Phase::Installing(_) | Phase::Removing,
             ..
         })
     )
@@ -749,13 +758,21 @@ mod tests {
         };
         in_phase(Phase::Installing(0.5));
         assert!(!models.rows()[0].partial);
+        in_phase(Phase::Removing);
+        assert!(models.rows()[0].busy && !models.rows()[0].partial && !models.rows()[1].busy);
+        models.install(entry);
+        assert!(is_busy(&lock(&models.jobs), entry.model.id));
         in_phase(Phase::Failed("stopped".to_owned()));
         assert!(models.rows()[0].partial);
         while woken.try_recv().is_ok() {}
         models.remove(entry);
-        woken.recv().unwrap();
-        assert!(!first.exists());
+        while first.exists() || models.rows()[0].busy {
+            woken
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap();
+        }
         assert!(!models.rows()[0].partial);
         assert_eq!(models.rows()[0].state, State::NotInstalled);
+        assert!(lock(&models.jobs).is_empty());
     }
 }

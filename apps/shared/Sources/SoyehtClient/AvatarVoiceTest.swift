@@ -26,7 +26,7 @@ import SoyehtVoice
 
   public var isSpeaking: Bool { state == .speaking }
 
-  func fail(_ reason: String) { state = .failed(reason) }
+  func fail(_ reason: String) { reset(to: .failed(reason)) }
 
   /// Starts the sample, or stops it when it is speaking.
   func toggle(
@@ -59,11 +59,13 @@ import SoyehtVoice
   }
 
   /// Cuts the sample short, and closes the screen's audio.
-  public func stop() {
+  public func stop() { reset(to: .idle) }
+
+  private func reset(to next: State) {
     run += 1
     task?.cancel()
     audio?.stopPlayback()
-    finish(.idle, of: run)
+    finish(next, of: run)
   }
 
   private func finish(_ next: State, of mine: Int) {

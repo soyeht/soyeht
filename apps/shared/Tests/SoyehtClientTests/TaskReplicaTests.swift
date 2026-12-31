@@ -246,6 +246,7 @@ private func pane() -> Pane {
 
 @MainActor @Test func unblockTaskSendsTaskUnblockAndRefreshesTaskAndDetail() async throws {
   let client = EngineClient(socket: "/tmp/sn-task-unblock/engine.sock")
+  client.connected = true
   var blocked = task(id: "WS-8")
   blocked.blocking = Blocking(kind: .missing_information, reason: "needs a token")
   let unblocked = task(id: "WS-8")
@@ -275,6 +276,7 @@ private func pane() -> Pane {
   client.unblockTask(blocked)
   #expect(client.isTaskInFlight(blocked))
   while client.isTaskInFlight(blocked) { await Task.yield() }
+  try await waitUntil { client.taskDetails[key] != nil }
 
   #expect(seen == [.taskUnblock, .taskShow])
   #expect(client.tasks(in: blocked.workspaceId).first?.blocking == nil)
@@ -319,4 +321,36 @@ private func pane() -> Pane {
   #expect(client.raceKeepPlan(for: "p2") == plan2)
   #expect(client.raceKeepPlan(for: "p1") == plan1)
   #expect(methods == [.taskMove])
+}
+
+@MainActor @Test func movingOrUnblockingTaskDoesNotFailWhenFollowUpShowFails() async throws {
+  let client = EngineClient(socket: "/tmp/sn-task-refresh-fail/engine.sock")
+  client.connected = true
+  var blocked = task(id: "WS-9", state: .todo)
+  blocked.blocking = Blocking(kind: .missing_information, reason: "needs input")
+  let moved = task(id: "WS-9", state: .in_progress)
+  let unblocked = task(id: "WS-9", state: .in_progress)
+  client.upsertTask(blocked)
+  client.showTaskDetail(TaskKey(blocked))
+  var showAttempts = 0
+  client.requestStub = { method, _ in
+    switch method {
+    case .taskMove: return try .encoded(TaskMoveResult(task: moved))
+    case .taskUnblock: return try .encoded(TaskUnblockResult(task: unblocked))
+    case .taskShow:
+      showAttempts += 1
+      throw ClientFailure.requestTimeout(method.rawValue)
+    default: throw ClientFailure.invalidFrame
+    }
+  }
+  client.moveTask(blocked, to: .in_progress, reason: "start")
+  while client.isTaskInFlight(blocked) { await Task.yield() }
+  #expect(client.tasks(in: blocked.workspaceId).first?.state == .in_progress)
+  #expect(client.openTaskRefusal == nil && client.problem == nil)
+
+  client.unblockTask(blocked)
+  while client.isTaskInFlight(blocked) { await Task.yield() }
+  try await waitUntil { showAttempts >= 2 && client.quietFailures >= 2 }
+  #expect(client.tasks(in: blocked.workspaceId).first?.blocking == nil)
+  #expect(client.openTaskRefusal == nil && client.problem == nil)
 }
