@@ -345,4 +345,138 @@ mod tests {
             soyeht_protocol::ErrorKind::WorkspaceFolderMissing
         );
     }
+
+    fn open_doc(core: &mut crate::core::Core, conn: &str, path: &str, key: &str) -> Value {
+        let req = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "writing.document.open",
+            "params": {
+                "workspaceId": "workspace", "path": path, "kind": "text", "idempotencyKey": key
+            }
+        });
+        let Outcome::Reply(reply) = core.dispatch_inline(conn, req).unwrap() else {
+            panic!("expected reply");
+        };
+        reply
+    }
+
+    #[test]
+    fn writing_preferences_raises_sidecar_revision_without_refusing_actions() {
+        let (mut core, root) = crate::test_panes::core_with_workspace("workspace");
+        let (conn, _rx) = crate::test_panes::handshaken_connection(&mut core);
+        fs::create_dir_all(root.join("Writing/Texts")).unwrap();
+        fs::write(root.join("Writing/Texts/note.md"), "hello\n").unwrap();
+        let opened = open_doc(&mut core, &conn, "Writing/Texts/note.md", "open-1");
+        let file_id = opened["document"]["file"]["fileId"].as_str().unwrap();
+        let rev = opened["document"]["file"]["revision"].as_str().unwrap();
+        assert_eq!(opened["document"]["sidecarRevision"], "0");
+
+        let structure_req = serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "writing.structure",
+            "params": {"fileId": file_id, "revision": rev}
+        });
+        let Outcome::Offload(in_flight) = core.dispatch(&conn, structure_req).unwrap() else {
+            panic!("expected offload");
+        };
+
+        let prefs = serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "writing.preferences.set",
+            "params": {
+                "fileId": file_id, "baseRevision": rev, "font": "sans",
+                "focusMode": true, "fullWidth": true, "idempotencyKey": "pref-1"
+            }
+        });
+        let Outcome::Reply(reply) = core.dispatch_inline(&conn, prefs).unwrap() else {
+            panic!("expected prefs reply");
+        };
+        assert_eq!(reply["document"]["sidecarRevision"], "1");
+
+        let Outcome::Reply(structure) = in_flight.run_inline(&mut core).unwrap() else {
+            panic!("expected structure reply");
+        };
+        assert_eq!(structure["document"]["sidecarRevision"], "1");
+        assert_eq!(structure["document"]["font"], "sans");
+
+        let format = serde_json::json!({
+            "jsonrpc": "2.0", "id": 4, "method": "writing.format",
+            "params": {
+                "fileId": file_id, "baseRevision": rev, "kind": "bold",
+                "range": {"start": {"line": 0, "column": 0}, "end": {"line": 0, "column": 5}},
+                "idempotencyKey": "fmt-1"
+            }
+        });
+        assert!(matches!(
+            core.dispatch_inline(&conn, format).unwrap(),
+            Outcome::Reply(_)
+        ));
+        crate::test_paths::remove_after(core, root);
+    }
+
+    #[test]
+    fn listed_blank_and_long_named_files_can_be_opened() {
+        let (mut core, root) = crate::test_panes::core_with_workspace("workspace");
+        let (conn, _rx) = crate::test_panes::handshaken_connection(&mut core);
+        let texts = root.join("Writing/Texts");
+        fs::create_dir_all(&texts).unwrap();
+        let blank_path = "Writing/Texts/   .md";
+        fs::write(texts.join("   .md"), "blank\n").unwrap();
+
+        let list_req = serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "writing.section.list",
+            "params": {"workspaceId": "workspace", "section": "texts", "limit": 50}
+        });
+        let Outcome::Offload(list) = core.dispatch(&conn, list_req).unwrap() else {
+            panic!("expected section list offload");
+        };
+        let Outcome::Reply(listed) = list.run_inline(&mut core).unwrap() else {
+            panic!("expected section list reply");
+        };
+        let paths: Vec<&str> = listed["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["path"].as_str().unwrap())
+            .collect();
+        assert!(paths.contains(&blank_path));
+        let _ = open_doc(&mut core, &conn, blank_path, "open-blank");
+
+        let long_path = format!(
+            "Writing/Texts/{}.md",
+            "a".repeat(limits::WRITING_TITLE_BYTES + 1)
+        );
+        assert!(soyeht_writing::is_section_document(
+            &WritingSection::Texts,
+            &long_path
+        ));
+        assert!(
+            soyeht_writing::section_entries(
+                WritingSection::Texts,
+                vec![SectionEntryInput {
+                    path: long_path.clone(),
+                    title: title(&long_path),
+                    file_id: None,
+                    modified_at: "1970-01-01T00:00:00.000Z".into(),
+                    byte_count: 0,
+                }],
+            )
+            .is_ok()
+        );
+        assert!(
+            super::super::documents::validate_writing_path(
+                &long_path,
+                &WritingKind::Text,
+                &WritingSection::Texts,
+            )
+            .is_ok()
+        );
+
+        let bad = serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "writing.document.open",
+            "params": {
+                "workspaceId": "workspace", "path": "Writing/Texts/../bad.md",
+                "kind": "text", "idempotencyKey": "open-bad"
+            }
+        });
+        assert!(core.dispatch_inline(&conn, bad).is_err());
+        crate::test_paths::remove_after(core, root);
+    }
 }
