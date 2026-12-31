@@ -8,7 +8,7 @@ import SoyehtProtocol
 extension EngineClient {
   /// Applies what the reader queued, in order, giving the window a turn every
   /// `ClientPolicy.applyBudgetMs`; what is not applied when the connection ends fails its requests.
-  func apply(_ queue: IncomingQueue, from wire: Wire) async {
+  func apply(_ queue: IncomingQueue, from wire: Wire) async -> Error? {
     let budget = Duration.milliseconds(ClientPolicy.applyBudgetMs)
     let clock = ContinuousClock()
     while true {
@@ -16,24 +16,27 @@ extension EngineClient {
       if batch.isEmpty {
         // The queue ended because the backlog passed its limit: say so, and resynchronize.
         if let error = queue.failure, self.wire === wire {
-          connectionText = error.localizedDescription
-          disconnect()
+          wire.close()
+          channel.pending.failAll(ClientFailure.disconnected)
+          return error
         }
-        return
+        return nil
       }
       var sliceStart = clock.now
       for (index, item) in batch.enumerated() {
         guard self.wire === wire else {
           Self.abandon(batch[index...])
-          return
+          return nil
         }
         do {
           try receive(item)
         } catch {
-          connectionText = error.localizedDescription
-          disconnect()
           Self.abandon(batch[(index + 1)...])
-          return
+          wire.close()
+          // An answer read meanwhile is applied by nobody: its caller must not wait for ever.
+          queue.finish()
+          channel.pending.failAll(ClientFailure.disconnected)
+          return error
         }
         // A caller resumed by this answer goes before the frames behind it (ADR 0173).
         if case .reply(let request, _) = item {
@@ -229,8 +232,11 @@ extension EngineClient {
       return ClientFailure.remote(
         ErrorKind.connection_limit_reached.rawValue, ClientPolicy.deviceConnectionLimit)
     }
-    guard route == .ssh,
-      case ClientFailure.remote(let kind, _, _) = error,
+    guard route == .ssh else { return error }
+    if case ClientFailure.unsupportedProtocolVersion = error {
+      return ClientFailure.route(.version, kind: nil)
+    }
+    guard case ClientFailure.remote(let kind, _, _) = error,
       kind == ErrorKind.protocol_version_unsupported.rawValue
     else { return error }
     return ClientFailure.route(.version, kind: kind)

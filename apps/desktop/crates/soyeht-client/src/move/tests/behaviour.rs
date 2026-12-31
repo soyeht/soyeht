@@ -443,3 +443,89 @@ fn a_target_that_regresses_from_starting_to_arrived_retries_once_with_a_new_key_
     assert_eq!(keys.len(), 2, "expected one retry of move.start: {keys:?}");
     assert_ne!(keys[0], keys[1], "second start must use a new key");
 }
+
+fn finish_on_other_window(rig: &Rig, target: soyeht_protocol::MoveState) {
+    let mut source = locked(&rig.source.state);
+    source.state = Some(soyeht_protocol::MoveState::Committed);
+    source.commit_seq = Some("7".to_owned());
+    drop(source);
+    locked(&rig.target.state).state = Some(target);
+}
+
+/// How `finish` of `case` ends when `other` acts on the engines at each report.
+fn finished_beside(case: Value, other: impl Fn(&Rig, Report) + Sync) -> Value {
+    let (rig, scenario) = rig(case);
+    let clock = Clock(Arc::clone(&rig.world));
+    let report = |_: &Control, report: Report| other(&rig, report);
+    let carrier = super::vector::carrier_of(&rig, &clock, &report);
+    act(&carrier, &rig, &scenario, "finish")
+}
+
+#[test]
+fn waiting_for_unpack_or_pack_ends_moved_when_another_window_completes_the_move() {
+    use soyeht_protocol::MoveState;
+    for (start, wait_phase, target_state, cancel_on) in [
+        (
+            json!({"source": "prepared", "target": "materializing"}),
+            MovePhase::Unpacking,
+            MoveState::Started,
+            "target move.status",
+        ),
+        (
+            json!({"source": "prepared", "target": "materializing"}),
+            MovePhase::Unpacking,
+            MoveState::Starting,
+            "target move.status",
+        ),
+        (
+            json!({"source": "preparing"}),
+            MovePhase::Packing,
+            MoveState::Started,
+            "source move.status",
+        ),
+    ] {
+        let case = json!({
+            "start": start,
+            "person": {"cancelAfter": {"call": cancel_on, "count": 4}},
+        });
+        let outcome = finished_beside(case, |rig, report| {
+            if report == Report::Phase(wait_phase.clone()) {
+                finish_on_other_window(rig, target_state.clone());
+            } else if report == Report::Phase(MovePhase::Starting) {
+                locked(&rig.target.state).state = Some(MoveState::Started);
+            }
+        });
+        assert_eq!(
+            outcome["kind"], "moved",
+            "{wait_phase:?} -> {target_state:?}"
+        );
+    }
+}
+
+#[test]
+fn cancelling_after_another_window_started_the_target_ends_moved() {
+    let case = json!({
+        "start": {"source": "prepared", "target": "received"},
+        "faults": [{"on": "target move.materialize", "do": "disconnect", "times": 1}],
+        "person": {"cancelAfter": {"call": "target move.materialize", "count": 1}},
+    });
+    let outcome = finished_beside(case, |rig, report| {
+        if report == Report::Unreachable(End::Target) {
+            finish_on_other_window(rig, soyeht_protocol::MoveState::Started);
+        }
+    });
+    assert_eq!(outcome["kind"], "moved");
+}
+
+#[test]
+fn move_start_retries_while_target_is_busy_placing_the_session() {
+    let case = json!({
+        "start": {"source": "committed", "target": "arrived"},
+        "faults": [{"on": "target move.start", "do": "busy", "times": 2}],
+    });
+    let (rig, scenario) = rig(case);
+    let (outcome, told) = told_by(&rig, |carrier| act(carrier, &rig, &scenario, "finish"));
+    assert_eq!(outcome["kind"], "moved");
+    assert!(!told.contains(&Report::Unreachable(End::Target)));
+    assert_eq!(sent(&rig, "target move.start").len(), 3);
+}

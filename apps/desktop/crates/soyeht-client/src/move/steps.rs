@@ -141,16 +141,31 @@ impl Call<'_, '_> {
     fn wait_prepared(&self, run: &mut Run) -> Next {
         self.tell(Report::Phase(MovePhase::Packing));
         let seen = self.wait_for(End::Source, &run.move_id, |seen| match seen.state {
-            Some(MoveState::Prepared) => Some(Ok(seen.clone())),
-            Some(MoveState::Released) => Some(Err(seen.clone())),
+            Some(
+                MoveState::Prepared
+                | MoveState::Committing
+                | MoveState::Committed
+                | MoveState::Released,
+            ) => Some(seen.clone()),
             _ => None,
         });
         match seen {
-            Ok(Ok(prepared)) => {
-                run.manifest = prepared.manifest.or_else(|| run.manifest.take());
-                Next::Go(Step::Receive)
-            }
-            Ok(Err(released)) => Next::End(outcome_of_release(End::Source, &released)),
+            Ok(seen) => match seen.state {
+                Some(MoveState::Prepared) => {
+                    run.manifest = seen.manifest.or_else(|| run.manifest.take());
+                    Next::Go(Step::Receive)
+                }
+                Some(MoveState::Committing) => Next::Go(Step::Commit),
+                Some(MoveState::Committed) => {
+                    self.note_committed(&run.move_id);
+                    Next::End(self.settle(
+                        &run.move_id,
+                        &run.choice,
+                        super::start::Decision::Finish,
+                    ))
+                }
+                _ => Next::End(outcome_of_release(End::Source, &seen)),
+            },
             Err(halt) => self.prepare_failed(run, halt),
         }
     }
@@ -231,21 +246,31 @@ impl Call<'_, '_> {
 
     fn wait_materialized(&self, run: &mut Run) -> Next {
         let seen = self.wait_for(End::Target, &run.move_id, |seen| match seen.state {
-            Some(MoveState::Arrived) => Some(Ok(seen.clone())),
-            Some(MoveState::Cancelled) => Some(Err(seen.clone())),
+            Some(
+                MoveState::Arrived
+                | MoveState::Starting
+                | MoveState::Started
+                | MoveState::Cancelled,
+            ) => Some(seen.clone()),
             _ => None,
         });
         match seen {
-            Ok(Ok(arrived)) => {
-                run.arrival = arrival_of(arrived);
-                Next::Go(Step::Commit)
-            }
-            // The target cancelled itself: only the source still holds the move.
-            Ok(Err(cancelled)) => self.release(
-                run,
-                Undo::Source,
-                outcome_of_release(End::Target, &cancelled),
-            ),
+            Ok(seen) => match seen.state {
+                Some(MoveState::Arrived) => {
+                    run.arrival = arrival_of(seen);
+                    Next::Go(Step::Commit)
+                }
+                Some(MoveState::Starting) => {
+                    run.arrival = arrival_of(seen);
+                    Next::Go(Step::WaitStarted)
+                }
+                Some(MoveState::Started) => Next::End(Outcome::Moved(Box::new(started_arrival(
+                    &run.arrival,
+                    seen,
+                )))),
+                // The target cancelled itself: only the source still holds the move.
+                _ => self.release(run, Undo::Source, outcome_of_release(End::Target, &seen)),
+            },
             Err(halt) => self.undo(run, End::Target, halt),
         }
     }
@@ -335,7 +360,7 @@ impl Call<'_, '_> {
     }
 
     /// What the target says of a move it started, as an outcome.
-    fn arrived_started(&self, run: &Run) -> Outcome {
+    pub(super) fn arrived_started(&self, run: &Run) -> Outcome {
         match self.status(
             End::Target,
             &run.move_id,
@@ -356,24 +381,34 @@ impl Call<'_, '_> {
     /// A source that does not take its own cancel still holds the move ([`Self::unreleased`]).
     pub(super) fn release(&self, run: &Run, undo: Undo, outcome: Outcome) -> Next {
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
-        if undo != Undo::Source
-            && let Err(failure) = self.cancel(End::Target, run, tries)
-            && !(undo == Undo::Both
-                && matches!(&failure, Halt::Failed(error) if is_lost(error) || is_busy(error)))
-        {
-            // When the source is still held, never say "nothing was lost" / "try again": a new
-            // move would be refused until this one is cancelled.
-            return Next::End(if undo == Undo::Both {
-                Outcome::Paused(Pause::Cancelling)
-            } else {
-                self.ended_by(End::Target, failure, Cause::Cancelled)
-            });
+        if undo != Undo::Source {
+            match self.cancel(End::Target, run, tries) {
+                Ok(Some(MoveState::Started)) => return Next::End(self.arrived_started(run)),
+                Ok(_) => {}
+                Err(failure)
+                    if !(undo == Undo::Both
+                        && matches!(
+                            &failure,
+                            Halt::Failed(error) if is_lost(error) || is_busy(error)
+                        )) =>
+                {
+                    // When the source is still held, never say "nothing was lost" / "try again": a
+                    // new move would be refused until this one is cancelled.
+                    return Next::End(if undo == Undo::Both {
+                        Outcome::Paused(Pause::Cancelling)
+                    } else {
+                        self.ended_by(End::Target, failure, Cause::Cancelled)
+                    });
+                }
+                // ignored: the target did not answer or is busy; the source is released alone.
+                Err(_) => {}
+            }
         }
         if undo == Undo::Target {
             return Next::End(outcome);
         }
         match self.cancel(End::Source, run, tries) {
-            Ok(()) => Next::End(outcome),
+            Ok(_) => Next::End(outcome),
             Err(failure) => Next::End(self.unreleased(failure, false)),
         }
     }
@@ -388,12 +423,17 @@ impl Call<'_, '_> {
         }
     }
 
-    pub(super) fn cancel(&self, end: End, run: &Run, persist: Persist) -> Result<(), Halt> {
+    pub(super) fn cancel(
+        &self,
+        end: End,
+        run: &Run,
+        persist: Persist,
+    ) -> Result<Option<MoveState>, Halt> {
         let request = cancel_request(&run.move_id, end, Cancel::Plain);
         match self.ask::<MoveStateResult>(end, &request, persist) {
-            Ok(_) => Ok(()),
+            Ok(result) => Ok(Some(result.state)),
             // An engine that holds nothing of the move has nothing to cancel.
-            Err(Halt::Failed(error)) if is_not_found(&error) => Ok(()),
+            Err(Halt::Failed(error)) if is_not_found(&error) => Ok(None),
             Err(halt) => Err(halt),
         }
     }
