@@ -391,7 +391,10 @@ impl Workbench {
             }
             self.tell_waiting_forms(&event, cx);
             if let Event::AvatarPackage(report) = &event
-                && report.outcome == PackageOutcome::Kept
+                && matches!(
+                    report.outcome,
+                    PackageOutcome::Kept | PackageOutcome::Forgotten
+                )
             {
                 self.panes.face_changed(&report.avatar_id);
             }

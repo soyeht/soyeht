@@ -44,7 +44,14 @@ pub(crate) struct RuntimeRow {
 
 enum Job {
     Installing(f32),
+    Removing,
     Failed(String),
+}
+
+impl Job {
+    fn runs(&self) -> bool {
+        !matches!(self, Self::Failed(_))
+    }
 }
 
 /// The runtime of this device, as the panel and the install thread share it.
@@ -87,11 +94,36 @@ impl Runtime {
     /// wait calls it.
     pub(super) fn look(&self) {
         let seen = soyeht_onnx_runtime::verified_library(&self.models).map(drop);
-        *lock(&self.looked) = Some(seen);
+        self.record_look(seen);
     }
 
-    pub(super) fn installing(&self) -> bool {
-        matches!(*lock(&self.job), Some(Job::Installing(_)))
+    fn record_look(&self, seen: Result<(), LoadError>) {
+        let ok = seen.is_ok();
+        *lock(&self.looked) = Some(seen);
+        if ok {
+            let mut job = lock(&self.job);
+            if matches!(*job, Some(Job::Failed(_))) {
+                *job = None;
+            }
+        }
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        lock(&self.job).as_ref().is_some_and(Job::runs)
+    }
+
+    /// Records that `job` starts, unless another one runs.
+    fn begin(&self, job: Job) -> bool {
+        let mut held = lock(&self.job);
+        if held.as_ref().is_some_and(Job::runs) {
+            return false;
+        }
+        *held = Some(job);
+        true
+    }
+
+    fn removing(&self) -> bool {
+        matches!(*lock(&self.job), Some(Job::Removing))
     }
 
     fn offer(&self) -> String {
@@ -109,7 +141,7 @@ impl Runtime {
         match &*lock(&self.job) {
             Some(Job::Installing(fraction)) => Standing::Installing(*fraction),
             Some(Job::Failed(reason)) => Standing::Failed(reason.clone()),
-            None => standing_of(&lock(&self.looked)),
+            Some(Job::Removing) | None => standing_of(&lock(&self.looked)),
         }
     }
 }
@@ -123,7 +155,7 @@ impl VoiceModels {
             standing: runtime.standing(),
             offer: runtime.offer(),
             license: soyeht_onnx_runtime::license(),
-            busy: self.model_install_runs(),
+            busy: self.model_install_runs() || runtime.removing(),
             removal_asked: asked.then(|| self.what_stops_without_the_runtime()),
             removal_failure: lock(&runtime.removal_failure).clone(),
         }
@@ -160,12 +192,8 @@ impl VoiceModels {
         if self.model_install_runs() {
             return;
         }
-        {
-            let mut job = lock(&self.runtime_card.job);
-            if matches!(*job, Some(Job::Installing(_))) {
-                return;
-            }
-            *job = Some(Job::Installing(0.0));
+        if !self.runtime_card.begin(Job::Installing(0.0)) {
+            return;
         }
         lock(&self.runtime_card.removal_failure).take();
         (self.wake)();
@@ -198,7 +226,7 @@ impl VoiceModels {
     /// A press of Remove: the first says what will stop working, the second takes the runtime off the
     /// disk, after letting go of the models that run on it. Refused while a model install runs.
     pub(crate) fn remove_runtime(self: &Arc<Self>) {
-        if self.model_install_runs() {
+        if self.model_install_runs() || self.runtime_card.busy() {
             return;
         }
         {
@@ -206,6 +234,9 @@ impl VoiceModels {
             if !*asked {
                 *asked = true;
                 (self.wake)();
+                return;
+            }
+            if !self.runtime_card.begin(Job::Removing) {
                 return;
             }
             *asked = false;
@@ -224,6 +255,8 @@ impl VoiceModels {
                 }
             }
             models.look();
+            lock(&models.runtime_card.job).take();
+            (models.wake)();
         });
     }
 
@@ -320,9 +353,8 @@ mod tests {
         models.remove_runtime();
         models.remove_runtime();
         assert!(until(|| !folder.exists()), "the second press removes it");
-        assert!(until(
-            || models.runtime_row().standing == Standing::NotInstalled
-        ));
+        assert!(until(|| !models.runtime_row().busy
+            && models.runtime_row().standing == Standing::NotInstalled));
         // With no model installed, the avatar build is what stops.
         lock(&models.installed).clear();
         models.remove_runtime();
@@ -344,7 +376,7 @@ mod tests {
             },
         );
         models.install_runtime();
-        assert!(!models.runtime_card.installing() && models.runtime_row().busy);
+        assert!(!models.runtime_card.busy() && models.runtime_row().busy);
         // Nor is the runtime taken from under it, not even by the second press of Remove.
         *lock(&models.runtime_card.asked) = true;
         models.remove_runtime();
@@ -360,5 +392,41 @@ mod tests {
         models.install(&ENTRIES[1]);
         assert!(lock(&models.jobs).is_empty());
         assert_eq!(models.runtime_row().standing, Standing::Installing(0.5));
+        // A runtime removal also blocks model installs, runtime installs and another removal.
+        models.keep_runtime();
+        *lock(&models.runtime_card.job) = Some(Job::Removing);
+        assert!(models.rows().iter().all(|row| row.busy) && models.runtime_row().busy);
+        models.install(&ENTRIES[1]);
+        assert!(lock(&models.jobs).is_empty());
+        models.install_runtime();
+        assert!(models.runtime_card.removing());
+        models.remove_runtime();
+        assert!(models.runtime_row().removal_asked.is_none());
+    }
+
+    #[test]
+    fn a_verified_look_or_removal_clears_a_stale_runtime_install_failure() {
+        let (models, _) = models("stale-failure");
+        *lock(&models.runtime_card.job) = Some(Job::Failed("network dropped".to_owned()));
+        assert_eq!(
+            models.runtime_row().standing,
+            Standing::Failed("network dropped".to_owned())
+        );
+        models.runtime_card.record_look(Err(LoadError::Missing));
+        assert!(matches!(models.runtime_row().standing, Standing::Failed(_)));
+        models.runtime_card.record_look(Ok(()));
+        assert_eq!(models.runtime_row().standing, Standing::Installed);
+        let job = ModelJob {
+            phase: Phase::Installing(0.2),
+            cancel: Arc::new(AtomicBool::new(false)),
+        };
+        lock(&models.jobs).insert(ENTRIES[0].model.id, job);
+        assert!(!models.rows()[1].busy);
+        lock(&models.jobs).clear();
+        *lock(&models.runtime_card.job) = Some(Job::Failed("network dropped".to_owned()));
+        models.remove_runtime();
+        models.remove_runtime();
+        assert!(until(|| !models.runtime_row().busy
+            && models.runtime_row().standing == Standing::NotInstalled));
     }
 }
