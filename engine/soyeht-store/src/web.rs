@@ -243,7 +243,8 @@ impl Change<'_> {
 
 pub(crate) fn permission_snapshot(connection: &Connection) -> Result<Vec<Value>> {
     let mut statement = connection.prepare(
-        "SELECT public FROM web_permission_requests WHERE result IS NULL ORDER BY request_id",
+        "SELECT r.public FROM web_permission_requests r JOIN panes p ON p.id=r.pane_id \
+         WHERE r.result IS NULL AND p.closed=0 ORDER BY r.request_id",
     )?;
     let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
     rows.map(|raw| {

@@ -641,3 +641,44 @@ async fn queued_message_reverted_from_typing_after_escalate_deadline_still_escal
     }
     rig.finish();
 }
+
+#[tokio::test]
+async fn in_flight_message_does_not_wake_expiry_until_it_can_expire_again() {
+    let mut rig = Rig::new();
+    let now = 1_000_000_i64;
+    rig.core.clock = Arc::new(FixedClock(now));
+    let sent = rig.message_reviews("stuck").unwrap();
+    let id = sent.prompt_id;
+    rig.moves(
+        &id,
+        TerminalMessageState::Queued,
+        TerminalMessageState::Typing,
+        now + 1,
+    );
+
+    let past = now + TTL_MS + 10_000;
+    rig.core.clock = Arc::new(FixedClock(past));
+    advance(&mut rig.core).unwrap();
+    let mut next = crate::tick_due::Next::default();
+    dues(&rig.core, &mut next, past);
+    assert_eq!(next.soonest(), None);
+
+    rig.moves(
+        &id,
+        TerminalMessageState::Typing,
+        TerminalMessageState::Queued,
+        past + 1,
+    );
+    let mut next = crate::tick_due::Next::default();
+    dues(&rig.core, &mut next, past + 1);
+    assert_eq!(next.soonest(), Some(std::time::Duration::ZERO));
+    advance(&mut rig.core).unwrap();
+    assert_eq!(
+        terminal_messages::by_id(&rig.core.store, &id)
+            .unwrap()
+            .unwrap()
+            .state,
+        TerminalMessageState::Expired
+    );
+    rig.finish();
+}
