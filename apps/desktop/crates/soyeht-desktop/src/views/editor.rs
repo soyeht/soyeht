@@ -180,8 +180,9 @@ impl Workbench {
         let disk = disk_view(self, cx, &pane_id);
         // While the disk text stands in place of the draft, nothing of the draft is beside it.
         let comparing = disk.is_some();
-        let finding = finding.filter(|_| !comparing);
         let refused = self.state.editors.refusal(&workspace).is_some();
+        let finding = finding.filter(|_| !comparing && !refused);
+        let paused = paused.filter(|_| !comparing && !refused);
         let text = if let Some(disk) = disk {
             disk
         } else if let Some(refusal) = self.state.editors.refusal(&workspace) {

@@ -61,7 +61,7 @@ impl Core {
         params: &Value,
         earlier: Option<Settling>,
     ) -> Result<Outcome> {
-        let (workspace_id, path) = self.project_entry_target(method, params)?;
+        let (workspace_id, path, destination) = self.project_entry_target(method, params)?;
         let deleting = method == method::PROJECT_ENTRY_DELETE;
         if deleting {
             // The same request may have started the delete, or ended it, since this one was read.
@@ -74,12 +74,18 @@ impl Core {
             }
         }
         project_delete::refuse_while_deleting(self, &workspace_id, &path)?;
+        if let Some(to) = &destination {
+            project_delete::refuse_while_deleting(self, &workspace_id, to)?;
+        }
         let passes = earlier.as_ref().map_or(0, |earlier| earlier.passes);
         let mut drafts = earlier.map(|earlier| earlier.drafts).unwrap_or_default();
         if deleting {
             self.start_saves_before_delete(&workspace_id, &path, passes == 0, &mut drafts)?;
         }
-        let signals = self.disk_job_signals_under(&workspace_id, &path)?;
+        let mut signals = self.disk_job_signals_under(&workspace_id, &path)?;
+        if let Some(to) = &destination {
+            signals.extend(self.disk_job_signals_under(&workspace_id, to)?);
+        }
         if signals.is_empty() {
             return if deleting {
                 self.project_entry_delete(connection, params)
@@ -200,6 +206,7 @@ impl Core {
         self.refuse_open_writing(&moving)?;
         // `project_entry_request` waited for the jobs; one that started since is refused.
         self.refuse_while_saving(&request.workspace_id, &from)?;
+        self.refuse_while_saving(&request.workspace_id, &to)?;
         root.rename(&from, &to).map_err(project_error)?;
         match self.record_rename(
             connection,
@@ -310,11 +317,19 @@ impl Core {
         self.refuse_while_saving(&request.workspace_id, &path)?;
         // `project_entry_request` started the saves and waited for them: a draft that is still
         // there was not saved (a conflict, or a disk that refused).
-        if let Some(file) = open.iter().find(|file| {
+        let open_draft = open.iter().find(|file| {
             self.editor
                 .stored(&file.file_id)
                 .is_ok_and(|current| current.draft_text.is_some())
-        }) {
+        });
+        let closed_draft = if open_draft.is_some() {
+            None
+        } else {
+            self.store
+                .editor_draft_under(&request.workspace_id, &path)
+                .map_err(errors::storage)?
+        };
+        if let Some(file) = open_draft.or(closed_draft.as_ref()) {
             let why = self
                 .editor
                 .save_failure(&file.file_id)
@@ -324,8 +339,13 @@ impl Core {
                         save_failure_reason(&failure)
                     )
                 });
+            let action = if open_draft.is_some() {
+                "resolve them"
+            } else {
+                "open it and resolve them"
+            };
             return Err(errors::invalid(format!(
-                "{} has unsaved changes{why}; resolve them before deleting",
+                "{} has unsaved changes{why}; {action} before deleting",
                 file.relative_path
             )));
         }
@@ -463,16 +483,22 @@ impl Core {
             .map_err(project_error)
     }
 
-    /// The workspace and the resolved path a rename or a delete acts on.
-    fn project_entry_target(&self, method: &str, params: &Value) -> Result<(String, String)> {
+    /// The workspace and the resolved path(s) a rename or a delete acts on.
+    fn project_entry_target(
+        &self,
+        method: &str,
+        params: &Value,
+    ) -> Result<(String, String, Option<String>)> {
         if method == method::PROJECT_ENTRY_RENAME {
             let request: ProjectEntryRenameParams = parameters(params, "project entry rename")?;
             let from = self.resolve_entry_path(&request.workspace_id, &request.from)?;
-            return Ok((request.workspace_id, from));
+            let to = self.resolve_entry_path(&request.workspace_id, &request.to)?;
+            let destination = (to != from).then_some(to);
+            return Ok((request.workspace_id, from, destination));
         }
         let request: ProjectEntryDeleteParams = parameters(params, "project entry delete")?;
         let path = self.resolve_entry_path(&request.workspace_id, &request.path)?;
-        Ok((request.workspace_id, path))
+        Ok((request.workspace_id, path, None))
     }
 }
 

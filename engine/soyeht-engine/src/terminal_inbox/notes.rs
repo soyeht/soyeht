@@ -23,9 +23,6 @@ use uuid::Uuid;
 /// How long a message stays `queued` before one escalation note is sent to its sender.
 const ESCALATE_MS: i64 = limits::TERMINAL_ESCALATE_SEC as i64 * 1_000;
 
-/// How soon after a look for what expired the next one comes.
-const PACE_MS: i64 = 1_000;
-
 /// What the engine has to tell the senders, and when. With no message waiting, the tick does
 /// nothing and reads nothing from the database.
 #[derive(Default)]
@@ -67,11 +64,16 @@ pub(super) fn load_on_restart(core: &mut Core) {
     notes.expires_ms = Some(now);
 }
 
-/// A message was stored: it expires in its time, and its sender is told when it waits long.
-pub(super) fn accepted(core: &mut Core, message: &TerminalMessage) {
+/// Records when `message` expires, if sooner than what is already scheduled.
+fn track_expiry(core: &mut Core, message: &TerminalMessage) {
     let at = message.accepted.accepted_ms.saturating_add(TTL_MS);
     let notes = &mut core.tick_state_mut().terminal_messages;
     notes.expires_ms = Some(notes.expires_ms.map_or(at, |soonest| soonest.min(at)));
+}
+
+/// A message was stored: it expires in its time, and its sender is told when it waits long.
+pub(super) fn accepted(core: &mut Core, message: &TerminalMessage) {
+    track_expiry(core, message);
     track_queued(core, message);
 }
 
@@ -92,6 +94,12 @@ fn track_queued(core: &mut Core, message: &TerminalMessage) {
 /// Updates escalation tracking and sends at most one note at the first of `needs_you`, `expired`,
 /// `dismissed` or `closed`. Never writes a note about a note.
 pub(super) fn on_state_changed(core: &mut Core, message: &TerminalMessage) {
+    if matches!(
+        message.state,
+        StoreState::Queued | StoreState::NeedsYou | StoreState::Pasted
+    ) {
+        track_expiry(core, message);
+    }
     if message.state == StoreState::Queued {
         track_queued(core, message);
         return;
@@ -163,8 +171,7 @@ fn expire(core: &mut Core) -> Result<()> {
     .map_err(errors::storage)?;
     messages::on_ended(core, &ended);
     let oldest = terminal_messages::next_to_expire(&core.store).map_err(errors::storage)?;
-    // One whose paste is under way does not expire, and does once it is open again.
-    let next = oldest.map(|accepted_ms| accepted_ms.saturating_add(TTL_MS).max(now + PACE_MS));
+    let next = oldest.map(|accepted_ms| accepted_ms.saturating_add(TTL_MS));
     core.tick_state_mut().terminal_messages.expires_ms = next;
     Ok(())
 }

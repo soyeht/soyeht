@@ -287,3 +287,54 @@ private actor ScriptedVoice: SpeechSynthesizing {
   #expect(await voice.spoken.count == 3)
   controller.stop()
 }
+
+@MainActor @Test func stopCancelsPendingReplyAndClearsTranscriptAndInputLevel() async throws {
+  let (controller, audio, _, activity, lastRecognizer) = makeLoop()
+  try await controller.start()
+  activity.level = 0.9
+  await controller.feed([Float](repeating: 0.5, count: 3 * VoiceFrames.size))
+  lastRecognizer()?.onEvent?(.partial("draft"))
+  #expect(controller.partialTranscript == "draft" && controller.inputLevel > 0)
+  controller.replyUpdated("The first sentence is long enough. Still going", final: false, id: "m1")
+  controller.interrupt()
+  try await waitUntil { audio.played.count == 1 }
+
+  controller.stop()
+  #expect(controller.partialTranscript.isEmpty && controller.inputLevel == 0)
+
+  try controller.startSpeaking()
+  controller.replyUpdated("Next reply is whole.", final: true, id: "m2")
+  try await waitUntil { audio.played.count == 2 }
+  audio.finishPlayback()
+  try await waitUntil { controller.phase == .waiting && audio.played.count == 2 }
+  controller.stop()
+}
+
+@MainActor @Test func nonStreamingProbeWaitsPastProbeAndFinalizeTimeouts() async throws {
+  var options = VoiceLoopOptions()
+  options.turn.probeTimeoutMs = 200
+  options.turn.finalizeTimeoutMs = 200
+  let (controller, audio, _, activity, lastRecognizer) = makeLoop(
+    options: options, streamsPartials: false)
+  var turn: VoiceTurn?
+  controller.onTurn = { turn = $0 }
+  try await controller.start()
+
+  controller.replyUpdated("Hi there, friend. Still going", final: false, id: "m1")
+  try await waitUntil { audio.played.count == 1 }
+
+  await hear(11, level: 0.9, on: controller, activity: activity)
+  #expect(controller.phase == .probing)
+  await hear(11, level: 0.1, on: controller, activity: activity)
+  #expect(lastRecognizer()?.finished == true)
+  // Frames well past probeTimeoutMs + finalizeTimeoutMs do not drop a finishing probe.
+  await hear(30, level: 0.1, on: controller, activity: activity)
+  #expect(controller.phase == .probing && lastRecognizer()?.cancelled == false)
+
+  lastRecognizer()?.onEvent?(.final("wait stop"))
+  #expect(controller.phase == .hearing && audio.stoppedPlayback == 1)
+  await hear(11, level: 0.1, on: controller, activity: activity)
+  try await waitUntil { turn != nil }
+  #expect(turn?.text == "wait stop" && turn?.heardOfInterruptedReply != nil)
+  controller.stop()
+}

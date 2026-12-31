@@ -68,6 +68,12 @@ public struct EditorVimMachine {
     visualCursor = nil
   }
 
+  /// Whether `key` triggers an immediate undo without changing machine state.
+  public func isUndo(_ key: EditorVimKey) -> Bool {
+    mode == .normal && commandLine == nil && pendingOperator == nil && !waitingForSecondG
+      && key == .character("u")
+  }
+
   public mutating func handle(
     _ key: EditorVimKey, text: String, viewportStartLine: UInt32,
     selections: [NSRange], language: EditorLanguage

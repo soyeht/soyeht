@@ -341,21 +341,20 @@ pub fn with_source(store: &Store, state: TerminalMessageState) -> Result<Vec<(St
 
 /// Dismisses one message in `queued`, `pasted` or `needs_you`.
 pub fn dismiss_one_in(change: &Change<'_>, id: &str, at_ms: i64) -> Result<bool> {
-    let changed = change.connection().execute(
+    let sql = format!(
         "UPDATE terminal_messages SET state='dismissed', changed_ms=?2, reason=NULL \
-         WHERE id=?1 AND state IN ('queued','pasted','needs_you')",
-        params![id, at_ms],
-    )?;
-    Ok(changed > 0)
+         WHERE id=?1 AND state IN {EXPIRES}"
+    );
+    Ok(change.connection().execute(&sql, params![id, at_ms])? > 0)
 }
 
-/// When the oldest message that can still expire was accepted, one being typed included.
+/// When the oldest message that can expire was accepted.
 pub fn next_to_expire(store: &Store) -> Result<Option<i64>> {
-    let mut read = store.connection().prepare_cached(
-        "SELECT MIN(accepted_ms) FROM terminal_messages \
-         WHERE state IN ('queued','typing','typed','pasted','needs_you')",
-    )?;
-    Ok(read.query_row([], |row| row.get(0))?)
+    let sql = format!("SELECT MIN(accepted_ms) FROM terminal_messages WHERE state IN {EXPIRES}");
+    Ok(store
+        .connection()
+        .prepare_cached(&sql)?
+        .query_row([], |row| row.get(0))?)
 }
 
 /// Dismisses every message of `pane` from `source_pane` (none for the engine's own notes) in
@@ -366,22 +365,20 @@ pub fn dismiss_sender_in(
     source_pane: Option<&str>,
     at_ms: i64,
 ) -> Result<Vec<(String, String)>> {
-    let ids = change
-        .connection()
-        .prepare_cached(
-            "SELECT id, message_id FROM terminal_messages \
-             WHERE pane_id=?1 AND source_pane_id IS ?2 \
-             AND state IN ('queued','pasted','needs_you') ORDER BY seq",
-        )?
-        .query_map(params![pane, source_pane], |row| {
-            Ok((row.get(0)?, row.get(1)?))
-        })?
+    let conn = change.connection();
+    let filter = format!("pane_id=?1 AND source_pane_id IS ?2 AND state IN {EXPIRES}");
+    let ids = conn
+        .prepare_cached(&format!(
+            "SELECT id, message_id FROM terminal_messages WHERE {filter} ORDER BY seq"
+        ))?
+        .query_map(params![pane, source_pane], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
     if !ids.is_empty() {
-        change.connection().execute(
-            "UPDATE terminal_messages SET state='dismissed', changed_ms=?3, reason=NULL \
-             WHERE pane_id=?1 AND source_pane_id IS ?2 \
-             AND state IN ('queued','pasted','needs_you')",
+        conn.execute(
+            &format!(
+                "UPDATE terminal_messages SET state='dismissed', changed_ms=?3, reason=NULL \
+                 WHERE {filter}"
+            ),
             params![pane, source_pane, at_ms],
         )?;
     }
@@ -419,24 +416,24 @@ pub fn set_state_in(change: &Change<'_>, id: &str, step: &StateChange<'_>) -> Re
 }
 
 /// Reconciles messages left in flight when the engine stopped: a message that was being typed may
-/// have left text in the input line (`needs_you`), and one whose Enter was written can no longer
-/// be confirmed by a hook (`unconfirmed`). Answers the prompt ids of those that became `needs_you`.
+/// have left text in the input line (`needs_you`), and one already typed or handed to a hook can
+/// no longer be confirmed (`unconfirmed`). Answers the prompt ids of those that became `needs_you`.
 pub fn recover_on_restart_in(change: &Change<'_>, now_ms: i64) -> Result<Vec<String>> {
-    let needs_you = change
-        .connection()
+    let conn = change.connection();
+    let needs_you = conn
         .prepare_cached("SELECT id FROM terminal_messages WHERE state='typing' ORDER BY seq")?
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
-    change.connection().execute(
-        "UPDATE terminal_messages SET state='needs_you', changed_ms=?1, reason=NULL \
-         WHERE state='typing'",
-        [now_ms],
-    )?;
-    change.connection().execute(
-        "UPDATE terminal_messages SET state='unconfirmed', changed_ms=?1, reason=NULL \
-         WHERE state='typed'",
-        [now_ms],
-    )?;
+    for (to, from) in [
+        ("needs_you", "'typing'"),
+        ("unconfirmed", "'typed','handed'"),
+    ] {
+        let sql = format!(
+            "UPDATE terminal_messages SET state='{to}', changed_ms=?1, reason=NULL \
+             WHERE state IN ({from})"
+        );
+        conn.execute(&sql, [now_ms])?;
+    }
     Ok(needs_you)
 }
 
@@ -456,21 +453,19 @@ pub fn open_panes(store: &Store) -> Result<Vec<(String, bool)>> {
 /// Ends every non-final message of `pane` as `closed` when the pane closes or its process ends,
 /// and answers their prompt ids, oldest first.
 pub fn close_pane_in(change: &Change<'_>, pane: &str, now_ms: i64) -> Result<Vec<String>> {
-    let ids = change
-        .connection()
-        .prepare_cached(&format!(
-            "SELECT id FROM terminal_messages WHERE pane_id=?1 AND state NOT IN {FINAL} ORDER BY seq"
-        ))?
+    let conn = change.connection();
+    let filter = format!("pane_id=?1 AND state NOT IN {FINAL}");
+    let select_sql = format!("SELECT id FROM terminal_messages WHERE {filter} ORDER BY seq");
+    let ids = conn
+        .prepare_cached(&select_sql)?
         .query_map([pane], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
     if !ids.is_empty() {
-        change.connection().execute(
-            &format!(
-                "UPDATE terminal_messages SET state='closed', changed_ms=?2, reason=NULL \
-                 WHERE pane_id=?1 AND state NOT IN {FINAL}"
-            ),
-            params![pane, now_ms],
-        )?;
+        let sql = format!(
+            "UPDATE terminal_messages SET state='closed', changed_ms=?2, reason=NULL \
+             WHERE {filter}"
+        );
+        conn.execute(&sql, params![pane, now_ms])?;
     }
     Ok(ids)
 }
@@ -478,20 +473,17 @@ pub fn close_pane_in(change: &Change<'_>, pane: &str, now_ms: i64) -> Result<Vec
 /// Gives up, at `now_ms`, on every message of any pane that can expire and was accepted at
 /// `through_ms` or before, and answers their ids, oldest first.
 pub fn expire_in(change: &Change<'_>, through_ms: i64, now_ms: i64) -> Result<Vec<String>> {
-    let connection = change.connection();
-    let expired = connection
-        .prepare_cached(&format!(
-            "SELECT id FROM terminal_messages WHERE state IN {EXPIRES} AND accepted_ms<=?1 ORDER BY seq"
-        ))?
+    let conn = change.connection();
+    let filter = format!("state IN {EXPIRES} AND accepted_ms<=?1");
+    let select_sql = format!("SELECT id FROM terminal_messages WHERE {filter} ORDER BY seq");
+    let expired = conn
+        .prepare_cached(&select_sql)?
         .query_map([through_ms], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
     if !expired.is_empty() {
-        connection.execute(
-            &format!(
-                "UPDATE terminal_messages SET state='expired', changed_ms=?2 WHERE state IN {EXPIRES} AND accepted_ms<=?1"
-            ),
-            [through_ms, now_ms],
-        )?;
+        let sql =
+            format!("UPDATE terminal_messages SET state='expired', changed_ms=?2 WHERE {filter}");
+        conn.execute(&sql, [through_ms, now_ms])?;
     }
     Ok(expired)
 }
@@ -617,7 +609,12 @@ mod tests {
             .unwrap()
             .into_iter()
             .next()
-            .map(|message| message.accepted.id)
+            .map(|m| m.accepted.id)
+    }
+
+    fn remove(store: Store, path: std::path::PathBuf) {
+        drop(store);
+        std::fs::remove_dir_all(path).unwrap();
     }
 
     fn open(store: &Store, sender: &str, since_ms: i64) -> (usize, usize, bool) {
@@ -656,8 +653,7 @@ mod tests {
         assert!(step(&mut store, "b", State::Queued, State::Typed, None));
         assert_eq!(next(&store, "shell").as_deref(), Some("a"));
         assert_eq!(next(&store, "nobody"), None);
-        drop(store);
-        std::fs::remove_dir_all(path).unwrap();
+        remove(store, path);
     }
 
     #[test]
@@ -683,8 +679,7 @@ mod tests {
             accept(&mut store, &[note]);
         }
         assert_eq!(open(&store, "plans", 0), (1, 1, true));
-        drop(store);
-        std::fs::remove_dir_all(path).unwrap();
+        remove(store, path);
     }
 
     #[test]
@@ -694,8 +689,9 @@ mod tests {
             let id = state.as_str();
             accept(&mut store, &[message(id, "shell", id, at as i64 + 1)]);
             step(&mut store, id, State::Queued, state, None);
-            let found = received(&store, "shell", &id.to_ascii_uppercase()).unwrap();
-            let found = found.unwrap();
+            let found = received(&store, "shell", &id.to_ascii_uppercase())
+                .unwrap()
+                .unwrap();
             assert_eq!(found.state, state);
             assert_eq!(found.accepted.source.unwrap().pane_id, id);
         }
@@ -722,9 +718,16 @@ mod tests {
         // Those that ended keep what they are, and the rest expire once.
         let expired = change(&mut store, |change| expire_in(change, 100, 100)).unwrap();
         assert_eq!(expired, ["queued", "needs_you", "pasted"]);
+        assert_eq!(next_to_expire(&store).unwrap(), None);
         assert_eq!(open(&store, "typed", 0), (3, 1, true));
-        drop(store);
-        std::fs::remove_dir_all(path).unwrap();
+        let needs_you = change(&mut store, |tx| recover_on_restart_in(tx, 200)).unwrap();
+        assert_eq!(needs_you, ["typing"]);
+        for id in ["typed", "handed"] {
+            let row = by_id(&store, id).unwrap().unwrap();
+            assert_eq!((row.state, row.changed_ms), (State::Unconfirmed, 200));
+        }
+        assert_eq!(open(&store, "typed", 0), (1, 0, false));
+        remove(store, path);
     }
 
     #[test]
@@ -740,8 +743,7 @@ mod tests {
         assert_eq!(waiting.attempts, 1);
         assert_eq!(waiting.input_key.as_deref(), Some("input-1"));
         assert_eq!((waiting.changed_ms, waiting.reason), (1, None));
-        drop(store);
-        std::fs::remove_dir_all(path).unwrap();
+        remove(store, path);
     }
 
     #[test]
@@ -776,8 +778,7 @@ mod tests {
         store.prune().unwrap();
         assert!(!has_message_id(&store, "YOUNG").unwrap());
         assert!(has_message_id(&store, "LIMIT").unwrap());
-        drop(store);
-        std::fs::remove_dir_all(path).unwrap();
+        remove(store, path);
     }
 
     #[test]
@@ -793,7 +794,6 @@ mod tests {
         drop(store);
         let store = Store::open(&path).unwrap();
         assert_eq!(next(&store, "shell").as_deref(), Some("a"));
-        drop(store);
-        std::fs::remove_dir_all(path).unwrap();
+        remove(store, path);
     }
 }
