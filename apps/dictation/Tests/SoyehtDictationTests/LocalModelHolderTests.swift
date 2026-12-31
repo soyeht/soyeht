@@ -97,6 +97,8 @@ private func cancelled(_ holder: LocalModelHolder<Int>, _ loads: Loads) async ->
   try location.markInstalled()
   #expect(try await working.ready() == 42)
   #expect(loads.count == 1)
+  try await working.install { _ in }
+  #expect(loads.count == 1 && working.current == 42)
 
   let failing = LocalModelHolder<Int>(location: location) { _, _, _ in throw Broken() }
   await #expect(throws: Broken.self) { try await failing.ready() }
