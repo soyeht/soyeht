@@ -487,3 +487,141 @@ fn agent_cleanup_operations_remove_only_the_selected_durable_rows() {
     });
     assert!(agents::attention(&store, "w").unwrap().is_empty());
 }
+
+fn task_record(workspace_id: &str, id: &str) -> soyeht_protocol::Task {
+    soyeht_protocol::Task {
+        workspace_id: workspace_id.into(),
+        task_id: id.into(),
+        title: format!("Task {id}"),
+        description: "Work".into(),
+        how_to_verify: None,
+        must_not_change: "Keep".into(),
+        state: soyeht_protocol::TaskState::InReview,
+        priority: soyeht_protocol::TaskPriority::Medium,
+        planned_owner: None,
+        owner_pane_id: None,
+        executor: None,
+        dependencies: vec![],
+        worktree: None,
+        current_attempt: 1,
+        blocking: Some(soyeht_protocol::Blocking {
+            kind: soyeht_protocol::BlockingKind::ExternalError,
+            reason: "down".into(),
+            dependency_task_id: None,
+            retry_count: Some(0),
+        }),
+        pr: Some(soyeht_protocol::TaskPullRequest {
+            url: "https://example.invalid/pull/1".into(),
+            check_state: soyeht_protocol::TaskCheckState::Pending,
+            review_state: soyeht_protocol::TaskReviewState::None,
+            head: None,
+        }),
+        pr_contract: false,
+        created_at: "2026-09-11T00:00:00Z".into(),
+        created_by: "you".into(),
+        version: 1,
+        phrase: "in review".into(),
+        summary: None,
+        race_id: None,
+        contract_changes: None,
+        review_badge: None,
+        out_of_scope_edits: None,
+    }
+}
+
+fn loop_record(enabled: bool) -> soyeht_protocol::LoopConfig {
+    soyeht_protocol::LoopConfig {
+        prompt: "next".into(),
+        interval: 30,
+        max_rounds: 0,
+        stop_when: soyeht_protocol::LoopStopWhen::ExplicitOff,
+        enabled,
+        rounds: Some(0),
+        empty_results: Some(0),
+    }
+}
+
+fn section(snapshot: &soyeht_store::database::Snapshot, name: &str) -> Vec<Value> {
+    snapshot
+        .sections
+        .iter()
+        .find(|(section, _)| section == name)
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn store_with_two_panes() -> (Profile, Store) {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    seed_workspace_and_pane(&mut store);
+    let mut second = pane();
+    second.pane.pane_id = "p2".into();
+    second.instance_key = "instance-p2".into();
+    commit(&mut store, "second-pane", |change| {
+        change.insert_pane(&second)
+    });
+    (profile, store)
+}
+
+#[test]
+fn disabled_and_closed_loops_do_not_keep_the_tick_awake() {
+    let (_profile, mut store) = store_with_two_panes();
+    commit(&mut store, "loops", |change| {
+        change.save_loop_config("p", &loop_record(false), 100)?;
+        change.save_loop_config("p2", &loop_record(true), 1_000)
+    });
+
+    assert!(store.due_loop_configs(500).unwrap().is_empty());
+    assert_eq!(
+        store.next_poll_wait(500),
+        Some(std::time::Duration::from_millis(500))
+    );
+
+    commit(&mut store, "close-p2", |change| change.close_pane("p2"));
+    assert!(store.due_loop_configs(1_500).unwrap().is_empty());
+    assert_eq!(store.next_poll_wait(1_500), None);
+}
+
+#[test]
+fn closing_a_pane_or_workspace_excludes_its_tasks_loops_retries_and_reviews() {
+    let (_profile, mut store) = store_with_two_panes();
+    let task = task_record("w", "WS-1");
+    let attempt = soyeht_protocol::Attempt {
+        n: 1,
+        pane_id: "p".into(),
+        harness: "h".into(),
+        model: "m".into(),
+        start: "now".into(),
+        end: None,
+        summary: None,
+        result: None,
+    };
+    commit(&mut store, "seed-active", |change| {
+        change.insert_task(&task)?;
+        change.insert_attempt("w", "WS-1", &attempt)?;
+        change.save_loop_config("p", &loop_record(true), 100)?;
+        change.save_loop_config("p2", &loop_record(true), 100)?;
+        change.schedule_task_retry("w", "WS-1", 100)?;
+        change.insert_task_review("w", "WS-1", 1, "p", &json!({}))
+    });
+
+    commit(&mut store, "close-p", |change| change.close_pane("p"));
+    let snapshot = store.snapshot().unwrap();
+    assert_eq!(section(&snapshot, "loops").len(), 1);
+    assert_eq!(section(&snapshot, "loops")[0]["paneId"], "p2");
+    assert_eq!(store.due_loop_configs(500).unwrap().len(), 1);
+
+    commit(&mut store, "close-w", |change| change.close_workspace("w"));
+    let snapshot = store.snapshot().unwrap();
+    assert!(section(&snapshot, "tasks").is_empty());
+    assert!(section(&snapshot, "loops").is_empty());
+    assert!(store.due_loop_configs(500).unwrap().is_empty());
+    assert!(store.due_task_retries(500).unwrap().is_empty());
+    assert_eq!(store.next_poll_wait(500), None);
+    assert!(store.unresolved_task_reviews::<Value>().unwrap().is_empty());
+    assert!(store.tasks_with_pull_requests().unwrap().is_empty());
+    assert!(store.blocked_tasks().unwrap().is_empty());
+}
