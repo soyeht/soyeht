@@ -155,8 +155,8 @@ fn settle(
     let Some(mut row) = moves::get(&core.store, move_id).map_err(errors::storage)? else {
         return Err(errors::not_found("Move not found"));
     };
-    if row.is_final() || !matches!(row.state, MoveState::Receiving | MoveState::Received) {
-        // Cancelled while the part was being written: what it wrote goes too.
+    if row.is_final() {
+        // Ended while the part was being written: what it wrote goes too.
         // Each one has a key of its own: a clean that runs already may have passed the part.
         super::commit::clean(
             core,
@@ -164,6 +164,9 @@ fn settle(
             &format!("late-part-{}", uuid::Uuid::new_v4()),
         )?;
         return Err(errors::not_found("Move not found"));
+    }
+    if !matches!(row.state, MoveState::Receiving | MoveState::Received) {
+        return Err(errors::invalid("The move has received its parts"));
     }
     let events = stage::mark_received(&mut row, &held.missing)?;
     row.updated_unix = core.now_unix();
@@ -178,4 +181,58 @@ fn settle(
         result,
         events,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{offload::Background, test_panes::core_with_agent};
+    use soyeht_protocol::{ErrorKind, MoveArtifactKind};
+
+    fn late_settle(state: MoveState) -> (errors::Error, bool) {
+        let move_id = "move-late-part";
+        let (mut core, directory) = core_with_agent(&[]);
+        core.background = Background::inline();
+        let mut row = super::super::receive::test_row(move_id);
+        row.state = state;
+        stage::save_engine_row(&mut core, &row, json!({}), Vec::new()).unwrap();
+        let folder = stage::store_part(
+            &directory,
+            move_id,
+            &MoveArtifactKind::Transcript,
+            0,
+            b"part",
+        )
+        .unwrap();
+        let held = stage::Held {
+            count: 1,
+            missing: Vec::new(),
+        };
+        let error = settle(&mut core, "conn", &json!({}), move_id, held).unwrap_err();
+        let kept = folder.exists();
+        crate::test_paths::remove_after(core, directory);
+        (error, kept)
+    }
+
+    #[test]
+    fn a_late_part_keeps_staged_files_while_the_move_is_still_active() {
+        for state in [
+            MoveState::Materializing,
+            MoveState::Arrived,
+            MoveState::Starting,
+        ] {
+            let (error, kept) = late_settle(state.clone());
+            assert_eq!(errors::kind(&error), ErrorKind::InvalidParams, "{state:?}");
+            assert!(kept, "staged files were deleted in {state:?}");
+        }
+    }
+
+    #[test]
+    fn a_late_part_cleans_staged_files_once_the_move_is_final() {
+        for state in [MoveState::Cancelled, MoveState::Started] {
+            let (error, kept) = late_settle(state.clone());
+            assert_eq!(errors::kind(&error), ErrorKind::NotFound, "{state:?}");
+            assert!(!kept, "staged files stayed in {state:?}");
+        }
+    }
 }

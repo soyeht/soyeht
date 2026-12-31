@@ -19,6 +19,8 @@ public final class ProjectTrustReplica: ClientReplica {
   public private(set) var notice: ProjectTrustNotice?
   @ObservationIgnored private var noticePriorTrust: ProjectTrust?
   @ObservationIgnored private var entriesBeforeReset: [String: ProjectTrust] = [:]
+  /// Counts what the engine said by itself: an answer older than that says nothing new.
+  @ObservationIgnored private(set) var version = 0
   /// Workspaces whose prompt was dismissed in this app session. A disconnect keeps them: the
   /// answer is owed to the person, not to the connection. Observed, because putting a question
   /// off is what closes the sheet.
@@ -29,6 +31,7 @@ public final class ProjectTrustReplica: ClientReplica {
 
   /// Replaces every entry with the engine's list.
   func load(_ items: [ProjectTrustEntry]) {
+    version += 1
     entriesBeforeReset = [:]
     entries = Dictionary(items.map { ($0.workspaceId, $0.trust) }) { _, last in last }
     if let notice {
@@ -40,11 +43,15 @@ public final class ProjectTrustReplica: ClientReplica {
   /// A change for the workspace a notice is about ends the notice: after a timeout the engine may
   /// have taken the answer after all.
   func apply(_ event: ProjectTrustChangedEvent) {
+    version += 1
     apply(workspaceIds: event.workspaceIds, trust: event.trust)
     if let notice, event.workspaceIds.contains(notice.workspaceId) { self.notice = nil }
   }
 
-  func apply(_ result: ProjectTrustSetResult) {
+  /// The answer to a choice asked at `since`. The engine sends the change itself before the
+  /// answer, so once anything arrived the entries are already as new as it, or newer.
+  func apply(_ result: ProjectTrustSetResult, since: Int) {
+    guard version == since else { return }
     apply(workspaceIds: result.workspaceIds, trust: result.trust)
   }
 
@@ -54,6 +61,7 @@ public final class ProjectTrustReplica: ClientReplica {
   }
 
   func forget(_ workspaceId: String) {
+    version += 1
     entries[workspaceId] = nil
     entriesBeforeReset[workspaceId] = nil
     deferred.remove(workspaceId)

@@ -82,6 +82,7 @@ private func session(
 
 @MainActor @Test func aMessageTypedDuringASwitchStaysInTheComposer() throws {
   let client = switchingClient()
+  client.connected = true
   try started(client)
   client.drafts.set("keep me", for: paneId)
 
@@ -164,6 +165,42 @@ private func session(
 
   #expect(failedAfterStart == .shownInPane)
   #expect(refused == .failed("Another agent operation is pending"))
+}
+
+@MainActor @Test func aSwitchErrorAfterStartShowsInPaneAndATranscriptReloadErrorDoesNotFailIt()
+  async throws
+{
+  let targetHarness = HarnessInfo(
+    id: target, name: "Second", available: true, capabilities: [], options: [], authMethods: [],
+    source: .built_in, setupState: .ready)
+
+  // Case (a): RPC fails after pane.harness_switch_started arrived.
+  let failing = switchingClient(state: .idle)
+  failing.connected = true
+  failing.requestStub = { method, _ in
+    if method == .paneHarnessSwitch { try started(failing) }
+    throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "Switch interrupted.")
+  }
+  let failedOutcome = await failing.requestAgentHarnessSwitch(paneId, to: targetHarness)
+  #expect(failedOutcome == .shownInPane)
+  #expect(failing.agentPanes[paneId]?.harnessSwitch?.phase == .failed)
+  #expect(failing.agentPanes[paneId]?.harnessSwitch?.reason == "Switch interrupted.")
+  #expect(!HarnessSwitchModel.isSwitching(failing.agentPanes[paneId]?.harnessSwitch))
+
+  // Case (b): switch completes, then the follow-up transcript reload throws.
+  let reloading = switchingClient(state: .idle)
+  reloading.connected = true
+  reloading.requestStub = { method, _ in
+    if method == .paneHarnessSwitch {
+      return try .encoded(
+        PaneHarnessSwitchResult(
+          paneId: paneId, fromHarness: "first-harness", toHarness: target, newSessionId: "s2",
+          markerSeq: "9"))
+    }
+    throw ClientFailure.remote(ErrorKind.not_found.rawValue, "Transcript unavailable.")
+  }
+  let doneOutcome = await reloading.requestAgentHarnessSwitch(paneId, to: targetHarness)
+  #expect(doneOutcome == .switched(toHarness: target))
 }
 
 /// The done event says the new agent has the pane, not that it is idle: its first turn can

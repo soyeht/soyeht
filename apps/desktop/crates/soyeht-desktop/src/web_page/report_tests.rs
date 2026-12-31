@@ -38,3 +38,22 @@ fn unreported_skips_oversized_url_quietly_and_reports_the_next_valid_one() {
         Some((3, "https://app.example.com/home".into(), "Home".into()))
     );
 }
+
+#[test]
+fn align_advances_base_generation_to_match_engine_without_going_backwards() {
+    let base = AtomicU64::new(1);
+    let mut navigations = 1;
+    assert_eq!(base.load(Ordering::Acquire) + navigations, 2);
+
+    advance_base(&base, navigations, 5);
+    assert_eq!(base.load(Ordering::Acquire) + navigations, 5);
+
+    navigations += 1;
+    assert_eq!(base.load(Ordering::Acquire) + navigations, 6);
+
+    advance_base(&base, navigations, 3);
+    assert_eq!(base.load(Ordering::Acquire) + navigations, 6);
+
+    advance_base(&base, 0, 10);
+    assert_eq!(base.load(Ordering::Acquire), 10);
+}
