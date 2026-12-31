@@ -418,8 +418,12 @@ impl Pairing {
             }
             EventName::DevicePaired => {
                 let paired: DevicePairedEvent = serde_json::from_value(params)?;
+                let before = self.requests.len();
                 self.requests
                     .retain(|r| r.fingerprint != paired.device.fingerprint);
+                if self.requests.len() < before {
+                    self.finish_approved();
+                }
                 self.devices
                     .retain(|device| device.device_id != paired.device.device_id);
                 self.added(&paired.device);
@@ -579,14 +583,8 @@ impl Pairing {
                 approved,
             } => {
                 self.requests.retain(|r| r.request_id != request_id);
-                // The person allowed it: the window is spent, so its code is never shown again.
                 if approved {
-                    self.requests.retain(|r| !r.closed);
-                    if self.requests.is_empty() && self.shown() {
-                        self.phase = Phase::Closed;
-                    } else if matches!(self.phase, Phase::Showing(_)) {
-                        self.phase = Phase::Expired;
-                    }
+                    self.finish_approved();
                 }
             }
             Event::DecideFailed {
@@ -623,6 +621,16 @@ impl Pairing {
 
     fn starting(&self, ticket: u64) -> bool {
         self.phase == Phase::Starting { ticket }
+    }
+
+    /// The person allowed a request: the window is spent, so its code is never shown again.
+    fn finish_approved(&mut self) {
+        self.requests.retain(|r| !r.closed);
+        if self.requests.is_empty() && self.shown() {
+            self.phase = Phase::Closed;
+        } else if matches!(self.phase, Phase::Showing(_)) {
+            self.phase = Phase::Expired;
+        }
     }
 
     /// A request the engine did not decide. Its refusal for a wrong code says how many tries are

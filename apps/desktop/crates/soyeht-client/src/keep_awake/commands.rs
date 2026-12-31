@@ -14,9 +14,9 @@ pub enum Command {
     /// Read the engine's state and the floor.
     Load,
     /// Turn the switch on or off.
-    SetKeepAwake(bool),
+    SetKeepAwake(bool, u64),
     /// Choose the charge at which a battery stops being drained: one of the setting's choices.
-    SetBatteryFloor(i64),
+    SetBatteryFloor(i64, u64),
 }
 
 impl Command {
@@ -24,8 +24,8 @@ impl Command {
     /// for its answer. A read that fails leaves the switch as it was.
     pub fn failure(&self) -> Option<Event> {
         match self {
-            Self::Load | Self::SetBatteryFloor(_) => None,
-            Self::SetKeepAwake(_) => Some(Event::Refused),
+            Self::Load | Self::SetBatteryFloor(..) => None,
+            Self::SetKeepAwake(_, id) => Some(Event::Refused(*id)),
         }
     }
 
@@ -47,12 +47,12 @@ fn set(key_name: &str, value: Value) -> Request {
 /// The request a change is, when it is one.
 pub(super) fn change(command: &Command) -> Result<Request> {
     match command {
-        Command::SetKeepAwake(on) => Ok(set(setting::POWER_KEEP_AWAKE, Value::Bool(*on))),
-        Command::SetBatteryFloor(percent) if floors().contains(percent) => Ok(set(
+        Command::SetKeepAwake(on, _) => Ok(set(setting::POWER_KEEP_AWAKE, Value::Bool(*on))),
+        Command::SetBatteryFloor(percent, _) if floors().contains(percent) => Ok(set(
             setting::POWER_BATTERY_FLOOR_PERCENT,
             Value::from(*percent),
         )),
-        Command::SetBatteryFloor(_) => Err(Error::Invalid("not a choice of the battery floor")),
+        Command::SetBatteryFloor(..) => Err(Error::Invalid("not a choice of the battery floor")),
         Command::Load => Err(Error::Invalid("a read is not a change")),
     }
 }
@@ -77,12 +77,13 @@ pub fn run(rpc: &Rpc, command: &Command) -> Result<Option<ClientEvent>> {
                 .ok_or(Error::Invalid("the battery floor is not a number"))?;
             Event::Loaded { status, floor }
         }
-        change_command => {
-            rpc.call(&change(change_command)?)?;
-            match change_command {
-                Command::SetBatteryFloor(percent) => Event::FloorSet(*percent),
-                _ => Event::Answered,
-            }
+        Command::SetKeepAwake(_, id) => {
+            rpc.call(&change(command)?)?;
+            Event::Answered(*id)
+        }
+        Command::SetBatteryFloor(percent, version) => {
+            rpc.call(&change(command)?)?;
+            Event::FloorSet(*percent, *version)
         }
     };
     Ok(Some(ClientEvent::KeepAwake(event)))
