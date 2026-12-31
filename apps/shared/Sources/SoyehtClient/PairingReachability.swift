@@ -109,8 +109,8 @@ extension EngineClient {
         DevicePairDecideParams(
           requestId: request.requestId, approve: approve, idempotencyKey: UUID().uuidString))
       self.storedPairRequests.removeAll { $0.requestId == request.requestId }
-      // A code asked for in the meantime is another window's.
-      if approve, start == self.pairingStarts { self.dropPairCode() }
+      // A code asked for in the meantime is another window's, and without one nothing ended.
+      if approve, start == self.pairingStarts, self.pairCodeExpiry != nil { self.expirePairCode() }
     }
   }
 

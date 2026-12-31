@@ -155,6 +155,30 @@ impl Rig {
         self.core.agents.get(id).unwrap().state.queue.len()
     }
 
+    fn seed_queued(&mut self, id: &str, sender: &str, accepted_ms: i64) {
+        let pane = &self.core.panes["sender"].stored.pane;
+        let own = self.core.peer_source(pane).unwrap();
+        let from = |pane_id: &str| AgentMessageSource {
+            pane_id: pane_id.into(),
+            ..own.clone()
+        };
+        let message = terminal_messages::NewTerminalMessage {
+            id: id.into(),
+            message_id: id.into(),
+            recipient: from("Reviews-pane"),
+            source: Some(from(sender)),
+            idempotency_key: Some(id.into()),
+            text: "waiting".into(),
+            accepted_ms,
+            delivery: AgentMessageDelivery::Held,
+        };
+        StorePort::mutate(&mut self.core.store, "test", id, "fill", |change| {
+            terminal_messages::accept_in(change, &message, None)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+    }
+
     fn finish(self) {
         crate::test_paths::remove_after(self.core, self.directory);
     }
@@ -486,38 +510,15 @@ async fn the_seventh_message_of_a_sender_waits_and_another_sender_has_its_own_ra
 async fn the_message_past_a_bound_is_refused_with_the_count_and_an_expired_one_makes_room() {
     let mut rig = Rig::new();
     let now_ms = rig.core.now_ms();
-    let own = rig.core.panes["sender"].stored.pane.clone();
-    let own = rig.core.peer_source(&own).unwrap();
-    let fill = |core: &mut Core, id: &str, sender: &str, accepted_ms: i64| {
-        let from = |pane_id: &str| AgentMessageSource {
-            pane_id: pane_id.into(),
-            ..own.clone()
-        };
-        let message = terminal_messages::NewTerminalMessage {
-            id: id.into(),
-            message_id: id.into(),
-            recipient: from("Reviews-pane"),
-            source: Some(from(sender)),
-            idempotency_key: Some(id.into()),
-            text: "waiting".into(),
-            accepted_ms,
-            delivery: AgentMessageDelivery::Held,
-        };
-        crate::ports::StorePort::mutate(&mut core.store, "test", id, "fill", |change| {
-            terminal_messages::accept_in(change, &message, None)?;
-            Ok((json!({}), Vec::new()))
-        })
-        .unwrap();
-    };
     let refused = |rig: &mut Rig, words: &str| {
         let (kind, told) = rig.refusal(json!({"targetName":"Reviews"}), "one more");
         assert_eq!(kind, ErrorKind::PaneBusy);
         assert!(told.starts_with(words), "{told}");
     };
     // One that waited its whole time does not count, whether or not it was marked.
-    fill(&mut rig.core, "too-old", "sender", now_ms - TTL_MS);
+    rig.seed_queued("too-old", "sender", now_ms - TTL_MS);
     for at in 1..limits::TERMINAL_MESSAGES_PER_SENDER {
-        fill(&mut rig.core, &format!("own-{at}"), "sender", now_ms);
+        rig.seed_queued(&format!("own-{at}"), "sender", now_ms);
     }
     rig.message_reviews("the last one of this sender").unwrap();
     let oldest = terminal_messages::queue_heads(&rig.core.store, "Reviews-pane").unwrap();
@@ -526,7 +527,7 @@ async fn the_message_past_a_bound_is_refused_with_the_count_and_an_expired_one_m
 
     for at in limits::TERMINAL_MESSAGES_PER_SENDER..limits::TERMINAL_MESSAGES_PENDING {
         let sender = format!("other-{}", at / limits::TERMINAL_MESSAGES_PER_SENDER);
-        fill(&mut rig.core, &format!("other-{at}"), &sender, now_ms);
+        rig.seed_queued(&format!("other-{at}"), &sender, now_ms);
     }
     assert_eq!(rig.waiting(), limits::TERMINAL_MESSAGES_PENDING);
     refused(&mut rig, "50 messages already wait");
@@ -691,6 +692,14 @@ async fn in_flight_message_does_not_wake_expiry_until_it_can_expire_again() {
     rig.finish();
 }
 
+fn reason_of(rx: &mut outbox::Receiver, mid: &str) -> Option<Value> {
+    crate::test_panes::notifications(rx)
+        .into_iter()
+        .filter(|(n, p)| n == "pane.message" && p["message"]["messageId"] == mid)
+        .map(|(_, p)| p["message"]["reason"].clone())
+        .next_back()
+}
+
 #[test]
 fn needs_you_and_pasted_emit_reason_changed_for_next_queued_message() {
     let mut rig = Rig::new();
@@ -702,14 +711,8 @@ fn needs_you_and_pasted_emit_reason_changed_for_next_queued_message() {
     let m2 = rig.message_reviews("second").unwrap();
     let m3 = rig.message_reviews("third").unwrap();
     assert_eq!(m2.reason, Some(AgentMessageReason::Behind));
-    let reason_of = |rx: &mut outbox::Receiver, mid: &str| {
-        crate::test_panes::notifications(rx)
-            .into_iter()
-            .filter(|(n, p)| n == "pane.message" && p["message"]["messageId"] == mid)
-            .map(|(_, p)| p["message"]["reason"].clone())
-            .next_back()
-    };
 
+    let (queued, typing) = (TerminalMessageState::Queued, TerminalMessageState::Typing);
     for (from_id, to, next_mid) in [
         (
             &m1.prompt_id,
@@ -719,17 +722,10 @@ fn needs_you_and_pasted_emit_reason_changed_for_next_queued_message() {
         (&m2.prompt_id, TerminalMessageState::Pasted, &m3.message_id),
     ] {
         crate::test_panes::notifications(&mut rx);
-        rig.moves(
-            from_id,
-            TerminalMessageState::Queued,
-            TerminalMessageState::Typing,
-            10,
-        );
-        rig.moves(from_id, TerminalMessageState::Typing, to, 11);
-        assert_eq!(
-            reason_of(&mut rx, next_mid.as_deref().unwrap()),
-            Some(json!("busy"))
-        );
+        rig.moves(from_id, queued, typing, 10);
+        rig.moves(from_id, typing, to, 11);
+        let mid = next_mid.as_deref().unwrap();
+        assert_eq!(reason_of(&mut rx, mid), Some(json!("busy")));
     }
     rig.finish();
 }
@@ -751,5 +747,51 @@ async fn aged_in_flight_message_still_counts_as_ahead_of_new_message() {
     rig.core.clock = Arc::new(FixedClock(now + TTL_MS + 10_000));
     let m2 = rig.message_reviews("second").unwrap();
     assert_eq!(m2.reason, Some(AgentMessageReason::Behind));
+    rig.finish();
+}
+
+#[test]
+fn a_full_snapshot_leaves_out_the_newest_that_wait_and_never_a_pasted_one() {
+    let mut rig = Rig::new();
+    let pasted = rig.message_reviews("first").unwrap();
+    rig.moves(
+        &pasted.prompt_id,
+        TerminalMessageState::Queued,
+        TerminalMessageState::Pasted,
+        10,
+    );
+    let now_ms = rig.core.now_ms();
+    for at in 0..limits::TERMINAL_MESSAGES_PENDING {
+        rig.seed_queued(&format!("fill-{at}"), &format!("s-{at}"), now_ms);
+    }
+    let mut panes = vec![json!({"paneId": "Reviews-pane"})];
+    snapshot_panes(&rig.core, &mut panes).unwrap();
+    let items = panes[0]["terminalMessages"].as_array().unwrap();
+    let pasted_id = pasted.message_id.as_deref().unwrap();
+    assert_eq!(items.len(), limits::TERMINAL_MESSAGES_PENDING);
+    assert_eq!(items.last().unwrap()["messageId"], pasted_id);
+    assert_eq!(items[0]["promptId"], "fill-0");
+    rig.finish();
+}
+
+#[test]
+fn reverting_typing_to_queued_emits_reason_changed_for_other_harness() {
+    let mut rig = Rig::new();
+    let (human, mut rx) = handshaken_connection(&mut rig.core);
+    rig.core.clients.get_mut(&human).unwrap().events = true;
+    let m1 = rig.message_reviews("for first").unwrap();
+    let (queued, typing) = (TerminalMessageState::Queued, TerminalMessageState::Typing);
+    rig.moves(&m1.prompt_id, queued, typing, 10);
+
+    rig.started_by_soyeht(1);
+    let harness = rig.core.panes.get_mut("Reviews-pane").unwrap();
+    harness.stored.pane.terminal_harness.as_mut().unwrap().name = "Second Harness".into();
+    let m2 = rig.message_reviews("for second").unwrap();
+    assert_eq!(m2.reason, Some(AgentMessageReason::Behind));
+    crate::test_panes::notifications(&mut rx);
+
+    rig.moves(&m1.prompt_id, typing, queued, 11);
+    let mid = m2.message_id.as_deref().unwrap();
+    assert_eq!(reason_of(&mut rx, mid), Some(json!("busy")));
     rig.finish();
 }
