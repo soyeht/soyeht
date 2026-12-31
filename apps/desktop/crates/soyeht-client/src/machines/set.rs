@@ -495,16 +495,35 @@ impl Set {
         if id == &MachineId::local() {
             return Removal::NotRemovable;
         }
-        if !lock(&self.shared.registry).remove(id) {
+        let mut registry = lock(&self.shared.registry);
+        // The other routes to the engine of a paired machine were closed for it.
+        let engine_id = registry
+            .saved()
+            .find(|saved| &saved.id == id && matches!(saved.route, Route::Paired { .. }))
+            .and_then(|saved| saved.engine_id.clone());
+        let freed: Vec<MachineId> = registry
+            .saved()
+            .filter(|saved| &saved.id != id && engine_id.is_some() && saved.engine_id == engine_id)
+            .map(|saved| saved.id.clone())
+            .collect();
+        let removed = registry.remove(id);
+        drop(registry);
+        if !removed {
             self.keep(id);
             return Removal::NotSaved;
         }
         let mut holders = lock(&self.shared.holders);
         holders.live.remove(id);
         holders.pending.remove(id);
+        for other in &freed {
+            holders.pending.remove(other);
+        }
         drop(holders);
         if let Some(position) = self.machines.iter().position(|machine| &machine.id == id) {
             self.machines.remove(position).engine.stop();
+        }
+        for machine in freed.iter().filter_map(|other| self.machine(other)) {
+            machine.engine.try_again();
         }
         Removal::Removed
     }

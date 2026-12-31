@@ -111,6 +111,12 @@ fn adding_an_unreachable_paired_route_displaces_an_ssh_route_to_the_same_engine_
     is_held_as_the_same_engine(&session, &ssh, route);
     assert!(session.set.computers(&ssh).source.is_none());
     assert!(session.set.computers(&paired).source.is_some());
+
+    // The paired one is taken out again: the ssh route is the way to that engine.
+    assert_eq!(session.set.finish_remove(&paired), Removal::Removed);
+    let mut route = FakeEngine::greeting(session.pipes[0].open(), "mac");
+    route.handshake();
+    connected(&session, &ssh);
     session.finish();
 }
 
