@@ -127,6 +127,12 @@ public struct VoiceTurnMachine: Sendable {
   var awaitingFinal: Bool {
     phase == .finalizing || ((phase == .probing || phase == .probingWait) && probeFinishing)
   }
+  /// The words carried from earlier recognizers in the current turn.
+  var carriedText: String { carried }
+
+  func joinedTranscript(_ text: String) -> String {
+    carried.isEmpty ? text : Self.joined(carried, text)
+  }
 
   private let config: VoiceTurnConfig
   private let continuers: [[String]]
