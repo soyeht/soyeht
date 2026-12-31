@@ -229,8 +229,8 @@ pub(crate) struct Windows {
 
 impl Windows {
     /// Binds `window` to `connection`, closing the connection's oldest window when it would hold
-    /// more than `WINDOWS_PER_CONNECTION`.
-    pub(crate) fn bind(&mut self, window: &str, connection: &str) {
+    /// more than `WINDOWS_PER_CONNECTION`, and returns the closed window codes.
+    pub(crate) fn bind(&mut self, window: &str, connection: &str) -> Vec<String> {
         self.opened += 1;
         self.bound.insert(
             window.to_owned(),
@@ -247,9 +247,12 @@ impl Windows {
             .collect();
         own.sort();
         let surplus = own.len().saturating_sub(WINDOWS_PER_CONNECTION);
+        let mut evicted = Vec::with_capacity(surplus);
         for (_, window) in own.into_iter().take(surplus) {
             self.bound.remove(&window);
+            evicted.push(window);
         }
+        evicted
     }
 
     /// The codes of the windows a connection holds.
@@ -572,7 +575,7 @@ mod tests {
         windows.bind("other-window", "another");
         assert!(windows.is_bound_to("window-0", "app"));
         assert!(!windows.is_bound_to("window-0", "another"));
-        windows.bind("window-4", "app");
+        assert_eq!(windows.bind("window-4", "app"), vec!["window-0"]);
         assert!(!windows.is_bound("window-0"));
         for kept in ["window-1", "window-2", "window-3", "window-4"] {
             assert!(windows.is_bound_to(kept, "app"), "{kept}");

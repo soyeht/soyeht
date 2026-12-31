@@ -347,18 +347,22 @@ async fn denying_needs_no_code_and_only_from_the_window_s_connection() {
     let mut rig = Rig::new(Approval::PersonsCode);
     let app = rig.connect(true, false);
     let other = rig.connect(true, false);
+    rig.call(&other, "events.subscribe", json!({"since":"0"}))
+        .unwrap();
     let window = rig.open_window(&app);
     let device = pair_with(&mut rig, &window, 5, "Test phone");
     let denial = |request: &str| json!({"requestId":request,"approve":false});
     let refused = rig.call(&other, "device.pair.decide", denial(&device.request));
     assert_eq!(kind(&refused), ErrorKind::ForbiddenRole);
     rig.notifications(&device.connection).await;
+    rig.notifications(&other).await;
     let denied = rig
         .call(&app, "device.pair.decide", denial(&device.request))
         .unwrap();
     assert_eq!(denied["approved"], false);
     let result = pair_result(&mut rig, &device.connection).await;
     assert_eq!(result["reason"], "Denied on the computer");
+    assert!(rig.notifications(&other).await.is_empty());
 }
 
 #[tokio::test]
@@ -444,11 +448,39 @@ async fn a_device_is_given_no_code_when_its_window_lost_its_connection_before_it
 async fn the_fifth_window_of_a_connection_closes_its_oldest() {
     let mut rig = Rig::new(Approval::PersonsCode);
     let app = rig.connect(true, false);
-    let windows: Vec<String> = (0..5).map(|_| rig.open_window(&app)).collect();
+    let first = rig.open_window(&app);
+    let other = rig.connect(true, false);
+    rig.call(&other, "events.subscribe", json!({"since":"0"}))
+        .unwrap();
+    let proved = pair_with(&mut rig, &first, 28, "Proved phone");
+    let unproved_conn = rig.connect(false, false);
+    let unproved = begin(&mut rig, &unproved_conn, &first, "Late phone", 29).unwrap();
+    let unproved_id = unproved["requestId"].as_str().unwrap().to_owned();
+    rig.notifications(&app).await;
+    rig.notifications(&other).await;
+    rig.notifications(&proved.connection).await;
+    rig.notifications(&unproved_conn).await;
+    let later: Vec<String> = (0..4).map(|_| rig.open_window(&app)).collect();
+    // The proved request on the evicted window is denied and told to its phone and owning window,
+    // never to another local window; the unproved one is denied and told to nobody.
+    let phone_res = pair_result(&mut rig, &proved.connection).await;
+    assert_eq!(phone_res["requestId"], proved.request);
+    assert_eq!(phone_res["approved"], false);
+    assert_eq!(pair_result(&mut rig, &app).await, phone_res);
+    assert!(rig.notifications(&other).await.is_empty());
+    assert!(rig.notifications(&unproved_conn).await.is_empty());
+    assert_eq!(
+        rig.core.pending_pair(&unproved_id).unwrap().approved,
+        Some(false)
+    );
+    assert_eq!(
+        kind(&decide(&mut rig, &app, &proved.request, None)),
+        ErrorKind::ForbiddenRole
+    );
     let phone = rig.connect(false, false);
-    let oldest = begin(&mut rig, &phone, &windows[0], "Test phone", 8);
+    let oldest = begin(&mut rig, &phone, &first, "Test phone", 8);
     assert_eq!(kind(&oldest), ErrorKind::Unauthorized);
-    assert!(begin(&mut rig, &phone, &windows[4], "Test phone", 9).is_ok());
+    assert!(begin(&mut rig, &phone, &later[3], "Test phone", 9).is_ok());
 }
 
 #[tokio::test]
@@ -667,9 +699,13 @@ async fn a_signed_app_mode_engine_sends_no_code_offers_no_capability_and_ignores
 async fn the_mac_keeps_its_denial_text() {
     let mut rig = Rig::new(Approval::SignedApp);
     let app = rig.connect(true, true);
+    let second = rig.connect(true, true);
+    rig.call(&second, "events.subscribe", json!({"since":"0"}))
+        .unwrap();
     let window = rig.open_window(&app);
     let device = pair_with(&mut rig, &window, 16, "Test phone");
     rig.notifications(&device.connection).await;
+    rig.notifications(&second).await;
     rig.call(
         &app,
         "device.pair.decide",
@@ -678,6 +714,7 @@ async fn the_mac_keeps_its_denial_text() {
     .unwrap();
     let result = pair_result(&mut rig, &device.connection).await;
     assert_eq!(result["reason"], "Denied on Mac");
+    assert_eq!(pair_result(&mut rig, &second).await, result);
 }
 
 #[tokio::test]

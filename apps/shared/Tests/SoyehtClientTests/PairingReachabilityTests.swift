@@ -183,17 +183,23 @@ private func pairStartPayload(remote: Bool? = nil) -> JsonValue {
   #expect(client.pairingStart.notice?.message == PairingCopy.codeExpired)
 }
 
-@MainActor @Test func aPairingRequestBeingDecidedIsHiddenAndReturnsOnFailure() async throws {
-  let client = EngineClient(socket: "/tmp/pairing-decide.sock")
+@MainActor private func addPairRequest(_ client: EngineClient, id: String = "r1") throws
+  -> PairPrompt
+{
   let fingerprint = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
   try client.applyDeviceEvent(
     .devicePairRequested,
     .object([
       "eventId": .string("1"), "at": .string("2026-11-07T00:00:00Z"),
-      "requestId": .string("r1"), "deviceName": .string("Phone"),
+      "requestId": .string(id), "deviceName": .string("Phone"),
       "fingerprint": .string(fingerprint),
     ]))
-  let request = try #require(client.pairRequests.first)
+  return try #require(client.pairRequests.first { $0.requestId == id })
+}
+
+@MainActor @Test func aPairingRequestBeingDecidedIsHiddenAndReturnsOnFailure() async throws {
+  let client = EngineClient(socket: "/tmp/pairing-decide.sock")
+  let request = try addPairRequest(client)
 
   var reply: CheckedContinuation<JsonValue, any Error>?
   var started: CheckedContinuation<Void, Never>?
@@ -260,4 +266,31 @@ private func pairStartPayload(remote: Bool? = nil) -> JsonValue {
   while starts < 2 || client.pairCode == nil { await Task.yield() }
   #expect(starts == 2)
   #expect(client.pairCode != nil)
+}
+
+@MainActor @Test func approvingAPairingRequestEndsTheShownCodeInsteadOfWaiting() async throws {
+  let client = EngineClient(socket: "/tmp/pairing-approve.sock")
+  client.waitForPairingExpiry = { _ in false }
+  client.requestStub = { method, _ in
+    switch method {
+    case .devicePairStart: return pairStartPayload()
+    case .devicePairDecide: return .object([:])
+    default: throw ClientFailure.invalidFrame
+    }
+  }
+
+  let early = try addPairRequest(client, id: "r0")
+  client.decidePairing(early, approve: true, from: client.pairingFailure)
+  while !client.decidingPairRequests.isEmpty { await Task.yield() }
+  #expect(!client.pairCodeExpired && client.pairingStart.notice == nil, "no code was shown")
+
+  await client.beginPairing().value
+  #expect(client.pairingSheetCode == .code)
+  let request = try addPairRequest(client)
+  client.decidePairing(request, approve: true, from: client.pairingFailure)
+  while !client.decidingPairRequests.isEmpty { await Task.yield() }
+
+  #expect(client.pairCode == nil && client.pairCodeExpired)
+  #expect(client.pairingSheetCode == .failed)
+  #expect(client.pairingStart.notice?.message == PairingCopy.codeExpired)
 }
