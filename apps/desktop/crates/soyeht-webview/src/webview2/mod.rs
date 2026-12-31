@@ -15,8 +15,8 @@ mod view;
 mod wide;
 
 use crate::shared::{
-    CAPTURE_TIMEOUT, SCRIPT_TIMEOUT, START_TIMEOUT, Shared, ask_found, new_view, reply_with,
-    shared_view_calls,
+    CAPTURE_TIMEOUT, SCRIPT_TIMEOUT, START_TIMEOUT, Shared, ask_found, cached_backend, new_view,
+    reply_with, shared_view_calls,
 };
 use crate::{
     Error, Frame, KeyInput, Modifiers, Navigation, Placement, Pointer, Result, ScrollInput,
@@ -24,7 +24,7 @@ use crate::{
 };
 use std::{
     rc::Rc,
-    sync::{Arc, Mutex, PoisonError, atomic::AtomicU64, mpsc},
+    sync::{Arc, Mutex, atomic::AtomicU64, mpsc},
     time::Duration,
 };
 use thread::Ui;
@@ -43,19 +43,12 @@ static BACKEND: Mutex<Option<Result<&'static Backend>>> = Mutex::new(None);
 impl Backend {
     /// The service, started on first use.
     pub fn get() -> Result<&'static Self> {
-        let mut kept = BACKEND.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(answer) = kept.as_ref() {
-            return answer.clone();
-        }
-        let answer = match thread::start(START_TIMEOUT) {
-            Ok(()) => Ok(&*Box::leak(Box::new(Self {
+        cached_backend(&BACKEND, || {
+            thread::start(START_TIMEOUT)?;
+            Ok(Self {
                 next_view: AtomicU64::new(1),
-            }))),
-            Err(error) if matches!(error, Error::Unavailable(_) | Error::Unsupported) => Err(error),
-            Err(error) => return Err(error),
-        };
-        *kept = Some(answer.clone());
-        answer
+            })
+        })
     }
 
     /// Opens a view. `sink` hears of the state and the navigations from the web view thread.
