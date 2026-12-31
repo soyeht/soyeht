@@ -14,7 +14,7 @@ impl VariantSet {
         author: FileAuthor,
         variant_id: String,
     ) -> Result<Self> {
-        validate_text(&canonical)?;
+        validate_new_text(&canonical)?;
         Ok(Self {
             variants: WritingLineVariants {
                 line_id,
@@ -35,7 +35,7 @@ impl VariantSet {
     }
 
     pub fn add(&mut self, variant: WritingVariant) -> Result<()> {
-        validate_text(&variant.text)?;
+        validate_new_text(&variant.text)?;
         if self.variants.alternates.len() >= limits::WRITING_VARIANTS_PER_LINE {
             return Err(Error::VariantLimit);
         }
@@ -109,6 +109,15 @@ fn validate(variants: &WritingLineVariants) -> Result<()> {
         validate_text(&variant.text)?;
     }
     Ok(())
+}
+
+/// A blank take would erase its line from the script, and its variants with it. Only a new one is
+/// refused: a stored script that already holds one still opens.
+fn validate_new_text(text: &str) -> Result<()> {
+    if text.trim().is_empty() {
+        return Err(Error::VariantTooLarge);
+    }
+    validate_text(text)
 }
 
 fn validate_text(text: &str) -> Result<()> {

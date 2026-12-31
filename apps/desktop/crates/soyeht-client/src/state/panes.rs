@@ -7,8 +7,8 @@ use crate::{
     agent::AgentView, event::Event, screen::TerminalScreen, streams::StreamOutput, web_host::Badge,
 };
 use soyeht_protocol::{
-    Pane, PaneMessageEvent, PaneMode, PaneStateChangedEvent, WebAgentDrivingEvent,
-    WebNavigatedEvent, Workspace,
+    Pane, PaneCreatedEvent, PaneMessageEvent, PaneMode, PaneStateChangedEvent,
+    WebAgentDrivingEvent, WebNavigatedEvent, Workspace,
 };
 
 impl State {
@@ -153,6 +153,15 @@ impl State {
             self.repair_selection();
         }
         Vec::new()
+    }
+
+    pub(super) fn pane_created(&mut self, created: PaneCreatedEvent) -> Vec<Effect> {
+        if self.closed.contains(&created.pane.pane_id) {
+            return Vec::new();
+        }
+        let mut effects = self.upsert_pane(created.pane);
+        effects.extend(self.document_created(created.file, created.writing_document));
+        effects
     }
 
     pub(super) fn upsert_pane(&mut self, pane: Pane) -> Vec<Effect> {

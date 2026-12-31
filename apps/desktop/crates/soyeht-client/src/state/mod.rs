@@ -19,9 +19,9 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{
     AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName,
-    HarnessEnvironmentIssue, HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneCreatedEvent,
-    PaneUpdatedEvent, ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult,
-    UsageReading, WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
+    HarnessEnvironmentIssue, HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneUpdatedEvent,
+    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
+    WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
     WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis,
     WorkspaceRenamedEvent,
 };
@@ -693,12 +693,7 @@ impl State {
                 );
                 Vec::new()
             }
-            EventName::PaneCreated => {
-                let created = serde_json::from_value::<PaneCreatedEvent>(params)?;
-                let mut effects = self.upsert_pane(created.pane);
-                effects.extend(self.document_created(created.file, created.writing_document));
-                effects
-            }
+            EventName::PaneCreated => self.pane_created(serde_json::from_value(params)?),
             EventName::WritingChanged => self.writing_changed(params)?,
             EventName::DevicePairRequested
             | EventName::DevicePaired

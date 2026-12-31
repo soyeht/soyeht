@@ -163,7 +163,9 @@ const COMMAND: &str = "/usage";
 impl TerminalDriver for UsageDriver {
     fn step(&mut self, screen_text: &str, elapsed: Duration) -> TerminalStep {
         let normalized = screen::normalized(screen_text);
-        if screen::waits_for_a_person(&normalized) && !normalized.contains("currentsession") {
+        if (screen::signed_out(&normalized) && !normalized.contains("currentsession"))
+            || normalized.contains("failedtoloadusagedata")
+        {
             return TerminalStep::Done;
         }
         if let Some(found_at) = self.found_at {
@@ -403,6 +405,19 @@ mod tests {
         let menu = "Select login method:\n ❯ 1. Claude account with subscription\n";
         assert_eq!(
             driver.step(menu, Duration::from_secs(5)),
+            TerminalStep::Done
+        );
+    }
+
+    #[test]
+    fn usage_load_error_ends_immediately_without_settling() {
+        let mut driver = UsageDriver::default();
+        assert_eq!(sent(&mut driver, &[REPL], 4), vec![b"/usage".to_vec()]);
+        assert_eq!(
+            driver.step(
+                "Failed to load usage data: token_expired",
+                Duration::from_secs(5)
+            ),
             TerminalStep::Done
         );
     }

@@ -588,4 +588,18 @@ fn beat_board_keeps_orphaned_cards_and_variants_reject_cr() {
         VariantSet::new("line-1".into(), 1, "hi\r".into(), human("W"), "v1".into()),
         Err(Error::VariantTooLarge)
     );
+    assert_eq!(
+        VariantSet::new("line-1".into(), 1, " \t ".into(), human("W"), "v2".into()),
+        Err(Error::VariantTooLarge)
+    );
+    let mut stored = VariantSet::new("line-1".into(), 1, "hi".into(), human("W"), "v1".into())
+        .unwrap()
+        .public();
+    stored.alternates[0].text = " ".into();
+    let mut opened = VariantSet::restore(stored.clone()).unwrap();
+    stored.alternates[0].variant_id = "v2".into();
+    assert_eq!(
+        opened.add(stored.alternates.remove(0)),
+        Err(Error::VariantTooLarge)
+    );
 }

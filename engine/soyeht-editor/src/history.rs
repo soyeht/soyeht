@@ -139,9 +139,10 @@ impl EditHistory {
         self.bytes += bytes;
         match self.undo.last_mut() {
             Some(top)
-                if top
-                    .last_ms
-                    .is_some_and(|last| (0..=GROUP_MS).contains(&(now_ms - last)))
+                if top.bytes + bytes <= MAX_BYTES
+                    && top
+                        .last_ms
+                        .is_some_and(|last| (0..=GROUP_MS).contains(&(now_ms - last)))
                     && top
                         .steps
                         .last()
@@ -157,8 +158,7 @@ impl EditHistory {
                 bytes,
             }),
         }
-        while !self.undo.is_empty()
-            && (self.undo.len() > MAX_TRANSACTIONS || self.bytes > MAX_BYTES)
+        while self.undo.len() > 1 && (self.undo.len() > MAX_TRANSACTIONS || self.bytes > MAX_BYTES)
         {
             let dropped = self.undo.remove(0);
             self.bytes -= dropped.bytes;

@@ -1,10 +1,12 @@
 #if os(iOS)
   import Foundation
+  import SwiftUI
   import UIKit
 
-  /// Where a link tapped in a phone or iPad terminal opens. A page the device cannot reach
-  /// (an address on the Mac itself) opens in a web pane on the Mac; any other address opens in
-  /// the system browser, unless the person asked for web panes (`WebLinkPreferences`).
+  /// Where a link tapped in a phone or iPad terminal, or in an agent's reply, opens. A page the
+  /// device cannot reach (an address on the Mac itself) opens in a web pane on the Mac; any other
+  /// address opens in the system browser, unless the person asked for web panes
+  /// (`WebLinkPreferences`).
   @MainActor struct PhoneTerminalLinks {
     let client: EngineClient
     let preferences = WebLinkPreferences.shared
@@ -25,6 +27,18 @@
       case nil:
         client.problem = "Only HTTP and HTTPS links can be opened."
       }
+    }
+  }
+
+  extension View {
+    /// The web addresses of the agents' replies open as those of a terminal do.
+    public func opensWebLinks(with client: EngineClient?) -> some View {
+      environment(
+        \.webLinkOpenAction,
+        WebLinkOpenAction { workspaceId, url in
+          guard let client else { return }
+          PhoneTerminalLinks(client: client).open(url, workspaceId: workspaceId)
+        })
     }
   }
 #endif
