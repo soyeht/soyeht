@@ -259,10 +259,7 @@ let welcomeList = [
   try await watch.start()
   await watch.model.answer("o1")
   #expect(!watch.phone.sent.contains { if case .permissionAnswer = $0 { true } else { false } })
-  let ask = WatchPermissionAsk(
-    requestId: "r1", title: "Run it?", detail: "",
-    options: [WatchPermissionOption(optionId: "o1", kind: "allow_once", name: "Yes")])
-  try await watch.phone.say(.state(WatchState(workspaceId: "w1", working: true, ask: ask)))
+  let ask = try await askOnTheWatch(watch)
   #expect(watch.model.ask == ask)
   await watch.model.answer("o1")
   #expect(

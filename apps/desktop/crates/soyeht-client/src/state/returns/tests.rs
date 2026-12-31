@@ -191,3 +191,39 @@ fn a_snapshot_forgets_what_it_no_longer_lists() {
     }));
     assert_eq!(state.left_panes.keys().collect::<Vec<_>>(), ["b"]);
 }
+
+#[test]
+fn a_task_load_failure_is_kept_until_asked_again_or_detail_arrives() {
+    let mut state = State::default();
+    state.apply(Event::TaskLoadFailed {
+        workspace_id: "w".into(),
+        task_id: "WS-1".into(),
+        reason: "Could not load.".into(),
+    });
+    assert_eq!(
+        state.task_load_failure("w", "WS-1"),
+        Some("Could not load.")
+    );
+    state.forget_task_load_failure("w", "WS-1");
+    assert_eq!(state.task_load_failure("w", "WS-1"), None);
+
+    state.apply(Event::TaskLoadFailed {
+        workspace_id: "w".into(),
+        task_id: "WS-1".into(),
+        reason: "Timed out.".into(),
+    });
+    let detail: soyeht_protocol::TaskShowResult = serde_json::from_value(json!({
+        "task": {
+            "taskId": "WS-1", "workspaceId": "w", "title": "Fix", "description": "D",
+            "mustNotChange": "M", "state": "todo", "priority": "medium", "prContract": false,
+            "createdAt": "now", "updatedAt": "now", "createdBy": "human",
+            "version": 1, "phrase": "", "currentAttempt": 0, "dependencies": []
+        },
+        "subitems": [], "comments": [], "attempts": [], "history": []
+    }))
+    .unwrap();
+    state.apply(Event::Task(crate::tasks::TaskUpdate::Detail(Box::new(
+        detail,
+    ))));
+    assert_eq!(state.task_load_failure("w", "WS-1"), None);
+}

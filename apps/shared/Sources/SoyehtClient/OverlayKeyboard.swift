@@ -541,7 +541,7 @@
       guard isHeld(window, by: overlay) else { return nil }
       let responder = window.firstResponder
       if window.composesText { return event }
-      if !overlay.readsPlainKeys, Self.closes(event, flags) {
+      if Self.closes(event, flags, for: overlay) {
         if rule.canClose(overlay) { rule.close(overlay) }
         return nil
       }
@@ -564,9 +564,11 @@
       return give(holder, in: window) ? event : nil
     }
 
-    /// Escape, and the key that closes what is in front (it closed a tab, or the window, behind).
-    private static func closes(_ event: NSEvent, _ flags: NSEvent.ModifierFlags) -> Bool {
-      event.keyCode == 53 && flags.isEmpty
+    /// Escape (when the overlay does not read plain keys), and Command-W.
+    private static func closes(
+      _ event: NSEvent, _ flags: NSEvent.ModifierFlags, for overlay: WindowOverlay
+    ) -> Bool {
+      !overlay.readsPlainKeys && event.keyCode == 53 && flags.isEmpty
         || event.charactersIgnoringModifiers == "w" && flags == .command
     }
 

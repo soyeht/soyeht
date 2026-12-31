@@ -61,14 +61,18 @@ public struct WatchEnvelope: Equatable, Sendable {
     return bytes
   }
 
-  /// The dictionary a property-list link carries. Throws when it is past the message limit.
-  public func dictionary() throws -> [String: Any] {
+  func validateSize() throws {
     guard session.unicodeScalars.count <= ClientPolicy.watchSessionChars else {
       throw WatchRelayError.malformed("e too long")
     }
     guard encodedBytes <= ClientPolicy.watchMessageBytes else {
       throw WatchRelayError.tooLarge(encodedBytes)
     }
+  }
+
+  /// The dictionary a property-list link carries. Throws when it is past the message limit.
+  public func dictionary() throws -> [String: Any] {
+    try validateSize()
     var dictionary: [String: Any] = [
       Self.keys.version: version, Self.keys.kind: kind, Self.keys.session: session,
       Self.keys.fields: fields,
@@ -95,12 +99,7 @@ public struct WatchEnvelope: Equatable, Sendable {
       version: version, kind: try need(Self.keys.kind, as: String.self),
       session: try need(Self.keys.session, as: String.self), sequence: sequence,
       fields: try need(Self.keys.fields, as: Data.self), body: body as? Data)
-    guard session.unicodeScalars.count <= ClientPolicy.watchSessionChars else {
-      throw WatchRelayError.malformed("e too long")
-    }
-    guard encodedBytes <= ClientPolicy.watchMessageBytes else {
-      throw WatchRelayError.tooLarge(encodedBytes)
-    }
+    try validateSize()
     do {
       guard try JSONSerialization.jsonObject(with: fields) is [String: Any] else {
         throw WatchRelayError.malformed("j is not a JSON object")

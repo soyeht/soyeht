@@ -46,7 +46,7 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
             pane_id,
             take_back: Some(typed),
             ..
-        } => Some(given_back(pane_id, typed)),
+        } => given_back(pane_id, typed, &result),
         Command::ResetConversation { pane_id } => Some(Event::ConversationStartedOver {
             pane_id: pane_id.clone(),
         }),
@@ -131,12 +131,15 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
     })
 }
 
-/// The text of a message the person took out of the queue, for the pane's composer.
-fn given_back(pane_id: &str, typed: &str) -> Event {
-    Event::PromptReturned(ReturnedPrompt {
-        pane_id: pane_id.to_owned(),
-        typed: typed.to_owned(),
-        attachments: Vec::new(),
+/// The text of a message the person took out of the queue, for the pane's composer, only when
+/// the engine removed it.
+fn given_back(pane_id: &str, typed: &str, result: &Value) -> Option<Event> {
+    (result.get("removed").and_then(Value::as_bool) == Some(true)).then(|| {
+        Event::PromptReturned(ReturnedPrompt {
+            pane_id: pane_id.to_owned(),
+            typed: typed.to_owned(),
+            attachments: Vec::new(),
+        })
     })
 }
 

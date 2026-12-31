@@ -226,6 +226,25 @@ extension PaneLayoutState {
   #expect(state.tree?.paneIdsInCanonicalOrder == ["editor", "terminal"])
 }
 
+@Test func reconcilePrunesClosedPanesAndCollapsesTheirSplit() throws {
+  let tree = PaneLayoutTree.split(
+    PaneLayoutSplit(
+      axis: .horizontal,
+      children: [
+        PaneLayoutBranch(tree: .leaf(PaneLayoutLeaf(paneId: "open", kind: .terminal))),
+        PaneLayoutBranch(tree: .leaf(PaneLayoutLeaf(paneId: "closed", kind: .terminal))),
+      ]))
+  var state = PaneLayoutState(tree: tree, mode: .custom)
+  let sizing = PaneLayoutSizingPolicy(
+    floors: [.terminal: PaneLayoutSize(width: 320, height: 180)],
+    gaps: PaneLayoutGaps(horizontal: 18, vertical: 18))
+
+  let inserted = try state.reconcile(livePanes: [terminalPane("open")], sizing: sizing)
+
+  #expect(inserted.isEmpty)
+  #expect(state.tree == .leaf(PaneLayoutLeaf(paneId: "open", kind: .terminal)))
+}
+
 private func terminalPane(_ paneId: String) -> Pane {
   Pane(
     paneId: paneId, workspaceId: "workspace", name: paneId, cwd: "/workspace", mode: .terminal,

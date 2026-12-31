@@ -8,6 +8,7 @@ struct PaneCardBody: View {
   let webHost: MacWebHost
   let pane: Pane
   let isVisible: Bool
+  let onTasks: () -> Void
 
   var body: some View {
     if pane.mode == .web {
@@ -69,23 +70,27 @@ struct PaneCardBody: View {
 
   @ViewBuilder private var taskRow: some View {
     if let task = client.tasks.first(where: { $0.ownerPaneId == pane.paneId }) {
-      HStack(spacing: MacTheme.Space.x8) {
-        Image(systemName: "list.bullet.clipboard").foregroundStyle(MacTheme.accent)
-        Text(task.taskId).font(MacTheme.mono(MacTheme.TypeScale.small, weight: .bold))
-          .foregroundStyle(MacTheme.muted)
-        Text(task.title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
-          .lineLimit(1)
-        Spacer()
-        if let branch = task.worktree?.branch {
-          Label(branch, systemImage: "arrow.triangle.branch")
-            .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium))
+      Button(action: onTasks) {
+        HStack(spacing: MacTheme.Space.x8) {
+          Image(systemName: "list.bullet.clipboard").foregroundStyle(MacTheme.accent)
+          Text(task.taskId).font(MacTheme.mono(MacTheme.TypeScale.small, weight: .bold))
             .foregroundStyle(MacTheme.muted)
+          Text(task.title).font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
+            .lineLimit(1)
+          Spacer()
+          if let branch = task.worktree?.branch {
+            Label(branch, systemImage: "arrow.triangle.branch")
+              .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium))
+              .foregroundStyle(MacTheme.muted)
+          }
+          Image(systemName: "chevron.right").foregroundStyle(MacTheme.muted)
         }
-        Image(systemName: "chevron.right").foregroundStyle(MacTheme.muted)
+        .padding(.horizontal, MacTheme.Space.x12)
+        .frame(height: PaneLayoutContentMetrics.agentTaskHeight)
+        .contentShape(Rectangle())
+        .paneCard()
       }
-      .padding(.horizontal, MacTheme.Space.x12)
-      .frame(height: PaneLayoutContentMetrics.agentTaskHeight)
-      .paneCard()
+      .buttonStyle(.plain)
     }
   }
 

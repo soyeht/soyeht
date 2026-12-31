@@ -102,7 +102,8 @@ extension WatchRelay {
           WatchWelcome(
             version: agreed, codec: codec, engine: list.engine, workspaces: list.workspaces,
             selected: selected, state: selected.flatMap(state(of:)),
-            reply: selected.flatMap { feeds[$0]?.latest }, more: list.more))), to: envelope)
+            reply: selected.flatMap { feeds[$0]?.latest }, more: list.more),
+          session: envelope.session)), to: envelope)
   }
 
   func end(_ session: String) {
@@ -251,7 +252,7 @@ extension WatchRelay {
   {
     await gated(value.workspaceId, session, envelope) { host, avatar, watchId in
       let pane = avatar.paneId
-      let result = await once(watchId + "/answer", value.requestId) {
+      let result = await once(watchId + "/answer", value.requestId) { [self] in
         // Only a question the watch was sent (and could show in full) is answered from it.
         guard let request = host.permission(of: pane), request.requestId == value.requestId,
           Self.ask(request) != nil,
@@ -260,9 +261,12 @@ extension WatchRelay {
         do {
           try await host.answerPermission(
             paneId: pane, requestId: value.requestId, optionId: value.optionId)
+          notices[value.workspaceId] = nil
           return .accepted
         } catch {
           WatchLog.failure("watch_answer_failed", error)
+          notices[value.workspaceId] = error.localizedDescription
+          refresh()
           return .refused(WatchAck.Code.refused)
         }
       }

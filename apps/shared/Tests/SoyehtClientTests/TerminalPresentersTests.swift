@@ -577,3 +577,50 @@ func aConnectionToAnEngineWithNoPaneSettlesAndAsksForNothing(everyTerminal: Bool
   #expect(requests.log == ["pane.stream.subscribe a"])
   #expect(client.terminalSubscriptionsInFlight["a"] == false)
 }
+
+/// `ask` comes while the text of "a" is being read: the whole of it is asked for once more.
+@MainActor private func expectAnotherReplay(
+  of client: EngineClient, _ requests: Requests, after ask: () -> Void
+) async throws {
+  let flight = Task { try await client.subscribe("a") }
+  try await waitUntil { requests.log == ["pane.stream.subscribe a"] && !client.replayGate.isIdle }
+  ask()
+  try await waitUntil { client.terminalSubscriptionsInFlight["a"] == true }
+  client.replayGate.replayEnded("a")
+  try await waitUntil { requests.log.count == 2 }
+  client.replayGate.replayEnded("a")
+  try await flight.value
+}
+
+@MainActor @Test func aTerminalRebuiltDuringAFlightGetsAWholeReplay() async throws {
+  let (client, _) = try client(selected: "a")
+  let requests = stubTerminalSubscribe(client, output: "PROMPT> ", endsReplay: false)
+  let old = NSObject()
+  let replacement = NSObject()
+  var rebuiltOutput = Data()
+  client.claimTerminalOutput(paneId: "a", owner: old) { _, _ in }
+  try await expectAnotherReplay(of: client, requests) {
+    client.claimTerminalOutput(paneId: "a", owner: replacement) { bytes, _ in
+      rebuiltOutput.append(bytes)
+    }
+    client.attachBoardTerminal(paneId: "a", owner: replacement)
+  }
+  #expect(String(decoding: rebuiltOutput, as: UTF8.self) == "PROMPT> ")
+}
+
+@MainActor @Test func aRedrawWhileAReplayIsReadAsksForAnother() async throws {
+  let (client, _) = try client(selected: "a")
+  let requests = stubTerminalSubscribe(client, output: "PROMPT> ", endsReplay: false)
+  let view = NSObject()
+  client.claimTerminalOutput(paneId: "a", owner: view) { _, _ in }
+  try await expectAnotherReplay(of: client, requests) { client.redrawTerminal("a") }
+}
+
+@MainActor @Test func aRedrawAsksForTheTextOnceTheProgramHasTheNewSize() async throws {
+  let (client, _) = try client(selected: "a")
+  let requests = stubTerminalSubscribe(client, output: "PROMPT> ")
+  client.resize(paneId: "a", cols: 80, rows: 24)
+  client.redrawTerminal("a")
+  try await waitUntil { requests.log.count == 2 }
+  #expect(requests.log == ["pane.resize a", "pane.stream.subscribe a"])
+}

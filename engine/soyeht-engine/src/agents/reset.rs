@@ -25,6 +25,9 @@ use soyeht_protocol::{
 use uuid::Uuid;
 
 pub(super) fn session_reset(core: &mut Core, connection: &str, raw: &Value) -> Result<Value> {
+    if let Some(result) = core.repeated_mutation(connection, method::PANE_SESSION_RESET, raw)? {
+        return Ok(result);
+    }
     let params: PaneSessionResetParams = serde_json::from_value(raw.clone())
         .map_err(|_| errors::invalid("Invalid conversation reset parameters"))?;
     let pane = params.pane_id.as_str();
@@ -187,4 +190,73 @@ fn started_over(old: &State) -> Result<State> {
         }
     }
     Ok(fresh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_panes::{Answering, core_with_agent, human_client};
+    use soyeht_ptyd::wire::{Instance, Request, Response};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    #[test]
+    fn repeated_session_reset_replays_without_killing_or_spawning_again() {
+        let (mut core, directory) = core_with_agent(&[]);
+        let (conn, _rx) = human_client(&mut core);
+        core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
+        let spawns = Arc::new(AtomicUsize::new(0));
+        let closes = Arc::new(AtomicUsize::new(0));
+        let (s, c) = (Arc::clone(&spawns), Arc::clone(&closes));
+        core.link_supervisor(Box::new(Answering(move |request| match request {
+            Request::Spawn(spawn) => {
+                let n = s.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(Response::Instance(Instance {
+                    instance_id: format!("inst-{n}"),
+                    supervisor_id: "answering".into(),
+                    spawn,
+                    pid: 7,
+                    closed: false,
+                    exit_code: None,
+                }))
+            }
+            Request::Close { .. } => {
+                c.fetch_add(1, Ordering::SeqCst);
+                Ok(Response::Ok)
+            }
+            _ => Ok(Response::Ok),
+        })));
+        core.agents.get_mut("agent").unwrap().state.avatar = true;
+        let stored = &mut core.panes.get_mut("agent").unwrap().stored;
+        stored.instance_id = Some("inst-0".into());
+        stored.supervisor_id = Some("answering".into());
+
+        let params = json!({"paneId": "agent", "idempotencyKey": "reset-1"});
+        let first = core
+            .agent_method(&conn, method::PANE_SESSION_RESET, &params)
+            .unwrap();
+        assert_eq!(first, json!({"paneId": "agent"}));
+        assert_eq!(closes.load(Ordering::SeqCst), 1);
+        assert_eq!(spawns.load(Ordering::SeqCst), 1);
+
+        // Retry while the new conversation is still starting.
+        let while_starting = core
+            .agent_method(&conn, method::PANE_SESSION_RESET, &params)
+            .unwrap();
+        assert_eq!(while_starting, first);
+
+        // Retry after the new conversation is ready.
+        core.agents.get_mut("agent").unwrap().state.phase = Phase::Ready;
+        let generation = core.panes["agent"].stored.pane.generation;
+        let after_ready = core
+            .agent_method(&conn, method::PANE_SESSION_RESET, &params)
+            .unwrap();
+        assert_eq!(after_ready, first);
+        assert_eq!(closes.load(Ordering::SeqCst), 1);
+        assert_eq!(spawns.load(Ordering::SeqCst), 1);
+        assert_eq!(core.panes["agent"].stored.pane.generation, generation);
+        crate::test_paths::remove_after(core, directory);
+    }
 }
