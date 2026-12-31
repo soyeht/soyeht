@@ -333,44 +333,75 @@ mod tests {
         press(&mut person, PaneShortcut::PreviousWorkspace, "w2");
     }
 
-    #[gpui::test]
-    fn arrows_stay_in_a_focused_non_empty_web_address_bar(cx: &mut gpui::TestAppContext) {
+    /// The arrows stay in a field of `pane` that has the keys and is not empty, and leave the
+    /// pane otherwise. `pane` is the first of two, and `put` gives it the field.
+    fn arrows_follow_the_field(
+        cx: &mut gpui::TestAppContext,
+        pane: soyeht_protocol::Pane,
+        beside: soyeht_protocol::Pane,
+        put: fn(&mut Workbench, gpui::Entity<crate::composer_field::ComposerField>),
+    ) {
         use super::super::machines::testing;
-        use crate::composer_field::new_field;
         use gpui::Focusable;
 
-        let mut shot = testing::snapshot("web");
-        let mut neighbor = shot.panes[0].clone();
-        neighbor.pane_id = "t2".into();
-        shot.panes.push(neighbor);
+        let mut shot = testing::snapshot("agent");
+        shot.panes = vec![pane, beside];
         let wb = testing::window(cx, false);
-        wb.update(cx, |this, cx| {
+        let field = wb.update(cx, |this, cx| {
             testing::tell(this, vec![soyeht_client::Event::Connected(shot)], cx);
-            this.state.focus_pane("t");
-            let field = new_field(this.theme.palette(), cx);
-            field.update(cx, |f, cx| f.replace("https://example.com", cx));
-            this.panes.of("t").web.address = Some(field);
+            let field = crate::composer_field::new_field(this.theme.palette(), cx);
+            put(this, field.clone());
+            field
         });
         let window = testing::draw(cx, &wb);
         wb.update_in(window, |this, window, cx| {
-            let field = this.panes.of("t").web.address.clone().unwrap();
             let handle = field.focus_handle(cx);
-            window.focus(&handle, cx);
-            this.move_focus(Move::Toward(Direction::Right), window, cx);
-            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t");
-
-            // Stepping by index still switches panes.
-            this.move_focus(Move::By(1), window, cx);
-            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
-
-            // An address without the keys, or an empty one, does not keep the arrows.
-            for (text, keys) in [("https://example.com", &this.focus.clone()), ("", &handle)] {
+            let elsewhere = this.focus.clone();
+            for (draft, keys, reached) in [
+                ("hello world", &handle, "t"),
+                ("hello world", &elsewhere, "t2"),
+                ("", &handle, "t2"),
+            ] {
                 this.state.focus_pane("t");
-                field.update(cx, |f, cx| f.replace(text, cx));
+                field.update(cx, |field, cx| field.replace(draft, cx));
                 window.focus(keys, cx);
                 this.move_focus(Move::Toward(Direction::Right), window, cx);
-                assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
+                assert_eq!(this.state.focused_pane().unwrap().pane_id, reached);
             }
+            // Stepping by index always switches panes.
+            this.state.focus_pane("t");
+            field.update(cx, |field, cx| field.replace("hello", cx));
+            this.move_focus(Move::By(1), window, cx);
+            assert_eq!(this.state.focused_pane().unwrap().pane_id, "t2");
+        });
+    }
+
+    fn pane_of(mode: &str, id: &str) -> soyeht_protocol::Pane {
+        let mut pane = super::super::machines::testing::snapshot(mode)
+            .panes
+            .remove(0);
+        pane.pane_id = id.into();
+        pane
+    }
+
+    #[gpui::test]
+    fn arrows_stay_in_a_focused_non_empty_web_address_bar(cx: &mut gpui::TestAppContext) {
+        arrows_follow_the_field(
+            cx,
+            pane_of("web", "t"),
+            pane_of("web", "t2"),
+            |this, field| {
+                this.panes.of("t").web.address = Some(field);
+            },
+        );
+    }
+
+    #[gpui::test]
+    fn arrows_leave_a_writing_pane_unless_its_text_has_the_keys(cx: &mut gpui::TestAppContext) {
+        let mut text = pane_of("writing", "t");
+        text.writing_kind = Some(soyeht_protocol::WritingKind::Text);
+        arrows_follow_the_field(cx, text, pane_of("agent", "t2"), |this, field| {
+            this.panes.of("t").writing.field = Some(field);
         });
     }
 }

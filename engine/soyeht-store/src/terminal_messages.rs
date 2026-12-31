@@ -175,7 +175,7 @@ pub struct OpenMessages {
     pub ahead: bool,
 }
 
-/// The open messages of `pane` that were accepted after `since_ms`, how many `sender` sent, and
+/// The open messages of `pane` that will not expire by `since_ms`, how many `sender` sent, and
 /// whether one is ahead of a new message to `harness`: any that is in flight, or one that waits for
 /// the same harness.
 pub fn open_of(
@@ -187,12 +187,14 @@ pub fn open_of(
 ) -> Result<OpenMessages> {
     let (total, from_sender, ahead): (u32, u32, u32) = store
         .connection()
-        .prepare_cached(&format!(
+        .prepare_cached(
             "SELECT COUNT(source_pane_id), COALESCE(SUM(source_pane_id=?2),0), \
              COALESCE(SUM(state IN ('typing','typed','handed') OR \
              (state='queued' AND json_extract(recipient,'$.harness')=?4)),0) \
-             FROM terminal_messages WHERE pane_id=?1 AND state IN {OPEN} AND accepted_ms>?3"
-        ))?
+             FROM terminal_messages WHERE pane_id=?1 AND \
+             (state IN ('typing','typed','handed') OR \
+             (state IN ('queued','needs_you') AND accepted_ms>?3))",
+        )?
         .query_row(params![pane, sender, since_ms, harness], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?;
@@ -342,7 +344,7 @@ pub fn with_source(store: &Store, state: TerminalMessageState) -> Result<Vec<(St
 /// Dismisses one message in `queued`, `pasted` or `needs_you`.
 pub fn dismiss_one_in(change: &Change<'_>, id: &str, at_ms: i64) -> Result<bool> {
     let sql = format!(
-        "UPDATE terminal_messages SET state='dismissed', changed_ms=?2, reason=NULL \
+        "UPDATE terminal_messages SET state='dismissed', changed_ms=?2 \
          WHERE id=?1 AND state IN {EXPIRES}"
     );
     Ok(change.connection().execute(&sql, params![id, at_ms])? > 0)
@@ -374,13 +376,9 @@ pub fn dismiss_sender_in(
         .query_map(params![pane, source_pane], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
     if !ids.is_empty() {
-        conn.execute(
-            &format!(
-                "UPDATE terminal_messages SET state='dismissed', changed_ms=?3, reason=NULL \
-                 WHERE {filter}"
-            ),
-            params![pane, source_pane, at_ms],
-        )?;
+        let sql =
+            format!("UPDATE terminal_messages SET state='dismissed', changed_ms=?3 WHERE {filter}");
+        conn.execute(&sql, params![pane, source_pane, at_ms])?;
     }
     Ok(ids)
 }
@@ -402,7 +400,9 @@ pub struct StateChange<'a> {
 /// from: one that moved on meanwhile is left as it is.
 pub fn set_state_in(change: &Change<'_>, id: &str, step: &StateChange<'_>) -> Result<bool> {
     let changed = change.connection().execute(
-        "UPDATE terminal_messages SET state=?3, changed_ms=?4, reason=?5, attempts=attempts+(?6 IS NOT NULL), input_key=COALESCE(?6,input_key) WHERE id=?1 AND state=?2",
+        "UPDATE terminal_messages SET state=?3, changed_ms=?4, reason=COALESCE(?5,reason), \
+         attempts=attempts+(?6 IS NOT NULL), input_key=COALESCE(?6,input_key) \
+         WHERE id=?1 AND state=?2",
         params![
             id,
             step.from.as_str(),
@@ -429,8 +429,7 @@ pub fn recover_on_restart_in(change: &Change<'_>, now_ms: i64) -> Result<Vec<Str
         ("unconfirmed", "'typed','handed'"),
     ] {
         let sql = format!(
-            "UPDATE terminal_messages SET state='{to}', changed_ms=?1, reason=NULL \
-             WHERE state IN ({from})"
+            "UPDATE terminal_messages SET state='{to}', changed_ms=?1 WHERE state IN ({from})"
         );
         conn.execute(&sql, [now_ms])?;
     }
@@ -461,10 +460,8 @@ pub fn close_pane_in(change: &Change<'_>, pane: &str, now_ms: i64) -> Result<Vec
         .query_map([pane], |row| row.get(0))?
         .collect::<rusqlite::Result<Vec<String>>>()?;
     if !ids.is_empty() {
-        let sql = format!(
-            "UPDATE terminal_messages SET state='closed', changed_ms=?2, reason=NULL \
-             WHERE {filter}"
-        );
+        let sql =
+            format!("UPDATE terminal_messages SET state='closed', changed_ms=?2 WHERE {filter}");
         conn.execute(&sql, params![pane, now_ms])?;
     }
     Ok(ids)
@@ -520,7 +517,7 @@ pub fn trim_notes_in(
         return Ok((Vec::new(), false));
     }
     let mut expire = conn.prepare_cached(
-        "UPDATE terminal_messages SET state='expired', changed_ms=?2, reason=NULL WHERE id=?1",
+        "UPDATE terminal_messages SET state='expired', changed_ms=?2 WHERE id=?1",
     )?;
     for id in &ids {
         expire.execute(params![id, now_ms])?;
@@ -711,10 +708,10 @@ mod tests {
             let expected = usize::from(state != State::Pasted);
             assert_eq!(lists.into_iter().filter(|held| *held).count(), expected);
         }
-        // Queued, typing, typed, handed and needs_you, accepted at 1 to 4 and 7. The time given
-        // is the last that is too old.
+        // Queued, typing, typed, handed and needs_you, accepted at 1 to 4 and 7. In-flight
+        // messages do not expire and remain counted past `since_ms`.
         assert_eq!(open(&store, "typed", 0), (5, 1, true));
-        assert_eq!(open(&store, "typed", 4), (1, 0, false));
+        assert_eq!(open(&store, "typed", 4), (4, 1, true));
         // Those that ended keep what they are, and the rest expire once.
         let expired = change(&mut store, |change| expire_in(change, 100, 100)).unwrap();
         assert_eq!(expired, ["queued", "needs_you", "pasted"]);
@@ -742,7 +739,10 @@ mod tests {
         let waiting = queue_heads(&store, "shell").unwrap().remove(0);
         assert_eq!(waiting.attempts, 1);
         assert_eq!(waiting.input_key.as_deref(), Some("input-1"));
-        assert_eq!((waiting.changed_ms, waiting.reason), (1, None));
+        assert_eq!(
+            (waiting.changed_ms, waiting.reason),
+            (1, Some(AgentMessageReason::Busy))
+        );
         remove(store, path);
     }
 

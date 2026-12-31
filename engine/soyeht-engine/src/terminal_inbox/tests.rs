@@ -237,6 +237,14 @@ async fn a_repeated_request_gives_the_first_answer_after_its_receipt_is_gone_and
     let conflict = send(&mut rig, "something else").unwrap_err();
     assert_eq!(errors::kind(&conflict), ErrorKind::IdempotencyConflict);
     assert_eq!(rig.waiting(), 1);
+    let id = first["promptId"].as_str().unwrap();
+    rig.moves(
+        id,
+        TerminalMessageState::Queued,
+        TerminalMessageState::Typing,
+        10,
+    );
+    assert_eq!(send(&mut rig, "hello").unwrap(), first);
     rig.finish();
 }
 
@@ -680,5 +688,68 @@ async fn in_flight_message_does_not_wake_expiry_until_it_can_expire_again() {
             .state,
         TerminalMessageState::Expired
     );
+    rig.finish();
+}
+
+#[test]
+fn needs_you_and_pasted_emit_reason_changed_for_next_queued_message() {
+    let mut rig = Rig::new();
+    rig.started_by_soyeht(1);
+    let (human, mut rx) = handshaken_connection(&mut rig.core);
+    rig.core.clients.get_mut(&human).unwrap().events = true;
+
+    let m1 = rig.message_reviews("first").unwrap();
+    let m2 = rig.message_reviews("second").unwrap();
+    let m3 = rig.message_reviews("third").unwrap();
+    assert_eq!(m2.reason, Some(AgentMessageReason::Behind));
+    let reason_of = |rx: &mut outbox::Receiver, mid: &str| {
+        crate::test_panes::notifications(rx)
+            .into_iter()
+            .filter(|(n, p)| n == "pane.message" && p["message"]["messageId"] == mid)
+            .map(|(_, p)| p["message"]["reason"].clone())
+            .next_back()
+    };
+
+    for (from_id, to, next_mid) in [
+        (
+            &m1.prompt_id,
+            TerminalMessageState::NeedsYou,
+            &m2.message_id,
+        ),
+        (&m2.prompt_id, TerminalMessageState::Pasted, &m3.message_id),
+    ] {
+        crate::test_panes::notifications(&mut rx);
+        rig.moves(
+            from_id,
+            TerminalMessageState::Queued,
+            TerminalMessageState::Typing,
+            10,
+        );
+        rig.moves(from_id, TerminalMessageState::Typing, to, 11);
+        assert_eq!(
+            reason_of(&mut rx, next_mid.as_deref().unwrap()),
+            Some(json!("busy"))
+        );
+    }
+    rig.finish();
+}
+
+#[tokio::test]
+async fn aged_in_flight_message_still_counts_as_ahead_of_new_message() {
+    let mut rig = Rig::new();
+    rig.started_by_soyeht(1);
+    let now = 1_000_000_i64;
+    rig.core.clock = Arc::new(FixedClock(now));
+    let m1 = rig.message_reviews("first").unwrap();
+    rig.moves(
+        &m1.prompt_id,
+        TerminalMessageState::Queued,
+        TerminalMessageState::Typing,
+        now + 1,
+    );
+
+    rig.core.clock = Arc::new(FixedClock(now + TTL_MS + 10_000));
+    let m2 = rig.message_reviews("second").unwrap();
+    assert_eq!(m2.reason, Some(AgentMessageReason::Behind));
     rig.finish();
 }

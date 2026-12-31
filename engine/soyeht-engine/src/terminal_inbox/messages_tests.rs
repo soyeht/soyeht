@@ -9,11 +9,10 @@ use crate::{
     rendered_view::{self, inbox},
     supervisor_link::tests::Manual,
     terminal_foreground::{
-        Front, set_shell_for_test,
-        tests::{drained, program},
+        set_shell_for_test,
+        tests::{drained, paging::second_reports, program},
     },
     terminal_harness::TerminalHarnessSession,
-    terminal_status,
     test_panes::{
         Answering, Featured, as_agent, core_with_workspace, insert_agent_pane, insert_terminal_pane,
     },
@@ -631,23 +630,7 @@ fn set_reporting_second(rig: &mut WireRig, state: &str) {
     set_harness(rig, 1, second);
     set_shell_for_test(&mut rig.core, "Reviews-pane", "/bin/zsh", Some((5, 9)));
     let instance = rig.core.panes["Reviews-pane"].stored.instance_id.clone();
-    let front = Front {
-        pid: 72,
-        reports_as: Some("codex"),
-        asks_first: false,
-        through_shell: false,
-    };
-    let read = rig.core.terminal_status_mut().number_read();
-    terminal_status::take_front(
-        &mut rig.core,
-        "Reviews-pane",
-        &instance.unwrap(),
-        read,
-        Some(front),
-    )
-    .unwrap();
-    let report = format!("state={state}:app=codex");
-    terminal_status::tests::tell(&mut rig.core, "Reviews-pane", &[&report]);
+    second_reports(&mut rig.core, "Reviews-pane", &instance.unwrap(), state);
 }
 
 #[test]

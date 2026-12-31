@@ -239,18 +239,24 @@ impl Core {
                 "Replacement search produced no replacement",
             ));
         };
-        if found.replaced == 0 || after == disk {
-            if dirty_match && found.replaced == 0 {
+        if found.replaced == 0 {
+            if dirty_match {
                 return Err(errors::stale_version(
                     "Project replacement includes a dirty file",
                 ));
             }
             return Ok(());
         }
-        if found.replaced > remaining {
+        let exceeded = found.replaced > remaining
+            || (found.replaced == remaining
+                && matcher.byte_matches(&disk).nth(remaining).is_some());
+        if exceeded {
             return Err(errors::invalid(format!(
                 "Project replacement found more than {limit} matches; narrow the search and try again"
             )));
+        }
+        if after == disk {
+            return Ok(());
         }
         if let Some(file) = &stored {
             let dirty = file.draft_text.is_some() || file.conflict_text.is_some();
@@ -587,4 +593,48 @@ fn search_project_paths(
             preview: found.path,
         })
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_fixture::EditorFixture;
+    use serde_json::json;
+    use soyeht_protocol::{ErrorKind, limits::EDITOR_SEARCH_RESULTS};
+    use std::fs;
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn project_replacement_refuses_single_file_exceeding_max_search_results() {
+        // In the second one the matches up to the limit already read as the replacement.
+        for (last, replacement, case_sensitive) in [("foo", "bar", true), ("FOO", "foo", false)] {
+            let original = "foo\n".repeat(EDITOR_SEARCH_RESULTS) + last;
+            let mut fixture = EditorFixture::new(&[("many.rs", &original)]).await;
+            let workspace_id = fixture.workspace_id.clone();
+            let opened = fixture.open("many.rs", false);
+            let file_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
+
+            let refused = fixture
+                .try_call(
+                    "file.search",
+                    json!({
+                        "workspaceId": workspace_id,
+                        "query": "foo",
+                        "replacement": replacement,
+                        "caseSensitive": case_sensitive,
+                        "limit": EDITOR_SEARCH_RESULTS,
+                        "idempotencyKey": Uuid::new_v4().to_string(),
+                    }),
+                )
+                .unwrap_err();
+            assert_eq!(crate::errors::kind(&refused), ErrorKind::InvalidParams);
+            assert_eq!(
+                fs::read_to_string(fixture.project().join("many.rs")).unwrap(),
+                original
+            );
+            assert_eq!(
+                fixture.core.editor.stored(&file_id).unwrap().disk_text,
+                original
+            );
+        }
+    }
 }
