@@ -18,6 +18,8 @@ pub(crate) struct Pending {
     pub(crate) document_open: Option<u64>,
     /// Ids of panes and workspaces whose close has been sent and not yet answered.
     pub(crate) closing: HashSet<String>,
+    /// Why the last load of a task's detail failed, until it is asked for again or arrives.
+    pub(crate) task_load_failures: HashMap<(String, String), String>,
 }
 
 impl State {

@@ -87,11 +87,36 @@ impl State {
         }
     }
 
+    /// Why the last load of the task's detail failed, if it did.
+    pub fn task_load_failure(&self, workspace_id: &str, task_id: &str) -> Option<&str> {
+        self.pending
+            .task_load_failures
+            .get(&task_key(workspace_id, task_id))
+            .map(String::as_str)
+    }
+
+    /// The task's detail arrived, or is asked for again.
+    pub fn forget_task_load_failure(&mut self, workspace_id: &str, task_id: &str) {
+        self.pending
+            .task_load_failures
+            .remove(&task_key(workspace_id, task_id));
+    }
+
     /// What the engine said about a task: its update, the pane of the task opened, or a refused
-    /// move.
+    /// load or move.
     pub(crate) fn task_event(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Task(update) => self.apply_task_update(update),
+            Event::TaskLoadFailed {
+                workspace_id,
+                task_id,
+                reason,
+            } => {
+                self.pending
+                    .task_load_failures
+                    .insert(task_key(&workspace_id, &task_id), reason);
+                Vec::new()
+            }
             Event::TaskMoveFailed {
                 workspace_id,
                 task_id,
@@ -128,6 +153,7 @@ impl State {
                 Vec::new()
             }
             TaskUpdate::Detail(detail) => {
+                self.forget_task_load_failure(&detail.task.workspace_id, &detail.task.task_id);
                 self.upsert_task(detail.task.clone());
                 self.task_details.insert(
                     task_key(&detail.task.workspace_id, &detail.task.task_id),

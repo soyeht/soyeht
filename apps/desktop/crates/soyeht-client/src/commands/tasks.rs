@@ -126,4 +126,20 @@ mod tests {
             Some(Event::TaskMoveFailed { task_id, .. }) if task_id == "WS-1"
         ));
     }
+
+    #[test]
+    fn a_task_load_failure_command_tells_the_replica() {
+        let load = Command::LoadTask {
+            workspace_id: "w".into(),
+            task_id: "WS-1".into(),
+        };
+        assert!(matches!(
+            load.failure(&crate::Error::Disconnected),
+            Some(Event::TaskLoadFailed {
+                workspace_id,
+                task_id,
+                reason,
+            }) if workspace_id == "w" && task_id == "WS-1" && !reason.is_empty()
+        ));
+    }
 }
