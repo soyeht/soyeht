@@ -178,15 +178,10 @@ struct WebPaneKey: Hashable {
   private var inputMonitor: Any?
   @ObservationIgnored
   private var menuObserver: (any NSObjectProtocol)?
-  /// Whether the page is drawn where the person sees it. A pane behind another in a tab group
-  /// stays mounted at the same place, and takes no input.
   @ObservationIgnored
-  var onScreen = false {
-    didSet {
-      // A file panel goes with the page that asked for it, after the view update that says so.
-      if !onScreen, let openPanel { Task { openPanel.cancel(nil) } }
-    }
-  }
+  private var visibility = WebPageVisibility<ObjectIdentifier>()
+  /// Whether any window currently draws the page where the person sees it.
+  var onScreen: Bool { visibility.isOnScreen }
   let elementPicker: WebElementPicker
   @ObservationIgnored
   let reader: WebPageReader
@@ -210,7 +205,10 @@ struct WebPaneKey: Hashable {
     configuration.websiteDataStore = incognito ? .nonPersistent() : .default()
     configuration.applicationNameForUserAgent = SafariIdentity.applicationName
     let observation = WebPageObservation(onCountsChanged: onConsoleCounts)
-    let view = WKWebView(frame: .zero, configuration: configuration)
+    let size = WebSessionLifecycle.unmountedSize(for: viewport)
+    let view = WKWebView(
+      frame: CGRect(x: 0, y: 0, width: size.width, height: size.height),
+      configuration: configuration)
     webView = view
     structuredActions = WebStructuredActions(webView: view)
     pageObservation = observation
@@ -246,6 +244,13 @@ struct WebPaneKey: Hashable {
   }
 
   func handBack() { control.handBack() }
+
+  func setSurfaceVisible(_ isVisible: Bool, id: ObjectIdentifier) {
+    guard visibility.setVisible(isVisible, for: id) else { return }
+    // A file panel goes with the page that asked for it, after the view update that says so.
+    if let openPanel { Task { openPanel.cancel(nil) } }
+    WebPagePersonInput.releaseKeyboard(of: webView)
+  }
 
   func consoleEntries() -> [WebConsoleEntry] { pageObservation.consoleEntries() }
 
@@ -379,22 +384,22 @@ struct WebPaneKey: Hashable {
     // The site first: the cookies of another one are not what the person is asked about.
     let expectedSite = WebCommandAccess.site(command)
     let deadline = ContinuousClock.now + .milliseconds(Int64(command.timeoutMs))
-    try await waitForExpectedSite(expectedSite, deadline: deadline)
-    if access == "probe" {
-      if await cookiesPresent(for: targetHost(command.args)) {
-        return WebHostOutput(result: WebCommandResult(paneId: paneId, cookiesPresent: true))
-      }
-      var output = try await perform(command, expectedSite: expectedSite, deadline: deadline)
-      output.result.cookiesPresent = false
-      return output
+    try await waitForExpectedSite(expectedSite, agentCommand: agentCommand, deadline: deadline)
+    if access == "probe", await cookiesPresent(for: targetHost(command.args)) {
+      try requireControl(agentCommand: agentCommand)
+      return WebHostOutput(result: WebCommandResult(paneId: paneId, cookiesPresent: true))
     }
-    return try await perform(command, expectedSite: expectedSite, deadline: deadline)
+    var output = try await perform(
+      command, agentCommand: agentCommand, expectedSite: expectedSite, deadline: deadline)
+    if access == "probe" { output.result.cookiesPresent = false }
+    return output
   }
 
   private func perform(
-    _ command: WebCommandParams, expectedSite: String?, deadline: ContinuousClock.Instant
+    _ command: WebCommandParams, agentCommand: Bool, expectedSite: String?,
+    deadline: ContinuousClock.Instant
   ) async throws -> WebHostOutput {
-    try requireExpectedSite(expectedSite)
+    try requireMayContinue(expectedSite, agentCommand: agentCommand)
     if !WebNavigationPolicy.allowsCommandDuringFailure(command.command) { try requireOpened() }
     switch command.command {
     case .navigate:
@@ -421,14 +426,15 @@ struct WebPaneKey: Hashable {
       let remaining = WebCommandAccess.remainingMilliseconds(until: deadline)
       let full = try await WebScreenshotCapture.captureFullPage(
         reader: reader, deadline: WebPageReader.deadline(forTimeoutMs: remaining),
-        between: { try self.requireAgentMayContinue(expectedSite) })
+        between: { try self.requireMayContinue(expectedSite, agentCommand: agentCommand) })
       try requireExpectedSite(expectedSite)
       return output(
         .object([
           "image": try encoded(full.attachment.reference), "endOfPage": .bool(full.endOfPage),
         ]), attachments: [full.attachment])
     case .read:
-      return try await read(command, expectedSite: expectedSite, deadline: deadline)
+      return try await read(
+        command, agentCommand: agentCommand, expectedSite: expectedSite, deadline: deadline)
     case .click, .type, .press, .hover, .select, .scroll:
       try await structuredActions.perform(
         command.command, args: command.args, generation: navigationGeneration)
@@ -441,8 +447,8 @@ struct WebPaneKey: Hashable {
       let remaining = WebCommandAccess.remainingMilliseconds(until: deadline)
       let matched = try await pageObservation.wait(
         args: command.args, timeoutMs: remaining,
-        between: { try self.requireExpectedSite(expectedSite) })
-      try requireExpectedSite(expectedSite)
+        between: { try self.requireMayContinue(expectedSite, agentCommand: agentCommand) })
+      try requireMayContinue(expectedSite, agentCommand: agentCommand)
       return output(.object(["matched": .bool(matched)]))
     case .console:
       return output(try pageObservation.consolePage(since: value(command.args, "since")))
@@ -466,9 +472,10 @@ struct WebPaneKey: Hashable {
   /// Waits for `expectedSite` to commit while the page is navigating to it, up to `deadline`.
   /// Any other mismatch is refused at once.
   private func waitForExpectedSite(
-    _ expectedSite: String?, deadline: ContinuousClock.Instant
+    _ expectedSite: String?, agentCommand: Bool, deadline: ContinuousClock.Instant
   ) async throws {
     while true {
+      try requireControl(agentCommand: agentCommand)
       switch WebCommandAccess.siteCheck(
         page: committedURL, loading: loadingURL, site: expectedSite)
       {
@@ -486,8 +493,8 @@ struct WebPaneKey: Hashable {
   }
 
   /// A person's input or a site change ends an agent command at its next step.
-  private func requireAgentMayContinue(_ expectedSite: String?) throws {
-    try requirePersonAbsent()
+  private func requireMayContinue(_ expectedSite: String?, agentCommand: Bool) throws {
+    try requireControl(agentCommand: agentCommand)
     try requireExpectedSite(expectedSite)
   }
 
@@ -501,15 +508,16 @@ struct WebPaneKey: Hashable {
   }
 
   /// A person's input in the pane ends an agent command at its next step.
-  private func requirePersonAbsent() throws {
-    if control.humanHasControl {
+  private func requireControl(agentCommand: Bool) throws {
+    if !control.allowsCommandStep(agentCommand: agentCommand) {
       throw ClientFailure.webHost(
         .human_took_over, "A person has control of this web pane. Wait for hand-back.")
     }
   }
 
   private func read(
-    _ command: WebCommandParams, expectedSite: String?, deadline: ContinuousClock.Instant
+    _ command: WebCommandParams, agentCommand: Bool, expectedSite: String?,
+    deadline: ContinuousClock.Instant
   ) async throws -> WebHostOutput {
     let screens =
       unsigned(command.args, "screens").map(Int.init) ?? ProtocolLimits.webReadScreensDefault
@@ -520,7 +528,7 @@ struct WebPaneKey: Hashable {
     let capture = try await reader.read(
       screens: screens, collectsContent: true,
       deadline: WebPageReader.deadline(forTimeoutMs: remaining),
-      between: { try self.requireAgentMayContinue(expectedSite) })
+      between: { try self.requireMayContinue(expectedSite, agentCommand: agentCommand) })
     try requireExpectedSite(expectedSite)
     let attachment = try WebScreenshotCapture.attachment(for: capture.image)
     let value = try WebReadAssembly.value(
@@ -681,6 +689,10 @@ struct WebPaneKey: Hashable {
     let resized = WebViewport(
       width: size.0, height: size.1, preset: preset, zoomPercent: viewport?.zoomPercent ?? 100)
     viewport = resized
+    if webView.superview == nil {
+      let unmounted = WebSessionLifecycle.unmountedSize(for: resized)
+      webView.frame.size = CGSize(width: unmounted.width, height: unmounted.height)
+    }
     return resized
   }
 
