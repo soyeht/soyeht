@@ -150,6 +150,46 @@ pub(crate) fn attention(task: &Task, pane: &str, timestamp: String) -> Attention
     }
 }
 
+pub(crate) fn matching_attention(
+    store: &soyeht_store::database::Store,
+    workspace: &str,
+    ids: &[&str],
+) -> Result<Vec<AttentionItem>> {
+    Ok(soyeht_store::agents::attention(store, workspace)
+        .map_err(errors::storage)?
+        .into_iter()
+        .filter(|item| ids.contains(&item.attention_id.as_str()))
+        .collect())
+}
+
+pub(crate) fn clear_blocking_attention(
+    change: &Change<'_>,
+    workspace: &str,
+    task_id: &str,
+) -> StoreResult<Option<(String, Value)>> {
+    let id = attention_id(task_id);
+    let items: Vec<_> = soyeht_store::agents::attention_in_change(change, workspace)?
+        .into_iter()
+        .filter(|item| item.attention_id == id)
+        .collect();
+    remove_attention(change, workspace, &items)
+}
+
+pub(crate) fn remove_attention(
+    change: &Change<'_>,
+    workspace: &str,
+    items: &[AttentionItem],
+) -> StoreResult<Option<(String, Value)>> {
+    if items.is_empty() {
+        return Ok(None);
+    }
+    for item in items {
+        change.remove_attention(&item.pane_id, &item.attention_id)?;
+    }
+    let remaining = soyeht_store::agents::attention_in_change(change, workspace)?;
+    Ok(Some(crate::model::attention_changed(workspace, &remaining)))
+}
+
 impl Core {
     pub(crate) fn advance_task_blocking(&mut self) -> Result<()> {
         self.advance_dependency_blocks()?;

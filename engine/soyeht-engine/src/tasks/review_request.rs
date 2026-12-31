@@ -149,8 +149,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn concurrent_request_review_retries_replay_the_first_answer_after_offload() {
+    fn seed_review_request(
+        blocking: Option<soyeht_protocol::Blocking>,
+        key: &str,
+    ) -> (Core, PathBuf, String, Value) {
         let (mut core, directory) = core_with_workspace("ws");
         core.revision = SharedPort::new(Box::new(StubRevision));
         insert_agent_pane(&mut core, &directory, "pane-1", "ws");
@@ -158,9 +160,15 @@ mod tests {
         task.workspace_id = "ws".into();
         task.task_id = "WS-1".into();
         task.owner_pane_id = Some("pane-1".into());
+        task.blocking = blocking;
         StorePort::mutate(&mut core.store, "test", "seed", "seed-review", |change| {
             change.insert_task(&task)?;
             change.insert_attempt("ws", "WS-1", &attempt_fixture(&task))?;
+            if task.blocking.is_some() {
+                change.schedule_task_retry("ws", "WS-1", 1_000)?;
+                let item = crate::tasks::blocking::attention(&task, "pane-1", "now".into());
+                soyeht_store::agents::save_attention(change, "ws", &item)?;
+            }
             Ok((json!({}), Vec::new()))
         })
         .unwrap();
@@ -175,8 +183,14 @@ mod tests {
             "paneId": "pane-1",
             "sessionGeneration": generation,
             "attempt": task.current_attempt,
-            "idempotencyKey": "review-once"
+            "idempotencyKey": key
         });
+        (core, directory, connection, raw)
+    }
+
+    #[test]
+    fn concurrent_request_review_retries_replay_the_first_answer_after_offload() {
+        let (mut core, directory, connection, raw) = seed_review_request(None, "review-once");
 
         let Outcome::Offload(first) = core.task_request_review(&connection, &raw).unwrap() else {
             panic!("first request offloads git inspection")
@@ -192,6 +206,59 @@ mod tests {
         };
 
         assert_eq!(second_reply, first_reply);
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn external_error_block_allows_review_request_and_clears_retry_and_attention() {
+        use soyeht_protocol::{Blocking, BlockingKind, ErrorKind};
+
+        for kind in [BlockingKind::Dependency, BlockingKind::MissingInformation] {
+            let mut task = task_fixture(TaskState::InProgress);
+            task.blocking = Some(Blocking {
+                kind,
+                reason: "blocked".into(),
+                dependency_task_id: None,
+                retry_count: None,
+            });
+            assert_eq!(
+                errors::kind(&apply_request_review(&task, &[]).unwrap_err()),
+                ErrorKind::TransitionRefused
+            );
+        }
+
+        let blocking = Blocking {
+            kind: BlockingKind::ExternalError,
+            reason: "quota".into(),
+            dependency_task_id: None,
+            retry_count: Some(1),
+        };
+        let (mut core, directory, connection, raw) =
+            seed_review_request(Some(blocking), "review-after-retry");
+        let before = core.store.replay(0).unwrap().0;
+
+        let Outcome::Offload(offload) = core.task_request_review(&connection, &raw).unwrap() else {
+            panic!("external_error block should allow review request")
+        };
+        let Outcome::Reply(_) = offload.run_inline(&mut core).unwrap() else {
+            panic!("offload should reply")
+        };
+
+        let task = core.store.task("ws", "WS-1").unwrap().unwrap();
+        assert_eq!(task.state, TaskState::InReview);
+        assert!(task.blocking.is_none());
+        assert!(core.store.due_task_retries(i64::MAX).unwrap().is_empty());
+        assert!(
+            soyeht_store::agents::attention(&core.store, "ws")
+                .unwrap()
+                .is_empty()
+        );
+        let events = core.store.replay(before).unwrap().1;
+        assert!(
+            events
+                .iter()
+                .any(|e| e.method == soyeht_protocol::event::ATTENTION_CHANGED)
+        );
         crate::test_paths::remove_after(core, directory);
     }
 }
