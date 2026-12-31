@@ -97,6 +97,12 @@ fn a_paired_route_wins_over_an_ssh_route_to_the_same_engine_whichever_came_first
     connected(&second, &paired);
     let ssh = second.add("a-box");
     ssh_is_closed_as_the_same_engine(&second, &ssh, "mac");
+
+    // The paired one is taken out: the ssh route is the way to that engine.
+    assert_eq!(second.set.finish_remove(&paired), Removal::Removed);
+    let mut route = FakeEngine::greeting(second.pipes[0].open(), "mac");
+    route.handshake();
+    connected(&second, &ssh);
     second.finish();
 }
 

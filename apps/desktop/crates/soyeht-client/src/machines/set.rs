@@ -5,6 +5,7 @@
 
 use super::{
     Gate, Held, MachineId, Route, Saved, THIS_COMPUTER, Target,
+    gate::Admission,
     registry::{ConfirmError, Registry},
     revoke,
     saved::Loaded,
@@ -22,7 +23,7 @@ use soyeht_protocol::{
     client_policy::{self, MOVE_ANOTHER_COMPUTER, MOVE_THIS_COMPUTER},
 };
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
@@ -74,15 +75,26 @@ struct Shared {
 struct Holders {
     live: HashMap<MachineId, Holder>,
     pending: HashMap<MachineId, Held>,
+    /// The machines closed because another one reaches their engine.
+    beside: HashSet<MachineId>,
 }
 
 impl Holders {
     fn hold(&mut self, id: &MachineId, held: Held) {
+        self.note(id, &held);
         match self.live.get(id) {
             Some(holder) => holder.hold(held),
             None => {
                 self.pending.insert(id.clone(), held);
             }
+        }
+    }
+
+    fn note(&mut self, id: &MachineId, held: &Held) {
+        if *held == Held::SameEngine {
+            self.beside.insert(id.clone());
+        } else {
+            self.beside.remove(id);
         }
     }
 
@@ -389,13 +401,15 @@ impl Set {
                 .collect(),
             _ => Vec::new(),
         };
-        drop(registry);
         if kept {
             let mut holders = lock(&self.shared.holders);
             for id in &displaced {
                 holders.hold(id, Held::SameEngine);
             }
             drop(holders);
+        }
+        drop(registry);
+        if kept {
             self.start(&record);
             Ok(record.id)
         } else {
@@ -495,30 +509,23 @@ impl Set {
         if id == &MachineId::local() {
             return Removal::NotRemovable;
         }
+        // Kept over the holds, so that no machine is closed for one that is just gone.
         let mut registry = lock(&self.shared.registry);
-        // The other routes to the engine of a paired machine were closed for it.
-        let engine_id = registry
-            .saved()
-            .find(|saved| &saved.id == id && matches!(saved.route, Route::Paired { .. }))
-            .and_then(|saved| saved.engine_id.clone());
-        let freed: Vec<MachineId> = registry
-            .saved()
-            .filter(|saved| &saved.id != id && engine_id.is_some() && saved.engine_id == engine_id)
-            .map(|saved| saved.id.clone())
-            .collect();
-        let removed = registry.remove(id);
-        drop(registry);
-        if !removed {
+        if !registry.remove(id) {
+            drop(registry);
             self.keep(id);
             return Removal::NotSaved;
         }
         let mut holders = lock(&self.shared.holders);
         holders.live.remove(id);
         holders.pending.remove(id);
-        for other in &freed {
-            holders.pending.remove(other);
-        }
+        holders.beside.remove(id);
+        // It may be the one the others were closed for. Each is dialled, and what its engine
+        // answers says again whether it stays.
+        let freed = std::mem::take(&mut holders.beside);
+        holders.pending.retain(|other, _| !freed.contains(other));
         drop(holders);
+        drop(registry);
         if let Some(position) = self.machines.iter().position(|machine| &machine.id == id) {
             self.machines.remove(position).engine.stop();
         }
@@ -603,10 +610,18 @@ impl Set {
     fn gate(&self, id: &MachineId) -> Gate {
         let (shared, id) = (Arc::clone(&self.shared), id.clone());
         Arc::new(move |answered: &str| {
-            let verdict = lock(&shared.registry).admit(&id, answered);
+            // Kept until the holds say the same as the verdict.
+            let mut registry = lock(&shared.registry);
+            let verdict = registry.admit(&id, answered);
             let mut holders = lock(&shared.holders);
             for displaced in &verdict.displaced {
                 holders.hold(displaced, Held::SameEngine);
+            }
+            match &verdict.admission {
+                Admission::Admit => {
+                    holders.beside.remove(&id);
+                }
+                Admission::Hold(held) => holders.note(&id, held),
             }
             verdict.admission
         })
