@@ -299,9 +299,11 @@ fn walk_screens(
         if at_end || index + 1 == limit || Instant::now() + turn.elapsed() * 2 >= deadline {
             break;
         }
-        let room = screen.area_height() - screen.fixed_top - screen.fixed_bottom;
+        let unpinned_top = screen.top.max(screen.fixed_top);
+        let unpinned_bottom = screen.bottom.min(screen.view_height - screen.fixed_bottom);
+        let room = (unpinned_bottom - unpinned_top).max(24.0);
         let share = if calibrated { STEP } else { FIRST_STEP };
-        let wanted = (room * share).max(24.0);
+        let wanted = room * share;
         walk.scroll(&screen, wanted)?;
         let moved = walk.settle()?.scroll_top - screen.scroll_top;
         walk.check_generation()?;

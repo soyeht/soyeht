@@ -270,14 +270,18 @@ pub(crate) fn ensure(plan: &Plan, host: &impl Host) -> Result<(), StartError> {
         {
             Some(lock) => break lock,
             None if host.engine_reachable() => return Ok(()),
+            None if host.uninstalled() => return Err(StartError::Uninstalled),
             None if looks >= FOLLOWER_POLLS => return Err(StartError::TimedOut),
             None if !host.pause() => return Err(StartError::Stopped),
             None => looks += 1,
         }
     };
-    // The engine may have come up while this window waited for the lock.
+    // The engine may have come up, or an uninstall may have run, while waiting for the lock.
     if host.engine_reachable() {
         return Ok(());
+    }
+    if host.uninstalled() {
+        return Err(StartError::Uninstalled);
     }
     // Drop any note left by an earlier start so only a note from this start ends the wait.
     host.clear_newer_data_note();

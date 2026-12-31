@@ -318,6 +318,7 @@ impl Core {
         if subscription.next < pane.screen.first_offset() {
             let to = pane.screen.first_offset().min(until);
             skip_to(&client.outbox, subscription, to)?;
+            client.replays.failures.succeed();
         }
         if subscription.next < until {
             let from = subscription.next;
@@ -331,6 +332,7 @@ impl Core {
                 }
             }
         }
+        client.replays.failures.succeed();
         settle(client, pane_id, binary_ref)?;
         Ok(Slice::Sent)
     }

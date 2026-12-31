@@ -99,12 +99,31 @@ fn remove_from_split(
     for branch in split.children {
         let (node, branch_removed) = remove_from_node(Some(branch.node), pane_id);
         removed |= branch_removed;
-        if let Some(node) = node {
-            children.push(WorkspacePaneLayoutBranch {
-                weight: branch.weight,
-                node,
-            });
-        }
+        let Some(node) = node else {
+            continue;
+        };
+        let node = match node {
+            WorkspacePaneLayoutNode::V1(child)
+                if companion.is_none() && child.axis == split.axis && child.companion.is_none() =>
+            {
+                let total: f64 = child.children.iter().map(|b| b.weight).sum();
+                if total > 0.0 && total.is_finite() {
+                    for grandchild in child.children {
+                        children.push(WorkspacePaneLayoutBranch {
+                            weight: grandchild.weight * (branch.weight / total),
+                            node: grandchild.node,
+                        });
+                    }
+                    continue;
+                }
+                WorkspacePaneLayoutNode::V1(child)
+            }
+            node => node,
+        };
+        children.push(WorkspacePaneLayoutBranch {
+            weight: branch.weight,
+            node,
+        });
     }
     if !removed {
         return (
@@ -610,6 +629,37 @@ mod tests {
             }))
         );
         assert_eq!(closing_pane(&layout, "absent", &[]), None);
+    }
+
+    #[test]
+    fn closing_a_pane_merges_the_row_it_leaves_into_the_row_around_it() {
+        let leaf = |id: &str| json!({"paneId": id, "kind": "terminal"});
+        let split = |axis: &str, branches: &[(f64, Value)]| {
+            let children: Vec<_> = branches
+                .iter()
+                .map(|(weight, node)| json!({"weight": weight, "node": node}))
+                .collect();
+            json!({"axis": axis, "children": children})
+        };
+        let layout = |tree: Value| json!({"version": 2, "mode": "custom", "tree": tree});
+        // `a` beside a column of `b` over `row`, and what closing `b` leaves.
+        let closed = |row: Value| {
+            let column = split("vertical", &[(1.0, leaf("b")), (1.0, row)]);
+            let tree = split("horizontal", &[(1.0, leaf("a")), (2.0, column)]);
+            closing_pane(&layout(tree), "b", &[])
+        };
+
+        let row = split("horizontal", &[(1.0, leaf("c")), (3.0, leaf("d"))]);
+        let merged = [(1.0, leaf("a")), (0.5, leaf("c")), (1.5, leaf("d"))];
+        assert_eq!(closed(row), Some(layout(split("horizontal", &merged))));
+
+        // A writing pane and its agent stay a pair.
+        let text = json!({"paneId": "w", "kind": "text"});
+        let agent = json!({"paneId": "g", "kind": "agent"});
+        let mut pair = split("horizontal", &[(1.0, text), (1.0, agent)]);
+        pair["companion"] = json!({"writingPaneId": "w", "agentPaneId": "g"});
+        let kept = [(1.0, leaf("a")), (2.0, pair.clone())];
+        assert_eq!(closed(pair), Some(layout(split("horizontal", &kept))));
     }
 
     #[test]

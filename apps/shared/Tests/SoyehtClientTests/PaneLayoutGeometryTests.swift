@@ -130,14 +130,7 @@ private let geometrySizing = PaneLayoutSizingPolicy(
 }
 
 @Test func explicitCompanionReservesItsCompactTabFloorAsOneAdaptiveNode() throws {
-  let tree = PaneLayoutTree.split(
-    PaneLayoutSplit(
-      axis: .horizontal,
-      children: [
-        PaneLayoutBranch(tree: .leaf(PaneLayoutLeaf(paneId: "writing", kind: .text))),
-        PaneLayoutBranch(tree: .leaf(PaneLayoutLeaf(paneId: "agent", kind: .agent))),
-      ],
-      companion: PaneLayoutCompanion(writingPaneId: "writing", agentPaneId: "agent")))
+  let tree = PaneLayoutFixture.companion
 
   let result = try PaneLayoutGeometry.layout(
     tree: tree, viewport: PaneLayoutSize(width: 375, height: 375), sizing: geometrySizing)
@@ -151,14 +144,7 @@ private let geometrySizing = PaneLayoutSizingPolicy(
 }
 
 @Test func wideCompanionDoesNotPayForATabStripThatIsNotRendered() throws {
-  let tree = PaneLayoutTree.split(
-    PaneLayoutSplit(
-      axis: .horizontal,
-      children: [
-        PaneLayoutBranch(tree: .leaf(PaneLayoutLeaf(paneId: "writing", kind: .text))),
-        PaneLayoutBranch(tree: .leaf(PaneLayoutLeaf(paneId: "agent", kind: .agent))),
-      ],
-      companion: PaneLayoutCompanion(writingPaneId: "writing", agentPaneId: "agent")))
+  let tree = PaneLayoutFixture.companion
 
   let result = try PaneLayoutGeometry.layout(
     tree: tree, viewport: PaneLayoutSize(width: 1_024, height: 394), sizing: geometrySizing)

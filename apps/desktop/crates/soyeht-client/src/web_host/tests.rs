@@ -386,6 +386,11 @@ fn an_agent_not_yet_allowed_waits_for_the_person_when_the_site_has_or_may_have_c
         assert_eq!(result.cookies_present, Some(true));
         assert!(result.value.is_none());
         assert!(page.asked.lock().unwrap().is_empty());
+        // The probe did not drive the pane, so a person's input does not claim takeover.
+        assert!(!page.handoff.note(PersonInput::Press));
+        assert!(!page.handoff.person_has_control());
+        let granted = host(&page).execute(&command(WebCommandKind::Snapshot, "granted", json!({})));
+        assert!(granted.result.is_ok());
     }
 }
 

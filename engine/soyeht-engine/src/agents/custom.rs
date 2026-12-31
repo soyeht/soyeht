@@ -101,10 +101,10 @@ impl Core {
                 "Close panes using this harness before removing it",
             ));
         }
-        registry::remove_custom(&self.directory, &parsed.harness_id)?;
+        let removed = registry::remove_custom(&self.directory, &parsed.harness_id)?;
         let result = HarnessCustomRemoveResult {
             harness_id: parsed.harness_id,
-            removed: true,
+            removed,
         };
         self.commit_harness_file_mutation(
             connection,
@@ -198,7 +198,8 @@ mod tests {
             &json!({"workspaceId": ws, "idempotencyKey": "close-ws"}),
         )
         .unwrap();
-        assert!(remove(&mut core, "rm-3").is_ok());
+        assert_eq!(remove(&mut core, "rm-3").unwrap()["removed"], true);
+        assert_eq!(remove(&mut core, "rm-4").unwrap()["removed"], false);
         crate::test_paths::remove_after(core, directory);
     }
 }

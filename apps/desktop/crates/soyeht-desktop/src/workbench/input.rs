@@ -82,7 +82,8 @@ impl Workbench {
         }
         if let Some(modal) = self.front_modal() {
             match modal {
-                Modal::Quit | Modal::AddMachine => {}
+                Modal::Quit => {}
+                Modal::AddMachine => self.add_machine_key(keystroke, cx),
                 Modal::Menu => {
                     if self.menu_key(keystroke, window, cx) {
                         cx.stop_propagation();
@@ -274,6 +275,14 @@ impl Workbench {
             application_cursor,
         ) {
             self.send_input(pane_id, bytes, cx);
+            cx.stop_propagation();
+        }
+    }
+
+    /// Escape closes "Add a machine" from its buttons too; its fields see to their own keys.
+    fn add_machine_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        if keystroke.key == "escape" {
+            crate::workbench::machines::form::cancel(self, cx);
             cx.stop_propagation();
         }
     }

@@ -169,19 +169,19 @@ fn left_over(held: Option<&MoveRow>) -> bool {
 pub(super) fn begin(core: &mut Core, row: &MoveRow, trust: bool) -> Result<()> {
     let manifest = match errors::required(row.manifest.clone(), "The move has no manifest") {
         Ok(manifest) => manifest,
-        Err(error) => return materialize::fail(core, row.clone(), &error),
+        Err(error) => return materialize::fail_with(core, row.clone(), error),
     };
     let mut row = row.clone();
     let id = row.move_id.clone();
     let root = match project_folder::projects_root(&core.directory) {
         Ok(root) => root,
-        Err(error) => return materialize::fail(core, row, &failed(&error)),
+        Err(error) => return materialize::fail_with(core, row, failed(&error)),
     };
     let staging = staging_of(&root, &id);
     row.repository = Some(staging.to_string_lossy().into_owned());
     row.updated_unix = core.now_unix();
     if let Err(error) = stage::save_engine_row(core, &row, json!({}), Vec::new()) {
-        return materialize::fail(core, row, &error);
+        return materialize::fail_with(core, row, error);
     }
     let (origin, protocols) = (
         manifest.origin.clone(),

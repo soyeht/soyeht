@@ -104,6 +104,39 @@ import Testing
   #expect(client.panes.first?.workspaceId == "workspace-1")
 }
 
+@MainActor @Test func latePaneCreatedForAClosedPaneLeavesNoOrphanedEditorOrWritingState() throws {
+  let client = EngineClient(socket: "/tmp/pane-created-closed.sock")
+  let writing = createdWritingPane()
+  let document = createdWritingDocument()
+  client.removePane(writing.paneId)
+
+  try client.applyPaneCreated(
+    PaneCreatedEvent(
+      eventId: "1", at: "2026-09-20T12:00:00Z", pane: writing,
+      file: document.file, writingDocument: document))
+
+  #expect(client.panes.isEmpty)
+  #expect(client.editorFiles.isEmpty)
+  #expect(client.writingDocuments.isEmpty)
+
+  var editor = writing
+  editor.paneId = "editor-pane"
+  editor.mode = .editor
+  editor.writingKind = nil
+  editor.writingSection = nil
+  var editorFile = document.file
+  editorFile.fileId = "file-2"
+  editorFile.paneId = editor.paneId
+  client.removePane(editor.paneId)
+
+  try client.applyPaneCreated(
+    PaneCreatedEvent(
+      eventId: "2", at: "2026-09-20T12:00:00Z", pane: editor, file: editorFile))
+
+  #expect(client.panes.isEmpty)
+  #expect(client.editorFiles.isEmpty)
+}
+
 private func createdWritingPane() -> Pane {
   Pane(
     paneId: "writing-pane", workspaceId: "workspace-1", name: "Opening", cwd: "/repo",
