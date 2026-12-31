@@ -494,5 +494,30 @@
         #expect(away(stopped) == "Engine disconnected · ACP v1")
       }
     }
+
+    private func sshWelcome(protocolVersion: Int64) -> JsonValue {
+      .object([
+        "engineVersion": .string("1"), "protocolVersion": .integer(protocolVersion),
+        "connectionId": .string("c"), "role": .string("human_local"),
+        "capabilities": .array([]), "dbId": .string("d"),
+      ])
+    }
+
+    @Test func anSshEngineWithAnUnsupportedProtocolVersionStopsRetrying() async throws {
+      let (registry, launcher) = try registry(["ana@box": claiming("e1")])
+      let handle = try registry.add(name: "Box", target: "ana@box")
+      handle.client.stop()
+      handle.client.requestStub = { method, _ in
+        guard method == .hello else { throw ClientFailure.invalidFrame }
+        return sshWelcome(protocolVersion: 999)
+      }
+      let launchesBefore = launcher.launches("ana@box")
+      handle.client.start()
+      #expect(await settles(within: 1500) { handle.client.routeProblem != nil })
+      #expect(handle.status.state == .needsPerson)
+      #expect(handle.status.text == RouteEndReason.version.text)
+      #expect(launcher.launches("ana@box") == launchesBefore + 1)
+      registry.stop()
+    }
   }
 #endif
