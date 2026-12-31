@@ -18,9 +18,11 @@ public enum EditorDiagnostics {
     let upper = EditorEditing.viewportText(viewport.lines).utf16.count
     let boundedStart = min(start, upper)
     let boundedEnd = min(max(end, boundedStart), upper)
-    let length =
-      boundedEnd > boundedStart ? boundedEnd - boundedStart : min(1, upper - boundedStart)
-    return length > 0 ? NSRange(location: boundedStart, length: length) : nil
+    if boundedEnd > boundedStart {
+      return NSRange(location: boundedStart, length: boundedEnd - boundedStart)
+    }
+    guard upper > 0 else { return nil }
+    return NSRange(location: min(boundedStart, upper - 1), length: 1)
   }
 
   private static func lineStarts(_ lines: [EditorLine]) -> [UInt32: Int] {
@@ -40,9 +42,9 @@ public enum EditorDiagnostics {
     guard let upper = lines.last?.line else { return nil }
     if position.line > upper { return EditorEditing.viewportText(lines).utf16.count }
     guard let offset = starts[position.line],
-      let line = lines.first(where: { $0.line == position.line }),
-      let column = Int(exactly: position.column), column <= line.text.utf16.count
+      let line = lines.first(where: { $0.line == position.line })
     else { return nil }
+    let column = min(Int(clamping: position.column), line.text.utf16.count)
     return offset + column
   }
 }
