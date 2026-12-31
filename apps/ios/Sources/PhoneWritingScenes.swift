@@ -9,6 +9,8 @@ struct PhoneWritingScenes: View {
   let file: EditorFileView
   let structure: WritingStructureResult
   let accessibilityName: String
+  /// Brings the page of the script to the front: it may be closed, or behind its agent.
+  let onOpen: () -> Void
 
   @Environment(\.dismiss) private var dismiss
   /// What the sheet says when a scene could not be opened.
@@ -52,6 +54,7 @@ struct PhoneWritingScenes: View {
   private func open(_ scene: ScreenplayScene) {
     failure.run(in: client, saying: "Could not open that scene.") {
       try await client.goToEditorLine(writing.document.file.fileId, line: scene.line)
+      onOpen()
       dismiss()
     }
   }
