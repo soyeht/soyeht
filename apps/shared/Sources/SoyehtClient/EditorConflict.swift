@@ -37,6 +37,13 @@ extension FileConflictEvent {
   }
 }
 
+extension FileChangedOnDiskEvent {
+  /// Whether this event knows less of the disk than `held`.
+  func predates(_ held: FileDocument) -> Bool {
+    revisionPredates(diskRevision, held.diskRevision)
+  }
+}
+
 private func revisionPredates(_ candidate: String, _ held: String) -> Bool {
   guard let mine = UInt64(candidate), let theirs = UInt64(held) else { return false }
   return mine < theirs
