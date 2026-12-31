@@ -65,6 +65,31 @@ import Testing
   #expect(EditorEditing.wordRange(text: "one value", at: 6) == NSRange(location: 4, length: 5))
 }
 
+@Test func nextOccurrenceSelectsEveryMatchAndWrapsPastSelectedMatches() {
+  let text = "foo a foo b foo c foo"
+  var ranges = [NSRange(location: 6, length: 3)]
+  let expected = [
+    NSRange(location: 12, length: 3),
+    NSRange(location: 18, length: 3),
+    NSRange(location: 0, length: 3),
+  ]
+  for match in expected {
+    let next = EditorEditing.nextOccurrence(text: text, ranges: ranges)
+    #expect(next == match)
+    if let next { ranges.append(next) }
+  }
+  #expect(EditorEditing.nextOccurrence(text: text, ranges: ranges) == nil)
+
+  // A match that shares characters with a selection is not one more.
+  let overlapping = [NSRange(location: 1, length: 2), NSRange(location: 8, length: 2)]
+  #expect(EditorEditing.nextOccurrence(text: "aaa foo aaa", ranges: overlapping) == nil)
+  // A match that starts where a selected one ends is not passed over.
+  let apart = [NSRange(location: 1, length: 2), NSRange(location: 10, length: 2)]
+  #expect(
+    EditorEditing.nextOccurrence(text: "aaaaa foo aa", ranges: apart)
+      == NSRange(location: 3, length: 2))
+}
+
 @Test func diagnosticRangesProjectUtf16CoordinatesIntoOnlyTheVisibleViewport() throws {
   let file = FileDocument(
     fileId: "file-1", paneId: "pane-1", workspaceId: "workspace-1", path: "main.swift",
