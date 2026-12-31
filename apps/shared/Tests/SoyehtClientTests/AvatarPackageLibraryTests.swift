@@ -365,3 +365,65 @@ func aClientThatIsGoneWhileAFetchWaitsToRetryEndsItAndTrapsNothing(stopped: Bool
   #expect(stubCalls == 2)
   #expect(library.fetchFailed(for: "a1"))
 }
+
+@MainActor @Test func aRemoteEnginesReadyFaceSaysNoPictureInsteadOfOnItsWay() {
+  let client = EngineClient(socket: "/tmp/avatar-remote-caption.sock")
+  client.avatarPackages.isLocal = false
+  let ready = FakeEngine(files: FakeEngine.sample(1)).avatar
+  client.avatars.load(AvatarListResult(avatars: [ready], bindings: [binding("a1")]))
+  let host = AvatarClientHost(client)
+  #expect(host.faceCaption(of: "a1") == AvatarBuildText.noPicture)
+  client.avatarPackages.isLocal = true
+  #expect(host.faceCaption(of: "a1") == AvatarBuildText.onItsWay)
+}
+
+@MainActor private final class GatedReader: AvatarPackageReading {
+  var entered: CheckedContinuation<Void, Never>?
+  var release: CheckedContinuation<Void, Never>?
+  var didEnter = false
+  var error: any Error
+
+  init(error: any Error) { self.error = error }
+
+  func waitEntered() async {
+    if !didEnter { await withCheckedContinuation { entered = $0 } }
+  }
+
+  func readPackageRange(
+    avatarId: String, packageHash: String, path: String, offset: UInt64, length: Int
+  ) async throws -> AvatarPackageChunk {
+    didEnter = true
+    entered?.resume()
+    entered = nil
+    await withCheckedContinuation { release = $0 }
+    throw error
+  }
+}
+
+@MainActor @Test func aCancelledFetchFromAnEarlierConnectionDoesNotClearTheNewOne() async {
+  let (library, root) = library()
+  defer {
+    // ignored: best-effort cleanup of test directory
+    try? FileManager.default.removeItem(at: root)
+  }
+  library.retryBase = .seconds(60)
+  let avatar = FakeEngine(files: FakeEngine.sample(1)).avatar
+  let first = GatedReader(error: CancellationError())
+  let second = GatedReader(error: ClientFailure.disconnected)
+
+  library.reconcile(avatars: [avatar], bindings: [binding("a1")], reader: first)
+  await first.waitEntered()
+  library.stop()
+
+  library.reconcile(avatars: [avatar], bindings: [binding("a1")], reader: second)
+  first.release?.resume()
+  await second.waitEntered()
+  second.release?.resume()
+  // Let task 2 finish its failed attempt and enter retry sleep while task 1 has exited.
+  for _ in 0..<10 { await Task.yield() }
+  #expect(!library.isIdle)
+
+  library.stop()
+  await settle { library.isIdle }
+  #expect(library.isIdle)
+}

@@ -282,8 +282,8 @@ struct EditorConflictSheet: View {
   private func load() async {
     draft = nil
     disk = nil
+    if loadFailed { problem = nil }
     loadFailed = false
-    problem = nil
     do {
       let loadedDraft = try await client.previewEditorDraft(file.fileId)
       let loadedDisk = try await client.previewEditorFile(fileId: file.fileId, source: .disk)

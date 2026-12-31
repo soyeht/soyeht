@@ -40,13 +40,16 @@ import SoyehtProtocol
   /// Whether a press waits, or the text of one is not on screen.
   var isBusy: Bool { !doingKey && (replaying || !waiting.isEmpty) }
 
+  /// Whether a key waits: what is pressed after it is done after it.
+  public var holdsKeys: Bool { waiting.contains(where: \.isKey) }
+
   /// Starts anew for another file: what waited was for the text of the old one.
   public func follow(_ fileId: String, in client: EngineClient) {
     self.client = client
     guard self.fileId != fileId else { return }
     self.fileId = fileId
     run &+= 1
-    if waiting.contains(where: \.isKey) { keysLost = true }
+    if holdsKeys { keysLost = true }
     (waiting, replaying, awaited, drawn) = ([], false, nil, (0, nil))
     rest()
   }

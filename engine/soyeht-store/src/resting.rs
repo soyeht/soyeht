@@ -104,12 +104,20 @@ impl Store {
 
     /// When the next task loop is due.
     pub(crate) fn next_loop_tick_ms(&self) -> Result<Option<i64>> {
-        self.earliest("SELECT MIN(next_tick_ms) FROM task_loops")
+        let sql = format!(
+            "SELECT MIN(l.next_tick_ms) FROM {}",
+            crate::due::ACTIVE_LOOPS
+        );
+        self.earliest(&sql)
     }
 
     /// When the next blocked task retry is due.
     pub(crate) fn next_task_retry_ms(&self) -> Result<Option<i64>> {
-        self.earliest("SELECT MIN(due_ms) FROM task_block_retries")
+        let sql = format!(
+            "SELECT MIN(r.due_ms) FROM {}",
+            crate::due::ACTIVE_TASK_RETRIES
+        );
+        self.earliest(&sql)
     }
 
     /// When the next unanswered web permission request expires.

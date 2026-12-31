@@ -145,6 +145,20 @@ impl Store {
         raw.map(validate_file).transpose()
     }
 
+    pub fn editor_draft_under(&self, workspace_id: &str, path: &str) -> Result<Option<EditorFile>> {
+        let sql = "SELECT file_id,pane_id,workspace_id,relative_path,language,revision,\
+            disk_revision,disk_text,draft_text,draft_author,conflict_text,watching,updated_ms \
+            FROM editor_files WHERE workspace_id=?1 AND draft_text IS NOT NULL \
+            AND (relative_path=?2 OR substr(relative_path,1,length(?3))=?3) \
+            ORDER BY relative_path LIMIT 1";
+        let prefix = format!("{path}/");
+        self.connection
+            .query_row(sql, params![workspace_id, path, prefix], decode_file)
+            .optional()?
+            .map(validate_file)
+            .transpose()
+    }
+
     pub fn editor_files(&self) -> Result<Vec<EditorFile>> {
         let mut statement = self.connection.prepare(
             "SELECT e.file_id,e.pane_id,e.workspace_id,e.relative_path,e.language,e.revision,e.disk_revision,e.disk_text,e.draft_text,e.draft_author,e.conflict_text,e.watching,e.updated_ms FROM editor_files e JOIN panes p ON p.id=e.pane_id WHERE p.closed=0 ORDER BY e.workspace_id,e.relative_path",

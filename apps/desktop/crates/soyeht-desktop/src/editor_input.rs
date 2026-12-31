@@ -47,9 +47,11 @@ impl Workbench {
 
     /// Whether the find bar of the pane is open and has the keys.
     fn finding(&self, pane_id: &str) -> bool {
-        self.panes
-            .get(pane_id)
-            .is_some_and(|ui| ui.editor.find.open && ui.editor.find.focused)
+        !self.state.editors.hides_text(pane_id)
+            && self
+                .panes
+                .get(pane_id)
+                .is_some_and(|ui| ui.editor.find.open && ui.editor.find.focused)
     }
 
     fn workspace_of(&self, pane_id: &str) -> Option<String> {
@@ -241,6 +243,7 @@ impl Workbench {
             },
             Action::Undo => editors.replay(pane_id, false),
             Action::Redo => editors.replay(pane_id, true),
+            Action::DiscardRefused if editors.hides_text(pane_id) => Vec::new(),
             Action::DiscardRefused => match editors.file_of_pane_mut(pane_id) {
                 Some(file) if file.paused().is_some() => {
                     file.ask_discard();
@@ -255,6 +258,7 @@ impl Workbench {
             }
             Action::FindNext => self.step_find(pane_id, true),
             Action::FindPrevious => self.step_find(pane_id, false),
+            Action::Escape if editors.hides_text(pane_id) => Vec::new(),
             Action::Escape => {
                 self.close_find(pane_id);
                 Vec::new()
@@ -284,9 +288,10 @@ impl Workbench {
     }
 
     pub(crate) fn asks_to_discard(&self, pane_id: &str) -> bool {
-        self.state
-            .editors
+        let editors = &self.state.editors;
+        editors
             .file_of_pane(pane_id)
+            .filter(|_| !editors.hides_text(pane_id))
             .and_then(EditorFile::paused)
             .is_some_and(|paused| paused.asks)
     }
@@ -357,6 +362,9 @@ impl Workbench {
     // The find bar.
 
     pub(crate) fn open_find(&mut self, pane_id: &str) {
+        if self.state.editors.hides_text(pane_id) {
+            return;
+        }
         let seed = self
             .state
             .editors
@@ -438,6 +446,9 @@ impl Workbench {
 
     /// The next (or previous) match after the selection, wrapping at the end of the file.
     pub(crate) fn step_find(&mut self, pane_id: &str, forward: bool) -> Vec<Effect> {
+        if self.state.editors.hides_text(pane_id) {
+            return Vec::new();
+        }
         let Some(query) = self.query(pane_id) else {
             self.open_find(pane_id);
             return Vec::new();

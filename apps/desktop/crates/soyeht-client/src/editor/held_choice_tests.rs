@@ -22,6 +22,25 @@ fn has_unsent(state: &State) -> bool {
     state.editors.file("main").unwrap().has_unsent()
 }
 
+fn kept_disk(state: &mut State) -> Vec<crate::Effect> {
+    let mut file = doc("main", "e1", 3, 1, false);
+    file["diskRevision"] = json!("2");
+    state.apply(Event::Editor(EditorEvent::Kept {
+        file_id: "main".into(),
+        keep: FileConflictChoice::Disk,
+        file: Box::new(serde_json::from_value(file).unwrap()),
+    }))
+}
+
+fn written_conflicted(revision: u64) -> Event {
+    let mut taken = written("main", "e1", revision, 1);
+    if let Event::Editor(EditorEvent::Written { result, .. }) = &mut taken {
+        result.file.conflicted = true;
+        result.file.disk_revision = "2".into();
+    }
+    taken
+}
+
 #[test]
 fn keeping_the_draft_sends_what_was_held_before_the_choice() {
     let mut state = held();
@@ -29,12 +48,7 @@ fn keeping_the_draft_sends_what_was_held_before_the_choice() {
     assert_eq!(writes(&effects).len(), 1);
     assert_eq!(sent(&effects).len(), 1, "{effects:?}");
 
-    let mut taken = written("main", "e1", 3, 1);
-    if let Event::Editor(EditorEvent::Written { result, .. }) = &mut taken {
-        result.file.conflicted = true;
-        result.file.disk_revision = "2".into();
-    }
-    let effects = crate::testing::answer(&mut state, taken);
+    let effects = crate::testing::answer(&mut state, written_conflicted(3));
     assert!(sent(&effects).contains(&keep_of(FileConflictChoice::Draft, "2", "3")));
 }
 
@@ -48,13 +62,7 @@ fn using_the_disk_version_sends_nothing_held_and_drops_it_once_taken() {
     );
     assert!(has_unsent(&state), "it is kept until the engine answers");
 
-    let mut file = doc("main", "e1", 3, 1, false);
-    file["diskRevision"] = json!("2");
-    let effects = state.apply(Event::Editor(EditorEvent::Kept {
-        file_id: "main".into(),
-        keep: FileConflictChoice::Disk,
-        file: Box::new(serde_json::from_value(file).unwrap()),
-    }));
+    let effects = kept_disk(&mut state);
     assert!(!has_unsent(&state));
     assert!(matches!(sent(&effects)[..], [EditorCommand::Read(_)]));
 }
@@ -69,4 +77,64 @@ fn a_disk_choice_that_is_refused_loses_nothing_that_was_held() {
     let shown = view(&state).unwrap();
     assert!(!shown.sending);
     assert_eq!(shown.trouble, Some(EDITOR_CONFLICT_CHANGED));
+}
+
+#[test]
+fn using_the_disk_version_drops_deferred_commands() {
+    let mut state = super::conflict_tests::in_conflict();
+    state.editors.insert("e1", "a");
+    state.editors.save("e1");
+    state.editors.replay("e1", false);
+    super::conflict_tests::file(&mut state).reload();
+    assert!(sent(&choose(&mut state, FileConflictChoice::Disk)).is_empty());
+
+    let keeping = sent(&crate::testing::answer(&mut state, written_conflicted(2)));
+    assert!(keeping.contains(&keep_of(FileConflictChoice::Disk, "2", "2")));
+    let of_the_draft = |command: &EditorCommand| {
+        matches!(
+            command,
+            EditorCommand::Save(_) | EditorCommand::Replay { .. }
+        )
+    };
+    assert!(!keeping.iter().any(of_the_draft), "{keeping:?}");
+    let effects = kept_disk(&mut state);
+    assert!(
+        matches!(sent(&effects)[..], [EditorCommand::Read(_)]),
+        "{effects:?}"
+    );
+    state.apply(super::conflict_tests::read_at(3, 2, false, "theirs"));
+    assert!(!state.editors.file("main").unwrap().is_landing());
+}
+
+#[test]
+fn a_draft_kept_over_a_disk_that_changes_again_asks_once_more() {
+    let mut state = super::conflict_tests::in_conflict();
+    state.editors.insert("e1", "a");
+    state.editors.insert("e1", "\n");
+    assert!(sent(&choose(&mut state, FileConflictChoice::Draft)).is_empty());
+    state.editors.insert("e1", "b");
+    state.apply(super::conflict_tests::conflict(3));
+
+    let mut taken = written_conflicted(2);
+    if let Event::Editor(EditorEvent::Written { result, .. }) = &mut taken {
+        result.file.disk_revision = "3".into();
+    }
+    // The key pressed after the choice joins the draft, nothing is sent over a version the
+    // person has not seen, and the conflict is asked about again.
+    let effects = crate::testing::answer(&mut state, taken);
+    assert!(sent(&effects).is_empty(), "{effects:?}");
+    let shown = view(&state).unwrap();
+    assert!(!shown.sending);
+    assert_eq!(shown.trouble, Some(EDITOR_CONFLICT_CHANGED));
+    let page = super::conflict_tests::file(&mut state).page.as_ref();
+    assert!(page.unwrap().line(1).unwrap().text.starts_with('b'));
+
+    // A choice made on the version before the last one asks again too.
+    let mut late = shown.shown;
+    late.disk_revision = "2".into();
+    let effects = super::conflict_tests::file(&mut state).choose(FileConflictChoice::Draft, late);
+    assert!(sent(&effects).is_empty(), "{effects:?}");
+    assert!(!view(&state).unwrap().sending);
+    let effects = choose(&mut state, FileConflictChoice::Draft);
+    assert_eq!(writes(&effects).len(), 1, "{effects:?}");
 }

@@ -622,13 +622,37 @@ impl Editors {
 
     // What the person does in an editor pane.
 
+    /// Whether the pane shows something else in place of its file's text: a refusal, or the
+    /// disk text of a conflict.
+    pub fn hides_text(&self, pane_id: &str) -> bool {
+        self.file_of_pane(pane_id).is_some_and(|file| {
+            file.disk_view().is_some() || self.refusals.contains_key(&file.doc.workspace_id)
+        })
+    }
+
+    /// The file of `pane_id`, when no open refusal hides it.
+    fn shown_file(&self, pane_id: &str) -> Option<&EditorFile> {
+        self.file_of_pane(pane_id)
+            .filter(|file| !self.refusals.contains_key(&file.doc.workspace_id))
+    }
+
+    fn shown_file_mut(&mut self, pane_id: &str) -> Option<&mut EditorFile> {
+        let refusals = &self.refusals;
+        self.files.values_mut().find(|file| {
+            file.doc.pane_id == pane_id && !refusals.contains_key(&file.doc.workspace_id)
+        })
+    }
+
     /// Runs `act` on the file of `pane_id`.
     fn on_file(
         &mut self,
         pane_id: &str,
         act: impl FnOnce(&mut EditorFile) -> Vec<Effect>,
     ) -> Vec<Effect> {
-        let effects = self.file_of_pane_mut(pane_id).map(act).unwrap_or_default();
+        let Some(file) = self.shown_file_mut(pane_id) else {
+            return Vec::new();
+        };
+        let effects = act(file);
         self.heed_typing(pane_id);
         self.pinned(effects)
     }
@@ -658,10 +682,14 @@ impl Editors {
     /// Pastes `text` as it is, line breaks of any system made one. A paste the engine would
     /// refuse for its size is refused here, with the reason.
     pub fn paste(&mut self, pane_id: &str, text: &str) -> Result<Vec<Effect>, &'static str> {
-        // A file that breaks its lines with `\r\n` takes the paste's lines the same way.
-        let ending = self
+        let Some(file) = self
             .file_of_pane(pane_id)
-            .map_or(page::LF, EditorFile::line_ending);
+            .filter(|_| !self.hides_text(pane_id))
+        else {
+            return Ok(Vec::new());
+        };
+        // A file that breaks its lines with `\r\n` takes the paste's lines the same way.
+        let ending = file.line_ending();
         let text = text
             .replace("\r\n", "\n")
             .replace('\r', "\n")
@@ -674,7 +702,7 @@ impl Editors {
 
     /// The selected text, for copying.
     pub fn copy(&self, pane_id: &str) -> Option<String> {
-        self.file_of_pane(pane_id)?.selected_text()
+        self.shown_file(pane_id)?.selected_text()
     }
 
     /// The selected text, which Cut also deletes.

@@ -311,7 +311,8 @@ impl Store {
 
     pub fn blocked_tasks(&self) -> Result<Vec<Task>> {
         let mut statement = self.connection.prepare(
-            "SELECT payload FROM tasks WHERE blocking_kind IS NOT NULL ORDER BY workspace_id,ordinal",
+            "SELECT t.payload FROM tasks t JOIN workspaces w ON w.id=t.workspace_id \
+             WHERE w.closed=0 AND t.blocking_kind IS NOT NULL ORDER BY t.workspace_id,t.ordinal",
         )?;
         let rows = statement.query_map([], |row| decoded(row, 0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
