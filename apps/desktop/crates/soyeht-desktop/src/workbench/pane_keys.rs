@@ -25,7 +25,9 @@ actions!(
         FocusPrevious,
         OpenNewPane,
         ClosePane,
-        ZoomPane
+        ZoomPane,
+        NextWorkspace,
+        PreviousWorkspace
     ]
 );
 
@@ -48,6 +50,10 @@ pub(crate) fn bindings() -> Vec<KeyBinding> {
                 PaneShortcut::NewPane => KeyBinding::new(&keys, OpenNewPane, context),
                 PaneShortcut::ClosePane => KeyBinding::new(&keys, ClosePane, context),
                 PaneShortcut::ZoomPane => KeyBinding::new(&keys, ZoomPane, context),
+                PaneShortcut::NextWorkspace => KeyBinding::new(&keys, NextWorkspace, context),
+                PaneShortcut::PreviousWorkspace => {
+                    KeyBinding::new(&keys, PreviousWorkspace, context)
+                }
             }
         })
         .collect()
@@ -75,10 +81,20 @@ pub(crate) fn handlers(
     element: Stateful<Div>,
     enabled: bool,
     new_pane: bool,
+    switch_workspace: bool,
     cx: &mut Context<Workbench>,
 ) -> Stateful<Div> {
     let element = if new_pane {
         element.on_action(cx.listener(|this, _: &OpenNewPane, _, cx| this.open_new_pane_menu(cx)))
+    } else {
+        element
+    };
+    let element = if switch_workspace {
+        element
+            .on_action(cx.listener(|this, _: &NextWorkspace, w, cx| this.step_workspace(1, w, cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousWorkspace, w, cx| this.step_workspace(-1, w, cx)),
+            )
     } else {
         element
     };
@@ -171,7 +187,7 @@ mod tests {
                 let binding = format!("{window_key}-{symbol}");
                 assert!(bound.contains(&binding), "{binding}");
             }
-            for letter in ["w", "n", "left"] {
+            for letter in ["w", "n", "left", "pagedown", "pageup"] {
                 let binding = format!("{window_key}-shift-{letter}");
                 assert!(bound.contains(&binding), "{binding}");
             }
@@ -210,7 +226,8 @@ mod tests {
         // Ctrl+Shift+minus is Ctrl+_ (readline's undo) and Ctrl+Shift with an arrow is a
         // terminal program's own on Linux and Windows: the documented price of the scheme.
         for keys in [
-            "b", "d", "w", "n", "left", "right", "up", "down", "[", "]", "\\", "-",
+            "b", "d", "w", "n", "left", "right", "up", "down", "[", "]", "\\", "-", "pagedown",
+            "pageup",
         ] {
             for modifiers in ["ctrl", "alt", "shift", "ctrl-alt", "alt-shift"] {
                 let pressed = Keystroke::parse(&format!("{}{keys}", held(modifiers))).unwrap();
@@ -254,15 +271,65 @@ mod tests {
             (PaneShortcut::SplitDown, "\u{21e7}\u{2318}-"),
             (PaneShortcut::FocusLeft, "\u{21e7}\u{2318}\u{2190}"),
             (PaneShortcut::ClosePane, "\u{21e7}\u{2318}W"),
+            (PaneShortcut::NextWorkspace, "\u{21e7}\u{2318}\u{21df}"),
+            (PaneShortcut::PreviousWorkspace, "\u{21e7}\u{2318}\u{21de}"),
         ];
         let elsewhere = [
             (PaneShortcut::SplitRight, "Ctrl+Shift+|"),
             (PaneShortcut::SplitDown, "Ctrl+Shift+-"),
             (PaneShortcut::FocusLeft, "Ctrl+Shift+Left"),
             (PaneShortcut::ClosePane, "Ctrl+Shift+W"),
+            (PaneShortcut::NextWorkspace, "Ctrl+Shift+Page Down"),
+            (PaneShortcut::PreviousWorkspace, "Ctrl+Shift+Page Up"),
         ];
         for (shortcut, label) in if shortcuts::ON_MAC { on_mac } else { elsewhere } {
             assert_eq!(shortcuts::pane_label(shortcut), label);
         }
+    }
+
+    #[gpui::test]
+    fn workspace_keys_cycle_tabs_and_wait_while_a_question_holds_the_keys(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::super::{
+            keyboard_tests::Person, machines::testing, sheet_keys_tests::ask_to_uninstall,
+        };
+        use crate::destination::Destination;
+
+        cx.update(|cx| cx.bind_keys(bindings()));
+        let mut person = Person::at(testing::agent_window(cx), cx);
+        let mut two = testing::snapshot("agent");
+        let mut second = two.workspaces[0].clone();
+        second.workspace_id = "w2".into();
+        two.workspaces.push(second);
+        let mut its_pane = two.panes[0].clone();
+        its_pane.pane_id = "t2".into();
+        its_pane.workspace_id = "w2".into();
+        two.panes.push(its_pane);
+        person.is_told(soyeht_client::Event::Connected(two));
+        person.does(|this, window, cx| this.choose_workspace("w", window, cx));
+
+        let press = |person: &mut Person, shortcut, workspace: &str| {
+            person.keys(&shortcuts::pane_binding(shortcut));
+            person.sees(|this| this.state.selected_workspace_id().as_deref() == Some(workspace));
+        };
+        for (shortcut, workspace, pane) in [
+            (PaneShortcut::NextWorkspace, "w2", "t2"),
+            (PaneShortcut::NextWorkspace, "w", "t"),
+            (PaneShortcut::PreviousWorkspace, "w2", "t2"),
+        ] {
+            press(&mut person, shortcut, workspace);
+            person.types_in(|this, cx| this.input_focus(pane, cx));
+        }
+
+        // A question over the window, then the new-task form: the keys are theirs.
+        person.does(|this, _, _| ask_to_uninstall(this));
+        press(&mut person, PaneShortcut::NextWorkspace, "w2");
+        person.does(|this, _, cx| {
+            this.uninstall.cancel();
+            this.select_destination(Destination::Tasks, cx);
+            this.open_new_task(cx);
+        });
+        press(&mut person, PaneShortcut::PreviousWorkspace, "w2");
     }
 }

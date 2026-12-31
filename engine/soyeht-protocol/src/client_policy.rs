@@ -811,11 +811,13 @@ pub enum PaneShortcut {
     NewPane,
     ClosePane,
     ZoomPane,
+    NextWorkspace,
+    PreviousWorkspace,
 }
 
 impl PaneShortcut {
     /// Every shortcut, in the order a menu lists them.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::SplitRight,
         Self::SplitDown,
         Self::FocusLeft,
@@ -827,6 +829,8 @@ impl PaneShortcut {
         Self::NewPane,
         Self::ClosePane,
         Self::ZoomPane,
+        Self::NextWorkspace,
+        Self::PreviousWorkspace,
     ];
 
     /// The key with no modifier held: one character, or `left`, `right`, `up` or `down`.
@@ -843,6 +847,8 @@ impl PaneShortcut {
             Self::NewPane => "n",
             Self::ClosePane => "w",
             Self::ZoomPane => "z",
+            Self::NextWorkspace => "pagedown",
+            Self::PreviousWorkspace => "pageup",
         }
     }
 
@@ -860,6 +866,8 @@ impl PaneShortcut {
             Self::NewPane => "n",
             Self::ClosePane => "w",
             Self::ZoomPane => "z",
+            Self::NextWorkspace => "pagedown",
+            Self::PreviousWorkspace => "pageup",
         }
     }
 
@@ -877,6 +885,8 @@ impl PaneShortcut {
             Self::NewPane => "N",
             Self::ClosePane => "W",
             Self::ZoomPane => "Z",
+            Self::NextWorkspace => "Page Down",
+            Self::PreviousWorkspace => "Page Up",
         }
     }
 }

@@ -269,3 +269,34 @@ fn an_engine_that_takes_no_choice_still_shows_the_disk_text(cx: &mut TestAppCont
         assert!(cx.debug_bounds("conflict-keep-draft").is_none(), "{mode}");
     }
 }
+
+#[gpui::test]
+fn popup_menu_keeps_keyboard_navigation_while_comparing_conflict_disk_view(
+    cx: &mut TestAppContext,
+) {
+    use crate::{destination::Destination, open_menu::Menu, views::menus::active_row};
+
+    let open_and_step_down = |workbench: &Entity<Workbench>, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| workbench.update(cx, |this, cx| this.toggle_menu(Menu::NewPane, cx)));
+        tell(workbench, cx, Vec::new());
+        press(cx, "down");
+        assert_eq!(cx.update(|_, cx| active_row(cx)), Some(0));
+    };
+
+    let (workbench, cx) = in_conflict(cx, "editor");
+    open(&workbench, cx, 2);
+    open_and_step_down(&workbench, cx);
+    press(cx, "enter");
+    cx.read(|cx| {
+        let this = workbench.read(cx);
+        assert!(!this.menus.any_open() && this.start_shown());
+    });
+
+    cx.update(|_, cx| {
+        workbench.update(cx, |this, cx| {
+            this.close_start(cx);
+            this.select_destination(Destination::Tasks, cx);
+        });
+    });
+    open_and_step_down(&workbench, cx);
+}

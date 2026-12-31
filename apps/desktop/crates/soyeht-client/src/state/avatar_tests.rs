@@ -467,3 +467,19 @@ fn closing_or_losing_a_workspace_closes_its_avatar_settings_sheet() {
     }));
     assert!(state.avatar_settings().is_none());
 }
+
+#[test]
+fn disconnecting_clears_in_flight_avatar_settings_flags() {
+    let (mut state, _) = with_an_avatar(Vec::new());
+    let choices = crate::avatar_settings::Choices::default();
+    state.open_avatar_settings("w1", &choices);
+    let sheet = state.avatar_sheet.as_mut().unwrap();
+    sheet.saving = crate::avatar_settings::Saving::Assigning;
+    sheet.intake.working = true;
+    sheet.face.busy = true;
+    reconnect(&mut state);
+    let sheet = state.avatar_settings().unwrap();
+    assert!(!sheet.is_saving());
+    assert!(!sheet.intake.working);
+    assert!(!sheet.face.busy);
+}

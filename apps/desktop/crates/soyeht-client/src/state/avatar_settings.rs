@@ -73,6 +73,15 @@ impl State {
         }
     }
 
+    /// The connection ended: any avatar settings request in flight is lost with it.
+    pub(super) fn avatar_disconnected(&mut self) {
+        if let Some(sheet) = self.avatar_sheet.as_mut() {
+            sheet.saving = Saving::No;
+            sheet.intake.working = false;
+            sheet.face.busy = false;
+        }
+    }
+
     /// Changes the screen's draft: `edit` gets the sheet and what it decides from.
     pub fn edit_avatar_settings(
         &mut self,
