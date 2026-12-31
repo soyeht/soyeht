@@ -696,3 +696,22 @@ private func binding(
   await Task.yield()
   #expect(chosenBench.model.harnessId == "codex")
 }
+
+@MainActor @Test func retryingASaveThatAlreadyCommittedCompletesWithoutAStaleError() async {
+  let bench = Bench(bound: binding(revision: "1", persona: "Be brief."))
+  let model = bench.model
+  model.persona = "Mine."
+  // First save commits on the engine, then disconnects before the reply arrives.
+  bench.calls.refuseAssign = .disconnected
+  #expect(!(await model.save()))
+
+  // After reconnecting, the engine already holds revision 2 with the person's edit.
+  bench.calls.refuseAssign = .remote(ErrorKind.stale_version.rawValue, "stale")
+  bench.calls.listed = AvatarListResult(
+    avatars: bench.client.avatars.avatars,
+    bindings: [binding(revision: "2", persona: "Mine.")])
+
+  #expect(await model.save())
+  #expect(model.failure == nil)
+  #expect(!model.hasChanges && !model.canSave)
+}
