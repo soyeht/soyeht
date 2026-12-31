@@ -77,18 +77,6 @@ struct MoveRun: Sendable {
   }
 }
 
-/// What the source says when the wait for `prepared` ends.
-private enum MovePrepared: Sendable {
-  case prepared(MoveSeen)
-  case released(MoveSeen)
-}
-
-/// What the target says when the wait for `arrived` ends.
-private enum MoveMaterialized: Sendable {
-  case arrived(MoveSeen)
-  case cancelled(MoveSeen)
-}
-
 /// What a commit ended in, as the source says it.
 private enum MoveCommitted: Sendable {
   case committed(String?)
@@ -155,19 +143,24 @@ extension MoveCall {
   func waitPrepared(_ run: inout MoveRun) async -> MoveNext {
     report(.phase(.packing))
     let moveId = run.moveId
-    let seen = await waitFor(.source, moveId) { (seen: MoveSeen) -> MovePrepared? in
+    let seen = await waitFor(.source, moveId) { (seen: MoveSeen) -> MoveSeen? in
       switch seen.state {
-      case .prepared: .prepared(seen)
-      case .released: .released(seen)
+      case .prepared, .committing, .committed, .released: seen
       default: nil
       }
     }
     switch seen {
-    case .success(.prepared(let prepared)):
-      run.manifest = prepared.manifest ?? run.manifest
-      return .go(.receive)
-    case .success(.released(let released)):
-      return .end(moveOutcomeOfRelease(.source, released))
+    case .success(let seen):
+      switch seen.state {
+      case .prepared:
+        run.manifest = seen.manifest ?? run.manifest
+        return .go(.receive)
+      case .committing: return .go(.commit)
+      case .committed:
+        carrier.noteCommitted(run.moveId)
+        return .end(await settle(run.moveId, run.choice, .finish))
+      default: return .end(moveOutcomeOfRelease(.source, seen))
+      }
     case .failure(let halt): return await prepareFailed(run, halt)
     }
   }
@@ -216,20 +209,25 @@ extension MoveCall {
   }
 
   func waitMaterialized(_ run: inout MoveRun) async -> MoveNext {
-    let seen = await waitFor(.target, run.moveId) { (seen: MoveSeen) -> MoveMaterialized? in
+    let seen = await waitFor(.target, run.moveId) { (seen: MoveSeen) -> MoveSeen? in
       switch seen.state {
-      case .arrived: .arrived(seen)
-      case .cancelled: .cancelled(seen)
+      case .arrived, .starting, .started, .cancelled: seen
       default: nil
       }
     }
     switch seen {
-    case .success(.arrived(let arrived)):
-      run.arrival = moveArrivalOf(arrived)
-      return .go(.commit)
-    // The target cancelled itself: only the source still holds the move.
-    case .success(.cancelled(let cancelled)):
-      return await release(run, .source, moveOutcomeOfRelease(.target, cancelled))
+    case .success(let seen):
+      switch seen.state {
+      case .arrived:
+        run.arrival = moveArrivalOf(seen)
+        return .go(.commit)
+      case .starting:
+        run.arrival = moveArrivalOf(seen)
+        return .go(.waitStarted)
+      case .started: return .end(.moved(moveStartedArrival(run.arrival, seen)))
+      // The target cancelled itself: only the source still holds the move.
+      default: return await release(run, .source, moveOutcomeOfRelease(.target, seen))
+      }
     case .failure(let halt): return await undo(run, .target, halt)
     }
   }
@@ -313,7 +311,7 @@ extension MoveCall {
   }
 
   /// What the target says of a move it started, as an outcome.
-  private func arrivedStarted(_ run: MoveRun) async -> MoveOutcome {
+  func arrivedStarted(_ run: MoveRun) async -> MoveOutcome {
     let looked = await status(
       .target, run.moveId, .times(UInt64(ClientPolicy.movePartRetries)))
     if case .success(.some(let info)) = looked {
@@ -329,16 +327,17 @@ extension MoveCall {
   /// not answer its own cancel still holds the move (`unreleased`).
   func release(_ run: MoveRun, _ undo: MoveUndo, _ outcome: MoveOutcome) async -> MoveNext {
     let tries = MovePersist.times(UInt64(ClientPolicy.movePartRetries))
-    if undo != .source, case .failure(let halt) = await cancel(.target, run, tries) {
-      let dropTarget: Bool
-      if case .failed(let failure) = halt {
-        dropTarget = undo == .both && (failure.isLost || failure.isBusy)
-      } else {
-        dropTarget = false
-      }
-      // When the source is still held, never say "nothing was lost" / "try again": a new move
-      // would be refused until this one is cancelled.
-      if !dropTarget {
+    if undo != .source {
+      switch await cancel(.target, run, tries) {
+      case .success(.started): return .end(await arrivedStarted(run))
+      case .success: break
+      // ignored: the target did not answer or is busy; the source is released alone.
+      case .failure(.failed(let failure))
+      where undo == .both && (failure.isLost || failure.isBusy):
+        break
+      case .failure(let halt):
+        // When the source is still held, never say "nothing was lost" / "try again": a new move
+        // would be refused until this one is cancelled.
         return .end(undo == .both ? .paused(.cancelling) : endedBy(.target, halt, .cancelled))
       }
     }
@@ -360,14 +359,14 @@ extension MoveCall {
   }
 
   func cancel(_ end: MoveEnd, _ run: MoveRun, _ persist: MovePersist) async -> Result<
-    Void, MoveHalt
+    MoveState?, MoveHalt
   > {
     let (method, params) = moveCancelRequest(run.moveId, end, .plain)
     let answer: Result<MoveStateResult, MoveHalt> = await ask(end, method, params, persist)
     switch answer {
-    case .success: return .success(())
+    case .success(let result): return .success(result.state)
     // An engine that holds nothing of the move has nothing to cancel.
-    case .failure(.failed(let failure)) where failure.isNotFound: return .success(())
+    case .failure(.failed(let failure)) where failure.isNotFound: return .success(nil)
     case .failure(let halt): return .failure(halt)
     }
   }

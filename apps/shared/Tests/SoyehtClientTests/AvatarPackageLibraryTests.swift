@@ -427,3 +427,46 @@ func aClientThatIsGoneWhileAFetchWaitsToRetryEndsItAndTrapsNothing(stopped: Bool
   await settle { library.isIdle }
   #expect(library.isIdle)
 }
+
+@MainActor @Test func aNonReadyRebuildForgetsTheCachedPackageAndNotifiesPanes() async throws {
+  let root = FileManager.default.temporaryDirectory.appending(path: "rebuild-" + UUID().uuidString)
+  defer {
+    do {
+      try FileManager.default.removeItem(at: root)
+    } catch {
+      // ignored: best-effort cleanup of test directory
+    }
+  }
+  let client = EngineClient(socket: "/tmp/avatar-rebuild.sock")
+  client.engineCapabilities = ["avatars"]
+  let library = client.avatarPackages
+  library.faces = { AvatarFaces(root: root) }
+  let engine = FakeEngine(files: FakeEngine.sample(1))
+  let ready = engine.avatar
+  var failed = ready
+  failed.build = AvatarBuild(state: "failed", failure: "no_face")
+
+  client.avatars.load(AvatarListResult(avatars: [ready], bindings: [binding("a1")]))
+  _ = try await library.bring(ready, reader: engine)
+  library.settle(in: client, listed: false)
+  #expect(await library.keptHash(for: "a1") != nil)
+  var notified: [String] = []
+  library.onKept = { notified.append($0) }
+  let versionBefore = library.faceVersion(for: "a1")
+
+  library.reconcile(avatars: [failed], bindings: [binding("a1")], reader: engine)
+  await settle { library.faceVersion(for: "a1") > versionBefore }
+  #expect(await library.keptHash(for: "a1") == nil)
+  #expect(notified == ["a1"])
+
+  _ = try await library.bring(ready, reader: engine)
+  client.avatars.load(AvatarListResult(avatars: [failed], bindings: [binding("a1")]))
+  #expect(try await library.currentAvatarPackageFolder("a1") == nil)
+  #expect(await library.keptHash(for: "a1") == nil)
+
+  _ = try await library.bring(ready, reader: engine)
+  let versionListed = library.faceVersion(for: "a1")
+  library.settle(in: client, listed: true)
+  await settle { library.faceVersion(for: "a1") > versionListed }
+  #expect(await library.keptHash(for: "a1") == nil)
+}

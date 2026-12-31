@@ -37,7 +37,7 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
             let components = components(&flags)?;
             let layout = Layout::current(profile, directory)?;
             let manager = Manager::new(&layout, &Real);
-            let mut result = status_report(&manager, &components)?;
+            let mut result = status_report(&manager, layout.system, &components)?;
             if let Some(programs) = flags.get("--programs") {
                 add_current(&manager, &mut result, Path::new(programs))?;
             }
@@ -83,12 +83,34 @@ fn components(flags: &Flags) -> Result<Vec<Component>> {
     }
 }
 
-/// What the system says about each component. No answer is an error, never a no.
-fn status_report(manager: &Manager<'_, impl Commands>, components: &[Component]) -> Result<Value> {
-    let statuses: soyeht_service::Result<Vec<Status>> = reported(components)
-        .map(|component| manager.status(component))
-        .collect();
-    written(statuses?, None)
+/// What the system says about each component. No answer is an error, never a no — except on
+/// Windows when `schtasks` confirmed the task exists and only PowerShell did not answer whether
+/// it runs: then `registered` is true, `running` comes from the singleton lock, and the reason is
+/// surfaced as a warning.
+fn status_report(
+    manager: &Manager<'_, impl Commands>,
+    system: System,
+    components: &[Component],
+) -> Result<Value> {
+    let mut warning = None;
+    let mut statuses = Vec::new();
+    for component in reported(components) {
+        let status = match manager.status(component) {
+            Ok(status) => status,
+            Err(error @ soyeht_service::Error::ManagerUnreachable(_))
+                if system == System::Windows =>
+            {
+                warning.get_or_insert_with(|| first_line(&error));
+                Status {
+                    registered: true,
+                    ..manager.seen(component)
+                }
+            }
+            Err(error) => return Err(error.into()),
+        };
+        statuses.push(status);
+    }
+    written(statuses, warning)
 }
 
 /// The report that closes a command that worked. A service manager that does not say how things
@@ -130,10 +152,17 @@ pub(crate) fn report_uninstalled(
 }
 
 /// One line: a tool can print a page.
+fn first_line(error: &soyeht_service::Error) -> String {
+    error
+        .to_string()
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}
+
 fn after_the_command(error: &soyeht_service::Error) -> String {
-    let error = error.to_string();
-    let reason = error.lines().next().unwrap_or_default();
-    format!("the command worked; {reason}")
+    format!("the command worked; {}", first_line(error))
 }
 
 fn reported(components: &[Component]) -> impl Iterator<Item = Component> {

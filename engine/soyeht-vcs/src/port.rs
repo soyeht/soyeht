@@ -17,8 +17,15 @@ pub trait CommandPort: Send + Sync {
     /// and hands to the commands below.
     fn probe(&self) -> Probe;
     fn repository_root(&self, git: &Probe, workspace: &Path) -> Result<PathBuf>;
-    fn head_file(&self, git: &Probe, repository: &Path, path: &Path) -> Result<Option<String>>;
-    fn blame(&self, git: &Probe, repository: &Path, path: &Path) -> Result<String>;
+    fn head_commit(&self, git: &Probe, repository: &Path) -> Result<Option<String>>;
+    fn head_file(
+        &self,
+        git: &Probe,
+        repository: &Path,
+        commit: &str,
+        path: &Path,
+    ) -> Result<Option<String>>;
+    fn blame(&self, git: &Probe, repository: &Path, commit: &str, path: &Path) -> Result<String>;
 }
 
 /// Where the caller has git and the programs git starts looked up. It is asked once for each
@@ -74,10 +81,36 @@ impl CommandPort for SystemGit {
             .ok_or(Error::InvalidRepository)
     }
 
-    fn head_file(&self, git: &Probe, repository: &Path, path: &Path) -> Result<Option<String>> {
+    fn head_commit(&self, git: &Probe, repository: &Path) -> Result<Option<String>> {
+        let repository = Folder::open(git, repository)?;
+        let output = run_allow_failure(
+            &repository,
+            [
+                OsString::from("rev-parse"),
+                OsString::from("--verify"),
+                OsString::from("HEAD^{commit}"),
+            ],
+        )?;
+        if !output.status.success() {
+            return Ok(None);
+        }
+        let oid = text(output)?.trim().to_owned();
+        if oid.is_empty() {
+            return Err(Error::CommandFailed);
+        }
+        Ok(Some(oid))
+    }
+
+    fn head_file(
+        &self,
+        git: &Probe,
+        repository: &Path,
+        commit: &str,
+        path: &Path,
+    ) -> Result<Option<String>> {
         let path = git_path(path)?;
         let repository = Folder::open(git, repository)?;
-        if !has_head(&repository)? || !head_has_file(&repository, &path)? {
+        if !head_has_file(&repository, commit, &path)? {
             return Ok(None);
         }
         let output = run(
@@ -85,13 +118,13 @@ impl CommandPort for SystemGit {
             [
                 OsString::from("cat-file"),
                 OsString::from("blob"),
-                OsString::from(format!("HEAD:{path}")),
+                OsString::from(format!("{commit}:{path}")),
             ],
         )?;
         text(output).map(Some)
     }
 
-    fn blame(&self, git: &Probe, repository: &Path, path: &Path) -> Result<String> {
+    fn blame(&self, git: &Probe, repository: &Path, commit: &str, path: &Path) -> Result<String> {
         let path = git_path(path)?;
         let folder = Folder::open(git, repository)?;
         text(run(
@@ -102,7 +135,7 @@ impl CommandPort for SystemGit {
                 // reads the file as it is stored.
                 OsString::from("--no-textconv"),
                 OsString::from("--line-porcelain"),
-                OsString::from("HEAD"),
+                OsString::from(commit),
                 OsString::from("--"),
                 OsString::from(path),
             ],
@@ -110,27 +143,15 @@ impl CommandPort for SystemGit {
     }
 }
 
-fn has_head(repository: &Folder) -> Result<bool> {
-    let output = run_allow_failure(
-        repository,
-        [
-            OsString::from("rev-parse"),
-            OsString::from("--verify"),
-            OsString::from("HEAD^{commit}"),
-        ],
-    )?;
-    Ok(output.status.success())
-}
-
 /// Whether the commit has a file at `path`: a folder or a submodule there has no text to compare.
-fn head_has_file(repository: &Folder, path: &str) -> Result<bool> {
+fn head_has_file(repository: &Folder, commit: &str, path: &str) -> Result<bool> {
     let output = run(
         repository,
         [
             OsString::from("ls-tree"),
             OsString::from("-z"),
             OsString::from("--full-tree"),
-            OsString::from("HEAD"),
+            OsString::from(commit),
             OsString::from("--"),
             OsString::from(path),
         ],
@@ -307,7 +328,8 @@ mod tests {
         let filter = format!("sh -c 'touch \"{}\"; cat \"$1\"' --", marker.display());
         git(&["config", "diff.probe.textconv", &filter]);
 
-        let blame = SystemGit(Probe::system).blame(&Probe::system(), &root, Path::new("a.bin"));
+        let blame =
+            SystemGit(Probe::system).blame(&Probe::system(), &root, "HEAD", Path::new("a.bin"));
         let ran = marker.exists();
         fs::remove_dir_all(&root).unwrap();
         assert!(blame.unwrap().contains("\tone\n"));

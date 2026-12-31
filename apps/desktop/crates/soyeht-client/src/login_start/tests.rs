@@ -1,5 +1,8 @@
 use super::*;
-use std::cell::RefCell;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 const OFF: &str = r#"{"services":[{"component":"ptyd","name":"a","registered":false,"running":false},
     {"component":"engine","name":"b","registered":false,"running":false}]}"#;
@@ -60,16 +63,44 @@ fn a_registered_service_that_is_not_current_is_stale_and_omitted_current_counts_
     assert_eq!(registration(OFF_STALE), Ok(Registration::None));
 }
 
+fn free_lock() -> Option<Box<dyn Any>> {
+    Some(Box::new(()))
+}
+
 #[test]
 fn opening_repairs_a_stale_registration_once_and_leaves_current_partial_or_none_alone() {
-    let repaired = Script::new(vec![Ok(STALE.into()), Ok(ON.into())]);
-    assert_eq!(
-        check_or_repair(&|call| repaired.ask(call), Some("/app")),
-        Ok(Registration::Full)
+    let held = Rc::new(Cell::new(false));
+    struct Guard(Rc<Cell<bool>>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.set(false);
+        }
+    }
+    let repaired = Script::new(vec![Ok(STALE.into()), Ok(STALE.into()), Ok(ON.into())]);
+    let lock_flag = Rc::clone(&held);
+    let ask_flag = Rc::clone(&held);
+    let answer = check_or_repair(
+        &|call| {
+            if call == ["service", "install"] {
+                assert!(ask_flag.get(), "install must run under START_LOCK");
+            }
+            repaired.ask(call)
+        },
+        Some("/app"),
+        &|| {
+            lock_flag.set(true);
+            Some(Box::new(Guard(Rc::clone(&lock_flag))))
+        },
     );
+    assert_eq!(answer, Ok(Registration::Full));
+    assert!(!held.get());
     assert_eq!(
         repaired.calls(),
-        ["service status --programs /app", "service install"]
+        [
+            "service status --programs /app",
+            "service status --programs /app",
+            "service install",
+        ]
     );
     for (report, expected) in [
         (CURRENT, Registration::Full),
@@ -79,7 +110,9 @@ fn opening_repairs_a_stale_registration_once_and_leaves_current_partial_or_none_
     ] {
         let script = Script::new(vec![Ok(report.into())]);
         assert_eq!(
-            check_or_repair(&|call| script.ask(call), Some("/app")),
+            check_or_repair(&|call| script.ask(call), Some("/app"), &|| {
+                panic!("lock should not be taken for non-stale status")
+            }),
             Ok(expected)
         );
         assert_eq!(script.calls(), ["service status --programs /app"]);
@@ -87,13 +120,40 @@ fn opening_repairs_a_stale_registration_once_and_leaves_current_partial_or_none_
 }
 
 #[test]
+fn open_repair_skips_install_when_start_lock_is_held_or_already_repaired() {
+    let busy = Script::new(vec![Ok(STALE.into())]);
+    assert_eq!(
+        check_or_repair(&|call| busy.ask(call), Some("/app"), &|| None),
+        Ok(Registration::Stale)
+    );
+    assert_eq!(busy.calls(), ["service status --programs /app"]);
+
+    let already = Script::new(vec![Ok(STALE.into()), Ok(CURRENT.into())]);
+    assert_eq!(
+        check_or_repair(&|call| already.ask(call), Some("/app"), &free_lock),
+        Ok(Registration::Full)
+    );
+    assert_eq!(
+        already.calls(),
+        [
+            "service status --programs /app",
+            "service status --programs /app",
+        ]
+    );
+}
+
+#[test]
 fn a_failed_repair_on_open_leaves_the_setting_on_and_is_not_tried_again() {
-    let script = Script::new(vec![Ok(STALE.into()), Err(run_failure())]);
-    let answer = check_or_repair(&|call| script.ask(call), Some("/app"));
+    let script = Script::new(vec![Ok(STALE.into()), Ok(STALE.into()), Err(run_failure())]);
+    let answer = check_or_repair(&|call| script.ask(call), Some("/app"), &free_lock);
     assert_eq!(answer, Ok(Registration::Stale));
     assert_eq!(
         script.calls(),
-        ["service status --programs /app", "service install"]
+        [
+            "service status --programs /app",
+            "service status --programs /app",
+            "service install",
+        ]
     );
     let mut setting = LoginStart::new(false);
     assert!(setting.begin_check());
@@ -264,7 +324,7 @@ fn turning_the_setting_on_registers_and_then_shows_it_on() {
     );
     assert_eq!(setting.message(), Some((text::WORKING, false)));
     assert!(!setting.begin_change(false), "one change at a time");
-    setting.changed(true, Ok(()));
+    setting.changed(true, Ok(()), None);
     assert!(setting.is_on());
     assert_eq!(setting.message(), None);
     assert!(!setting.declined(), "a yes undoes an earlier no");
@@ -278,7 +338,7 @@ fn turning_the_setting_off_unregisters_and_then_shows_it_off() {
     assert!(!setting.begin_change(true), "it is on already");
     assert!(setting.begin_change(false));
     assert!(!setting.is_on());
-    setting.changed(false, Ok(()));
+    setting.changed(false, Ok(()), None);
     assert!(!setting.is_on());
     assert!(setting.declined(), "turning it off is a no");
     assert!(
@@ -293,16 +353,16 @@ fn a_change_that_fails_puts_the_switch_back_and_can_be_tried_again() {
     setting.begin_check();
     setting.checked(Ok(Registration::None));
     setting.begin_change(true);
-    setting.changed(true, Err(run_failure()));
+    setting.changed(true, Err(run_failure()), None);
     assert!(!setting.is_on());
     assert_eq!(setting.message(), Some((text::FAILED, true)));
     assert!(!setting.should_ask(), "a failure is not a question");
     assert!(setting.begin_change(true));
-    setting.changed(true, Ok(()));
+    setting.changed(true, Ok(()), None);
     assert!(setting.is_on());
 
     setting.begin_change(false);
-    setting.changed(false, Err(run_failure()));
+    setting.changed(false, Err(run_failure()), None);
     assert!(setting.is_on(), "a failed turn-off leaves it on");
 }
 
@@ -327,7 +387,7 @@ fn a_half_registered_login_start_is_said_and_turning_it_on_repairs_it() {
     assert_eq!(setting.message(), Some((text::PARTIAL, true)));
     assert!(setting.can_change());
     assert!(setting.begin_change(true), "turning it on is the repair");
-    setting.changed(true, Ok(()));
+    setting.changed(true, Ok(()), None);
     assert!(setting.is_on());
     assert_eq!(setting.message(), None);
 }
@@ -351,14 +411,14 @@ fn the_repair_is_offered_only_while_the_registration_is_partial() {
     // The button is the switch's own repair: it runs the same change and goes while it runs.
     assert!(setting.begin_change(true));
     assert!(!setting.needs_repair());
-    setting.changed(true, Ok(()));
+    setting.changed(true, Ok(()), None);
     assert!(!setting.needs_repair());
     // A repair that fails does not offer itself again as if nothing had been tried.
     let mut failed = LoginStart::new(false);
     failed.begin_check();
     failed.checked(Ok(Registration::Partial));
     failed.begin_change(true);
-    failed.changed(true, Err(Failure::Run("status:1".into())));
+    failed.changed(true, Err(Failure::Run("status:1".into())), None);
     assert!(!failed.needs_repair());
     assert_eq!(failed.message(), Some((text::FAILED, true)));
 }
@@ -370,24 +430,51 @@ fn a_failed_change_restores_the_earlier_switch_value() {
     let mut partial = LoginStart::new(false);
     partial.checked(Ok(Registration::Partial));
     assert!(partial.begin_change(false));
-    partial.changed(false, Err(fail()));
+    partial.changed(false, Err(fail()), None);
     assert!(!partial.is_on());
 
     let mut failed_on = LoginStart::new(false);
     failed_on.checked(Ok(Registration::Full));
     assert!(failed_on.begin_change(false));
-    failed_on.changed(false, Err(fail()));
+    failed_on.changed(false, Err(fail()), None);
     assert!(failed_on.is_on());
     assert!(failed_on.begin_change(true));
-    failed_on.changed(true, Err(fail()));
+    failed_on.changed(true, Err(fail()), None);
     assert!(failed_on.is_on());
 
     let mut failed_off = LoginStart::new(false);
     failed_off.checked(Ok(Registration::None));
     assert!(failed_off.begin_change(true));
-    failed_off.changed(true, Err(fail()));
+    failed_off.changed(true, Err(fail()), None);
     assert!(!failed_off.is_on());
     assert!(failed_off.begin_change(false));
-    failed_off.changed(false, Err(fail()));
+    failed_off.changed(false, Err(fail()), None);
     assert!(!failed_off.is_on());
+}
+
+#[test]
+fn a_failed_change_reflects_actual_registration_state() {
+    let mut partial = LoginStart::new(false);
+    partial.checked(Ok(Registration::None));
+    partial.begin_change(true);
+    partial.changed(true, Err(run_failure()), Some(Registration::Partial));
+    assert!(!partial.is_on());
+    assert!(partial.needs_repair());
+    assert_eq!(partial.message(), Some((text::PARTIAL, true)));
+
+    let mut registered = LoginStart::new(false);
+    registered.checked(Ok(Registration::None));
+    registered.begin_change(true);
+    registered.changed(true, Err(run_failure()), Some(Registration::Full));
+    assert!(registered.is_on());
+    assert!(!registered.needs_repair());
+    assert_eq!(registered.message(), Some((text::FAILED, true)));
+
+    let mut removed = LoginStart::new(false);
+    removed.checked(Ok(Registration::Full));
+    removed.begin_change(false);
+    removed.changed(false, Err(run_failure()), Some(Registration::None));
+    assert!(!removed.is_on());
+    assert!(!removed.needs_repair());
+    assert_eq!(removed.message(), Some((text::FAILED, true)));
 }
