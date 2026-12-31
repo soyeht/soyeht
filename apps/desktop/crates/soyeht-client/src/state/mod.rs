@@ -417,9 +417,10 @@ impl State {
             Event::Problem { cause, message } => self.request_failed(&cause, message),
             event @ Event::Transcript { .. } => self.transcript_page(event),
             Event::ConversationStartedOver { pane_id } => self.conversation_started_over(&pane_id),
-            event @ (Event::Task(_) | Event::TaskMoveFailed { .. } | Event::TaskPane { .. }) => {
-                self.task_event(event)
-            }
+            event @ (Event::Task(_)
+            | Event::TaskLoadFailed { .. }
+            | Event::TaskMoveFailed { .. }
+            | Event::TaskPane { .. }) => self.task_event(event),
             Event::LoopSet {
                 pane_id, config, ..
             } => {

@@ -489,6 +489,21 @@ impl Core {
         Ok(())
     }
 
+    pub(crate) fn send_pair_result_to_devices(
+        &self,
+        pending: &Pending,
+        reason: Option<&str>,
+    ) -> Result<()> {
+        for (connection, _) in self
+            .clients
+            .iter()
+            .filter(|(_, client)| client.pair_request.as_deref() == Some(pending.id.as_str()))
+        {
+            self.send_pair_result_with(connection, pending, reason)?;
+        }
+        Ok(())
+    }
+
     /// The third wrong code denies the request, as the person's own Deny would: it leaves the
     /// pending list of every window, and the device is told with `pair.result`. The window that
     /// opened the request is told the same way, since the call that made the third wrong code
@@ -502,13 +517,7 @@ impl Core {
             Ok((json!({}), vec![]))
         })
         .map_err(errors::storage)?;
-        for (connection, _) in self
-            .clients
-            .iter()
-            .filter(|(_, c)| c.pair_request.as_deref() == Some(denied.id.as_str()))
-        {
-            self.send_pair_result(connection, &denied)?;
-        }
+        self.send_pair_result_to_devices(&denied, None)?;
         if let Some(window) = self.pairing.windows.owner(&denied.code) {
             self.send_pair_result(window, &denied)?;
         }
