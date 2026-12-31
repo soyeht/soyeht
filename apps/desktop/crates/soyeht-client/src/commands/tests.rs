@@ -435,6 +435,11 @@ fn a_prompt_the_engine_took_is_told_by_its_id_to_whoever_typed_it() {
         outcome(&removal, answer).unwrap(),
         Some(Event::PromptReturned(back)) if back.pane_id == "p" && back.typed == "typed"
     ));
+    assert!(
+        outcome(&removal, serde_json::json!({"removed": false}))
+            .unwrap()
+            .is_none()
+    );
     assert!(matches!(
         removal.failure(&crate::Error::Busy),
         Some(Event::RemovalFailed { pane_id, prompt_id }) if pane_id == "p" && prompt_id == "p7"

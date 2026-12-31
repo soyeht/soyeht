@@ -691,9 +691,10 @@ private func pickedElement(_ index: Int) throws -> (WebPickedElement, WebHostAtt
   let paneId = "shared-limit-\(UUID().uuidString)"
   let client = EngineClient(socket: "/tmp/shared-limit.sock")
   defer { client.drafts.discard(paneId) }
-  let pane = PaneLayoutFixture.pane(paneId, workspace: "work", mode: .agent)
   try client.applyPaneCreated(
-    PaneCreatedEvent(eventId: "1", at: "2026-11-10T12:00:00Z", pane: pane))
+    PaneCreatedEvent(
+      eventId: "1", at: "2026-11-10T12:00:00Z",
+      pane: PaneLayoutFixture.pane(paneId, workspace: "work", mode: .agent)))
 
   let limit = ProtocolLimits.promptAttachments
   let staged = client.drafts.attachments(for: paneId, linkHostFiles: false)
