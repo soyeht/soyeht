@@ -18,7 +18,7 @@ pub use commands::{Command, Failure, Opened, WritingEvent};
 
 use crate::{
     Effect,
-    editor::{EditorFile, Editors},
+    editor::{EditorFile, Editors, at_least},
 };
 use soyeht_protocol::{
     ScreenplayElementKind, WritingDocument, WritingSection, WritingSectionEntry,
@@ -33,8 +33,8 @@ use std::{
 #[derive(Debug, Clone)]
 pub struct Document {
     pub doc: WritingDocument,
-    /// The words of the document and the revision they were counted at.
-    counted: Option<(u32, String)>,
+    /// The words of the document and the revisions they were counted at.
+    counted: Option<(u32, String, String)>,
     /// The count read the text the pane shows, so the slides and the elements are of it.
     settled: bool,
     /// When it is counted again.
@@ -62,7 +62,7 @@ impl Document {
 
     /// The words the engine last counted in the document.
     pub fn words(&self) -> Option<u32> {
-        self.counted.as_ref().map(|(words, _)| *words)
+        self.counted.as_ref().map(|(words, _, _)| *words)
     }
 
     /// The scenes the engine last counted in the screenplay.
@@ -122,7 +122,7 @@ impl Writings {
             let document = match known.remove(&doc.file.file_id) {
                 Some(old)
                     if (old.counted.as_ref())
-                        .is_some_and(|(_, at)| unsent || *at == doc.file.revision) =>
+                        .is_some_and(|(_, at, _)| unsent || *at == doc.file.revision) =>
                 {
                     Document {
                         doc,
@@ -295,6 +295,7 @@ impl Writings {
         document.counted = Some((
             structure.word_count,
             structure.document.file.revision.clone(),
+            structure.document.sidecar_revision.clone(),
         ));
         document.settled = settled;
         if settled || document.slides.is_empty() {
@@ -310,7 +311,11 @@ impl Writings {
         if let Some(text) = text {
             document.kinds = screenplay::LineKinds::of(text, &structure.elements);
         }
-        document.doc = structure.document;
+        let told = std::mem::replace(&mut document.doc, structure.document).sidecar_revision;
+        // An answer from before the last change of the look leaves the structure due.
+        if at_least(&told, &document.doc.sidecar_revision) {
+            document.doc.sidecar_revision = told;
+        }
     }
 
     /// The text of a writing pane changed: screenplay lines keep their elements and presentation
@@ -385,6 +390,16 @@ impl Writings {
         }
     }
 
+    /// What the engine keeps beside the text of a document, such as its look, changed. The
+    /// structure brings it, so it is due again even when the text is the same.
+    pub(crate) fn sidecar_changed(&mut self, file_id: &str, sidecar_revision: &str) {
+        if let Some(document) = self.documents.get_mut(file_id)
+            && at_least(sidecar_revision, &document.doc.sidecar_revision)
+        {
+            sidecar_revision.clone_into(&mut document.doc.sidecar_revision);
+        }
+    }
+
     /// The counts to ask for now (`counting`). Between two writes they go before the next one: a
     /// count is of one revision, and nothing waits for its answer.
     pub fn counts_due(&mut self, editors: &Editors, now: Instant) -> Vec<Effect> {
@@ -398,11 +413,14 @@ impl Writings {
             if !file.takes_keys() {
                 continue;
             }
+            let sidecar = &document.doc.sidecar_revision;
+            let key = format!("{revision}\0{sidecar}");
             if document.settled
-                && (document.counted.as_ref()).is_some_and(|(_, counted)| counted == revision)
+                && (document.counted.as_ref())
+                    .is_some_and(|(_, rev, sc)| rev == revision && sc == sidecar)
             {
-                document.count.is_known(revision);
-            } else if document.count.is_due(revision, file.has_unsent(), now) {
+                document.count.is_known(&key);
+            } else if document.count.is_due(&key, file.has_unsent(), now) {
                 effects.push(Effect::Send(crate::Command::Writing(Command::Structure {
                     file_id: file.doc.file_id.clone(),
                     revision: revision.clone(),
