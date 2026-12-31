@@ -275,12 +275,13 @@ struct NewPaneSheet: View {
       Spacer()
       if mode == .agent {
         Menu {
-          PermissionModeChoices(modes: permissionModes, selection: $form.permissionMode)
+          PermissionModeChoices(
+            modes: permissionModes, selection: $form.permissionMode, preferred: preferredMode)
         } label: {
           Label(
             PermissionModeChoices.title(
               modes: permissionModes, selection: form.permissionMode,
-              preferred: client.defaultPermissionMode(harness: form.harness)),
+              preferred: preferredMode),
             systemImage: "checkmark.shield")
         }.menuStyle(.borderlessButton).fixedSize()
       }
@@ -340,6 +341,9 @@ struct NewPaneSheet: View {
 
   private var permissionModes: AgentPermissionModes? {
     catalogue.flatMap { AgentPermissionModes(options: $0.options) }
+  }
+  private var preferredMode: String? {
+    client.defaultPermissionMode(harness: form.harness)
   }
 
   private func selectFirstHarness() {

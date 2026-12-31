@@ -56,6 +56,11 @@ public struct AgentPermissionModes: Equatable, Sendable {
   public var currentMode: AgentPermissionMode? { mode(current) }
   public var pendingMode: AgentPermissionMode? { mode(pending) }
 
+  /// Whether `id` can be selected now: announced, not current, and no change pending.
+  func canSelect(_ id: String) -> Bool {
+    pending == nil && id != current && mode(id) != nil
+  }
+
   /// Shift-Tab target: the next announced mode after the current one, wrapping
   /// around and skipping full-access modes. Nothing cycles while a change is pending.
   public var nextInCycle: AgentPermissionMode? {
@@ -78,7 +83,7 @@ extension EngineClient {
   /// The one path every surface uses to change a pane's mode: a native
   /// configuration change the harness must confirm.
   public func setPermissionMode(_ paneId: String, to mode: String) {
-    guard let modes = permissionModes(paneId: paneId), modes.mode(mode) != nil else { return }
+    guard let modes = permissionModes(paneId: paneId), modes.canSelect(mode) else { return }
     setAgentConfig(paneId, configId: modes.configId, value: .v0(mode))
   }
 
