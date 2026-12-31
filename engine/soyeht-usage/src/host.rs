@@ -260,9 +260,10 @@ pub trait Host: Send + Sync {
     /// A generic password from the macOS login keychain; `Unsupported` elsewhere.
     fn keychain_password(&self, service: &str, account: Option<&str>) -> SecretRead;
     fn http(&self, request: &HttpRequest) -> HttpResult;
-    /// Cookies for `domain` and its subdomains, one jar per browser profile that has any, in
-    /// the host's browser order. Empty where the platform has no supported browser store.
-    fn browser_cookies(&self, domain: &str) -> CookieRead;
+    /// Cookies for `domains` and their subdomains, one jar per browser profile and domain that
+    /// has any, in the host's browser order. Empty where the platform has no supported browser
+    /// store.
+    fn browser_cookies(&self, domains: &[&str]) -> CookieRead;
     /// A value from the `ItemTable` of an Electron state database, opened read-only.
     fn state_db_value(&self, path: &Path, key: &str) -> SecretRead;
     /// Whether `program` is installed: found on the interactive `PATH`.

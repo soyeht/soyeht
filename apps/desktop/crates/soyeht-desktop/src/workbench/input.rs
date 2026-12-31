@@ -46,18 +46,19 @@ impl Workbench {
         let Some(item) = cx.read_from_clipboard() else {
             return;
         };
-        if matches!(mode, PaneMode::Agent | PaneMode::Editor) {
-            if mode == PaneMode::Agent {
-                self.paste_into_composer(&pane_id, &item, cx);
-            } else if let Some(text) = item.text() {
-                self.editor_paste(&pane_id, &text, cx);
-            }
+        if mode == PaneMode::Agent {
+            self.paste_into_composer(&pane_id, &item, cx);
             return;
         }
-        let Some(KeyTarget::Terminal(pane_id)) = self.keys_target(window, cx) else {
-            return;
-        };
-        self.paste_terminal(&pane_id, cx);
+        match self.keys_target(window, cx) {
+            Some(KeyTarget::Editor(pane_id)) => {
+                if let Some(text) = item.text() {
+                    self.editor_paste(&pane_id, &text, cx);
+                }
+            }
+            Some(KeyTarget::Terminal(pane_id)) => self.paste_terminal(&pane_id, cx),
+            None => {}
+        }
     }
 
     /// Gives the key to the open menu, and says whether it took it: Escape closes it, and the
@@ -586,7 +587,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn preferences_and_open_menus_keep_keys_and_paste_from_the_pane_behind(
+    fn another_control_preferences_and_menus_keep_keys_and_paste_from_the_pane(
         cx: &mut gpui::TestAppContext,
     ) {
         use crate::{open_menu::Menu, workbench::machines::testing};
@@ -594,18 +595,32 @@ mod tests {
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("secret".into()));
         let workbench = testing::window(cx, false);
         workbench.update(cx, |this, cx| {
-            let editor = testing::snapshot("editor");
-            testing::tell(this, vec![soyeht_client::Event::Connected(editor)], cx);
+            let mut editor = testing::snapshot("editor");
+            let file = serde_json::json!({
+                "paneId": "t", "fileId": "f", "path": "b.rs", "workspaceId": "w",
+                "revision": "1", "diskRevision": "1", "language": "rust", "byteCount": "2",
+                "lineCount": 1, "watching": true, "conflicted": false, "dirty": false
+            });
+            editor.files = vec![testing::typed(file.clone())];
+            let connected = soyeht_client::Event::Connected(editor);
+            testing::tell(this, vec![connected, testing::page_of_ab(file)], cx);
             this.state.focus_pane("t");
         });
         let window = testing::draw(cx, &workbench);
         workbench.update_in(window, |this, window, cx| {
+            // Another control has the keys: what is pasted is not for the editor.
+            let other = cx.focus_handle();
+            window.focus(&other, cx);
+            assert_eq!(this.keys_target(window, cx), None);
+            this.paste(&Paste, window, cx);
+            assert!(this.state.editors.unsent().is_empty());
+
             window.focus(&this.focus, cx);
-            assert_eq!(
-                this.keys_target(window, cx),
-                Some(KeyTarget::Editor("t".into()))
-            );
             assert!(this.pane_keys_enabled());
+            let target = this.keys_target(window, cx);
+            assert_eq!(target, Some(KeyTarget::Editor("t".into())));
+            this.paste(&Paste, window, cx);
+            assert_eq!(this.state.editors.unsent().len(), 1);
 
             this.toggle_menu(Menu::Settings, cx);
             assert!(this.sheet_is_modal() && !this.pane_keys_enabled());

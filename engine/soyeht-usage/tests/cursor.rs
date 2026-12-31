@@ -229,11 +229,20 @@ fn an_expired_command_line_login_falls_back_and_never_reaches_the_endpoint() {
 fn browsers_the_system_refuses_read_as_no_access_and_not_as_sign_in() {
     let mut host = FakeHost::new(Platform::MacOs);
     host.cookies_denied = true;
-    let (_, reading) = reading_from(host);
+    let (host, reading) = reading_from(host);
     assert_eq!(reading.state, UsageState::NoAccess);
     assert_eq!(
         reading.unavailable_reason,
         Some(soyeht_protocol::UsageUnavailableReason::NoAccess)
+    );
+    let cookie_calls: Vec<_> = host
+        .calls()
+        .into_iter()
+        .filter(|call| matches!(call, Call::Cookies(_)))
+        .collect();
+    assert_eq!(
+        cookie_calls,
+        vec![Call::Cookies(vec!["cursor.com".into(), "cursor.sh".into()])]
     );
 }
 
@@ -264,6 +273,32 @@ fn the_macos_file_store_is_read_first_and_never_asks_the_keychain() {
                 .any(|call| matches!(call, Call::Keychain(..)))
         );
     }
+}
+
+#[test]
+fn unsafe_browser_cookies_are_omitted_and_unusable_session_profiles_are_skipped() {
+    let cookie = |name: &str, value: &str| Cookie {
+        name: name.into(),
+        value: Secret::new(value),
+    };
+    let jar = |cookies| ("cursor.com".into(), CookieJar { cookies });
+    let mut host = FakeHost::new(Platform::MacOs).respond(SUMMARY, 200, summary());
+    host.cookies = vec![
+        jar(vec![cookie("WorkosCursorSessionToken", "\"quoted-token\"")]),
+        jar(vec![
+            cookie("WorkosCursorSessionToken", "usable-session"),
+            cookie("quoted", "\"v\""),
+            cookie("escaped", r"a\b"),
+            cookie("non_ascii", "caf\u{e9}"),
+        ]),
+    ];
+    let (host, reading) = reading_from(host);
+    assert_eq!(reading.state, UsageState::Ok);
+    assert_eq!(reading.source, UsageSource::CursorBrowserCookies);
+    assert_eq!(
+        secret_header(&host),
+        vec!["WorkosCursorSessionToken=usable-session".to_owned()]
+    );
 }
 
 #[test]

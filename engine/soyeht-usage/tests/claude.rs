@@ -249,7 +249,7 @@ fn without_a_stored_login_no_session_starts_and_the_ring_says_sign_in() {
             UsageState::LoginNeeded,
             "{platform:?}"
         );
-        assert_eq!(outcome.reading.source, UsageSource::ClaudeCliUsage);
+        assert_eq!(outcome.reading.source, UsageSource::ClaudeOauthEndpoint);
         assert_eq!(host.terminal_runs(), 0, "{platform:?} started Claude Code");
         assert!(
             host.calls()
@@ -585,5 +585,30 @@ fn without_a_network_the_answer_is_the_network_whatever_the_later_sources_say() 
     assert_eq!(reading.source, UsageSource::ClaudeOauthEndpoint);
     assert_eq!(transient, Some(TransientFailure::Network));
     // The command-line program is still asked: it can know a proxy that the engine does not.
+    assert_eq!(host.terminal_runs(), 1);
+}
+
+#[test]
+fn unconfigured_claude_does_not_put_cli_into_cooldown_before_sign_in() {
+    let mut host = FakeHost::new(Platform::Linux);
+    host.screens = Some(panel());
+    let host = Arc::new(host);
+    let planner = Planner::new(host.clone());
+    let before = again(&planner, Trigger::Automatic, NOW, "a").reading;
+    assert_eq!(
+        (before.state, host.terminal_runs()),
+        (UsageState::LoginNeeded, 0)
+    );
+
+    // Signing in later with a token lacking user:profile falls back to the CLI immediately.
+    let unscoped = format!(
+        r#"{{"claudeAiOauth":{{"accessToken":"{TOKEN}",
+            "expiresAt":{},"scopes":["user:inference"]}}}}"#,
+        (NOW + 3_600) * 1000
+    );
+    host.add_file(".claude/.credentials.json", unscoped.as_bytes());
+    let second = again(&planner, Trigger::Automatic, NOW + 60, "b");
+    assert_eq!(second.reading.state, UsageState::Ok);
+    assert_eq!(second.reading.source, UsageSource::ClaudeCliUsage);
     assert_eq!(host.terminal_runs(), 1);
 }

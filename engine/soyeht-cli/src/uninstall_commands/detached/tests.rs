@@ -664,3 +664,49 @@ fn windows_detached_run_leaves_no_log_on_success_and_writes_one_on_failure() {
     ends(&log_file(&rig.root.join("logs"), "prod", 43), true).unwrap();
     assert!(!log.parent().unwrap().exists());
 }
+
+#[test]
+fn app_kept_is_shown_in_the_completion_notice_and_kept_in_the_log_when_no_alert_can_show() {
+    let setup = |label: &str| {
+        let mut rig = Rig::new(label);
+        rig.layout.system = System::Linux;
+        let base = rig.root.join("base");
+        let programs = base
+            .join(soyeht_protocol::data_directory::APPIMAGE_FOLDER)
+            .join("programs");
+        fs::create_dir_all(&programs).unwrap();
+        let executable = programs.join("soyeht");
+        fs::write(&executable, "program").unwrap();
+        // The dev profile still has a registered unit pointing into the copied programs.
+        let engine = programs.join("soyeht-engine");
+        fs::write(&engine, "program").unwrap();
+        let units = rig.layout.home.join(".config/systemd/user");
+        fs::create_dir_all(&units).unwrap();
+        let dev_unit = units.join(soyeht_protocol::profile::DEV.engine_systemd_unit);
+        fs::write(
+            &dev_unit,
+            format!("[Unit]\nConditionPathExists={}\n", engine.display()),
+        )
+        .unwrap();
+        (rig, executable)
+    };
+
+    let (rig, executable) = setup("app-kept-shown");
+    let commands = Yes::default();
+    let result = ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    let kept = result["appKept"].as_str().unwrap();
+    let shown = commands.asked.borrow().join("\n");
+    assert!(
+        shown.contains(kept) && shown.contains(UNINSTALL_DONE_TITLE),
+        "{shown}"
+    );
+    assert!(!log_of(&rig).exists());
+
+    let (rig, executable) = setup("app-kept-silent");
+    let commands = Yes {
+        down: &["zenity", "kdialog", "notify-send"],
+        ..Yes::default()
+    };
+    ran(&rig, &commands, &executable, Ok(true)).unwrap();
+    assert!(log_of(&rig).is_file());
+}

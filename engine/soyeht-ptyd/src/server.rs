@@ -433,11 +433,11 @@ fn execute_list(state: &State) -> Result<Response> {
 /// How far ending an instance's process reaches. A guarded process is an agent adapter or a
 /// language server, whose whole process tree must go with it.
 fn reach(live: &Live) -> Reach {
-    if live.guard.is_some() {
-        Reach::Tree
-    } else {
-        Reach::Group
-    }
+    reach_for(live.guard.is_some())
+}
+
+fn reach_for(guarded: bool) -> Reach {
+    if guarded { Reach::Tree } else { Reach::Group }
 }
 
 fn execute_kill(state: &State, instance_id: &str) -> Result<Response> {

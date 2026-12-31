@@ -395,3 +395,55 @@ fn carry_an_updated_submodule(staged: bool) {
     let entry = git(&worktree, &["ls-files", "-s", "vendor/library"]);
     assert!(entry.contains(&new_oid), "expected {new_oid} in {entry}");
 }
+
+#[test]
+fn capture_bundles_pinned_head_even_if_branch_advances_before_bundling() {
+    use std::sync::OnceLock;
+
+    static RACE_DIR: OnceLock<std::path::PathBuf> = OnceLock::new();
+    fn race_probe() -> soyeht_platform::git::Probe {
+        probe_prepending(RACE_DIR.get().unwrap())
+    }
+
+    let pair = pair();
+    write(&pair.source, "local.txt", "v1\n");
+    commit_all(&pair.source, "local v1");
+    let h1 = git(&pair.source, &["rev-parse", "HEAD"]);
+    let tree = git(&pair.source, &["rev-parse", "HEAD^{tree}"]);
+    let h2 = git(&pair.source, &["commit-tree", &tree, "-p", &h1, "-m", "v2"]);
+    let bin = pair.lab.path("race-bin");
+    let advance = format!(
+        "case \" $* \" in *\" bundle create \"*) '{}' -C '{}' update-ref refs/heads/main '{h2}' ;; esac",
+        real_git_path().display(),
+        pair.source.display(),
+    );
+    wrap_git(&bin, &advance);
+    RACE_DIR.set(bin).unwrap();
+
+    let mut race_rules = rules();
+    race_rules.environment = race_probe;
+    let bundle = pair.lab.path("race.bundle");
+    let captured = capture(
+        &CaptureRequest {
+            folder: &pair.source,
+            move_id: MOVE_ID,
+            bundle: &bundle,
+        },
+        &race_rules,
+    )
+    .unwrap();
+    assert_eq!(captured.head, h1);
+    let received = carry::receive(
+        &pair.target,
+        &rules(),
+        MOVE_ID,
+        &captured.manifest(),
+        Some(&bundle),
+    )
+    .unwrap();
+    assert_eq!(received.head, h1);
+    assert!(
+        !git(&pair.source, &["for-each-ref", "refs/soyeht"])
+            .contains(&format!("refs/soyeht/move/{MOVE_ID}/head"))
+    );
+}

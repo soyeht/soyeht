@@ -5,7 +5,7 @@ use crate::{
 use serde_json::Value;
 use soyeht_protocol::{
     PaneMode, WebConsoleCountsEvent, WebHostConsoleCountsParams, WebHostConsoleCountsResult,
-    WebHostNavigatedParams, WebHostNavigatedResult, event, method,
+    WebHostNavigatedParams, WebHostNavigatedResult, WebSessionState, event, method,
 };
 use soyeht_web::NormalizedUrl;
 
@@ -50,21 +50,13 @@ impl Core {
             return Err(errors::invalid("Web navigation generation moved backwards"));
         }
         let had_url = saved.pane.url.is_some();
-        let old_host = saved
-            .pane
-            .url
-            .as_deref()
-            .and_then(|value| {
-                // ignored: an unparseable stored URL has no host for site matching.
-                NormalizedUrl::parse(value).ok()
-            })
-            .map(|value| value.host().to_owned());
+        let old_host = super::permissions::url_host(saved.pane.url.as_deref());
         saved.pane.generation = generation;
         saved.pane.url = Some(url.as_str().into());
         saved.pane.title = Some(request.title.clone());
         if saved.pane.incognito != Some(true)
             && saved.pane.project_path.is_none()
-            && saved.pane.web_session != Some(soyeht_protocol::WebSessionState::PermissionRequired)
+            && saved.pane.web_session != Some(WebSessionState::PermissionRequired)
             && old_host.as_deref() != Some(url.host())
         {
             saved.pane.web_session = Some(self.site_session(&saved.pane.workspace_id, url.host())?);

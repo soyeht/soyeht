@@ -48,7 +48,7 @@ impl Store {
             let Ok(name) = entry.file_name().into_string() else {
                 continue;
             };
-            if !name.starts_with('.') && entry.path().is_dir() {
+            if !name.starts_with('.') && (entry.path().is_dir() || leads_nowhere(&entry.path())) {
                 names.push(name);
             }
         }
@@ -106,11 +106,18 @@ impl Store {
     /// Removes the folder with everything in it. A folder that is a
     /// symbolic link loses only the link.
     pub fn delete(&self, name: &str) -> Result<()> {
-        let directory = self.existing(name)?;
-        if fs::symlink_metadata(&directory)?.file_type().is_symlink() {
+        let directory = self.directory(name)?;
+        let metadata = match fs::symlink_metadata(&directory) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Error::NotFound),
+            Err(error) => return Err(error.into()),
+        };
+        if metadata.file_type().is_symlink() {
             remove_symlink(&directory)?;
-        } else {
+        } else if metadata.is_dir() {
             fs::remove_dir_all(&directory)?;
+        } else {
+            return Err(Error::NotFound);
         }
         Ok(())
     }
@@ -186,6 +193,11 @@ fn read_manifest(path: &Path) -> std::result::Result<(String, String), Problem> 
     let revision = format!("{:x}", Sha256::digest(&bytes));
     let text = String::from_utf8(bytes).map_err(|_| Problem::NotText)?;
     Ok((revision, text))
+}
+
+/// Whether `path` is a link whose target is gone.
+fn leads_nowhere(path: &Path) -> bool {
+    path.is_symlink() && !path.exists()
 }
 
 fn remove_symlink(path: &Path) -> io::Result<()> {
@@ -389,6 +401,25 @@ mod tests {
             store.read("exact"),
             Err(Error::Invalid(Problem::TooLarge))
         ));
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_symlink_is_listed_as_broken_and_can_be_deleted() {
+        let store = store();
+        fs::create_dir_all(store.root()).unwrap();
+        let missing = store.root().join("gone-target");
+        std::os::unix::fs::symlink(&missing, store.root().join("broken")).unwrap();
+
+        let listed = store.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "broken");
+        assert_eq!(listed[0].manifest, Err(Problem::MissingManifest));
+
+        store.delete("broken").unwrap();
+        assert!(store.list().unwrap().is_empty());
+        store.create("broken", "Fresh.", "Body.").unwrap();
         fs::remove_dir_all(store.root()).unwrap();
     }
 }

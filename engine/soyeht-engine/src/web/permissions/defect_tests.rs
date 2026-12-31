@@ -161,6 +161,78 @@ async fn resuming_after_permission_resets_waiter_deadline_to_command_timeout() {
 }
 
 #[tokio::test]
+async fn resuming_web_wait_after_permission_keeps_its_grace_window() {
+    let (mut core, host, mut host_rx, caller, mut caller_rx, pane, root) = setup().await;
+    let wait = json!({"paneId":pane,"text":"ready","timeoutMs":100});
+    queued(&mut core, &caller, request(41, method::WEB_WAIT, wait));
+    let probe = next_json(&mut host_rx).await;
+    signed_in(&mut core, &host, &probe["id"], &pane);
+    let pending = core.store.open_web_permissions().unwrap().pop().unwrap();
+    let answered_at = 2_000;
+    core.clock = Arc::new(FixedClock(answered_at));
+    answer_permission(
+        &mut core,
+        &host,
+        &pane,
+        &pending.request_id,
+        "workspace",
+        "wait-grant",
+    );
+    let resumed = next_json(&mut host_rx).await;
+    core.clock = Arc::new(FixedClock(answered_at + 100));
+    core.advance_web_commands().unwrap();
+    host_answers(&mut core, &host, &resumed, json!({"matched":false}));
+    let reply = next_json(&mut caller_rx).await;
+    assert_eq!(reply["id"], 41);
+    assert_eq!(reply["result"], json!({"paneId":pane,"matched":false}));
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn a_new_pane_shows_the_grant_of_its_site() {
+    let (mut core, host, _host_rx, _caller, _caller_rx, known, root) = setup().await;
+    let ws = core.panes[&known].stored.pane.workspace_id.clone();
+    // A pane opened directly on a site with a workspace grant starts Granted;
+    //    incognito and project pages stay Incognito and Anonymous.
+    StorePort::mutate(&mut core.store, "engine", "ws-grant", "seed", |change| {
+        for domain in ["example.test", "127.0.0.1"] {
+            change.save_web_session_grant(&WebSessionGrant {
+                workspace_id: ws.clone(),
+                domain: domain.into(),
+                scope: WebSessionGrantScope::Workspace,
+                granted_by: "mac".into(),
+                created_ms: 1_000,
+            })?;
+        }
+        Ok((json!({}), Vec::new()))
+    })
+    .unwrap();
+    std::fs::write(root.join("index.html"), "ok").unwrap();
+    for (id, mut params, expected) in [
+        (
+            73,
+            json!({"url":"https://example.test/home","newPane":true}),
+            WebSessionState::Granted,
+        ),
+        (
+            74,
+            json!({"url":"https://example.test/incog","incognito":true,"newPane":true}),
+            WebSessionState::Incognito,
+        ),
+        (75, json!({"path":"index.html"}), WebSessionState::Anonymous),
+    ] {
+        params["workspaceId"] = json!(ws);
+        params["idempotencyKey"] = json!(format!("open-{id}"));
+        let pane_id = reply(&mut core, &host, request(id, method::WEB_OPEN, params))["paneId"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(core.panes[&pane_id].stored.pane.web_session, Some(expected));
+    }
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
 async fn restart_expires_orphaned_web_permissions_and_keeps_the_panes() {
     let (mut core, host, mut host_rx, caller, _caller_rx, known, root) = setup().await;
     queued(&mut core, &caller, open_request(50, "orphan-open"));

@@ -39,6 +39,7 @@ pub struct RefreshOutcome {
 
 struct Cooldown {
     source: UsageSource,
+    scope: Option<String>,
     started_at_sec: u64,
     until_sec: u64,
     failure: Failure,
@@ -47,6 +48,10 @@ struct Cooldown {
 impl Cooldown {
     fn active(&self, now_sec: u64) -> bool {
         now_sec >= self.started_at_sec && now_sec < self.until_sec
+    }
+
+    fn matches(&self, source: &UsageSource, scope: Option<&str>) -> bool {
+        &self.source == source && self.scope.as_deref() == scope
     }
 }
 
@@ -114,10 +119,15 @@ impl Planner {
     ) -> RefreshOutcome {
         let chain = self.chain(provider).unwrap_or_default();
         let context = ReadContext::new(now_sec, hints.clone());
+        let scope = if *provider == UsageProvider::Opencode {
+            hints.opencode_provider()
+        } else {
+            None
+        };
         let mut last: Option<(UsageSource, Failure)> = None;
         for source in chain {
             let id = source.id();
-            let attempt = match self.held(&id, trigger, now_sec) {
+            let attempt = match self.held(&id, scope, trigger, now_sec) {
                 Some(Held::Reused(reading, read_at_sec)) => {
                     return available(provider, id, reading, read_at_sec);
                 }
@@ -126,14 +136,14 @@ impl Planner {
             };
             match attempt {
                 Ok(reading) => {
-                    self.remember_success(source.as_ref(), &reading, now_sec);
+                    self.remember_success(source.as_ref(), scope, &reading, now_sec);
                     return RefreshOutcome {
                         reading: stamped(provider, id, reading, fetched_at, now_sec),
                         transient: None,
                     };
                 }
                 Err(failure) => {
-                    self.remember_failure(source.as_ref(), &failure, trigger, now_sec);
+                    self.remember_failure(source.as_ref(), scope, &failure, trigger, now_sec);
                     let continues = source.falls_back(&failure);
                     // A source that answered with no usage yet is the answer, and so is one that
                     // found no network: a later source that is missing or fails must not turn it
@@ -157,7 +167,13 @@ impl Planner {
         failed(provider, source, failure, fetched_at, now_sec)
     }
 
-    fn held(&self, source: &UsageSource, trigger: Trigger, now_sec: u64) -> Option<Held> {
+    fn held(
+        &self,
+        source: &UsageSource,
+        scope: Option<&str>,
+        trigger: Trigger,
+        now_sec: u64,
+    ) -> Option<Held> {
         if trigger == Trigger::Manual {
             return None;
         }
@@ -165,7 +181,7 @@ impl Planner {
         if let Some(cooldown) = memory
             .cooldowns
             .iter()
-            .find(|cooldown| &cooldown.source == source && cooldown.active(now_sec))
+            .find(|cooldown| cooldown.matches(source, scope) && cooldown.active(now_sec))
         {
             return Some(Held::CoolingDown(cooldown.failure.clone()));
         }
@@ -188,10 +204,18 @@ impl Planner {
             .map(|reuse| Held::Reused(reuse.reading.clone(), reuse.read_at_sec))
     }
 
-    fn remember_success(&self, source: &dyn Source, reading: &ParsedReading, now_sec: u64) {
+    fn remember_success(
+        &self,
+        source: &dyn Source,
+        scope: Option<&str>,
+        reading: &ParsedReading,
+        now_sec: u64,
+    ) {
         let id = source.id();
         let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
-        memory.cooldowns.retain(|cooldown| cooldown.source != id);
+        memory
+            .cooldowns
+            .retain(|cooldown| !cooldown.matches(&id, scope));
         memory.reuse.retain(|reuse| reuse.source != id);
         if source.automatic_reuse_sec().is_some() {
             memory.reuse.push(Reuse {
@@ -205,6 +229,7 @@ impl Planner {
     fn remember_failure(
         &self,
         source: &dyn Source,
+        scope: Option<&str>,
         failure: &Failure,
         trigger: Trigger,
         now_sec: u64,
@@ -216,14 +241,17 @@ impl Planner {
             && memory
                 .cooldowns
                 .iter()
-                .any(|cooldown| cooldown.source == id && cooldown.active(now_sec))
+                .any(|cooldown| cooldown.matches(&id, scope) && cooldown.active(now_sec))
         {
             return;
         }
-        memory.cooldowns.retain(|cooldown| cooldown.source != id);
+        memory
+            .cooldowns
+            .retain(|cooldown| !cooldown.matches(&id, scope));
         if let Some(seconds) = source.automatic_cooldown_sec(failure) {
             memory.cooldowns.push(Cooldown {
                 source: id,
+                scope: scope.map(str::to_owned),
                 started_at_sec: now_sec,
                 until_sec: now_sec.saturating_add(seconds),
                 failure: failure.clone(),

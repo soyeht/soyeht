@@ -294,6 +294,11 @@ impl Supervisor {
     }
 }
 
+/// Whether `request` is a `Resize` for `instance_id`.
+fn is_resize_for(request: &Request, instance_id: &str) -> bool {
+    matches!(request, Request::Resize { instance_id: other, .. } if other == instance_id)
+}
+
 /// The process a request is about, for the requests whose order against each other matters.
 fn instance_of(request: &Request) -> Option<&str> {
     match request {
@@ -450,11 +455,15 @@ impl Core {
         self.requeue_later(carried);
         let (earlier, receipt) =
             sent.ok_or_else(|| errors::internal("Input timed out before its turn"))?;
+        let current = self.is_current_link(used);
         self.settle_follow_ups(used, Ok(earlier));
-        match self.settle_if_current(used, receipt)? {
-            Some(Response::Accepted { bytes }) => Ok(Some(bytes)),
-            Some(_) => Err(errors::ptyd_unavailable("Invalid input receipt")),
-            None => Ok(None),
+        let settled = self.settle_supervisor(used, receipt);
+        if !current && settled.is_err() {
+            return Ok(None);
+        }
+        match settled? {
+            Response::Accepted { bytes } => Ok(Some(bytes)),
+            _ => Err(errors::ptyd_unavailable("Invalid input receipt")),
         }
     }
 
@@ -539,9 +548,9 @@ impl Core {
         }
         // A newer size or acknowledgement of a process replaces the one not yet sent.
         match &request {
-            Request::Resize { instance_id, .. } => self.supervisor_later.retain(|queued| {
-                !matches!(queued, Request::Resize { instance_id: other, .. } if other == instance_id)
-            }),
+            Request::Resize { instance_id, .. } => self
+                .supervisor_later
+                .retain(|queued| !is_resize_for(queued, instance_id)),
             Request::Ack { instance_id, .. } => self.supervisor_later.retain(|queued| {
                 !matches!(queued, Request::Ack { instance_id: other, .. } if other == instance_id)
             }),
@@ -569,24 +578,36 @@ impl Core {
     }
 
     /// Puts back the sends an input took and its work never sent, in front of the queue. A size
-    /// that a newer one has replaced meanwhile is dropped. Returns whether the work had not taken
-    /// them: it then finds none and writes nothing.
+    /// goes back as the one the pane has by now, which may have been sent meanwhile, and not at all
+    /// when one is queued. Returns whether the work had not taken them: it then finds none and
+    /// writes nothing.
     pub(crate) fn requeue_later(&mut self, carried: &Carried) -> bool {
         let Some(unsent) = carried.take() else {
             return false;
         };
         let mut queue: Vec<Request> = unsent
             .into_iter()
-            .filter(|request| {
-                !matches!(request, Request::Resize { instance_id, .. }
-                    if self.supervisor_later.iter().any(|queued|
-                        matches!(queued, Request::Resize { instance_id: other, .. } if other == instance_id)))
-            })
+            .filter_map(|request| self.still_owed(request))
             .collect();
         queue.append(&mut self.supervisor_later);
         self.supervisor_later = queue;
         self.flush_later();
         true
+    }
+
+    /// What `request`, which was not sent, is by now.
+    fn still_owed(&self, request: Request) -> Option<Request> {
+        let Request::Resize { instance_id, .. } = &request else {
+            return Some(request);
+        };
+        let queued = |later: &Request| is_resize_for(later, instance_id);
+        if self.supervisor_later.iter().any(queued) {
+            return None;
+        }
+        let now = self.panes.values().find_map(|running| {
+            resize_request(&running.stored, running).filter(|now| is_resize_for(now, instance_id))
+        });
+        Some(now.unwrap_or(request))
     }
 
     /// For the engine that is stopping, with no tick left to do it: settles the follow-up job that
@@ -645,5 +666,7 @@ impl Core {
     }
 }
 
+#[cfg(test)]
+mod settle_tests;
 #[cfg(test)]
 pub(crate) mod tests;

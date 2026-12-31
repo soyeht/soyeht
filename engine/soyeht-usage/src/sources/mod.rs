@@ -11,7 +11,7 @@ pub(crate) mod opencode;
 
 use crate::{
     Activity, ReadHints, Window,
-    host::{CookieJar, CookieRead, FileRead, Host, HttpResult, Platform, Secret, SecretRead},
+    host::{CookieJar, FileRead, Host, HttpResult, Platform, Secret, SecretRead},
 };
 use chrono::{DateTime, SecondsFormat, TimeZone, Utc};
 use serde_json::Value;
@@ -296,12 +296,7 @@ pub(crate) fn first_browser_session<T>(
     if host.platform() != Platform::MacOs {
         return Err(Failure::NotConfigured);
     }
-    let mut found = CookieRead::default();
-    for domain in domains {
-        let read = host.browser_cookies(domain);
-        found.denied |= read.denied;
-        found.jars.extend(read.jars);
-    }
+    let found = host.browser_cookies(domains);
     let mut last = found.nothing_found();
     for candidate in found.jars.iter().filter_map(session) {
         match read(candidate) {
