@@ -480,9 +480,9 @@ struct PhoneWritingLeaf: View {
           loading("Loading screenplay")
         }
       } else if leaf.kind == .presentation {
-        if let writing, let file, let structure = writing.structure {
+        if let writing, let structure = writing.structure {
           PhoneWritingPresentationSurface(
-            client: client, writing: writing, file: file, structure: structure,
+            client: client, writing: writing, structure: structure,
             size: size, font: leaf.font ?? PhoneWritingMetrics.fonts.prose,
             accessibilityName: leaf.name,
             selectedSlide: $selectedPresentationSlide,
