@@ -24,6 +24,11 @@ pub(super) fn restore_stderr(original: &Original) -> io::Result<()> {
     set_stderr(original.as_fd())
 }
 
+/// Makes `file` the process's standard error for the rest of the process.
+pub(super) fn keep_stderr(file: Original) -> io::Result<()> {
+    set_stderr(file.as_fd())
+}
+
 fn set_stderr(target: std::os::fd::BorrowedFd<'_>) -> io::Result<()> {
     // SAFETY: both descriptors are open for the whole call; `dup2` replaces
     // descriptor 2 atomically and leaves `target` untouched.
