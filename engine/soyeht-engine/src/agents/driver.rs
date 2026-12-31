@@ -166,7 +166,9 @@ impl Core {
                     // Receipt and native outbox were committed together. The
                     // outbox resumes its byte offset instead of sending twice.
                 } else if questions::asks_the_person(&method) {
-                    changes = self.receive_question(context, id, &method, params, state, saved)?;
+                    let earlier = changes.earlier;
+                    let request = (id, method.as_str(), params);
+                    changes = self.receive_question(context, request, (state, saved), earlier)?;
                 } else if matches!(
                     method.as_str(),
                     "fs/read_text_file"
@@ -209,11 +211,9 @@ impl Core {
     fn receive_question(
         &self,
         context: NativeContext<'_>,
-        id: Value,
-        method: &str,
-        params: Value,
-        state: &mut super::state::State,
-        saved: &mut crate::model::StoredPane,
+        (id, method, params): (Value, &str, Value),
+        (state, saved): (&mut State, &mut crate::model::StoredPane),
+        earlier: Earlier,
     ) -> Result<Changes> {
         let pane_names: questions::PaneNames<'_> = self
             .panes
@@ -226,20 +226,16 @@ impl Core {
         let tracked_tool = params["toolCall"]["toolCallId"]
             .as_str()
             .map(|id| {
-                updates::tracked_tool(
-                    &self.store,
-                    &Earlier::default(),
-                    context.pane,
-                    state,
-                    subagent,
-                    id,
-                )
+                updates::tracked_tool(&self.store, &earlier, context.pane, state, subagent, id)
             })
             .transpose()?
             .flatten()
             .and_then(|message| message.tool)
             .map(|tool| json!(tool));
-        let mut question = Changes::default();
+        let mut question = Changes {
+            earlier,
+            ..Changes::default()
+        };
         let incoming = questions::Incoming {
             source_seq: context.source_seq,
             native_id: id.clone(),
@@ -251,7 +247,10 @@ impl Core {
             tracked_tool,
         };
         if let Err(error) = questions::receive(state, saved, incoming, &mut question) {
-            let mut refusal = Changes::default();
+            let mut refusal = Changes {
+                earlier: question.earlier,
+                ..Changes::default()
+            };
             let generation = saved.pane.generation;
             reject_question(
                 context.pane,
