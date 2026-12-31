@@ -420,21 +420,24 @@ fn a_binding_changed_elsewhere_keeps_edits_reloads_and_saves_at_once() {
             },
         }),
     );
-    let effects = state.apply(crate::Event::Avatar(stale));
+    let effects = state.apply(crate::Event::Avatar(stale.clone()));
     assert!(effects.contains(&Effect::LoadAvatars));
     assert_eq!(sheet(&state).failure.as_deref(), Some(STALE_VERSION));
     assert_eq!(sheet(&state).draft.persona, "Mine.");
 
+    let list = |b: soyeht_protocol::AvatarBinding| {
+        crate::Event::Avatars(
+            serde_json::from_value(json!({
+                "avatars": [avatar("a1", "Ada"), avatar("a2", "Bo")],
+                "bindings": [b],
+            }))
+            .unwrap(),
+        )
+    };
     // `avatar.list` lands with the other device's newer binding.
     let mut remote = binding("4", "Theirs.");
     remote.avatar_id = "a2".to_owned();
-    state.apply(crate::Event::Avatars(
-        serde_json::from_value(json!({
-            "avatars": [avatar("a1", "Ada"), avatar("a2", "Bo")],
-            "bindings": [remote],
-        }))
-        .unwrap(),
-    ));
+    state.apply(list(remote));
     assert_eq!(sheet(&state).draft.avatar_id, "a2");
     assert_eq!(sheet(&state).draft.persona, "Mine.");
     assert!(can_save(&state));
@@ -443,6 +446,13 @@ fn a_binding_changed_elsewhere_keeps_edits_reloads_and_saves_at_once() {
     assert_eq!(assignment.base_revision, "4");
     assert_eq!(assignment.avatar_id, "a2");
     assert_eq!(assignment.persona, "Mine.");
+
+    // When the reloaded binding already has every edit, the stale warning clears.
+    state.apply(crate::Event::Avatar(stale));
+    let mut same = binding("5", "Mine.");
+    same.avatar_id = "a2".to_owned();
+    state.apply(list(same));
+    assert!(!can_save(&state) && sheet(&state).failure.is_none());
 }
 
 #[test]
