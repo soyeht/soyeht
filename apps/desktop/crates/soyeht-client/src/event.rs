@@ -199,11 +199,13 @@ pub struct PackageReport {
     pub outcome: PackageOutcome,
 }
 
-/// What became of the fetch of an avatar's package.
+/// What became of an avatar's package here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageOutcome {
     /// The package is new on this device.
     Kept,
+    /// The package was taken away from this device: the engine holds it no more.
+    Forgotten,
     /// The device had it already.
     Unchanged,
     /// It was not brought; the next change of the avatar asks again.
