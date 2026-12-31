@@ -101,14 +101,14 @@ public struct AgentAttachmentList: Sendable, Equatable {
   public var isEmpty: Bool { items.isEmpty }
 
   public mutating func add(
-    _ draft: AgentAttachmentDraft, otherCount: Int = 0
+    _ draft: AgentAttachmentDraft, others: (count: Int, bytes: Int) = (0, 0)
   ) throws(AgentAttachmentRejection) {
-    guard items.count + otherCount < ProtocolLimits.promptAttachments else { throw .tooMany }
+    guard items.count + others.count < ProtocolLimits.promptAttachments else { throw .tooMany }
     if case .bytes(let data) = draft.source, data.isEmpty { throw .empty(name: draft.name) }
     guard draft.uploadedBytes <= ProtocolLimits.promptAttachmentBytes else {
       throw .tooLarge(name: draft.name)
     }
-    let total = items.reduce(draft.uploadedBytes) { $0 + $1.uploadedBytes }
+    let total = items.reduce(others.bytes + draft.uploadedBytes) { $0 + $1.uploadedBytes }
     guard total <= ProtocolLimits.promptAttachmentTotalBytes else { throw .totalTooLarge }
     items.append(draft)
   }

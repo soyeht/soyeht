@@ -125,6 +125,18 @@ private enum Harness {
   #expect(!preparing.canSend)
 }
 
+@Test func raceIsDisabledWhileAttachmentsAreStaged() {
+  let agent = Harness.session("registry.claude-acp", [])
+  #expect(Harness.controls(agent, draft: true).canRace)
+  #expect(!Harness.controls(agent).canRace)
+  #expect(!Harness.controls(agent, draft: true, connected: false).canRace)
+  let attached = AgentComposerControls(
+    harnessName: "Claude", agent: agent, state: .idle, usage: nil, hasDraft: true,
+    connected: true, hasAttachments: true)
+  #expect(attached.canSend)
+  #expect(!attached.canRace)
+}
+
 @Test func aRunningAgentTurnsSendIntoStopAndTypingQueues() {
   let agent = Harness.session("registry.codex-acp", [])
   for state in [PaneState.working, .waiting_for_you, .no_signal] {
