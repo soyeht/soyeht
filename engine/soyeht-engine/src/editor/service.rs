@@ -63,6 +63,13 @@ pub(super) struct OpenDocument {
     review_draft_revision: Option<u64>,
 }
 
+impl OpenDocument {
+    fn clear_save_failure(&mut self) {
+        self.save_state = Default::default();
+        self.save_backoff.succeed();
+    }
+}
+
 pub struct Service {
     pub(super) files: Arc<dyn FileSystemPort>,
     pub(super) open: BTreeMap<String, OpenDocument>,
@@ -442,7 +449,7 @@ impl Service {
         let unused = item.syntax.edited(buffer, &[recorded.applied], now_ms);
         self.retired_trees.extend(unused);
         item.save_due_ms = None;
-        item.save_state = Default::default();
+        item.clear_save_failure();
         item.review_draft_revision = None;
         item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
         item.file = file;
@@ -457,7 +464,7 @@ impl Service {
             item.save_due_ms = autosave_due(&file, now_ms);
             if item.save_due_ms.is_none() {
                 // Nothing is to be saved, so there is no failed save to tell about.
-                item.save_state = Default::default();
+                item.clear_save_failure();
             }
             if file.draft_text.is_none() || item.review_draft_revision != Some(file.revision) {
                 item.review_draft_revision = None;
