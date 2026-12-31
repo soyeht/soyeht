@@ -282,6 +282,29 @@ fn stop_puts_the_power_settings_back_once_the_engine_is_gone() {
 }
 
 #[test]
+fn stop_puts_the_power_settings_back_even_when_stopping_ptyd_fails() {
+    let (_scratch, layout) = installed(
+        System::Windows,
+        "stop-power-ptyd-fail",
+        &task_scheduler("running"),
+        &BOTH,
+    );
+    drop(soyeht_platform::fs::lock_singleton(&layout.data, Component::Engine.lock()).unwrap());
+    let ptyd = layout.profile.ptyd_windows_task;
+    let recorder = Recorder::answering(move |call| match call {
+        ["powershell.exe", ..] => ok("running"),
+        ["schtasks", "/End", "/TN", name] if *name == ptyd => no(),
+        _ => ok(""),
+    });
+    let error = Manager::new(&layout, &recorder).stop(&BOTH).unwrap_err();
+    assert!(matches!(error, Error::Failed { .. }), "{error}");
+    assert_eq!(
+        *recorder.power_put_back.borrow(),
+        std::slice::from_ref(&layout.data)
+    );
+}
+
+#[test]
 fn uninstall_puts_the_power_settings_back_after_the_engine_is_ended() {
     let (_scratch, layout) = installed(
         System::Windows,

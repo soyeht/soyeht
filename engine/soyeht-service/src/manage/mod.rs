@@ -375,15 +375,19 @@ impl<'a, C: Commands> Manager<'a, C> {
     /// it when the system ends it (Task Scheduler ends the process), so once it is gone what it
     /// changed in the system's settings is put back.
     pub fn stop(&self, components: &[Component]) -> Result<()> {
-        for component in ordered(components).into_iter().rev() {
-            match self.layout.system {
-                System::Macos => self.launchd_stop(component)?,
-                System::Linux => self.systemd_stop(component)?,
-                System::Windows => self.task_stop(component)?,
-            }
-            self.end_running(component)?;
-        }
-        self.put_power_back(components)
+        let stopped = ordered(components)
+            .into_iter()
+            .rev()
+            .try_for_each(|component| {
+                match self.layout.system {
+                    System::Macos => self.launchd_stop(component)?,
+                    System::Linux => self.systemd_stop(component)?,
+                    System::Windows => self.task_stop(component)?,
+                }
+                self.end_running(component).map(drop)
+            });
+        let power = self.put_power_back(components);
+        stopped.and(power)
     }
 
     /// Puts back what the wake lock changed in the system, when the engine is among

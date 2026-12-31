@@ -199,7 +199,7 @@ fn floor_choices(
     let rows = floors().iter().map(|&percent| {
         let key = place.key(&format!("floor-{percent}"));
         let row = menus::choice(palette, &key, floor_label(percent), percent == view.floor);
-        if !reachable {
+        if !reachable || !view.can_choose_floor {
             return row
                 .opacity(pane_interior::DISABLED_OPACITY)
                 .into_any_element();
