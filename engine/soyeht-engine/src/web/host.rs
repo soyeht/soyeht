@@ -39,6 +39,21 @@ pub(super) struct WebMutation {
     actor: Value,
 }
 
+/// Extra time the engine allows a `web.wait` beyond `timeoutMs`, so the host can wait the full
+/// `timeoutMs` and still answer `matched: false` before the engine times the command out.
+pub(super) const WAIT_DEADLINE_GRACE_MS: i64 = 5_000;
+
+pub(super) fn command_deadline_ms(now_ms: i64, params: &WebCommandParams) -> i64 {
+    let extra = if params.command == WebCommandKind::Wait {
+        WAIT_DEADLINE_GRACE_MS
+    } else {
+        0
+    };
+    now_ms
+        .saturating_add(i64::from(params.timeout_ms))
+        .saturating_add(extra)
+}
+
 impl Core {
     /// The answer to `hello`. The web host is asked for pages as soon as it is the host, which is under
     /// this lock hold; its welcome is queued under the same hold, so that the engine never sends a
@@ -154,7 +169,7 @@ impl Core {
         let reverse_id = Uuid::new_v4().to_string();
         let deadline_ms = permission
             .expires_ms
-            .unwrap_or_else(|| self.now_ms().saturating_add(i64::from(params.timeout_ms)));
+            .unwrap_or_else(|| command_deadline_ms(self.now_ms(), &params));
         let pane_id = params.pane_id.clone();
         let command = params.command.clone();
         self.web_waiters.insert(

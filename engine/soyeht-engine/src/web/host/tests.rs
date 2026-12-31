@@ -219,6 +219,44 @@ async fn one_local_host_routes_typed_bounded_results_and_disconnects_fail_waiter
 }
 
 #[tokio::test]
+async fn web_wait_gives_the_host_grace_past_timeout_ms_to_answer_unmatched() {
+    let ((mut core, root), (host, mut host_rx), (caller, mut caller_rx), pane) =
+        hosted_pane().await;
+    core.clock = Arc::new(FixedClock(1_000));
+    let wait = json!({"paneId":pane,"text":"ready","timeoutMs":100});
+    assert!(matches!(
+        core.dispatch(&caller, request(50, "web.wait", wait.clone())),
+        Ok(Outcome::Queued)
+    ));
+    let command = next_json(&mut host_rx).await;
+    // At timeoutMs the host has just finished waiting and still answers matched: false.
+    core.clock = Arc::new(FixedClock(1_100));
+    core.advance_web_commands().unwrap();
+    core.web_host_response(
+        &host,
+        json!({"jsonrpc":"2.0","id":command["id"],"result":{
+            "paneId":pane,"value":{"matched":false}}}),
+    )
+    .unwrap();
+    let answered = next_json(&mut caller_rx).await;
+    assert_eq!(answered["id"], 50);
+    assert_eq!(answered["result"], json!({"paneId":pane,"matched":false}));
+
+    // A silent host still times out once the grace window has elapsed.
+    assert!(matches!(
+        core.dispatch(&caller, request(51, "web.wait", wait)),
+        Ok(Outcome::Queued)
+    ));
+    let _ = next_json(&mut host_rx).await;
+    core.clock = Arc::new(FixedClock(1_100 + 100 + WAIT_DEADLINE_GRACE_MS));
+    core.advance_web_commands().unwrap();
+    let failed = next_json(&mut caller_rx).await;
+    assert_eq!(failed["id"], 51);
+    assert_eq!(failed["error"]["data"]["kind"], "web_host_unavailable");
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
 async fn a_second_live_host_and_nonlocal_host_claims_are_rejected() {
     let root = temp_root();
     let mut core = Core::open(&root).unwrap();

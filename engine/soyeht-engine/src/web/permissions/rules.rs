@@ -13,7 +13,7 @@ use soyeht_protocol::{
 use soyeht_store::web::{WebPermissionRequest, WebSessionGrantScope};
 use soyeht_web::NormalizedUrl;
 
-pub(super) fn url_host(url: Option<&str>) -> Option<String> {
+pub(in crate::web) fn url_host(url: Option<&str>) -> Option<String> {
     let url = url?;
     // ignored: an unparseable stored URL has no host for site matching.
     NormalizedUrl::parse(url)
