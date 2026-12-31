@@ -55,7 +55,7 @@ pub fn logs_directory(data_directory: &Path) -> PathBuf {
 pub fn create_logs_directory(data_directory: &Path) -> io::Result<PathBuf> {
     let logs = logs_directory(data_directory);
     if !logs.is_dir() {
-        crate::fs::create_private_dir(&logs)?;
+        crate::fs::ensure_private_dir(&logs)?;
     }
     Ok(logs)
 }
@@ -391,6 +391,17 @@ mod tests {
             assert!(!text.contains(&format!("{name}=")), "{name}");
         }
         assert!(text.contains("SOYEHT_KEEP=kept"), "SOYEHT_KEEP");
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn create_logs_directory_creates_missing_parents_and_is_idempotent() {
+        let directory = scratch("logs-dir");
+        let data = directory.join("missing/data");
+        let logs = create_logs_directory(&data).unwrap();
+        assert_eq!(logs, logs_directory(&data));
+        assert!(logs.is_dir());
+        assert_eq!(create_logs_directory(&data).unwrap(), logs);
         fs::remove_dir_all(&directory).unwrap();
     }
 

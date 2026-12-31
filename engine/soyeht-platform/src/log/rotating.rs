@@ -104,7 +104,7 @@ impl RotatingFile {
 }
 
 /// Owner-only when this creates the file: a log can name paths.
-fn append(path: &Path) -> io::Result<File> {
+pub(super) fn append(path: &Path) -> io::Result<File> {
     OpenOptions::new()
         .create(true)
         .append(true)

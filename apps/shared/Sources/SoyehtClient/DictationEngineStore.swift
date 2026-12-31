@@ -45,6 +45,8 @@ public enum DictationCycleResult: Equatable, Sendable {
   public private(set) var switchedAt: Date?
   /// The engine the shortcut wanted but could not use because it is not installed.
   public private(set) var installPrompt: String?
+  /// Monotonic counter bumped on every install prompt so repeated shortcut presses re-fire.
+  public private(set) var installPromptCount = 0
 
   private var models: [String: DictationModelStore] = [:]
   private var storedEngine: String?
@@ -191,6 +193,7 @@ public enum DictationCycleResult: Equatable, Sendable {
     }
     guard let pending = choices.first(where: \.needsInstall) else { return .nothingToSwitch }
     installPrompt = pending.id
+    installPromptCount += 1
     return .needsInstall
   }
 
