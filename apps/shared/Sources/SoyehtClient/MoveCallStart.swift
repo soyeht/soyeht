@@ -117,13 +117,19 @@ extension MoveCall {
         let failure = moveFailure(of: error)
         // Whichever way the target refused or failed the start, nothing runs until the person
         // chooses, and what they are shown does not depend on which.
-        guard failure.isLost else { return .nowhere }
-        carrier.noteFailure(.target)
-        if !lost {
-          report(.unreachable(.target))
-          lost = true
+        guard failure.isLost || failure.isBusy else { return .nowhere }
+        if failure.isLost {
+          carrier.noteFailure(.target)
+          if !lost {
+            report(.unreachable(.target))
+            lost = true
+          }
+        } else if lost {
+          report(.reached(.target))
+          lost = false
         }
-        // The answer may be all that was lost: the target says where the move is.
+        // The answer may be all that was lost, or another call is placing the session:
+        // the target says where the move is.
         switch await status(.target, run.moveId, .times(0)) {
         case .success(.some(let info)) where info.state == .started: return .done(MoveSeen(info))
         case .success(.some(let info)) where info.state == .starting:
@@ -164,6 +170,7 @@ extension MoveCall {
   private func releaseTarget(_ run: MoveRun, _ outcome: MoveOutcome) async -> MoveNext {
     let tries = MovePersist.times(UInt64(ClientPolicy.movePartRetries))
     switch await cancel(.target, run, tries) {
+    case .success(.started): return .end(await arrivedStarted(run))
     case .success: return .end(outcome)
     case .failure(let halt): return .end(endedBy(.target, halt, .cancelled))
     }
