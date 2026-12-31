@@ -10,11 +10,7 @@ fn is_word_character(character: char) -> bool {
 /// The markdown cut where an unfinished link, star or underscore begins in its last line. Inside an
 /// open code fence nothing is held: code is not read.
 pub(crate) fn held_back(markdown: &str) -> &str {
-    let fences = markdown
-        .split('\n')
-        .filter(|line| line.starts_with("```") || line.starts_with("~~~"))
-        .count();
-    if fences % 2 != 0 {
+    if in_open_fence(markdown) {
         return markdown;
     }
     let line_start = markdown.rfind('\n').map_or(0, |index| index + 1);
@@ -26,6 +22,38 @@ pub(crate) fn held_back(markdown: &str) -> &str {
         Some(cut) => &markdown[..cut],
         None => markdown,
     }
+}
+
+fn fence_run(line: &str) -> Option<(u8, usize, &str)> {
+    let trimmed = line.trim_start();
+    let marker = *trimmed.as_bytes().first()?;
+    if marker != b'`' && marker != b'~' {
+        return None;
+    }
+    let count = trimmed.bytes().take_while(|&byte| byte == marker).count();
+    (count >= 3).then(|| (marker, count, &trimmed[count..]))
+}
+
+fn in_open_fence(markdown: &str) -> bool {
+    let mut open: Option<(u8, usize)> = None;
+    for line in markdown.split('\n') {
+        let Some((marker, count, rest)) = fence_run(line) else {
+            continue;
+        };
+        match open {
+            None => {
+                if marker != b'`' || !rest.contains('`') {
+                    open = Some((marker, count));
+                }
+            }
+            Some((open_marker, open_count)) => {
+                if marker == open_marker && count >= open_count && rest.trim().is_empty() {
+                    open = None;
+                }
+            }
+        }
+    }
+    open.is_some()
 }
 
 /// The byte offset of the earliest of: a `[` still open, a lone `*`, a lone `_`.

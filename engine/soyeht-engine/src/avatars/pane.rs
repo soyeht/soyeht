@@ -313,7 +313,17 @@ fn rename(core: &mut Core, connection: &str, pane_id: &str, name: &str) {
     }
 }
 
-/// The panes that carry the avatar's name are named for it again after it was renamed.
+/// Marks the pane as owing its persona to the next prompt.
+fn owe_persona(core: &mut Core, pane_id: &str) -> Result<()> {
+    let mut state = core.agent_state(pane_id)?;
+    crate::agents::persona::owe(&mut state);
+    let saved = core.pane(pane_id)?.stored.clone();
+    core.commit_agent(saved, state, Changes::default(), None, json!({}))?;
+    Ok(())
+}
+
+/// The panes that carry the avatar's name are named for it again and owe its persona after it was
+/// renamed.
 pub(super) fn follow_rename(core: &mut Core, connection: &str, avatar: &Avatar) {
     let bindings = match library::bindings(&core.store) {
         Ok(bindings) => bindings,
@@ -329,6 +339,9 @@ pub(super) fn follow_rename(core: &mut Core, connection: &str, avatar: &Avatar) 
         let panes: Vec<String> = open_panes(core, &binding.workspace_id).cloned().collect();
         for pane_id in panes {
             rename(core, connection, &pane_id, &avatar.name);
+            if let Err(error) = owe_persona(core, &pane_id) {
+                soyeht_platform::log::failure("engine.avatar_pane_rename_failed", &error);
+            }
         }
     }
 }
