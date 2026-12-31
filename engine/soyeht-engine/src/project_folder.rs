@@ -153,6 +153,11 @@ fn remove_unused(folder: &Path) {
 /// Makes the folder of a new project. One folder is made: nothing is walked, so it stays under the
 /// Core lock (ADR 0079).
 pub(crate) fn create(core: &mut Core, connection: &str, params: &Value) -> Result<Value> {
+    if let Some(result) =
+        core.repeated_mutation(connection, method::PROJECT_FOLDER_CREATE, params)?
+    {
+        return Ok(result);
+    }
     let request: ProjectFolderCreateParams = model::typed_params(params)?;
     let name = request.name.trim();
     if name.is_empty() || name.chars().count() > limits::PROJECT_NAME_CHARS {
