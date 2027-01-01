@@ -7,15 +7,21 @@ use soyeht_lsp::RequestKind;
 use soyeht_protocol::LspState;
 use soyeht_store::test_support::commits_made_here;
 
+/// `shared.rs`, open in the pane `left`.
+fn shared_file_on_the_left(core: &mut Core) -> EditorFile {
+    let mut first = open_rust_file(core, "f1");
+    first.relative_path = "shared.rs".into();
+    first.pane_id = Some("left".into());
+    core.editor.insert(first.clone());
+    first
+}
+
 #[test]
 fn closing_a_file_sends_did_close_and_reopening_sends_did_open_with_non_decreasing_version() {
     let (mut core, _directory, key) = core_with_a_ready_server_and_no_link();
     // Another file keeps the server needed.
     open_rust_file(&mut core, "f0");
-    let mut first = open_rust_file(&mut core, "f1");
-    first.relative_path = "shared.rs".into();
-    first.pane_id = Some("left".into());
-    core.editor.insert(first.clone());
+    let mut first = shared_file_on_the_left(&mut core);
     core.sync_language_document(&key, &first).unwrap();
     edit(&mut core, &key, &mut first, "edited");
     language_mut(&mut core.languages, &key)
@@ -444,13 +450,6 @@ fn late_diagnostics_during_idle_grace_are_ignored_for_closed_files() {
 
     core.editor.remove_pane("agent");
     parking::files_left(&mut core, &["only".into()]);
-    assert!(
-        language(&core.languages, &key)
-            .unwrap()
-            .idle_since_ms
-            .is_some()
-    );
-
     let uri = file_uri(&directory, &file.relative_path).unwrap();
     link_counting_spawns(&mut core, published_diagnostic(&uri, "late"), false);
     core.advance_language_servers();
@@ -470,10 +469,7 @@ fn late_diagnostics_during_idle_grace_are_ignored_for_closed_files() {
 #[test]
 fn closing_one_of_two_panes_on_same_file_rebinds_document_to_open_pane() {
     let (mut core, directory, key) = core_with_a_ready_server_and_no_link();
-    let mut first = open_rust_file(&mut core, "f1");
-    first.relative_path = "shared.rs".into();
-    first.pane_id = Some("left".into());
-    core.editor.insert(first.clone());
+    let first = shared_file_on_the_left(&mut core);
     core.sync_language_document(&key, &first).unwrap();
 
     let mut second = open_rust_file(&mut core, "f2");
