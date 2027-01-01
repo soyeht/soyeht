@@ -56,6 +56,7 @@ impl Cooldown {
 }
 
 struct Reuse {
+    provider: UsageProvider,
     source: UsageSource,
     read_at_sec: u64,
     reading: ParsedReading,
@@ -136,7 +137,7 @@ impl Planner {
             };
             match attempt {
                 Ok(reading) => {
-                    self.remember_success(source.as_ref(), scope, &reading, now_sec);
+                    self.remember_success(provider, source.as_ref(), scope, &reading, now_sec);
                     return RefreshOutcome {
                         reading: stamped(provider, id, reading, fetched_at, now_sec),
                         transient: None,
@@ -206,6 +207,7 @@ impl Planner {
 
     fn remember_success(
         &self,
+        provider: &UsageProvider,
         source: &dyn Source,
         scope: Option<&str>,
         reading: &ParsedReading,
@@ -216,9 +218,10 @@ impl Planner {
         memory
             .cooldowns
             .retain(|cooldown| !cooldown.matches(&id, scope));
-        memory.reuse.retain(|reuse| reuse.source != id);
+        memory.reuse.retain(|reuse| &reuse.provider != provider);
         if source.automatic_reuse_sec().is_some() {
             memory.reuse.push(Reuse {
+                provider: provider.clone(),
                 source: id,
                 read_at_sec: now_sec,
                 reading: reading.clone(),

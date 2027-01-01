@@ -466,7 +466,8 @@ fn rate_limit_cools_the_oauth_source_and_reuses_the_cli_reading_until_a_click() 
                 body: Vec::new(),
             },
         )
-        .respond(USAGE, 200, usage_body());
+        .respond(USAGE, 200, usage_body())
+        .respond(USAGE, 500, b"{}");
     host.screens = Some(panel());
     let host = Arc::new(host);
     let planner = Planner::new(host.clone());
@@ -487,6 +488,12 @@ fn rate_limit_cools_the_oauth_source_and_reuses_the_cli_reading_until_a_click() 
     let clicked = again(&planner, Trigger::Manual, NOW + 61, "c");
     assert_eq!(clicked.reading.source, UsageSource::ClaudeOauthEndpoint);
     assert_eq!(host.http_urls().len(), 2);
+    again(&planner, Trigger::Automatic, NOW + 62, "d");
+    assert_eq!(
+        host.terminal_runs(),
+        2,
+        "the reading of before the click was given again"
+    );
 }
 
 #[test]
