@@ -58,3 +58,25 @@ import Testing
   #expect(presentation.gutterLines(lineCount: 6) == Set([1, 2, 3, 5]))
   #expect(presentation.gutterLines(lineCount: 0).isEmpty)
 }
+
+@Test func agentReviewPureDeletionWithLeadingContextTargetsMarkedLine() {
+  let event = EditorReviewRequestedEvent(
+    eventId: "3", at: "2026-09-13T04:02:00Z", fileId: "file-1", revision: "9",
+    paneId: "agent-1",
+    hunks: [
+      DiffHunk(
+        hunkId: "mid-delete", oldStart: 10, oldLines: 5, newStart: 10, newLines: 4,
+        lines: [
+          DiffLine(kind: .context, oldLine: 10, newLine: 10, text: "ctx 10"),
+          DiffLine(kind: .context, oldLine: 11, newLine: 11, text: "ctx 11"),
+          DiffLine(kind: .context, oldLine: 12, newLine: 12, text: "ctx 12"),
+          DiffLine(kind: .removed, oldLine: 13, text: "deleted"),
+          DiffLine(kind: .context, oldLine: 14, newLine: 13, text: "ctx 13"),
+        ])
+    ])
+
+  let presentation = EditorAgentReviewPresentation(event)
+
+  #expect(presentation.lines == Set([13]))
+  #expect(presentation.hunks.map(\.line) == [13])
+}

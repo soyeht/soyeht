@@ -20,9 +20,12 @@ extension FileDocument {
 }
 
 extension WritingDocument {
-  /// Whether this document has an older text than `held`, or an older look of the same text.
+  /// Whether this document has an older text than `held`, knows less of the disk, or has an older
+  /// look of the same text.
   func predates(_ held: WritingDocument) -> Bool {
-    if revisionPredates(file.revision, held.file.revision) { return true }
+    if revisionPredates(file.revision, held.file.revision) || file.predates(held.file) {
+      return true
+    }
     return file.revision == held.file.revision
       && revisionPredates(sidecarRevision, held.sidecarRevision)
   }

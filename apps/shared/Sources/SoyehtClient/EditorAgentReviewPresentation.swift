@@ -36,10 +36,10 @@ public struct EditorAgentReviewPresentation: Sendable {
           String($0.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
         } ?? "Change"
       let authorName = changed.compactMap { $0.author?.name }.first ?? fallbackName
-      Self.collectLines(of: hunk, into: &marked)
+      let line = Self.collectLines(of: hunk, into: &marked)
       return EditorAgentReviewHunk(
         id: hunk.hunkId,
-        line: changed.compactMap(\.newLine).min() ?? hunk.newStart,
+        line: line,
         changedLineCount: changed.count,
         summary: summary,
         authorName: authorName)
@@ -52,12 +52,17 @@ public struct EditorAgentReviewPresentation: Sendable {
     return Set(lines.map { min($0, lineCount - 1) })
   }
 
-  private static func collectLines(of hunk: DiffHunk, into marked: inout Set<UInt32>) {
+  private static func collectLines(of hunk: DiffHunk, into marked: inout Set<UInt32>) -> UInt32 {
+    var firstMarked: UInt32?
     var hasRemoved = false
     var hasAdded = false
     var nextNewLine = hunk.newStart
+    func mark(_ line: UInt32) {
+      marked.insert(line)
+      firstMarked = firstMarked ?? line
+    }
     func flush() {
-      if hasRemoved && !hasAdded { marked.insert(nextNewLine) }
+      if hasRemoved && !hasAdded { mark(nextNewLine) }
       hasRemoved = false
       hasAdded = false
     }
@@ -69,7 +74,7 @@ public struct EditorAgentReviewPresentation: Sendable {
       case .added:
         hasAdded = true
         if let newLine = line.newLine {
-          marked.insert(newLine)
+          mark(newLine)
           nextNewLine = newLine == .max ? .max : newLine + 1
         }
       case .removed:
@@ -77,5 +82,6 @@ public struct EditorAgentReviewPresentation: Sendable {
       }
     }
     flush()
+    return firstMarked ?? hunk.newStart
   }
 }

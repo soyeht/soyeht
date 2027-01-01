@@ -37,6 +37,28 @@ import Testing
   #expect(presentation.blameByLine[2]?.author == "Sam")
 }
 
+@Test func editorDiffAnchorsShrinkingReplacementBeforeContextOnReplacedLine() {
+  let result = FileDiffResult(
+    fileId: "file-1", revision: "8",
+    hunks: [
+      DiffHunk(
+        hunkId: "h1", oldStart: 2, oldLines: 4, newStart: 2, newLines: 3,
+        lines: [
+          line(.context, old: 2, new: 2, "before"),
+          line(.removed, old: 3, "old one"),
+          line(.removed, old: 4, "old two"),
+          line(.added, new: 3, "combined"),
+          line(.context, old: 5, new: 4, "after"),
+        ])
+    ],
+    blame: [])
+
+  let presentation = EditorDiffPresentation(result)
+
+  #expect(presentation.markers[3] == [.modified, .deleted])
+  #expect(presentation.markers[4] == nil)
+}
+
 private func line(
   _ kind: DiffLineKind, old: UInt32? = nil, new: UInt32? = nil, _ text: String
 ) -> DiffLine {
