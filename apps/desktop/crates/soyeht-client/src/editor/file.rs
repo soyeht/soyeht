@@ -341,7 +341,7 @@ impl EditorFile {
         self.selection = match waited {
             Some(target) => {
                 self.reveal = true;
-                Selection::selecting(page.clamp(&target.anchor), page.clamp(&target.head))
+                clamped(&page, &target)
             }
             None => Selection::selecting(keep(&self.selection.anchor), keep(&self.selection.head)),
         };
@@ -596,6 +596,10 @@ impl EditorFile {
         if self.is_stalled() {
             return self.not_done();
         }
+        let Some(page) = self.page.as_ref() else {
+            return Vec::new();
+        };
+        let base = page.revision.clone();
         self.search.keep_caret();
         self.replaying = true;
         // What an earlier landing dropped says nothing of the input held for this one.
@@ -606,7 +610,7 @@ impl EditorFile {
         }
         vec![send(EditorCommand::Replay {
             file_id: self.doc.file_id.clone(),
-            base: self.doc.revision.clone(),
+            base,
             redo,
         })]
     }

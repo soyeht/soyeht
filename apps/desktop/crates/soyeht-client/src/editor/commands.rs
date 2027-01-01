@@ -294,7 +294,11 @@ pub enum EditorEvent {
         keep: FileConflictChoice,
         file: Box<FileDocument>,
     },
-    Tabs(EditorTabsListResult),
+    /// The tabs of a workspace, with the ask it answers (none when nobody asked).
+    Tabs {
+        attempt: Option<u64>,
+        listed: EditorTabsListResult,
+    },
     /// A folder listing, with the view of the tree it was asked for (none when nobody asked).
     Listed {
         view: Option<u64>,
@@ -488,7 +492,10 @@ fn outcome(command: &EditorCommand, result: Value) -> Result<Option<Event>> {
             keep: keep.clone(),
             file: Box::new(serde_json::from_value::<FileSaveResult>(result)?.file),
         },
-        EditorCommand::Tabs { .. } => EditorEvent::Tabs(serde_json::from_value(result)?),
+        EditorCommand::Tabs { attempt, .. } => EditorEvent::Tabs {
+            attempt: Some(*attempt),
+            listed: serde_json::from_value(result)?,
+        },
         EditorCommand::List { view, .. } => EditorEvent::Listed {
             view: Some(*view),
             listing: Box::new(serde_json::from_value(result)?),

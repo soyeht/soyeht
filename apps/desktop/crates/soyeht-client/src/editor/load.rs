@@ -5,7 +5,7 @@
 
 use super::{Editors, commands::PageRequest, editor_panes};
 use crate::{Command, Effect, editor::EditorCommand};
-use soyeht_protocol::{Pane, PaneMode, client_policy::EDITOR_NO_FILE};
+use soyeht_protocol::{EditorTabsListResult, Pane, PaneMode, client_policy::EDITOR_NO_FILE};
 use std::collections::HashMap;
 
 /// Numbers the asks that bring a pane its first page, as the Mac's background load generation
@@ -64,6 +64,21 @@ pub enum PaneLoad {
 }
 
 impl Editors {
+    /// The tabs of a workspace arrived, as the answer to the ask `attempt` if anybody asked. They
+    /// are dropped when a later ask, or an event of the engine, has told newer ones.
+    pub(super) fn tabs_listed(
+        &mut self,
+        attempt: Option<u64>,
+        listed: EditorTabsListResult,
+        panes: &[Pane],
+    ) -> Vec<Effect> {
+        let id = &listed.workspace_id;
+        if attempt.is_some_and(|attempt| self.attempts.tabs_superseded(id, attempt)) {
+            return Vec::new();
+        }
+        self.set_tabs(listed.workspace_id, listed.tabs, panes)
+    }
+
     /// The state of a pane's first page: ready once a page is held, failed once the last attempt
     /// said why it could not, loading while one is on its way.
     pub fn pane_load(&self, pane_id: &str) -> PaneLoad {

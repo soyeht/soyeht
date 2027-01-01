@@ -520,12 +520,15 @@ mod tests {
             .unwrap()
         };
         let tabs_event = |ws: &str, pane_id: &str, file_id: &str| {
-            let tabs: EditorTabsListResult = serde_json::from_value(json!({
+            let listed: EditorTabsListResult = serde_json::from_value(json!({
                 "workspaceId": ws,
                 "tabs": [{"paneId": pane_id, "fileId": file_id, "path": "a.rs", "preview": false}]
             }))
             .unwrap();
-            Event::Editor(EditorEvent::Tabs(tabs))
+            Event::Editor(EditorEvent::Tabs {
+                attempt: None,
+                listed,
+            })
         };
         let refused_event = |ws: &str| {
             Event::Editor(EditorEvent::Failed(Failure::Refused {

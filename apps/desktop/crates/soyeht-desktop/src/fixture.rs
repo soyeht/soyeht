@@ -190,10 +190,13 @@ fn editors(fixture: &Value) -> Result<Vec<Event>, String> {
     }
     if let Some(Value::Object(tabs)) = fixture.get("tabs") {
         for (workspace_id, tabs) in tabs {
-            events.push(Event::Editor(EditorEvent::Tabs(EditorTabsListResult {
-                workspace_id: workspace_id.clone(),
-                tabs: serde_json::from_value(tabs.clone()).map_err(describe("tabs"))?,
-            })));
+            events.push(Event::Editor(EditorEvent::Tabs {
+                attempt: None,
+                listed: EditorTabsListResult {
+                    workspace_id: workspace_id.clone(),
+                    tabs: serde_json::from_value(tabs.clone()).map_err(describe("tabs"))?,
+                },
+            }));
         }
     }
     if let Some(Value::Array(listings)) = fixture.get("trees") {

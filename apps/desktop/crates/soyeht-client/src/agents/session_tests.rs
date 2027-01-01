@@ -162,3 +162,21 @@ fn a_replacement_whose_read_failed_is_read_when_the_pane_is_shown() {
     state.apply(page(Vec::new(), epoch));
     assert!(state.agent("a").unwrap().messages().is_empty());
 }
+
+#[test]
+fn a_started_session_ends_a_failed_sign_in() {
+    let mut state = holding_a_message();
+    state.apply(notification(
+        EventName::PaneNeedsLogin,
+        json!({"eventId": "1", "at": "now", "paneId": "a", "harness": "h",
+               "authMethods": [{"id": "m", "name": "Account", "terminal": true}]}),
+    ));
+    state.apply(notification(
+        EventName::PaneAuthFinished,
+        json!({"eventId": "2", "at": "now", "paneId": "a", "ok": false, "reason": "Cancelled"}),
+    ));
+    state.apply(session_started());
+    let cards = &state.agent("a").unwrap().cards;
+    assert_eq!(cards.sign_in_failure, None);
+    assert!(cards.auth_methods.is_empty());
+}
