@@ -21,8 +21,9 @@ use crate::{
     errors::{self, Result},
     file_events::{Burst, EventStream},
     model,
-    tick_due::Next,
+    tick_due::{Next, Retry},
 };
+use soyeht_platform::log::Failure as _;
 use soyeht_protocol::{ProjectTreeChangedEvent, event, limits::PROJECT_TREE_WATCHES};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -65,6 +66,7 @@ pub struct Watches {
     dirty: Dirty,
     /// Settled changes waiting for a workspace's background read to finish.
     pending: Dirty,
+    retries: BTreeMap<String, Retry>,
     burst: Burst,
     poll_due_ms: i64,
     /// Raised by the event streams it starts, so the tick reads what they report.
@@ -237,21 +239,15 @@ impl Watches {
     fn prune(&mut self, live: impl Fn(&str) -> bool) {
         self.folders.retain(|(connection, _), _| live(connection));
         self.listed.retain(|(connection, _), _| live(connection));
-        let watched = self
-            .folders
-            .keys()
-            .map(|(_, workspace)| workspace.clone())
-            .collect::<BTreeSet<_>>();
+        let watched: BTreeSet<_> = self.folders.keys().map(|(_, ws)| ws.clone()).collect();
         let sources = self.sources.len();
-        self.sources
-            .retain(|workspace, _| watched.contains(workspace));
+        self.sources.retain(|ws, _| watched.contains(ws));
         if self.sources.len() != sources {
             self.epoch += 1;
         }
-        self.dirty
-            .retain(|workspace, _| watched.contains(workspace));
-        self.pending
-            .retain(|workspace, _| watched.contains(workspace));
+        self.dirty.retain(|ws, _| watched.contains(ws));
+        self.pending.retain(|ws, _| watched.contains(ws));
+        self.retries.retain(|ws, _| watched.contains(ws));
         if self.dirty.is_empty() {
             self.burst.end();
         }
@@ -265,6 +261,12 @@ impl Watches {
                 self.pending.insert(workspace, touched);
             }
         }
+    }
+
+    fn retry_later(&mut self, workspace: String, touched: Option<Touched>, now: i64, kind: &str) {
+        let retry = self.retries.entry(workspace.clone()).or_default();
+        retry.failed(now, kind);
+        self.queue_pending(workspace, touched);
     }
 
     /// Ends the watches of a project that were set up to `generation`, returning
@@ -383,13 +385,14 @@ impl Core {
         if let Some(due) = self.project_watches.next_due_ms() {
             next.at_ms(now, due);
         }
-        if self
-            .project_watches
-            .pending
-            .keys()
-            .any(|workspace| self.background.accepts(&job_key(workspace)))
-        {
-            next.now();
+        for workspace in self.project_watches.pending.keys() {
+            if !self.background.accepts(&job_key(workspace)) {
+                continue;
+            }
+            match self.project_watches.retries.get(workspace) {
+                Some(retry) => retry.due(next, now),
+                None => next.now(),
+            }
         }
     }
 
@@ -398,21 +401,22 @@ impl Core {
     pub(crate) fn advance_project_tree(&mut self) -> Result<()> {
         let now = self.now_ms();
         let clients = &self.clients;
-        self.project_watches
-            .prune(|connection| clients.contains_key(connection));
-        self.project_watches.drain_events(now);
-        let polled = self.project_watches.poll(now);
-        let dirty = self.project_watches.take_settled(now, polled);
-        for (workspace, touched) in dirty {
-            self.project_watches.queue_pending(workspace, touched);
+        let watches = &mut self.project_watches;
+        watches.prune(|connection| clients.contains_key(connection));
+        watches.drain_events(now);
+        let polled = watches.poll(now);
+        for (workspace, touched) in watches.take_settled(now, polled) {
+            watches.queue_pending(workspace, touched);
         }
-        let ready = self
-            .project_watches
+        let ready: Vec<_> = watches
             .pending
             .keys()
-            .filter(|workspace| self.background.accepts(&job_key(workspace)))
+            .filter(|ws| {
+                self.background.accepts(&job_key(ws))
+                    && watches.retries.get(*ws).is_none_or(|r| r.is_due(now))
+            })
             .cloned()
-            .collect::<Vec<_>>();
+            .collect();
         for workspace_id in ready {
             let Some(touched) = self.project_watches.pending.remove(&workspace_id) else {
                 continue;
@@ -452,7 +456,9 @@ impl Core {
             move |core, result| core.apply_folder_fingerprints(&applied, started_at, read, result),
         );
         if let Err(error) = started {
-            self.project_watches.queue_pending(workspace_id, touched);
+            let (now, kind) = (self.now_ms(), error.failure_kind());
+            self.project_watches
+                .retry_later(workspace_id, touched, now, &kind);
             return Err(error);
         }
         Ok(())
@@ -470,33 +476,30 @@ impl Core {
         let fingerprints = match result {
             Ok(Some(fingerprints)) => fingerprints,
             Ok(None) => {
-                for connection in self.project_watches.end_watches(workspace_id, started_at) {
-                    self.notify_tree_changed(
-                        &connection,
-                        workspace_id.to_owned(),
-                        vec![String::new()],
-                    )?;
+                self.project_watches.retries.remove(workspace_id);
+                for conn in self.project_watches.end_watches(workspace_id, started_at) {
+                    self.notify_tree_changed(&conn, workspace_id.to_owned(), vec![String::new()])?;
                 }
                 return Ok(());
             }
             Err(error) => {
+                let (now, kind) = (self.now_ms(), error.failure_kind());
                 self.project_watches
-                    .queue_pending(workspace_id.to_owned(), touched);
+                    .retry_later(workspace_id.to_owned(), touched, now, &kind);
                 return Err(error);
             }
         };
+        self.project_watches.retries.remove(workspace_id);
         self.project_watches.reads += fingerprints.len() as u64;
-        let keys = self
+        let keys: Vec<_> = self
             .project_watches
             .folders
             .iter()
-            .filter(|((connection, ws), watch)| {
-                ws == workspace_id
-                    && watch.generation <= started_at
-                    && self.clients.contains_key(connection)
+            .filter(|((conn, ws), w)| {
+                ws == workspace_id && w.generation <= started_at && self.clients.contains_key(conn)
             })
             .map(|(key, _)| key.clone())
-            .collect::<Vec<_>>();
+            .collect();
         for (connection, ws) in keys {
             let mut changed = Vec::new();
             if let Some(watch) = self

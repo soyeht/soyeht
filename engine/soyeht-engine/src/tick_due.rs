@@ -18,7 +18,7 @@
 //! deadline is late by at most that, never silent. `Hooks::tick_ceiling` lets a test raise it to
 //! show that no subsystem relies on it.
 
-use crate::core::Core;
+use crate::{core::Core, streak::Streak};
 use std::time::{Duration, Instant};
 
 /// The shortest time between the starts of two runs of the tick, which is also its period while
@@ -54,6 +54,46 @@ impl Pause {
     /// Reports when this wait ends to `next`, or now if it is already over.
     pub(crate) fn due(&self, next: &mut Next, now_ms: i64) {
         next.after_ms(now_ms, Some(self.since_ms), self.span_ms);
+    }
+}
+
+/// A step that failed: its failures, and when it is tried again.
+pub(crate) struct Retry {
+    streak: Streak,
+    pause: Pause,
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            streak: Streak::retrying(250, 4_000),
+            pause: Pause::default(),
+        }
+    }
+}
+
+impl Retry {
+    /// Whether the step may be tried at `now_ms`.
+    pub(crate) fn is_due(&self, now_ms: i64) -> bool {
+        self.pause.is_over(now_ms)
+    }
+
+    /// Reports when the next try is due to `next`.
+    pub(crate) fn due(&self, next: &mut Next, now_ms: i64) {
+        self.pause.due(next, now_ms);
+    }
+
+    /// Counts a failure and delays the next try. Returns whether to log it: the first, and each
+    /// change of kind.
+    pub(crate) fn failed(&mut self, now_ms: i64, kind: &str) -> bool {
+        let log = self.streak.fail(kind);
+        self.pause = Pause::new(now_ms, self.streak.next_delay_ms());
+        log
+    }
+
+    pub(crate) fn succeeded(&mut self) {
+        self.streak.succeed();
+        self.pause = Pause::default();
     }
 }
 

@@ -13,12 +13,12 @@ use super::{
     Running,
     state::{Phase, State},
 };
+pub(super) use crate::tick_due::Retry;
 use crate::{
     core::Core,
     errors::{self, Result},
     ports::StorePort,
-    streak::Streak,
-    tick_due::{Next, Pause},
+    tick_due::Next,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,46 +43,6 @@ pub struct Idle {
     /// The short waits under way: the stamp each began with, and when that was in the time the
     /// engine was awake.
     pub(super) waits: BTreeMap<&'static str, (i64, i64)>,
-}
-
-/// A step of one agent that failed: its failures, and when it is tried again.
-pub(super) struct Retry {
-    streak: Streak,
-    pause: Pause,
-}
-
-impl Default for Retry {
-    fn default() -> Self {
-        Self {
-            streak: Streak::retrying(250, 4_000),
-            pause: Pause::default(),
-        }
-    }
-}
-
-impl Retry {
-    /// Whether the step may be tried at `now_ms`.
-    pub(super) fn is_due(&self, now_ms: i64) -> bool {
-        self.pause.is_over(now_ms)
-    }
-
-    /// Reports when the next try is due to `next`.
-    pub(super) fn due(&self, next: &mut Next, now_ms: i64) {
-        self.pause.due(next, now_ms);
-    }
-
-    /// Counts a failure and delays the next try. Returns whether to log it: the first, and each
-    /// change of kind.
-    pub(super) fn failed(&mut self, now_ms: i64, kind: &str) -> bool {
-        let log = self.streak.fail(kind);
-        self.pause = Pause::new(now_ms, self.streak.next_delay_ms());
-        log
-    }
-
-    pub(super) fn succeeded(&mut self) {
-        self.streak.succeed();
-        self.pause = Pause::default();
-    }
 }
 
 impl Idle {

@@ -625,6 +625,13 @@ async fn an_ended_or_replaced_watch_publishes_nothing_stale_from_an_in_flight_jo
     assert!(told_by_the_end_of_the_job(&mut followed).await.is_empty());
 }
 
+fn watch_due(followed: &Followed) -> Option<Duration> {
+    let mut next = crate::tick_due::Next::default();
+    let core = &followed.fixture.core;
+    core.project_watches_due(&mut next, core.now_ms());
+    next.soonest()
+}
+
 #[tokio::test]
 async fn a_failed_read_is_made_again_and_a_lost_project_ends_only_the_watches_of_its_job() {
     let mut followed = Followed::watching(&["src"]).await;
@@ -635,9 +642,30 @@ async fn a_failed_read_is_made_again_and_a_lost_project_ends_only_the_watches_of
     };
 
     fs::write(followed.fixture.project().join("src/a.rs"), "").unwrap();
-    let failed = Err(crate::errors::internal("the disk did not answer"));
-    assert!(apply(&mut followed, u64::MAX, failed).is_err());
-    assert_eq!(followed.changes().await, changed(&workspace_id, &["src"]));
+    let fail = || Err(crate::errors::internal("the disk did not answer"));
+    assert!(apply(&mut followed, u64::MAX, fail()).is_err());
+    assert_eq!(watch_due(&followed), Some(Duration::from_millis(500)));
+    let reads = followed.fixture.core.project_watches.reads();
+    assert!(followed.changes().await.is_empty());
+    assert_eq!(followed.fixture.core.project_watches.reads(), reads);
+
+    // Repeated failures back off further instead of retrying on every tick.
+    assert!(apply(&mut followed, u64::MAX, fail()).is_err());
+    assert_eq!(watch_due(&followed), Some(Duration::from_millis(1_000)));
+    followed.step(500);
+    assert_eq!(followed.fixture.core.project_watches.reads(), reads);
+    followed.step(500);
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &["src"])
+    );
+    assert_eq!(watch_due(&followed), None);
+
+    // A successful read resets the backoff for the next failure.
+    assert!(apply(&mut followed, u64::MAX, fail()).is_err());
+    assert_eq!(watch_due(&followed), Some(Duration::from_millis(500)));
+    followed.step(500);
+    assert!(followed.fixture.notifications().await.is_empty());
 
     apply(&mut followed, 0, Ok(None)).unwrap();
     assert!(followed.fixture.notifications().await.is_empty());
