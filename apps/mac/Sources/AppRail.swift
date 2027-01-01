@@ -249,6 +249,28 @@ private struct WritingQuillGlyph: Shape {
   }
 }
 
+struct AgentAttentionBadge: View {
+  let count: Int
+  /// What a screen reader says; the requests waiting unless the badge counts something else.
+  var label: String?
+
+  var body: some View {
+    Text(count, format: .number)
+      .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
+      .foregroundStyle(MacTheme.ink)
+      .padding(.horizontal, MacTheme.Space.x6).padding(.vertical, MacTheme.Space.x2)
+      .background(MacTheme.warning, in: Capsule())
+      .accessibilityLabel(label ?? AgentAttentionPolicy.waitingLabel(count: count))
+  }
+}
+
+struct AgentWorkingDot: View {
+  var body: some View {
+    Circle().fill(MacTheme.accent).frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
+      .accessibilityLabel("Agents working")
+  }
+}
+
 extension EngineClient {
   /// A machine reached by `ssh` has no pairing and draws no web page here (contract 22, section 3
   /// and 7).
