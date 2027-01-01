@@ -193,6 +193,12 @@ pub(crate) fn outside_rows(cx: &App) -> usize {
         .map_or(0, |frame| frame.outside_rows)
 }
 
+#[cfg(test)]
+pub(crate) fn keyboard_active(cx: &App) -> bool {
+    cx.try_global::<Frame>()
+        .is_some_and(|frame| frame.hover.is_some())
+}
+
 /// `body` opened below or beside the element it is placed in, as tall as the Mac's popover at
 /// most. The element must be `relative`.
 pub fn popup(

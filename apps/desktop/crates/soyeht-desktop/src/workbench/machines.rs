@@ -409,11 +409,11 @@ pub(crate) fn switch(window: &mut Workbench, id: &MachineId, cx: &mut Context<Wo
     let Some(mut incoming) = window.machines.parked.remove(id) else {
         return;
     };
+    window.close_menu(cx);
     incoming.exchange(window);
     let left = std::mem::replace(&mut window.machines.current, id.clone());
     window.machines.parked.insert(left, incoming);
     hand_to_moves(window);
-    window.close_menu(cx);
     window.focus_pane_or_window(cx);
     window.sync_web();
     window.refresh_web_addresses(cx);

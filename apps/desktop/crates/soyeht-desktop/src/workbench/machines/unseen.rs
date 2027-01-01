@@ -35,6 +35,7 @@ pub(super) fn apply(
             kept.taken(pane_id, typed, std::time::Instant::now());
         }
         parked.tasks_ui.answered(&event);
+        crate::loop_form::answered(&mut parked.panes, &parked.state, &event);
         let effects = parked.state.apply(event);
         carry_out(&machine.engine, &mut parked.state, place, effects);
     }
@@ -244,6 +245,58 @@ mod tests {
             testing::tell(this, vec![testing::runs("macos")], cx);
             let after = this.computers.source.as_ref().unwrap();
             assert_eq!((&*after.peer.name, &*after.name), ("Studio", "Studio"));
+        });
+    }
+
+    #[gpui::test]
+    fn parked_machine_clears_loop_submitting_on_answer_failure_and_reconnect(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let workbench = testing::agent_window(cx);
+        let config: soyeht_protocol::LoopConfig = testing::typed(serde_json::json!({
+            "prompt": "check", "interval": 60, "maxRounds": 10,
+            "stopWhen": "round_limit", "enabled": true,
+        }));
+        workbench.update(cx, |this, cx| {
+            let local = MachineId::local();
+            let other = this.machines.rows(None)[1].id.clone();
+            let pane = this.state.panes()[0].clone();
+            let submit_and_park = |this: &mut Workbench, cx: &mut Context<Workbench>| {
+                this.toggle_menu(crate::open_menu::Menu::Loop(pane.pane_id.clone()), cx);
+                this.ensure_loop_form(&pane, cx);
+                let prompt = this.loop_form(&pane.pane_id).unwrap().prompt.clone();
+                prompt.update(cx, |field, cx| field.replace("check", cx));
+                this.toggle_loop(&pane.pane_id, cx);
+                this.apply_loop(&pane, cx);
+                let ticket = this.loop_form(&pane.pane_id).unwrap().submitting.unwrap();
+                super::super::switch(this, &other, cx);
+                ticket
+            };
+
+            let ticket = submit_and_park(this, cx);
+            testing::tell_local(
+                this,
+                vec![Event::LoopSet {
+                    pane_id: pane.pane_id.clone(),
+                    config,
+                    ticket,
+                }],
+                cx,
+            );
+            super::super::switch(this, &local, cx);
+            assert!(this.loop_form(&pane.pane_id).is_none());
+
+            for make_event in [
+                (|ticket| Event::OpenFailed { ticket }) as fn(u64) -> Event,
+                |_| Event::Disconnected("lost".into()),
+                |_| Event::Connected(testing::snapshot("agent")),
+            ] {
+                let ticket = submit_and_park(this, cx);
+                testing::tell_local(this, vec![make_event(ticket)], cx);
+                super::super::switch(this, &local, cx);
+                assert!(this.loop_form(&pane.pane_id).unwrap().submitting.is_none());
+                this.panes.get_mut(&pane.pane_id).unwrap().loop_form = None;
+            }
         });
     }
 }
