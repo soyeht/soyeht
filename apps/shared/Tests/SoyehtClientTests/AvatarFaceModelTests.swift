@@ -238,3 +238,72 @@ private func avatar(build: AvatarBuild? = nil) -> Avatar {
   #expect(model.endpointShown == "https://other.example.com/v1")
   #expect(model.modelShown == "other-model")
 }
+
+/// Delays one `refresh` request so a newer change can land while it is in flight.
+@MainActor private func holdRequest(
+  _ held: RequestMethod, returning stale: JsonValue, on client: EngineClient
+) -> (started: HeldGate, release: HeldGate) {
+  let base = client.requestStub
+  let started = HeldGate()
+  let release = HeldGate()
+  client.requestStub = { method, params in
+    if method == held {
+      await started.open()
+      await release.wait()
+      return stale
+    }
+    guard let base else { throw ClientFailure.invalidFrame }
+    return try await base(method, params)
+  }
+  return (started, release)
+}
+
+@MainActor @Test func aStaleRefreshDoesNotOverwriteANewerKeyChange() async throws {
+  let (client, model, engine) = await bench()
+  let stale = try JsonValue.encoded(AvatarProvidersResult(providers: engine.providers))
+  let gate = holdRequest(.avatarProviders, returning: stale, on: client)
+  model.choose(client.avatarFace.providers[1])
+  model.endpoint = "https://images.example.com/v1"
+
+  let refresh = Task { await model.refresh() }
+  await gate.started.wait()
+  model.keyText = "sk-fresh-key"
+  await model.saveKey()
+  #expect(model.hasKey)
+
+  await gate.release.open()
+  await refresh.value
+  #expect(model.hasKey)
+}
+
+@MainActor @Test func aStaleRefreshDoesNotOverwriteAnInstallInProgress() async throws {
+  let (client, model, engine) = await bench()
+  let stale = try JsonValue.encoded(engine.models)
+  let gate = holdRequest(.avatarModelsStatus, returning: stale, on: client)
+
+  let refresh = Task { await model.refresh() }
+  await gate.started.wait()
+  await model.installModels()
+  try client.avatarFace.applyProgress(
+    .encoded(AvatarModelsProgressEvent(stage: "face-detector", done: 1, total: 3)))
+  #expect(model.state.action == .none && model.state.progress?.done == 1)
+
+  await gate.release.open()
+  await refresh.value
+  #expect(client.avatarFace.models?.installing == true)
+  #expect(model.state.action == .none)
+  #expect(model.state.caption == "Installing the face models (1 of 3)")
+}
+
+@MainActor @Test func cancelInFlightDropsAStaleRefreshReply() async throws {
+  let (client, model, engine) = await bench()
+  let stale = try JsonValue.encoded(AvatarProvidersResult(providers: [engine.providers[0]]))
+  let gate = holdRequest(.avatarProviders, returning: stale, on: client)
+
+  let refresh = Task { await model.refresh() }
+  await gate.started.wait()
+  client.avatarFace.cancelInFlight()
+  await gate.release.open()
+  await refresh.value
+  #expect(client.avatarFace.providers.count == 2)
+}
