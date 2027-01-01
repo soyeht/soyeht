@@ -148,10 +148,11 @@ async fn resuming_after_permission_resets_waiter_deadline_to_command_timeout() {
     core.clock = Arc::new(FixedClock(answered_at));
     answer_permission(&mut core, &host, &pane, &pending.request_id, "allow", "a4");
     let _ = next_json(&mut host_rx).await;
-    core.clock = Arc::new(FixedClock(answered_at + 29_999));
+    let deadline = answered_at + 30_000 + crate::web::host::WAIT_DEADLINE_GRACE_MS;
+    core.clock = Arc::new(FixedClock(deadline - 1));
     core.advance_web_commands().unwrap();
     assert!(is_silent(&mut caller_rx).await);
-    core.clock = Arc::new(FixedClock(answered_at + 30_000));
+    core.clock = Arc::new(FixedClock(deadline));
     core.advance_web_commands().unwrap();
     assert_eq!(
         next_json(&mut caller_rx).await["error"]["data"]["kind"],
@@ -376,6 +377,19 @@ impl Drive {
         reply(&mut self.core, &self.host, reported);
     }
 
+    async fn open_session(&mut self, domain: &str) -> String {
+        let cmd = self.scroll().await;
+        signed_in(&mut self.core, &self.host, &cmd["id"], &self.pane);
+        self.core
+            .store
+            .open_web_permissions()
+            .unwrap()
+            .into_iter()
+            .find(|item| item.pane_id == self.pane && item.domain == domain)
+            .unwrap()
+            .request_id
+    }
+
     /// The site of the next command that is not a navigation.
     async fn site(&mut self) -> Value {
         let scroll = self.scroll().await;
@@ -564,4 +578,104 @@ async fn evaluate_presentation_escapes_controls_without_changing_script_and_boun
     };
     assert_eq!(errors::kind(&err), ErrorKind::InvalidParams);
     crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn disconnected_or_closed_agent_does_not_run_approved_web_permission() {
+    let (mut core, host, mut host_rx, caller, _caller_rx, pane, root) = setup().await;
+    let eval = json!({"paneId": pane, "js": "1+1", "idempotencyKey": "gone-eval"});
+    queued(&mut core, &caller, request(80, method::WEB_EVALUATE, eval));
+    let pending = open_eval_request(&core, &pane);
+    core.disconnect(&caller).unwrap();
+    answer_permission(&mut core, &host, &pane, &pending.request_id, "allow", "a10");
+    assert!(core.web_waiters.is_empty());
+    assert!(is_silent(&mut host_rx).await);
+
+    // Even if the connection is still present, closing its bound agent pane stops resume.
+    let (second, mut second_rx) = connect_local(&mut core, "second-agent", json!([])).await;
+    bind_agent(&mut core, &second, &pane, &root);
+    queued(&mut core, &second, open_request(82, "gone-open"));
+    let opened = opened_pane(&core, &pane);
+    let probe = next_json(&mut host_rx).await;
+    signed_in(&mut core, &host, &probe["id"], &opened);
+    let open_req = core.store.open_web_permissions().unwrap().pop().unwrap();
+    core.panes.get_mut("agent-pane").unwrap().stored.closed = true;
+    answer_permission(
+        &mut core,
+        &host,
+        &opened,
+        &open_req.request_id,
+        "workspace",
+        "a11",
+    );
+    assert!(is_silent(&mut host_rx).await);
+    assert!(core.panes[&opened].stored.closed);
+    assert_eq!(next_json(&mut second_rx).await["id"], 82);
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn remaining_caller_keeps_shared_web_command_when_other_caller_disconnects() {
+    let (mut core, host, mut host_rx, caller, _caller_rx, pane, root) = setup().await;
+    let (second, mut second_rx) = connect_local(&mut core, "same-agent", json!([])).await;
+    let actor = core.clients[&caller].actor.clone();
+    let scope = core.clients[&caller].scope.clone();
+    let second_client = core.clients.get_mut(&second).unwrap();
+    second_client.actor = actor;
+    second_client.scope = scope;
+
+    let raw = json!({"paneId": pane, "js": "2+2", "idempotencyKey": "shared-eval"});
+    queued(
+        &mut core,
+        &caller,
+        request(85, method::WEB_EVALUATE, raw.clone()),
+    );
+    queued(&mut core, &second, request(86, method::WEB_EVALUATE, raw));
+    let pending = open_eval_request(&core, &pane);
+    core.disconnect(&caller).unwrap();
+    assert_eq!(core.web_waiters.len(), 1);
+    assert_eq!(core.store.open_web_permissions().unwrap().len(), 1);
+
+    answer_permission(&mut core, &host, &pane, &pending.request_id, "allow", "a12");
+    let cmd = next_json(&mut host_rx).await;
+    host_answers(&mut core, &host, &cmd, json!({"value": "4"}));
+    let answered = next_json(&mut second_rx).await;
+    assert_eq!(answered["id"], 86);
+    assert_eq!(answered["result"]["value"], "4");
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn resolving_old_session_keeps_permission_required_while_newer_is_open() {
+    let (mut drive, root) = drive().await;
+    let (host, pane) = (drive.host.clone(), drive.pane.clone());
+    let req1 = drive.open_session("example.test").await;
+
+    drive.core.clock = Arc::new(FixedClock(2_000));
+    drive.reports(2, "https://other.test/");
+    let _req2 = drive.open_session("other.test").await;
+
+    answer_permission(&mut drive.core, &host, &pane, &req1, "deny", "d1");
+    assert_eq!(
+        drive.core.panes[&pane].stored.pane.web_session,
+        Some(WebSessionState::PermissionRequired)
+    );
+
+    drive.core.clock = Arc::new(FixedClock(3_000));
+    drive.reports(3, "https://third.test/");
+    let req3 = drive.open_session("third.test").await;
+
+    drive.core.clock = Arc::new(FixedClock(2_000 + QUESTION_TIMEOUT_MS));
+    drive.core.advance_web_permissions().unwrap();
+    assert_eq!(
+        drive.core.panes[&pane].stored.pane.web_session,
+        Some(WebSessionState::PermissionRequired)
+    );
+
+    answer_permission(&mut drive.core, &host, &pane, &req3, "deny", "d3");
+    assert_eq!(
+        drive.core.panes[&pane].stored.pane.web_session,
+        Some(WebSessionState::Anonymous)
+    );
+    crate::test_paths::remove_after(drive.core, root);
 }

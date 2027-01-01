@@ -39,19 +39,14 @@ pub(super) struct WebMutation {
     actor: Value,
 }
 
-/// Extra time the engine allows a `web.wait` beyond `timeoutMs`, so the host can wait the full
-/// `timeoutMs` and still answer `matched: false` before the engine times the command out.
+/// Extra time the engine allows a command beyond `timeoutMs`, so the host can wait the full
+/// `timeoutMs` and still answer before the engine times the command out.
 pub(super) const WAIT_DEADLINE_GRACE_MS: i64 = 5_000;
 
 pub(super) fn command_deadline_ms(now_ms: i64, params: &WebCommandParams) -> i64 {
-    let extra = if params.command == WebCommandKind::Wait {
-        WAIT_DEADLINE_GRACE_MS
-    } else {
-        0
-    };
     now_ms
         .saturating_add(i64::from(params.timeout_ms))
-        .saturating_add(extra)
+        .saturating_add(WAIT_DEADLINE_GRACE_MS)
 }
 
 impl Core {

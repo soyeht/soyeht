@@ -62,9 +62,16 @@ async fn a_command_the_host_has_not_answered_is_a_deadline_of_the_tick() {
 
     let raw = navigate_params(&pane, "operation");
     let params = command_params(&pane, "operation");
-    core.queue_web_command(&caller, json!(44), "web.navigate", &raw, params)
+    let now = core.now_ms();
+    let id = core
+        .queue_web_command(&caller, json!(44), "web.navigate", &raw, params)
         .unwrap();
-    // The command was given 100 ms to be answered.
+    assert_eq!(
+        core.web_waiters[&id].deadline_ms,
+        now + 100 + WAIT_DEADLINE_GRACE_MS
+    );
+    // Bring the deadline inside the quiet ceiling so `tick_due::wait` reflects it.
+    core.web_waiters.get_mut(&id).unwrap().deadline_ms -= WAIT_DEADLINE_GRACE_MS;
     assert_eq!(
         crate::tick_due::wait(&core),
         std::time::Duration::from_millis(100)
@@ -191,7 +198,7 @@ async fn one_local_host_routes_typed_bounded_results_and_disconnects_fail_waiter
     )
     .unwrap();
     let _ = next_json(&mut host_receiver).await;
-    core.clock = Arc::new(FixedClock(111));
+    core.clock = Arc::new(FixedClock(10 + 100 + WAIT_DEADLINE_GRACE_MS));
     core.advance_web_commands().unwrap();
     let timeout = next_json(&mut caller_receiver).await;
     assert_eq!(timeout["id"], 45);
