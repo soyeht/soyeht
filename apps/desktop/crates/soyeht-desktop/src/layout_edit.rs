@@ -73,7 +73,12 @@ impl Workbench {
     /// The pointer went down on a divider: remember the arrangement the drag starts from.
     pub(crate) fn divider_pressed(&mut self, key: DividerKey, axis: Axis, start: Point<Pixels>) {
         self.state.cancel_layout_draft();
-        self.stage.gestures.gesture = self.arrangement().map(|(_, base)| Gesture {
+        let Some((workspace_id, base)) = self.arrangement() else {
+            self.stage.gestures.gesture = None;
+            return;
+        };
+        self.state.draft_layout(&workspace_id, base.clone());
+        self.stage.gestures.gesture = Some(Gesture {
             key,
             axis,
             start,
@@ -93,6 +98,13 @@ impl Workbench {
         else {
             return;
         };
+        // The engine refused an earlier change, or another workspace is shown: the drag is over.
+        if !self.state.is_drafting_layout(&workspace_id) {
+            self.stage.gestures.gesture = None;
+            self.state.cancel_layout_draft();
+            cx.notify();
+            return;
+        }
         if &gesture.key != key {
             return;
         }
@@ -220,8 +232,8 @@ impl TerminalPlace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::workbench::machines::testing::{draw, tell, window};
-    use gpui::{Entity, TestAppContext};
+    use crate::workbench::machines::testing::{draw, snapshot, tell, window};
+    use gpui::{Entity, TestAppContext, point, px};
     use serde_json::json;
     use soyeht_client::Event;
     use soyeht_protocol::EventName;
@@ -296,6 +308,75 @@ mod tests {
         let workspace = workbench.update(cx, |this, _| this.workspace_id().unwrap());
         opened(&workbench, cx, "placed", |state, ticket| {
             state.expect_open(ticket, &workspace);
+        });
+    }
+
+    fn split_window(cx: &mut TestAppContext) -> (Entity<Workbench>, DividerKey) {
+        let workbench = window(cx, false);
+        draw(cx, &workbench);
+        opened(&workbench, cx, "beside", |state, ticket| {
+            state.expect_split(ticket, "t", Axis::Horizontal).unwrap();
+        });
+        let key = DividerKey {
+            path: Vec::new(),
+            divider: 0,
+        };
+        (workbench, key)
+    }
+
+    #[gpui::test]
+    fn divider_drag_does_not_resurrect_refused_layout(cx: &mut TestAppContext) {
+        let (workbench, key) = split_window(cx);
+        workbench.update(cx, |this, cx| {
+            let confirmed = this.arrangement().unwrap().1;
+            let start = point(px(100.0), px(100.0));
+            this.divider_pressed(key.clone(), Axis::Horizontal, start);
+            this.divider_dragged(&key, point(px(160.0), px(100.0)), cx);
+            this.divider_released(cx);
+            let unconfirmed = this.arrangement().unwrap().1;
+            assert_ne!(unconfirmed, confirmed);
+
+            this.divider_pressed(key.clone(), Axis::Horizontal, start);
+            this.state.cancel_layout_draft();
+
+            this.divider_dragged(&key, point(px(140.0), px(100.0)), cx);
+            assert_eq!(this.arrangement().unwrap().1, unconfirmed);
+            assert!(!this.stage.gestures.dragging_divider());
+            this.divider_released(cx);
+            assert_eq!(this.arrangement().unwrap().1, unconfirmed);
+        });
+    }
+
+    #[gpui::test]
+    fn divider_drag_does_not_draft_into_another_workspace(cx: &mut TestAppContext) {
+        let (workbench, key) = split_window(cx);
+        workbench.update(cx, |this, cx| {
+            let mut snap = snapshot("terminal");
+            let first = this.state.selected_workspace().unwrap().clone();
+            let mut other = snap.workspaces.remove(0);
+            other.workspace_id = "w2".into();
+            other.layout = serde_json::from_str(
+                &serde_json::to_string(&other.layout)
+                    .unwrap()
+                    .replace("\"t\"", "\"other\""),
+            )
+            .unwrap();
+            snap.workspaces = vec![first, other];
+            let first_pane = this.state.pane("t").unwrap().clone();
+            let second_pane = this.state.pane("beside").unwrap().clone();
+            let mut other_pane = snap.panes.remove(0);
+            other_pane.pane_id = "other".into();
+            other_pane.workspace_id = "w2".into();
+            snap.panes = vec![first_pane, second_pane, other_pane];
+            tell(this, vec![Event::Connected(snap)], cx);
+            let other_layout = this.state.layout("w2", |_| true).unwrap();
+
+            let start = point(px(100.0), px(100.0));
+            this.divider_pressed(key.clone(), Axis::Horizontal, start);
+            this.state.select_workspace("w2");
+            this.divider_dragged(&key, point(px(160.0), px(100.0)), cx);
+            assert_eq!(this.arrangement().unwrap().1, other_layout);
+            assert!(!this.stage.gestures.dragging_divider());
         });
     }
 }

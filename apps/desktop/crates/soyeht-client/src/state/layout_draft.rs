@@ -25,6 +25,13 @@ impl State {
         });
     }
 
+    /// Whether the draft is one of `workspace_id`. A refusal of an earlier change ends it.
+    pub fn is_drafting_layout(&self, workspace_id: &str) -> bool {
+        self.layout_draft
+            .as_ref()
+            .is_some_and(|draft| draft.workspace_id == workspace_id)
+    }
+
     /// Drops the draft: the stored arrangement shows again.
     pub fn cancel_layout_draft(&mut self) {
         self.layout_draft = None;
