@@ -410,6 +410,18 @@ private struct Scroller {
   #expect(view.now.offsetY == 596)
 }
 
+@Test func aSlowScrollDownInStepsOfAPointOrLessResumesTheFollowAtTheBottom() {
+  var view = Scroller(content: 1000, offset: 600)
+  view.report(offset: 570, byPerson: true)
+  #expect(!view.pin.isPinned)
+  for offset in stride(from: CGFloat(570.5), through: 600, by: 0.5) {
+    view.report(offset: offset, byPerson: true)
+  }
+  #expect(view.pin.isPinned)
+  view.report(content: 1060)
+  #expect(view.showsTheLastLine)
+}
+
 @Test func aPersonIsNeverFollowedWhilePinned() {
   var view = Scroller(content: 1000, offset: 600)
   view.report(content: 1040, byPerson: true)

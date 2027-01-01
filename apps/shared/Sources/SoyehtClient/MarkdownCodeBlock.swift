@@ -27,20 +27,12 @@ struct MarkdownCodeBlockView: View {
 
   var body: some View {
     HStack(alignment: .top, spacing: 0) {
-      // The code is drawn a group of lines at a time, so a block that is still arriving lays out
-      // its last group again and not all the code it has. Code blocks never link addresses or
-      // file references (ADR 0087).
-      let groups = Array(MarkdownReply.lineGroups(ofCode: text).enumerated())
-      VStack(alignment: .leading, spacing: 0) {
-        ForEach(groups, id: \.offset) { _, group in
-          Text(verbatim: group)
-        }
-      }
-      .font(style.monoFont)
-      .foregroundStyle(look.ink)
-      .padding(.vertical, PaneInteriorMetrics.rowSpacing)
-      .padding(.leading, PaneInteriorMetrics.rowSpacing)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      codeText
+        .font(style.monoFont)
+        .foregroundStyle(look.ink)
+        .padding(.vertical, PaneInteriorMetrics.rowSpacing)
+        .padding(.leading, PaneInteriorMetrics.rowSpacing)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
       copyButton
     }
     .frame(minHeight: Self.side)
@@ -54,6 +46,23 @@ struct MarkdownCodeBlockView: View {
         // Cancelled by the next copy or by the block leaving the screen: nothing to undo.
       }
     }
+  }
+
+  /// On the Mac the code is drawn a group of lines at a time, so a block that is still arriving
+  /// lays out its last group again and not all the code it has. iOS selects text per `Text`, so
+  /// there a code block stays one text and can be selected whole. Code blocks never link addresses
+  /// or file references (ADR 0087).
+  @ViewBuilder private var codeText: some View {
+    #if os(macOS)
+      let groups = Array(MarkdownReply.lineGroups(ofCode: text).enumerated())
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(groups, id: \.offset) { _, group in
+          Text(verbatim: group)
+        }
+      }
+    #else
+      Text(verbatim: text)
+    #endif
   }
 
   private var copyButton: some View {
