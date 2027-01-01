@@ -170,7 +170,7 @@ struct AgentHarnessPicker: View {
     .frame(width: width, height: height, alignment: .top)
     .foregroundStyle(MacTheme.ink)
     .background(MacTheme.face)
-    .onAppear {
+    .task(id: selected?.available == true ? harness : "") {
       if selected?.available == true, !harness.isEmpty {
         client.refreshCatalogue(harness: harness)
       }
