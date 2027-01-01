@@ -107,7 +107,8 @@ enum WritingImageInsertion {
   /// as text.
   @MainActor static func insert(
     from pasteboard: NSPasteboard, isDrop: Bool, caret: EditorCaretKeeper, client: EngineClient,
-    fileId: String, at selection: @escaping @MainActor () -> SoyehtProtocol.TextRange?
+    fileId: String,
+    at selection: @escaping @MainActor () -> (range: SoyehtProtocol.TextRange, expected: String?)?
   ) -> Bool {
     let content = AgentPasteboardContent(pasteboard: pasteboard)
     guard content.takesWritingImage(isDrop: isDrop),
@@ -123,9 +124,9 @@ enum WritingImageInsertion {
 
   @MainActor private static func insert(
     _ image: NSImage, notice: String?, client: EngineClient, fileId: String,
-    at selection: () -> SoyehtProtocol.TextRange?
+    at selection: () -> (range: SoyehtProtocol.TextRange, expected: String?)?
   ) {
-    guard let range = selection() else { return }
+    guard let target = selection() else { return }
     let attachment: WebHostAttachment
     do { attachment = try WritingImageAttachment.make(from: image) } catch {
       client.problem = error.localizedDescription
@@ -133,7 +134,8 @@ enum WritingImageInsertion {
     }
     client.perform {
       _ = try await client.formatWritingDocument(
-        fileId: fileId, range: range, kind: .image, image: attachment)
+        fileId: fileId, range: target.range, kind: .image, image: attachment,
+        expectedText: target.expected)
       if let notice { client.problem = notice }
     }
   }

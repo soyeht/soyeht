@@ -568,6 +568,50 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
     #expect(formatAttempts == 1)
   }
 
+  @MainActor @Test func imageFormatTargetRefusesShiftedLineAndAllowsEditedLine() async throws {
+    let (engine, file) = try textWritingEngine("Hello\nother")
+    let (client, fileId) = (engine.client, file.fileId)
+    let baseStub = try #require(client.requestStub)
+    var (text, caret, formatCount) = (WritingViewportText(), EditorCaretKeeper(), 0)
+    _ = text.take(try #require(engine.view), selection: NSRange(), caret: caret, in: client)
+    client.requestStub = { method, params in
+      guard method == .writingFormat else { return try await baseStub(method, params) }
+      formatCount += 1
+      return try .encoded(WritingFormatResult(file: try #require(engine.view?.file)))
+    }
+    func remote(_ content: String, _ id: String) throws {
+      engine.change(to: content)
+      try client.applyWritingEvent(
+        .encoded(
+          WritingChangedEvent(
+            eventId: id, at: "", fileId: fileId, paneId: file.paneId,
+            revision: "\(engine.revision)", sidecarRevision: "0")))
+    }
+    func imageAt(_ loc: Int) async throws {
+      let at = NSRange(location: loc, length: 0)
+      _ = try await client.formatWritingDocument(
+        fileId: fileId, range: try #require(text.wireRange(at)), kind: .image,
+        expectedText: try #require(text.formatTarget(in: at)))
+    }
+
+    let end = NSRange(location: text.source.utf16.count, length: 0)
+    #expect(client.type("\nnew line", over: end, in: &text, caret: caret, of: fileId) != nil)
+    try await until { engine.isSettled }
+    try remote("above\nHello\nother\nnew line", "ev-shift")
+    let err = await #expect(throws: ClientFailure.self) {
+      try await imageAt(text.source.utf16.count)
+    }
+    #expect(err?.localizedDescription == WritingDisplayText.formatTextChanged && formatCount == 0)
+
+    _ = text.take(try #require(engine.view), selection: NSRange(), caret: caret, in: client)
+    let editAt = NSRange(location: 11, length: 0)
+    #expect(client.type(" world", over: editAt, in: &text, caret: caret, of: fileId) != nil)
+    try await until { engine.isSettled }
+    try remote("above\nHello world\nchanged\nnew line", "ev-other")
+    try await imageAt(8)
+    #expect(formatCount == 1)
+  }
+
   @MainActor @Test func typingWaitsUntilPostFormatAndPostVariantPageIsDrawn() async throws {
     let pane = try WritingSurface("hello", .text)
     let (engine, client) = (pane.engine, pane.engine.client)
@@ -580,37 +624,47 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
     client.writingDocuments[fileId] = WritingDocumentView(
       document: doc, structure: writingStructure(doc))
     let baseStub = try #require(client.requestStub)
+    var (rewriteGate, rewriteStarted, formatMode): (HeldGate?, Bool, Int) = (nil, false, 0)
     client.requestStub = { method, params in
       switch method {
       case .writingFormat:
-        engine.change(to: "**hello**")
+        rewriteStarted = true
+        if let gate = rewriteGate { await gate.wait() }
+        if formatMode == 1 { throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "bad") }
+        if formatMode == 0 { engine.change(to: "**hello**") }
         return try .encoded(WritingFormatResult(file: try engine.page(from: 0).file))
       case .writingVariantSelect:
+        rewriteStarted = true
+        if let gate = rewriteGate { await gate.wait() }
         engine.change(to: "alternate line")
         var next = try #require(client.writingDocuments[fileId]?.document)
         next.file = try engine.page(from: 0).file
-        return try .encoded(
-          WritingVariantResult(
-            document: next,
-            variants: WritingLineVariants(
-              lineId: "element-0", line: 0, alternates: [], selectedIndex: 0)))
+        let variants = WritingLineVariants(
+          lineId: "element-0", line: 0, alternates: [], selectedIndex: 0)
+        return try .encoded(WritingVariantResult(document: next, variants: variants))
       default: return try await baseStub(method, params)
       }
     }
     @MainActor func verifyHold(
       expected: String, _ action: @escaping @MainActor () async throws -> Void
     ) async throws {
-      let gate = HeldGate()
+      let (inFlight, readGate) = (HeldGate(), HeldGate())
       var readStarted = false
+      (rewriteGate, rewriteStarted) = (inFlight, false)
       engine.beforeRead = { _ in
         readStarted = true
-        await gate.wait()
+        await readGate.wait()
       }
       let task = Task { try await action() }
+      try await until { rewriteStarted }
+      #expect(try !pane.takes("!"), "held while rewrite is in flight")
+      #expect(client.replayWritingHistory(fileId, .undo) == nil)
+      rewriteGate = nil
+      await inFlight.open()
       try await until { readStarted }
       #expect(try !pane.takes("!"))
       engine.beforeRead = nil
-      await gate.open()
+      await readGate.open()
       try await task.value
       #expect(try !pane.takes("!"))
       try pane.draw()
@@ -632,6 +686,14 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
       _ = try await client.selectWritingVariant(
         fileId: fileId, lineId: "element-0", variantId: "v2")
     }
+    formatMode = 1
+    await #expect(throws: ClientFailure.self) {
+      _ = try await client.formatWritingDocument(fileId: fileId, range: range, kind: .bold)
+    }
+    #expect(try client.writingHistoryHolds[fileId] == nil && pane.takes("?"))
+    formatMode = 2
+    _ = try await client.formatWritingDocument(fileId: fileId, range: range, kind: .bold)
+    #expect(try client.writingHistoryHolds[fileId] == nil && pane.takes("."))
   }
 #endif
 

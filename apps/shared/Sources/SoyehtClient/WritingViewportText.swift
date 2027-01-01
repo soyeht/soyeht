@@ -351,6 +351,14 @@ public struct WritingViewportText: Sendable {
 
   /// The text checked before formatting `range`: the selection itself, or the full line when
   /// `range` is collapsed so a shifted line still fails the stale-text check.
+  public func formatTarget(in range: NSRange) -> String? {
+    guard range.length == 0 else { return text(in: range) }
+    guard range.location != NSNotFound, range.location <= source.utf16.count else { return nil }
+    return text(in: contentRange(atLocation: range.location))
+  }
+
+  /// The text checked before formatting `range`: the selection itself, or the full line when
+  /// `range` is collapsed so a shifted line still fails the stale-text check.
   static func formatTarget(
     _ range: SoyehtProtocol.TextRange, of page: FileReadResult
   ) -> String? {

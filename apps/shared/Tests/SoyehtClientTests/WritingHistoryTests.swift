@@ -330,15 +330,14 @@
     let (pane, client, _) = try screenplaySurface("abc")
     let answer = try #require(client.requestStub)
     var formats = 0
+    var undoDuringFormat: Task<Void, Never>?
     client.requestStub = { method, params in
       guard method == .writingFormat else { return try await answer(method, params) }
       formats += 1
-      guard formats > 1 else {
-        return try .encoded(WritingFormatResult(file: try #require(pane.engine.view?.file)))
+      if formats == 2 {
+        undoDuringFormat = client.replayWritingHistory("file-1", .undo)
       }
-      // An Undo comes while the format is on its way, and the engine calls the format stale.
-      await client.replayWritingHistory("file-1", .undo)?.value
-      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "stale")
+      return try .encoded(WritingFormatResult(file: try #require(pane.engine.view?.file)))
     }
     let range = SoyehtProtocol.TextRange(
       start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 1))
@@ -373,8 +372,9 @@
     _ = await format()
     #expect(formats == 1)
 
-    #expect(await format() == WritingDisplayText.historyOnItsWay)
-    #expect(formats == 2, "no second try on lines the Undo may have moved")
+    #expect(await format() == nil)
+    #expect(undoDuringFormat == nil, "no Undo starts while a format is on its way")
+    #expect(formats == 2)
   }
 
   /// A page drawn while an Undo is still in flight clears the hold once the Undo finishes, so
