@@ -11,7 +11,8 @@ use crate::{Error, attachments::Upload};
 use sha2::{Digest, Sha256};
 use soyeht_protocol::{
     AttachmentRef, ErrorKind, MoveArtifactKind, MoveManifest, MoveMissing, MovePart,
-    MovePartGetParams, MovePartPutParams, MovePhase, MoveReceiveResult, Request, client_policy,
+    MovePartGetParams, MovePartPutParams, MovePhase, MoveReceiveResult, MoveState, Request,
+    client_policy,
 };
 use std::{
     collections::VecDeque,
@@ -52,6 +53,15 @@ struct Work<'r> {
     reported: Mutex<Option<u64>>,
 }
 
+impl Work<'_> {
+    fn failed(&self) -> bool {
+        self.failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+}
+
 impl Call<'_, '_> {
     /// Copies what the target lacks, then asks the target what it still lacks. An artifact the
     /// target found wrong is sent again once; a second failure cancels both ends.
@@ -67,12 +77,12 @@ impl Call<'_, '_> {
             if let Err(failure) = self.copy_round(run, round, &manifest, &missing) {
                 return match failure {
                     Failure::Exhausted => Next::End(Outcome::Paused(Pause::Copying)),
-                    Failure::Halt(halt) => self.undo(run, End::Target, halt),
+                    Failure::Halt(halt) => self.copy_halted(run, halt),
                 };
             }
             match self.lacks(run, &manifest, round) {
                 Ok(lacking) => missing = lacking,
-                Err(halt) => return self.undo(run, End::Target, halt),
+                Err(halt) => return self.copy_halted(run, halt),
             }
         }
         if missing.is_empty() {
@@ -83,6 +93,27 @@ impl Call<'_, '_> {
             try_again: true,
         };
         self.release(run, Undo::Both, outcome)
+    }
+
+    /// A copy or receive call failed for good. A target that refuses it as invalid may have moved
+    /// on, from another window or device that finished the move: the move is followed from there.
+    pub(super) fn copy_halted(&self, run: &mut Run, halt: Halt) -> Next {
+        let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
+        if let Halt::Failed(Error::Remote(remote)) = &halt
+            && remote.data.kind == ErrorKind::InvalidParams
+        {
+            match self.status(End::Target, &run.move_id, tries) {
+                Ok(Some(held)) if held.state == MoveState::Received => {
+                    return Next::Go(Step::Materialize);
+                }
+                Ok(Some(held)) if held.state != MoveState::Receiving => {
+                    return Next::Go(Step::WaitMaterialized);
+                }
+                Err(Halt::Failed(_)) => return Next::End(Outcome::Paused(Pause::Copying)),
+                _ => {}
+            }
+        }
+        self.undo(run, End::Target, halt)
     }
 
     /// What the target lacks, from `move.receive`, which it answers again with the same manifest.
@@ -151,11 +182,7 @@ impl Call<'_, '_> {
     /// One of the parts in flight: takes the next part until none is left or one failed.
     fn work(&self, work: &Work<'_>) {
         loop {
-            let failed = work
-                .failure
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_some();
+            let failed = work.failed();
             let next = work
                 .queue
                 .lock()
@@ -206,6 +233,10 @@ impl Call<'_, '_> {
             }
             match self.attempt_part(work, kind, index, attempt) {
                 Ok(bytes) => return Ok(bytes),
+                // ignored: the person's cancel is the reason that is told.
+                Err(_) if self.control.is_cancelled() => return Err(Failure::Halt(Halt::Person)),
+                // ignored: the part that failed for good is the reason that is told.
+                Err(_) if work.failed() => return Err(Failure::Exhausted),
                 // A part that did not come across whole, or a connection that dropped, is asked
                 // for again.
                 Err(failed) if is_retryable(&failed.error) => {
@@ -297,10 +328,14 @@ struct Attempt {
 }
 
 /// A failure of one attempt at a part that another attempt may not have. An engine that no longer
-/// holds the move (`not_found`: it cancelled the move itself, or finished it) ends the move.
+/// holds the move (`not_found`: it cancelled the move itself, or finished it) ends the move, and
+/// one that refuses the part as invalid (`invalid_params`) would refuse it again.
 fn is_retryable(error: &Error) -> bool {
     match error {
-        Error::Remote(remote) => remote.data.kind != ErrorKind::NotFound,
+        Error::Remote(remote) => !matches!(
+            remote.data.kind,
+            ErrorKind::NotFound | ErrorKind::InvalidParams
+        ),
         error => is_lost(error) || matches!(error, Error::Invalid(_)),
     }
 }

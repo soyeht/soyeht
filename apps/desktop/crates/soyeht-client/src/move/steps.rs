@@ -222,7 +222,7 @@ impl Call<'_, '_> {
                 run.missing = received.missing;
                 Next::Go(Step::Copy)
             }
-            Err(halt) => self.undo(run, End::Target, halt),
+            Err(halt) => self.copy_halted(run, halt),
         }
     }
 

@@ -529,3 +529,106 @@ fn move_start_retries_while_target_is_busy_placing_the_session() {
     assert!(!told.contains(&Report::Unreachable(End::Target)));
     assert_eq!(sent(&rig, "target move.start").len(), 3);
 }
+
+#[test]
+fn a_cancel_while_a_part_fails_ends_the_move_at_once() {
+    for count in [1, MOVE_PART_RETRIES + 1] {
+        let case = json!({
+            "start": {
+                "source": "prepared",
+                "target": "receiving",
+                "held": ["git 0", "git 1", "git 2"],
+            },
+            "faults": [
+                {"on": "target move.part.put transcript 0", "do": "disconnect", "times": 99},
+            ],
+            "person": {"cancelAfter": {"call": "target move.part.put transcript 0", "count": count}},
+        });
+        let (rig, scenario) = rig(case);
+        let outcome = with_carrier(&rig, |carrier| act(carrier, &rig, &scenario, "finish"));
+        assert_eq!(outcome["kind"], "stopped", "count={count}: {outcome}");
+        assert_eq!(outcome["cause"], "cancelled", "count={count}: {outcome}");
+        assert_eq!(
+            locked(&rig.target.state).state,
+            Some(soyeht_protocol::MoveState::Cancelled),
+            "count={count}"
+        );
+        if count == 1 {
+            assert_eq!(rig.world.clock.load(Ordering::SeqCst), 0);
+        }
+    }
+}
+
+#[test]
+fn concurrent_finish_during_copy_advances_instead_of_pausing_at_copying() {
+    let case = json!({
+        "start": {
+            "source": "prepared",
+            "target": "receiving",
+            "held": ["git 0", "git 1", "git 2"],
+        },
+    });
+    let (rig, scenario) = rig(case);
+    let clock = Clock(Arc::clone(&rig.world));
+    let report = |_: &Control, report: Report| {
+        if report == Report::Phase(MovePhase::Sending) {
+            locked(&rig.target.state).state = Some(soyeht_protocol::MoveState::Arrived);
+        }
+    };
+    let carrier = super::vector::carrier_of(&rig, &clock, &report);
+    let outcome = act(&carrier, &rig, &scenario, "finish");
+    assert_eq!(outcome["kind"], "moved");
+    let puts = locked(&rig.world.log)
+        .iter()
+        .filter(|entry| entry.call == "target move.part.put transcript 0")
+        .count();
+    assert_eq!(puts, 1);
+}
+
+#[test]
+fn concurrent_finish_before_move_receive_advances_instead_of_cancelling() {
+    for (case, on_sent) in [
+        (
+            json!({
+                "start": {"source": "preparing"},
+                "source": {"finishOnStatus": true},
+            }),
+            false,
+        ),
+        (
+            json!({
+                "start": {
+                    "source": "prepared",
+                    "target": "receiving",
+                    "held": ["git 0", "git 1", "git 2"],
+                },
+            }),
+            true,
+        ),
+    ] {
+        let outcome = finished_beside(case, |rig, report| {
+            let hit = if on_sent {
+                matches!(report, Report::Sent { .. })
+            } else {
+                report == Report::Phase(MovePhase::Packing)
+            };
+            if hit {
+                locked(&rig.target.state).state = Some(soyeht_protocol::MoveState::Arrived);
+            }
+        });
+        assert_eq!(outcome["kind"], "moved", "on_sent={on_sent}: {outcome}");
+    }
+}
+
+#[test]
+fn cancelling_a_move_that_already_started_on_the_target_ends_moved() {
+    for start in [
+        json!({"source": "released", "target": "started"}),
+        json!({"target": "started"}),
+    ] {
+        let (rig, scenario) = rig(json!({"start": start}));
+        let outcome = with_carrier(&rig, |carrier| act(carrier, &rig, &scenario, "cancel"));
+        assert_eq!(outcome["kind"], "moved", "{start}: {outcome}");
+        assert_eq!(outcome["continuation"], "native", "{start}: {outcome}");
+    }
+}
