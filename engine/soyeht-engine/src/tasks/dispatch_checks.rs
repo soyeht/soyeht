@@ -38,11 +38,7 @@ fn ensure_dispatchable(core: &Core, task: &Task) -> Result<()> {
     if task.owner_pane_id.is_some() {
         return Err(errors::task_has_owner("Task is unavailable for dispatch"));
     }
-    if core
-        .supervisor_retry
-        .dispatch_retries
-        .is_cleaning(&task.workspace_id, &task.task_id)
-    {
+    if core.is_cleaning_worktree(&task.workspace_id, &task.task_id) {
         return Err(errors::worktree_unavailable(
             "Task worktree cleanup is in progress",
         ));

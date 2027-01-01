@@ -17,7 +17,16 @@ use std::{
 /// A list, a process scan and a removal, plus a wait behind other `wt` users.
 const CLEAN_TIMEOUT: Duration = Duration::from_secs(300);
 
+fn clean_key(workspace: &str, task_id: &str) -> String {
+    format!("task_clean:{workspace}:{task_id}")
+}
+
 impl crate::core::Core {
+    /// Whether the worktree of the task is being removed: nothing starts in it meanwhile.
+    pub(super) fn is_cleaning_worktree(&self, workspace: &str, task_id: &str) -> bool {
+        self.background.is_held(&clean_key(workspace, task_id))
+    }
+
     /// Validates under the Core lock, runs `wt` and `lsof` off it, and
     /// records the result under it (ADR 0079).
     pub(crate) fn task_worktree_clean(&mut self, connection: &str, raw: &Value) -> Result<Outcome> {
@@ -63,9 +72,8 @@ impl crate::core::Core {
         let worktrees = self.worktrees.clone();
         let connection = connection.to_owned();
         let raw = raw.clone();
-        self.supervisor_retry
-            .dispatch_retries
-            .begin_clean(&task.workspace_id, &task.task_id);
+        let key = clean_key(&task.workspace_id, &task.task_id);
+        self.background.hold(&key, CLEAN_TIMEOUT * 2);
         Ok(Outcome::Offload(Offload::new(
             "Worktree cleanup timed out",
             CLEAN_TIMEOUT,
@@ -75,9 +83,7 @@ impl crate::core::Core {
                 })
             },
             move |core, outcome| {
-                core.supervisor_retry
-                    .dispatch_retries
-                    .end_clean(&task.workspace_id, &task.task_id);
+                core.background.release(&key);
                 core.persist_clean_result(&connection, &raw, Some(&task), outcome?)
                     .map(Outcome::Reply)
             },
@@ -104,11 +110,7 @@ impl crate::core::Core {
         if active_dispatch {
             return Ok(Some("Task dispatch is still in progress"));
         }
-        if self
-            .supervisor_retry
-            .dispatch_retries
-            .is_cleaning(&task.workspace_id, &task.task_id)
-        {
+        if self.is_cleaning_worktree(&task.workspace_id, &task.task_id) {
             return Ok(Some("Worktree cleanup is already in progress"));
         }
         Ok(None)
@@ -292,15 +294,19 @@ mod tests {
         crate::test_paths::remove_after(core, directory);
     }
 
-    #[test]
-    fn clean_refuses_while_a_dispatch_checkpoint_is_still_active() {
-        let (mut core, directory, person) = seeded(TaskState::Todo, None);
-        let active = soyeht_store::tasks::DispatchCheckpoint {
+    fn reserved() -> soyeht_store::tasks::DispatchCheckpoint {
+        soyeht_store::tasks::DispatchCheckpoint {
             stage: "reserved".into(),
             worktree_path: None,
             branch: Some("task/ws-1".into()),
             pane_id: Some("pane-1".into()),
-        };
+        }
+    }
+
+    #[test]
+    fn clean_refuses_while_a_dispatch_checkpoint_is_still_active() {
+        let (mut core, directory, person) = seeded(TaskState::Todo, None);
+        let active = reserved();
         core.store
             .record_dispatch_checkpoint("ws-clean", "WS-1", &active)
             .unwrap();
@@ -322,6 +328,40 @@ mod tests {
             panic!("expected offloaded cleanup once dispatch checkpoint is done")
         };
         offload.run_inline(&mut core).unwrap();
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn a_claimed_task_waits_for_the_cleanup_of_its_worktree() {
+        let (mut core, directory, person) = seeded(TaskState::Todo, None);
+        insert_agent_pane(&mut core, &directory, "pane-1", "ws-clean");
+        let Outcome::Offload(offload) = clean(&mut core, &person, "k-clean-race") else {
+            panic!("expected offloaded worktree cleanup")
+        };
+        StorePort::mutate(&mut core.store, "test", "claim-next", "claim", |change| {
+            let claimed = change.reserve_next_task("ws-clean", "pane-1", "test", "model", "now")?;
+            assert!(claimed.is_some());
+            change.save_dispatch_checkpoint("ws-clean", "WS-1", &reserved())?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+
+        core.advance_task_dispatches().unwrap();
+        let during = core
+            .store
+            .dispatch_checkpoint("ws-clean", "WS-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(during.stage, "reserved");
+
+        offload.run_inline(&mut core).unwrap();
+        core.advance_task_dispatches().unwrap();
+        let after = core
+            .store
+            .dispatch_checkpoint("ws-clean", "WS-1")
+            .unwrap()
+            .unwrap();
+        assert_eq!(after.stage, "worktree_created");
         crate::test_paths::remove_after(core, directory);
     }
 }

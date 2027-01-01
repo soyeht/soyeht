@@ -199,6 +199,9 @@ pub(super) fn request(
     let Some(reserved) = Step::Worktree.waiting(core, workspace, task_id)? else {
         return Ok(None);
     };
+    if core.is_cleaning_worktree(workspace, task_id) {
+        return Ok(None); // the worktree is made again once the old one is gone
+    }
     if api::task(&core.store, workspace, task_id)?.owner_pane_id != reserved.pane_id {
         return Ok(None); // taken back: `unowned` ends it
     }
