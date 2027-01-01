@@ -287,9 +287,7 @@ impl Core {
         if current.revision != base || review.revision != base {
             return Err(errors::stale_version("Agent review revision changed"));
         }
-        if current.conflict_text.is_some()
-            || (current.draft_text.is_some() && !self.editor.is_review_draft(&current))
-        {
+        if current.conflict_text.is_some() {
             return Err(errors::stale_version("Agent review file is not clean"));
         }
         let resolved =
@@ -307,8 +305,6 @@ impl Core {
         if !mutation.repeated {
             self.editor.replace(resolved.file.clone(), self.now_ms());
             if method == method::EDITOR_REVIEW_REJECT {
-                self.editor
-                    .mark_review_draft(&resolved.file.file_id, resolved.file.revision);
                 self.start_pending_save(&resolved.file.file_id);
             }
             self.track_language_file(&resolved.file);
@@ -388,9 +384,7 @@ impl Core {
         if review.revision != file.revision {
             return Err(errors::stale_version("Agent review revision changed"));
         }
-        if file.conflict_text.is_some()
-            || (file.draft_text.is_some() && !self.editor.is_review_draft(file))
-        {
+        if file.conflict_text.is_some() {
             return Err(errors::stale_version("Agent review file is not clean"));
         }
         let text = file.draft_text.as_ref().unwrap_or(&file.disk_text).clone();
