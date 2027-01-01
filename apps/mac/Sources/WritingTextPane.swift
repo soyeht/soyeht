@@ -14,7 +14,7 @@ struct WritingTextPane: View {
   @State private var selectedText: String?
   @State private var selectionGeometry: PaneLayoutRect?
   @State private var activeLine: UInt32 = 0
-  @State private var destinationKind: WritingFormatKind?
+  @State private var destinationRequest: WritingDestinationRequest?
   @State private var destination = ""
   @State private var showingOptions = false
   @State private var clearPointerOpenedOptionsFocus = false
@@ -42,11 +42,11 @@ struct WritingTextPane: View {
       if !value { selectionGeometry = nil }
     }
     .onChange(of: showingOptions) { _, value in chrome.send(.menuChanged(value)) }
-    .onChange(of: destinationKind != nil) { _, value in
+    .onChange(of: destinationRequest != nil) { _, value in
       chrome.send(.popoverChanged(value))
     }
     .onChange(of: selectionGeometry == nil) { _, hidden in
-      if hidden { destinationKind = nil }
+      if hidden { destinationRequest = nil }
     }
   }
 
@@ -93,16 +93,19 @@ struct WritingTextPane: View {
         paneId: pane.paneId,
         actions: MacPaneLayoutMetrics.chromePolicy.plan(kind: .text, hasSelection: true)
           .selectionActions,
-        connected: client.connected, hasSelection: hasSelection,
-        destinationKind: $destinationKind, destination: $destination,
-        apply: { kind, value in apply(kind, value: value) },
-        formatDestination: { kind, value in
+        connected: client.connected,
+        destinationRequest: $destinationRequest, destination: $destination,
+        openDestination: { kind in
           guard let target = formatTarget(range: nil) else { return nil }
-          return {
-            try await format(
-              kind, value: value, fileId: target.fileId, range: target.range,
-              expectedText: target.expectedText)
-          }
+          return WritingDestinationRequest(
+            kind: kind, fileId: target.fileId, range: target.range,
+            expectedText: target.expectedText)
+        },
+        apply: { kind, value in apply(kind, value: value) },
+        formatDestination: { request, value in
+          try await format(
+            request.kind, value: value, fileId: request.fileId, range: request.range,
+            expectedText: request.expectedText)
         }
       )
       .writingFrame(toolbarRect)
@@ -256,17 +259,24 @@ struct WritingTextPane: View {
   }
 }
 
+private struct WritingDestinationRequest {
+  let kind: WritingFormatKind
+  let fileId: String
+  let range: SoyehtProtocol.TextRange
+  let expectedText: String?
+}
+
 /// The formats of the selected text, drawn from the selection actions of the chrome plan.
 private struct WritingSelectionToolbar: View {
   let client: EngineClient
   let paneId: String
   let actions: [WritingChromeAction]
   let connected: Bool
-  let hasSelection: Bool
-  @Binding var destinationKind: WritingFormatKind?
+  @Binding var destinationRequest: WritingDestinationRequest?
   @Binding var destination: String
+  let openDestination: (WritingFormatKind) -> WritingDestinationRequest?
   let apply: (WritingFormatKind, String?) -> Void
-  let formatDestination: (WritingFormatKind, String) -> (@MainActor () async throws -> Void)?
+  let formatDestination: @MainActor (WritingDestinationRequest, String) async throws -> Void
   @State private var destinationFailure = SheetFailure()
   /// Counts popover openings so an in-flight call closes only the form that asked.
   @State private var destinationOpening = 0
@@ -299,24 +309,26 @@ private struct WritingSelectionToolbar: View {
       button(action) { apply(kind, nil) }
     } else if let kind = action.destinationFormat {
       button(action) {
-        guard hasSelection else { return }
+        guard let request = openDestination(kind) else { return }
         destinationFailure.close()
         destinationOpening &+= 1
         destination = ""
-        destinationKind = kind
+        destinationRequest = request
       }
       // On the button that asks, so the arrow points at it.
       .popover(
         isPresented: Binding(
-          get: { destinationKind == kind },
+          get: { destinationRequest?.kind == kind },
           set: {
-            if !$0, destinationKind == kind {
-              destinationFailure.close { destinationKind = nil }
+            if !$0, destinationRequest?.kind == kind {
+              destinationFailure.close { destinationRequest = nil }
             }
           }),
         arrowEdge: .bottom
       ) {
-        destinationPopover(for: kind, opening: destinationOpening)
+        if let request = destinationRequest, request.kind == kind {
+          destinationPopover(for: request, opening: destinationOpening)
+        }
       }
     } else {
       Menu {
@@ -365,8 +377,10 @@ private struct WritingSelectionToolbar: View {
       .help(action.title())
   }
 
-  private func destinationPopover(for kind: WritingFormatKind, opening: Int) -> some View {
-    let prompt = destinationKind?.destinationPrompt
+  private func destinationPopover(
+    for request: WritingDestinationRequest, opening: Int
+  ) -> some View {
+    let prompt = request.kind.destinationPrompt
     return VStack(alignment: .leading, spacing: MacTheme.Space.x10) {
       Text(prompt?.title ?? "")
         .font(MacTheme.ui(MacTheme.TypeScale.caption, weight: .bold))
@@ -376,30 +390,29 @@ private struct WritingSelectionToolbar: View {
         .keepsHostPathsOut(of: $destination, for: client)
       SheetFailureText(destinationFailure, style: MacTheme.agentConversation)
       HStack {
-        Button("Cancel") { destinationFailure.close { destinationKind = nil } }
+        Button("Cancel") { destinationFailure.close { destinationRequest = nil } }
           .buttonStyle(.floatingSecondary)
         Spacer()
-        Button("Apply") { applyDestination(kind: kind, opening: opening) }
+        Button("Apply") { applyDestination(request, opening: opening) }
           .buttonStyle(.floatingPrimary)
           .disabled(destination.isEmpty || applyingOpening == opening)
       }
     }
     .padding(MacTheme.Space.x16).frame(width: 320).background(MacTheme.face)
     .onDisappear {
-      if destinationKind == kind { destinationFailure.close() }
+      if destinationRequest?.kind == request.kind { destinationFailure.close() }
     }
   }
 
-  private func applyDestination(kind: WritingFormatKind, opening: Int) {
-    guard !destination.isEmpty, applyingOpening != opening,
-      let send = formatDestination(kind, destination)
-    else { return }
+  private func applyDestination(_ request: WritingDestinationRequest, opening: Int) {
+    guard !destination.isEmpty, applyingOpening != opening else { return }
+    let value = destination
     applyingOpening = opening
     destinationFailure.run(in: client) {
       do {
-        try await send()
-        if destinationOpening == opening, destinationKind == kind {
-          destinationFailure.close { destinationKind = nil }
+        try await formatDestination(request, value)
+        if destinationOpening == opening, destinationRequest?.kind == request.kind {
+          destinationFailure.close { destinationRequest = nil }
         }
       } catch {
         if applyingOpening == opening { applyingOpening = nil }
