@@ -138,7 +138,7 @@ fn decide(workbench: &mut Workbench, cx: &mut Context<Workbench>) {
 /// The window system asks whether the window may close, which quits the app.
 fn may_close(workbench: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>) -> bool {
     request(workbench, window, cx);
-    workbench.quit.rule == Quit::Leaving
+    workbench.quit.rule == Quit::Leaving && !workbench.uninstall.working()
 }
 
 /// The person's answer to the question.
@@ -152,6 +152,10 @@ pub(crate) fn answer(workbench: &mut Workbench, quit: bool, cx: &mut Context<Wor
 
 fn leave_if_decided(workbench: &mut Workbench, cx: &mut Context<Workbench>) {
     if workbench.quit.rule == Quit::Leaving {
+        // The uninstall ends the app itself, or stays to say why it did not start.
+        if workbench.uninstall.working() {
+            return;
+        }
         workbench.flush_kept_drafts(cx);
         match workbench.quit.then.take() {
             Some(begin) => begin(workbench, cx),
@@ -561,5 +565,40 @@ mod tests {
         let window = testing::draw(cx, &workbench);
         ask(window, &workbench);
         assert_asking(window, &workbench);
+    }
+
+    #[gpui::test]
+    fn closing_waits_for_an_uninstall_that_is_starting(cx: &mut TestAppContext) {
+        let workbench = testing::window(cx, false);
+        workbench.update(cx, |this, _| {
+            crate::workbench::sheet_keys_tests::ask_to_uninstall(this);
+        });
+        let window = testing::draw(cx, &workbench);
+
+        let start = |window: &mut VisualTestContext, refused: bool| {
+            workbench.update(window, |this, cx| {
+                let cmd = move |_, _| (!refused).then_some(()).ok_or(Refusal::OtherWindow(1));
+                uninstall_ui::answer_with(this, false, cmd, cx);
+            });
+            assert!(!may_close(window, &workbench), "uninstall is working");
+            window.update(|window, cx| {
+                workbench.update(cx, |this, cx| request(this, window, cx));
+            });
+            assert!(workbench.read_with(window, |this, _| this.uninstall.working()));
+            window.run_until_parked();
+        };
+
+        start(window, true);
+        assert_eq!(rule(window, &workbench), Quit::Open);
+        assert!(workbench.read_with(window, |this, _| {
+            !this.uninstall.working()
+                && this
+                    .uninstall
+                    .message()
+                    .is_some_and(|(msg, problem)| problem && msg.ends_with('1'))
+        }));
+
+        start(window, false);
+        assert!(may_close(window, &workbench));
     }
 }

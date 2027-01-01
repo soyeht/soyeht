@@ -214,6 +214,8 @@ enum Phase {
     /// The number is of the press that waits: one that was cancelled starts nothing.
     Waiting(u64),
     Working,
+    /// `soyeht` started the uninstall and waits for this window to end.
+    Started,
     /// `soyeht` refused or did not run: nothing was changed.
     NotStarted,
     /// Another window of the profile is open: nothing was changed.
@@ -278,7 +280,10 @@ impl Uninstall {
 
     /// True once an answer was pressed, while waiting to start or running `soyeht`.
     pub fn busy(&self) -> bool {
-        matches!(self.phase, Phase::Waiting(_) | Phase::Working)
+        matches!(
+            self.phase,
+            Phase::Waiting(_) | Phase::Working | Phase::Started
+        )
     }
 
     /// The person asked: the installer's uninstaller to open, or nothing when the window asks
@@ -299,7 +304,7 @@ impl Uninstall {
 
     /// Closes the question, which an uninstall under way does not do.
     pub fn cancel(&mut self) {
-        if self.phase != Phase::Working {
+        if !matches!(self.phase, Phase::Working | Phase::Started) {
             self.phase = Phase::Closed;
         }
     }
@@ -360,6 +365,11 @@ impl Uninstall {
         true
     }
 
+    /// `soyeht` started the uninstall: the window may end now.
+    pub fn started(&mut self) {
+        self.phase = Phase::Started;
+    }
+
     pub fn refused(&mut self, refusal: &Refusal) {
         self.phase = match refusal {
             Refusal::OtherWindow(process) => Phase::OtherWindow(*process),
@@ -388,7 +398,9 @@ impl Uninstall {
     pub fn message(&self) -> Option<(Cow<'static, str>, bool)> {
         match self.phase {
             Phase::Closed | Phase::Asking => None,
-            Phase::Waiting(_) | Phase::Working => Some((UNINSTALL_WORKING.into(), false)),
+            Phase::Waiting(_) | Phase::Working | Phase::Started => {
+                Some((UNINSTALL_WORKING.into(), false))
+            }
             Phase::NotStarted | Phase::NoUninstaller => Some((
                 self.reason
                     .as_ref()

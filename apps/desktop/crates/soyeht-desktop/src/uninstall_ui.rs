@@ -97,7 +97,10 @@ pub(crate) fn answer_with(
                 .await;
             // Once the window is gone nobody waits for the answer.
             window.update(cx, |workbench, cx| match started {
-                Ok(()) => cx.quit(),
+                Ok(()) => {
+                    workbench.uninstall.started();
+                    cx.quit();
+                }
                 Err(refusal) => {
                     match &refusal {
                         Refusal::OtherWindow(_) => {
