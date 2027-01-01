@@ -227,13 +227,19 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   #expect(stack.shownPaneId(selected: client.selectedPaneId) == "a2")
 }
 
-/// Three files in tabs, the third shown: the return shows it, and the keyboard is on it.
-@MainActor @Test func comingBackToAWorkspaceShowsTheEditorTabLeft() {
+/// Two workspaces, the first with three files in tabs.
+@MainActor private func threeTabs() -> EngineClient {
   let client = twoWorkspaces()
   for id in ["e1", "e2", "e3"] {
     client.acceptPane(PaneLayoutFixture.pane(id, workspace: "a", mode: .editor))
   }
   listTabs(of: client)
+  return client
+}
+
+/// Three files in tabs, the third shown: the return shows it, and the keyboard is on it.
+@MainActor @Test func comingBackToAWorkspaceShowsTheEditorTabLeft() {
+  let client = threeTabs()
   client.activateEditorTab("e3")
 
   client.selectWorkspace("b")
@@ -241,6 +247,19 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
 
   #expect(client.selectedPaneId == "e3")
   #expect(client.layoutPanes(client.panes(in: "a")).map(\.paneId) == ["a1", "a2", "e3"])
+}
+
+/// Reconnecting after the front editor tab closed remotely stays on the successor tab.
+@MainActor @Test func reconnectingWithoutTheFrontEditorTabKeepsFocusInTheEditor() throws {
+  let client = threeTabs()
+  client.selectWorkspace("a")
+  client.activateEditorTab("e2")
+  client.activateEditorTab("e3")
+
+  try reconnect(client, panes: client.panes.filter { $0.paneId != "e3" })
+
+  #expect(client.shownWorkspaceId == "a")
+  #expect(client.selectedPaneId == "e2")
 }
 
 /// The Mac's close of the workspace on screen moves at once; the engine's answer changes nothing.

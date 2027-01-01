@@ -71,10 +71,16 @@ extension EngineClient {
   }
 
   /// The selection after something the engine did, which never moves the window: `kept` while
-  /// `workspaceId` still holds it, else the pane to return to there, else none.
+  /// `workspaceId` still holds it, else the active editor tab when `kept` was an editor tab and
+  /// another remains, else the pane to return to there, else none.
   func selection(in workspaceId: String?, keeping kept: String?) -> String? {
     guard let workspaceId else { return panes.first?.paneId }
     if panes.contains(where: { $0.paneId == kept && $0.workspaceId == workspaceId }) { return kept }
+    if let kept, editorWorkspace.history[workspaceId]?.contains(kept) == true,
+      let tab = activeEditorPaneId(in: workspaceId)
+    {
+      return tab
+    }
     return paneToReturnTo(in: workspaceId)?.paneId
   }
 

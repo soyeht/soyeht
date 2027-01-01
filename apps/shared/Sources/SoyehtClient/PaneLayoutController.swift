@@ -84,7 +84,17 @@ public final class PaneLayoutController {
 
   public func synchronize(workspaceId: String, confirmed state: PaneLayoutState) {
     if var entry = entries[workspaceId] {
+      let current = Set(state.tree?.paneIdsInCanonicalOrder ?? [])
+      entry.closed.formUnion(entry.confirmed.tree?.paneIdsInCanonicalOrder ?? [])
+      entry.closed.subtract(current)
       entry.confirmed = state
+      entry.draftTree = entry.draftTree.flatMap(entry.open)
+      entry.queue = entry.queue.compactMap { commit in
+        guard let tree = commit.state.tree.flatMap(entry.open) else { return nil }
+        var open = commit
+        open.state.tree = tree
+        return open
+      }
       entries[workspaceId] = entry
     } else {
       entries[workspaceId] = Entry(confirmed: state)
@@ -170,7 +180,7 @@ public final class PaneLayoutController {
     guard entry.draftTree != nil else {
       throw PaneLayoutControllerError.draftNotStarted(workspaceId)
     }
-    entry.draftTree = tree
+    entry.draftTree = entry.open(tree)
     entries[workspaceId] = entry
   }
 
@@ -200,7 +210,9 @@ public final class PaneLayoutController {
       throw PaneLayoutControllerError.missingWorkspace(workspaceId)
     }
     entry.draftTree = nil
-    enqueue(tree: tree, workspaceId: workspaceId, entry: &entry)
+    if let open = entry.open(tree) {
+      enqueue(tree: open, workspaceId: workspaceId, entry: &entry)
+    }
     entries[workspaceId] = entry
     startWorkerIfNeeded(workspaceId: workspaceId)
   }
@@ -282,6 +294,15 @@ public final class PaneLayoutController {
     var confirmed: PaneLayoutState
     var draftTree: PaneLayoutTree?
     var queue: [PendingCommit] = []
+    /// Panes the confirmed layout held and no longer does. A gesture or a commit that began
+    /// before they closed still names them, and the engine refuses a layout that does.
+    var closed: Set<String> = []
+
+    /// `tree` without the closed panes, or nil when none is left.
+    func open(_ tree: PaneLayoutTree) -> PaneLayoutTree? {
+      PaneBoardPolicy.visibleTree(
+        tree, livePaneIds: Set(tree.paneIdsInCanonicalOrder).subtracting(closed))
+    }
   }
 
   private struct PendingCommit {
