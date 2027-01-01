@@ -14,7 +14,7 @@ public enum LoopPresentation {
   public static let cancelTitle = "Cancel"
   public static let applyTitle = "Apply"
   public static let rules = [
-    "Never sends over your draft.", "Busy ticks are skipped and recorded.",
+    "Never sends over your draft.", "Waits while the pane is busy.",
     "Survives an engine restart.",
   ]
 
@@ -56,7 +56,7 @@ public enum LoopPresentation {
 
   /// The line in the footer: when the next tick is due and how many ticks ran today.
   public static func status(enabled: Bool, paneName: String, rounds: UInt32) -> String {
-    enabled ? "next: when \(paneName) is idle · \(rounds) today" : "off · \(rounds) today"
+    enabled ? "next: when \(paneName) is idle · \(rounds) done" : "off · \(rounds) done"
   }
 
   /// The values the panel opens with: the pane's loop, else the defaults.

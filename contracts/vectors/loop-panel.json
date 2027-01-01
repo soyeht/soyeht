@@ -13,7 +13,7 @@
     "apply": "Apply",
     "rules": [
       "Never sends over your draft.",
-      "Busy ticks are skipped and recorded.",
+      "Waits while the pane is busy.",
       "Survives an engine restart."
     ]
   },
@@ -110,19 +110,19 @@
       "enabled": true,
       "paneName": "aria",
       "rounds": 3,
-      "text": "next: when aria is idle · 3 today"
+      "text": "next: when aria is idle · 3 done"
     },
     {
       "enabled": false,
       "paneName": "aria",
       "rounds": 0,
-      "text": "off · 0 today"
+      "text": "off · 0 done"
     },
     {
       "enabled": false,
       "paneName": "Claude 2",
       "rounds": 12,
-      "text": "off · 12 today"
+      "text": "off · 12 done"
     }
   ],
   "initial": [
