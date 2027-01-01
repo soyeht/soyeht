@@ -20,6 +20,7 @@ enum BlockingAction {
     None,
     DependencyCompleted(Task),
     DependencyCancelled(Task),
+    DependencyReopened(Task),
     Retry(Task),
     NeedsInformation(Task),
 }
@@ -65,11 +66,27 @@ impl TaskBlockingChange {
     }
 }
 
+fn with_blocking_reason(task: &Task, reason: String) -> Result<Task> {
+    let mut updated = task.clone();
+    let blocking = errors::invariant(
+        updated.blocking.as_mut(),
+        "Blocked task lost its blocking value",
+    )?;
+    blocking.reason = reason;
+    updated.version = next_version(task)?;
+    updated.phrase = phrase(&updated, &PhraseFacts::default());
+    Ok(updated)
+}
+
 fn dependency_action(task: &Task, dependency: &Task) -> Result<BlockingAction> {
     if is_ended(&task.state) {
         return Ok(BlockingAction::None);
     }
-    match dependency.state {
+    let cancelled_reason = task
+        .blocking
+        .as_ref()
+        .is_some_and(|blocking| blocking.reason == "dependency cancelled");
+    match &dependency.state {
         TaskState::Completed => {
             let mut updated = task.clone();
             updated.blocking = None;
@@ -83,21 +100,14 @@ fn dependency_action(task: &Task, dependency: &Task) -> Result<BlockingAction> {
             updated.phrase = phrase(&updated, &PhraseFacts::default());
             Ok(BlockingAction::DependencyCompleted(updated))
         }
-        TaskState::Cancelled
-            if task
-                .blocking
-                .as_ref()
-                .is_some_and(|blocking| blocking.reason != "dependency cancelled") =>
-        {
-            let mut updated = task.clone();
-            let blocking = errors::invariant(
-                updated.blocking.as_mut(),
-                "Blocked task lost its blocking value",
-            )?;
-            blocking.reason = "dependency cancelled".into();
-            updated.version = next_version(task)?;
-            updated.phrase = phrase(&updated, &PhraseFacts::default());
-            Ok(BlockingAction::DependencyCancelled(updated))
+        TaskState::Cancelled if !cancelled_reason => Ok(BlockingAction::DependencyCancelled(
+            with_blocking_reason(task, "dependency cancelled".into())?,
+        )),
+        state if !is_ended(state) && cancelled_reason => {
+            let reason = format!("waiting for {}", dependency.task_id);
+            Ok(BlockingAction::DependencyReopened(with_blocking_reason(
+                task, reason,
+            )?))
         }
         _ => Ok(BlockingAction::None),
     }
@@ -247,6 +257,9 @@ impl Core {
                 }
                 BlockingAction::DependencyCancelled(updated) => {
                     self.persist_block_change(task, updated, None, true)?;
+                }
+                BlockingAction::DependencyReopened(updated) => {
+                    self.persist_block_change(task, updated, None, false)?;
                 }
                 _ => {}
             }
@@ -414,7 +427,7 @@ impl Core {
         {
             return self.commit_block_for_agent(pane, change, queued, needs_attention);
         }
-        self.commit_block_without_agent(change)
+        self.commit_block_without_agent(change, needs_attention.is_some())
     }
 
     fn commit_block_for_agent(
@@ -458,8 +471,22 @@ impl Core {
         Ok(())
     }
 
-    fn commit_block_without_agent(&mut self, change: TaskBlockingChange) -> Result<()> {
-        let emitted = change.events();
+    fn commit_block_without_agent(
+        &mut self,
+        change: TaskBlockingChange,
+        needs_attention: bool,
+    ) -> Result<()> {
+        let mut emitted = change.events();
+        let workspace = change.task.workspace_id.clone();
+        let task_id = change.task.task_id.clone();
+        let pane = needs_attention
+            .then(|| self.last_task_pane(&change.task))
+            .transpose()?
+            .flatten();
+        let item = pane.map(|pane| attention(&change.task, &pane, self.timestamp()));
+        if item.is_some() {
+            emitted.push(events::attention(&change.task));
+        }
         let mutation = StorePort::mutate(
             &mut self.store,
             "engine-task",
@@ -467,7 +494,18 @@ impl Core {
             "task.block.maintenance",
             |transaction| {
                 change.persist(transaction)?;
-                Ok((json!({}), emitted))
+                let mut events = emitted;
+                if let Some(item) = &item {
+                    soyeht_store::agents::save_attention(transaction, &workspace, item)?;
+                    let items = soyeht_store::agents::attention_in_change(transaction, &workspace)?;
+                    events.push(crate::model::attention_changed(&workspace, &items));
+                } else if !needs_attention
+                    && let Some(changed) =
+                        clear_blocking_attention(transaction, &workspace, &task_id)?
+                {
+                    events.push(changed);
+                }
+                Ok((json!({}), events))
             },
         )
         .map_err(errors::storage)?;
@@ -679,18 +717,75 @@ mod tests {
             queue[0].prompt_id
         );
 
-        let (conn, _rx) = crate::test_panes::human_client(&mut core);
+        move_task_to_todo(&mut core, "A-1", "mv-retry");
+        assert!(core.agents.agent("pane-1").state.queue.is_empty());
+        crate::test_paths::remove_after(core, directory);
+    }
+
+    fn move_task_to_todo(core: &mut Core, task_id: &str, key: &str) {
+        let (conn, _rx) = crate::test_panes::human_client(core);
         core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
-        let raw = json!({
-            "workspaceId": "workspace-1",
-            "taskId": "A-1",
-            "state": "todo",
-            "reason": "returning to queue",
-            "idempotencyKey": "mv-retry"
-        });
+        let raw = json!({"workspaceId": "workspace-1", "taskId": task_id,
+            "state": "todo", "reason": "returning to queue", "idempotencyKey": key});
         core.task_author(&conn, soyeht_protocol::method::TASK_MOVE, &raw)
             .unwrap();
-        assert!(core.agents.agent("pane-1").state.queue.is_empty());
+    }
+
+    #[test]
+    fn a_blocked_task_without_an_executor_asks_for_the_person() {
+        let (mut core, directory) = crate::test_panes::core_with_workspace("workspace-1");
+        crate::test_panes::insert_agent_pane(&mut core, &directory, "pane-1", "workspace-1");
+        StorePort::mutate(&mut core.store, "test", "stranded", "seed", |change| {
+            for (id, state) in [("A-2", TaskState::Cancelled), ("A-5", TaskState::Completed)] {
+                let mut dep = task_fixture(state);
+                dep.task_id = id.into();
+                dep.owner_pane_id = None;
+                change.insert_task(&dep)?;
+            }
+            let specs = [
+                ("A-1", BlockingKind::Dependency, "waiting", Some("A-2")),
+                ("A-3", BlockingKind::ExternalError, "quota", None),
+                ("A-4", BlockingKind::Dependency, "waiting", Some("A-5")),
+            ];
+            for (id, kind, reason, dep_id) in specs {
+                let mut item = task_fixture(TaskState::Todo);
+                item.task_id = id.into();
+                let attempt = crate::tasks::rules::tests::attempt_fixture(&item);
+                item.owner_pane_id = None;
+                item.blocking = Some(Blocking {
+                    kind,
+                    reason: reason.into(),
+                    dependency_task_id: dep_id.map(Into::into),
+                    retry_count: (dep_id.is_none()).then_some(0),
+                });
+                change.insert_task(&item)?;
+                change.insert_attempt("workspace-1", id, &attempt)?;
+            }
+            change.schedule_task_retry("workspace-1", "A-3", 0)?;
+            let stale = attention(&task_fixture(TaskState::Todo), "pane-1", "now".into());
+            let stale = AttentionItem {
+                attention_id: attention_id("A-4"),
+                ..stale
+            };
+            soyeht_store::agents::save_attention(change, "workspace-1", &stale)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+        core.advance_task_blocking().unwrap();
+
+        let items = soyeht_store::agents::attention(&core.store, "workspace-1").unwrap();
+        let mut ids: Vec<_> = items.iter().map(|i| i.attention_id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, vec![attention_id("A-1"), attention_id("A-3")]);
+        assert!(items.iter().all(|i| i.pane_id == "pane-1"));
+
+        move_task_to_todo(&mut core, "A-2", "mv-reopen");
+        core.advance_task_blocking().unwrap();
+        let reopened = core.store.task("workspace-1", "A-1").unwrap().unwrap();
+        assert_eq!(reopened.phrase, "blocked: waiting for A-2");
+        let after = soyeht_store::agents::attention(&core.store, "workspace-1").unwrap();
+        let after_ids: Vec<_> = after.iter().map(|i| i.attention_id.as_str()).collect();
+        assert_eq!(after_ids, vec![attention_id("A-3")]);
         crate::test_paths::remove_after(core, directory);
     }
 }
