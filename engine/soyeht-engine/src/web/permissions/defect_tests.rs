@@ -565,3 +565,68 @@ async fn evaluate_presentation_escapes_controls_without_changing_script_and_boun
     assert_eq!(errors::kind(&err), ErrorKind::InvalidParams);
     crate::test_paths::remove_after(core, root);
 }
+
+#[tokio::test]
+async fn disconnected_or_closed_agent_does_not_run_approved_web_permission() {
+    let (mut core, host, mut host_rx, caller, _caller_rx, pane, root) = setup().await;
+    let eval = json!({"paneId": pane, "js": "1+1", "idempotencyKey": "gone-eval"});
+    queued(&mut core, &caller, request(80, method::WEB_EVALUATE, eval));
+    let pending = open_eval_request(&core, &pane);
+    core.disconnect(&caller).unwrap();
+    answer_permission(&mut core, &host, &pane, &pending.request_id, "allow", "a10");
+    assert!(core.web_waiters.is_empty());
+    assert!(is_silent(&mut host_rx).await);
+
+    // Even if the connection is still present, closing its bound agent pane stops resume.
+    let (second, mut second_rx) = connect_local(&mut core, "second-agent", json!([])).await;
+    bind_agent(&mut core, &second, &pane, &root);
+    queued(&mut core, &second, open_request(82, "gone-open"));
+    let opened = opened_pane(&core, &pane);
+    let probe = next_json(&mut host_rx).await;
+    signed_in(&mut core, &host, &probe["id"], &opened);
+    let open_req = core.store.open_web_permissions().unwrap().pop().unwrap();
+    core.panes.get_mut("agent-pane").unwrap().stored.closed = true;
+    answer_permission(
+        &mut core,
+        &host,
+        &opened,
+        &open_req.request_id,
+        "workspace",
+        "a11",
+    );
+    assert!(is_silent(&mut host_rx).await);
+    assert!(core.panes[&opened].stored.closed);
+    assert_eq!(next_json(&mut second_rx).await["id"], 82);
+    crate::test_paths::remove_after(core, root);
+}
+
+#[tokio::test]
+async fn remaining_caller_keeps_shared_web_command_when_other_caller_disconnects() {
+    let (mut core, host, mut host_rx, caller, _caller_rx, pane, root) = setup().await;
+    let (second, mut second_rx) = connect_local(&mut core, "same-agent", json!([])).await;
+    let actor = core.clients[&caller].actor.clone();
+    let scope = core.clients[&caller].scope.clone();
+    let second_client = core.clients.get_mut(&second).unwrap();
+    second_client.actor = actor;
+    second_client.scope = scope;
+
+    let raw = json!({"paneId": pane, "js": "2+2", "idempotencyKey": "shared-eval"});
+    queued(
+        &mut core,
+        &caller,
+        request(85, method::WEB_EVALUATE, raw.clone()),
+    );
+    queued(&mut core, &second, request(86, method::WEB_EVALUATE, raw));
+    let pending = open_eval_request(&core, &pane);
+    core.disconnect(&caller).unwrap();
+    assert_eq!(core.web_waiters.len(), 1);
+    assert_eq!(core.store.open_web_permissions().unwrap().len(), 1);
+
+    answer_permission(&mut core, &host, &pane, &pending.request_id, "allow", "a12");
+    let cmd = next_json(&mut host_rx).await;
+    host_answers(&mut core, &host, &cmd, json!({"value": "4"}));
+    let answered = next_json(&mut second_rx).await;
+    assert_eq!(answered["id"], 86);
+    assert_eq!(answered["result"]["value"], "4");
+    crate::test_paths::remove_after(core, root);
+}
