@@ -664,12 +664,14 @@ pub fn create_process(launch: &Launch<'_>) -> io::Result<(OwnedHandle, u32)> {
         ptr::from_ref(&job).cast(),
         size_of::<HANDLE>(),
     )?;
-    if let Some(console) = launch.console {
-        let guard = console
-            .0
-            .lock()
-            .map_err(|_| io::Error::other("console lock poisoned"))?;
-        let handle = guard.ok_or_else(|| io::Error::other("terminal is closed"))?;
+    // Held until the child is made: closing the console meanwhile would free what the list names.
+    let console = launch
+        .console
+        .map(|console| console.0.lock())
+        .transpose()
+        .map_err(|_| io::Error::other("console lock poisoned"))?;
+    if let Some(console) = &console {
+        let handle = console.ok_or_else(|| io::Error::other("terminal is closed"))?;
         attributes.set(
             PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
             handle as *const _,
