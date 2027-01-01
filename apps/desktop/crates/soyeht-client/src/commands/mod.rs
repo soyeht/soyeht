@@ -527,9 +527,7 @@ impl Command {
                 pane_id: pane_id.clone(),
             }),
             // The arrangement on screen goes back to the stored one, and the person is told.
-            Self::SetLayout { workspace_id, .. } => Some(Event::LayoutRejected {
-                workspace_id: workspace_id.clone(),
-            }),
+            Self::SetLayout { .. } => self.layout_answer(false),
             Self::FetchAvatarPackage(avatar) => Some(Event::AvatarPackage(PackageReport {
                 avatar_id: avatar.avatar_id.clone(),
                 outcome: PackageOutcome::Failed,
@@ -544,6 +542,17 @@ impl Command {
             }),
             _ => self.terminal_message_call(Some(error.to_string())),
         }
+    }
+
+    /// Whether the engine stored an arrangement of panes; none for any other command.
+    fn layout_answer(&self, stored: bool) -> Option<Event> {
+        let Self::SetLayout { workspace_id, .. } = self else {
+            return None;
+        };
+        Some(Event::LayoutAnswered {
+            workspace_id: workspace_id.clone(),
+            stored,
+        })
     }
 
     /// How the Paste or Dismiss of a terminal message ended; none for any other command.

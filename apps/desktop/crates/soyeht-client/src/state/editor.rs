@@ -14,6 +14,9 @@ impl State {
     pub(super) fn editor_event(&mut self, event: EditorEvent) -> Vec<Effect> {
         let mut effects = Vec::new();
         if let EditorEvent::Opened(opened) = &event {
+            if self.closed.contains(&opened.pane.pane_id) {
+                return Vec::new();
+            }
             // The file's pane may arrive before this answer, or after it.
             effects.extend(self.upsert_pane(opened.pane.clone()));
             effects.extend(self.focus_document(&opened.pane));

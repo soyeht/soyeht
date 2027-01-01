@@ -461,10 +461,10 @@ impl State {
             }
             event @ Event::TerminalMessageCall { .. } => self.terminal_message_call(event),
             Event::TranscriptFailed { pane_id } => self.transcript_failed(&pane_id),
-            Event::LayoutRejected { workspace_id } => {
-                self.restore_confirmed_layout(&workspace_id);
-                Vec::new()
-            }
+            Event::LayoutAnswered {
+                workspace_id,
+                stored,
+            } => self.layout_answered(&workspace_id, stored),
             Event::Usage(readings) => {
                 self.usage = readings;
                 Vec::new()

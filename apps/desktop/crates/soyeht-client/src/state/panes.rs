@@ -20,6 +20,7 @@ impl State {
             .collect();
         self.workspaces.retain(|w| w.workspace_id != workspace_id);
         self.pending.closing.remove(workspace_id);
+        self.pending.layouts.remove(workspace_id);
         self.confirmed_layouts.remove(workspace_id);
         self.layout_draft
             .take_if(|d| d.workspace_id == workspace_id);
@@ -139,7 +140,7 @@ impl State {
         }
     }
 
-    pub(super) fn upsert_workspace(&mut self, workspace: Workspace) -> Vec<Effect> {
+    pub(super) fn upsert_workspace(&mut self, mut workspace: Workspace) -> Vec<Effect> {
         self.check_layout(&workspace);
         self.confirm_layout(&workspace);
         match self
@@ -147,7 +148,13 @@ impl State {
             .iter_mut()
             .find(|known| known.workspace_id == workspace.workspace_id)
         {
-            Some(known) => *known = workspace,
+            Some(known) => {
+                // An arrangement sent after this one is on screen, and its answer comes.
+                if self.pending.layouts.contains_key(&workspace.workspace_id) {
+                    workspace.layout = known.layout.clone();
+                }
+                *known = workspace;
+            }
             None => self.workspaces.push(workspace),
         }
         if self.selected_workspace.is_none() {
