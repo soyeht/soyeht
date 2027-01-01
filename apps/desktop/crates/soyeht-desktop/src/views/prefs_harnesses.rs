@@ -165,9 +165,12 @@ impl Workbench {
             .get(&harness.id)
             .cloned();
         let (toggled, can_pick) = (harness.id.clone(), modes.is_some() || current.is_some());
+        if open && !can_pick {
+            self.prefs.mode_menu = None;
+        }
         let popup = (open && can_pick).then(|| {
             let default = menus::on_pick(
-                menus::choice(palette, "default", NO_MODE, current.is_none()),
+                menus::choice(palette, "agent-default", NO_MODE, current.is_none()),
                 cx,
                 {
                     let harness = harness.id.clone();
@@ -182,7 +185,7 @@ impl Workbench {
                     menus::on_pick(
                         menus::choice(
                             palette,
-                            &choice.value,
+                            &format!("mode-{}", choice.value),
                             choice.name.clone(),
                             current.as_deref() == Some(choice.value.as_str()),
                         ),
