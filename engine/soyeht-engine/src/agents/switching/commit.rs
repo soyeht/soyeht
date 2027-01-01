@@ -101,6 +101,8 @@ impl Core {
         candidate: &mut Candidate,
         first_turn: Option<FirstTurn>,
     ) -> Result<()> {
+        // What the old harness still asked is not answered to the new one.
+        crate::agents::reset::decide_open_requests(self, pane)?;
         let original = self.agent_state(pane)?;
         let checkpoint = errors::invariant(
             original.harness_switch.clone(),
@@ -424,4 +426,57 @@ fn retired_process(saved: &crate::model::StoredPane) -> Option<RetiredAgentProce
             instance_id,
             supervisor_id,
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{arm_switch, await_switch_result, candidate_with, events_named};
+    use super::*;
+    use crate::ports::StorePort;
+    use soyeht_store::agents::NativeRequest;
+
+    #[test]
+    fn committing_a_switch_settles_open_requests_of_the_previous_generation() {
+        let (mut core, directory) = crate::test_panes::core_with_agent(&[]);
+        let request = NativeRequest {
+            request_id: "switch-req".into(),
+            pane_id: "agent".into(),
+            generation: 1,
+            source_seq: 1,
+            native_id: json!(1),
+            method: "session/request_permission".into(),
+            params: json!({"title": "Allow"}),
+            public: json!({"requestId": "switch-req", "paneId": "agent", "expiresAt": "fixed"}),
+            expires_ms: 1_000,
+            result: None,
+        };
+        StorePort::mutate(&mut core.store, "test", "seed-req", "seed-req", |tx| {
+            soyeht_store::agents::receive(tx, &request)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+        arm_switch(&mut core, Instant::now() + SWITCH_TIMEOUT);
+        await_switch_result(&mut core);
+        let mut saved = core.panes["agent"].stored.clone();
+        saved.pane.generation = 2;
+        let mut state = core.agents.agent("agent").state.clone();
+        state.session_id = Some("candidate-session".into());
+        let mut candidate = candidate_with(saved, state, CandidatePhase::Opening);
+
+        core.commit_switch_candidate("agent", "Other", &mut candidate, None)
+            .unwrap();
+
+        assert!(core.store.agent_open_requests("agent").unwrap().is_empty());
+        assert!(
+            soyeht_store::agents::request(&core.store, "switch-req")
+                .unwrap()
+                .and_then(|row| row.result)
+                .is_some()
+        );
+        assert_eq!(
+            events_named(&mut core, event::PANE_PERMISSION_ANSWERED).len(),
+            1
+        );
+        crate::test_paths::remove_after(core, directory);
+    }
 }

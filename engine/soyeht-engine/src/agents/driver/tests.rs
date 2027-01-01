@@ -3,6 +3,50 @@ use crate::ports::testing::{FixedClock, MemoryStore};
 use soyeht_protocol::{HarnessLaunch, PromptOrigin};
 
 #[test]
+fn a_restart_after_a_sign_in_keeps_the_choices_and_ends_the_terminals_of_the_old_process() {
+    let (mut core, root) = crate::test_panes::core_with_agent(&[]);
+    let create = super::super::effects::receive(
+        "agent",
+        1,
+        1,
+        json!(1),
+        "terminal/create".into(),
+        json!({"sessionId": "session", "command": "echo"}),
+        core.now_ms(),
+    );
+    let saved = core.panes["agent"].stored.clone();
+    let mut state = core.agent_state("agent").unwrap();
+    state.session_id = Some("session".into());
+    state.options = soyeht_acp::config::Options::from_response(&json!({"configOptions": [{
+        "id": "model", "name": "Model", "category": "model", "type": "select",
+        "currentValue": "chosen", "options": [{"value": "chosen", "name": "Chosen"}]
+    }]}))
+    .unwrap();
+    let changes = Changes {
+        received: vec![create],
+        ..Changes::default()
+    };
+    core.commit_agent(saved, state, changes, None, json!({}))
+        .unwrap();
+    core.run_native_terminals("agent").unwrap();
+    let mut state = core.agent_state("agent").unwrap();
+    let terminal = state.terminals.values_mut().next().unwrap();
+    terminal.instance_id = Some("command".into());
+    terminal.supervisor_id = Some("supervisor".into());
+    core.replace_agent_state("agent", state).unwrap();
+
+    core.restart_after_probe("agent").unwrap();
+    let state = core.agent_state("agent").unwrap();
+    assert_eq!(state.options.values.len(), 1);
+    assert!(state.terminals.is_empty());
+    assert!(core.store.agent_open_requests("agent").unwrap().is_empty());
+    let mut retired = state.retired_processes.iter();
+    assert!(retired.any(|process| process.instance_id == "command"));
+
+    crate::test_paths::remove_after(core, root);
+}
+
+#[test]
 fn rejected_permission_is_visible_without_echoing_native_payload() {
     let mut state = super::super::state::State::new(
         HarnessLaunch {

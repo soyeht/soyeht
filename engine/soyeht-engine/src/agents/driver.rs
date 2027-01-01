@@ -460,6 +460,8 @@ impl Core {
     }
 
     pub(crate) fn restart_after_probe(&mut self, pane: &str) -> Result<()> {
+        // What the old process asked is not answered to the new one, nor run again for it.
+        super::reset::decide_open_requests(self, pane)?;
         let saved = self.pane(pane)?.stored.clone();
         let retire_instance = saved.instance_id.clone().zip(saved.supervisor_id.clone());
         let replaced = saved.instance_id;
@@ -473,8 +475,17 @@ impl Core {
         super::reset::next_process(&mut saved, self.pane(pane)?.screen.next_offset())?;
         state.client = Default::default();
         state.initialized = None;
-        state.options = Default::default();
+        // What the person chose stays, as in any other restart, until the new process names its own.
+        // (Those of an agent that had stopped were closed then.)
+        let idle = &self.agents.require(pane)?.idle;
+        let terminals = std::mem::take(&mut state.terminals).into_values();
+        state.retired_processes.extend(
+            terminals
+                .filter_map(|terminal| terminal.retirement())
+                .filter(|process| !idle.already_closed(&process.instance_id)),
+        );
         state.probe_session_id = None;
+        state.probe_options = Default::default();
         state.probe_started_ms = None;
         state.acknowledged_offset = 0;
         state.discard_until_newline = false;
