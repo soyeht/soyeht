@@ -252,8 +252,8 @@ impl EditorFile {
     /// asked for after the edits is not done.
     pub fn disconnected(&mut self) -> bool {
         self.offline = true;
-        // A search the person waits for cannot be answered on this connection.
-        if self.search.is_going() {
+        // A search with no answer yet cannot get one on this connection.
+        if self.search.pending().is_some() {
             self.search_held();
         }
         self.queue.stop();
