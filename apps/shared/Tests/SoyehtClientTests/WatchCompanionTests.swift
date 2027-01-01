@@ -88,6 +88,7 @@ let welcomeList = [
     state: WatchState? = nil, engine: WatchEngineStatus = .online,
     list: [WatchWorkspace] = welcomeList, memory: WatchTransientSelection = .init(),
     validateFace: (@Sendable (URL) throws -> Void)? = { _ in },
+    now: @escaping @MainActor () -> Int64 = { 1_000 },
     sleep: @escaping @Sendable (Int) async throws -> Void = { _ in
       try await Task.sleep(for: .seconds(3600))
     }
@@ -111,7 +112,7 @@ let welcomeList = [
       ?? WatchFaceInstaller(directory: folder)
     model = WatchCompanion(
       link: phone, player: speaker, installer: installer,
-      watchId: "watch-1", memory: memory, now: { 1_000 }, sleep: sleep)
+      watchId: "watch-1", memory: memory, now: now, sleep: sleep)
   }
 
   func eventually(_ condition: @MainActor () -> Bool) async throws {
@@ -455,7 +456,7 @@ func bundle(_ files: [WatchFaceFile]) throws -> (URL, String) {
 }
 
 /// What a beat of the keep-alive waits for: the test says when it comes.
-private actor Beats {
+actor Beats {
   private var waiting: CheckedContinuation<Void, Never>?
   func wait() async { await withCheckedContinuation { waiting = $0 } }
   func fire() {

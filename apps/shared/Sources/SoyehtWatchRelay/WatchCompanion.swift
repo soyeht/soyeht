@@ -76,6 +76,8 @@ public final class WatchCompanion {
   @ObservationIgnored private var version = ClientPolicy.watchVersion
   @ObservationIgnored private var outbound = WatchSequencer()
   @ObservationIgnored private var inbound = WatchInbound()
+  /// What the phone said in a session whose welcome has not arrived: applied after it.
+  @ObservationIgnored private var pendingInbound: [(WatchEnvelope, WatchMessage)] = []
   @ObservationIgnored private var queue = WatchPlaybackQueue()
   @ObservationIgnored private var assembler = WatchSpeechAssembler()
   @ObservationIgnored private var active = false
@@ -147,7 +149,7 @@ public final class WatchCompanion {
     stopPlayback()
     guard let session else { return }
     self.session = nil
-    inbound.end()
+    endInbound()
     if link.isReachable { fire(.bye, session: session) }
   }
 
@@ -157,9 +159,14 @@ public final class WatchCompanion {
     } else {
       connection = .phoneUnreachable
       session = nil
-      inbound.end()
+      endInbound()
       stopPlayback()
     }
+  }
+
+  private func endInbound() {
+    inbound.end()
+    pendingInbound = []
   }
 
   // MARK: The session
@@ -181,6 +188,7 @@ public final class WatchCompanion {
   private func hello() async -> Bool {
     let session = UUID().uuidString
     inbound.begin(session)
+    pendingInbound = []
     outbound = WatchSequencer()
     let hello = WatchHello(
       watchId: watchId, version: ClientPolicy.watchVersion,
@@ -188,7 +196,7 @@ public final class WatchCompanion {
       codecs: WatchCodec.supported)
     let answer = await exchange(.hello(hello), session: session)?.message
     guard active, link.isReachable, inbound.session == session else {
-      inbound.end()
+      endInbound()
       if answer == nil {
         connection = .phoneUnreachable
       } else if link.isReachable {
@@ -198,11 +206,13 @@ public final class WatchCompanion {
     }
     guard let reply = answer else {
       connection = .phoneUnreachable
-      inbound.end()
+      endInbound()
       return false
     }
     switch reply {
     case .welcome(let welcome):
+      let queued = pendingInbound
+      pendingInbound = []
       // A new session starts sentence numbering from 1 on both sides.
       resetPlayback()
       self.session = session
@@ -231,13 +241,14 @@ public final class WatchCompanion {
       welcome.state.map(apply(state:))
       if let reply = welcome.reply, reply.workspaceId == selected { replyText = reply.text }
       startKeepAlive()
+      for (envelope, message) in queued { applyInbound(envelope, message) }
     case .ack(let ack) where ack.code == WatchAck.Code.unsupportedVersion:
       let newest = ack.versions?.max() ?? 0
       connection = .versionMismatch(phoneIsOlder: newest < ClientPolicy.watchMinVersion)
-      inbound.end()
+      endInbound()
     default:
       connection = .phoneUnreachable
-      inbound.end()
+      endInbound()
     }
     return false
   }
@@ -331,6 +342,7 @@ public final class WatchCompanion {
     // tries again, with no loop of retries.
     if await command(.ping) == nil { connection = .phoneUnreachable }
     await confirmPick()
+    ensureFace()
   }
 
   // MARK: What the phone says
@@ -357,7 +369,16 @@ public final class WatchCompanion {
     } catch {
       return reply(.ack(.refused(WatchAck.Code.malformed)), to: envelope)
     }
-    guard inbound.admit(envelope, message) else { return reply(.ack(.accepted), to: envelope) }
+    if session == nil, envelope.session == inbound.session {
+      pendingInbound.append((envelope, message))
+      return reply(.ack(.accepted), to: envelope)
+    }
+    applyInbound(envelope, message)
+    return reply(.ack(.accepted), to: envelope)
+  }
+
+  private func applyInbound(_ envelope: WatchEnvelope, _ message: WatchMessage) {
+    guard inbound.admit(envelope, message) else { return }
     switch message {
     case .workspaces(let list):
       engine = list.engine
@@ -371,7 +392,6 @@ public final class WatchCompanion {
     case .speechStop(let stop): silence(upTo: stop.upTo)
     default: break
     }
-    return reply(.ack(.accepted), to: envelope)
   }
 
   private func reply(_ message: WatchMessage, to envelope: WatchEnvelope) -> WatchEnvelope? {
@@ -553,7 +573,7 @@ public final class WatchCompanion {
     }
     // Answered, or no longer open: either way the question is closed on the watch.
     if result.ok || result.code == WatchAck.Code.unknownRequest {
-      self.ask = nil
+      if self.ask?.requestId == ask.requestId { self.ask = nil }
     } else if result.code == WatchAck.Code.engineOffline {
       engine = .offline
     }
@@ -688,9 +708,15 @@ public final class WatchCompanion {
       faceAvatarId = nil
     }
     let waited = now() - (requestedFaces[faceId] ?? -Int64(ClientPolicy.watchIdleMs))
-    guard session != nil, waited >= Int64(ClientPolicy.watchIdleMs) else { return }
+    guard session != nil, faceNotice == nil, waited >= Int64(ClientPolicy.watchIdleMs) else {
+      return
+    }
     requestedFaces[faceId] = now()
-    Task { _ = await command(.faceRequest(WatchFaceRequest(faceId: faceId))) }
+    Task {
+      let answer = await command(.faceRequest(WatchFaceRequest(faceId: faceId)))?.message
+      if case .ack(let ack)? = answer, ack.ok { return }
+      requestedFaces[faceId] = nil
+    }
   }
 
   /// Asks the phone for the selected workspace's face again after a failure.

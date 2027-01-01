@@ -33,16 +33,24 @@ import os
   #expect(changes == 2 && watch.model.speakingText == nil)
 }
 
-@MainActor @Test func leavingOrLosingReachWhileHelloIsInFlightClosesTheSession() async throws {
-  let watch = Companion()
+/// The watch app opens, and the phone's answer to its greeting waits for the caller.
+@MainActor private func helloHeld(_ watch: Companion) async throws -> CheckedContinuation<
+  Void, Never
+> {
   var held: CheckedContinuation<Void, Never>?
   watch.phone.beforeAnswering = { message in
     if case .hello = message { await withCheckedContinuation { held = $0 } }
   }
   watch.model.becameActive()
   try await watch.eventually { held != nil }
+  return try #require(held)
+}
+
+@MainActor @Test func leavingOrLosingReachWhileHelloIsInFlightClosesTheSession() async throws {
+  let watch = Companion()
+  let hello = try await helloHeld(watch)
   watch.model.becameInactive()
-  held?.resume()
+  hello.resume()
   try await watch.eventually { watch.phone.sent.contains(.bye) }
   #expect(watch.model.connection != .ready)
   try await sayAudio(watch, n: 1)
@@ -182,4 +190,78 @@ import os
   watch.phone.isReachable = false
   await watch.model.answer("o1")
   #expect(watch.model.connection == .phoneUnreachable && watch.model.ask == ask)
+}
+
+@MainActor @Test func answeringAPermissionDoesNotClearANewerOneArrivingBeforeAck() async throws {
+  let watch = Companion()
+  try await watch.start()
+  _ = try await askOnTheWatch(watch)
+  let ask2 = WatchPermissionAsk(
+    requestId: "r2", title: "Next?", detail: "",
+    options: [WatchPermissionOption(optionId: "o1", kind: "allow_once", name: "Yes")])
+  var held: CheckedContinuation<Void, Never>?
+  watch.phone.beforeAnswering = { message in
+    if case .permissionAnswer = message { await withCheckedContinuation { held = $0 } }
+  }
+  let answering = Task { await watch.model.answer("o1") }
+  try await watch.eventually { held != nil }
+  try await watch.phone.say(.state(WatchState(workspaceId: "w1", working: true, ask: ask2)))
+  #expect(watch.model.ask == ask2)
+  held?.resume()
+  await answering.value
+  #expect(watch.model.ask == ask2)
+}
+
+@MainActor @Test func sessionEventsArrivingBeforeWelcomeAreNotLostOrOverwritten() async throws {
+  let watch = Companion()
+  watch.phone.answer = { message in
+    if case .hello = message {
+      return .welcome(
+        WatchWelcome(
+          version: 1, codec: "wav", engine: .online, workspaces: welcomeList, selected: "w1",
+          state: WatchState(workspaceId: "w1", working: false),
+          reply: WatchReply(
+            workspaceId: "w1", replyId: "r0", text: "Older", clipped: false, final: true)))
+    }
+    return .ack(.accepted)
+  }
+  let hello = try await helloHeld(watch)
+  try await watch.phone.say(.state(WatchState(workspaceId: "w1", working: true)))
+  try await watch.phone.say(
+    .reply(WatchReply(workspaceId: "w1", replyId: "r1", text: "Newer", clipped: false, final: true))
+  )
+  try await sayAudio(watch, n: 1)
+  try await watch.phone.say(
+    .sentence(WatchSentence(workspaceId: "w1", replyId: "r1", n: 2, text: "Silent.", speech: nil)))
+  hello.resume()
+  try await watch.eventually { watch.model.connection == .ready && watch.phone.played == [1, 2] }
+  #expect(watch.model.working && watch.model.replyText == "Newer")
+  #expect(watch.speaker.heard.count == 1)
+}
+
+@MainActor @Test func failedFaceRequestOrDroppedTransferRetriesOnBeat() async throws {
+  let faceId = String(repeating: "a", count: 64)
+  let list = [
+    WatchWorkspace(
+      workspaceId: "w1", name: "Reading", avatarId: "a1", faceId: faceId, faceBytes: 20)
+  ]
+  var clock: Int64 = 1_000
+  let beats = Beats()
+  let watch = Companion(list: list, now: { clock }, sleep: { _ in await beats.wait() })
+  let usual = watch.phone.answer
+  var requests = 0
+  watch.phone.answer = { message in
+    if case .faceRequest = message {
+      requests += 1
+      return requests == 1 ? .ack(.refused(WatchAck.Code.noFace)) : .ack(.accepted)
+    }
+    return usual(message)
+  }
+  try await watch.start()
+  try await watch.eventually { requests == 1 }
+  await beats.fire()
+  try await watch.eventually { requests == 2 }
+  clock += Int64(ClientPolicy.watchIdleMs)
+  await beats.fire()
+  try await watch.eventually { requests == 3 }
 }
