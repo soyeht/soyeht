@@ -108,7 +108,7 @@ struct PhonePaneBoardView: View {
       let focus = board.reconciledFocus(focusedPaneId, preferred: client.selectedPaneId)
       if focus != focusedPaneId { focusedPaneId = focus }
     }
-    .onChange(of: shown) { if let shown { shownTab = shown } }
+    .onChange(of: shown, initial: true) { _, shown in if let shown { shownTab = shown } }
     .task(id: HydrationKey(revision: client.connectionRevision, paneIds: board.paneIds)) {
       await client.hydratePresentedAgentPanes(client.presentedAgents(in: board.paneIds))
     }
