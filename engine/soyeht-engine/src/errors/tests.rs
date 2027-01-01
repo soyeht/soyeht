@@ -104,6 +104,60 @@ fn agent_poll_scope_uses_the_failing_boundary_instead_of_a_public_kind_allow_lis
 }
 
 #[test]
+fn what_the_supervisor_refuses_one_agent_does_not_keep_the_others_waiting() {
+    use soyeht_protocol::PaneState;
+    use soyeht_ptyd::wire::{Request, Response};
+    use std::sync::{Arc, Mutex};
+
+    let (mut core, directory) = crate::test_panes::core_with_workspace("workspace");
+    for pane in ["agent-a", "agent-b"] {
+        crate::test_panes::insert_agent_pane(&mut core, &directory, pane, "workspace");
+        let saved = &mut core.panes.get_mut(pane).unwrap().stored;
+        saved.instance_id = Some(pane.into());
+        saved.supervisor_id = Some("answering".into());
+    }
+    // The refusal there is now, if any, and the agents that were asked about.
+    let refusal = Arc::new(Mutex::new(Some("too_many_open_files")));
+    let asked = Arc::new(Mutex::new(std::collections::BTreeSet::new()));
+    let (now, log) = (Arc::clone(&refusal), Arc::clone(&asked));
+    core.link_supervisor(Box::new(crate::test_panes::Answering(
+        move |request| match request {
+            Request::Drain {
+                instance_id,
+                from_seq,
+            } => {
+                log.lock().unwrap().insert(instance_id.clone());
+                match *now.lock().unwrap() {
+                    Some(kind) if instance_id == "agent-a" => Err(soyeht_ptyd::Error::Remote {
+                        kind: kind.into(),
+                        message: "refused".into(),
+                    }),
+                    _ => Ok(crate::test_panes::quiet_read(from_seq)),
+                }
+            }
+            _ => Ok(Response::Ok),
+        },
+    )));
+    let mut round = |kind: Option<&'static str>| {
+        *refusal.lock().unwrap() = kind;
+        asked.lock().unwrap().clear();
+        let ended = core.drain_panes().is_ok();
+        assert_ne!(
+            core.pane("agent-a").unwrap().stored.pane.state,
+            PaneState::Dead
+        );
+        (ended, asked.lock().unwrap().len())
+    };
+    // The round fails, so it is logged and tried again, but only after both were served.
+    assert_eq!(round(Some("too_many_open_files")), (false, 2));
+    // A newer engine has the supervisor: nothing more is asked.
+    assert_eq!(round(Some("stale_engine_generation")), (false, 1));
+    // (The quiet agent rests, so how many are asked is not the point here.)
+    assert!(round(None).0);
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
 fn a_failure_logs_its_kind_and_an_io_error_its_io_kind_never_its_text() {
     use soyeht_platform::log::Failure as _;
     let missing = Error::Io(io::Error::new(io::ErrorKind::NotFound, "/private/path"));

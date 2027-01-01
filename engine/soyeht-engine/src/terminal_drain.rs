@@ -349,7 +349,8 @@ impl Core {
     }
 
     /// Moves new terminal and agent output from the supervisor into each
-    /// pane's screen. This is the terminal path.
+    /// pane's screen. This is the terminal path. What the supervisor refuses about one pane fails
+    /// the round once the others were served.
     pub(crate) fn drain_panes(&mut self) -> Result<()> {
         self.sweep_watch();
         let ids: Vec<_> = self
@@ -358,6 +359,7 @@ impl Core {
             .filter(|(_, p)| !p.stored.closed && p.stored.instance_id.is_some())
             .map(|(id, _)| id.clone())
             .collect();
+        let mut round = Ok(());
         for id in ids {
             // Its output waits in the supervisor until the capture it belongs to is restored.
             if self.capture_restore_pending(&id) {
@@ -367,14 +369,18 @@ impl Core {
             if self.polling_woken() && !self.agents.has(&id) && !self.pane_marked(&id) {
                 continue;
             }
-            if self.agents.has(&id) {
+            let drained = if self.agents.has(&id) {
                 let polled = self.poll_agent(&id);
-                self.settle_agent_poll(&id, polled)?;
-                continue;
+                self.settle_agent_poll(&id, polled)
+            } else {
+                self.drain_terminal(&id)
+            };
+            match drained {
+                Err(error) if errors::supervisor_refused_a_pane(&error) => round = Err(error),
+                other => other?,
             }
-            self.drain_terminal(&id)?;
         }
-        Ok(())
+        round
     }
 }
 

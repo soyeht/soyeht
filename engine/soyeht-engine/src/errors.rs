@@ -382,6 +382,16 @@ pub fn supervisor_link_lost(error: &Error) -> bool {
     )
 }
 
+/// Whether the supervisor refused something about one pane, over a link that works and that this
+/// engine still holds: what it refuses an older engine, it refuses for every pane.
+pub fn supervisor_refused_a_pane(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Supervisor(soyeht_ptyd::Error::Remote { kind, .. })
+            if kind != wire_kind::STALE_ENGINE_GENERATION
+    )
+}
+
 pub fn missing_supervisor_instance(error: &Error) -> bool {
     matches!(
         error,
