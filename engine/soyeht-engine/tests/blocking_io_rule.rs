@@ -597,7 +597,7 @@ const FOLDER_WALKS: &[(&str, usize, &str)] = &[
     (
         "soyeht-engine/src/editor/project_files.rs",
         1,
-        "offload: file.search; accepted under the lock with a replacement",
+        "offload: file.search",
     ),
     (
         "soyeht-engine/src/editor/project_paths.rs",

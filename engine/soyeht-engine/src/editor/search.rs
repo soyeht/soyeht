@@ -2,7 +2,6 @@ use super::persistence::{next_revision, stored_version};
 use super::project_reader::ProjectReader;
 use crate::{
     core::Core,
-    disk_walk::{Accepted, accept},
     dispatch::Outcome,
     errors::{self, Result},
     model,
@@ -20,6 +19,7 @@ use soyeht_store::editor::{
     EditorFile, ProjectReplacement, ProjectReplacementItem, StoredFileVersion, document,
 };
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -28,24 +28,26 @@ use uuid::Uuid;
 /// A search walks and reads the whole project, off the Core lock.
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(60);
 
-struct ReplacementPlan {
-    journal: ProjectReplacement,
-    files: Vec<EditorFile>,
+struct PlannedFile {
+    project: super::ProjectFile,
+    disk: String,
+    before_hash: String,
+    after_hash: String,
+    replaced: u32,
+    matches: Vec<FileSearchMatch>,
 }
 
 impl Core {
-    /// A plain search walks and reads the project off the Core lock (ADR
-    /// 0079); a replacement plans and writes under it.
+    /// A search walks and reads the project off the Core lock (ADR 0079); a
+    /// replacement plans off the lock and verifies and writes under it.
     pub fn file_search(&mut self, connection: &str, params: &Value) -> Result<Outcome> {
         let request: FileSearchParams = serde_json::from_value(params.clone())
             .map_err(|_| errors::invalid("Invalid file search parameters"))?;
-        if request.replacement.is_some() {
-            return self
-                .replace_project(connection, params, request)
-                .map(Outcome::Reply);
-        }
         let root = PathBuf::from(model::workspace(&self.store, &request.workspace_id)?.path);
         let reader = self.editor.project_reader(&request.workspace_id);
+        if request.replacement.is_some() {
+            return self.replace_project(connection, params, (request, reader, root));
+        }
         let connection = connection.to_owned();
         let params = params.clone();
         Ok(Outcome::Offload(
@@ -79,8 +81,8 @@ impl Core {
         &mut self,
         connection: &str,
         params: &Value,
-        request: FileSearchParams,
-    ) -> Result<Value> {
+        (request, reader, root): (FileSearchParams, ProjectReader, PathBuf),
+    ) -> Result<Outcome> {
         if request
             .scope
             .as_ref()
@@ -91,34 +93,102 @@ impl Core {
             ));
         }
         if let Some(result) = self.repeated_mutation(connection, method::FILE_SEARCH, params)? {
-            return Ok(result);
+            return Ok(Outcome::Reply(result));
         }
         let identity = self.replacement_identity(connection, params, &request)?;
-        let journal = match self
+        if let Some(result) = self.resume_replacement(connection, params, &request, &identity)? {
+            return Ok(Outcome::Reply(result));
+        }
+        // One at a time in a workspace: another would plan from files this one is about to write.
+        let key = format!("editor.replace:{}", request.workspace_id);
+        if self.background.is_held(&key) {
+            return Err(errors::stale_version(
+                "Another replacement is running in this project; try again when it has ended",
+            ));
+        }
+        let author = self.file_author(connection)?;
+        self.background.hold(&key, SEARCH_TIMEOUT * 2);
+        let (connection, params) = (connection.to_owned(), params.clone());
+        Ok(Outcome::Offload(
+            Offload::new(
+                "File search timed out",
+                SEARCH_TIMEOUT,
+                move || {
+                    let scan = scan_replacement(&request, &reader, &root)?;
+                    Ok((request, scan))
+                },
+                move |core, result| {
+                    core.background.release(&key);
+                    let (request, scan) = result?;
+                    core.commit_replacement(&connection, &params, &request, identity, author, scan)
+                        .map(Outcome::Reply)
+                },
+            )
+            .concurrent(),
+        ))
+    }
+
+    fn resume_replacement(
+        &mut self,
+        connection: &str,
+        params: &Value,
+        request: &FileSearchParams,
+        identity: &(String, String),
+    ) -> Result<Option<Value>> {
+        let Some(journal) = self
             .store
             .file_replacement(&identity.0, &request.idempotency_key)
             .map_err(errors::storage)?
-        {
-            Some(journal) => {
-                if journal.fingerprint != identity.1 {
-                    return Err(errors::idempotency_conflict(
-                        "Idempotency key belongs to another replacement",
-                    ));
-                }
-                journal
-            }
-            None => {
-                let author = self.file_author(connection)?;
-                let plan = self.plan_replacement(&request, identity, author)?;
-                self.abandon_stale_replacements(&request.workspace_id)?;
-                if plan.journal.items.is_empty() {
-                    return self.finish_empty_replacement(connection, params, plan.journal.matches);
-                }
-                self.store
-                    .begin_file_replacement(&plan.journal, &plan.files)
-                    .map_err(errors::storage)?
-            }
+        else {
+            return Ok(None);
         };
+        if journal.fingerprint != identity.1 {
+            return Err(errors::idempotency_conflict(
+                "Idempotency key belongs to another replacement",
+            ));
+        }
+        self.apply_replacement_items(&journal)?;
+        self.finish_replacement(connection, params, &journal)
+            .map(Some)
+    }
+
+    fn commit_replacement(
+        &mut self,
+        connection: &str,
+        params: &Value,
+        request: &FileSearchParams,
+        identity: (String, String),
+        author: FileAuthor,
+        (planned, listed): (Vec<PlannedFile>, HashSet<String>),
+    ) -> Result<Value> {
+        model::workspace(&self.store, &request.workspace_id)?;
+        self.refuse_dirty_open_match(request, &listed)?;
+        let (files, items, matches) = self.verify_planned_replacement(request, planned)?;
+        self.abandon_stale_replacements(&request.workspace_id)?;
+        if items.is_empty() {
+            return self.finish_empty_replacement(connection, params, matches);
+        }
+        let total_replaced = u32::try_from(matches.len())
+            .map_err(|_| errors::internal("Replacement count exceeds the protocol"))?;
+        let journal = ProjectReplacement {
+            operation_id: Uuid::new_v4().to_string(),
+            scope: identity.0,
+            idempotency_key: request.idempotency_key.clone(),
+            fingerprint: identity.1,
+            workspace_id: request.workspace_id.clone(),
+            query: request.query.clone(),
+            replacement: request.replacement.clone().unwrap_or_default(),
+            case_sensitive: request.case_sensitive,
+            author,
+            matches,
+            total_replaced,
+            created_ms: self.now_ms(),
+            items,
+        };
+        let journal = self
+            .store
+            .begin_file_replacement(&journal, &files)
+            .map_err(errors::storage)?;
         self.apply_replacement_items(&journal)?;
         self.finish_replacement(connection, params, &journal)
     }
@@ -148,154 +218,85 @@ impl Core {
         Ok(())
     }
 
-    fn plan_replacement(
+    fn refuse_dirty_open_match(
         &self,
         request: &FileSearchParams,
-        identity: (String, String),
-        author: FileAuthor,
-    ) -> Result<ReplacementPlan> {
-        let workspace = model::workspace(&self.store, &request.workspace_id)?;
-        let project = accept(Accepted::Replacement, || {
-            self.editor.project_files(Path::new(&workspace.path))
-        })?;
+        listed: &HashSet<String>,
+    ) -> Result<()> {
         let matcher = soyeht_editor::ContentMatcher::new(&request.query, request.case_sensitive)?;
-        let replacement = request
-            .replacement
-            .as_deref()
-            .ok_or_else(|| errors::internal("Replacement request lost its replacement"))?;
-        let limit = search_limit(request);
-        let mut files = Vec::new();
-        let mut items = Vec::new();
-        let mut matches = Vec::new();
-        for project_file in project {
-            let remaining = limit.saturating_sub(matches.len());
-            self.plan_replacement_file(
-                request,
-                &matcher,
-                replacement,
-                &project_file,
-                (limit, remaining),
-                (&mut files, &mut items, &mut matches),
-            )?;
+        for file in self.editor.open_files() {
+            if file.workspace_id == request.workspace_id
+                && listed.contains(&file.relative_path)
+                && (file.draft_text.is_some() || file.conflict_text.is_some())
+                && !matcher
+                    .search(
+                        file.draft_text.as_deref().unwrap_or(&file.disk_text),
+                        None,
+                        1,
+                    )?
+                    .matches
+                    .is_empty()
+            {
+                return Err(errors::stale_version(
+                    "Project replacement includes a dirty file",
+                ));
+            }
         }
-        let total_replaced = u32::try_from(matches.len())
-            .map_err(|_| errors::internal("Replacement count exceeds the protocol"))?;
-        let journal = ProjectReplacement {
-            operation_id: Uuid::new_v4().to_string(),
-            scope: identity.0,
-            idempotency_key: request.idempotency_key.clone(),
-            fingerprint: identity.1,
-            workspace_id: request.workspace_id.clone(),
-            query: request.query.clone(),
-            replacement: replacement.into(),
-            case_sensitive: request.case_sensitive,
-            author,
-            matches,
-            total_replaced,
-            created_ms: self.now_ms(),
-            items,
-        };
-        Ok(ReplacementPlan { journal, files })
+        Ok(())
     }
 
-    fn plan_replacement_file(
+    fn verify_planned_replacement(
         &self,
         request: &FileSearchParams,
-        matcher: &soyeht_editor::ContentMatcher,
-        replacement: &str,
-        project: &super::ProjectFile,
-        (limit, remaining): (usize, usize),
-        outputs: (
-            &mut Vec<EditorFile>,
-            &mut Vec<ProjectReplacementItem>,
-            &mut Vec<FileSearchMatch>,
-        ),
-    ) -> Result<()> {
-        let Some(disk) = self.editor.project_disk_text(project)? else {
-            return Ok(());
-        };
-        let probe = remaining.saturating_add(1);
-        let stored = self
-            .store
-            .editor_file_for_path(&request.workspace_id, &project.relative)
-            .map_err(errors::storage)?;
-        let dirty_match = if let Some(file) = &stored
-            && (file.draft_text.is_some() || file.conflict_text.is_some())
-        {
-            !matcher
-                .search(
-                    file.draft_text.as_deref().unwrap_or(&file.disk_text),
-                    None,
-                    probe,
-                )?
-                .matches
-                .is_empty()
-        } else {
-            false
-        };
-        let found = matcher.search(&disk, Some(replacement), probe)?;
-        let Some(after) = found.replacement else {
-            return Err(errors::internal(
-                "Replacement search produced no replacement",
-            ));
-        };
-        if found.replaced == 0 {
-            if dirty_match {
+        planned: Vec<PlannedFile>,
+    ) -> Result<(
+        Vec<EditorFile>,
+        Vec<ProjectReplacementItem>,
+        Vec<FileSearchMatch>,
+    )> {
+        let (mut files, mut items, mut matches) = (Vec::new(), Vec::new(), Vec::new());
+        for entry in planned {
+            let stored = self
+                .store
+                .editor_file_for_path(&request.workspace_id, &entry.project.relative)
+                .map_err(errors::storage)?;
+            if stored
+                .as_ref()
+                .is_some_and(|f| f.draft_text.is_some() || f.conflict_text.is_some())
+            {
                 return Err(errors::stale_version(
                     "Project replacement includes a dirty file",
                 ));
             }
-            return Ok(());
-        }
-        let exceeded = found.replaced > remaining
-            || (found.replaced == remaining
-                && matcher.byte_matches(&disk).nth(remaining).is_some());
-        if exceeded {
-            return Err(errors::invalid(format!(
-                "Project replacement found more than {limit} matches; narrow the search and try again"
-            )));
-        }
-        if after == disk {
-            return Ok(());
-        }
-        if let Some(file) = &stored {
-            let dirty = file.draft_text.is_some() || file.conflict_text.is_some();
-            if dirty {
-                return Err(errors::stale_version(
-                    "Project replacement includes a dirty file",
-                ));
-            }
-            if self.editor.is_open(&file.file_id) && file.disk_text != disk {
+            let open_stale = stored
+                .as_ref()
+                .is_some_and(|f| self.editor.is_open(&f.file_id) && f.disk_text != entry.disk);
+            if open_stale
+                || self.editor.project_disk_text(&entry.project)?.as_deref()
+                    != Some(entry.disk.as_str())
+            {
                 return Err(errors::stale_version(
                     "Project replacement includes a file changed on disk",
                 ));
             }
+            let ordinal = u32::try_from(items.len())
+                .map_err(|_| errors::internal("Replacement file count exceeds the protocol"))?;
+            let file = stored.unwrap_or_else(|| {
+                detached_file(request, &entry.project, entry.disk.into(), self.now_ms())
+            });
+            matches.extend(entry.matches);
+            items.push(ProjectReplacementItem {
+                ordinal,
+                file_id: file.file_id.clone(),
+                relative_path: entry.project.relative,
+                before_hash: entry.before_hash,
+                after_hash: entry.after_hash,
+                replaced: entry.replaced,
+                applied: false,
+            });
+            files.push(file);
         }
-        let ordinal = u32::try_from(outputs.1.len())
-            .map_err(|_| errors::internal("Replacement file count exceeds the protocol"))?;
-        let replaced = u32::try_from(found.replaced)
-            .map_err(|_| errors::internal("Replacement count exceeds the protocol"))?;
-        let file = stored
-            .unwrap_or_else(|| detached_file(request, project, disk.clone().into(), self.now_ms()));
-        outputs
-            .2
-            .extend(found.matches.into_iter().map(|found| FileSearchMatch {
-                workspace_id: request.workspace_id.clone(),
-                path: project.relative.clone(),
-                range: found.range,
-                preview: found.preview,
-            }));
-        outputs.1.push(ProjectReplacementItem {
-            ordinal,
-            file_id: file.file_id.clone(),
-            relative_path: project.relative.clone(),
-            before_hash: content_hash(&disk),
-            after_hash: content_hash(&after),
-            replaced,
-            applied: false,
-        });
-        outputs.0.push(file);
-        Ok(())
+        Ok((files, items, matches))
     }
 
     fn apply_replacement_items(&mut self, journal: &ProjectReplacement) -> Result<()> {
@@ -512,6 +513,73 @@ fn replacement_stopped(error: errors::Error, changed: &[&str]) -> errors::Error 
     }
 }
 
+fn scan_replacement(
+    request: &FileSearchParams,
+    reader: &ProjectReader,
+    root: &Path,
+) -> Result<(Vec<PlannedFile>, HashSet<String>)> {
+    let project = reader.project_files(root)?;
+    let listed: HashSet<String> = project.iter().map(|file| file.relative.clone()).collect();
+    let matcher = soyeht_editor::ContentMatcher::new(&request.query, request.case_sensitive)?;
+    let replacement = request
+        .replacement
+        .as_deref()
+        .ok_or_else(|| errors::internal("Replacement request lost its replacement"))?;
+    let limit = search_limit(request);
+    let mut total = 0usize;
+    let mut planned = Vec::new();
+    for project_file in project {
+        let Some(disk) = reader.disk_text(&project_file)? else {
+            continue;
+        };
+        let remaining = limit.saturating_sub(total);
+        let probe = remaining.saturating_add(1);
+        let found = matcher.search(&disk, Some(replacement), probe)?;
+        let Some(after) = found.replacement else {
+            return Err(errors::internal(
+                "Replacement search produced no replacement",
+            ));
+        };
+        if found.replaced == 0 {
+            continue;
+        }
+        let exceeded = found.replaced > remaining
+            || (found.replaced == remaining
+                && matcher.byte_matches(&disk).nth(remaining).is_some());
+        if exceeded {
+            return Err(errors::invalid(format!(
+                "Project replacement found more than {limit} matches; \
+                 narrow the search and try again"
+            )));
+        }
+        if after == disk {
+            continue;
+        }
+        let replaced = u32::try_from(found.replaced)
+            .map_err(|_| errors::internal("Replacement count exceeds the protocol"))?;
+        let matches: Vec<FileSearchMatch> = found
+            .matches
+            .into_iter()
+            .map(|found| FileSearchMatch {
+                workspace_id: request.workspace_id.clone(),
+                path: project_file.relative.clone(),
+                range: found.range,
+                preview: found.preview,
+            })
+            .collect();
+        total = total.saturating_add(matches.len());
+        planned.push(PlannedFile {
+            before_hash: content_hash(&disk),
+            after_hash: content_hash(&after),
+            project: project_file,
+            disk,
+            replaced,
+            matches,
+        });
+    }
+    Ok((planned, listed))
+}
+
 fn search_project_content(
     request: &FileSearchParams,
     reader: &ProjectReader,
@@ -598,10 +666,23 @@ fn search_project_paths(
 #[cfg(test)]
 mod tests {
     use super::super::test_fixture::EditorFixture;
-    use serde_json::json;
-    use soyeht_protocol::{ErrorKind, limits::EDITOR_SEARCH_RESULTS};
+    use super::scan_replacement;
+    use crate::dispatch::Outcome;
+    use serde_json::{Value, json};
+    use soyeht_protocol::{ErrorKind, FileSearchParams, limits::EDITOR_SEARCH_RESULTS};
     use std::fs;
     use uuid::Uuid;
+
+    fn replace_params(workspace_id: &str, replacement: &str, case_sensitive: bool) -> Value {
+        json!({
+            "workspaceId": workspace_id,
+            "query": "foo",
+            "replacement": replacement,
+            "caseSensitive": case_sensitive,
+            "limit": EDITOR_SEARCH_RESULTS,
+            "idempotencyKey": Uuid::new_v4().to_string(),
+        })
+    }
 
     #[tokio::test]
     async fn project_replacement_refuses_single_file_exceeding_max_search_results() {
@@ -616,25 +697,102 @@ mod tests {
             let refused = fixture
                 .try_call(
                     "file.search",
-                    json!({
-                        "workspaceId": workspace_id,
-                        "query": "foo",
-                        "replacement": replacement,
-                        "caseSensitive": case_sensitive,
-                        "limit": EDITOR_SEARCH_RESULTS,
-                        "idempotencyKey": Uuid::new_v4().to_string(),
-                    }),
+                    replace_params(&workspace_id, replacement, case_sensitive),
                 )
                 .unwrap_err();
             assert_eq!(crate::errors::kind(&refused), ErrorKind::InvalidParams);
-            assert_eq!(
-                fs::read_to_string(fixture.project().join("many.rs")).unwrap(),
-                original
-            );
+            assert_eq!(read(&fixture, "many.rs"), original);
             assert_eq!(
                 fixture.core.editor.stored(&file_id).unwrap().disk_text,
                 original
             );
         }
+    }
+
+    fn read(fixture: &EditorFixture, name: &str) -> String {
+        fs::read_to_string(fixture.project().join(name)).unwrap()
+    }
+
+    fn commit_err_after(
+        fixture: &mut EditorFixture,
+        connection: &str,
+        change: impl FnOnce(&mut EditorFixture),
+    ) -> ErrorKind {
+        let params = replace_params(&fixture.workspace_id, "bar", true);
+        let request: FileSearchParams = serde_json::from_value(params.clone()).unwrap();
+        let identity = fixture
+            .core
+            .replacement_identity(connection, &params, &request)
+            .unwrap();
+        let author = fixture.core.file_author(connection).unwrap();
+        let reader = fixture.core.editor.project_reader(&fixture.workspace_id);
+        let planned = scan_replacement(&request, &reader, &fixture.project()).unwrap();
+        change(fixture);
+        let err = fixture
+            .core
+            .commit_replacement(connection, &params, &request, identity, author, planned)
+            .unwrap_err();
+        crate::errors::kind(&err)
+    }
+
+    #[tokio::test]
+    async fn project_replacement_offloads_planning_and_applies_matches() {
+        let mut fixture = EditorFixture::new(&[
+            (".gitignore", "ignored.rs\n"),
+            ("a.rs", "foo\n"),
+            ("b.rs", "baz\n"),
+            ("ignored.rs", "baz\n"),
+        ])
+        .await;
+        fs::create_dir_all(fixture.project().join(".git")).unwrap();
+        let opened = fixture.open("ignored.rs", false);
+        let ignored_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
+        let ignored = fixture.core.editor.stored_mut(&ignored_id).unwrap();
+        ignored.draft_text = Some("foo draft\n".into());
+        let connection = fixture.core.clients.keys().next().unwrap().clone();
+        let params = replace_params(&fixture.workspace_id, "bar", true);
+        let req = json!({"jsonrpc": "2.0", "id": 1, "method": "file.search", "params": params});
+        let Outcome::Offload(offload) = fixture.core.dispatch(&connection, req).unwrap() else {
+            panic!("project replacement must offload planning");
+        };
+        let second = json!({"jsonrpc": "2.0", "id": 2, "method": "file.search",
+            "params": replace_params(&fixture.workspace_id, "qux", true)});
+        let Err(refused) = fixture.core.dispatch(&connection, second) else {
+            panic!("a second replacement must wait for the first");
+        };
+        assert_eq!(crate::errors::kind(&refused), ErrorKind::StaleVersion);
+        let Outcome::Reply(reply) = offload.run_inline(&mut fixture.core).unwrap() else {
+            panic!("offloaded replacement must finish with a reply");
+        };
+        assert_eq!(reply["replaced"], 1);
+        assert_eq!(read(&fixture, "a.rs"), "bar\n");
+        assert_eq!(read(&fixture, "b.rs"), "baz\n");
+        assert_eq!(read(&fixture, "ignored.rs"), "baz\n");
+        let stored = fixture.core.editor.stored(&ignored_id).unwrap();
+        assert_eq!(stored.draft_text.as_deref(), Some("foo draft\n"));
+    }
+
+    #[tokio::test]
+    async fn project_replacement_refuses_file_changed_after_offloaded_plan() {
+        let mut fixture = EditorFixture::new(&[("a.rs", "foo\n"), ("b.rs", "foo\n")]).await;
+        let connection = fixture.core.clients.keys().next().unwrap().clone();
+
+        let kind = commit_err_after(&mut fixture, &connection, |f| {
+            fs::write(f.project().join("b.rs"), "edited\n").unwrap();
+        });
+        assert_eq!(kind, ErrorKind::StaleVersion);
+        assert_eq!(read(&fixture, "a.rs"), "foo\n");
+        assert_eq!(read(&fixture, "b.rs"), "edited\n");
+
+        let mut file_id = String::new();
+        let kind = commit_err_after(&mut fixture, &connection, |f| {
+            let opened = f.open("a.rs", false);
+            file_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
+            f.core.editor.stored_mut(&file_id).unwrap().draft_text = Some("foo draft\n".into());
+        });
+        assert_eq!(kind, ErrorKind::StaleVersion);
+        assert_eq!(read(&fixture, "a.rs"), "foo\n");
+        let stored = fixture.core.editor.stored(&file_id).unwrap();
+        assert_eq!(stored.draft_text.as_deref(), Some("foo draft\n"));
     }
 }
