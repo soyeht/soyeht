@@ -54,6 +54,12 @@ public enum MoveMachineFailure: Error, Sendable {
     if case .remote(let error) = self { return error.data.kind == .not_found }
     return false
   }
+
+  /// Whether the engine rejected the request parameters (for example, a part after `received`).
+  var isInvalidParams: Bool {
+    if case .remote(let error) = self { return error.data.kind == .invalid_params }
+    return false
+  }
 }
 
 /// One engine, as the client holds it: a connection that answers requests, and the durable
