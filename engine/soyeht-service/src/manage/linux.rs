@@ -74,7 +74,11 @@ impl<C: Commands> Manager<'_, C> {
     }
 
     pub(super) fn systemd_stop(&self, component: Component) -> Result<()> {
-        if !self.file(component).is_file() {
+        // A unit can still run after its file was deleted. With no file, a manager that does not
+        // answer has nothing of ours to stop.
+        if !self.file(component).is_file()
+            && !matches!(self.systemd_says("is-active", component), Ok(true))
+        {
             return Ok(());
         }
         self.systemd_do("systemctl stop", &["stop", self.name(component)])
