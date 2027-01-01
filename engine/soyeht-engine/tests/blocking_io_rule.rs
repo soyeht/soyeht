@@ -278,7 +278,7 @@ const SUPERVISOR_WAITS: &[(&str, usize, &str)] = &[
     ),
     (
         "soyeht-engine/src/supervisor_handle.rs",
-        5,
+        4,
         "the handle itself, start_input, the follow-up job",
     ),
     (
