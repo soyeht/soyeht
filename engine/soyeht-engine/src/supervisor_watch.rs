@@ -266,11 +266,14 @@ impl Watch {
             }
             inner.last_sweep = Some(Instant::now());
             let live: BTreeSet<&str> = instances.collect();
-            // What belongs to a process that is gone goes with it.
-            inner.marks.retain(|id, _| live.contains(id.as_str()));
-            inner.repeats.retain(|id, _| live.contains(id.as_str()));
-            inner.paced.retain(|id, _| live.contains(id.as_str()));
-            inner.last_notice.retain(|id, _| live.contains(id.as_str()));
+            // What belongs to a process that is gone goes with it, unless its notice is fresh.
+            inner
+                .last_notice
+                .retain(|id, at| live.contains(id.as_str()) || at.elapsed() < SWEEP);
+            let keep = |id: &str| live.contains(id) || inner.last_notice.contains_key(id);
+            inner.marks.retain(|id, _| keep(id));
+            inner.repeats.retain(|id, _| keep(id));
+            inner.paced.retain(|id, _| keep(id));
             inner.read_through.retain(|id| live.contains(id.as_str()));
             for instance_id in live {
                 inner.marks.entry(instance_id.to_owned()).or_insert(Mark {
@@ -744,6 +747,19 @@ mod tests {
         });
         watch.note_read("p", &read(7, 7, false, true));
         assert_eq!(watch.missed(), 0);
+    }
+
+    #[test]
+    fn a_sweep_keeps_a_fresh_notice_before_adoption_and_drops_stale_ones() {
+        let watch = Watch::default();
+        watch.pretend_active();
+        watch.pretend_notice("new", 5);
+        watch.pretend_notice("gone", 5);
+        watch
+            .shared
+            .with(|i| i.last_notice.insert("gone".into(), Instant::now() - SWEEP));
+        assert!(watch.sweep(["live"].into_iter()));
+        assert!(watch.is_marked("new") && !watch.is_marked("gone"));
     }
 
     #[test]

@@ -98,7 +98,8 @@ pub(crate) fn told_by_hooks(core: &Core, pane: &Pane) -> bool {
 pub(crate) fn release(core: &mut Core, pane_id: &str) {
     let Some(log) = core
         .terminal_harnesses
-        .get(pane_id)
+        .remove(pane_id)
+        .as_ref()
         .and_then(TerminalHarnessSession::own_file)
         .map(Path::to_path_buf)
     else {
@@ -389,6 +390,17 @@ mod tests {
         assert_eq!(decoded.spawn.argv, session.spawn.argv);
         assert_eq!(decoded.harness, session.harness);
         assert!(decoded.hook_binding.matches(session.hook_binding.expose()));
+    }
+
+    #[test]
+    fn releasing_a_closed_pane_removes_its_terminal_harness_session() {
+        let (mut core, root) = crate::test_panes::core_with_workspace("workspace");
+        let id = "pane-1";
+        core.terminal_harnesses
+            .insert(id.into(), TerminalHarnessSession::for_test("inst", 1, "s"));
+        release(&mut core, id);
+        assert!(!core.terminal_harnesses.contains_key(id));
+        crate::test_paths::remove_after(core, root);
     }
 
     #[test]
