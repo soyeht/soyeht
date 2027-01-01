@@ -1,3 +1,4 @@
+import Foundation
 import SoyehtProtocol
 import Testing
 
@@ -50,7 +51,7 @@ import Testing
     let ids = Set(gone.compactMap(\.string))
     try reconnect(
       client, panes: client.panes.filter { !ids.contains($0.paneId) },
-      engineFocus: step["engineFocus"].string)
+      engineFocus: step["engineFocus"].string.map { ClientFocus(paneId: $0) })
   } else if let paneId = step["focus"].string {
     if client.pane(paneId)?.mode == .editor {
       client.activateEditorTab(paneId)
@@ -80,7 +81,7 @@ import Testing
 /// The engine's answer to a new connection, which lists these.
 @MainActor private func reconnect(
   _ client: EngineClient, workspaces: [Workspace]? = nil, panes: [Pane],
-  engineFocus: String? = nil
+  engineFocus: ClientFocus? = nil
 ) throws {
   let workspaces = workspaces ?? client.workspaces
   let sections: [(SnapshotSection, JsonValue)] = [
@@ -101,7 +102,7 @@ import Testing
     .encoded(
       StateSnapshotResult(
         snapshotId: "s", cursor: "1", parts: UInt32(sections.count),
-        focus: engineFocus.map { ClientFocus(paneId: $0) })))
+        focus: engineFocus)))
 }
 
 /// The value under `key`, or `nil` when the step does not say. A `null` says there is none.
@@ -136,6 +137,11 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
 
 @MainActor private func twoWorkspaces() -> EngineClient {
   let client = EngineClient(socket: "/tmp/workspace-return.sock")
+  addTwoWorkspaces(to: client)
+  return client
+}
+
+@MainActor private func addTwoWorkspaces(to client: EngineClient) {
   for id in ["a", "b", "empty"] {
     client.upsertWorkspace(
       Workspace(workspaceId: id, name: id, path: "/repo", layout: .object([:])))
@@ -145,7 +151,39 @@ private func said(_ step: JsonValue, _ key: String) -> JsonValue? {
   ] {
     client.acceptPane(PaneLayoutFixture.pane(id, workspace: workspace, mode: mode))
   }
-  return client
+}
+
+/// The engine names the workspace alone when the one in front has no pane.
+@MainActor @Test func aFirstConnectionOpensOnTheEmptyWorkspaceInFront() throws {
+  let held = twoWorkspaces()
+  let client = EngineClient(socket: "/tmp/workspace-return.sock")
+
+  try reconnect(
+    client, workspaces: held.workspaces, panes: held.panes,
+    engineFocus: ClientFocus(workspaceId: "empty"))
+
+  #expect(client.shownWorkspaceId == "empty")
+  #expect(client.selectedPaneId == nil)
+}
+
+/// A phone drops its lists with the connection, and may fail to connect more than once.
+@MainActor @Test func aPhoneWhoseWorkspaceWasClosedWhileAwayGoesToItsNeighbour() throws {
+  let client = EngineClient(
+    credential: DeviceCredential(
+      engineId: "engine", deviceId: "device",
+      address: try #require(URL(string: "ws://100.64.0.1:8291")), token: "token",
+      key: Data(repeating: 0, count: 32), engineKey: Data(repeating: 1, count: 32)))
+  addTwoWorkspaces(to: client)
+  let held = (workspaces: client.workspaces, panes: client.panes)
+  client.selectWorkspace("b")
+  client.disconnect()
+  client.disconnect()
+
+  try reconnect(
+    client, workspaces: held.workspaces.filter { $0.workspaceId != "b" },
+    panes: held.panes.filter { $0.workspaceId != "b" })
+
+  #expect(client.shownWorkspaceId == "empty")
 }
 
 /// One record holds both: the pane left, and the agent page context goes to while the person is
