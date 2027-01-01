@@ -211,7 +211,8 @@ enum Phase {
     Closed,
     Asking,
     /// Waiting for typed text to be sent or asked about before `soyeht` starts.
-    Waiting,
+    /// The number is of the press that waits: one that was cancelled starts nothing.
+    Waiting(u64),
     Working,
     /// `soyeht` refused or did not run: nothing was changed.
     NotStarted,
@@ -230,6 +231,8 @@ pub struct Uninstall {
     delete_projects: bool,
     /// Why `soyeht` did not start the uninstall, in its words, when it said.
     reason: Option<String>,
+    /// The number of the last press; it goes on when the sheet opens again.
+    next_ticket: u64,
 }
 
 impl Uninstall {
@@ -246,6 +249,7 @@ impl Uninstall {
             projects: None,
             delete_projects: false,
             reason: None,
+            next_ticket: 0,
         }
     }
 
@@ -269,12 +273,12 @@ impl Uninstall {
     }
 
     pub fn waiting(&self) -> bool {
-        self.phase == Phase::Waiting
+        matches!(self.phase, Phase::Waiting(_))
     }
 
     /// True once an answer was pressed, while waiting to start or running `soyeht`.
     pub fn busy(&self) -> bool {
-        matches!(self.phase, Phase::Waiting | Phase::Working)
+        matches!(self.phase, Phase::Waiting(_) | Phase::Working)
     }
 
     /// The person asked: the installer's uninstaller to open, or nothing when the window asks
@@ -283,8 +287,10 @@ impl Uninstall {
         match &self.way {
             Way::Installer(uninstaller) => return Some(uninstaller.clone()),
             Way::Ask { .. } if self.phase == Phase::Closed => {
-                *self = Self::of(self.way.clone());
                 self.phase = Phase::Asking;
+                self.projects = None;
+                self.delete_projects = false;
+                self.reason = None;
             }
             Way::Ask { .. } | Way::Unavailable => {}
         }
@@ -322,32 +328,31 @@ impl Uninstall {
         self.projects.is_some() && self.delete_projects
     }
 
-    /// Locks the sheet while typed text is sent first: false when nothing can be answered.
-    pub fn wait(&mut self) -> bool {
+    /// Locks the sheet while typed text is sent first: `None` when nothing can be answered.
+    pub fn wait(&mut self) -> Option<u64> {
         if !matches!(
             self.phase,
             Phase::Asking | Phase::NotStarted | Phase::OtherWindow(_)
         ) {
-            return false;
+            return None;
         }
-        self.phase = Phase::Waiting;
+        self.next_ticket = self.next_ticket.wrapping_add(1);
+        let ticket = self.next_ticket;
+        self.phase = Phase::Waiting(ticket);
         self.reason = None;
-        true
+        Some(ticket)
     }
 
     /// Ends the wait without starting, so the person can answer or change the box again.
     pub fn stop_waiting(&mut self) {
-        if self.phase == Phase::Waiting {
+        if matches!(self.phase, Phase::Waiting(_)) {
             self.phase = Phase::Asking;
         }
     }
 
     /// Takes an answer: false means do nothing.
-    pub fn begin(&mut self) -> bool {
-        if !matches!(
-            self.phase,
-            Phase::Asking | Phase::Waiting | Phase::NotStarted | Phase::OtherWindow(_)
-        ) {
+    pub fn begin(&mut self, ticket: u64) -> bool {
+        if self.phase != Phase::Waiting(ticket) {
             return false;
         }
         self.phase = Phase::Working;
@@ -383,7 +388,7 @@ impl Uninstall {
     pub fn message(&self) -> Option<(Cow<'static, str>, bool)> {
         match self.phase {
             Phase::Closed | Phase::Asking => None,
-            Phase::Waiting | Phase::Working => Some((UNINSTALL_WORKING.into(), false)),
+            Phase::Waiting(_) | Phase::Working => Some((UNINSTALL_WORKING.into(), false)),
             Phase::NotStarted | Phase::NoUninstaller => Some((
                 self.reason
                     .as_ref()
@@ -529,18 +534,26 @@ mod tests {
         let mut uninstall = Uninstall::of(Way::Ask {
             afterwards: Some(UNINSTALL_PACKAGE_NOTE),
         });
-        assert!(!uninstall.begin(), "nothing was asked");
+        assert!(
+            uninstall.wait().is_none() && !uninstall.begin(0),
+            "nothing was asked"
+        );
         assert_eq!(uninstall.ask(), None);
         assert!(uninstall.shown() && uninstall.message().is_none());
         assert_eq!(uninstall.afterwards(), Some(UNINSTALL_PACKAGE_NOTE));
-        assert!(uninstall.begin());
-        assert!(!uninstall.begin());
+        let ticket = uninstall.wait().unwrap();
+        assert!(uninstall.wait().is_none());
+        assert!(!uninstall.begin(ticket + 1));
+        assert!(uninstall.begin(ticket));
+        assert!(!uninstall.begin(ticket));
         uninstall.cancel();
         assert!(uninstall.working(), "an uninstall under way is not closed");
         assert_eq!(uninstall.message(), Some((UNINSTALL_WORKING.into(), false)));
         // What the question says after `refusal`, from where the last one left it.
         let mut said = |refusal: Refusal| {
-            uninstall.begin();
+            if let Some(ticket) = uninstall.wait() {
+                assert!(uninstall.begin(ticket));
+            }
             uninstall.refused(&refusal);
             uninstall.message().unwrap()
         };
@@ -560,6 +573,16 @@ mod tests {
         assert_eq!(said(Refusal::Failed(Failure::Unavailable)), not_started);
         uninstall.cancel();
         assert!(!uninstall.shown());
+        uninstall.ask();
+        let stale = uninstall.wait().unwrap();
+        uninstall.cancel();
+        uninstall.ask();
+        assert!(!uninstall.begin(stale));
+        let fresh = uninstall.wait().unwrap();
+        assert_ne!(stale, fresh);
+        assert!(!uninstall.begin(stale));
+        uninstall.stop_waiting();
+        assert!(!uninstall.begin(fresh));
     }
 
     #[test]
@@ -596,7 +619,7 @@ mod tests {
         uninstall.uninstaller_not_opened();
         assert!(uninstall.shown() && !uninstall.asks());
         assert!(uninstall.message().is_some_and(|(_, problem)| problem));
-        assert!(!uninstall.begin());
+        assert!(uninstall.wait().is_none() && !uninstall.begin(1));
         assert!(uninstall.ask().is_some(), "it can be tried again");
         uninstall.cancel();
         assert!(!uninstall.shown());

@@ -79,12 +79,12 @@ pub(crate) fn answer_with(
     start: impl FnOnce(bool, bool) -> Result<(), Refusal> + Send + 'static,
     cx: &mut Context<Workbench>,
 ) {
-    if !workbench.uninstall.wait() {
+    let Some(ticket) = workbench.uninstall.wait() else {
         return;
-    }
+    };
     let started = quit::before(workbench, cx, move |workbench, cx| {
         // The sheet was closed while the text was on its way.
-        if !workbench.uninstall.begin() {
+        if !workbench.uninstall.begin(ticket) {
             quit::stays(workbench);
             return;
         }
