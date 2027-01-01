@@ -2,11 +2,11 @@ use super::{
     ExecutorIdentity, apply_update, events, new_task, ports::TaskStorePort, validate_dependencies,
     validate_executor, worktree::PROMPT_COMMENTS,
 };
+use crate::agents::{
+    preparation::prepare_harness,
+    registry::{self, PreparedHarness},
+};
 use crate::{
-    agents::{
-        preparation::prepare_harness,
-        registry::{self, PreparedHarness},
-    },
     core::Core,
     dispatch::Outcome,
     errors::{self, Result},
