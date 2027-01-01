@@ -108,6 +108,43 @@ fn closing_a_pipe_process_ends_the_children_it_started() {
     wait_until_ended(instance.pid);
 }
 
+fn exited_adapter_with_child(
+    daemon: &Daemon,
+    client: &mut soyeht_ptyd::client::Client,
+    marker_name: &str,
+) -> (Instance, u32) {
+    let (mut config, _) = adapter_with_child(daemon);
+    let marker = daemon.directory.join(marker_name);
+    config.argv[4] = config.argv[4]
+        .replace("child.pid", marker_name)
+        .replace("Start-Sleep 300", "exit 0");
+    let instance = spawn(client, config);
+    let child = wait_for_pid(&marker);
+    assert_eq!(exit_code(client, &instance), Some(0));
+    assert!(is_running(child));
+    (instance, child)
+}
+
+#[test]
+fn close_and_kill_end_surviving_children_after_the_main_process_exits() {
+    let (daemon, mut client) = Daemon::start();
+    let (for_close, child_a) = exited_adapter_with_child(&daemon, &mut client, "child-a.pid");
+    close(&mut client, &for_close);
+    assert!(!is_running(child_a));
+
+    let (for_kill, child_b) = exited_adapter_with_child(&daemon, &mut client, "child-b.pid");
+    assert!(matches!(
+        client
+            .request(Request::Kill {
+                instance_id: for_kill.instance_id.clone()
+            })
+            .unwrap(),
+        Response::Ok
+    ));
+    assert!(!is_running(child_b));
+    close(&mut client, &for_kill);
+}
+
 #[test]
 fn closing_many_processes_in_one_request_ends_them_and_what_they_started() {
     let (daemon, mut client) = Daemon::start();

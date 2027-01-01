@@ -171,7 +171,7 @@ pub fn run(
     let state = Arc::new(Mutex::new(State::new(directory.to_owned(), registry)));
     log::event("ptyd.ready", &[("version", &VERSION.to_string())]);
     loop {
-        let stream = listener.accept()?;
+        let stream = accept_next(|| listener.accept(), thread::sleep);
         // The socket's mode and directory keep other users out; this does not depend on them.
         if let Some(reason) = refusal_reason(peer_is_same_user(&stream)) {
             log::event("ptyd.connection_refused", &[("reason", reason)]);
@@ -189,6 +189,22 @@ pub fn run(
 /// The connections that ended with an error. A client can open one after another, so they are
 /// counted and not logged one by one.
 static CONNECTION_FAILURES: Repeats = Repeats::new("ptyd.connection_failed");
+
+/// How long the accept loop pauses after an error (such as `EMFILE`) so it neither exits nor spins.
+const ACCEPT_FAILURE_PAUSE: Duration = Duration::from_millis(50);
+
+/// Waits for the next connection, pausing after any accept error instead of ending the supervisor.
+fn accept_next<T>(mut accept: impl FnMut() -> io::Result<T>, mut pause: impl FnMut(Duration)) -> T {
+    loop {
+        match accept() {
+            Ok(stream) => return stream,
+            Err(error) => {
+                CONNECTION_FAILURES.failure(&error);
+                pause(ACCEPT_FAILURE_PAUSE);
+            }
+        }
+    }
+}
 
 /// The `reason` of `ptyd.connection_refused` for a peer that runs as another user. These are log
 /// reasons, not wire kinds (`wire_kind` is what `Response::Error` carries).
@@ -445,7 +461,7 @@ fn execute_kill(state: &State, instance_id: &str) -> Result<Response> {
         return Ok(error(wire_kind::NOT_FOUND, "process not found"));
     };
     let mut child = lock(&live.child, "child")?;
-    if child.try_wait()?.is_none() {
+    if !child.gone()? {
         child.end(reach(live));
     }
     // Keep the live output and registry entry until Close. ACP kill stops a
@@ -652,7 +668,7 @@ fn start_readers(mut reader: Output, live: Arc<Live>, shared: Arc<Mutex<State>>,
                     };
                     // Published after the status, under the lock a `List` takes, so a reader
                     // that sees the process exited also finds its exit status.
-                    let durable = record_exit(&mut state, &key, code);
+                    let durable = record_exit(&mut state, &key, &live.instance_id, code);
                     live.mark_exited();
                     if durable && state.registry.save(&state.directory).is_err() {
                         log::event("ptyd.registry_write_failed", &[]);
@@ -735,5 +751,24 @@ mod tests {
         );
         assert!(path.exists());
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn a_failing_accept_pauses_and_keeps_serving() {
+        let mut remaining = 2;
+        let mut pauses = Vec::new();
+        let stream = accept_next(
+            || {
+                if remaining > 0 {
+                    remaining -= 1;
+                    Err(io::Error::from(io::ErrorKind::Other))
+                } else {
+                    Ok(42)
+                }
+            },
+            |duration| pauses.push(duration),
+        );
+        assert_eq!(stream, 42);
+        assert_eq!(pauses, vec![ACCEPT_FAILURE_PAUSE, ACCEPT_FAILURE_PAUSE]);
     }
 }

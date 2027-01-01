@@ -146,9 +146,9 @@ fn end_all(lives: Vec<Arc<Live>>) -> Result<()> {
         .collect();
     let mut running: Vec<(&mut Child, Reach)> = Vec::new();
     for (guard, live) in &mut guards {
-        match guard.try_wait() {
-            Ok(Some(_)) => {}
-            Ok(None) => running.push((&mut **guard, reach(live))),
+        match guard.gone() {
+            Ok(true) => {}
+            Ok(false) => running.push((&mut **guard, reach(live))),
             Err(error) => {
                 failure.get_or_insert(error.into());
             }
@@ -167,11 +167,12 @@ fn end_all(lives: Vec<Arc<Live>>) -> Result<()> {
 /// a closed process is not listed and a restart marks every process closed, so its status is
 /// not worth a durable write of the whole registry under the state lock, which closing many
 /// processes would repeat for each (ADR 0171).
-pub(super) fn record_exit(state: &mut State, key: &str, code: i32) -> bool {
+pub(super) fn record_exit(state: &mut State, key: &str, instance_id: &str, code: i32) -> bool {
     state
         .registry
         .instances
         .get_mut(key)
+        .filter(|instance| instance.instance_id == instance_id)
         .is_some_and(|instance| {
             instance.exit_code = Some(code);
             !instance.closed
@@ -227,6 +228,17 @@ mod tests {
         assert_eq!(held[0].strong_count(), 1, "though it is still held");
         drop(reading);
         assert!(waiting.join().unwrap());
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn an_exited_process_does_not_overwrite_a_newer_instance_under_the_same_key() {
+        let (mut state, directory) = state_with_one_process(File::open("/dev/null").unwrap(), None);
+        assert!(!record_exit(&mut state, "key", "previous", 9));
+        assert_eq!(state.registry.instances["key"].exit_code, None);
+        assert!(record_exit(&mut state, "key", "one", 7));
+        assert_eq!(state.registry.instances["key"].exit_code, Some(7));
+        end_all(mark_closed(&mut state, &["one".to_owned()])).unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
 }
