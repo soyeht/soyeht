@@ -44,7 +44,7 @@ fn a_device_name_is_the_maker_and_model_cut_to_what_the_engine_takes() {
 }
 
 /// Access for an engine that nothing listens for: the engine keeps trying to connect.
-const UNREACHABLE: &str = r#"{"engine_id":"6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b",
+pub(super) const UNREACHABLE: &str = r#"{"engine_id":"6f1e2d3c-4b5a-4978-8a6b-5c4d3e2f1a0b",
     "device_id":"0c9b6a52-1b2f-4f6e-9d3a-7a1e5f4b8c10","address":"127.0.0.1:1","token":"t",
     "key":"BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=",
     "engine_key":"0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc="}"#;
@@ -370,7 +370,7 @@ fn permission_requested(request_id: &str) -> Event {
 }
 
 /// The connection of a computer with one agent pane, "a", in `state`.
-fn one_agent(state: &str) -> Event {
+pub(super) fn one_agent(state: &str) -> Event {
     let workspace = serde_json::json!({
         "workspaceId": "w", "name": "w", "path": "/work", "layout": {}
     });
@@ -381,7 +381,7 @@ fn one_agent(state: &str) -> Event {
     })
 }
 
-fn ask_permission(core: &Core, request_id: &str) {
+pub(super) fn ask_permission(core: &Core, request_id: &str) {
     let mut replica = lock(&core.replica);
     replica.take(one_agent("waiting_for_you"));
     replica.take(permission_requested(request_id));
@@ -591,8 +591,12 @@ fn resets() -> [Event; 2] {
 }
 
 fn agent_core() -> Arc<Core> {
-    let core = Core::new(Arc::new(Silent));
-    let (engine, _inbox) = Engine::start(PathBuf::from("no-engine.sock"));
+    agent_core_with(Arc::new(Silent)).0
+}
+
+pub(super) fn agent_core_with(listener: Arc<dyn Listener>) -> (Arc<Core>, impl std::any::Any) {
+    let core = Core::new(listener);
+    let (engine, inbox) = Engine::start(PathBuf::from("no-engine.sock"));
     *lock(&core.engine) = Some(Arc::new(engine));
     let mut replica = lock(&core.replica);
     replica.take(one_agent("idle"));
@@ -604,7 +608,7 @@ fn agent_core() -> Arc<Core> {
         None,
     ));
     drop(replica);
-    core
+    (core, inbox)
 }
 
 fn switch_event(name: EventName, to: &str) -> Event {
@@ -618,7 +622,7 @@ fn switch_event(name: EventName, to: &str) -> Event {
     }
 }
 
-fn config_event(name: EventName, config_id: &str) -> Event {
+pub(super) fn config_event(name: EventName, config_id: &str) -> Event {
     Event::Notification {
         name,
         params: serde_json::json!({
