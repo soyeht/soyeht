@@ -728,11 +728,8 @@ extension EngineClient {
   func upsertEditor(
     _ told: FileDocument, update: (inout EditorFileView) -> Void = { _ in }
   ) {
-    var file = told
-    var view = editorFiles[file.fileId] ?? EditorFileView(file: file)
-    if file.predates(view.file) {
-      (file.diskRevision, file.conflicted) = (view.file.diskRevision, view.file.conflicted)
-    }
+    var view = editorFiles[told.fileId] ?? EditorFileView(file: told)
+    let file = told.keepingDisk(of: view.file)
     if view.diagnosticRevision != file.revision {
       view.diagnostics = []
       view.diagnosticRevision = nil

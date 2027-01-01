@@ -19,6 +19,14 @@ extension FileDocument {
     revisionPredates(diskRevision, held.diskRevision)
       || (conflicted && !held.conflicted && diskRevision == held.diskRevision)
   }
+
+  /// This document, with what `held` knows of the disk when that is newer.
+  func keepingDisk(of held: FileDocument) -> FileDocument {
+    guard predates(held) else { return self }
+    var file = self
+    (file.diskRevision, file.conflicted) = (held.diskRevision, held.conflicted)
+    return file
+  }
 }
 
 extension WritingDocument {
