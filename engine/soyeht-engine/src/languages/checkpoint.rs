@@ -16,6 +16,9 @@ pub(super) fn payload(server: &Server) -> Result<Value> {
     if serde_json::to_vec(&payload).map_err(failed)?.len() > limits::JSON_BYTES {
         payload["decoder"] = serde_json::to_value(Decoder::default()).map_err(failed)?;
         payload["diagnostics"] = json!({});
+        if let Some(requests) = payload["requests"].as_object_mut() {
+            requests.retain(|context, _| !server.completed.contains_key(context));
+        }
         payload["completed"] = json!(BTreeMap::<String, Completed>::new());
         payload["completed_order"] = json!([]);
         payload["cut"] = json!(true);

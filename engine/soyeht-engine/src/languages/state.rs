@@ -195,6 +195,7 @@ impl Server {
         self.request_sent_ms.clear();
         self.cut = false;
         self.skipped.succeed();
+        self.drop_completed(|_| true);
         self.forget_writes();
         if let Some(reason) = self.refusal() {
             self.state = LspState::Restricted;
@@ -219,6 +220,25 @@ impl Server {
             self.request_sent_ms.remove(context);
         }
         dropped
+    }
+
+    /// Forgets the kept answers whose query `stale` picks, and says whether there were any.
+    pub(super) fn drop_completed(&mut self, stale: impl Fn(&Query) -> bool) -> bool {
+        let before = self.completed.len();
+        let requests = &mut self.requests;
+        self.completed.retain(|context, _| {
+            let keep = requests.get(context).is_some_and(|query| !stale(query));
+            if !keep {
+                requests.remove(context);
+            }
+            keep
+        });
+        if self.completed.len() == before {
+            return false;
+        }
+        self.completed_order
+            .retain(|context| self.completed.contains_key(context));
+        true
     }
 
     pub(super) fn note_request_sent(&mut self, context: &str, now_ms: i64) {
@@ -359,6 +379,7 @@ impl Server {
             .retain(|context| self.completed.contains_key(context));
         if changed {
             self.forget_diagnostics(file_id);
+            self.drop_completed(|query| is_cross_file(query.kind));
         }
         stale
     }
@@ -472,6 +493,11 @@ impl Server {
             }
         }
     }
+}
+
+/// Whether the answer tells places in other files, which a change there makes wrong.
+pub(super) fn is_cross_file(kind: RequestKind) -> bool {
+    matches!(kind, RequestKind::Definition | RequestKind::References)
 }
 
 fn required_position(query: &Query) -> Result<PositionValue> {

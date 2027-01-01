@@ -236,4 +236,11 @@ fn a_long_message_that_has_come_in_part_does_not_stop_the_server_from_being_stor
     server.accept(end).unwrap();
     assert!(server.completed(SYMBOLS).unwrap().error.is_none());
     assert!(!server.cut);
+
+    // Cutting an oversized checkpoint also strips completed queries from `requests`, so they do
+    // not turn into pending work after a restart.
+    let cut_completed = stored(server);
+    assert!(cut_completed.cut);
+    assert!(cut_completed.query(SYMBOLS).is_none());
+    assert!(!cut_completed.has_pending_work());
 }
