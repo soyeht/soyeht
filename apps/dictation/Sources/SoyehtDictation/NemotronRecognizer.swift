@@ -84,11 +84,13 @@ import SoyehtClient
     do {
       var lastText = ""
       for try await chunk in samples {
+        guard !Task.isCancelled else { return }
         if let text = try await push(chunk), !Task.isCancelled {
           lastText = text
           onEvent(.partial(text))
         }
       }
+      guard !Task.isCancelled else { return }
       let closed = try await finalize()
       if !Task.isCancelled { onEvent(.final(closed ?? lastText)) }
     } catch {

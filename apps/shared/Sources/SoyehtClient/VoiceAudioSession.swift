@@ -205,11 +205,15 @@ import SoyehtVoice
   }
 
   private func observe(_ names: [Notification.Name]) {
+    let mine = opens
     observers = names.map { name in
       NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) {
         [weak self] note in
         guard let reason = Self.failure(of: note) else { return }
-        Task { @MainActor in self?.fail(reason) }
+        Task { @MainActor in
+          guard let self, self.opens == mine else { return }
+          self.fail(reason)
+        }
       }
     }
   }

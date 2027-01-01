@@ -172,22 +172,22 @@ func theSpeakerAlonePlaysAndItsPositionAdvancesWithNoAudioEngine() async throws 
 
 @MainActor @Test(.systemAudio)
 func anInterruptionOfTheAudioEndsTheSpeechAndTellsTheLoop() async throws {
-  // The audio session's notifications are iOS's: this one stands in for them.
   let interruption = Notification.Name("test.audio.interruption")
-  let player = FakeSpeechPlayer()
+  let (player, told) = (FakeSpeechPlayer(), Tally())
   let session = Bench(player, speakerNotifications: [interruption]).session
-  var told: [String] = []
-  session.onFailure = { told.append($0) }
+  session.onFailure = { _ in told.add() }
   try session.startPlayback()
+  NotificationCenter.default.post(name: interruption, object: nil)
+  try session.startPlayback()
+  await mainActorRuns()
+  try #require(told.count == 0)
   let speaking = Speaking(on: session)
   try await waitUntil { speaking.started == 1 }
   player.moveTo(0.5)
   NotificationCenter.default.post(name: interruption, object: nil)
-  // The player is paused by the system and tells its delegate nothing: the speech still ends.
   try await speaking.outcome()
-  #expect(told.count == 1)
   try await waitUntil { !player.isPlaying }
-  #expect(session.playbackPosition == 0)
+  #expect(told.count == 1 && session.playbackPosition == 0)
 }
 
 @MainActor @Test(.systemAudio)

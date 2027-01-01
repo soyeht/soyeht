@@ -60,3 +60,36 @@ import Testing
     onEvent: { events.append($0) })
   #expect(events == [.partial("hello"), .partial("hello world"), .final("hello world")])
 }
+
+@MainActor private final class TranscribeSpy {
+  var pushed = 0
+  var finalized = 0
+  var events: [SpeechEvent] = []
+  var task: Task<Void, Never>?
+}
+
+@MainActor @Test(arguments: [1, 3])
+func cancelledTranscribeStopsDrainingBufferedAudioAndSkipsFinalize(chunks: Int) async {
+  let (samples, continuation) = AsyncThrowingStream.makeStream(of: [Float].self)
+  for index in 0..<chunks { continuation.yield([Float(index)]) }
+  continuation.finish()
+  let spy = TranscribeSpy()
+  spy.task = Task {
+    await NemotronRecognizer.transcribe(
+      samples,
+      push: { _ in
+        await MainActor.run {
+          spy.pushed += 1
+          spy.task?.cancel()
+        }
+        return "hello"
+      },
+      finalize: {
+        await MainActor.run { spy.finalized += 1 }
+        return "closed"
+      },
+      onEvent: { spy.events.append($0) })
+  }
+  await spy.task?.value
+  #expect(spy.pushed == 1 && spy.finalized == 0 && spy.events.isEmpty)
+}
