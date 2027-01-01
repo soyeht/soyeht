@@ -97,17 +97,18 @@ extension EngineClient {
         directory: directory, workspaceId: workspace.workspaceId, room: room, slot: slot)
       leafKind = .terminal
     }
-    let freshBase = try paneLayouts.reconciledPresentation(
+    let freshState = try paneLayouts.reconciledPresentation(
       for: workspace.workspaceId,
       livePanes: layoutPanes(
         panes.filter { $0.workspaceId == workspace.workspaceId && $0.paneId != paneId }),
       sizing: sizing
-    ).state.tree
-    let latestSlot =
-      freshBase?.paneIdsInCanonicalOrder.contains(anchorPaneId) == true
-      ? PaneLayoutProvisionalInsertion(
-        baseTree: freshBase, placeholder: slot.placeholder, placement: slot.placement)
-      : slot
+    ).state
+    let placement: PaneLayoutProvisionalPlacement =
+      freshState.tree?.paneIdsInCanonicalOrder.contains(anchorPaneId) == true
+      ? slot.placement
+      : .arranged(rule: freshState.insertionRule)
+    let latestSlot = PaneLayoutProvisionalInsertion(
+      baseTree: freshState.tree, placeholder: slot.placeholder, placement: placement)
     try paneLayouts.commit(
       tree: latestSlot.completedTree(
         with: PaneLayoutLeaf(paneId: paneId, kind: leafKind), sizing: sizing),

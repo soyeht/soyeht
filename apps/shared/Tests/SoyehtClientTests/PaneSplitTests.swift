@@ -253,6 +253,26 @@ private func opened(_ expected: JsonValue, _ name: String) throws -> PaneSplitKi
   #expect(root.children.map(\.weight) == [2, 1])
 }
 
+@MainActor @Test func aSplitDropsAClosedAnchorInsteadOfCommittingAStaleTree() async throws {
+  for remaining in [[pane("b")], []] {
+    let seen = Seen()
+    let client = splitClient(workspacePath: "/repo", panes: [pane("a")] + remaining, seen: seen)
+    let base = try #require(client.requestStub)
+    client.requestStub = { method, params in
+      if method == .paneCreate {
+        client.panes.removeAll { $0.paneId == "a" }
+      }
+      return try await base(method, params)
+    }
+
+    let created = try await client.split("a", axis: .horizontal, sizing: sizing)
+
+    let layout = try #require(await storedLayout(seen))
+    let rawTree = try #require(PaneLayoutState(workspaceLayout: layout["layout"]).tree)
+    #expect(rawTree.paneIdsInCanonicalOrder == remaining.map(\.paneId) + [created])
+  }
+}
+
 @MainActor @Test func aWritingPaneIsNotSplitWithoutTheChooser() async throws {
   let seen = Seen()
   let client = splitClient(workspacePath: "/repo", panes: [pane("a", mode: .writing)], seen: seen)
