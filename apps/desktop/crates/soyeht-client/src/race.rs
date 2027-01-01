@@ -8,7 +8,7 @@ use crate::{
     harness_picker::{self, Group},
 };
 use soyeht_protocol::{
-    HarnessInfo, Task, TaskExecutor, TaskPriority, TaskState,
+    HarnessInfo, HarnessSetupReason, Task, TaskExecutor, TaskPriority, TaskState,
     client_policy::{
         RACE_CANCEL_REASON, RACE_LABEL_PREFIX, RACE_MAX_HARNESSES, RACE_MIN_HARNESSES,
         RACE_MUST_NOT_CHANGE, RACE_PROMPT_CHARS, RACE_TITLE_SEPARATOR,
@@ -39,7 +39,9 @@ pub fn title(label: &str, harness: &str) -> String {
     format!("{label}{RACE_TITLE_SEPARATOR}{harness}")
 }
 
-/// The harnesses a race can start: the installed ones that are ready, in the picker's order.
+/// The harnesses a race can start: the installed ones that are ready, in the picker's order. A task
+/// cannot acknowledge a package that is downloaded unchecked (ADR 0143): that one starts in a pane
+/// first.
 pub fn candidates(harnesses: &[HarnessInfo]) -> Vec<&HarnessInfo> {
     harness_picker::layout(harnesses, "", None)
         .sections
@@ -47,6 +49,12 @@ pub fn candidates(harnesses: &[HarnessInfo]) -> Vec<&HarnessInfo> {
         .find(|(group, _)| *group == Group::Ready)
         .map(|(_, items)| items)
         .unwrap_or_default()
+        .into_iter()
+        .filter(|harness| {
+            harness.setup_reason != Some(HarnessSetupReason::RegistryPackageUnverified)
+                || harness.package_locked == Some(true)
+        })
+        .collect()
 }
 
 /// The chosen harnesses that are still ready, in the order of `candidates`.
@@ -513,5 +521,26 @@ mod tests {
         assert!(made[0].race_id.is_some());
         let harness_of = |task: &NewTask| task.executor.as_ref().and_then(|e| e.harness.clone());
         assert_eq!(harness_of(&made[1]).as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_race_offers_no_package_that_was_not_acknowledged() {
+        let harnesses = [
+            ("plain", None),
+            ("locked", Some(true)),
+            ("unchecked", Some(false)),
+        ];
+        let harnesses = harnesses.map(|(id, locked)| {
+            let mut offered = harness(&json!({
+                "id": id, "name": id, "available": true, "installed": true,
+                "setupState": "not_checked"
+            }));
+            offered.package_locked = locked;
+            offered.setup_reason = locked.map(|_| HarnessSetupReason::RegistryPackageUnverified);
+            offered
+        });
+        let offered = candidates(&harnesses);
+        let ids: Vec<&str> = offered.iter().map(|harness| harness.id.as_str()).collect();
+        assert_eq!(ids, ["locked", "plain"]);
     }
 }
