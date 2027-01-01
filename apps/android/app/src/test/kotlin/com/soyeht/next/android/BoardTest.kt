@@ -36,6 +36,9 @@ class BoardTest {
         assertTrue(Board.showComposer(low, questionWaiting = false, writesAnyway = false))
         assertFalse(Board.showComposer(low, questionWaiting = true, writesAnyway = false))
         assertTrue(Board.showComposer(low, questionWaiting = true, writesAnyway = true))
+        assertTrue(
+            Board.showComposer(low, questionWaiting = true, writesAnyway = false, focused = true),
+        )
         val tall = Board.MIN_PANE_HEIGHT
         assertTrue(Board.showComposer(tall, questionWaiting = true, writesAnyway = false))
     }
