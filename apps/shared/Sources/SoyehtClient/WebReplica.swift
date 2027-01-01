@@ -116,11 +116,14 @@ public struct WebHostOutput: Sendable {
 
 extension EngineClient {
   func applyWebSnapshot(panes: [Pane]) {
-    // A snapshot says nothing of an agent's past use of a pane: what was heard of it is kept.
+    // A snapshot says nothing of a page's console or of an agent's past use of the pane: what was
+    // heard of them is kept. Who drives it now is told again.
     let known = webPanes
     webPanes = Dictionary(
       uniqueKeysWithValues: panes.filter { $0.mode == .web }.map {
-        ($0.paneId, WebPaneView(agentHasDriven: known[$0.paneId]?.agentHasDriven == true))
+        var view = known[$0.paneId] ?? WebPaneView()
+        (view.agentDriving, view.drivingDomain) = (false, nil)
+        return ($0.paneId, view)
       })
   }
 

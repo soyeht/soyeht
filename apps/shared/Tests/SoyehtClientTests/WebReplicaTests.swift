@@ -39,8 +39,11 @@ import Testing
   #expect(client.webPanes[pane.paneId]?.drivingDomain == nil)
 
   client.applyWebSnapshot(panes: [pane])
-  #expect(client.webPanes[pane.paneId]?.warnings == 0)
+  #expect(client.webPanes[pane.paneId]?.navigationGeneration == "2")
+  #expect(client.webPanes[pane.paneId]?.warnings == 3)
+  #expect(client.webPanes[pane.paneId]?.errors == 1)
   #expect(client.webPanes[pane.paneId]?.agentDriving == false)
+  #expect(client.webPanes[pane.paneId]?.drivingDomain == nil)
   client.applyWebSnapshot(panes: [pane])
   // A snapshot says nothing of the agent's use, so what the engine said of it stands.
   #expect(client.webPanes[pane.paneId]?.agentHasDriven == true)
