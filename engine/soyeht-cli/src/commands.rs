@@ -124,6 +124,26 @@ fn options(rest: &[&str], allowed: &[(&str, &str)]) -> Result<Value> {
     Ok(value)
 }
 
+/// Whether `execute` has a command of this name: a word it does not know is told before the engine
+/// is looked for.
+pub fn is_command(name: &str) -> bool {
+    matches!(
+        name,
+        "status"
+            | "__experiment-hook"
+            | "__session-hook"
+            | "pane"
+            | "harness"
+            | "model"
+            | "device"
+            | "file"
+            | "usage"
+            | "task"
+            | "loop"
+            | "message"
+    )
+}
+
 pub fn execute(client: &mut Client, args: &[String]) -> Result<Value> {
     let mut args: Vec<_> = args.iter().map(String::as_str).collect();
     let mut key = Uuid::new_v4().to_string();

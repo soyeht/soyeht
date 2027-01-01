@@ -68,7 +68,10 @@ fn run(hook: &mut bool) -> Result<Output> {
     let mut directory = None;
     let mut args = std::env::args().skip(1).peekable();
     let mut bound = false;
-    while args.peek().is_some_and(|s| s.starts_with("--")) {
+    while args
+        .peek()
+        .is_some_and(|s| s.starts_with("--") || s == "-h")
+    {
         let argument = args.next().ok_or(Error::MissingArgument)?;
         match argument.as_str() {
             "--profile" => requested = Some(args.next().ok_or(Error::MissingArgument)?.into()),
@@ -77,7 +80,7 @@ fn run(hook: &mut bool) -> Result<Output> {
                     args.next().ok_or(Error::MissingDataDirectory)?,
                 ))
             }
-            "--help" => return Ok(Output::Json(json!({"usage":USAGE}))),
+            "--help" | "-h" => return Ok(Output::Json(json!({"usage":USAGE}))),
             "--version" => return Ok(version()),
             "--bound" => bound = true,
             _ => return Err(Error::InvalidArguments(USAGE.into())),
@@ -87,12 +90,22 @@ fn run(hook: &mut bool) -> Result<Output> {
     *hook = args
         .first()
         .is_some_and(|arg| matches!(arg.as_str(), "__session-hook" | "__experiment-hook"));
-    // The version needs no profile and no engine.
-    if args.first().is_some_and(|arg| arg == "version") {
-        return match args.len() {
-            1 => Ok(version()),
-            _ => Err(Error::InvalidArguments(USAGE.into())),
-        };
+    // Help, version and an empty line need no profile and no engine.
+    match args.first().map(String::as_str) {
+        None => return Err(Error::InvalidArguments(USAGE.into())),
+        Some("help") => {
+            return match args.len() {
+                1 => Ok(Output::Json(json!({"usage":USAGE}))),
+                _ => Err(Error::InvalidArguments(USAGE.into())),
+            };
+        }
+        Some("version") => {
+            return match args.len() {
+                1 => Ok(version()),
+                _ => Err(Error::InvalidArguments(USAGE.into())),
+            };
+        }
+        _ => {}
     }
     let (profile, directory) = resolve(
         requested.as_deref(),
@@ -127,6 +140,9 @@ fn run(hook: &mut bool) -> Result<Output> {
             return diagnostics_commands::execute(profile, directory, &args[1..]).map(Output::Text);
         }
         _ => {}
+    }
+    if !args.first().is_some_and(|arg| commands::is_command(arg)) {
+        return Err(Error::InvalidArguments(USAGE.into()));
     }
     let hook = args.first().is_some_and(|arg| arg == "__experiment-hook");
     let connected = if hook {
