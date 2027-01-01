@@ -304,9 +304,10 @@ impl EditorFile {
         if self.reading == Some(result.from_line) {
             self.reading = None;
         }
-        // A page read before the latest edit, or before the last conflict told of, describes an
-        // older file.
+        // A page read before the latest edit, or before the last conflict told of or its end,
+        // describes an older file.
         if self.has_unsent()
+            || self.is_before_the_end(&result.file)
             || !at_least(&result.file.revision, &self.doc.revision)
             || !at_least(&result.file.disk_revision, &self.doc.disk_revision)
         {
