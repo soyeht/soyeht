@@ -507,7 +507,10 @@ fn a_paste_the_terminal_does_not_let_the_engine_close_is_logged() {
     say(&mut rig, "a message", "m-1").unwrap_err();
     let logged = std::fs::read_to_string(&file).unwrap();
     // The log is the process's: other tests that leave a paste open write to it too.
-    assert!(logged.contains("engine.view_say_paste_left_open"), "{logged}");
+    assert!(
+        logged.contains("engine.view_say_paste_left_open"),
+        "{logged}"
+    );
     std::fs::remove_dir_all(directory).unwrap();
 }
 
