@@ -4,7 +4,10 @@
 //! lock when the process ends, however it ends, so a file left by a crash counts for nothing. The
 //! Mac app writes the same files from Swift (`WindowMark`).
 
-use super::{FileLock, OpenOptionsPrivateExt as _, ensure_private_dir, try_lock_file};
+use super::{
+    FileLock, OpenOptionsPrivateExt as _, WriteMode, ensure_private_dir, stage_replacement,
+    try_lock_file,
+};
 use std::{
     fs::{self, File, OpenOptions},
     io,
@@ -26,25 +29,37 @@ const CLAIM_PAUSE: Duration = Duration::from_millis(10);
 /// # Errors
 /// What keeps the folder from being made private or the file from being locked.
 pub fn announce_window(marks: &Path, process: u32) -> io::Result<File> {
+    announce_window_with(marks, process, || {})
+}
+
+fn announce_window_with(
+    marks: &Path,
+    process: u32,
+    before_commit: impl FnOnce(),
+) -> io::Result<File> {
     ensure_private_dir(marks).map_err(io::Error::from)?;
     // Where nothing can be asked of a lock, only the file of an id no process has is removed.
     for (_, path) in others(marks, process, None)?.closed {
         match fs::remove_file(path) {
             Ok(()) => {}
             // Another window that is starting removed it.
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) if vanished(&error) => {}
             Err(error) => return Err(error),
         }
     }
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .owner_only()
-        .open_no_follow(&marks.join(process.to_string()))?;
-    claim(&file)?;
-    Ok(file)
+    // Under its name the file is always locked: another window takes one that is not for a leftover.
+    let staged = stage_replacement(&marks.join(process.to_string()), &[], WriteMode::OwnerOnly)?;
+    claim(staged.file())?;
+    before_commit();
+    staged.commit()
+}
+
+/// Whether a mark file is gone: removed, or on Windows removed while somebody has it open.
+fn vanished(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+    )
 }
 
 /// Takes the lock of a window's own file.
@@ -131,7 +146,7 @@ fn others(marks: &Path, except: u32, programs: Option<&[&str]>) -> io::Result<Wi
             .open_no_follow(&path)
         {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) if vanished(&error) => continue,
             Err(error) => return Err(error),
         };
         if is_open(try_lock_file(&file)?, process, programs, executable_of) {
@@ -215,5 +230,38 @@ mod tests {
         assert!(is_open(unlocked, 7, None, |_| Some(
             "/usr/bin/vim".to_owned()
         )));
+    }
+
+    #[test]
+    fn concurrent_announce_never_sees_a_new_mark_unlocked() {
+        let marks = crate::testing::scratch_dir("concurrent-mark");
+        let mut peer = None;
+        let first = announce_window_with(&marks, 100, || {
+            peer = Some(announce_window(&marks, 200).unwrap());
+        })
+        .unwrap();
+        assert_eq!(open_windows(&marks, 0, &[]).unwrap(), [100, 200]);
+        drop((first, peer));
+        fs::remove_dir_all(&marks).unwrap();
+    }
+
+    #[test]
+    fn unopenable_and_vanished_marks_do_not_fail_scan_or_announce() {
+        let marks = crate::testing::scratch_dir("vanished-mark");
+        ensure_private_dir(&marks).unwrap();
+        let stale = marks.join("50");
+        fs::write(&stale, "").unwrap();
+        let mut permissions = fs::metadata(&stale).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&stale, permissions.clone()).unwrap();
+        assert!(open_windows(&marks, 0, &[]).unwrap().is_empty());
+        let window = announce_window(&marks, 7).unwrap();
+        assert_eq!(open_windows(&marks, 0, &[]).unwrap(), [7]);
+        drop(window);
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        // ignored: on Unix as root the stale mark was already removed by announce_window.
+        let _ = fs::set_permissions(&stale, permissions);
+        fs::remove_dir_all(&marks).unwrap();
     }
 }
