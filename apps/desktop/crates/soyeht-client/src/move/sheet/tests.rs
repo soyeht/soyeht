@@ -16,12 +16,16 @@ fn summary(turn_running: bool, native_likely: bool) -> MoveSummary {
     .unwrap()
 }
 
-fn workspace(id: &str) -> MoveWorkspace {
+fn workspace_with(id: &str, trust: &str) -> MoveWorkspace {
     serde_json::from_value(serde_json::json!({
         "workspaceId": id, "name": id, "folder": format!("/work/{id}"),
-        "trust": "trusted", "harness": "ready",
+        "trust": trust, "harness": "ready",
     }))
     .unwrap()
+}
+
+fn workspace(id: &str) -> MoveWorkspace {
+    workspace_with(id, "trusted")
 }
 
 fn checked(turn_running: bool) -> Checked {
@@ -636,4 +640,34 @@ fn a_refusal_for_size_after_pressing_move_offers_the_push_on_its_page() {
     };
     assert!(*too_large);
     assert!(sheet.begin_push());
+}
+
+#[test]
+fn an_untrusted_workspace_stays_listed_is_not_preselected_and_cannot_move() {
+    let mut sheet = sheet();
+    let mut mixed = checked(false);
+    mixed.target.workspaces = vec![
+        workspace_with("untrusted", "undecided"),
+        workspace("trusted"),
+    ];
+    mixed.target.other_origins = vec![workspace_with("other", "restricted")];
+    sheet.apply(Update::Checked {
+        index: 0,
+        answer: Ok(Box::new(mixed)),
+    });
+    assert_eq!(sheet.projects().len(), 3);
+    assert_eq!(sheet.project, Some(1));
+    assert!(sheet.can_move());
+    assert_eq!(sheet.choice().unwrap().1.workspace_id, "trusted");
+
+    let not_trusted =
+        Some("You haven't trusted this folder on Linux box yet. Trust it there, then move.");
+    sheet.choose_project(0);
+    assert!(!sheet.can_move() && sheet.choice().is_none());
+    assert_eq!(sheet.trust_notice().as_deref(), not_trusted);
+
+    sheet.choose_project(2);
+    sheet.confirm_same_repository = true;
+    assert!(!sheet.can_move() && sheet.choice().is_none());
+    assert_eq!(sheet.trust_notice().as_deref(), not_trusted);
 }

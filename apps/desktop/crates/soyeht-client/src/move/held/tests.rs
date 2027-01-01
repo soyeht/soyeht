@@ -475,8 +475,10 @@ fn a_release_with_nobody_to_ask_is_done_at_the_second_press() {
 
     // Refused because the lease runs, it says when, and it asks again before the next one.
     ends(&mut held, Outcome::Paused(Pause::TooSoon));
-    let said = held.paused_lines(&state, &away);
-    assert!(said[0].contains("You can do it in 5m."), "{said:?}");
+    assert!(held.paused_lines(&state, &away)[0].contains("You can do it in 5m."));
+    let answer = Err(Box::new(refused("no_space")));
+    assert!(!held.told(Update::Checked { index: 0, answer }));
+    assert!(held.paused_lines(&state, &away)[0].contains("You can do it in 5m."));
     assert!(!held.press(Act::Decide(Action::Force)));
     assert!(held.release_question(&away).is_some());
     assert!(held.is_paused(), "nothing was sent");
