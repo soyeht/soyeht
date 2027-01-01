@@ -73,7 +73,7 @@ struct AgentTranscriptPin: Equatable, Sendable {
       let held = min(old.offsetY, new.maxOffsetY)
       if new.offsetY < held && new.distanceFromBottom > Self.settledDistance {
         isPinned = false
-      } else if new.offsetY > old.offsetY + Self.settledDistance,
+      } else if new.offsetY > old.offsetY,
         new.distanceFromBottom <= Self.reachedDistance
       {
         repin()
