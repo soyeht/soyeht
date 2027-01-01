@@ -39,6 +39,8 @@ pub enum Error {
     Provider { status: u16, reason: Option<String> },
     /// The service could not be reached, or curl failed before an answer.
     Unreachable,
+    /// The answer from the service was cut off before it finished.
+    CutOff,
     /// The service answered with something this adapter does not understand.
     BadResponse(&'static str),
     /// The job did not finish in time.
@@ -97,6 +99,8 @@ store it with `soyeht avatar key set PROVIDER --endpoint ADDRESS`",
                 reason: None,
             } => write!(formatter, "The service answered {status}"),
             Self::Unreachable => formatter.write_str("The service could not be reached"),
+            Self::CutOff => formatter
+                .write_str("The service answered something unexpected: the answer was cut off"),
             Self::BadResponse(reason) => {
                 write!(
                     formatter,
@@ -160,6 +164,7 @@ impl Error {
             Self::Unreachable => "provider_unreachable",
             Self::RateLimited(_)
             | Self::Provider { .. }
+            | Self::CutOff
             | Self::BadResponse(_)
             | Self::JobFailed => "provider_failed",
             Self::TimedOut => "timed_out",
@@ -197,6 +202,7 @@ mod tests {
                 reason: None,
             },
             Error::Unreachable,
+            Error::CutOff,
             Error::BadResponse("x"),
             Error::TimedOut,
             Error::JobFailed,

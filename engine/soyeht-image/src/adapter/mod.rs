@@ -43,6 +43,34 @@ pub(crate) struct Job<'a> {
     pub timeout: Duration,
 }
 
+/// Sleeps for a 429's `retry_after` (clamped) when it fits before `deadline`.
+pub(super) fn sleep_retry_after(asked: Option<Duration>, deadline: Instant) -> Result<()> {
+    let wait = asked.unwrap_or(DEFAULT_RETRY_AFTER).min(MAX_RETRY_AFTER);
+    if deadline.saturating_duration_since(Instant::now()) <= wait {
+        return Err(Error::RateLimited(asked));
+    }
+    std::thread::sleep(wait);
+    Ok(())
+}
+
+/// Runs `step`, retrying 429 rate-limit answers up to `MAX_RATE_LIMIT_RETRIES` times before
+/// `deadline`.
+pub(super) fn retry_rate_limited<T>(
+    deadline: Instant,
+    mut step: impl FnMut(Duration) -> Result<T>,
+) -> Result<T> {
+    let mut retries = 0;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let asked = match step(left) {
+            Err(Error::RateLimited(asked)) if retries < MAX_RATE_LIMIT_RETRIES => asked,
+            other => return other,
+        };
+        sleep_retry_after(asked, deadline)?;
+        retries += 1;
+    }
+}
+
 /// Runs one edit and returns the PNG the provider made. `key` is the person's own key for this
 /// address (`Vault::key_for`); it is sent only to a provider whose entry needs one, and only over
 /// https or to this computer.
@@ -52,6 +80,9 @@ pub fn edit(
     edit: &Edit<'_>,
     timeout: Duration,
 ) -> Result<Vec<u8>> {
+    if edit.width == 0 || edit.height == 0 || edit.width > MAX_SIDE || edit.height > MAX_SIDE {
+        return Err(Error::Picture("empty or larger than 2048 pixels on a side"));
+    }
     let multiple = choice.descriptor.size_multiple.max(1);
     if !edit.width.is_multiple_of(multiple) || !edit.height.is_multiple_of(multiple) {
         return Err(Error::SourceSize {
@@ -71,28 +102,21 @@ pub fn edit(
         ));
     }
     let deadline = Instant::now() + timeout;
-    let mut retries = 0;
-    let picture = loop {
-        let job = Job {
+    let picture = match choice.descriptor.adapter {
+        Adapter::OpenaiImages => retry_rate_limited(deadline, |timeout| {
+            openai::edit(&Job {
+                choice,
+                key,
+                edit,
+                timeout,
+            })
+        })?,
+        Adapter::Comfyui => comfy::edit(&Job {
             choice,
             key,
             edit,
-            timeout: deadline.saturating_duration_since(Instant::now()),
-        };
-        let result = match choice.descriptor.adapter {
-            Adapter::OpenaiImages => openai::edit(&job),
-            Adapter::Comfyui => comfy::edit(&job),
-        };
-        let asked = match result {
-            Err(Error::RateLimited(asked)) if retries < MAX_RATE_LIMIT_RETRIES => asked,
-            other => break other?,
-        };
-        let wait = asked.unwrap_or(DEFAULT_RETRY_AFTER).min(MAX_RETRY_AFTER);
-        if deadline.saturating_duration_since(Instant::now()) <= wait {
-            return Err(Error::RateLimited(asked));
-        }
-        std::thread::sleep(wait);
-        retries += 1;
+            timeout,
+        })?,
     };
     let decoded = decode_png(Cursor::new(&picture), MAX_SIDE).map_err(|error| match error {
         DecodeError::Unreadable => Error::BadResponse("the picture is damaged or not a PNG"),
