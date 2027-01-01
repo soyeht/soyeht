@@ -768,5 +768,29 @@
     "markdown": "## ",
     "streaming": false,
     "blocks": []
+  },
+  {
+    "name": "streaming: an open bold ending with a space closes before the space",
+    "markdown": "Here is **the ",
+    "streaming": true,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "Here is "}, {"text": "the", "bold": true}]}]
+  },
+  {
+    "name": "streaming: an open strike ending with a space closes before the space",
+    "markdown": "a ~~gone ",
+    "streaming": true,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "a "}, {"text": "gone", "strike": true}]}]
+  },
+  {
+    "name": "streaming: a CRLF fence on a later line stays open",
+    "markdown": "intro\r\n```py\r\nx = `a",
+    "streaming": true,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "intro"}]}, {"type": "code", "language": "py", "text": "x = `a"}]
+  },
+  {
+    "name": "streaming: a CRLF blank line ends the open marker",
+    "markdown": "**a\r\n\r\nb",
+    "streaming": true,
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "**a"}]}, {"type": "paragraph", "inlines": [{"text": "b"}]}]
   }
 ]

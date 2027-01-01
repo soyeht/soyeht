@@ -2,6 +2,7 @@ import Foundation
 import Testing
 
 @testable import SoyehtClient
+@testable import SoyehtVoice
 
 /// A vector's expected blocks, as `contracts/vectors/markdown.json` writes them.
 private struct ExpectedBlock: Decodable {
@@ -105,4 +106,9 @@ private func vectors() throws -> [Vector] {
     }
     #expect(texts == [copied], "\(markdown)")
   }
+}
+
+@Test func openFenceDetectionHandlesCRLF() {
+  #expect(MarkdownStreaming.hasOpenFence("intro\r\n```py\r\nx"))
+  #expect(!MarkdownStreaming.hasOpenFence("intro\r\n```\r\nx\r\n```"))
 }
