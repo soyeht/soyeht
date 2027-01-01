@@ -25,7 +25,10 @@ import SoyehtWatchRelay
   public private(set) var failure: String?
   public private(set) var isSaving = false
 
-  var draft: AvatarSettingsDraft
+  var draft: AvatarSettingsDraft {
+    // What went wrong was about the draft that was sent.
+    didSet { if draft != oldValue { failure = nil } }
+  }
   private var saved: AvatarSettingsDraft
   private var savedRevision: String
   @ObservationIgnored private var watchingHarnesses = false
@@ -322,11 +325,17 @@ import SoyehtWatchRelay
   }
 
   /// There is something to save: the draft differs from what the workspace has.
-  public var hasChanges: Bool { draft != saved }
+  public var hasChanges: Bool {
+    var current = draft
+    // Another window gave the avatar the name that was typed here.
+    if current.editedName == selectedAvatar?.name { current.editedName = nil }
+    return current != saved
+  }
 
-  /// What the bar under the screen says: a failure, that the connection is down, or what stops Save.
+  /// What the bar under the screen says: no engine, what stops Save, or the last failure.
   public var statusText: String? {
-    failure ?? (client.connected ? blocker?.explanation : PaneMenuAvailability.waitsForEngine)
+    if !client.connected { return PaneMenuAvailability.waitsForEngine }
+    return blocker?.explanation ?? failure
   }
 
   public var canSave: Bool { blocker == nil && hasChanges && !isSaving && client.connected }
@@ -347,14 +356,21 @@ import SoyehtWatchRelay
         baseRevision: savedRevision, through: client)
     } catch let error as ClientFailure {
       if case .remote(let kind, _, _) = error, kind == ErrorKind.stale_version.rawValue {
+        let refused = savedRevision
+        var unread: String?
         do {
           try await client.avatars.refresh(from: client)
         } catch {
-          // ignored: if re-reading fails, merge against what the replica already has
+          unread = error.localizedDescription
         }
         mergeWithWhatTheEngineHas()
-        if !hasChanges { return true }
-        failure = AvatarSettingsText.staleVersion
+        if let unread, savedRevision == refused {
+          failure = unread
+        } else if !hasChanges {
+          return true
+        } else if blocker == nil {
+          failure = AvatarSettingsText.staleVersion
+        }
       } else {
         failure = error.localizedDescription
       }
@@ -394,6 +410,7 @@ import SoyehtWatchRelay
     draft = draft.merged(base: saved, remote: current.draft)
     saved = current.draft
     savedRevision = current.revision
+    refreshCatalogue()
   }
 
   /// The draft a screen opens with: the workspace's binding, or the choices a workspace with no

@@ -68,7 +68,7 @@ struct AvatarSettingsBar: View {
       if let text = model.statusText {
         Text(text)
           .font(style.captionFont)
-          .foregroundStyle(model.failure == nil ? style.secondary : style.danger)
+          .foregroundStyle(text == model.failure ? style.danger : style.secondary)
           .lineLimit(3)
           .accessibilityIdentifier("avatar-settings-status")
       }

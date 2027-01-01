@@ -42,6 +42,7 @@ public final class TerminalCopyNotice {
     hiding?.cancel()
     hiding = Task { [weak self, duration] in
       do { try await Task.sleep(for: duration) } catch { return }  // a newer copy took over
+      guard !Task.isCancelled else { return }
       self?.visible = false
     }
   }
