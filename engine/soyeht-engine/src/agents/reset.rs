@@ -106,7 +106,7 @@ pub(super) fn session_reset(core: &mut Core, connection: &str, raw: &Value) -> R
 /// decision cannot be stored under the next one, so it is a commit of its own, as when a lost
 /// process is recovered (`lifecycle`). The turn itself ends with the reset: should that one fail,
 /// the process has its answers and the turn is still the one it runs.
-fn decide_open_requests(core: &mut Core, pane: &str) -> Result<()> {
+pub(super) fn decide_open_requests(core: &mut Core, pane: &str) -> Result<()> {
     let open = core.store.agent_open_requests(pane);
     if open.map_err(errors::storage)?.is_empty() {
         return Ok(());
