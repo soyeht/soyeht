@@ -85,7 +85,8 @@ impl News {
                 let (held, later) = (&self.0[at], &self.0[at + 1..]);
                 held.state != State::Clear && later.iter().any(|other| other.id == held.id)
             });
-            self.0.remove(replaced.unwrap_or(0));
+            self.0
+                .remove(replaced.unwrap_or_else(|| least_needed(&self.0)));
         }
         self.0.push(report);
     }
@@ -97,6 +98,17 @@ impl News {
     pub(super) fn into_reports(self) -> Vec<Report> {
         self.0
     }
+}
+
+/// The report of a full list that goes: the oldest of a part that neither waits for the person nor
+/// ends one, else of any part, and the root only when there is nothing else.
+fn least_needed(held: &[Report]) -> usize {
+    let is_part = |report: &Report| !report.id.is_empty();
+    let is_needed = |report: &Report| matches!(report.state, State::Blocked(_) | State::Clear);
+    held.iter()
+        .position(|report| is_part(report) && !is_needed(report))
+        .or_else(|| held.iter().position(is_part))
+        .unwrap_or(0)
 }
 
 /// The program told in `held` by the nearest part above `id`.
@@ -151,7 +163,7 @@ impl Reports {
 
     fn push(&mut self, report: Report) {
         if self.0.len() >= STATUS_REPORTS {
-            self.0.remove(0);
+            self.0.remove(least_needed(&self.0));
         }
         self.0.push(report);
     }
@@ -493,5 +505,22 @@ mod tests {
         );
         assert!(held.iter().any(|report| report.id.is_empty()));
         assert!(held.iter().any(|report| report.id == "n999"));
+    }
+
+    #[test]
+    fn a_burst_of_parts_keeps_the_root_and_the_part_that_waits() {
+        let mut news = News::default();
+        let mut held = holding(&["state=working:app=opencode"]);
+        news.tell(told("state=working:app=opencode"));
+        held.hold(told("state=blocked:id=asks"));
+        for number in 0..STATUS_REPORTS {
+            held.hold(told(&format!("state=working:id=ses_{number}")));
+            news.tell(told(&format!("state=working:id=ses_{number}")));
+        }
+        assert_eq!((held.0.len(), news.len()), (STATUS_REPORTS, STATUS_REPORTS));
+        assert!(news.into_reports()[0].id.is_empty());
+        assert_eq!(held.shown().unwrap().state, PaneState::WaitingForYou);
+        held.hold(told("state=clear:id=asks"));
+        assert_eq!(held.shown().unwrap().state, PaneState::Working);
     }
 }
