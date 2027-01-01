@@ -8,7 +8,7 @@ use soyeht_store::{
     database::{SCHEMA_VERSION, Store},
     languages::LanguageServerCheckpoint,
 };
-use support::{Profile, apply_migrations};
+use support::{Profile, apply_migrations, commit};
 use uuid::Uuid;
 
 fn checkpoint(generation: u32) -> LanguageServerCheckpoint {
@@ -139,25 +139,19 @@ fn closed_workspace_checkpoints_are_removed_and_excluded_from_load() {
         workspace_id: "workspace-2".into(),
         ..checkpoint(1)
     };
-    store
-        .mutate("test", "seed", "seed", |change| {
-            change.insert_workspace(&soyeht_protocol::Workspace {
-                workspace_id: "workspace-2".into(),
-                name: "Open".into(),
-                path: "/tmp/open".into(),
-                layout: json!({}),
-            })?;
-            change.save_language_server_checkpoint(&checkpoint(1))?;
-            change.save_language_server_checkpoint(&kept)?;
-            Ok((json!({}), Vec::new()))
-        })
-        .unwrap();
-    store
-        .mutate("test", "close", "close", |change| {
-            change.close_workspace("workspace-1")?;
-            Ok((json!({}), Vec::new()))
-        })
-        .unwrap();
+    commit(&mut store, "seed", |change| {
+        change.insert_workspace(&soyeht_protocol::Workspace {
+            workspace_id: "workspace-2".into(),
+            name: "Open".into(),
+            path: "/tmp/open".into(),
+            layout: json!({}),
+        })?;
+        change.save_language_server_checkpoint(&checkpoint(1))?;
+        change.save_language_server_checkpoint(&kept)
+    });
+    commit(&mut store, "close", |change| {
+        change.close_workspace("workspace-1")
+    });
     assert_eq!(
         store.language_server_checkpoints().unwrap(),
         vec![kept.clone()]
