@@ -5,6 +5,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import com.soyeht.next.android.ui.ScrollTarget
 import com.soyeht.next.android.ui.TerminalHistoryScroll
 import com.soyeht.next.android.ui.TranscriptFollow
+import com.soyeht.next.android.ui.cursorVisible
 import com.soyeht.next.android.ui.postScrollTarget
 import com.soyeht.next.android.ui.preScrollTarget
 import org.junit.Assert.assertEquals
@@ -94,5 +95,66 @@ class TerminalScrollTest {
         assertEquals(Offset(0f, -40f), scroll.onPostScroll(Offset.Zero, Offset(0f, -40f), NestedScrollSource.UserInput))
         assertEquals(3, calls.size)
         assertEquals(-2f to true, calls.last())
+    }
+
+    @Test
+    fun scrollingDownPastUpperCursorPausesFollowUntilCursorReturns() {
+        assertFalse(cursorVisible(0, viewportHeight = 0, cursorTop = 0, cursorBottom = 20))
+        assertTrue(cursorVisible(0, viewportHeight = 400, cursorTop = 40, cursorBottom = 60))
+        assertFalse(cursorVisible(100, viewportHeight = 400, cursorTop = 40, cursorBottom = 60))
+        assertFalse(cursorVisible(0, viewportHeight = 400, cursorTop = 780, cursorBottom = 800))
+
+        val follow = TranscriptFollow()
+        val scroll = TerminalHistoryScroll(follow)
+        scroll.onViewport(atBottom = false, cursorShown = true)
+
+        scroll.onPostScroll(Offset(0f, -100f), Offset.Zero, NestedScrollSource.UserInput)
+        assertFalse(follow.follows)
+        scroll.onViewport(atBottom = false, cursorShown = false)
+        assertFalse(follow.follows)
+
+        // Reaching the bottom while an upper cursor is off-screen must not re-arm follow.
+        scroll.onViewport(atBottom = true, cursorShown = false)
+        assertFalse(follow.follows)
+
+        // Scrolling back up until the cursor is visible re-arms follow.
+        scroll.onViewport(atBottom = false, cursorShown = true)
+        assertTrue(follow.follows)
+    }
+
+    @Test
+    fun syncedScrollbackPausesFreshFollowUntilCursorIsShown() {
+        val follow = TranscriptFollow()
+        val scroll = TerminalHistoryScroll(follow).apply {
+            cellHeight = 20f
+            onScroll = { _, _ -> TerminalScroll(-1f, false) }
+            onReturnToLive = {
+                if (cursorVisible(0, viewportHeight = 400, cursorTop = 780, cursorBottom = 800)) {
+                    follow.atEnd()
+                }
+            }
+        }
+        scroll.syncScrolledBack(true)
+        assertTrue(scroll.scrolledBack)
+        assertFalse(follow.follows)
+
+        scroll.onPreScroll(Offset(0f, -20f), NestedScrollSource.UserInput)
+        assertFalse(scroll.scrolledBack)
+        assertFalse(follow.follows)
+    }
+
+    @Test
+    fun shortUpwardScrollAndReturnToBottomRearmsFollow() {
+        val follow = TranscriptFollow()
+        val scroll = TerminalHistoryScroll(follow)
+        scroll.onViewport(atBottom = true, cursorShown = true)
+
+        scroll.onPostScroll(Offset(0f, 40f), Offset.Zero, NestedScrollSource.UserInput)
+        scroll.onViewport(atBottom = false, cursorShown = true)
+        assertFalse(follow.follows)
+
+        scroll.onPostScroll(Offset(0f, -40f), Offset.Zero, NestedScrollSource.UserInput)
+        scroll.onViewport(atBottom = true, cursorShown = true)
+        assertTrue(follow.follows)
     }
 }
