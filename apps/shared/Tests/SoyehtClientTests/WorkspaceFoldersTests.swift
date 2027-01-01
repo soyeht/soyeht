@@ -115,6 +115,7 @@ func pane(_ id: String, cwd: String) -> Pane {
   let created = try await client.createWorkspace(path: "/Users/me/site")
   #expect(created.name == "site")
   #expect(client.workspaces.map(\.workspaceId) == ["w9"])
+  #expect(client.paneLayouts.presentation(for: created.workspaceId) != nil)
   #expect(requests[0].1["name"].string == "site")
   #expect(requests[0].1["path"].string == "/Users/me/site")
 

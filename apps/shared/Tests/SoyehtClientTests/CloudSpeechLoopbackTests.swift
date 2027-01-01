@@ -29,16 +29,7 @@ private final class LoopbackProvider: @unchecked Sendable {
 
   func start() async throws {
     listener.newConnectionHandler = { [self] connection in serve(connection) }
-    listener.start(queue: queue)
-    let deadline = ContinuousClock.now + TestDeadline.loadScaled(.seconds(5))
-    while ContinuousClock.now < deadline {
-      if let assigned = listener.port?.rawValue, listener.state == .ready {
-        port = assigned
-        return
-      }
-      try await Task.sleep(for: .milliseconds(10))
-    }
-    throw CloudSpeechError.timedOut
+    port = try await listener.startedPort(on: queue)
   }
 
   func stop() { listener.cancel() }

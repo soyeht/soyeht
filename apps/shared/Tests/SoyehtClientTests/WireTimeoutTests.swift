@@ -4,18 +4,6 @@ import Testing
 
 @testable import SoyehtClient
 
-private final class Once: @unchecked Sendable {
-  private let lock = NSLock()
-  private var used = false
-
-  func first() -> Bool {
-    lock.lock()
-    defer { lock.unlock() }
-    defer { used = true }
-    return !used
-  }
-}
-
 /// A TCP server that accepts connections and never answers, like a Mac whose address no
 /// longer routes: the socket opens and nothing comes back.
 private final class SilentServer: @unchecked Sendable {
@@ -37,23 +25,7 @@ private final class SilentServer: @unchecked Sendable {
     lock.unlock()
   }
 
-  /// Starts listening and returns the port. The state handler can run more than once; only the
-  /// first state that settles the question answers.
-  func start() async throws -> UInt16 {
-    try await withCheckedThrowingContinuation { continuation in
-      let once = Once()
-      listener.stateUpdateHandler = { [listener] state in
-        switch state {
-        case .ready:
-          if once.first() { continuation.resume(returning: listener.port?.rawValue ?? 0) }
-        case .failed(let error):
-          if once.first() { continuation.resume(throwing: error) }
-        default: break
-        }
-      }
-      listener.start(queue: .global())
-    }
-  }
+  func start() async throws -> UInt16 { try await listener.startedPort(on: .global()) }
 
   func stop() {
     listener.cancel()

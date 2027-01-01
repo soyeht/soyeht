@@ -161,12 +161,14 @@ extension EngineClient {
   /// Closes a workspace and its panes, after what was typed in its documents has reached the
   /// engine, as `closePaneSavingEdits` does for one pane. When the engine refuses, or typed text
   /// is still only here, the workspace stays and the person is told so. One that another client or
-  /// a script closed first is closed as asked, and nothing is said. `question` is the one the
-  /// person answered, if one was asked. Returns whether it is closed.
+  /// a script closed first is closed as asked, and nothing is said. A person who typed in the
+  /// workspace meanwhile has gone on, so it is not closed. `question` is the one the person
+  /// answered, if one was asked. Returns whether it is closed.
   @discardableResult
   public func closeWorkspaceReportingFailure(
     _ workspaceId: String, answered question: CloseConfirmation? = nil
   ) async -> Bool {
+    let typed = typedInWorkspace[workspaceId]
     do {
       // Every file is tried, so that the question of the next close names all that stay.
       var stopped: (any Error)?
@@ -174,6 +176,10 @@ extension EngineClient {
         do { try await settleEditorWritesBeforeClosing(file.fileId, answered: question) } catch {
           stopped = stopped ?? error
         }
+      }
+      guard typedInWorkspace[workspaceId] == typed else {
+        forgetCloseAnswer(question)
+        return false
       }
       if let stopped { throw stopped }
       try await closeWorkspace(workspaceId)
