@@ -54,7 +54,10 @@ impl Store {
         }
         names.sort();
         names.truncate(SKILL_ENTRIES);
-        Ok(names.into_iter().map(|name| self.entry(name).0).collect())
+        Ok(names
+            .into_iter()
+            .filter_map(|name| self.listed_entry(name))
+            .collect())
     }
 
     /// The folder and its manifest text.
@@ -147,6 +150,18 @@ impl Store {
         } else {
             Err(Error::NotFound)
         }
+    }
+
+    /// An entry of the list, unless its folder went away after its name was read: a deletion runs
+    /// beside the list. A link that leads nowhere is still an entry.
+    fn listed_entry(&self, name: String) -> Option<Entry> {
+        let entry = self.entry(name).0;
+        let vanished = entry.manifest == Err(Problem::MissingManifest)
+            && matches!(
+                fs::symlink_metadata(&entry.directory),
+                Err(error) if error.kind() == io::ErrorKind::NotFound
+            );
+        (!vanished).then_some(entry)
     }
 
     fn entry(&self, name: String) -> (Entry, Option<String>) {
@@ -420,6 +435,16 @@ mod tests {
         store.delete("broken").unwrap();
         assert!(store.list().unwrap().is_empty());
         store.create("broken", "Fresh.", "Body.").unwrap();
+        fs::remove_dir_all(store.root()).unwrap();
+    }
+
+    #[test]
+    fn a_folder_deleted_during_listing_is_omitted_instead_of_broken() {
+        let store = store();
+        fs::create_dir_all(store.root().join("empty")).unwrap();
+        assert_eq!(store.listed_entry("gone".to_owned()), None);
+        let kept = store.listed_entry("empty".to_owned()).unwrap();
+        assert_eq!(kept.manifest, Err(Problem::MissingManifest));
         fs::remove_dir_all(store.root()).unwrap();
     }
 }
