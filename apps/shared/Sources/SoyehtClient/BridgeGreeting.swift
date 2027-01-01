@@ -29,8 +29,8 @@ struct BridgeGreetingReader: Sendable {
     while offset < bytes.endIndex {
       guard let feed = bytes[offset...].firstIndex(of: 0x0a) else {
         line.append(bytes[offset...])
-        // A line that never ends is given up on at the bound, not waited for.
-        return preamble + line.count > ClientPolicy.capsBridgePreambleBytes
+        // A line that never ends is given up on at the bound once too long to be a greeting.
+        return line.count > 64 && preamble + line.count > ClientPolicy.capsBridgePreambleBytes
           ? finish(.notSoyeht) : .waiting
       }
       line.append(bytes[offset..<feed])
