@@ -115,6 +115,9 @@ impl Core {
     /// is not cut short by an engine that started late. An outcome that waits to be recorded
     /// confirms its own. An entry stays until its intent is gone, and a failure is tried again.
     fn sweep_orphan_inputs(&mut self) -> Result<()> {
+        if self.ptyd.is_none() {
+            return Ok(());
+        }
         let now = self.now_ms();
         let due: Vec<String> = self
             .orphan_inputs
@@ -154,6 +157,7 @@ impl Core {
                         }
                         Ok(false) => {
                             self.orphan_inputs.remove(&operation_key);
+                            self.confirm_inputs(vec![operation_key]);
                         }
                         Err(error) => failure = Some(errors::storage(error)),
                     }
@@ -174,8 +178,10 @@ impl Core {
         if let Some(waiting) = self.input_receipts.first() {
             next.at_ms(now, waiting.queued_ms.saturating_add(LINGER_MS));
         }
-        for due in self.orphan_inputs.values() {
-            next.at_ms(now, *due);
+        if self.ptyd.is_some() {
+            for due in self.orphan_inputs.values() {
+                next.at_ms(now, *due);
+            }
         }
     }
 
@@ -326,16 +332,19 @@ mod tests {
         crate::test_paths::remove_after(core, directory);
     }
 
-    #[test]
-    fn an_intent_nobody_retries_is_forgotten_a_minute_after_it_was_recorded_and_its_operation_confirmed()
-     {
-        let (mut core, directory, confirmed, clock) = core_confirming();
-        let intent = |operation_key: &str| soyeht_store::domain::InputIntent {
+    fn test_intent(operation_key: &str) -> soyeht_store::domain::InputIntent {
+        soyeht_store::domain::InputIntent {
             fingerprint: "fingerprint".into(),
             operation_key: operation_key.into(),
             supervisor_id: "supervisor".into(),
             instance_id: "instance".into(),
-        };
+        }
+    }
+
+    #[test]
+    fn an_intent_nobody_retries_is_forgotten_a_minute_after_it_was_recorded_and_its_operation_confirmed()
+     {
+        let (mut core, directory, confirmed, clock) = core_confirming();
         // The intents are recorded now (the real clock of the store); the engine's clock is the
         // test's, which starts at a time a new engine might have first seen them.
         let recorded = chrono::Utc::now().timestamp();
@@ -344,7 +353,7 @@ mod tests {
             .store(recorded * 1_000, std::sync::atomic::Ordering::SeqCst);
         for (key, operation) in [("a", "op-a"), ("b", "op-b")] {
             core.store
-                .finish_inputs(&[], Some(("client", key, &intent(operation))))
+                .finish_inputs(&[], Some(("client", key, &test_intent(operation))))
                 .unwrap();
             core.watch_orphan_input(operation.into());
         }
@@ -464,5 +473,35 @@ mod tests {
         });
         assert_eq!(*asked.lock().unwrap(), ["confirm"]);
         crate::test_paths::remove_after(core, root);
+    }
+
+    #[test]
+    fn orphan_confirmations_wait_for_a_link_and_confirm_already_recorded_inputs() {
+        let (mut core, directory, confirmed, clock) = core_confirming();
+        let link = core.ptyd.take();
+        let recorded = chrono::Utc::now().timestamp();
+        core.store
+            .finish_inputs(&[], Some(("client", "old", &test_intent("op-old"))))
+            .unwrap();
+        core.watch_orphan_input("op-old".into());
+        core.input_receipts
+            .push(Waiting::for_test("done", "op-done", recorded * 1_000));
+        clock.0.store(
+            (recorded + ORPHAN_AFTER_S + 1) * 1_000,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+        core.flush_input_receipts().unwrap();
+        assert!(core.input_receipts.is_empty());
+        assert!(core.orphan_inputs.contains_key("op-old"));
+        assert!(core.store.input_intent_operation_pending("op-old").unwrap());
+
+        core.ptyd = link;
+        core.watch_orphan_input("op-done".into());
+        core.flush_input_receipts().unwrap();
+        assert!(core.orphan_inputs.is_empty());
+        let mut got = confirmed.lock().unwrap().clone();
+        got.sort();
+        assert_eq!(got, ["op-done", "op-old"]);
+        crate::test_paths::remove_after(core, directory);
     }
 }
