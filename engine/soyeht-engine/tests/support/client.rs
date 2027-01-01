@@ -1,6 +1,6 @@
 //! The JSON-RPC client of the engine rig.
 
-use super::{Rig, assertion_timeout};
+use super::{NOTIFICATION_TIMEOUT, Rig, assertion_timeout};
 use serde_json::{Value, json};
 use soyeht_platform::local::{Stream, connect};
 use soyeht_protocol::frame::Frame;
@@ -37,7 +37,7 @@ impl Client {
         method: &str,
         accept: impl Fn(&Value) -> bool,
     ) -> Value {
-        let deadline = Instant::now() + assertion_timeout();
+        let deadline = Instant::now() + NOTIFICATION_TIMEOUT;
         loop {
             self.call("engine.status", json!({}));
             if let Some(params) = self.notifications(method).into_iter().find(&accept) {
