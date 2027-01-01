@@ -84,7 +84,7 @@ impl Child {
     }
 
     /// Whether the child's exit is collected and nothing of it is left.
-    fn gone(&mut self) -> io::Result<bool> {
+    pub(crate) fn gone(&mut self) -> io::Result<bool> {
         Ok(self.try_wait()?.is_some() && !self.survivors()?)
     }
 
