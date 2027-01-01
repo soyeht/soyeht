@@ -567,10 +567,7 @@ impl Core {
         let pane = self
             .panes
             .get(pane_id)
-            .filter(|pane| {
-                !pane.stored.closed
-                    && matches!(pane.stored.pane.mode, PaneMode::Terminal | PaneMode::Agent)
-            })
+            .filter(|pane| matches!(pane.stored.pane.mode, PaneMode::Terminal | PaneMode::Agent))
             .ok_or_else(|| errors::not_found("Experiment pane not found"))?;
         if pane
             .stored
