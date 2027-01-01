@@ -520,3 +520,41 @@ final class ChangeFlag: @unchecked Sendable {
   for _ in 0..<200 where seen.count < 2 { await Task.yield() }
   #expect(seen == [nil, nil])
 }
+
+@MainActor @Test func detailsClickSkipsRateLimitRetryOnceAFreshReadingArrives() async throws {
+  let client = EngineClient(socket: "/tmp/sn-usage-details-fresh/engine.sock")
+  client.connected = true
+  var calls = 0
+  var waits: [UInt32] = []
+  client.requestStub = { _, _ in
+    calls += 1
+    if calls == 1 {
+      throw ClientFailure.remote(ErrorKind.rate_limited.rawValue, "wait", retryAfterSec: 5)
+    }
+    return try .encoded(UsageRefreshResult(providers: [reading(.claude, used: 0.9)]))
+  }
+
+  client.usage.load([reading(.claude, state: .stale, used: 0.2)])
+  try await client.refreshUsageStillOld(.claude) { seconds in
+    waits.append(seconds)
+    try client.applyUsageEvent(
+      .encoded(
+        UsageChangedEvent(
+          eventId: "fresh-1", at: "2026-09-12T12:00:05Z", provider: .claude, state: .ok,
+          primary: UsageWindow(used: 0.5, resetsAt: "later", label: "Current"),
+          source: .claude_cli_usage, fetchedAt: "2026-09-12T12:00:05Z")))
+  }
+  #expect(calls == 1)
+  #expect(waits == [5])
+  #expect(client.usage.readings.first?.state == .ok)
+  #expect(client.usage.readings.first?.primary?.used == 0.5)
+
+  // Still retries once if the reading remained stale through the wait.
+  calls = 0
+  waits = []
+  client.usage.load([reading(.claude, state: .stale, used: 0.2)])
+  try await client.refreshUsageStillOld(.claude) { waits.append($0) }
+  #expect(calls == 2)
+  #expect(waits == [5])
+  #expect(client.usage.readings.first?.primary?.used == 0.9)
+}
