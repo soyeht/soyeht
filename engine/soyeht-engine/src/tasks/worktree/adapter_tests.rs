@@ -291,6 +291,90 @@ fi\n",
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn missing_branch_cleans_only_when_worktree_folder_is_gone() {
+    let (directory, executable, worktree) = wt_folder();
+    let mut adapter = fake_adapter(
+        &executable,
+        "#!/bin/sh\nprintf '%s' '{\"schema\":2,\"items\":[]}'\n",
+    );
+
+    let existing = adapter
+        .clean(directory.path(), &worktree, "task/ws-9")
+        .unwrap();
+    assert!(!existing.cleaned);
+    assert_eq!(
+        existing.reason.as_deref(),
+        Some("Task branch is not registered")
+    );
+
+    fs::write(worktree.join(".git"), "gitdir: elsewhere\n").unwrap();
+    let linked = adapter
+        .clean(directory.path(), &worktree, "task/ws-9")
+        .unwrap();
+    assert!(!linked.cleaned);
+    assert!(
+        linked
+            .reason
+            .as_deref()
+            .is_some_and(|reason| reason.contains("detached HEAD"))
+    );
+
+    fs::remove_dir_all(&worktree).unwrap();
+    let gone = adapter
+        .clean(directory.path(), &worktree, "task/ws-9")
+        .unwrap();
+    assert!(gone.cleaned);
+    assert_eq!(gone.reason, None);
+}
+
+#[test]
+fn validate_target_accepts_valid_git_branches_and_refuses_options_and_traversal() {
+    let repository = std::env::temp_dir();
+    let long = "a".repeat(200);
+    for branch in [
+        "task/ws-9",
+        "release/1.2",
+        "v2.0",
+        "fix/config.yml",
+        "feat/c++",
+        "user@host/topic",
+        "correção",
+        long.as_str(),
+    ] {
+        assert!(
+            super::validate_target(&repository, branch).is_ok(),
+            "should accept {branch}"
+        );
+    }
+    for branch in [
+        "",
+        "-b",
+        "--force",
+        "../escape",
+        "a/../b",
+        "/abs",
+        "a\\b",
+        "a/.hidden",
+        "@",
+        "a@{0}",
+        "a b",
+        "a;b",
+        "$(a)",
+        "a\nb",
+        "a~1",
+        "a:b",
+        "a//b",
+        "a/",
+    ] {
+        assert!(
+            super::validate_target(&repository, branch).is_err(),
+            "should refuse {branch}"
+        );
+    }
+}
+
 /// An engine started at login has the user manager's `PATH`, which lacks the folder a login
 /// shell adds. `wt` is found on the launch `PATH` alone (ADR 0135).
 #[cfg(unix)]
