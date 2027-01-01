@@ -113,7 +113,12 @@ extension EngineClient {
     let queue = EditorWriteQueue(base: base, seenDiskRevision: disk, page: view.viewport)
     editorWriteQueues[fileId, default: queue].append(edits, base: base, seenDiskRevision: disk)
     if !connected { editorWriteQueues[fileId]?.waitedForConnection = true }
-    if !view.file.dirty { updateEditor(fileId) { $0.file.dirty = true } }
+    if !view.file.dirty || view.cutAt != nil {
+      updateEditor(fileId) {
+        $0.file.dirty = true
+        $0.cutAt = nil
+      }
+    }
     // A keystroke on a connection that is up tries again what got no answer on it.
     if editorWriteQueues[fileId]?.halt != .refused {
       editorWriteQueues[fileId]?.halt = connected ? nil : .unanswered
@@ -730,6 +735,7 @@ extension EngineClient {
       $0.file.conflicted = false
       $0.conflict = nil
       $0.changedLines = event.changedLines
+      $0.cutAt = nil
     }
     if connected, editorWriteQueues[event.fileId]?.halt == .conflict {
       releaseEditorWrites(event.fileId)

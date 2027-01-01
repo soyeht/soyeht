@@ -111,4 +111,69 @@
     #expect(asked == [1_400])
     #expect(view.pager.asking == 1_400)
   }
+
+  /// A page cut short before the view is followed by the page at the view, and then settles.
+  @MainActor @Test func aPageCutShortBeforeTheViewDoesNotReadTwoPagesWithoutEnd() async throws {
+    let view = try PagedView()
+    let base = try #require(view.engine.client.requestStub)
+    var asked: [UInt32] = []
+    view.engine.client.requestStub = { method, params in
+      guard method == .fileRead else { return try await base(method, params) }
+      let from = UInt32(params["fromLine"].int ?? 0)
+      asked.append(from)
+      let answer = try await base(method, params)
+      guard from < 3_000 else { return answer }
+      var page = try answer.decoded(FileReadResult.self)
+      guard page.toLine > 3_000 else { return answer }
+      page.lines = Array(page.lines.prefix(Int(3_000 - from)))
+      page.toLine = 3_000
+      return try .encoded(page)
+    }
+
+    func settleDraws() async throws {
+      for _ in 0..<6 {
+        try await until { view.pager.asking == nil }
+        view.draw()
+        await view.letRun()
+      }
+    }
+
+    view.scroll(to: 3_400)
+    try await settleDraws()
+    #expect(asked == [2_900, 3_400])
+    #expect(view.page == [3_400, 5_400])
+
+    view.scroll(to: 3_399)
+    try await settleDraws()
+    #expect(asked == [2_900, 3_400, 3_399])
+    #expect(view.page == [3_399, 5_399])
+    #expect(view.engine.view?.cutAt == 3_000)
+
+    // Forgotten on a new connection, on an edit, and on a new revision.
+    let file = try #require(view.engine.view?.file)
+    let pane = Pane(
+      paneId: file.paneId, workspaceId: file.workspaceId, name: "a.txt", cwd: "/repo",
+      mode: .editor, state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
+      cols: 80, rows: 24, record: false)
+    try view.engine.client.applyEditorSnapshot(["files": [try .encoded(file)]], panes: [pane])
+    #expect(view.engine.view?.cutAt == nil)
+
+    // After forgetting, the view at 3,399 asks for 2,899 once more, is cut at 3,000, and settles.
+    try await settleDraws()
+    #expect(asked == [2_900, 3_400, 3_399, 2_899, 3_399])
+    #expect(view.engine.view?.cutAt == 3_000)
+
+    let at = TextPosition(line: 3_400, column: 0)
+    view.engine.client.enqueueEditorEdits(
+      fileId: "file-1", edits: [TextEdit(range: TextRange(start: at, end: at), text: "x")])
+    #expect(view.engine.view?.cutAt == nil)
+    await view.engine.client.settleEditorWrites("file-1")
+
+    view.engine.client.editorFiles["file-1"]?.cutAt = 3_000
+    var next = file
+    next.revision = "9"
+    view.engine.client.upsertEditor(next)
+    #expect(view.engine.view?.cutAt == nil)
+    view.engine.client.invalidateEditorRefresh("file-1")
+  }
 #endif
