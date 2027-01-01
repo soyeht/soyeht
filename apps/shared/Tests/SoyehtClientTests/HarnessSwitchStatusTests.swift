@@ -167,12 +167,16 @@ private func session(
   #expect(refused == .failed("Another agent operation is pending"))
 }
 
+private func readyHarness() -> HarnessInfo {
+  HarnessInfo(
+    id: target, name: "Second", available: true, capabilities: [], options: [], authMethods: [],
+    source: .built_in, setupState: .ready)
+}
+
 @MainActor @Test func aSwitchErrorAfterStartShowsInPaneAndATranscriptReloadErrorDoesNotFailIt()
   async throws
 {
-  let targetHarness = HarnessInfo(
-    id: target, name: "Second", available: true, capabilities: [], options: [], authMethods: [],
-    source: .built_in, setupState: .ready)
+  let targetHarness = readyHarness()
 
   // Case (a): RPC fails after pane.harness_switch_started arrived.
   let failing = switchingClient(state: .idle)
@@ -201,6 +205,21 @@ private func session(
   }
   let doneOutcome = await reloading.requestAgentHarnessSwitch(paneId, to: targetHarness)
   #expect(doneOutcome == .switched(toHarness: target))
+}
+
+@MainActor @Test func aBusyRefusalKeepsTheRunningSwitchAndReportsTheReason() async throws {
+  let client = switchingClient(state: .idle)
+  client.connected = true
+  try started(client)
+  client.requestStub = { _, _ in
+    throw ClientFailure.remote(ErrorKind.pane_busy.rawValue, "Another agent operation is pending")
+  }
+
+  let outcome = await client.requestAgentHarnessSwitch(paneId, to: readyHarness())
+
+  #expect(outcome == .failed("Another agent operation is pending"))
+  #expect(client.agentPanes[paneId]?.harnessSwitch?.phase == .switching)
+  #expect(!client.canSwitchAgentHarness(paneId))
 }
 
 /// The done event says the new agent has the pane, not that it is idle: its first turn can
