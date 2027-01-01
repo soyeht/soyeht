@@ -4,7 +4,7 @@
 
 use super::{
     commands::EditorCommand,
-    tree::{Key, ProjectTree, ROOT, Row},
+    tree::{DisplayRow, Key, ProjectTree, ROOT, Row},
 };
 use crate::{Command, Effect};
 use soyeht_protocol::ProjectTreeListResult;
@@ -27,6 +27,8 @@ struct Tree {
     /// The open folders when the root could not be read. Nothing tells what changed in them until
     /// they are watched again, so they are listed again first.
     unread: Vec<String>,
+    /// The listed folders the last watch left out: one that is watched again is listed first.
+    unwatched: HashSet<String>,
 }
 
 #[derive(Default)]
@@ -49,6 +51,7 @@ impl Tree {
             root_failed: false,
             watch_failed: false,
             unread: Vec::new(),
+            unwatched: HashSet::new(),
         }
     }
 
@@ -57,6 +60,7 @@ impl Tree {
         self.loading.clear();
         self.stale.clear();
         self.unread.clear();
+        self.unwatched.clear();
         self.watched = None;
         self.retry();
     }
@@ -95,6 +99,12 @@ impl Tree {
             unread.retain(|path| self.tree.wants(path));
             to_load.extend(unread);
         }
+        let returning = self.tree.watched_directories();
+        to_load.extend(
+            returning
+                .into_iter()
+                .filter(|path| self.unwatched.remove(path)),
+        );
         let mut effects = self.ask(workspace_id, to_load);
         if self.watch_failed || (self.root_failed && self.watched.is_none()) {
             return effects;
@@ -102,6 +112,7 @@ impl Tree {
         let watched = self.tree.watched_directories();
         if self.loading.is_empty() && self.watched.as_ref() != Some(&watched) {
             self.watched = Some(watched.clone());
+            self.unwatched = self.tree.unwatched_directories();
             effects.push(send(EditorCommand::Watch {
                 workspace_id: workspace_id.to_owned(),
                 paths: watched,
@@ -118,11 +129,25 @@ impl ProjectTrees {
             .or_insert_with(Tree::new)
     }
 
-    /// The rows the panel draws.
+    /// The entry rows of the panel.
     pub fn rows(&self, workspace_id: &str) -> &[Row] {
         self.trees
             .get(workspace_id)
             .map_or(&[], |known| known.tree.rows())
+    }
+
+    /// The rows the panel draws, including a trailing note after each truncated folder.
+    pub fn display_rows(&self, workspace_id: &str) -> &[DisplayRow] {
+        self.trees
+            .get(workspace_id)
+            .map_or(&[], |known| known.tree.display_rows())
+    }
+
+    /// Whether more open folders are on screen than the engine watches at once.
+    pub fn watches_capped(&self, workspace_id: &str) -> bool {
+        self.trees
+            .get(workspace_id)
+            .is_some_and(|known| known.tree.watches_capped())
     }
 
     pub fn selection(&self, workspace_id: &str) -> Option<&str> {
@@ -506,5 +531,55 @@ mod tests {
         trees.select("w", "src");
         let again = [list("", false, 0), list("src", false, 0)];
         assert_eq!(commands(trees.sync("w")), again);
+    }
+
+    /// The folders of the one command sent, which watches them.
+    #[track_caller]
+    fn watched(sent: &[EditorCommand]) -> &[String] {
+        let [EditorCommand::Watch { paths, .. }] = sent else {
+            panic!("expected one watch, got {sent:?}");
+        };
+        paths
+    }
+
+    #[test]
+    fn sync_and_reconnect_cap_watched_directories_at_limit() {
+        use soyeht_protocol::limits::PROJECT_TREE_WATCHES;
+        let mut trees = ProjectTrees::default();
+        let total = PROJECT_TREE_WATCHES + 1;
+        let names: Vec<String> = (0..total).map(|i| format!("f{i:04}")).collect();
+        let entries: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
+        trees.sync("w");
+        trees.listed(&listing(ROOT, &entries), Some(0));
+        let mut last = Vec::new();
+        for name in &names {
+            trees.toggle("w", name);
+            last = commands(trees.listed(&listing(name, &[("a.rs", false)]), Some(0)));
+        }
+        assert!(trees.watches_capped("w"));
+        let paths = watched(&last);
+        assert_eq!(paths.len(), PROJECT_TREE_WATCHES);
+        assert!(paths.iter().any(|p| p == ROOT));
+        assert!(!paths.contains(&names[0]));
+        assert!(!paths.contains(&names[1]));
+        assert!(paths.contains(&names[2]));
+
+        // A folder that is watched again may have changed in the meantime.
+        let again = commands(trees.toggle("w", &names[total - 1]));
+        assert_eq!(again, [list(&names[1], false, 0)]);
+        last = commands(trees.listed(&listing(&names[1], &[("new.rs", false)]), Some(0)));
+        let paths = watched(&last);
+        assert!(paths.contains(&names[1]) && !paths.contains(&names[0]));
+        trees.toggle("w", &names[total - 1]);
+
+        assert_eq!(commands(trees.reconnect()), [list(ROOT, false, 1)]);
+        trees.listed(&listing(ROOT, &entries), Some(1));
+        for name in &names {
+            last = commands(trees.listed(&listing(name, &[("a.rs", false)]), Some(1)));
+        }
+        let paths = watched(&last);
+        assert_eq!(paths.len(), PROJECT_TREE_WATCHES);
+        assert!(paths.iter().any(|p| p == ROOT));
+        assert!(!paths.contains(&names[0]));
     }
 }
