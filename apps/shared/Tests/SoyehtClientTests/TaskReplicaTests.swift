@@ -417,3 +417,44 @@ private func pane() -> Pane {
   #expect(client.tasks(in: blocked.workspaceId).first?.blocking == nil)
   #expect(client.openTaskRefusal == nil && client.problem == nil)
 }
+
+@MainActor @Test func loadTasksPreservesNewerVersionsAndConcurrentCreatesWhileRemovingGone()
+  async throws
+{
+  let client = EngineClient(socket: "/tmp/sn-task-load-merge/engine.sock")
+  let stale = task(workspace: "ws-a", id: "WS-1", phrase: "old", state: .todo)
+  let gone = task(workspace: "ws-a", id: "WS-2", phrase: "gone", state: .todo)
+  var newer = task(
+    workspace: "ws-a", id: "WS-1", phrase: "working", state: .in_progress, ownerPaneId: "p-1")
+  newer.version = 2
+  let created = task(workspace: "ws-a", id: "WS-3", phrase: "new", state: .todo)
+
+  for item in [stale, gone] {
+    client.upsertTask(item)
+    client.taskDetails[TaskKey(item)] = TaskShowResult(
+      task: item, subitems: [], comments: [], attempts: [], history: [])
+  }
+
+  client.requestStub = { method, params in
+    guard method == .taskList else { throw ClientFailure.invalidFrame }
+    let req = try params.decoded(TaskListParams.self)
+    if req.cursor == nil {
+      return try .encoded(TaskListResult(items: [stale], nextCursor: "p2"))
+    }
+    client.upsertTask(newer)
+    client.upsertTask(created)
+    client.taskDetails[TaskKey(created)] = TaskShowResult(
+      task: created, subitems: [], comments: [], attempts: [], history: [])
+    return try .encoded(TaskListResult(items: [], nextCursor: nil))
+  }
+
+  try await client.loadTasks("ws-a")
+
+  let byId = Dictionary(uniqueKeysWithValues: client.tasks(in: "ws-a").map { ($0.taskId, $0) })
+  #expect(byId["WS-1"]?.version == 2)
+  #expect(client.taskDetails[TaskKey(stale)]?.task.version == 2)
+  #expect(byId["WS-3"]?.phrase == "new")
+  #expect(client.taskDetails[TaskKey(created)]?.task.taskId == "WS-3")
+  #expect(byId["WS-2"] == nil)
+  #expect(client.taskDetails[TaskKey(gone)] == nil)
+}
