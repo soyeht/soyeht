@@ -61,6 +61,9 @@ impl State {
     pub(super) fn avatar_changed(&mut self, params: Value) -> serde_json::Result<Vec<Effect>> {
         let event = serde_json::from_value::<AvatarChangedEvent>(params)?;
         let (id, removed) = (event.avatar_id.clone(), event.removed == Some(true));
+        if removed || event.avatar.is_some() {
+            self.avatar_face.heard_of(&id);
+        }
         self.avatars.changed(event);
         let mut effects = self.lost_packages(|avatar_id| avatar_id == id);
         if removed {

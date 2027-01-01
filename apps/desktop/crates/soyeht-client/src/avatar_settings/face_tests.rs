@@ -32,6 +32,17 @@ fn models(installed: bool, installing: bool) -> AvatarModelsStatus {
     .unwrap()
 }
 
+/// The engine's answer to the reading of the screen: two image services, with no key kept.
+fn what_it_has(installed: bool) -> Event {
+    Event::FaceRead {
+        providers: vec![
+            provider("local", false, Some("http://127.0.0.1:8188"), &[]),
+            provider("cloud", true, None, &[]),
+        ],
+        models: models(installed, false),
+    }
+}
+
 /// The screen is open on the avatar "a1" and the engine said what it has.
 fn opened(installed: bool) -> State {
     let mut state = replica(false);
@@ -41,16 +52,7 @@ fn opened(installed: bool) -> State {
     state.avatars.record_avatar(avatar);
     state.open_avatar_settings("w", &choices());
     state.edit_avatar_settings(&choices(), |sheet, _| sheet.draft.avatar_id = "a1".into());
-    says(
-        &mut state,
-        Event::FaceRead {
-            providers: vec![
-                provider("local", false, Some("http://127.0.0.1:8188"), &[]),
-                provider("cloud", true, None, &[]),
-            ],
-            models: models(installed, false),
-        },
-    );
+    says(&mut state, what_it_has(installed));
     state
 }
 
@@ -330,4 +332,73 @@ fn reconnecting_clears_running_model_install_and_reloads_face_state_while_sheet_
     state.close_avatar_settings();
     let effects = state.apply(crate::Event::Connected(snapshot));
     assert!(!sent(&effects).contains(&&AvatarCommand::LoadFace));
+}
+
+#[test]
+fn a_late_face_read_does_not_overwrite_a_saved_key_or_unlock_an_in_flight_call() {
+    let mut state = opened(true);
+    // Reopen the sheet: providers are already known while a new LoadFace is in flight.
+    state.open_avatar_settings("w", &choices());
+    state.edit_avatar_settings(&choices(), |sheet, _| sheet.draft.avatar_id = "a1".into());
+    pick(&mut state, "cloud");
+    state.edit_avatar_settings(&choices(), |sheet, _| {
+        sheet.face.endpoint = "https://images.example.com/v1".into();
+    });
+    assert!(!state.avatar_face_save_key("sk-fresh".into()).is_empty());
+    assert!(sheet(&state).face.busy);
+    // A failed LoadFace must not unlock the in-flight SetKey.
+    says(
+        &mut state,
+        Event::Failed {
+            step: Step::Face,
+            refusal: Refusal {
+                kind: None,
+                message: "old read failed".into(),
+            },
+        },
+    );
+    assert!(sheet(&state).face.busy);
+    says(
+        &mut state,
+        Event::KeyChanged(provider("cloud", true, None, &["images.example.com:443"])),
+    );
+    assert!(state.avatar_face_has_key());
+    // The earlier LoadFace arrives with the old providers and must be ignored.
+    says(&mut state, what_it_has(true));
+    assert!(state.avatar_face_has_key());
+}
+
+#[test]
+fn a_start_reply_arriving_after_its_terminal_event_does_not_stick_the_ui() {
+    let mut state = opened(false);
+    state.avatar_face_perform();
+    // The install finishes before ModelsInstalling arrives.
+    state.apply(crate::Event::Notification {
+        name: EventName::AvatarModelsChanged,
+        params: json!({"models": [{"id": "face-detector", "installed": true}], "installing": false}),
+    });
+    says(&mut state, Event::ModelsInstalling(models(false, true)));
+    assert!(!sheet(&state).face.busy);
+    assert_eq!(
+        state.avatar_face_state().unwrap().action,
+        FaceAction::MakeFace
+    );
+
+    // Now MakeFace fails fast before FaceStarted arrives.
+    state.avatar_face_perform();
+    let mut failed = crate::testing::avatar("a1", "Ada");
+    failed.build = serde_json::from_value(json!({"state": "failed", "failure": "no_face"})).ok();
+    state.apply(crate::Event::Notification {
+        name: EventName::AvatarChanged,
+        params: json!({"eventId": "8", "at": "2026-12-05T10:00:00Z", "avatarId": "a1",
+            "avatar": failed}),
+    });
+    let mut building = crate::testing::avatar("a1", "Ada");
+    building.build = serde_json::from_value(json!({"state": "building"})).ok();
+    says(&mut state, Event::FaceStarted(building));
+    assert!(!sheet(&state).face.busy);
+    assert_eq!(
+        state.avatar_face_state().unwrap().action,
+        FaceAction::TryAgain
+    );
 }
