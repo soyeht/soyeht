@@ -68,6 +68,7 @@ private func binding(
   var methods: [RequestMethod] = []
   var params: [RequestMethod: JsonValue] = [:]
   var refuseAssign: ClientFailure?
+  var refuseList: ClientFailure?
   var refuseRename: ClientFailure?
   var refuseCreate: ClientFailure?
   var holdCreate: (() async -> Void)?
@@ -133,6 +134,7 @@ private func binding(
       calls.params[method] = params
       switch method {
       case .avatarList:
+        if let refusal = calls.refuseList { throw refusal }
         if let listed = calls.listed { return try .encoded(listed) }
         return try .encoded(
           AvatarListResult(
@@ -325,13 +327,16 @@ private func binding(
 
 @MainActor @Test func anotherFailureKeepsTheDraftAndSaysWhy() async {
   let bench = Bench(bound: binding())
-  bench.model.persona = "Mine."
+  let m = bench.model
+  m.persona = "Mine."
   bench.calls.refuseAssign = .remote(ErrorKind.harness_unavailable.rawValue, "No such agent")
-
-  #expect(!(await bench.model.save()))
-
-  #expect(bench.model.persona == "Mine." && bench.model.hasChanges)
-  #expect(bench.model.statusText == "No such agent")
+  #expect(!(await m.save()) && m.persona == "Mine." && m.hasChanges)
+  #expect(m.statusText == "No such agent")
+  bench.client.connected = false
+  #expect(m.statusText == PaneMenuAvailability.waitsForEngine)
+  bench.client.connected = true
+  m.name = "   "
+  #expect(m.failure == nil && m.statusText == AvatarSettingsBlocker.nameBlank.explanation)
 }
 
 @MainActor @Test func theLimitsAndTheAgentStopTheSaveWithAReasonForEach() {
@@ -753,4 +758,28 @@ private func binding(
   #expect(await model.save())
   #expect(model.failure == nil)
   #expect(!model.hasChanges && !model.canSave)
+}
+
+@MainActor @Test func staleRecoveryHandlesRefreshErrorBlockerCatalogueAndSameRename() async {
+  let b = Bench(bound: binding(revision: "1", harness: "claude"))
+  let m = b.model
+  b.client.agentCatalogues["codex"] = nil
+  m.name = "Grace"
+  b.calls.refuseAssign = .remote(ErrorKind.stale_version.rawValue, "stale")
+  b.calls.refuseList = .disconnected
+  #expect(!(await m.save()) && m.failure == ClientFailure.disconnected.localizedDescription)
+  b.calls.refuseList = nil
+  let next = [binding(revision: "2", harness: "codex")]
+  b.calls.listed = AvatarListResult(avatars: [avatar("a1", "Grace")], bindings: next)
+  #expect(await m.save() && !m.hasChanges && m.failure == nil)
+  // The agent the other window chose has its models read.
+  #expect(await settle(within: .seconds(600)) { b.calls.methods.contains(.modelList) })
+  m.name = "Ada"
+  b.client.avatars.load(AvatarListResult(avatars: [avatar("a1", "Ada")], bindings: next))
+  #expect(!m.hasChanges)
+  m.persona = "Mine."
+  b.calls.listed = AvatarListResult(
+    avatars: [avatar("a1", "Ada")], bindings: [binding(revision: "3", harness: "gone")])
+  #expect(!(await m.save()) && m.blocker == .agentNotReady && m.failure == nil)
+  #expect(m.statusText == AvatarSettingsBlocker.agentNotReady.explanation)
 }
