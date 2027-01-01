@@ -406,10 +406,11 @@ fn a_full_disk_reopen_retry_trims_a_straddling_record() {
     assert_eq!(read.len(), 2);
     let got: Vec<u8> = read
         .into_iter()
-        .flat_map(|record| match record {
-            Record::Data { bytes, .. } => bytes,
-            Record::Gap { .. } => Vec::new(),
+        .filter_map(|record| match record {
+            Record::Data { bytes, .. } => Some(bytes),
+            Record::Gap { .. } => None,
         })
+        .flatten()
         .collect();
     assert_eq!(got, both);
 }
