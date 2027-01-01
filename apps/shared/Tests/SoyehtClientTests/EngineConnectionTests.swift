@@ -200,7 +200,11 @@
         edits: value(text))
     }
     try await write("5")
-    try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }
+    // Going back to a version is asked over the text on the screen: the new one is there first.
+    try await until {
+      client.editorFiles[opened.file.fileId]?.viewport?.lines.first?.text == "let value = 5"
+        && client.editorFiles[opened.file.fileId]?.file.dirty == false
+    }
     _ = try await client.revertEditorFile(
       opened.file.fileId, versionId: savedFour.versionId)
     try await until { client.editorFiles[opened.file.fileId]?.file.dirty == false }

@@ -269,6 +269,7 @@ extension EngineClient {
         view.elicitation = nil
         view.queuePaused = pane.agent?.queuePaused ?? false
         view.authMethods = pane.agent?.authMethods ?? []
+        if view.authMethods.isEmpty { view.signInFailure = nil }
         view.harnessSwitch = pane.agent?.harnessSwitch.map {
           AgentHarnessSwitchView(
             fromHarness: $0.fromHarness, toHarness: $0.toHarness, phase: .switching)
