@@ -664,8 +664,8 @@ async fn a_failed_read_is_made_again_and_a_lost_project_ends_only_the_watches_of
 async fn replacing_a_watch_reports_already_watched_folders_that_changed() {
     let fixture = EditorFixture::new(&[("src/lib.rs", "lib\n"), ("lib/a.rs", "a\n")]).await;
     let mut followed = Followed::attach(fixture);
-    let workspace_id = followed.workspace_id.clone();
     followed.watch(&["", "src"]).await;
+    let workspace_id = followed.workspace_id.clone();
 
     followed.create("src/new.rs");
     followed.step(0);
