@@ -21,7 +21,7 @@ pub const CANCEL: &str = "Cancel";
 pub const APPLY: &str = "Apply";
 pub const RULES: [&str; 3] = [
     "Never sends over your draft.",
-    "Busy ticks are skipped and recorded.",
+    "Waits while the pane is busy.",
     "Survives an engine restart.",
 ];
 
@@ -90,12 +90,12 @@ pub fn stop_choice_title(stop_when: &LoopStopWhen) -> &'static str {
     }
 }
 
-/// The line in the footer: when the next tick is due and how many ticks ran today.
+/// The line in the footer: when the next tick is due and how many rounds it has run.
 pub fn status(enabled: bool, pane_name: &str, rounds: u32) -> String {
     if enabled {
-        format!("next: when {pane_name} is idle \u{b7} {rounds} today")
+        format!("next: when {pane_name} is idle \u{b7} {rounds} done")
     } else {
-        format!("off \u{b7} {rounds} today")
+        format!("off \u{b7} {rounds} done")
     }
 }
 
