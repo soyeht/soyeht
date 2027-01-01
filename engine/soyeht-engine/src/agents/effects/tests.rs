@@ -284,6 +284,60 @@ impl Asking {
         self.go.send(()).unwrap();
         self.settle();
     }
+
+    fn close_note(&mut self) {
+        let pane = self
+            .editor
+            .core
+            .editor
+            .stored(&self.file_id)
+            .unwrap()
+            .pane_id
+            .clone()
+            .unwrap();
+        self.editor.call(
+            "pane.close",
+            json!({"paneId":pane,"idempotencyKey":"close-note"}),
+        );
+    }
+
+    fn assert_write_waits_for_key(&mut self, key: &str, content: &str) {
+        let (done_tx, done_rx) = mpsc::channel();
+        self.editor.core.background.run_alone(key);
+        self.editor
+            .core
+            .spawn_background(
+                key.to_owned(),
+                move || {
+                    done_rx.recv_timeout(LIMIT).unwrap();
+                    Ok(())
+                },
+                |_, result| result,
+            )
+            .unwrap();
+        self.write(content);
+        self.until("the lookup finished", |agent| {
+            let work = &agent.editor.core.agents.agent("agent").files_under_way;
+            work.as_ref().is_some_and(|work| work.waiting.is_some())
+                || !agent.disk.began.lock().unwrap().is_empty()
+        });
+        assert!(
+            self.disk.began.lock().unwrap().is_empty(),
+            "agent write overlapped {key}"
+        );
+        let work = &self.editor.core.agents.agent("agent").files_under_way;
+        assert!(work.as_ref().is_some_and(|work| work.waiting.is_some()));
+
+        done_tx.send(()).unwrap();
+        self.until("the editor save finished", |agent| {
+            !agent.editor.core.background.is_active(key)
+        });
+        self.editor.core.run_native_files("agent").unwrap();
+        self.began(1);
+        self.let_go();
+        assert_eq!(self.answer(0).unwrap()["result"], json!({}));
+        assert_eq!(fs::read_to_string(self.note()).unwrap(), content);
+    }
 }
 
 #[tokio::test]
@@ -609,4 +663,24 @@ async fn a_file_the_person_opens_while_its_write_is_out_is_written_once() {
     assert_eq!(agent.began(1), [file_work::WRITE], "the write ran twice");
     assert_eq!(agent.answer(0).unwrap()["result"], json!({}));
     assert_eq!(fs::read_to_string(&path).unwrap(), "second\n");
+}
+
+/// A write to a reopened file waits while a closed-tab save is still running on it.
+#[tokio::test]
+async fn a_write_waits_for_a_closed_tab_save_of_its_file() {
+    let mut agent = Asking::new().await;
+    let close_key = format!("editor.close:{}", agent.file_id);
+    agent.assert_write_waits_for_key(&close_key, "second\n");
+}
+
+/// A write to a closed tab waits while its editor save is still running.
+#[tokio::test]
+async fn a_write_waits_while_a_closed_tab_is_still_saving() {
+    for prefix in ["editor.disk:", "editor.close:"] {
+        let mut agent = Asking::new().await;
+        agent.close_note();
+        assert!(!agent.editor.core.editor.is_open(&agent.file_id));
+        let key = format!("{prefix}{}", agent.file_id);
+        agent.assert_write_waits_for_key(&key, "second\n");
+    }
 }
