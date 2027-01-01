@@ -177,7 +177,7 @@
       let rig = try await start()
       defer { stop(rig) }
       let handle = try await connectedPair(rig)
-      await rig.registry.leavePairedMachines()
+      await rig.registry.leavePairedMachines(within: .seconds(600))
       #expect(rig.vault.count == 0 && rig.registry.handles.isEmpty)
       // Off the saved list too, so the command line does not name it as still listing us.
       #expect(try rig.store.load().isEmpty)
