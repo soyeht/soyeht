@@ -324,22 +324,29 @@ mod tests {
         (workbench, key)
     }
 
+    fn press(this: &mut Workbench, key: &DividerKey) {
+        this.divider_pressed(key.clone(), Axis::Horizontal, point(px(100.0), px(100.0)));
+    }
+
+    fn drag(this: &mut Workbench, key: &DividerKey, x: f32, cx: &mut Context<Workbench>) {
+        this.divider_dragged(key, point(px(x), px(100.0)), cx);
+    }
+
     #[gpui::test]
     fn divider_drag_does_not_resurrect_refused_layout(cx: &mut TestAppContext) {
         let (workbench, key) = split_window(cx);
         workbench.update(cx, |this, cx| {
             let confirmed = this.arrangement().unwrap().1;
-            let start = point(px(100.0), px(100.0));
-            this.divider_pressed(key.clone(), Axis::Horizontal, start);
-            this.divider_dragged(&key, point(px(160.0), px(100.0)), cx);
+            press(this, &key);
+            drag(this, &key, 160.0, cx);
             this.divider_released(cx);
             let unconfirmed = this.arrangement().unwrap().1;
             assert_ne!(unconfirmed, confirmed);
 
-            this.divider_pressed(key.clone(), Axis::Horizontal, start);
+            press(this, &key);
             this.state.cancel_layout_draft();
 
-            this.divider_dragged(&key, point(px(140.0), px(100.0)), cx);
+            drag(this, &key, 140.0, cx);
             assert_eq!(this.arrangement().unwrap().1, unconfirmed);
             assert!(!this.stage.gestures.dragging_divider());
             this.divider_released(cx);
@@ -371,10 +378,9 @@ mod tests {
             tell(this, vec![Event::Connected(snap)], cx);
             let other_layout = this.state.layout("w2", |_| true).unwrap();
 
-            let start = point(px(100.0), px(100.0));
-            this.divider_pressed(key.clone(), Axis::Horizontal, start);
+            press(this, &key);
             this.state.select_workspace("w2");
-            this.divider_dragged(&key, point(px(160.0), px(100.0)), cx);
+            drag(this, &key, 160.0, cx);
             assert_eq!(this.arrangement().unwrap().1, other_layout);
             assert!(!this.stage.gestures.dragging_divider());
         });
