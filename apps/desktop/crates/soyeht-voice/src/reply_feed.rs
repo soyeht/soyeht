@@ -83,6 +83,15 @@ impl ReplyFeed {
         }
     }
 
+    /// Every reply that was not cancelled has nothing more to come.
+    pub(crate) fn finish_pending(&mut self) {
+        for reply in self.replies.values_mut() {
+            if !reply.cancelled {
+                reply.is_final = true;
+            }
+        }
+    }
+
     /// Some reply that was not cancelled has more to come.
     pub fn has_pending(&self) -> bool {
         self.replies
