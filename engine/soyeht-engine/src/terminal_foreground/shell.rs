@@ -33,14 +33,19 @@ pub(super) struct Shells {
     versions: BTreeMap<String, Option<(u32, u32)>>,
 }
 
-/// Whether the version of every shell that may keep a paste on its line was asked.
-pub(super) fn all_asked(core: &Core) -> bool {
+/// Candidate shells across all live plain terminals whose version has not been asked yet.
+pub(super) fn unprobed_live(core: &Core) -> Vec<(String, String)> {
     let panes = core
         .panes
         .iter()
         .filter(|(id, running)| core.live_terminal(id, &running.stored).is_some())
         .map(|(id, _)| id.as_str());
-    core.foreground().shells.unprobed_for(panes).is_empty()
+    core.foreground().shells.unprobed_for(panes)
+}
+
+/// Whether the version of every shell that may keep a paste on its line was asked.
+pub(super) fn all_asked(core: &Core) -> bool {
+    unprobed_live(core).is_empty()
 }
 
 impl Shells {

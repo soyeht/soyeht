@@ -105,7 +105,7 @@ impl Core {
 
     pub(crate) fn restore_panes(&mut self, directory: &Path) -> Result<()> {
         for mut stored in model::panes(&self.store)? {
-            if crate::terminal_status::clear_restored(&mut stored) {
+            if crate::terminal_status::clear_reported(&mut stored) {
                 let told = crate::core::state_event(&stored)?;
                 StorePort::mutate(
                     &mut self.store,
