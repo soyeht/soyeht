@@ -178,15 +178,7 @@ fn batched_tool_call_is_visible_to_permission_in_same_batch() {
     .iter()
     .map(|line| format!("{line}\n"))
     .collect::<String>();
-    let (mut core, root) = crate::test_panes::core_with_agent(&[]);
-    let mut saved = core.panes["agent"].stored.clone();
-    let mut state = core.agent_state("agent").unwrap();
-    state.phase = Phase::Ready;
-    state.session_id = Some("session".into());
-    state.active = Some(crate::agents::state::tests::active_prompt("p1"));
-    saved.pane.state = PaneState::Working;
-    core.commit_agent(saved, state, Changes::default(), None, json!({}))
-        .unwrap();
+    let (mut core, root) = working_agent_pane(None);
 
     let len = batch.len() as u64;
     let output = soyeht_ptyd::wire::Output {
@@ -225,5 +217,145 @@ fn batched_tool_call_is_visible_to_permission_in_same_batch() {
             })
     });
     assert!(blocked);
+    crate::test_paths::remove_after(core, root);
+}
+
+struct AwakeClock(i64, i64);
+
+impl Clock for AwakeClock {
+    fn now_ms(&self) -> i64 {
+        self.0
+    }
+
+    fn uptime_ms(&self) -> i64 {
+        self.1
+    }
+}
+
+fn working_agent_pane(silent_since_ms: Option<i64>) -> (Core, std::path::PathBuf) {
+    let (mut core, root) = crate::test_panes::core_with_agent(&[]);
+    let mut saved = core.panes["agent"].stored.clone();
+    let mut state = core.agent_state("agent").unwrap();
+    state.phase = Phase::Ready;
+    state.session_id = Some("session".into());
+    state.active = Some(crate::agents::state::tests::active_prompt("p1"));
+    if let Some(at) = silent_since_ms {
+        state.active_output_observed = false;
+        state.active_silent_since_ms = Some(at);
+    }
+    saved.pane.state = PaneState::Working;
+    core.commit_agent(saved, state, Changes::default(), None, json!({}))
+        .unwrap();
+    (core, root)
+}
+
+#[test]
+fn no_signal_waits_on_awake_time_across_computer_sleep() {
+    let limit = soyeht_protocol::limits::NO_SIGNAL_SEC as i64 * 1000;
+    let (mut core, root) = working_agent_pane(Some(1_000_000));
+    core.clock = Arc::new(AwakeClock(1_000_000, 50));
+    core.check_agent_deadlines("agent").unwrap();
+    assert_eq!(core.panes["agent"].stored.pane.state, PaneState::Working);
+
+    core.clock = Arc::new(AwakeClock(1_000_000 + limit + 60_000, 150));
+    core.check_agent_deadlines("agent").unwrap();
+    assert_eq!(
+        core.panes["agent"].stored.pane.state,
+        PaneState::Working,
+        "computer sleep must not trip NoSignal"
+    );
+
+    core.clock = Arc::new(AwakeClock(1_000_000 + limit + 60_000, 50 + limit));
+    core.check_agent_deadlines("agent").unwrap();
+    assert_eq!(core.panes["agent"].stored.pane.state, PaneState::NoSignal);
+
+    // The turn speaks; a later silence with the same stamp is a new one.
+    let hear = |core: &mut Core, heard: bool| {
+        let mut state = core.agent_state("agent").unwrap();
+        let mut saved = core.panes["agent"].stored.clone();
+        state.active_output_observed = heard;
+        saved.pane.state = PaneState::Working;
+        core.commit_agent(saved, state, Changes::default(), None, json!({}))
+            .unwrap();
+        core.check_agent_deadlines("agent").unwrap();
+        core.panes["agent"].stored.pane.state.clone()
+    };
+    core.clock = Arc::new(AwakeClock(1_000_000, 50 + limit));
+    assert_eq!(hear(&mut core, true), PaneState::Working);
+    assert_eq!(hear(&mut core, false), PaneState::Working);
+    crate::test_paths::remove_after(core, root);
+}
+
+fn pane_in_no_signal() -> (Core, std::path::PathBuf) {
+    let limit = soyeht_protocol::limits::NO_SIGNAL_SEC as i64 * 1000;
+    let (mut core, root) = working_agent_pane(Some(1_000_000));
+    core.clock = Arc::new(AwakeClock(1_000_000, 50));
+    core.check_agent_deadlines("agent").unwrap();
+    core.clock = Arc::new(AwakeClock(1_000_000 + limit, 50 + limit));
+    core.check_agent_deadlines("agent").unwrap();
+    assert_eq!(core.panes["agent"].stored.pane.state, PaneState::NoSignal);
+    (core, root)
+}
+
+#[test]
+fn leaving_no_signal_clears_its_attention_on_cancel_stop_and_recovery() {
+    let has_no_signal = |core: &mut Core| {
+        core.store
+            .snapshot()
+            .unwrap()
+            .sections
+            .iter()
+            .any(|(name, value)| {
+                name == "attention"
+                    && value.as_array().is_some_and(|items| {
+                        items
+                            .iter()
+                            .any(|item| item["attentionId"] == "agent:no-signal")
+                    })
+            })
+    };
+
+    // Cancel transitions NoSignal -> Cancelling and drops agent:no-signal.
+    let (mut core, root) = pane_in_no_signal();
+    assert!(has_no_signal(&mut core));
+    let mut state = core.agent_state("agent").unwrap();
+    let mut saved = core.panes["agent"].stored.clone();
+    let mut changes = Changes::default();
+    let now = core.now_ms();
+    let ts = core.timestamp();
+    super::super::methods::cancel(
+        &core.store,
+        "agent",
+        &mut state,
+        &mut saved,
+        &mut changes,
+        now,
+        &ts,
+    )
+    .unwrap();
+    core.commit_agent(saved, state, changes, None, json!({}))
+        .unwrap();
+    assert_eq!(core.panes["agent"].stored.pane.state, PaneState::Cancelling);
+    assert!(!has_no_signal(&mut core));
+    crate::test_paths::remove_after(core, root);
+
+    // Stopping a silent pane transitions NoSignal -> Dead and drops agent:no-signal.
+    let (mut core, root) = pane_in_no_signal();
+    assert!(has_no_signal(&mut core));
+    core.fail_agent("agent", "Agent process exited").unwrap();
+    assert_eq!(core.panes["agent"].stored.pane.state, PaneState::Dead);
+    assert!(!has_no_signal(&mut core));
+    crate::test_paths::remove_after(core, root);
+
+    // Recovering a missing silent pane transitions NoSignal -> Recovering and drops it.
+    let (mut core, root) = pane_in_no_signal();
+    core.panes.get_mut("agent").unwrap().stored.supervisor_id = Some("answering".into());
+    core.link_supervisor(Box::new(crate::test_panes::Answering(|_| {
+        Ok(soyeht_ptyd::wire::Response::Ok)
+    })));
+    assert!(has_no_signal(&mut core));
+    // ignored: spawn_after fails on the dummy supervisor after recovery commits
+    let _ = core.recover_missing_agent("agent");
+    assert!(!has_no_signal(&mut core));
     crate::test_paths::remove_after(core, root);
 }
