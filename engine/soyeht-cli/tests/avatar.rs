@@ -543,3 +543,34 @@ fn the_build_program_takes_the_arguments_the_engine_gives_it() {
     let said: Value = serde_json::from_str(stderr.trim_end().lines().last().unwrap()).unwrap();
     assert_eq!(said["kind"], "model_missing", "{stderr}");
 }
+
+#[test]
+fn a_key_longer_than_its_bound_is_refused_without_storing_anything() {
+    let data = Scratch::new("avatar-key-bound");
+    let (_, listed, _) = avatar(&data.0, &["providers"], "");
+    let id = listed["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["locality"] == "cloud")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let (ok, _, stderr) = avatar(
+        &data.0,
+        &[
+            "key",
+            "set",
+            &id,
+            "--endpoint",
+            "https://api.example.test/v1",
+        ],
+        &"k".repeat(2001),
+    );
+    assert!(!ok);
+    assert!(stderr.contains("exceeds its bound"), "{stderr}");
+    let (_, after, _) = avatar(&data.0, &["providers"], "");
+    let providers = after["providers"].as_array().unwrap();
+    assert!(providers.iter().all(|p| p["keySet"] == false));
+}

@@ -51,17 +51,12 @@ fn run() -> Result<Value> {
 }
 
 fn main() {
-    match run() {
-        Ok(output) => match serde_json::to_string_pretty(&output) {
-            Ok(text) => println!("{text}"),
-            Err(error) => {
-                eprintln!("{}", Error::from(error).report());
-                std::process::exit(1);
-            }
-        },
-        Err(error) => {
-            eprintln!("{}", error.report());
-            std::process::exit(1);
-        }
+    let told = run().and_then(|output| {
+        soyeht_cli::write_line(&serde_json::to_string_pretty(&output)?)?;
+        Ok(())
+    });
+    if let Err(error) = told {
+        eprintln!("{}", error.report());
+        std::process::exit(1);
     }
 }
