@@ -53,11 +53,12 @@ fn the_ticker_says_what_the_vector_says() {
         }
         let expected = strings(&case["items"]);
         let root = case["root"].as_str().map(std::path::Path::new);
-        assert_eq!(
-            view.ticker(case["title"].as_str(), root),
-            expected,
-            "{name}"
-        );
+        let mut pane = crate::testing::pane("p", "w", "agent");
+        pane.title = case["title"].as_str().map(str::to_owned);
+        if case["running"] != false {
+            pane.state = PaneState::Working;
+        }
+        assert_eq!(view.ticker(&pane, root), expected, "{name}");
     }
 }
 
