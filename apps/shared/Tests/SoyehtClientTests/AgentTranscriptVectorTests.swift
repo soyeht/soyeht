@@ -66,6 +66,30 @@ import Testing
   }
 }
 
+@Test func reloadingTheNewestPageAfterReachingTheStartDoesNotBringLoadEarlierBack() {
+  var view = AgentPaneView()
+  view.scroll.isShown = true
+  let newestPage = (11...20).map { windowMessage(.string("m\($0)"), $0) }
+  view.mergeTranscriptPage(
+    PaneTranscriptResult(items: newestPage, nextCursor: "11"), replacing: true)
+  #expect(view.hasOlderMessages)
+
+  let oldestPage = (1...10).map { windowMessage(.string("m\($0)"), $0) }
+  view.mergeTranscriptPage(
+    PaneTranscriptResult(items: oldestPage, nextCursor: nil), replacing: false)
+  #expect(!view.hasOlderMessages)
+
+  let afterTurn = (12...21).map { windowMessage(.string("m\($0)"), $0) }
+  view.mergeTranscriptPage(
+    PaneTranscriptResult(items: afterTurn, nextCursor: "12"), replacing: false)
+  #expect(!view.hasOlderMessages)
+
+  let afterGap = (100...105).map { windowMessage(.string("m\($0)"), $0) }
+  view.mergeTranscriptPage(
+    PaneTranscriptResult(items: afterGap, nextCursor: "100"), replacing: false)
+  #expect(view.nextTranscriptCursor == "100")
+}
+
 @Test func aPaneReadsTheNewestPageWhenTheVectorSaysItDoes() throws {
   let vector = try ContractVector.load("agent-transcript")
   for item in ContractVector.cases(vector, "refill") {

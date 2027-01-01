@@ -379,7 +379,9 @@ private func picked(in page: String, imageCount: Int = 0) -> AgentWebAttachmentD
   #expect(afterAQuit() == "and the next one")
 }
 
-@MainActor @Test func restoringAWebDraftWithFilesCountsItsImagesAgainstTheLimit() async throws {
+/// The images of a page count against the limit with files sent beside them and with none.
+@MainActor @Test(arguments: [true, false])
+func restoringAWebDraftCountsItsImagesAgainstTheLimit(withFiles: Bool) async throws {
   let (engine, client, drafts) = try composerRefusedLater()
   let files = attachments(drafts)
   files.others = {
@@ -389,13 +391,14 @@ private func picked(in page: String, imageCount: Int = 0) -> AgentWebAttachmentD
   let webImages = 2
   let maxFiles = ProtocolLimits.promptAttachments - webImages
   client.agentWebDrafts[paneId] = picked(in: "page", imageCount: webImages)
-  files.add((0..<maxFiles).map { .success(file("sent-\($0).txt")) })
+  if withFiles { files.add((0..<maxFiles).map { .success(file("sent-\($0).txt")) }) }
   drafts.set("fix the layout", for: paneId)
 
   send(drafts, client)
   try await waitForPrompt(engine)
-  files.add([.success(file("extra-1.txt")), .success(file("extra-2.txt"))])
-  #expect(files.items.count == 2)
+  let later = withFiles ? 2 : ProtocolLimits.promptAttachments
+  files.add((0..<later).map { .success(file("extra-\($0).txt")) })
+  #expect(files.items.count == later)
 
   engine.held = false
   try await settle(engine)
@@ -403,6 +406,30 @@ private func picked(in page: String, imageCount: Int = 0) -> AgentWebAttachmentD
   #expect(client.agentWebDrafts[paneId]?.images.count == webImages)
   #expect(files.items.count == maxFiles)
   #expect(files.notice == AgentAttachmentRejection.tooMany.message)
+}
+
+@MainActor @Test func takingBackAQueuedWebPromptRestoresTypedTextWithoutDuplicatingMarkdown()
+  async throws
+{
+  let engine = FakePromptEngine()
+  engine.promptId = "pr-web"
+  let (client, drafts) = try composer(engine: engine)
+  client.agentWebDrafts[paneId] = picked(in: "page", imageCount: 1)
+  drafts.set("Fix the button alignment", for: paneId)
+
+  send(drafts, client)
+  try await waitUntil { drafts.sentFiles(with: "pr-web", in: paneId) != nil }
+  let firstSent = try #require(engine.prompts.first?.text)
+  #expect(firstSent.contains("## Selected page elements"))
+
+  let kept = drafts.sentFiles(with: "pr-web", in: paneId)
+  drafts.takeBack(firstSent, with: kept, for: paneId, client: client)
+  #expect(drafts.text(for: paneId) == "Fix the button alignment")
+  #expect(client.agentWebDrafts[paneId]?.sourcePaneId == "page")
+
+  send(drafts, client)
+  try await waitUntil { engine.prompts.count == 2 }
+  #expect(engine.prompts[1].text == firstSent)
 }
 
 @MainActor @Test func aPaneClosedBeforeItsPromptReplyDoesNotKeepQueuedAttachments() async throws {

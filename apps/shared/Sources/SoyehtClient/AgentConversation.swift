@@ -414,10 +414,10 @@ extension AgentConversationView where HarnessControl == EmptyView {
         cancelRestoration()
         proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
       }
-      .onChange(of: newestRow) { _, _ in
+      .onChange(of: newestRow) { old, new in
         // What the person sent is shown even from higher up; what the agent adds only to
         // someone who is following it.
-        if view.messages.last?.role == .user { pin.repin() }
+        if old.id != new.id, view.messages.last?.role == .user { pin.repin() }
         guard follow.messagesChanged(isVisible: isVisible, staysAtBottom: pin.isPinned) else {
           return
         }

@@ -47,11 +47,11 @@ import UniformTypeIdentifiers
   /// they were sent. The limits of a prompt still hold: when both do not fit, the earlier drafts
   /// stay and the later ones are left out, with the notice saying why.
   func restore(_ drafts: [AgentAttachmentDraft], after earlier: Set<UUID> = []) {
-    guard !drafts.isEmpty else { return }
+    let others = others()
+    guard !drafts.isEmpty || others.count > 0 else { return }
     var restored = AgentAttachmentList()
     notice = nil
     let split = list.items.firstIndex { !earlier.contains($0.id) } ?? list.items.endIndex
-    let others = others()
     for draft in list.items[..<split] + drafts + list.items[split...] {
       do {
         try restored.add(draft, others: others)

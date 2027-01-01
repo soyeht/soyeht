@@ -161,3 +161,21 @@ private enum Harness {
   #expect(controls.contextPercentage == "18%")
   #expect(Harness.controls(agent, usage: TokenUsage(totalTokens: "10")).contextFraction == nil)
 }
+
+@Test func contextRingIgnoresUsageBeforeAHandover() {
+  let oldUsage = TokenUsage(totalTokens: "170000", contextSize: "200000")
+  let newUsage = TokenUsage(totalTokens: "20000", contextSize: "200000")
+  let before = TranscriptMessage(
+    localId: "u1", generation: 1, seq: "1", role: .assistant, kind: .usage, text: "",
+    complete: true, usage: oldUsage)
+  let handover = TranscriptMessage(
+    localId: "h1", generation: 2, seq: "2", role: .system, kind: .handover, text: "",
+    complete: true)
+  let after = TranscriptMessage(
+    localId: "u2", generation: 2, seq: "3", role: .assistant, kind: .usage, text: "",
+    complete: true, usage: newUsage)
+
+  #expect(AgentComposerControls.latestUsage(in: [before])?.totalTokens == "170000")
+  #expect(AgentComposerControls.latestUsage(in: [before, handover]) == nil)
+  #expect(AgentComposerControls.latestUsage(in: [before, handover, after])?.totalTokens == "20000")
+}

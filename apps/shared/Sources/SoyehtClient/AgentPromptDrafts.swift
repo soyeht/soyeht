@@ -22,6 +22,7 @@ public final class AgentPromptDrafts {
   struct SentFiles {
     let files: [AgentAttachmentDraft]
     let web: AgentWebAttachmentDraft?
+    var typed: String? = nil
   }
 
   private struct RestoredPrompt {
@@ -161,7 +162,7 @@ public final class AgentPromptDrafts {
   {
     guard text(for: paneId).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     restored[paneId] = nil
-    set(removed, for: paneId)
+    set(sent?.typed ?? removed, for: paneId)
     if let sent { restore(sent, to: paneId, client: client) }
   }
 
@@ -275,7 +276,8 @@ public final class AgentPromptDrafts {
       prompt: expanding(text),
       with: SentFiles(
         files: attachments(for: paneId, linkHostFiles: client.sharesHostFiles).take(),
-        web: client.agentWebDrafts.removeValue(forKey: paneId))
+        web: client.agentWebDrafts.removeValue(forKey: paneId),
+        typed: typed)
     )
     Task {
       do {

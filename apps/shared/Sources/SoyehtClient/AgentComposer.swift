@@ -56,7 +56,9 @@ struct AgentComposer<HarnessControl: View>: View {
 
   private var controls: AgentComposerControls {
     let agent = pane?.agent
-    let usage = client.agentPanes[paneId]?.messages.reversed().lazy.compactMap(\.usage).first
+    let usage = client.agentPanes[paneId].flatMap {
+      AgentComposerControls.latestUsage(in: $0.messages)
+    }
     return AgentComposerControls(
       harnessName: harness?.title ?? "the agent", agent: agent, state: pane?.state, usage: usage,
       hasDraft: !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

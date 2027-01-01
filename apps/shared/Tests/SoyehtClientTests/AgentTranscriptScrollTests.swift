@@ -95,11 +95,7 @@ import Testing
   @MainActor @Test func agentTranscriptFollowsAgainAfterARequestTookItToTheEnd() async throws {
     let client = PaneInteriorFixture.client(messages: longTranscript())
     let request = try #require(client.agentPanes[PaneInteriorFixture.paneId]?.permission)
-    client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
-
-    let view = try await MountedTranscript.mount(client: client) { $0.isAtBottom }
-    try await view.scroll(toFraction: 0.4)
-    #expect(!view.isAtBottom)
+    let view = try await scrolledUp(client)
     client.agentPanes[PaneInteriorFixture.paneId]?.permission = request
     try await view.settle { view.isAtBottom }
     client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
@@ -140,6 +136,33 @@ import Testing
     #expect(!view.isAtBottom, "restoration yanked the transcript back to the bottom")
     #expect(view.bottomRow(client) != nil)
     try await view.unmount()
+  }
+
+  /// Loading earlier messages while the newest message is a user prompt must not yank the
+  /// transcript back to the bottom.
+  @MainActor @Test func loadingEarlierMessagesWithAUserPromptAtEndStaysScrolledUp() async throws {
+    let messages =
+      longTranscript()
+      + [PaneInteriorFixture.message("041", role: .user, text: "Follow-up prompt")]
+    let client = PaneInteriorFixture.client(messages: messages)
+    let view = try await scrolledUp(client)
+    let older = TranscriptMessage(
+      localId: "000", generation: 1, seq: "0", role: .assistant, kind: .message,
+      text: "Earlier message", complete: true)
+    client.agentPanes[PaneInteriorFixture.paneId]?.merge([older])
+    try await view.settle()
+
+    #expect(!view.isAtBottom, "loading earlier messages yanked the transcript to the bottom")
+    try await view.unmount()
+  }
+
+  /// The transcript with no request open, scrolled up from its end.
+  @MainActor private func scrolledUp(_ client: EngineClient) async throws -> MountedTranscript {
+    client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
+    let view = try await MountedTranscript.mount(client: client) { $0.isAtBottom }
+    try await view.scroll(toFraction: 0.4)
+    #expect(!view.isAtBottom)
+    return view
   }
 
   @MainActor private func longTranscript() -> [TranscriptMessage] {

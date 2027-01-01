@@ -147,6 +147,11 @@ public struct AgentComposerControls: Equatable, Sendable {
     option.isPermissionMode || option.isModel || option.isEffort
   }
 
+  /// The latest context usage reported in the current harness session.
+  static func latestUsage(in messages: [TranscriptMessage]) -> TokenUsage? {
+    messages.reversed().prefix(while: { $0.kind != .handover }).compactMap(\.usage).first
+  }
+
   private static func fraction(_ usage: TokenUsage) -> Double? {
     guard let used = Double(usage.totalTokens), let size = usage.contextSize,
       let total = Double(size), total > 0
