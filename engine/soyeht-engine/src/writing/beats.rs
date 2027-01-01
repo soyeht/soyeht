@@ -36,21 +36,7 @@ impl Core {
         let author = self.file_author(connection)?;
         require_person(&author, PERSON_ONLY)?;
         let mut context = self.beat_context(&request.file_id, &request.base_revision)?;
-        let beat_id = request
-            .beat_id
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
-        context.board.put(
-            BeatCard {
-                beat_id: beat_id.clone(),
-                title: request.title,
-                body: request.body,
-                category: request.category,
-                order: request.order,
-                scene_id: request.scene_id,
-            },
-            &context.scene_ids,
-        )?;
-        context.board.move_to(&beat_id, request.order as usize)?;
+        let beat_id = apply_beat_put(&mut context.board, request, &context.scene_ids)?;
         let beat = context
             .board
             .visible_cards(&context.scene_ids)
@@ -170,4 +156,81 @@ fn beat_result(
 fn parameters<T: serde::de::DeserializeOwned>(params: &Value, name: &str) -> Result<T> {
     serde_json::from_value(params.clone())
         .map_err(|_| errors::invalid(format!("Invalid writing {name} parameters")))
+}
+
+fn apply_beat_put(
+    board: &mut BeatBoard,
+    request: WritingBeatPutParams,
+    scene_ids: &[String],
+) -> soyeht_writing::Result<String> {
+    let beat_id = match request.beat_id {
+        Some(beat_id) => {
+            if !board.cards().iter().any(|card| card.beat_id == beat_id) {
+                return Err(soyeht_writing::Error::BeatNotFound);
+            }
+            beat_id
+        }
+        None => Uuid::new_v4().to_string(),
+    };
+    board.put(
+        BeatCard {
+            beat_id: beat_id.clone(),
+            title: request.title,
+            body: request.body,
+            category: request.category,
+            order: request.order,
+            scene_id: request.scene_id,
+        },
+        scene_ids,
+    )?;
+    board.move_to(&beat_id, request.order as usize)?;
+    Ok(beat_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn beat_put_params(beat_id: Option<&str>, title: &str) -> WritingBeatPutParams {
+        let value = json!({
+            "idempotencyKey": "key-1",
+            "fileId": "file-1",
+            "baseRevision": "5",
+            "beatId": beat_id,
+            "title": title,
+            "body": "Body",
+            "category": "story",
+            "order": 0,
+            "sceneId": null
+        });
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn beat_put_rejects_deleted_beat_id_instead_of_resurrecting() {
+        let mut board = BeatBoard::restore(Vec::new()).unwrap();
+        let created_id = apply_beat_put(&mut board, beat_put_params(None, "First"), &[]).unwrap();
+        assert_eq!(board.cards().len(), 1);
+
+        let updated_id = apply_beat_put(
+            &mut board,
+            beat_put_params(Some(&created_id), "Edited"),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(updated_id, created_id);
+        assert_eq!(board.cards()[0].title, "Edited");
+
+        board.delete(&created_id).unwrap();
+        assert!(board.cards().is_empty());
+
+        let stale_edit = apply_beat_put(
+            &mut board,
+            beat_put_params(Some(&created_id), "Stale edit"),
+            &[],
+        );
+        assert_eq!(stale_edit, Err(soyeht_writing::Error::BeatNotFound));
+        assert!(board.cards().is_empty());
+    }
 }
