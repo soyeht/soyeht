@@ -53,6 +53,7 @@ public final class PowerReplica: ClientReplica {
   /// How many `power.keepAwake` setting events have occurred. A reply to `settings.set` asked for
   /// before the latest of them is older than what the replica holds and is dropped.
   private(set) var keepAwakeEventsApplied: UInt64 = 0
+  @ObservationIgnored private var changeToken: UInt64 = 0
 
   /// What the "approve" button does, from the person's click: registers the helper when the
   /// system does not know it yet (the system shows its notice of a background item), then opens
@@ -183,14 +184,15 @@ public final class PowerReplica: ClientReplica {
     applyFloor(value)
   }
 
-  func beginChange(keepAwake wish: Bool) -> Bool {
-    guard pendingKeepAwake == nil else { return false }
+  func beginChange(keepAwake wish: Bool) -> UInt64? {
+    guard pendingKeepAwake == nil else { return nil }
     pendingKeepAwake = wish
-    return true
+    changeToken &+= 1
+    return changeToken
   }
 
-  func endChange() {
-    pendingKeepAwake = nil
+  func endChange(_ token: UInt64) {
+    if token == changeToken { pendingKeepAwake = nil }
   }
 
   /// How the replica reads for the views: the engine's state with the pending change over it.
@@ -205,6 +207,7 @@ public final class PowerReplica: ClientReplica {
     forgetHelper()
     batteryFloorPercent = Self.defaultBatteryFloorPercent
     pendingKeepAwake = nil
+    changeToken &+= 1
     eventsApplied &+= 1
     floorEventsApplied &+= 1
     keepAwakeEventsApplied &+= 1
@@ -212,5 +215,6 @@ public final class PowerReplica: ClientReplica {
 
   func cancelInFlight() {
     pendingKeepAwake = nil
+    changeToken &+= 1
   }
 }

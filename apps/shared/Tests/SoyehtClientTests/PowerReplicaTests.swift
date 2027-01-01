@@ -556,3 +556,45 @@ private func statusValue(_ state: PowerState, asked: Bool) -> JsonValue {
 
   #expect(client.power.batteryFloorPercent == second)
 }
+
+@MainActor @Test func anOlderSwitchAfterDisconnectDoesNotClearANewerPendingSwitch() async {
+  for resets in [false, true] {
+    let client = EngineClient(socket: "/tmp/power-replica.sock")
+    client.power.apply(state(.off, asked: false))
+    var firstContinuation: CheckedContinuation<JsonValue, Error>?
+    var secondContinuation: CheckedContinuation<JsonValue, Error>?
+    client.requestStub = { _, params in
+      try await withCheckedThrowingContinuation { continuation in
+        if params["value"] == .bool(true) {
+          firstContinuation = continuation
+        } else {
+          secondContinuation = continuation
+        }
+      }
+    }
+
+    let first = Task { await client.power.setKeepAwake(true, through: client) }
+    while firstContinuation == nil { await Task.yield() }
+    if resets {
+      client.power.reset()
+      client.power.apply(state(.held, asked: true))
+    } else {
+      client.power.cancelInFlight()
+    }
+
+    let second = Task { await client.power.setKeepAwake(false, through: client) }
+    while secondContinuation == nil { await Task.yield() }
+    firstContinuation?.resume(
+      returning: .object(["key": .string(Setting.powerKeepAwake), "value": .bool(true)]))
+    _ = await first.value
+
+    #expect(client.power.pendingKeepAwake == false)
+    let shown = client.power.presentation(connected: true)
+    #expect(shown.isPending && !shown.canChange)
+
+    secondContinuation?.resume(
+      returning: .object(["key": .string(Setting.powerKeepAwake), "value": .bool(false)]))
+    _ = await second.value
+    #expect(client.power.pendingKeepAwake == nil)
+  }
+}

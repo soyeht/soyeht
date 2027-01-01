@@ -61,8 +61,8 @@ extension PowerReplica {
   /// answers; a refusal is shown as the policy's failure text.
   @discardableResult
   public func setKeepAwake(_ wish: Bool, through client: EngineClient) async -> Bool {
-    guard beginChange(keepAwake: wish) else { return false }
-    defer { endChange() }
+    guard let token = beginChange(keepAwake: wish) else { return false }
+    defer { endChange(token) }
     let askedAt = eventsApplied
     let keepAwakeAskedAt = keepAwakeEventsApplied
     do {
