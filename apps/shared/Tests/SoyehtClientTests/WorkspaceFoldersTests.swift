@@ -133,6 +133,26 @@ func pane(_ id: String, cwd: String) -> Pane {
   #expect(requests[2].1["path"].string == "docs")
 }
 
+@MainActor @Test func staleCreateWorkspaceReplyDoesNotResurrectWorkspace() async throws {
+  for reason in ["closed", "reconnected"] {
+    let client = EngineClient(socket: "/tmp/workspace-create-stale.sock")
+    client.connectionRevision = 1
+    var release: CheckedContinuation<JsonValue, Error>?
+    client.requestStub = { _, _ in try await withCheckedThrowingContinuation { release = $0 } }
+    let creating = Task { try await client.createWorkspace(path: "/Users/me/site") }
+    while release == nil { await Task.yield() }
+    if reason == "closed" {
+      client.applyWorkspaceClosed(.object(["workspaceId": .string("w9")]))
+    } else {
+      client.connectionRevision = 2
+    }
+    release?.resume(
+      returning: try .object(["workspace": .encoded(workspace("w9", "/Users/me/site"))]))
+    _ = try await creating.value
+    #expect(client.workspaces.isEmpty, "\(reason)")
+  }
+}
+
 /// The engine may run on another system: its paths are shown by their last component whichever
 /// separator it writes.
 @Test func anEnginesFolderOrFileIsShownByItsLastComponent() {

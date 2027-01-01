@@ -241,6 +241,84 @@ private func tabFile(_ name: String, revision: String, conflicted: Bool = false)
     byteCount: "1", dirty: conflicted, conflicted: conflicted, watching: true)
 }
 
+private func editorTabs(_ names: [String]) -> [EditorTab] {
+  names.map {
+    EditorTab(paneId: "pane-\($0)", fileId: "file-\($0)", path: "\($0).rs", preview: false)
+  }
+}
+
+/// The answer says b, a. What came meanwhile is newer: another order, a closed workspace or a new
+/// connection.
+@MainActor
+@Test(arguments: [
+  ("move", "event"), ("move", "close"), ("load", "event"), ("load", "reconnect"),
+])
+func aLateAnswerAboutTheTabsIsDropped(call: String, meanwhile: String) async throws {
+  let id = "workspace-1"
+  let client = EngineClient(socket: "/tmp/editor-tabs-late.sock")
+  client.upsertWorkspace(
+    Workspace(workspaceId: id, name: "one", path: "/repo", layout: .object([:])))
+  client.connectionRevision = 1
+  for name in ["a", "b"] {
+    client.upsertPane(tabPane(name))
+    client.upsertEditor(tabFile(name, revision: "1"))
+  }
+  var answer: CheckedContinuation<JsonValue, Error>?
+  client.requestStub = { _, _ in try await withCheckedThrowingContinuation { answer = $0 } }
+  let asked = Task {
+    if call == "move" {
+      try await client.moveEditorTab(workspaceId: id, paneId: "pane-b", to: 0)
+    } else {
+      try await client.loadEditorTabs(workspaceId: id)
+    }
+  }
+  while answer == nil { await Task.yield() }
+  switch meanwhile {
+  case "event":
+    let newer = EditorTabsUpdatedEvent(
+      eventId: "10", at: "2026-10-01T12:00:00Z", workspaceId: id, tabs: editorTabs(["a", "b"]))
+    try client.applyEditorEvent(.editorTabsUpdated, .encoded(newer))
+  case "close": client.applyWorkspaceClosed(.object(["workspaceId": .string(id)]))
+  default: client.connectionRevision = 2
+  }
+  answer?.resume(
+    returning: try .encoded(
+      EditorTabsListResult(workspaceId: id, tabs: editorTabs(["b", "a"]))))
+  try await asked.value
+  let expected = meanwhile == "event" ? ["pane-a", "pane-b"] : nil
+  #expect(client.editorWorkspace.tabs[id]?.map(\.paneId) == expected)
+}
+
+@MainActor @Test func aDroppedConnectionsTabLoadFailureDoesNotClearTheNewConnection() async {
+  let client = EngineClient(socket: "/tmp/editor-load-reconnect.sock")
+  client.upsertWorkspace(
+    Workspace(workspaceId: "workspace-1", name: "one", path: "/repo", layout: .object([:])))
+  client.connected = true
+  client.connectionRevision = 1
+  var calls = 0
+  var firstGate: CheckedContinuation<JsonValue, Error>?
+  client.requestStub = { _, _ in
+    calls += 1
+    if calls == 1 { return try await withCheckedThrowingContinuation { firstGate = $0 } }
+    return try .encoded(
+      EditorTabsListResult(workspaceId: "workspace-1", tabs: editorTabs(["a", "b"])))
+  }
+
+  let stale = Task { await client.loadEditorTabsIfNeeded(workspaceId: "workspace-1") }
+  while firstGate == nil { await Task.yield() }
+
+  client.connectionRevision = 2
+  await client.loadEditorTabsIfNeeded(workspaceId: "workspace-1")
+  #expect(client.editorWorkspace.tabs["workspace-1"]?.map(\.paneId) == ["pane-a", "pane-b"])
+
+  firstGate?.resume(throwing: ClientFailure.disconnected)
+  await stale.value
+  #expect(client.editorWorkspace.tabsConnection["workspace-1"] == 2)
+
+  await client.loadEditorTabsIfNeeded(workspaceId: "workspace-1")
+  #expect(calls == 2)
+}
+
 @MainActor @Test func latestTaskDropsSupersededAndCancelledAnswersWithoutReporting() async {
   let slot = LatestTask()
   var applied: [String] = []

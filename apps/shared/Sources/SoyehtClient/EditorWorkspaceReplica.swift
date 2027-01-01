@@ -134,17 +134,24 @@ extension EngineClient {
     guard connected, editorWorkspace.tabsConnection[workspaceId] != connectionRevision else {
       return
     }
-    editorWorkspace.tabsConnection[workspaceId] = connectionRevision
+    let connection = connectionRevision
+    editorWorkspace.tabsConnection[workspaceId] = connection
     do { try await loadEditorTabs(workspaceId: workspaceId) } catch {
-      editorWorkspace.tabsConnection[workspaceId] = nil
+      if editorWorkspace.tabsConnection[workspaceId] == connection {
+        editorWorkspace.tabsConnection[workspaceId] = nil
+      }
     }
   }
 
   public func loadEditorTabs(workspaceId: String) async throws {
+    let connection = connectionRevision
+    let revision = editorWorkspace.tabsRevision[workspaceId]
     let result = try await request(
       .editorTabsList, .encoded(EditorTabsListParams(workspaceId: workspaceId))
     ).decoded(EditorTabsListResult.self)
-    editorWorkspace.setTabs(result.tabs, for: result.workspaceId)
+    if connectionRevision == connection, editorWorkspace.tabsRevision[workspaceId] == revision {
+      editorWorkspace.setTabs(result.tabs, for: result.workspaceId)
+    }
   }
 
   /// Closes a tab. Queued keystrokes reach the engine first, and the engine
@@ -184,7 +191,9 @@ extension EngineClient {
           workspaceId: workspaceId, paneId: paneId, index: UInt32(max(0, index)),
           idempotencyKey: UUID().uuidString)
       ).decoded(EditorTabsListResult.self)
-      editorWorkspace.setTabs(result.tabs, for: workspaceId)
+      if editorWorkspace.tabsRevision[workspaceId] == revision {
+        editorWorkspace.setTabs(result.tabs, for: workspaceId)
+      }
     } catch {
       if editorWorkspace.tabsRevision[workspaceId] == revision,
         editorTabs(in: workspaceId).map(\.paneId) == expectedIds
