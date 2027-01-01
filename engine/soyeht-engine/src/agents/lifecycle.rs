@@ -81,6 +81,7 @@ impl Core {
         state.discard_until_newline = false;
         state.probe_started_ms = None;
         state.probe_session_id = None;
+        state.probe_options = Default::default();
         state.replay_role = None;
         self.commit_agent(saved, state, Changes::default(), None, json!({}))?;
         errors::invariant(
