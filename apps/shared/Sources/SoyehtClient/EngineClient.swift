@@ -164,6 +164,8 @@ public final class EngineClient {
   /// What became of the pairing window: its own, so no other call of the sheet clears it.
   @ObservationIgnored public let pairingStart = SheetFailure()
   @ObservationIgnored var pairingStarts = 0
+  /// The start whose answer the sheet waits for.
+  @ObservationIgnored var awaitedPairingStart: Int?
   @ObservationIgnored var pairingClosings = 0
   @ObservationIgnored var pairCodeExpiry: Task<Void, Never>?
   @ObservationIgnored var waitForPairingExpiry: @MainActor (Duration) async -> Bool = { duration in

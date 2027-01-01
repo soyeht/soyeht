@@ -58,9 +58,11 @@ extension EngineClient {
   public func beginPairing() -> Task<Void, Never> {
     pairingStarts += 1
     let (start, showing) = (pairingStarts, pairingClosings)
+    awaitedPairingStart = start
     dropPairCode()
     pairCodeExpired = false
     return pairingStart.run(in: self, saying: ClientPolicy.pairingUnavailable) {
+      defer { if self.awaitedPairingStart == start { self.awaitedPairingStart = nil } }
       do {
         let code = try await self.mutation(
           .devicePairStart,
@@ -85,6 +87,7 @@ extension EngineClient {
   /// The pairing sheet is closing: a call that fails from here on is the window's to say.
   public func closePairingSheet() {
     pairingClosings += 1
+    awaitedPairingStart = nil
     pairCodeExpiry?.cancel()
     pairCodeExpiry = nil
     pairCodeExpired = false
@@ -144,7 +147,7 @@ extension EngineClient {
     let reachability = try params.decoded(EngineReachability.self)
     self.reachability = reachability
     // A code on screen carries the address the engine had when it was made; replace it when the
-    // engine becomes reachable or its address changes.
-    if reachability.remote, pairCode != nil { beginPairing() }
+    // engine becomes reachable or its address changes. So does a code still on its way.
+    if reachability.remote, pairCode != nil || awaitedPairingStart != nil { beginPairing() }
   }
 }

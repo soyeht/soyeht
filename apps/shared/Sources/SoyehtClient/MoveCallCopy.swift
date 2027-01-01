@@ -68,19 +68,27 @@ extension MoveCall {
       if let failure = await copyRound(run, round, manifest, missing) {
         switch failure {
         case .exhausted: return .end(.paused(.copying))
-        case .halt(.failed(let machineFailure)) where machineFailure.isInvalidParams:
-          if let next = await targetAdvanced(&run) { return next }
-          return await undo(run, .target, .failed(machineFailure))
-        case .halt(let halt): return await undo(run, .target, halt)
+        case .halt(let halt): return await undoOrFollowTarget(&run, halt)
         }
       }
       switch await lacks(run, manifest, round) {
       case .success(let lacking): missing = lacking
-      case .failure(let halt): return await undo(run, .target, halt)
+      case .failure(let halt): return await undoOrFollowTarget(&run, halt)
       }
     }
     if missing.isEmpty { return .go(.materialize) }
     return await release(run, .both, .stopped(cause: .artifactHash, tryAgain: true))
+  }
+
+  /// Follows a target another window already advanced past `receiving` on `invalid_params`,
+  /// otherwise undoes the failed step.
+  func undoOrFollowTarget(_ run: inout MoveRun, _ halt: MoveHalt) async -> MoveNext {
+    if case .failed(let machineFailure) = halt, machineFailure.isInvalidParams,
+      let next = await targetAdvanced(&run)
+    {
+      return next
+    }
+    return await undo(run, .target, halt)
   }
 
   /// Checks whether the target moved past `receiving` (another window finished copying) so this

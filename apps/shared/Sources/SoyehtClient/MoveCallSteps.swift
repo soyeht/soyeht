@@ -190,7 +190,7 @@ extension MoveCall {
     case .success(let received):
       run.missing = received.missing
       return .go(.copy)
-    case .failure(let halt): return await undo(run, .target, halt)
+    case .failure(let halt): return await undoOrFollowTarget(&run, halt)
     }
   }
 
