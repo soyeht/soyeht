@@ -314,6 +314,32 @@ extension PhoneMessageTests {
     #expect(sent.count == 2 && Set(sent.map(\.idempotencyKey)).count == 1)
     client.hideRenderedView("p", owner: owner)
   }
+
+  @Test func aReadingRefusalClearsWhenASubsequentStopOrSendSucceeds() async throws {
+    let (engine, client, owner) = try await showing([Fixture.item("a", seq: 1)])
+    _ = client.renderedViews.noteChange(
+      PaneViewChangedEvent(paneId: "p", state: .live, lastSeq: "2"))
+    #expect(!client.interruptRenderedTurn("p"))
+    #expect(client.renderedViews.refusal(of: "p") == .reading)
+
+    await readAgain(client, engine)
+    #expect(client.interruptRenderedTurn("p"))
+    #expect(client.renderedViews.refusal(of: "p") == nil)
+
+    _ = client.renderedViews.noteChange(
+      PaneViewChangedEvent(paneId: "p", state: .live, lastSeq: "3"))
+    #expect(!send("next", from: client))
+    #expect(client.renderedViews.refusal(of: "p") == .reading)
+
+    engine.saying = [.harness_busy]
+    engine.idle = false
+    await readAgain(client, engine)
+    #expect(send("next", from: client))
+    #expect(client.renderedViews.refusal(of: "p") == nil)
+    await settle { client.renderedViews.message(of: "p")?.state == .waiting }
+    #expect(client.renderedViews.refusal(of: "p") == nil)
+    client.hideRenderedView("p", owner: owner)
+  }
 }
 
 @Test func everyRefusalHasItsSentenceFromTheContract() {
@@ -352,6 +378,24 @@ extension PhoneMessageTests {
     #expect(block.terminalHelps == terminalHelps, "\(block)")
   }
   #expect(Set(blocks.map(\.0.sentence)).count == blocks.count, "each says its own")
+}
+
+@Test func aHardwareSendKeyIsDisabledWhileTheActionButtonIsStop() {
+  func composer(
+    sending: Bool = false, waiting: Bool = false, empty: Bool = false, running: Bool = true
+  ) -> RenderedComposerState {
+    RenderedComposerState(
+      keys: nil, message: nil, sending: sending, waiting: waiting, draftIsEmpty: empty,
+      turnRunning: running)
+  }
+  let waitingWhileRunning = composer(waiting: true)
+  #expect(waitingWhileRunning.stops && waitingWhileRunning.enabled && !waitingWhileRunning.sends)
+  let emptyWhileRunning = composer(empty: true)
+  #expect(emptyWhileRunning.stops && emptyWhileRunning.enabled && !emptyWhileRunning.sends)
+  let draftWhileRunning = composer()
+  #expect(!draftWhileRunning.stops && draftWhileRunning.enabled && draftWhileRunning.sends)
+  let sending = composer(sending: true, running: false)
+  #expect(!sending.stops && !sending.enabled && !sending.sends)
 }
 
 /// The cases the engine passes (`contracts/vectors/rendered-input.json`): the client counts the

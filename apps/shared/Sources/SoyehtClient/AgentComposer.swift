@@ -199,10 +199,7 @@ struct AgentComposer<HarnessControl: View>: View {
       makeButton(controls.touchAction).background {
         // Of two composers side by side, the one that is typed in.
         if focus.wrappedValue {
-          Button("Send message", action: submitIfReady)
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(!controls.canSend)
-            .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+          HardwareSendKey(enabled: controls.canSend, send: submitIfReady)
         }
       }
     #else

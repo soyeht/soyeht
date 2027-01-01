@@ -183,6 +183,8 @@ public struct RenderedComposerState: Equatable, Sendable {
   public let enabled: Bool
   /// Why nothing can be typed, to say beside the composer.
   public let notice: RenderedInputBlock?
+  /// Whether a send action (including a hardware send key) can submit the draft now.
+  var sends: Bool { !stops && enabled }
 
   /// `keys` blocks the stop key (`EngineClient.renderedInputBlock`) and `message` the draft
   /// (`renderedMessageBlock`). A view that is being read says nothing and keeps the button, or it

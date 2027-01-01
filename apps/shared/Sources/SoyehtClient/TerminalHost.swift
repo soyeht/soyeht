@@ -158,7 +158,7 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
   }
 
   private func isHeldElsewhere(_ pane: Pane?) -> Bool {
-    claimedPane == nil && pane?.sizedBy != nil
+    client.paneSizeHeldElsewhere(pane)
   }
 
   private func grid(of pane: Pane) -> TerminalGrid {
