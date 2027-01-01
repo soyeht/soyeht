@@ -58,6 +58,13 @@ impl Source for CliSource {
                 .join(project_key(&workdir))
                 .join(format!("{session}.jsonl"))
         });
+        let mut env = vec![
+            ("DISABLE_AUTOUPDATER".into(), "1".into()),
+            ("PWD".into(), workdir.display().to_string()),
+        ];
+        if let Some(tz) = host.env("TZ").filter(|value| !value.trim().is_empty()) {
+            env.push(("TZ".into(), tz));
+        }
         let request = TerminalRequest {
             program: PROGRAM.into(),
             args: vec![
@@ -69,10 +76,7 @@ impl Source for CliSource {
                 "--session-id".into(),
                 session,
             ],
-            env: vec![
-                ("DISABLE_AUTOUPDATER".into(), "1".into()),
-                ("PWD".into(), workdir.display().to_string()),
-            ],
+            env,
             workdir,
             files: vec![(
                 ".claude/settings.local.json".into(),

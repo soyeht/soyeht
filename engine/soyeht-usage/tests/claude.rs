@@ -170,6 +170,7 @@ fn rejected_oauth_falls_back_to_a_hidden_cli_session_that_leaves_nothing_behind(
                 workdir,
                 transcript,
                 sent,
+                ..
             } => Some((program, args, workdir, transcript, sent)),
             _ => None,
         })
@@ -623,4 +624,51 @@ fn unconfigured_claude_does_not_put_cli_into_cooldown_before_sign_in() {
     assert_eq!(second.reading.state, UsageState::Ok);
     assert_eq!(second.reading.source, UsageSource::ClaudeCliUsage);
     assert_eq!(host.terminal_runs(), 1);
+}
+
+#[test]
+fn cli_usage_reuse_is_cleared_after_a_manual_failure() {
+    let mut host = FakeHost::new(Platform::Linux).respond(USAGE, 401, b"{}");
+    host.screens = Some(panel());
+    let host = Arc::new(host);
+    host.add_file(".claude/.credentials.json", &valid_login());
+    let planner = Planner::new(host.clone());
+
+    let initial = again(&planner, Trigger::Automatic, NOW, "a").reading;
+    assert_eq!(initial.state, UsageState::Ok);
+    assert_eq!(initial.source, UsageSource::ClaudeCliUsage);
+
+    host.remove_file(".claude/.credentials.json");
+    let manual = again(&planner, Trigger::Manual, NOW + 60, "b").reading;
+    assert_eq!(manual.state, UsageState::LoginNeeded);
+
+    let auto = again(&planner, Trigger::Automatic, NOW + 120, "c").reading;
+    assert_eq!(auto.state, UsageState::LoginNeeded);
+    assert_eq!(host.terminal_runs(), 1);
+}
+
+#[test]
+fn cli_usage_forwards_tz_to_the_terminal_environment() {
+    let mut host = FakeHost::new(Platform::Linux)
+        .file(".claude/.credentials.json", &valid_login())
+        .respond(USAGE, 401, b"{}");
+    host.env.push(("TZ".into(), "America/Sao_Paulo".into()));
+    host.screens = Some(panel());
+    let host = Arc::new(host);
+
+    let reading = refresh(&host, Trigger::Automatic, NOW).reading;
+    assert_eq!(reading.source, UsageSource::ClaudeCliUsage);
+    let env = host
+        .calls()
+        .into_iter()
+        .find_map(|call| match call {
+            Call::Terminal { env, .. } => Some(env),
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        env.iter()
+            .any(|(key, value)| key == "TZ" && value == "America/Sao_Paulo"),
+        "expected TZ in terminal env: {env:?}"
+    );
 }

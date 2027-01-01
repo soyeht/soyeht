@@ -245,6 +245,7 @@ impl Planner {
         {
             return;
         }
+        memory.reuse.retain(|reuse| reuse.source != id);
         memory
             .cooldowns
             .retain(|cooldown| !cooldown.matches(&id, scope));

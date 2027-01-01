@@ -51,6 +51,7 @@ pub enum Call {
     Terminal {
         program: String,
         args: Vec<String>,
+        env: Vec<(String, String)>,
         workdir: PathBuf,
         transcript: Option<PathBuf>,
         sent: Vec<Vec<u8>>,
@@ -113,6 +114,14 @@ impl FakeHost {
             Path::new(HOME).join(relative),
             FileRead::Bytes(bytes.to_vec()),
         ));
+    }
+
+    pub fn remove_file(&self, relative: &str) {
+        let path = Path::new(HOME).join(relative);
+        self.late_files
+            .lock()
+            .unwrap()
+            .retain(|(candidate, _)| candidate != &path);
     }
 
     pub fn respond(self, url: &str, status: u16, body: &[u8]) -> Self {
@@ -341,6 +350,7 @@ impl Host for FakeHost {
         self.record(Call::Terminal {
             program: request.program.clone(),
             args: request.args.clone(),
+            env: request.env.clone(),
             workdir: request.workdir.clone(),
             transcript: request.transcript.clone(),
             sent,
