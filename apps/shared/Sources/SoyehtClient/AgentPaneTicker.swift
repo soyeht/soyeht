@@ -62,7 +62,10 @@ public struct AgentACPTickerSource: AgentTickerSource {
     let messages = Self.latestTurn(context.view.messages)
     var items: [AgentTickerItem] = []
     let tools = Self.liveTools(messages)
-    if let now = current(messages: messages, latestTool: tools.first, root: context.root) {
+    let isRunning = context.pane?.state.isTurnRunning ?? false
+    if let now = current(
+      messages: messages, isRunning: isRunning, latestTool: tools.first, root: context.root)
+    {
       items.append(now)
     }
     let history = tools.dropFirst(items.isEmpty ? 0 : 1).prefix(ClientPolicy.capsTickerHistory)
@@ -80,15 +83,16 @@ public struct AgentACPTickerSource: AgentTickerSource {
   }
 
   /// The messages since the person's last prompt. An earlier turn's tool calls and plan say
-  /// nothing about what the agent is doing now, so a new turn starts the ticker clean.
-  static func latestTurn(_ messages: [TranscriptMessage]) -> ArraySlice<TranscriptMessage> {
-    let start = messages.lastIndex { $0.role == .user && $0.kind == .message }
-    return messages[(start.map { $0 + 1 } ?? messages.startIndex)...]
+  /// nothing about what the agent is doing now, so a new turn starts the ticker clean. What a
+  /// subagent does is told under its own row, never as the agent's work.
+  static func latestTurn(_ messages: [TranscriptMessage]) -> [TranscriptMessage] {
+    let own = messages.reversed().lazy.filter { $0.subagentId == nil }
+    return own.prefix { $0.role != .user || $0.kind != .message }.reversed()
   }
 
   /// The turn's tool calls, newest first, without a failure that a later call of the same
   /// turn has since got past: the retry succeeded, so the header no longer reports it.
-  static func liveTools(_ messages: ArraySlice<TranscriptMessage>) -> [ToolCall] {
+  static func liveTools(_ messages: [TranscriptMessage]) -> [ToolCall] {
     var recovered = false
     var tools: [ToolCall] = []
     for tool in messages.reversed().compactMap(\.tool) {
@@ -106,12 +110,12 @@ public struct AgentACPTickerSource: AgentTickerSource {
     return AgentElapsedText.text(seconds: max(0, Int(context.now.timeIntervalSince(start))))
   }
 
-  /// The current activity: the plan step in progress and the latest tool call.
+  /// The current activity: the plan step in progress, while the turn runs, and the latest tool call.
   private func current(
-    messages: ArraySlice<TranscriptMessage>, latestTool: ToolCall?, root: String?
+    messages: [TranscriptMessage], isRunning: Bool, latestTool: ToolCall?, root: String?
   ) -> AgentTickerItem? {
     var parts: [String] = []
-    if let plan = messages.last(where: { $0.kind == .plan })?.plan, !plan.isEmpty,
+    if isRunning, let plan = messages.last(where: { $0.kind == .plan })?.plan, !plan.isEmpty,
       let step = plan.firstIndex(where: { $0.status == .in_progress })
         ?? plan.firstIndex(where: { $0.status == .pending })
     {

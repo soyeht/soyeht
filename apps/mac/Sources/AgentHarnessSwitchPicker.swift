@@ -18,6 +18,10 @@ struct AgentHarnessSwitchPicker: View {
   private var selectedHarness: HarnessInfo? { client.harness(id: harness) }
   private var catalogue: AgentCatalogue? { client.agentCatalogues[harness] }
   private var effortOption: ConfigOption? { client.effortOption(harness: harness) }
+  private var canConfirm: Bool {
+    selectedHarness?.available == true && submission.requested == nil
+      && client.canSwitchAgentHarness(pane.paneId)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
@@ -49,7 +53,7 @@ struct AgentHarnessSwitchPicker: View {
           .frame(maxWidth: .infinity)
       }
       .buttonStyle(.floatingPrimary)
-      .disabled(selectedHarness?.available != true || submission.requested != nil)
+      .disabled(!canConfirm)
       .padding(.horizontal, MacTheme.Space.x14)
       .padding(.bottom, MacTheme.Space.x14)
       AgentAccountSection(client: client, pane: pane) { item in
@@ -88,7 +92,7 @@ struct AgentHarnessSwitchPicker: View {
   }
 
   private func switchHarness() {
-    guard let target = selectedHarness, target.available,
+    guard canConfirm, let target = selectedHarness,
       PopoverPress.mayEnd(NSApp.currentEvent)
     else { return }
     Task { @MainActor in

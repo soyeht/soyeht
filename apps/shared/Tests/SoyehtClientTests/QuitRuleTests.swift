@@ -295,6 +295,24 @@ func aQuitAsksAboutAKeyWhoseLineAnotherWriterChanged(mode: PaneMode) async throw
   #expect(question.label(of: .dismiss) == ClientPolicy.quitUnsentKeep)
 }
 
+@MainActor @Test func aQuitWhileMayEndAsksIsCancelledSoTheCallerStaysInControl() async throws {
+  let engine = try await FakeFileEngine.typedOffline()
+  var resume: CheckedContinuation<QuestionPresentation.Answer, Never>?
+  var replies: [Bool] = []
+  let rule = QuitRule(
+    clients: { [engine.client] }, bound: .milliseconds(20),
+    ask: { _ in await withCheckedContinuation { resume = $0 } })
+
+  let ending = Task { await rule.mayEnd() }
+  try await waitUntil { resume != nil }
+  #expect(rule.quitRequested { replies.append($0) } == .later)
+  resume?.resume(returning: .confirm)
+
+  #expect(await ending.value)
+  #expect(replies == [false])
+  #expect(rule.quitRequested { replies.append($0) } == .now)
+}
+
 @MainActor @Test func whatIsAboutToLetAClientGoIsToldTheFilesItLoses() async throws {
   let loss = ClientPolicy.machineRemoveUnsentLoss
   #expect(EngineClient(socket: "").unsentEditsNote(loss) == nil)
