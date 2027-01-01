@@ -134,7 +134,8 @@ struct MoveSheetView: View {
           choiceRow(
             title: project.workspace.name,
             lines: sheet.projectLines(project),
-            chosen: sheet.project == index, enabled: true, id: "move-project-\(index)"
+            chosen: sheet.project == index, enabled: project.workspace.trust == .trusted,
+            id: "move-project-\(index)"
           ) { model.chooseProject(index) }
         }
         if sheet.canClone {
