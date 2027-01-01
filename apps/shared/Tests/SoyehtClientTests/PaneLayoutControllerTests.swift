@@ -239,7 +239,48 @@ func anAuthoritativeUpdateChangesConfirmationButNotQueuedPresentation() async th
 
   probe.succeedNext()
   await expectEventually { controller.presentation(for: "workspace")?.isPersisting == false }
-  #expect(controller.presentation(for: "workspace")?.confirmed.tree == queued)
+  #expect(controller.presentation(for: "workspace")?.confirmed.tree == serverEvent)
+  #expect(controller.presentation(for: "workspace")?.displayed.tree == serverEvent)
+}
+
+@Test @MainActor
+func synchronizingAClosedPanePrunesActiveDraftsAndQueuedCommits() async throws {
+  let probe = PaneLayoutPersistProbe()
+  let controller = PaneLayoutController(persist: probe.persist)
+  let three = try PaneLayoutTreeMutation.splitting(
+    horizontalTree("a", "b"), anchorPaneId: "b",
+    newLeaf: PaneLayoutLeaf(paneId: "c", kind: .terminal), axis: .vertical)
+  let edited = try PaneLayoutTreeMutation.splitting(
+    verticalTree("b", "a"), anchorPaneId: "a",
+    newLeaf: PaneLayoutLeaf(paneId: "c", kind: .terminal), axis: .horizontal)
+  let two = horizontalTree("a", "b")
+  let pruned = verticalTree("b", "a")
+  controller.synchronize(
+    workspaceId: "workspace", confirmed: PaneLayoutState(tree: three, mode: .custom))
+
+  _ = try controller.beginDraft(workspaceId: "workspace")
+  try controller.updateDraft(workspaceId: "workspace", tree: edited)
+  controller.synchronize(
+    workspaceId: "workspace", confirmed: PaneLayoutState(tree: two, mode: .custom))
+  #expect(controller.presentation(for: "workspace")?.draftTree == pruned)
+  // The drag goes on from the tree that it began with.
+  try controller.updateDraft(workspaceId: "workspace", tree: edited)
+  try controller.commitDraft(workspaceId: "workspace")
+  await expectEventually { probe.requests.count == 1 }
+  #expect(probe.requests[0].state.tree == pruned)
+  probe.succeedNext()
+  await expectEventually { controller.presentation(for: "workspace")?.isPersisting == false }
+
+  controller.synchronize(
+    workspaceId: "workspace", confirmed: PaneLayoutState(tree: three, mode: .custom))
+  try controller.commit(tree: three, workspaceId: "workspace")
+  await expectEventually { probe.requests.count == 2 }
+  try controller.commit(tree: edited, workspaceId: "workspace")
+  controller.synchronize(
+    workspaceId: "workspace", confirmed: PaneLayoutState(tree: two, mode: .custom))
+  probe.succeedNext()
+  await expectEventually { probe.requests.count == 3 }
+  #expect(probe.requests[2].state.tree == pruned)
 }
 
 @Test @MainActor
@@ -289,6 +330,60 @@ func reportPaneLayoutFailureReportsMatchingWorkspaceAndClearsIt() async throws {
   #expect(client.reportPaneLayoutFailure(for: "workspace"))
   #expect(client.problem == PaneLayoutCommitFailure.userMessage)
   #expect(client.paneLayouts.failure == nil)
+}
+
+@Test @MainActor
+func switchingEditorTabsDoesNotPoisonThePreviousTabAsClosed() async throws {
+  let client = EngineClient(socket: "/tmp/editor-tab-switch.sock")
+  let t1 = terminalPane("t1")
+  let e1 = terminalPane("e1", mode: .editor)
+  let e2 = terminalPane("e2", mode: .editor)
+  client.panes = [t1, e1, e2]
+  client.editorWorkspace.tabs["workspace"] = [
+    EditorTab(paneId: "e1", fileId: "f1", path: "a.swift", preview: false),
+    EditorTab(paneId: "e2", fileId: "f2", path: "b.swift", preview: false),
+  ]
+  client.activateEditorTab("e1")
+  let first = try workspace(layout: PaneLayoutState(tree: mixedTree("t1", "e1"), mode: .custom))
+  let second = try workspace(layout: PaneLayoutState(tree: mixedTree("t1", "e2"), mode: .custom))
+  client.synchronizePaneLayout(first)
+
+  client.activateEditorTab("e2")
+  client.synchronizePaneLayout(second)
+
+  client.activateEditorTab("e1")
+  let live = client.layoutPanes(client.panes)
+  _ = try client.paneLayouts.beginDraft(
+    workspaceId: "workspace", livePanes: live, sizing: testSizing)
+  let resized = mixedTree("t1", "e1", weights: (2, 1))
+  try client.paneLayouts.updateDraft(workspaceId: "workspace", tree: resized)
+  #expect(client.paneLayouts.presentation(for: "workspace")?.draftTree == resized)
+}
+
+@Test @MainActor
+func paneCreatedMidDragOnClientIsIncludedInSentLayout() async throws {
+  let client = EngineClient(socket: "/tmp/pane-opened-mid-drag.sock")
+  var sentLayouts: [PaneLayoutState] = []
+  let initial = horizontalTree("a", "b")
+  client.panes = [terminalPane("a"), terminalPane("b")]
+  client.synchronizePaneLayout(try workspace(layout: PaneLayoutState(tree: initial, mode: .custom)))
+  client.requestStub = { method, params in
+    #expect(method == .workspaceLayoutSet)
+    let state = PaneLayoutState(workspaceLayout: params["layout"])
+    sentLayouts.append(state)
+    let saved = try workspace(layout: state)
+    return try .encoded(WorkspaceLayoutSetResult(workspace: saved))
+  }
+
+  _ = try client.paneLayouts.beginDraft(
+    workspaceId: "workspace", livePanes: client.layoutPanes(client.panes), sizing: testSizing)
+  client.upsertPane(terminalPane("c"))
+  try client.paneLayouts.updateDraft(
+    workspaceId: "workspace", tree: weightedHorizontalTree("a", "b"))
+  try client.paneLayouts.commitDraft(workspaceId: "workspace")
+  await expectEventually { sentLayouts.count == 1 }
+
+  #expect(Set(sentLayouts[0].tree?.paneIdsInCanonicalOrder ?? []) == ["a", "b", "c"])
 }
 
 @MainActor
@@ -371,15 +466,38 @@ private func splitTree(
 
 private var testSizing: PaneLayoutSizingPolicy {
   PaneLayoutSizingPolicy(
-    floors: [.terminal: PaneLayoutSize(width: 300, height: 180)],
+    floors: [
+      .terminal: PaneLayoutSize(width: 300, height: 180),
+      .editor: PaneLayoutSize(width: 500, height: 400),
+    ],
     gaps: PaneLayoutGaps(horizontal: 18, vertical: 18))
 }
 
-private func terminalPane(_ paneId: String) -> Pane {
+private func terminalPane(_ paneId: String, mode: PaneMode = .terminal) -> Pane {
   Pane(
-    paneId: paneId, workspaceId: "workspace", name: paneId, cwd: "/workspace", mode: .terminal,
+    paneId: paneId, workspaceId: "workspace", name: paneId, cwd: "/workspace", mode: mode,
     state: .idle, source: .protocol, confidence: 1, phrase: "Ready", generation: 1, cols: 80,
     rows: 24, record: false)
+}
+
+private func mixedTree(
+  _ terminal: String, _ editor: String, weights: (Double, Double) = (1, 1)
+) -> PaneLayoutTree {
+  .split(
+    PaneLayoutSplit(
+      axis: .horizontal,
+      children: [
+        PaneLayoutBranch(
+          weight: weights.0, tree: .leaf(PaneLayoutLeaf(paneId: terminal, kind: .terminal))),
+        PaneLayoutBranch(
+          weight: weights.1, tree: .leaf(PaneLayoutLeaf(paneId: editor, kind: .editor))),
+      ]))
+}
+
+private func workspace(layout: PaneLayoutState) throws -> Workspace {
+  Workspace(
+    workspaceId: "workspace", name: "Workspace", path: "/workspace",
+    layout: try .encoded(layout.envelope()))
 }
 
 @MainActor

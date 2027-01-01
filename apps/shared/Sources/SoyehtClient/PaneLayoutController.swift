@@ -82,9 +82,24 @@ public final class PaneLayoutController {
     self.persist = persist
   }
 
-  public func synchronize(workspaceId: String, confirmed state: PaneLayoutState) {
+  /// Takes the layout the engine holds. `alive` are the panes that are open and that it need not
+  /// name: only one editor tab has a place in it.
+  public func synchronize(
+    workspaceId: String, confirmed state: PaneLayoutState, alive: Set<String> = []
+  ) {
     if var entry = entries[workspaceId] {
+      let current = Set(state.tree?.paneIdsInCanonicalOrder ?? [])
+      entry.closed.formUnion(entry.confirmed.tree?.paneIdsInCanonicalOrder ?? [])
+      entry.closed.subtract(current.union(alive))
       entry.confirmed = state
+      entry.told &+= 1
+      entry.draftTree = entry.draftTree.flatMap(entry.open)
+      entry.queue = entry.queue.compactMap { commit in
+        guard let tree = commit.state.tree.flatMap(entry.open) else { return nil }
+        var open = commit
+        open.state.tree = tree
+        return open
+      }
       entries[workspaceId] = entry
     } else {
       entries[workspaceId] = Entry(confirmed: state)
@@ -170,7 +185,7 @@ public final class PaneLayoutController {
     guard entry.draftTree != nil else {
       throw PaneLayoutControllerError.draftNotStarted(workspaceId)
     }
-    entry.draftTree = tree
+    entry.draftTree = entry.open(tree)
     entries[workspaceId] = entry
   }
 
@@ -200,7 +215,9 @@ public final class PaneLayoutController {
       throw PaneLayoutControllerError.missingWorkspace(workspaceId)
     }
     entry.draftTree = nil
-    enqueue(tree: tree, workspaceId: workspaceId, entry: &entry)
+    if let open = entry.open(tree) {
+      enqueue(tree: open, workspaceId: workspaceId, entry: &entry)
+    }
     entries[workspaceId] = entry
     startWorkerIfNeeded(workspaceId: workspaceId)
   }
@@ -247,13 +264,14 @@ public final class PaneLayoutController {
 
   private func drain(workspaceId: String, workerId: UInt64) async {
     while !Task.isCancelled {
-      guard let pending = entries[workspaceId]?.queue.first else { break }
+      guard let sent = entries[workspaceId], let pending = sent.queue.first else { break }
       do {
         let confirmed = try await persist(workspaceId, pending.state)
         guard var entry = entries[workspaceId], entry.queue.first?.id == pending.id else {
           break
         }
-        entry.confirmed = confirmed
+        // What the engine told meanwhile is as new as this answer, or newer.
+        if entry.told == sent.told { entry.confirmed = confirmed }
         entry.queue.removeFirst()
         entries[workspaceId] = entry
       } catch is CancellationError {
@@ -282,6 +300,17 @@ public final class PaneLayoutController {
     var confirmed: PaneLayoutState
     var draftTree: PaneLayoutTree?
     var queue: [PendingCommit] = []
+    /// How many times the engine told the layout.
+    var told: UInt64 = 0
+    /// Panes the confirmed layout held and no longer does. A gesture or a commit that began
+    /// before they closed still names them, and the engine refuses a layout that does.
+    var closed: Set<String> = []
+
+    /// `tree` without the closed panes, or nil when none is left.
+    func open(_ tree: PaneLayoutTree) -> PaneLayoutTree? {
+      PaneBoardPolicy.visibleTree(
+        tree, livePaneIds: Set(tree.paneIdsInCanonicalOrder).subtracting(closed))
+    }
   }
 
   private struct PendingCommit {

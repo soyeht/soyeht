@@ -151,10 +151,7 @@ public final class EngineClient {
   @ObservationIgnored public lazy var paneLayouts = PaneLayoutController {
     [weak self] workspaceId, state in
     guard let self else { throw ClientFailure.disconnected }
-    let workspace = try await self.setWorkspacePaneLayout(workspaceId: workspaceId, state: state)
-    return PaneLayoutState(
-      workspaceLayout: workspace.layout,
-      livePanes: self.layoutPanes(self.panes.filter { $0.workspaceId == workspaceId }))
+    return try await self.persistPaneLayout(workspaceId: workspaceId, state: state)
   }
   public internal(set) var pairCode: DevicePairStartResult?
   /// True after a shown code ended by expiry or connection loss, until a new one starts or closes.
@@ -770,7 +767,8 @@ public final class EngineClient {
   }
   func synchronizePaneLayout(_ workspace: Workspace) {
     paneLayouts.synchronize(
-      workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
+      workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace),
+      alive: Set(panes.filter { $0.workspaceId == workspace.workspaceId }.map(\.paneId)))
   }
   func closePane(_ id: String, stalled: () -> Void) async throws {
     let key = Self.closePaneKey(id)

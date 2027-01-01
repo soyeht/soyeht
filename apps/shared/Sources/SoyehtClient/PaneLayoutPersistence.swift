@@ -281,4 +281,18 @@ extension EngineClient {
     paneLayouts.clearFailure()
     return true
   }
+
+  /// Saves a layout. The engine takes one that holds every open pane: one that opened during the
+  /// gesture is given a place first.
+  func persistPaneLayout(
+    workspaceId: String, state: PaneLayoutState
+  ) async throws -> PaneLayoutState {
+    var outgoing = state
+    let live = layoutPanes(panes.filter { $0.workspaceId == workspaceId })
+    if !live.isEmpty { _ = try outgoing.reconcile(livePanes: live, sizing: .uniform) }
+    let workspace = try await setWorkspacePaneLayout(workspaceId: workspaceId, state: outgoing)
+    return PaneLayoutState(
+      workspaceLayout: workspace.layout,
+      livePanes: layoutPanes(panes.filter { $0.workspaceId == workspaceId }))
+  }
 }

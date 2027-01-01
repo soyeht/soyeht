@@ -298,6 +298,14 @@ public struct PaneLayoutSizingPolicy: Equatable, Sendable {
     self.compactFloors = compactFloors
   }
 
+  /// For a place that is chosen without a window to measure.
+  static let uniform = PaneLayoutSizingPolicy(
+    floors: Dictionary(
+      uniqueKeysWithValues: PaneLayoutKind.allCases.map {
+        ($0, PaneLayoutSize(width: 1, height: 1))
+      }),
+    gaps: PaneLayoutGaps(horizontal: 0, vertical: 0))
+
   /// The floors of every kind once optional chrome has folded away (`compactFloors`).
   public var foldedFloors: [PaneLayoutKind: PaneLayoutSize] {
     floors.merging(compactFloors) { _, compact in compact }
