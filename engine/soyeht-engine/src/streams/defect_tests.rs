@@ -337,3 +337,22 @@ async fn tail_replay_restores_active_terminal_modes_and_drops_prelude_when_off()
         assert!(screen(&mut core, &pane).redrawn < start);
     }
 }
+
+#[test]
+fn non_recording_pane_requires_resync_for_evicted_offset() {
+    let root = crate::test_paths::scratch_folder("evicted-resync");
+    let mut core = Core::open(&root).unwrap();
+    let pane = insert_terminal_pane(&mut core, &root, "shell", false);
+    write_past_tail(screen(&mut core, &pane), b'a');
+    assert!(screen(&mut core, &pane).first_offset() > 0);
+    let (conn, _rx) = connect_with_marks(&mut core);
+    let params = json!({
+        "paneId": pane,
+        "from": {"streamId": "shell-stream", "offset": "1000"},
+    });
+    let Err(err) = core.stream_request(&conn, json!(1), method::PANE_STREAM_SUBSCRIBE, &params)
+    else {
+        panic!("expected resync_required for evicted offset");
+    };
+    assert_eq!(err.to_string(), "Stream offset outside retained range");
+}

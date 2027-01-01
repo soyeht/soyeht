@@ -187,20 +187,22 @@ impl Screen {
         self.next
     }
     pub fn first_offset(&self) -> u64 {
-        let on_disk = self.log().map_or(self.next, Log::first_offset);
+        let on_disk = self
+            .log()
+            .filter(|log| log.first_offset() < log.next_offset())
+            .map_or(self.next, Log::first_offset);
         on_disk.min(self.live.front().map(Record::from).unwrap_or(self.next))
     }
 
     /// Takes in `record` without the disk: it is readable at once, and is written off the Core
     /// lock (see [`Recorder`]). The caller asks [`Screen::has_room`] first.
     pub fn append_deferred(&mut self, record: SharedRecord) -> Result<()> {
-        let records = self.records();
         let disk = self.disk.as_mut().ok_or_else(closed_screen)?;
         if record.from() != self.next {
             return Err(errors::internal("Noncontiguous screen record"));
         }
         self.modes.observe(&record, &mut disk.log);
-        if records {
+        if self.recording {
             disk.queue(record.clone());
         }
         self.next = record.end();
@@ -277,17 +279,7 @@ impl Screen {
     /// waits to be written stays, whatever its size: only memory has it.
     fn keep_live(&mut self, record: LiveRecord) {
         let records = self.records();
-        let merged = match (&record, self.live.back_mut()) {
-            (LiveRecord::Data { bytes, .. }, Some(LiveRecord::Data { bytes: last, .. }))
-                if !records && last.len() + bytes.len() <= MERGED_RECORD_BYTES =>
-            {
-                let last = Arc::make_mut(last);
-                last.reserve_exact(bytes.len());
-                last.extend_from_slice(bytes);
-                true
-            }
-            _ => false,
-        };
+        let merged = !records && recorder::joins(self.live.back_mut(), &record);
         if let LiveRecord::Data { bytes, .. } = &record {
             self.live_bytes += bytes.len();
         }
@@ -635,6 +627,21 @@ mod tests {
         // Memory stays bounded by the tail, in bytes and in records.
         assert!(screen.held_bytes() <= limits::TAIL_BYTES);
         assert!(screen.live.len() <= LIVE_RECORDS);
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    /// The log of a terminal could not be written for a while: what memory held of the output is
+    /// in the log once it can be.
+    #[test]
+    fn short_writes_while_the_log_cannot_be_written_are_recorded_when_it_can() {
+        let path = std::env::temp_dir().join(format!("soyeht-next-screen-{}", Uuid::new_v4()));
+        let mut screen = Screen::in_memory(&path, true);
+        let many = (limits::TAIL_BYTES * 3) as u64;
+        feed_short_writes(&mut screen, 0, many);
+        assert_whole_tail(&screen, many);
+        assert!(screen.held_bytes() <= limits::TAIL_BYTES && screen.live.len() <= LIVE_RECORDS);
+        write_waiting(&mut screen);
+        assert_whole_tail(&Screen::open(&path, true).unwrap(), many);
         fs::remove_dir_all(path).unwrap();
     }
 

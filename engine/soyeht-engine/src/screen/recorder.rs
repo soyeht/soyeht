@@ -5,15 +5,32 @@
 //! `terminal_writes` writes it off the lock, in the order it came. The bytes are shared with the
 //! memory of the screen, which keeps them until they are written.
 
-use super::LiveRecord;
+use super::{LIVE_RECORDS, LiveRecord, MERGED_RECORD_BYTES, data_bytes};
 use crate::errors::{self, Result};
+use soyeht_protocol::limits;
 use soyeht_store::segments::{Append, Log, Record};
-use std::collections::VecDeque;
+use std::{collections::VecDeque, sync::Arc};
+
+/// Adds a short `record` to the data record before it. False when it has to be one of its own.
+pub(super) fn joins(last: Option<&mut LiveRecord>, record: &LiveRecord) -> bool {
+    match (record, last) {
+        (LiveRecord::Data { bytes, .. }, Some(LiveRecord::Data { bytes: last, .. }))
+            if last.len() + bytes.len() <= MERGED_RECORD_BYTES =>
+        {
+            let last = Arc::make_mut(last);
+            last.reserve_exact(bytes.len());
+            last.extend_from_slice(bytes);
+            true
+        }
+        _ => false,
+    }
+}
 
 pub struct Recorder {
     pub(super) log: Log,
     /// The output that is not in the log yet, from the end of the log on and with no hole.
     waiting: VecDeque<LiveRecord>,
+    waiting_bytes: usize,
 }
 
 impl Recorder {
@@ -21,6 +38,7 @@ impl Recorder {
         Self {
             log,
             waiting: VecDeque::new(),
+            waiting_bytes: 0,
         }
     }
 
@@ -37,7 +55,42 @@ impl Recorder {
                 to: record.from(),
             });
         }
-        self.waiting.push_back(record);
+        self.waiting_bytes += data_bytes(&record);
+        if self.log.is_writable() {
+            self.waiting.push_back(record);
+            return;
+        }
+        if !joins(self.waiting.back_mut(), &record) {
+            self.waiting.push_back(record);
+        }
+        self.trim();
+    }
+
+    /// Drops the oldest queued records past the tail bounds while the log is not writable, keeping
+    /// a single leading gap from the log's end so the next reopen still starts there.
+    fn trim(&mut self) {
+        let mut dropped = None;
+        while self.waiting_bytes > limits::TAIL_BYTES
+            || self.waiting.len() + usize::from(dropped.is_some()) > LIVE_RECORDS
+        {
+            let Some(oldest) = self.waiting.pop_front() else {
+                break;
+            };
+            self.waiting_bytes -= data_bytes(&oldest);
+            dropped = Some(oldest.end());
+        }
+        if let Some(mut to) = dropped {
+            while let Some(gap) = self
+                .waiting
+                .pop_front_if(|record| matches!(record, Record::Gap { .. }))
+            {
+                to = gap.end();
+            }
+            let from = self.log.next_offset();
+            if from < to {
+                self.waiting.push_front(Record::Gap { from, to });
+            }
+        }
     }
 
     /// Whether there is a write to make: of output, or of the size of output that is written.
@@ -47,6 +100,9 @@ impl Recorder {
 
     /// Where the output starts that only memory holds. A gap has nothing to hold.
     pub(super) fn first_unwritten(&self) -> Option<u64> {
+        if !self.log.is_writable() {
+            return None;
+        }
         self.waiting.iter().find_map(|record| match record {
             Record::Data { offset, .. } => Some(*offset),
             Record::Gap { .. } => None,
@@ -56,6 +112,9 @@ impl Recorder {
     /// Where the first record that waits starts, if one does: all before it is written, or was
     /// never to be.
     pub(super) fn written_through(&self) -> Option<u64> {
+        if !self.log.is_writable() {
+            return None;
+        }
         self.waiting.front().map(Record::from)
     }
 
@@ -79,7 +138,9 @@ impl Recorder {
     fn let_go_of_written(&mut self) {
         let written = self.log.next_offset();
         while let Some(record) = self.waiting.pop_front() {
+            self.waiting_bytes -= data_bytes(&record);
             if let Some(left) = record.after(written) {
+                self.waiting_bytes += data_bytes(&left);
                 self.waiting.push_front(left);
                 break;
             }
@@ -90,7 +151,6 @@ impl Recorder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     #[test]
     fn a_log_that_comes_back_longer_takes_what_was_queued_meanwhile() {
