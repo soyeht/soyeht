@@ -625,6 +625,13 @@ async fn an_ended_or_replaced_watch_publishes_nothing_stale_from_an_in_flight_jo
     assert!(told_by_the_end_of_the_job(&mut followed).await.is_empty());
 }
 
+fn watch_due(followed: &Followed) -> Option<Duration> {
+    let mut next = crate::tick_due::Next::default();
+    let core = &followed.fixture.core;
+    core.project_watches_due(&mut next, core.now_ms());
+    next.soonest()
+}
+
 #[tokio::test]
 async fn a_failed_read_is_made_again_and_a_lost_project_ends_only_the_watches_of_its_job() {
     let mut followed = Followed::watching(&["src"]).await;
@@ -635,9 +642,30 @@ async fn a_failed_read_is_made_again_and_a_lost_project_ends_only_the_watches_of
     };
 
     fs::write(followed.fixture.project().join("src/a.rs"), "").unwrap();
-    let failed = Err(crate::errors::internal("the disk did not answer"));
-    assert!(apply(&mut followed, u64::MAX, failed).is_err());
-    assert_eq!(followed.changes().await, changed(&workspace_id, &["src"]));
+    let fail = || Err(crate::errors::internal("the disk did not answer"));
+    assert!(apply(&mut followed, u64::MAX, fail()).is_err());
+    assert_eq!(watch_due(&followed), Some(Duration::from_millis(500)));
+    let reads = followed.fixture.core.project_watches.reads();
+    assert!(followed.changes().await.is_empty());
+    assert_eq!(followed.fixture.core.project_watches.reads(), reads);
+
+    // Repeated failures back off further instead of retrying on every tick.
+    assert!(apply(&mut followed, u64::MAX, fail()).is_err());
+    assert_eq!(watch_due(&followed), Some(Duration::from_millis(1_000)));
+    followed.step(500);
+    assert_eq!(followed.fixture.core.project_watches.reads(), reads);
+    followed.step(500);
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &["src"])
+    );
+    assert_eq!(watch_due(&followed), None);
+
+    // A successful read resets the backoff for the next failure.
+    assert!(apply(&mut followed, u64::MAX, fail()).is_err());
+    assert_eq!(watch_due(&followed), Some(Duration::from_millis(500)));
+    followed.step(500);
+    assert!(followed.fixture.notifications().await.is_empty());
 
     apply(&mut followed, 0, Ok(None)).unwrap();
     assert!(followed.fixture.notifications().await.is_empty());
@@ -675,4 +703,67 @@ async fn replacing_a_watch_reports_already_watched_folders_that_changed() {
         changed(&workspace_id, &["src"])
     );
     assert!(followed.changes().await.is_empty());
+}
+
+#[tokio::test]
+async fn a_change_between_list_and_watch_is_reported_when_the_watch_starts() {
+    let fixture = EditorFixture::new(&[("src/lib.rs", "lib\n"), ("lib/a.rs", "a\n")]).await;
+    let mut followed = Followed::attach(fixture);
+    let workspace_id = followed.workspace_id.clone();
+
+    // First watch: list root and src, then create a file in src before watch arrives.
+    for path in ["", "src"] {
+        followed.fixture.call(
+            "project.tree.list",
+            json!({"workspaceId":workspace_id,"path":path}),
+        );
+    }
+    fs::write(followed.fixture.project().join("src/new.rs"), "").unwrap();
+    watch(&mut followed.fixture, &["", "src"]);
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &["src"])
+    );
+
+    // Expanding a new folder while already watching others: change between list and watch.
+    followed.fixture.call(
+        "project.tree.list",
+        json!({"workspaceId":workspace_id,"path":"lib"}),
+    );
+    fs::write(followed.fixture.project().join("lib/b.rs"), "").unwrap();
+    watch(&mut followed.fixture, &["", "src", "lib"]);
+    assert_eq!(
+        followed.fixture.notifications().await,
+        changed(&workspace_id, &["lib"])
+    );
+    assert!(followed.changes().await.is_empty());
+
+    // Remembered listings stay bounded and are forgotten when the connection closes.
+    let connection = followed.fixture.connection.clone();
+    let limit = soyeht_protocol::limits::PROJECT_TREE_WATCHES;
+    for index in 0..=limit {
+        followed.fixture.core.project_watches.record_listed(
+            (connection.clone(), workspace_id.clone()),
+            format!("d{index}"),
+            Some(index as u64),
+        );
+    }
+    assert_eq!(
+        followed
+            .fixture
+            .core
+            .project_watches
+            .listed_count(&connection),
+        limit
+    );
+    followed.fixture.core.clients.remove(&connection);
+    followed.step(0);
+    assert_eq!(
+        followed
+            .fixture
+            .core
+            .project_watches
+            .listed_count(&connection),
+        0
+    );
 }
