@@ -291,7 +291,7 @@ fn returned_review_prompt_uses_feedback_prefix_survives_feedback_and_cancels_on_
     })
     .unwrap();
 
-    let (before, _) = core.store.replay(0).unwrap();
+    let before = core.store.replay(0).unwrap().0;
     core.advance_task_reviews().unwrap();
 
     let prefix = feedback::prompt_prefix("A-1");
