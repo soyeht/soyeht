@@ -54,7 +54,7 @@ pub use git::{
 use system::Running;
 pub use user_units::leave;
 
-/// How long the pipes may stay open after the command exits or is killed.
+/// How long the pipes may stay open after the command exits.
 /// A descendant that left the process group can hold them; it is abandoned.
 /// [`starting`] keeps a concurrent start from holding them too.
 const PIPE_GRACE: Duration = Duration::from_secs(1);
@@ -395,14 +395,14 @@ fn execute(
     let streams = running.take_streams();
     let written = input.map(|input| write_in_background(streams.input, input));
     let pipes = Pipes::start((streams.output, streams.error), limits);
-    let exited = match wait_until(&mut running, deadline) {
+    let status = match wait_until(&mut running, deadline) {
         Ok(WaitOutcome::Ready(status)) => {
             running.release();
-            Some(status)
+            status
         }
         Ok(WaitOutcome::TimedOut) => {
             running.kill();
-            None
+            return Err(timed_out());
         }
         Ok(WaitOutcome::Cancelled) => {
             running.kill();
@@ -414,7 +414,7 @@ fn execute(
         }
     };
     let grace = Instant::now() + PIPE_GRACE;
-    let collected = pipes
+    let collected = match pipes
         .collect(if limits.streams_until_timeout {
             grace.max(deadline)
         } else {
@@ -423,9 +423,20 @@ fn execute(
         .map_err(|source| Error::Read {
             program: program.clone(),
             source,
-        })?;
-    let (Some(status), Some(collected)) = (exited, collected) else {
-        return Err(timed_out());
+        })? {
+        WaitOutcome::Ready(collected) => collected,
+        // The caller asked to wait for the streams until the command's own deadline.
+        WaitOutcome::TimedOut if limits.streams_until_timeout => return Err(timed_out()),
+        WaitOutcome::TimedOut => {
+            return Err(Error::Read {
+                program,
+                source: io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "output streams stayed open after the command exited",
+                ),
+            });
+        }
+        WaitOutcome::Cancelled => return Err(Error::Cancelled { program }),
     };
     let (Some(stdout), Some(stderr)) = (collected.stdout, collected.stderr) else {
         return Err(Error::OutputTooLarge { program });
@@ -520,21 +531,17 @@ impl Pipes {
         Self { receiver, open }
     }
 
-    /// `Ok(None)` means a reader did not finish by `deadline`; a reader that
-    /// failed is an error.
-    fn collect(self, deadline: Instant) -> io::Result<Option<Collected>> {
+    /// Waits for every open reader until `deadline`, stopping on cancellation.
+    fn collect(self, deadline: Instant) -> io::Result<WaitOutcome<Collected>> {
         let mut collected = Collected {
             stdout: Some(Vec::new()),
             stderr: Some(Vec::new()),
         };
         for _ in 0..self.open {
-            let wait = deadline.saturating_duration_since(Instant::now());
-            let (stream, bytes) = match self.receiver.recv_timeout(wait) {
-                Ok(message) => message,
-                // Late or gone: the caller reports the deadline.
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
-                    return Ok(None);
-                }
+            let (stream, bytes) = match self.receive_before(deadline) {
+                WaitOutcome::Ready(message) => message,
+                WaitOutcome::TimedOut => return Ok(WaitOutcome::TimedOut),
+                WaitOutcome::Cancelled => return Ok(WaitOutcome::Cancelled),
             };
             let bytes = bytes?;
             match stream {
@@ -542,7 +549,26 @@ impl Pipes {
                 Stream::Stderr => collected.stderr = bytes,
             }
         }
-        Ok(Some(collected))
+        Ok(WaitOutcome::Ready(collected))
+    }
+
+    fn receive_before(
+        &self,
+        deadline: Instant,
+    ) -> WaitOutcome<(Stream, io::Result<Option<Vec<u8>>>)> {
+        loop {
+            if is_cancelled() {
+                return WaitOutcome::Cancelled;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            match self.receiver.recv_timeout(remaining.min(LONGEST_POLL)) {
+                Ok(message) => return WaitOutcome::Ready(message),
+                Err(RecvTimeoutError::Timeout) if Instant::now() < deadline => {}
+                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                    return WaitOutcome::TimedOut;
+                }
+            }
+        }
     }
 }
 
