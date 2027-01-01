@@ -3,6 +3,10 @@ use soyeht_platform::testing::is_running;
 use std::{
     env, fs,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// The test executable doubles as the helper program the tests run, so they behave the
@@ -418,4 +422,67 @@ fn the_time_a_command_queues_behind_other_starts_counts_against_its_timeout() {
     // It gave up at its own deadline instead of waiting out the start in front of it.
     assert!(started.elapsed() < Duration::from_millis(2500), "{error}");
     blocker.join().unwrap();
+}
+
+fn fresh_scratch(label: &str) -> PathBuf {
+    let path = scratch(label);
+    // ignored: a previous run may not have left a file to remove.
+    let _ = fs::remove_file(&path);
+    path
+}
+
+fn end_detached(pidfile: &Path) {
+    if let Ok(text) = fs::read_to_string(pidfile)
+        && let Ok(pid) = text.trim().parse::<u32>()
+    {
+        end_process(pid);
+    }
+    // ignored: the scratch file may not exist if the helper did not reach its write.
+    let _ = fs::remove_file(pidfile);
+}
+
+#[test]
+fn a_command_that_exits_with_open_streams_reports_a_read_timeout_not_a_kill() {
+    let pidfile = fresh_scratch("open-streams");
+    let error = run(
+        helper_command(&format!("detach:{}", pidfile.display())),
+        Limits::new(Duration::from_secs(30), 8192),
+    )
+    .unwrap_err();
+    end_detached(&pidfile);
+    assert!(
+        matches!(&error, Error::Read { source, .. } if source.kind() == io::ErrorKind::TimedOut),
+        "{error}"
+    );
+    assert!(!error.timed_out(), "{error}");
+    assert!(!error.to_string().contains("killed"), "{error}");
+}
+
+#[test]
+fn cancelling_while_awaiting_open_streams_returns_cancelled_promptly() {
+    let pidfile = fresh_scratch("cancel-streams");
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let trigger = Arc::clone(&cancelled);
+    let watch = pidfile.clone();
+    let canceller = thread::spawn(move || {
+        holds_by(Instant::now() + Duration::from_secs(30), || watch.exists());
+        thread::sleep(Duration::from_millis(50));
+        trigger.store(true, Ordering::Release);
+    });
+    // Longer than the process that holds the streams lives: only the cancel ends the wait.
+    let mut limits = Limits::new(Duration::from_secs(120), 8192);
+    limits.streams_until_timeout = true;
+    let error = with_cancel(
+        move || cancelled.load(Ordering::Acquire),
+        || {
+            run(
+                helper_command(&format!("detach:{}", pidfile.display())),
+                limits,
+            )
+        },
+    )
+    .unwrap_err();
+    canceller.join().unwrap();
+    end_detached(&pidfile);
+    assert!(matches!(error, Error::Cancelled { .. }), "{error}");
 }
