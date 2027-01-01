@@ -275,7 +275,9 @@ public final class AgentPromptDrafts {
       do {
         let promptId = try await client.deliverPrompt(
           paneId, text: sent.prompt, attachments: sent.with.files, web: sent.with.web)
-        if let promptId { keep(sent.with, with: promptId, in: paneId) }
+        if let promptId, client.panes.contains(where: { $0.paneId == paneId }) {
+          keep(sent.with, with: promptId, in: paneId)
+        }
       } catch {
         finishFlight(flight, for: paneId)
         restore(order: order, typed: typed, sent.with, to: paneId, client: client)
@@ -344,9 +346,9 @@ public final class AgentPromptDrafts {
   private func restore(
     _ sent: SentFiles, after beforeFileIds: Set<UUID> = [], to paneId: String, client: EngineClient
   ) {
+    client.restoreWebAttachmentDraft(sent.web, for: paneId)
     attachments(for: paneId, linkHostFiles: client.sharesHostFiles).restore(
       sent.files, after: beforeFileIds)
-    client.restoreWebAttachmentDraft(sent.web, for: paneId)
   }
 
   func discard(_ paneId: String) {
