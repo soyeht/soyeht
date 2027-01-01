@@ -470,27 +470,17 @@ pub(crate) fn verify(out: &Path, report: &BuildReport) -> std::result::Result<()
                 .components()
                 .all(|part| matches!(part, Component::Normal(_)))
     };
-    let listed = report.files.len();
-    if listed == 0 || listed > soyeht_avatar::MAX_FILES + 1 {
-        return Err("file_count");
-    }
-    if !report
-        .files
-        .iter()
-        .any(|f| f.path == soyeht_avatar::DOCUMENT)
-    {
-        return Err("no_document");
-    }
-    let mut paths: Vec<&str> = report.files.iter().map(|f| f.path.as_str()).collect();
-    paths.sort_unstable();
-    paths.dedup();
-    if paths.len() != listed {
-        return Err("repeated_path");
-    }
+    let mut entries = Vec::with_capacity(report.files.len());
     for file in &report.files {
         if !plain(&file.path) {
             return Err("path");
         }
+        let entry = soyeht_avatar::Entry::from_wire(&file.path, &file.bytes, &file.sha256)
+            .map_err(|error| error.kind())?;
+        entries.push(entry);
+    }
+    soyeht_avatar::check_listing(&report.hash, &entries).map_err(|error| error.kind())?;
+    for file in &report.files {
         let bytes = read_regular_under(out, Path::new(&file.path), MAX_FILE_BYTES)
             .map_err(|_| "unreadable")?;
         if bytes.len().to_string() != file.bytes {
@@ -499,13 +489,6 @@ pub(crate) fn verify(out: &Path, report: &BuildReport) -> std::result::Result<()
         if hex_digest(&bytes) != file.sha256 {
             return Err("sha256");
         }
-    }
-    let listing = report
-        .files
-        .iter()
-        .map(|f| (f.path.as_str(), f.sha256.as_str()));
-    if soyeht_avatar::package_hash(listing) != report.hash {
-        return Err("hash");
     }
     Ok(())
 }
@@ -620,4 +603,83 @@ pub(crate) fn package_read(core: &Core, params: &Value) -> Result<Outcome> {
         reference,
         bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soyeht_protocol::AvatarPackageFile;
+    use std::time::Duration;
+
+    fn write_package(out: &Path, items: &[(&str, &[u8])]) -> BuildReport {
+        fs::create_dir_all(out).unwrap();
+        let files: Vec<AvatarPackageFile> = items
+            .iter()
+            .map(|(path, data)| {
+                let target = out.join(path);
+                if let Some(parent) = target.parent() {
+                    fs::create_dir_all(parent).unwrap();
+                }
+                fs::write(&target, data).unwrap();
+                AvatarPackageFile {
+                    path: (*path).to_owned(),
+                    bytes: data.len().to_string(),
+                    sha256: hex_digest(data),
+                }
+            })
+            .collect();
+        let hash =
+            soyeht_avatar::package_hash(files.iter().map(|f| (f.path.as_str(), f.sha256.as_str())));
+        BuildReport { hash, files }
+    }
+
+    #[test]
+    fn verify_refuses_listings_that_clients_reject() {
+        let root = crate::test_paths::scratch_folder("avatar-verify");
+        let ok = root.join("ok");
+        let valid = write_package(&ok, &[("avatar.json", b"{}"), ("base.png", b"png")]);
+        assert!(verify(&ok, &valid).is_ok());
+
+        let big_pic = vec![0u8; 3 * 1024 * 1024];
+        let big = root.join("big");
+        let big_report = write_package(
+            &big,
+            &[
+                ("avatar.json", b"{}"),
+                ("a.png", &big_pic),
+                ("b.png", &big_pic),
+                ("c.png", &big_pic),
+            ],
+        );
+        assert!(verify(&big, &big_report).is_err());
+
+        let job = BuildJob {
+            data: root.to_owned(),
+            source: root.join("source.png"),
+            frames: root.to_owned(),
+            out: big,
+            progress_file: root.join("progress.json"),
+            ends_at: Instant::now() + Duration::from_secs(60),
+        };
+        assert_eq!(place(&root, &job, big_report).err(), Some("package"));
+        assert!(!root.join(PACKAGE).exists());
+
+        for (name, items) in [
+            ("empty", vec![("avatar.json", &b"{}"[..]), ("a.png", b"")]),
+            ("txt", vec![("avatar.json", &b"{}"[..]), ("note.txt", b"x")]),
+            ("upper", vec![("avatar.json", &b"{}"[..]), ("A.PNG", b"x")]),
+            (
+                "case",
+                vec![
+                    ("avatar.json", &b"{}"[..]),
+                    ("a.png", b"x"),
+                    ("A.png", b"x"),
+                ],
+            ),
+        ] {
+            let dir = root.join(name);
+            let report = write_package(&dir, &items);
+            assert!(verify(&dir, &report).is_err(), "{name} should be refused");
+        }
+    }
 }
