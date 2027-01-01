@@ -74,7 +74,10 @@ pub(super) fn close(text: &str) -> String {
                     closed.push('`');
                 }
             }
-            _ => closed.push_str(&delimiter.text()),
+            _ => {
+                closed.truncate(closed.trim_end().len());
+                closed.push_str(&delimiter.text());
+            }
         }
     }
     closed

@@ -35,7 +35,7 @@ enum MarkdownStreaming {
     var start = 0
     while start < characters.count {
       var end = start
-      while end < characters.count, characters[end] != "\n" { end += 1 }
+      while end < characters.count, !characters[end].isNewline { end += 1 }
       let next = min(end + 1, characters.count)
       let line = characters[start..<next]
       let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
@@ -60,6 +60,7 @@ enum MarkdownStreaming {
         let needed = trailing < length ? length - trailing : length
         closed += String(repeating: "`", count: needed)
       } else {
+        while closed.last?.isWhitespace == true { closed.removeLast() }
         closed += entry.delimiter.text
       }
     }
@@ -68,7 +69,7 @@ enum MarkdownStreaming {
 
   static func hasOpenFence(_ text: String) -> Bool {
     var fence: (marker: Character, length: Int)?
-    for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+    for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
       let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
       _ = advanceFence(&fence, trimmed: trimmed)
     }
