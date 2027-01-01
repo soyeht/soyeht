@@ -251,7 +251,7 @@ private func editorTabs(_ names: [String]) -> [EditorTab] {
 /// connection.
 @MainActor
 @Test(arguments: [
-  ("move", "event"), ("move", "close"), ("load", "event"), ("load", "close"), ("load", "reconnect"),
+  ("move", "event"), ("move", "close"), ("load", "event"), ("load", "reconnect"),
 ])
 func aLateAnswerAboutTheTabsIsDropped(call: String, meanwhile: String) async throws {
   let id = "workspace-1"

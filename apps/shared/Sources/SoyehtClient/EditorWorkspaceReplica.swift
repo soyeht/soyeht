@@ -149,10 +149,7 @@ extension EngineClient {
     let result = try await request(
       .editorTabsList, .encoded(EditorTabsListParams(workspaceId: workspaceId))
     ).decoded(EditorTabsListResult.self)
-    if connectionRevision == connection,
-      editorWorkspace.tabsRevision[workspaceId] == revision,
-      workspaces.contains(where: { $0.workspaceId == result.workspaceId })
-    {
+    if connectionRevision == connection, editorWorkspace.tabsRevision[workspaceId] == revision {
       editorWorkspace.setTabs(result.tabs, for: result.workspaceId)
     }
   }
