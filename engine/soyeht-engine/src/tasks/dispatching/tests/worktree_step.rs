@@ -496,11 +496,13 @@ fn continue_dispatch_replies_with_current_task_after_worktree_or_take_back() {
     }
 }
 
-#[test]
-fn transient_worktree_failure_still_notifies_clients_of_the_reserved_in_progress_task() {
+fn dispatch_todo_task(failures: u32, link: bool) -> (Core, std::path::PathBuf, Vec<String>, bool) {
     let (mut core, directory) = core_with_workspace(WORKSPACE);
     super::retry::install_harness(&directory);
-    core.worktrees = SharedPort::new(Box::new(Worktrees { failures: 1 }));
+    core.worktrees = SharedPort::new(Box::new(Worktrees { failures }));
+    if link {
+        link_starting_supervisor(&mut core);
+    }
     StorePort::mutate(&mut core.store, "test", "seed-todo", "seed", |change| {
         let mut task = task_fixture(TaskState::Todo);
         task.workspace_id = WORKSPACE.into();
@@ -512,20 +514,43 @@ fn transient_worktree_failure_still_notifies_clients_of_the_reserved_in_progress
     .unwrap();
     let person = connect_as(&mut core, Role::HumanLocal, None);
     let since = core.store.replay(0).unwrap().0;
-    let raw = json!({"workspaceId": WORKSPACE, "taskId": "A-1", "idempotencyKey": "k-fail",
+    let raw = json!({"workspaceId": WORKSPACE, "taskId": "A-1", "idempotencyKey": "k-disp",
         "preset": {"workspaceDefault": false, "harness": "test"}});
-
     let Outcome::Offload(dispatch) = core.task_dispatch(&person, &raw).unwrap() else {
         panic!("expected dispatch offload")
     };
-    assert!(dispatch.run_inline(&mut core).is_err());
+    let ok = dispatch.run_inline(&mut core).is_ok();
+    let (_, events) = core.store.replay(since).unwrap();
+    let names = events.into_iter().map(|ev| ev.method).collect();
+    (core, directory, names, ok)
+}
 
+#[test]
+fn transient_worktree_failure_still_notifies_clients_of_the_reserved_in_progress_task() {
+    let (core, directory, names, ok) = dispatch_todo_task(1, false);
+    assert!(!ok);
     let task = claimed(&core);
     assert_eq!(task.state, TaskState::InProgress);
     assert!(task.owner_pane_id.is_some());
-    let (_, events) = core.store.replay(since).unwrap();
-    let names: Vec<_> = events.iter().map(|ev| ev.method.as_str()).collect();
-    assert!(names.contains(&event::TASK_UPDATED), "{names:?}");
-    assert!(names.contains(&event::TASK_PHRASE_CHANGED), "{names:?}");
+    for expected in [
+        event::PANE_CREATED,
+        event::TASK_UPDATED,
+        event::TASK_PHRASE_CHANGED,
+    ] {
+        assert!(names.iter().any(|n| n == expected), "{expected}: {names:?}");
+    }
+    crate::test_paths::remove_after(core, directory);
+}
+
+#[test]
+fn task_dispatch_emits_pane_created_once_on_reservation() {
+    let (core, directory, names, ok) = dispatch_todo_task(0, true);
+    assert!(ok);
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+    let created = names.iter().filter(|n| *n == event::PANE_CREATED).count();
+    assert_eq!(created, 1, "{names:?}");
+    let created_pos = names.iter().position(|n| n == event::PANE_CREATED).unwrap();
+    let updated_pos = names.iter().position(|n| n == event::PANE_UPDATED).unwrap();
+    assert!(created_pos < updated_pos, "{names:?}");
     crate::test_paths::remove_after(core, directory);
 }
