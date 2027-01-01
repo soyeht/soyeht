@@ -80,6 +80,16 @@ public struct ScreenplayAssumedKinds: Equatable, Sendable {
     }
   }
 
+  public mutating func apply(
+    structure: WritingStructureResult, view: EditorFileView, hasPendingEdits: Bool
+  ) {
+    apply(
+      .structure(
+        revision: structure.document.file.revision,
+        pageRevision: view.file.revision,
+        hasPendingEdits: hasPendingEdits || view.textRevision != nil))
+  }
+
   public func kind(at line: UInt32) -> ScreenplayElementKind? {
     kinds[line]
   }
@@ -275,13 +285,19 @@ public enum ScreenplayInteraction {
     return nextKind(after: previous.kind, tab: false)
   }
 
-  /// A one-shot UI edit belongs only to the exact file viewport that issued it. A reload
-  /// advances the revision, so a request retained across a viewport remount is rejected.
+  /// A one-shot UI edit belongs only to the page of the file that issued it. The person's own
+  /// edits change the revision and leave the page; another writer's edit, or a page read again
+  /// (also across a viewport remount), refuses it.
   public static func editRequestMatchesViewport(
     requestFileId: String, requestRevision: String,
-    viewportFileId: String, viewportRevision: String
+    requestPageRead: UInt64, in view: EditorFileView
   ) -> Bool {
-    requestFileId == viewportFileId && requestRevision == viewportRevision
+    guard requestFileId == view.file.fileId, view.textRevision == nil else { return false }
+    return requestRevision == view.file.revision || requestPageRead == view.pageRead
+  }
+
+  public static func variantRequestProblem(_ result: WritingVariantRequestResult) -> String? {
+    result.delivered ? nil : "The agent pane is no longer available to request another take."
   }
 
   public static func adjacentVariant(

@@ -87,14 +87,9 @@ struct ScreenplayViewport: WritingScrollViewport {
       if text.source != previousSource || text.firstLine != previousFirstLine {
         assumedKinds.apply(.pageChanged)
       } else {
-        let hasPending =
-          parent.client.hasPendingWritingEdits(viewport.file.fileId)
-          || viewport.file.revision != parent.view.file.revision
         assumedKinds.apply(
-          .structure(
-            revision: parent.structure.document.file.revision,
-            pageRevision: viewport.file.revision,
-            hasPendingEdits: hasPending))
+          structure: parent.structure, view: parent.view,
+          hasPendingEdits: parent.client.hasPendingWritingEdits(viewport.file.fileId))
       }
       let theme = SoyehtThemeStore.shared.activeTheme
       let selection = text.clamped(taken ?? textView.selectedRange())
@@ -118,10 +113,14 @@ struct ScreenplayViewport: WritingScrollViewport {
         Task { if held.wrappedValue?.id == request.id { held.wrappedValue = nil } }
         if ScreenplayInteraction.editRequestMatchesViewport(
           requestFileId: request.fileId, requestRevision: request.revision,
-          viewportFileId: parent.view.file.fileId,
-          viewportRevision: parent.view.file.revision)
+          requestPageRead: request.pageRead, in: parent.view)
         {
           apply(request)
+        } else if request.fileId == parent.view.file.fileId {
+          let client = parent.client
+          Task {
+            client.problem = "The text changed before that edit could be applied. Try again."
+          }
         }
       }
       textView.hoverHandler = { [weak self] point in self?.hover(at: point) }

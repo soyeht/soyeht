@@ -206,6 +206,7 @@ struct WritingScreenplayPane: View {
       if let elementMenuAnchor {
         let controlsWidth = max(0, plan.pageRect.size.width - elementMenuAnchor.x)
         screenplayInlineControls(availableWidth: controlsWidth)
+          .disabled(!client.connected || !file.takesEdits)
           .frame(
             width: controlsWidth,
             height: PaneLayoutContentMetrics.screenplayInlineElementMenuHeight
@@ -337,7 +338,8 @@ struct WritingScreenplayPane: View {
   private func requestEdit(kind: ScreenplayElementKind, text: String? = nil) {
     guard let file = context.file else { return }
     editRequest = ScreenplayEditRequest(
-      fileId: file.file.fileId, revision: file.file.revision, kind: kind, text: text)
+      fileId: file.file.fileId, revision: file.file.revision, pageRead: file.pageRead,
+      kind: kind, text: text)
   }
 
   private func selectScene(_ scene: ScreenplayScene) {
@@ -489,9 +491,12 @@ private struct ScreenplayVariantControl: View {
       return
     }
     client.perform {
-      _ = try await client.requestWritingVariant(
+      let result = try await client.requestWritingVariant(
         fileId: fileId, lineId: variants.lineId, agentPaneId: agent.paneId,
         instruction: "Write one alternate take for this screenplay line.")
+      if let problem = ScreenplayInteraction.variantRequestProblem(result) {
+        client.problem = problem
+      }
     }
   }
 
@@ -511,12 +516,17 @@ struct ScreenplayEditRequest: Equatable {
   let id = UUID()
   let fileId: String
   let revision: String
+  let pageRead: UInt64
   let kind: ScreenplayElementKind
   let text: String?
 
-  init(fileId: String, revision: String, kind: ScreenplayElementKind, text: String? = nil) {
+  init(
+    fileId: String, revision: String, pageRead: UInt64,
+    kind: ScreenplayElementKind, text: String? = nil
+  ) {
     self.fileId = fileId
     self.revision = revision
+    self.pageRead = pageRead
     self.kind = kind
     self.text = text
   }

@@ -133,21 +133,6 @@ private func screenplayFile(paused: Bool) -> EditorFileView {
     ScreenplayInteraction.suggestionKind(at: 0, in: emptyScreenplayStructure()) == .scene_heading)
 }
 
-@Test func screenplayEditRequestNeverCrossesAFileOrReloadedViewport() {
-  #expect(
-    ScreenplayInteraction.editRequestMatchesViewport(
-      requestFileId: "file-1", requestRevision: "4",
-      viewportFileId: "file-1", viewportRevision: "4"))
-  #expect(
-    !ScreenplayInteraction.editRequestMatchesViewport(
-      requestFileId: "file-1", requestRevision: "4",
-      viewportFileId: "file-1", viewportRevision: "5"))
-  #expect(
-    !ScreenplayInteraction.editRequestMatchesViewport(
-      requestFileId: "file-1", requestRevision: "4",
-      viewportFileId: "file-2", viewportRevision: "4"))
-}
-
 @Test func screenplayVariantCyclingWrapsWithoutChangingTheWriterSelection() {
   let variants = screenplayStructure().variants[0]
   #expect(ScreenplayInteraction.adjacentVariant(in: variants, delta: 1)?.variantId == "v3")
@@ -344,6 +329,83 @@ private func screenplayFile(paused: Bool) -> EditorFileView {
   assumed.assume(.parenthetical, at: 2)
   assumed.apply(.structure(revision: "5", pageRevision: "5", hasPendingEdits: false))
   #expect(assumed.isEmpty)
+}
+
+@Test func assumedKindsClearAfterLocalAckWithoutViewportReloadAndStayOnRemoteChange() {
+  var structure = screenplayStructure()
+  var view = screenplayView(structure.document.file)
+
+  // Local edit ack advances view.file.revision while viewport stays at revision "4".
+  view.file.revision = "5"
+  structure.document.file.revision = "5"
+
+  var assumed = ScreenplayAssumedKinds()
+  assumed.assume(.action, at: 2)
+  assumed.apply(structure: structure, view: view, hasPendingEdits: true)
+  #expect(assumed.kind(at: 2) == .action)
+
+  assumed.apply(structure: structure, view: view, hasPendingEdits: false)
+  #expect(assumed.isEmpty)
+
+  // A remote change sets textRevision, so assumed kinds stay until the page reloads.
+  assumed.assume(.character, at: 2)
+  view.keepTextRevision(before: "6")
+  view.file.revision = "6"
+  structure.document.file.revision = "6"
+  assumed.apply(structure: structure, view: view, hasPendingEdits: false)
+  #expect(assumed.kind(at: 2) == .character)
+}
+
+@Test func screenplayEditRequestAllowsLocalAckAndRejectsRemoteChangeOrReload() {
+  var view = screenplayView(screenplayStructure().document.file)
+
+  #expect(
+    ScreenplayInteraction.editRequestMatchesViewport(
+      requestFileId: "file-1", requestRevision: "4", requestPageRead: 1, in: view))
+
+  // Local ack advances revision without reloading the page.
+  view.file.revision = "5"
+  #expect(
+    ScreenplayInteraction.editRequestMatchesViewport(
+      requestFileId: "file-1", requestRevision: "4", requestPageRead: 1, in: view))
+
+  // Remote change before reload sets textRevision.
+  view.keepTextRevision(before: "6")
+  view.file.revision = "6"
+  #expect(
+    !ScreenplayInteraction.editRequestMatchesViewport(
+      requestFileId: "file-1", requestRevision: "4", requestPageRead: 1, in: view))
+
+  // Remote reload clears textRevision and advances pageRead.
+  view.textRevision = nil
+  view.pageRead = 2
+  #expect(
+    !ScreenplayInteraction.editRequestMatchesViewport(
+      requestFileId: "file-1", requestRevision: "4", requestPageRead: 1, in: view))
+
+  // Another file never matches.
+  #expect(
+    !ScreenplayInteraction.editRequestMatchesViewport(
+      requestFileId: "file-2", requestRevision: "6", requestPageRead: 2, in: view))
+}
+
+@Test func undeliveredVariantRequestReportsProblem() {
+  let delivered = WritingVariantRequestResult(requestId: "req-1", delivered: true)
+  #expect(ScreenplayInteraction.variantRequestProblem(delivered) == nil)
+  let missed = WritingVariantRequestResult(requestId: "req-2", delivered: false)
+  #expect(
+    ScreenplayInteraction.variantRequestProblem(missed)
+      == "The agent pane is no longer available to request another take.")
+}
+
+private func screenplayView(_ file: FileDocument) -> EditorFileView {
+  var view = EditorFileView(
+    file: file,
+    viewport: FileReadResult(
+      file: file, source: .buffer, fromLine: 0, toLine: 1,
+      lines: [EditorLine(line: 0, text: "INT. KITCHEN - DAY", highlights: [])]))
+  view.pageRead = 1
+  return view
 }
 
 private func screenplayStructure() -> WritingStructureResult {
