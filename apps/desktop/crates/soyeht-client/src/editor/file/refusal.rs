@@ -213,6 +213,7 @@ impl EditorFile {
         self.deferred.clear();
         self.queue.discard();
         self.backoff.reset();
+        self.reading = Some(read.from_line);
         self.install(read, PAGE_LINES)
     }
 
