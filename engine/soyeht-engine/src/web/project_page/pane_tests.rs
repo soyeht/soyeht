@@ -607,7 +607,9 @@ async fn a_file_the_page_asked_for_before_it_existed_reloads_the_page_when_it_ap
     );
     let seen = Arc::clone(&page.changes);
     let mut reloaded = false;
-    for _ in 0..40 {
+    // The system delivers file events late under load (36 s were measured on macOS).
+    let deadline = std::time::Instant::now() + Duration::from_secs(300);
+    while std::time::Instant::now() < deadline {
         // The watch starts on its own thread: write until it has seen the file.
         write(&root, "later.json", "{}");
         tokio::time::sleep(Duration::from_millis(250)).await;

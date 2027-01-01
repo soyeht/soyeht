@@ -57,6 +57,11 @@ pub fn assertion_timeout() -> Duration {
     soyeht_platform::testing::load_scaled(ASYNC_ASSERTION_TIMEOUT)
 }
 
+/// How long a notification may take. A change on the disk is told by the system's file-event
+/// service, which a busy machine keeps waiting: 36 s were measured on macOS for one file in one
+/// watched folder. A notification that comes ends the wait, so only a real loss waits this long.
+pub const NOTIFICATION_TIMEOUT: Duration = Duration::from_secs(300);
+
 // This is a negative observation window, so increasing it would slow the
 // passing suite and weaken the assertion that backpressure remains bounded.
 pub const BACKPRESSURE_OBSERVATION_WINDOW: Duration = Duration::from_secs(6);
