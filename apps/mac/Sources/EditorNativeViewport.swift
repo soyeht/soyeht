@@ -480,10 +480,11 @@ struct EditorNativeViewport: NSViewRepresentable {
 
     func insert(_ inserted: String, ranges: [NSRange]) -> Bool {
       if takesNoEdit || waits(ranges, { _ = $0.insert(inserted, ranges: $1) }) { return true }
+      let endsFile = shownViewport.map { $0.toLine >= $0.file.lineCount } ?? false
       guard
         let plan = EditorEditing.insertionPlan(
           text: textView.string, viewportStartLine: viewportStart, ranges: ranges,
-          inserted: inserted, language: language)
+          inserted: inserted, language: language, endsFile: endsFile)
       else { return false }
       apply(plan)
       return true

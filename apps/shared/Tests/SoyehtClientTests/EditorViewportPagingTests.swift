@@ -1,3 +1,5 @@
+import Foundation
+import SoyehtProtocol
 import Testing
 
 @testable import SoyehtClient
@@ -22,4 +24,16 @@ import Testing
     totalLines: 100_000)
   #expect(start == 98_000)
   #expect(start.map { $0 + EditorViewportPaging.pageLines } == 100_000)
+}
+
+@Test func bareCarriageReturnAtEndOfFileIsNotTreatedAsCrlf() {
+  #expect(EditorEditing.lineEnding(lines: ["hello\r"], line: 0, endsFile: true) == "\n")
+  #expect(EditorEditing.lineEnding(lines: ["one", "two\r"], line: 1, endsFile: true) == "\n")
+  #expect(EditorEditing.lineEnding(lines: ["one\r", "two\r"], line: 1, endsFile: true) == "\r\n")
+  #expect(EditorEditing.lineEnding(lines: ["hello\r"], line: 0, endsFile: false) == "\r\n")
+
+  let plan = EditorEditing.insertionPlan(
+    text: "hello\r", viewportStartLine: 0, ranges: [NSRange(location: 5, length: 0)],
+    inserted: "\n", language: .plain_text, endsFile: true)
+  #expect(plan?.edits.first?.text == "\n")
 }
