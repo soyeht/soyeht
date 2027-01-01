@@ -103,3 +103,25 @@ private func listing(_ items: [Skill]) -> SkillsListResult {
   #expect(client.quietFailures == 0)
   #expect(client.problem == nil)
 }
+
+@MainActor @Test func skillsChangedDuringInitialLoadTriggersAFollowUpRead() async throws {
+  let stale = Skill(name: "stale", scope: .workspace, path: "/skills/stale")
+  let fresh = Skill(name: "fresh", scope: .workspace, path: "/skills/fresh")
+  let client = client { _ in .object([:]) }
+  client.upsertWorkspace(Workspace(workspaceId: "w", name: "w", path: "/w", layout: .object([:])))
+  var replies: [CheckedContinuation<JsonValue, any Error>] = []
+  client.requestStub = { method, _ in
+    #expect(method == .skillsList)
+    return try await withCheckedThrowingContinuation { replies.append($0) }
+  }
+
+  let load = Task { try await client.loadSkills(workspaceId: "w") }
+  try await until { replies.count == 1 }
+  try client.applySlashEvent(
+    .skillsChanged, .encoded(SkillsChangedEvent(scope: .workspace, workspaceId: "w")))
+  replies[0].resume(returning: try .encoded(listing([stale])))
+  try await until { replies.count == 2 }
+  replies[1].resume(returning: try .encoded(listing([fresh])))
+  try await load.value
+  #expect(client.slashSources.skills["w"]?.items.map(\.name) == ["fresh"])
+}

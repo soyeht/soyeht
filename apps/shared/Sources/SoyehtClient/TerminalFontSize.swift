@@ -48,6 +48,7 @@ public struct TerminalZoomShortcut: Equatable, Sendable {
   public static let all = [
     TerminalZoomShortcut(input: "=", shift: false, command: .larger),
     TerminalZoomShortcut(input: "+", shift: true, command: .larger),
+    TerminalZoomShortcut(input: "+", shift: false, command: .larger),
     TerminalZoomShortcut(input: "-", shift: false, command: .smaller),
     TerminalZoomShortcut(input: "0", shift: false, command: .reset),
   ]
@@ -91,8 +92,7 @@ public final class TerminalFontSizeStore {
   /// the size is saved once.
   public func set(_ requested: Double, persisting: Bool = true) {
     let next = TerminalFontSizePolicy.clamped(requested)
-    guard next != size else { return }
-    size = next
+    if next != size { size = next }
     if persisting { commit() }
   }
 

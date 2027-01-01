@@ -7,6 +7,8 @@ import SoyehtProtocol
 public struct SlashSources: Sendable {
   public internal(set) var skills: [String: SkillsListResult] = [:]
   public internal(set) var commands: [String: [AgentCommand]] = [:]
+  /// Changes of skills told so far: a listing asked for before one of them may not have it.
+  var skillChanges = 0
 
   mutating func forgetWorkspace(_ workspaceId: String) {
     guard !workspaceId.isEmpty else { return }
@@ -57,13 +59,20 @@ extension EngineClient {
   /// The user's skills with `nil`, or the user's and the workspace's.
   /// Listing a workspace also makes the engine announce its changes.
   public func loadSkills(workspaceId: String?) async throws {
-    let result = try await request(
-      .skillsList, .encoded(SkillsListParams(workspaceId: workspaceId))
-    ).decoded(SkillsListResult.self)
-    if let workspaceId, !workspaces.contains(where: { $0.workspaceId == workspaceId }) {
-      return
+    let key = workspaceId ?? ""
+    var isCurrent = false
+    while !isCurrent {
+      let asked = slashSources.skillChanges
+      let result = try await request(
+        .skillsList, .encoded(SkillsListParams(workspaceId: workspaceId))
+      ).decoded(SkillsListResult.self)
+      if let workspaceId, !workspaces.contains(where: { $0.workspaceId == workspaceId }) {
+        return
+      }
+      isCurrent = asked == slashSources.skillChanges
+      // Until the next answer an old list is better than none, but never than a newer one.
+      if isCurrent || slashSources.skills[key] == nil { slashSources.skills[key] = result }
     }
-    slashSources.skills[workspaceId ?? ""] = result
   }
 
   func loadCommands(paneId: String) async throws {
@@ -120,6 +129,7 @@ extension EngineClient {
     switch eventName {
     case .skillsChanged:
       let event = try params.decoded(SkillsChangedEvent.self)
+      slashSources.skillChanges += 1
       // A user skill is part of every listing; a workspace skill of its own.
       let keys = slashSources.skills.keys.filter {
         event.scope == .user || $0 == event.workspaceId

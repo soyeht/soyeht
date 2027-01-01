@@ -27,18 +27,19 @@ public enum WebLinkRouting {
   )] {
     guard let matcher else { return [] }
     let whole = NSRange(text.startIndex..<text.endIndex, in: text)
-    return matcher.matches(in: text, range: whole).prefix(ClientPolicy.capsWebLinks).compactMap {
-      match in
-      guard var range = Range(match.range, in: text) else { return nil }
-      while range.lowerBound < range.upperBound,
-        let last = text[range].last, ".,;:!?)]}".contains(last)
-      {
-        range = range.lowerBound..<text.index(before: range.upperBound)
-      }
-      let label = String(text[range])
-      guard let url = normalized(label) else { return nil }
-      return (label, url, range)
-    }
+    return Array(
+      matcher.matches(in: text, range: whole).lazy.compactMap { match in
+        guard var range = Range(match.range, in: text) else { return nil }
+        while range.lowerBound < range.upperBound,
+          let last = text[range].last, ".,;:!?)]}".contains(last)
+        {
+          range = range.lowerBound..<text.index(before: range.upperBound)
+        }
+        let label = String(text[range])
+        guard let url = normalized(label) else { return nil }
+        return (label, url, range)
+      }.prefix(ClientPolicy.capsWebLinks)
+    )
   }
 
   private static func normalized(_ value: String) -> URL? {

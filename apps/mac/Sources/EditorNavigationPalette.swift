@@ -273,7 +273,10 @@ struct EditorNavigationPalette: View {
       case .files:
         show([try await search(workspaceId, scope: .path)])
       case .project:
-        show([try await search(workspaceId, scope: .content)])
+        let found = try await search(workspaceId, scope: .content)
+        // A replacement made while this search was on its way shows its own result.
+        guard completedSearchKey == nil else { return }
+        show([found])
       case .everywhere:
         let paths = try await search(workspaceId, scope: .path)
         show([paths, try await search(workspaceId, scope: .content)])
@@ -285,7 +288,7 @@ struct EditorNavigationPalette: View {
     } catch is CancellationError {
       return
     } catch {
-      if !Task.isCancelled { status = error.localizedDescription }
+      if !Task.isCancelled, completedSearchKey == nil { status = error.localizedDescription }
     }
   }
 
@@ -416,6 +419,7 @@ struct EditorNavigationPalette: View {
         guard searchKey == requestedSearch else { return }
         status = "Replaced \(result.replaced) matches"
         matches = result.items
+        completedSearchKey = requestedSearch
       },
       onFailure: { error in
         if searchKey == requestedSearch { status = error.localizedDescription }
