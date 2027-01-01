@@ -346,11 +346,17 @@ mod tests {
         );
     }
 
-    fn open_doc(core: &mut crate::core::Core, conn: &str, path: &str, key: &str) -> Value {
+    fn open_doc(
+        core: &mut crate::core::Core,
+        conn: &str,
+        path: &str,
+        kind: &str,
+        key: &str,
+    ) -> Value {
         let req = serde_json::json!({
             "jsonrpc": "2.0", "id": 1, "method": "writing.document.open",
             "params": {
-                "workspaceId": "workspace", "path": path, "kind": "text", "idempotencyKey": key
+                "workspaceId": "workspace", "path": path, "kind": kind, "idempotencyKey": key
             }
         });
         let Outcome::Reply(reply) = core.dispatch_inline(conn, req).unwrap() else {
@@ -365,7 +371,7 @@ mod tests {
         let (conn, _rx) = crate::test_panes::handshaken_connection(&mut core);
         fs::create_dir_all(root.join("Writing/Texts")).unwrap();
         fs::write(root.join("Writing/Texts/note.md"), "hello\n").unwrap();
-        let opened = open_doc(&mut core, &conn, "Writing/Texts/note.md", "open-1");
+        let opened = open_doc(&mut core, &conn, "Writing/Texts/note.md", "text", "open-1");
         let file_id = opened["document"]["file"]["fileId"].as_str().unwrap();
         let rev = opened["document"]["file"]["revision"].as_str().unwrap();
         assert_eq!(opened["document"]["sidecarRevision"], "0");
@@ -437,7 +443,7 @@ mod tests {
             .map(|e| e["path"].as_str().unwrap())
             .collect();
         assert!(paths.contains(&blank_path));
-        let _ = open_doc(&mut core, &conn, blank_path, "open-blank");
+        let _ = open_doc(&mut core, &conn, blank_path, "text", "open-blank");
 
         let long_path = format!(
             "Writing/Texts/{}.md",
@@ -477,6 +483,109 @@ mod tests {
             }
         });
         assert!(core.dispatch_inline(&conn, bad).is_err());
+        crate::test_paths::remove_after(core, root);
+    }
+
+    #[test]
+    fn screenplay_variants_reattach_after_reverting_to_saved_alternate() {
+        let (mut core, root) = crate::test_panes::core_with_workspace("workspace");
+        let (conn, _rx) = crate::test_panes::handshaken_connection(&mut core);
+        fs::create_dir_all(root.join("Writing/Screenplays")).unwrap();
+        let path = "Writing/Screenplays/scene.fountain";
+        fs::write(root.join(path), "INT. ROOM - DAY\n\nALICE\nHello there.\n").unwrap();
+        let opened = open_doc(&mut core, &conn, path, "screenplay", "open-sp");
+        let file_id = opened["document"]["file"]["fileId"].as_str().unwrap();
+        let rev = opened["document"]["file"]["revision"].as_str().unwrap();
+        let author = core.file_author(&conn).unwrap();
+        let mut set = soyeht_writing::VariantSet::new(
+            "element-3".into(),
+            3,
+            "Hello there.".into(),
+            author.clone(),
+            "v-orig".into(),
+        )
+        .unwrap();
+        set.add(soyeht_protocol::WritingVariant {
+            variant_id: "v-alt".into(),
+            text: "Hi there.".into(),
+            author: author.clone(),
+        })
+        .unwrap();
+        set.select("v-alt").unwrap();
+        let mut record = core.writing_record(file_id).unwrap();
+        let expected = record.sidecar_revision;
+        record.sidecar_revision = expected + 1;
+        record.sidecar.line_variants = vec![set.public()];
+        let seed_params = serde_json::json!({"idempotencyKey": "seed-variants"});
+        core.mutate(&conn, "test.seed", &seed_params, |change| {
+            change.advance_writing_sidecar(expected, &record, &author, record.updated_ms)?;
+            Ok((serde_json::json!({}), Vec::new()))
+        })
+        .unwrap();
+
+        let struct_req = serde_json::json!({
+            "jsonrpc": "2.0", "id": 2, "method": "writing.structure",
+            "params": {"fileId": file_id, "revision": rev}
+        });
+        let Outcome::Offload(job) = core.dispatch(&conn, struct_req).unwrap() else {
+            panic!("expected structure offload");
+        };
+        let Outcome::Reply(structure) = job.run_inline(&mut core).unwrap() else {
+            panic!("expected structure reply");
+        };
+        assert_eq!(structure["variants"][0]["selectedIndex"], 0);
+        assert_eq!(
+            structure["variants"][0]["alternates"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+
+        let select_req = serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "writing.variant.select",
+            "params": {
+                "fileId": file_id, "baseRevision": rev, "lineId": "element-3",
+                "variantId": "v-alt", "idempotencyKey": "sel-1"
+            }
+        });
+        let Outcome::Reply(selected) = core.dispatch_inline(&conn, select_req).unwrap() else {
+            panic!("expected variant select reply");
+        };
+        assert_eq!(selected["variants"]["selectedIndex"], 1);
+        assert_eq!(
+            selected["variants"]["alternates"].as_array().unwrap().len(),
+            2
+        );
+
+        let next_rev: u64 = selected["document"]["file"]["revision"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let edit = soyeht_protocol::TextEdit {
+            range: soyeht_protocol::TextRange {
+                start: soyeht_protocol::TextPosition { line: 3, column: 0 },
+                end: soyeht_protocol::TextPosition { line: 3, column: 9 },
+            },
+            text: "Unrelated.".into(),
+        };
+        let prepared = core
+            .editor
+            .prepare_edit(file_id, next_rev, &[edit], author, core.now_ms())
+            .unwrap();
+        let edited_rev = prepared.file.revision.to_string();
+        core.editor.commit_edit(prepared);
+
+        let stale_req = serde_json::json!({
+            "jsonrpc": "2.0", "id": 4, "method": "writing.variant.select",
+            "params": {
+                "fileId": file_id, "baseRevision": edited_rev, "lineId": "element-3",
+                "variantId": "v-orig", "idempotencyKey": "sel-2"
+            }
+        });
+        let err = core.dispatch_inline(&conn, stale_req).err().unwrap();
+        assert_eq!(errors::kind(&err), soyeht_protocol::ErrorKind::StaleVersion);
         crate::test_paths::remove_after(core, root);
     }
 }

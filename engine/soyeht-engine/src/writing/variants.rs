@@ -373,21 +373,28 @@ fn reconcile_variants(
         })
         .collect();
     let mut occupied: HashSet<u32> = HashSet::new();
-    let mut anchored = vec![false; stored.len()];
+    let mut anchored: Vec<Option<u32>> = vec![None; stored.len()];
     for (index, item) in stored.iter().enumerate() {
-        let selected = selected_text(item);
-        if element_lines
-            .iter()
-            .any(|(line, text)| *line == item.line && *text == selected)
-        {
+        let Some((_, text)) = element_lines.iter().find(|(line, _)| *line == item.line) else {
+            continue;
+        };
+        let matched = if *text == selected_text(item) {
+            Some(item.selected_index)
+        } else {
+            item.alternates
+                .iter()
+                .position(|variant| variant.text == *text)
+                .and_then(|pos| u32::try_from(pos).ok())
+        };
+        if let Some(selected_index) = matched {
             occupied.insert(item.line);
-            anchored[index] = true;
+            anchored[index] = Some(selected_index);
         }
     }
     let mut unique_target: Vec<Option<u32>> = vec![None; stored.len()];
     let mut target_counts: HashMap<u32, usize> = HashMap::new();
     for (index, item) in stored.iter().enumerate() {
-        if anchored[index] {
+        if anchored[index].is_some() {
             continue;
         }
         let selected = selected_text(item);
@@ -404,16 +411,16 @@ fn reconcile_variants(
     }
     let mut reconciled = Vec::with_capacity(stored.len());
     for (index, item) in stored.iter().enumerate() {
-        if anchored[index] {
+        if let Some(selected_index) = anchored[index] {
             reconciled.push(ReconciledVariants {
-                variants: with_line(item, item.line),
+                variants: with_line(item, item.line, selected_index),
                 attached: true,
             });
         } else if let Some(target) =
             unique_target[index].filter(|target| target_counts.get(target) == Some(&1))
         {
             reconciled.push(ReconciledVariants {
-                variants: with_line(item, target),
+                variants: with_line(item, target, item.selected_index),
                 attached: true,
             });
         } else {
@@ -440,10 +447,11 @@ fn selected_text(variants: &WritingLineVariants) -> &str {
         .map_or("", |variant| variant.text.as_str())
 }
 
-fn with_line(variants: &WritingLineVariants, line: u32) -> WritingLineVariants {
-    let mut updated = variants.clone();
+fn with_line(v: &WritingLineVariants, line: u32, selected: u32) -> WritingLineVariants {
+    let mut updated = v.clone();
     updated.line = line;
     updated.line_id = format!("element-{line}");
+    updated.selected_index = selected;
     updated
 }
 
