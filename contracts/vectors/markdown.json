@@ -735,9 +735,9 @@
   },
   {
     "name": "a link whose words hold an address of the same host stays a link",
-    "markdown": "[see (https://good.test/a), please](https://good.test/b/)",
+    "markdown": "[see (https://good.test), please](https://good.test/b/)",
     "streaming": false,
-    "blocks": [{"type": "paragraph", "inlines": [{"text": "see (https://good.test/a), please", "link": "https://good.test/b/"}]}]
+    "blocks": [{"type": "paragraph", "inlines": [{"text": "see (https://good.test), please", "link": "https://good.test/b/"}]}]
   },
   {
     "name": "streaming: a four-backtick fence is not closed by three backticks",

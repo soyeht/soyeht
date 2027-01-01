@@ -441,7 +441,13 @@ fn names_other_host(text: &str, address: &str) -> bool {
     ["http://", "https://"]
         .iter()
         .flat_map(|scheme| text.match_indices(scheme))
-        .filter_map(|(start, _)| web_host(text[start..].split(char::is_whitespace).next()?))
+        .filter_map(|(start, _)| {
+            let token = text[start..]
+                .split(char::is_whitespace)
+                .next()?
+                .trim_end_matches(web_links::TRAILING);
+            web_host(token)
+        })
         .any(|shown| host.as_ref() != Some(&shown))
 }
 
@@ -637,5 +643,33 @@ mod tests {
                 style: Style::default()
             }])]
         );
+    }
+
+    #[test]
+    fn same_host_link_with_trailing_sentence_punctuation_keeps_its_link() {
+        for (source, text, address) in [
+            (
+                "[Visit https://good.test.](https://good.test/docs)",
+                "Visit https://good.test.",
+                "https://good.test/docs",
+            ),
+            (
+                "[see (https://good.test), please](https://good.test/b)",
+                "see (https://good.test), please",
+                "https://good.test/b",
+            ),
+        ] {
+            let blocks = link_blocks(parse(source, false));
+            assert_eq!(
+                blocks,
+                [Block::Paragraph(vec![Run {
+                    text: text.into(),
+                    style: Style {
+                        link: Some(address.into()),
+                        ..Style::default()
+                    },
+                }])]
+            );
+        }
     }
 }

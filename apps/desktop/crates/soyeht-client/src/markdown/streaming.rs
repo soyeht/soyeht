@@ -29,15 +29,27 @@ impl Delimiter {
 /// The text with its open spans closed.
 pub(super) fn close(text: &str) -> String {
     let mut open: Vec<(Delimiter, usize)> = Vec::new();
-    let mut fence: Option<(char, usize)> = None;
+    // The open code block: its marker, the marker's length, and whether it is in a quote or a list.
+    let mut fence: Option<(char, usize, bool)> = None;
     let mut offset = 0;
     for line in text.split_inclusive('\n') {
         let start = offset;
         offset += line.len();
         let trimmed = line.trim_start();
-        let run = fence_run(trimmed);
-        match (fence, run) {
-            (Some((opened, length)), Some((marker, count, rest)))
+        if let Some((.., true)) = fence
+            && !trimmed.is_empty()
+            && !line.starts_with([' ', '\t', '>'])
+        {
+            // The quote or the list ended, and its code with it.
+            fence = None;
+        }
+        let inner = match fence {
+            Some((.., false)) => trimmed,
+            Some((.., true)) => line.trim_start_matches([' ', '\t', '>']),
+            None => strip_container(trimmed),
+        };
+        match (fence, fence_run(inner)) {
+            (Some((opened, length, _)), Some((marker, count, rest)))
                 if opened == marker && count >= length && rest.trim().is_empty() =>
             {
                 fence = None;
@@ -45,7 +57,7 @@ pub(super) fn close(text: &str) -> String {
             (Some(_), _) => {}
             (None, Some((marker, count, rest))) if marker != '`' || !rest.contains('`') => {
                 open.clear();
-                fence = Some((marker, count));
+                fence = Some((marker, count, inner.len() < trimmed.len()));
             }
             (None, _) if trimmed.is_empty() => open.clear(),
             (None, _) => scan(line, start, &mut open),
@@ -55,8 +67,8 @@ pub(super) fn close(text: &str) -> String {
         return text.to_owned();
     }
     let mut closed = text.to_owned();
-    if let Some(&(delimiter, begin)) = open.last()
-        && begin + delimiter.text().len() == text.len()
+    while let Some(&(delimiter, begin)) = open.last()
+        && begin + delimiter.text().len() == closed.len()
     {
         closed.truncate(begin);
         open.pop();
@@ -78,6 +90,33 @@ pub(super) fn close(text: &str) -> String {
         }
     }
     closed
+}
+
+/// What is left of a line without the marks of the quotes and lists it is in.
+fn strip_container(mut line: &str) -> &str {
+    loop {
+        line = line.trim_start();
+        if let Some(rest) = line.strip_prefix('>') {
+            line = rest;
+        } else if let Some(rest) = strip_list_marker(line) {
+            line = rest;
+        } else {
+            return line;
+        }
+    }
+}
+
+fn strip_list_marker(line: &str) -> Option<&str> {
+    let after = if let Some(rest) = line.strip_prefix(['-', '*', '+']) {
+        rest
+    } else {
+        let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 || digits > 9 {
+            return None;
+        }
+        line[digits..].strip_prefix(['.', ')'])?
+    };
+    after.starts_with([' ', '\t']).then_some(after)
 }
 
 fn fence_run(trimmed: &str) -> Option<(char, usize, &str)> {
@@ -115,7 +154,7 @@ fn scan(line: &str, base: usize, open: &mut Vec<(Delimiter, usize)>) {
                 }
                 run
             }
-            _ if in_code => 1,
+            _ if in_code => run,
             '\\' => 2,
             '*' | '~' if run == 2 => {
                 let delimiter = if current == '*' {
@@ -152,5 +191,92 @@ fn toggle(
         }
     } else if after.is_none_or(|c| !c.is_whitespace()) {
         open.push((delimiter, position));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::close;
+    use crate::markdown::{Block, Run, Style, parse};
+
+    #[test]
+    fn a_long_run_in_an_open_code_span_is_read_once() {
+        let input = format!("`{}", "=".repeat(25_000));
+        assert_eq!(close(&input), format!("{input}`"));
+    }
+
+    #[test]
+    fn streaming_fences_in_quotes_and_lists_stay_clean() {
+        let code = Block::Code {
+            language: Some("py".into()),
+            text: "print(1)".into(),
+        };
+        assert_eq!(
+            parse("> ```py\n> print(1)", true),
+            [Block::Quote(vec![code.clone()])]
+        );
+        assert_eq!(
+            parse("- ```py\n  print(1)", true),
+            [Block::List {
+                start: None,
+                items: vec![vec![code.clone()]],
+            }]
+        );
+        assert_eq!(
+            parse("1. ```py\n   print(1)", true),
+            [Block::List {
+                start: Some(1),
+                items: vec![vec![code.clone()]],
+            }]
+        );
+        assert_eq!(
+            parse("> ```py\n> print(1)\n> ```\n> **hi", true),
+            [Block::Quote(vec![
+                code,
+                Block::Paragraph(vec![Run {
+                    text: "hi".into(),
+                    style: Style {
+                        bold: true,
+                        ..Style::default()
+                    },
+                }]),
+            ])]
+        );
+    }
+
+    #[test]
+    fn a_code_block_ends_with_its_quote_or_list_and_not_at_a_fence_it_shows() {
+        for ended in ["> ```py\n> x\n\n**hi", "- ```py\n  x\n\n**hi"] {
+            assert_eq!(close(ended), format!("{ended}**"));
+        }
+        for open in ["```md\n- ```\n**hi", "```md\n> ```\n**hi"] {
+            assert_eq!(close(open), open);
+        }
+    }
+
+    #[test]
+    fn streaming_back_to_back_empty_delimiters_drop_all() {
+        let plain = [Block::Paragraph(vec![Run {
+            text: "a".into(),
+            style: Style::default(),
+        }])];
+        assert_eq!(parse("a **`", true), plain);
+        assert_eq!(parse("a **~~", true), plain);
+        assert_eq!(
+            parse("a **b~~", true),
+            [Block::Paragraph(vec![
+                Run {
+                    text: "a ".into(),
+                    style: Style::default(),
+                },
+                Run {
+                    text: "b".into(),
+                    style: Style {
+                        bold: true,
+                        ..Style::default()
+                    },
+                },
+            ])]
+        );
     }
 }
