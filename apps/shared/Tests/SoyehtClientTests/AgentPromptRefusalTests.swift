@@ -9,6 +9,7 @@ import Testing
 @MainActor private final class FakePromptEngine {
   var prompts: [PanePromptParams] = []
   var failure: ClientFailure?
+  var promptId: String?
   var held = false
 
   func answer(_ method: RequestMethod, _ params: JsonValue) async throws -> JsonValue {
@@ -17,6 +18,9 @@ import Testing
       prompts.append(try params.decoded(PanePromptParams.self))
       while held { try await Task.sleep(for: .milliseconds(5)) }
       if let failure { throw failure }
+      if let promptId {
+        return try .encoded(PanePromptResult(promptId: promptId, queued: true))
+      }
       return .object([:])
     default:
       // The transcript that follows an accepted prompt is not what these tests look at.
@@ -66,6 +70,17 @@ private func file(_ name: String) -> AgentAttachmentDraft {
   await settle { !engine.prompts.isEmpty }
 }
 
+/// A composer whose engine holds each prompt, and refuses it once it lets go.
+@MainActor private func composerRefusedLater() throws
+  -> (FakePromptEngine, EngineClient, AgentPromptDrafts)
+{
+  let engine = FakePromptEngine()
+  engine.held = true
+  engine.failure = .remote(ErrorKind.pane_busy.rawValue, "The agent is busy.")
+  let (client, drafts) = try composer(engine: engine)
+  return (engine, client, drafts)
+}
+
 @MainActor private func send(
   _ drafts: AgentPromptDrafts, _ client: EngineClient, expanding: (String) -> String = { $0 }
 ) {
@@ -107,10 +122,17 @@ private func file(_ name: String) -> AgentAttachmentDraft {
   #expect(attachments(drafts).items == [notes])
 }
 
-private func picked(in page: String) -> AgentWebAttachmentDraft {
-  AgentWebAttachmentDraft(
+private func picked(in page: String, imageCount: Int = 0) -> AgentWebAttachmentDraft {
+  let images = (0..<imageCount).map {
+    let ref = AttachmentRef(
+      attachmentId: UUID().uuidString.lowercased(), mimeType: "image/png",
+      name: "img-\($0).png", bytes: "1")
+    return WebHostAttachment(reference: ref, bytes: Data([1]))
+  }
+  return AgentWebAttachmentDraft(
     sourcePaneId: page,
-    package: WebElementPackage(url: "https://example.test/", title: page, elements: []), images: [])
+    package: WebElementPackage(url: "https://example.test/", title: page, elements: []),
+    images: images)
 }
 
 @MainActor @Test func aPickedElementLeavesWithItsPromptAndComesBackOnlyWithIt() async throws {
@@ -197,10 +219,7 @@ private func picked(in page: String) -> AgentWebAttachmentDraft {
 }
 
 @MainActor @Test func whatIsTypedWhileThePromptIsOnItsWayIsNeverOverwritten() async throws {
-  let engine = FakePromptEngine()
-  engine.held = true
-  engine.failure = .remote(ErrorKind.pane_busy.rawValue, "The agent is busy.")
-  let (client, drafts) = try composer(engine: engine)
+  let (engine, client, drafts) = try composerRefusedLater()
   let first = file("first.txt")
   let second = file("second.txt")
   drafts.set("the refused prompt", for: paneId)
@@ -358,4 +377,49 @@ private func picked(in page: String) -> AgentWebAttachmentDraft {
   engine.held = false
   try await settle(engine)
   #expect(afterAQuit() == "and the next one")
+}
+
+@MainActor @Test func restoringAWebDraftWithFilesCountsItsImagesAgainstTheLimit() async throws {
+  let (engine, client, drafts) = try composerRefusedLater()
+  let files = attachments(drafts)
+  files.others = {
+    let images = client.agentWebDrafts[paneId]?.images ?? []
+    return (images.count, images.reduce(0) { $0 + $1.bytes.count })
+  }
+  let webImages = 2
+  let maxFiles = ProtocolLimits.promptAttachments - webImages
+  client.agentWebDrafts[paneId] = picked(in: "page", imageCount: webImages)
+  files.add((0..<maxFiles).map { .success(file("sent-\($0).txt")) })
+  drafts.set("fix the layout", for: paneId)
+
+  send(drafts, client)
+  try await waitForPrompt(engine)
+  files.add([.success(file("extra-1.txt")), .success(file("extra-2.txt"))])
+  #expect(files.items.count == 2)
+
+  engine.held = false
+  try await settle(engine)
+
+  #expect(client.agentWebDrafts[paneId]?.images.count == webImages)
+  #expect(files.items.count == maxFiles)
+  #expect(files.notice == AgentAttachmentRejection.tooMany.message)
+}
+
+@MainActor @Test func aPaneClosedBeforeItsPromptReplyDoesNotKeepQueuedAttachments() async throws {
+  let engine = FakePromptEngine()
+  engine.held = true
+  engine.promptId = "pr-closed"
+  let (client, drafts) = try composer(engine: engine)
+  drafts.set("send before close", for: paneId)
+  attachments(drafts).add([.success(file("notes.txt"))])
+
+  send(drafts, client)
+  try await waitForPrompt(engine)
+  try client.applyPaneEvent(.paneClosed, .object(["paneId": .string(paneId)]))
+  drafts.discard(paneId)
+
+  engine.held = false
+  try await settle(engine)
+
+  #expect(drafts.sentFiles(with: "pr-closed", in: paneId) == nil)
 }
