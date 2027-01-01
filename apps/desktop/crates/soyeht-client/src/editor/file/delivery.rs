@@ -273,17 +273,17 @@ impl EditorFile {
     /// it. Whether there was any.
     pub(in crate::editor) fn give_up_commands(&mut self) -> bool {
         let asked = self.deferred.len();
-        let undoing = self
+        let landing = self
             .deferred
             .iter()
-            .any(|step| matches!(step, Deferred::Replay { .. }));
+            .any(|step| matches!(step, Deferred::Replay { .. } | Deferred::Format { .. }));
         self.deferred.retain(|step| {
             !matches!(
                 step,
                 Deferred::Save | Deferred::Replay { .. } | Deferred::Format { .. }
             )
         });
-        if undoing {
+        if landing {
             self.replaying = false;
             self.abandon();
         }

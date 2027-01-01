@@ -141,8 +141,15 @@ impl Editors {
     pub fn file_changed(&mut self, doc: FileDocument) -> Vec<Effect> {
         self.files
             .get_mut(&doc.file_id)
-            .map(|file| file.changed_elsewhere(doc))
+            .map(|file| file.formatted(doc))
             .unwrap_or_default()
+    }
+
+    /// A format did not come through: stop holding input for it.
+    pub fn format_failed(&mut self, file_id: &str) -> Vec<Effect> {
+        self.files
+            .get_mut(file_id)
+            .map_or_else(Vec::new, EditorFile::format_failed)
     }
 
     /// The engine says a file is at `revision`: when this replica is behind, its page is read

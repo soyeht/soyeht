@@ -228,10 +228,17 @@ fn a_refused_write_in_a_writing_pane_drops_a_waiting_undo() {
 
 #[test]
 fn format_uses_the_shown_page_revision_when_the_file_moved_on_elsewhere() {
+    let saved = |rev| {
+        event(
+            EventName::FileSaved,
+            json!({
+                "file": file(rev, 1, false),
+                "by": {"actor": {"role": "human_local", "client": "desktop"}, "name": "you"}
+            }),
+        )
+    };
     let mut state = open(&["hello world"]);
-    state.apply(Event::Writing(WritingEvent::Formatted(
-        serde_json::from_value(file(2, 1, false)).unwrap(),
-    )));
+    state.apply(saved(2));
     let effects = bold_first_word(&mut state, "hello world");
     let Some(WritingCommand::Format { base, .. }) = sent_writing(&effects).pop() else {
         panic!("no format: {effects:?}");
@@ -241,16 +248,39 @@ fn format_uses_the_shown_page_revision_when_the_file_moved_on_elsewhere() {
     // A deferred format settled alongside a reload still uses the shown page revision.
     let mut deferred = typed_hello();
     assert!(sent_writing(&bold_hello(&mut deferred)).is_empty());
-    deferred.apply(event(
-        EventName::FileSaved,
-        json!({
-            "file": file(3, 1, false),
-            "by": {"actor": {"role": "human_local", "client": "desktop"}, "name": "you"}
-        }),
-    ));
+    deferred.apply(saved(3));
     let settled = answer(&mut deferred, written(2, 1));
     let Some(WritingCommand::Format { base, .. }) = sent_writing(&settled).pop() else {
         panic!("no settled format: {settled:?}");
     };
     assert_eq!(base, "2");
+}
+
+#[test]
+fn format_holds_landing_until_the_formatted_page_arrives() {
+    let mut state = open(&["hello world"]);
+    let effects = bold_first_word(&mut state, "hello world");
+    assert_eq!(sent_writing(&effects).len(), 1);
+    assert!(state.editors.file_of_pane("p1").unwrap().is_landing());
+    assert_eq!(
+        state
+            .writing_retype("p1", "hello world!", (12, 12))
+            .unwrap_err(),
+        crate::editor::EditorFile::REREADING
+    );
+    let read = state.apply(Event::Writing(WritingEvent::Formatted(
+        serde_json::from_value(file(2, 1, true)).unwrap(),
+    )));
+    assert!(reads(&read));
+    assert!(state.editors.file_of_pane("p1").unwrap().is_landing());
+    state.apply(page(2, &["**hello** world"]));
+    assert!(!state.editors.file_of_pane("p1").unwrap().is_landing());
+    assert_eq!(whole_text(&state).as_deref(), Some("**hello** world"));
+
+    bold_first_word(&mut state, "**hello** world");
+    assert!(state.editors.file_of_pane("p1").unwrap().is_landing());
+    state.apply(Event::Writing(WritingEvent::Failed(Failure::Format {
+        file_id: "f1".into(),
+    })));
+    assert!(!state.editors.file_of_pane("p1").unwrap().is_landing());
 }

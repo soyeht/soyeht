@@ -120,6 +120,8 @@ pub struct EditorFile {
     replaying: bool,
     /// A landing was given up: a writing field drops its held input instead of playing it.
     abandoned: bool,
+    /// The page on its way shows a format: the field carries its caret, which does not move here.
+    carried: bool,
     /// Whether the held actions already overflowed their bound (logged once per landing).
     overflowed: bool,
     /// How many of the person's actions were dropped, for the view to say so until the next one.
@@ -170,6 +172,7 @@ impl EditorFile {
             held: VecDeque::new(),
             replaying: false,
             abandoned: false,
+            carried: false,
             overflowed: false,
             dropped_keys: 0,
             deferred: Vec::new(),
@@ -340,7 +343,7 @@ impl EditorFile {
         let waited_target = waited.clone();
         self.selection = match waited {
             Some(target) => {
-                self.reveal = true;
+                self.reveal = !self.carried;
                 clamped(&page, &target)
             }
             None => Selection::selecting(keep(&self.selection.anchor), keep(&self.selection.head)),
@@ -405,6 +408,7 @@ impl EditorFile {
         });
         let start = landing_start(target.head.line, from, to, asked);
         self.pending = Some((start, target));
+        self.carried = false;
         start
     }
 
@@ -551,7 +555,7 @@ impl EditorFile {
                     };
                     self.send_choice(keep, shown)
                 }
-                Deferred::Format { range, kind } => self.format(range, kind),
+                Deferred::Format { range, kind } => self.send_format(range, kind),
             });
         }
         effects.extend(self.finish_close());
@@ -648,6 +652,7 @@ impl EditorFile {
         let target =
             Selection::selecting(within(&self.selection.anchor), within(&self.selection.head));
         self.pending = Some((start, target));
+        self.carried = false;
         self.reading = None;
         self.read(start)
     }
@@ -655,14 +660,19 @@ impl EditorFile {
     /// The engine saved the file, or somebody else changed it: a page read now has the highlights.
     pub fn changed_elsewhere(&mut self, doc: FileDocument) -> Vec<Effect> {
         let held = self.waits_for_choice();
-        // What the engine says of an older revision is not what this replica holds.
+        self.take_newer(doc);
+        self.reload_after_change(held)
+    }
+
+    /// Takes what the engine says of the file, unless it says it of an older revision than this
+    /// replica holds.
+    fn take_newer(&mut self, doc: FileDocument) {
         if at_least(&doc.revision, &self.doc.revision) {
             if !self.has_unsent() {
                 self.lines = doc.line_count;
             }
             self.adopt_doc(doc);
         }
-        self.reload_after_change(held)
     }
 
     /// Reads the page again after an external change, and sends what a conflict held once it ended.

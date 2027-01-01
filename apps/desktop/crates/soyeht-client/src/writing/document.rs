@@ -98,6 +98,19 @@ pub fn change_between(before: &str, after: &str, from_line: u32) -> Option<Chang
     if before == after {
         return None;
     }
+    let (start, end_before, end_after) = changed_part(before, after);
+    Some(Change {
+        range: TextRange {
+            start: position_of(before, from_line, start),
+            end: position_of(before, from_line, end_before),
+        },
+        text: after[start..end_after].to_owned(),
+    })
+}
+
+/// Where the text that `before` and `after` share at the start ends, and where the text they share
+/// at the end starts in each of them, as bytes.
+pub(crate) fn changed_part(before: &str, after: &str) -> (usize, usize, usize) {
     let shared = before
         .bytes()
         .zip(after.bytes())
@@ -118,14 +131,7 @@ pub fn change_between(before: &str, after: &str, from_line: u32) -> Option<Chang
     while !before.is_char_boundary(end_before) {
         end_before += 1;
     }
-    let end_after = after.len() - (before.len() - end_before);
-    Some(Change {
-        range: TextRange {
-            start: position_of(before, from_line, start),
-            end: position_of(before, from_line, end_before),
-        },
-        text: after[start..end_after].to_owned(),
-    })
+    (start, end_before, after.len() - (before.len() - end_before))
 }
 
 #[cfg(test)]
