@@ -23,6 +23,8 @@
     /// The reports the notice shows, which Dismiss acknowledges: a report that arrives while it is
     /// up is not hidden by it.
     @ObservationIgnored private var shown: [String] = []
+    /// What the person is done with: an answer read before the program knew does not bring it back.
+    @ObservationIgnored private var acknowledged: Set<String> = []
 
     public convenience init() {
       self.init(
@@ -55,7 +57,7 @@
       do {
         let status = try JSONDecoder().decode(
           Status.self, from: try await command.crashReports(["status"]))
-        shown = status.reports
+        shown = status.reports.filter { !acknowledged.contains($0) }
         isShowing = !shown.isEmpty
       } catch {
         clientLogger.notice("mac.crash_notice_failed kind=status")
@@ -65,21 +67,29 @@
     /// "Copy report": the diagnostics, which hold the report, go to the clipboard; once they have,
     /// the person has seen it and the notice goes. If the copy fails, the notice stays.
     public func copyReport(using diagnostics: DiagnosticsCopy) async {
+      let copied = shown
       await diagnostics.copy()
-      if diagnostics.phase == .copied { await dismiss() }
+      if diagnostics.phase == .copied { await acknowledge(copied) }
     }
 
     /// "Dismiss": the reports stay for the diagnostics, and the notice does not come back for
     /// them.
     public func dismiss() async {
-      isShowing = false
-      let acknowledged = shown
-      shown = []
-      guard let command, !acknowledged.isEmpty else { return }
+      await acknowledge(shown)
+    }
+
+    private func acknowledge(_ reports: [String]) async {
+      acknowledged.formUnion(reports)
+      shown.removeAll(where: acknowledged.contains)
+      isShowing = !shown.isEmpty
+      guard let command, !reports.isEmpty else { return }
       do {
-        _ = try await command.crashReports(["acknowledge"] + acknowledged)
+        _ = try await command.crashReports(["acknowledge"] + reports)
       } catch {
         clientLogger.notice("mac.crash_notice_failed kind=acknowledge")
+        acknowledged.subtract(reports)
+        shown = reports + shown
+        isShowing = !shown.isEmpty
       }
     }
 

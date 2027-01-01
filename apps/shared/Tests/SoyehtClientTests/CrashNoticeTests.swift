@@ -13,6 +13,8 @@
       var calls: [[String]] = []
       var failDiagnostics = false
       var failImport = false
+      var failAcknowledge = false
+      var held: [String: HeldRead] = [:]
     }
     private let state: OSAllocatedUnfairLock<State>
 
@@ -26,9 +28,25 @@
     /// A report that arrives on its own, as when a program crashes while the notice is up.
     func arrive(_ name: String) { state.withLock { $0.pending.append(name) } }
 
+    func failAcknowledge() { state.withLock { $0.failAcknowledge = true } }
+
+    /// The next answer to `action` is made at once and given when the test says so.
+    @MainActor func hold(_ action: String) -> HeldRead {
+      let read = HeldRead()
+      state.withLock { $0.held[action] = read }
+      return read
+    }
+
     var calls: [[String]] { state.withLock { $0.calls } }
 
     func run(_ executable: URL, arguments: [String]) async throws -> Data {
+      let held = state.withLock { $0.held.removeValue(forKey: arguments.last ?? "") }
+      let answer = Result { try self.answer(arguments) }
+      try await held?.hold()
+      return try answer.get()
+    }
+
+    private func answer(_ arguments: [String]) throws -> Data {
       try state.withLock { state in
         state.calls.append(arguments)
         let action = Array(arguments.dropFirst(4))
@@ -38,6 +56,7 @@
           return Data(
             #"{"pending":\#(state.pending.count),"reports":[\#(names)],"latest":null}"#.utf8)
         case _ where action.starts(with: ["crash-reports", "acknowledge"]):
+          if state.failAcknowledge { throw ServiceCommandError.timedOut }
           let named = Array(action.dropFirst(2))
           let before = state.pending.count
           state.pending.removeAll { named.isEmpty || named.contains($0) }
@@ -200,5 +219,45 @@
     await none.refresh()
     await none.dismiss()
     #expect(!none.isShowing)
+  }
+
+  @MainActor @Test func copyReportDoesNotAcknowledgeACrashThatArrivedWhileCopying() async throws {
+    let (shown, copy, program, _) = await shownNotice(failDiagnostics: false)
+    let copied = program.hold("diagnostics")
+    let copying = Task { await shown.copyReport(using: copy) }
+    try await until { copied.isAsked }
+    program.arrive("report-1")
+    await shown.refresh()
+    copied.resume()
+    await copying.value
+    #expect(shown.isShowing)
+    #expect(program.calls.last?.suffix(3) == ["crash-reports", "acknowledge", "report-0"])
+    let next = notice(program, data("copy-next"))
+    await next.refresh()
+    #expect(next.isShowing)
+  }
+
+  @MainActor @Test func aFailedAcknowledgeKeepsTheNoticeVisible() async {
+    let program = FakeProgram(pending: 1)
+    program.failAcknowledge()
+    let shown = notice(program, data("ack-fail"))
+    await shown.refresh()
+    #expect(shown.isShowing)
+    await shown.dismiss()
+    #expect(shown.isShowing)
+  }
+
+  @MainActor @Test func anInFlightRefreshDoesNotResurrectADismissedNotice() async throws {
+    let program = FakeProgram(pending: 1)
+    let shown = notice(program, data("stale-refresh"))
+    await shown.refresh()
+    let status = program.hold("status")
+    let refreshing = Task { await shown.refresh() }
+    try await until { status.isAsked }
+    await shown.dismiss()
+    #expect(!shown.isShowing)
+    status.resume()
+    await refreshing.value
+    #expect(!shown.isShowing)
   }
 #endif
