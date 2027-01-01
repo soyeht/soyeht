@@ -126,6 +126,22 @@ import Testing
     try await again.unmount()
   }
 
+  /// Scrolling up while a newly mounted view is still in its restore passes aborts restoration
+  /// instead of snapping the transcript back to the bottom.
+  @MainActor @Test func scrollingUpDuringRestorationIsNotYankedBackToTheBottom() async throws {
+    let client = PaneInteriorFixture.client(messages: longTranscript())
+    client.agentPanes[PaneInteriorFixture.paneId]?.permission = nil
+
+    let view = try await MountedTranscript.mount(client: client, waitForRestore: false) {
+      $0.isAtBottom
+    }
+    try await view.scrollUp(by: 300)
+    #expect(!view.isRestoring)
+    #expect(!view.isAtBottom, "restoration yanked the transcript back to the bottom")
+    #expect(view.bottomRow(client) != nil)
+    try await view.unmount()
+  }
+
   @MainActor private func longTranscript() -> [TranscriptMessage] {
     (1...40).map { index in
       PaneInteriorFixture.message(
@@ -145,13 +161,22 @@ import Testing
     /// `placed` holds: the place the test asserts next. A scroll made before the restoration
     /// ends is swallowed and then undone by it, so this never returns earlier.
     static func mount(
-      client: EngineClient, sourceLocation: SourceLocation = #_sourceLocation,
+      client: EngineClient, waitForRestore: Bool = true,
+      sourceLocation: SourceLocation = #_sourceLocation,
       placed: @MainActor (MountedTranscript) -> Bool = { _ in true }
     ) async throws -> MountedTranscript {
       let mounted = MountedTranscript(client: client)
       let scroll = client.agentPanes[PaneInteriorFixture.paneId]?.scroll
-      try await mounted.settle(sourceLocation: sourceLocation) {
-        scroll?.isRestoring != true && placed(mounted)
+      if waitForRestore {
+        try await mounted.settle(sourceLocation: sourceLocation) {
+          scroll?.isRestoring != true && placed(mounted)
+        }
+      } else {
+        try await waitUntil(
+          {
+            mounted.host.layoutSubtreeIfNeeded()
+            return placed(mounted)
+          }, sourceLocation: sourceLocation)
       }
       return mounted
     }
