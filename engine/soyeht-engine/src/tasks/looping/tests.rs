@@ -372,3 +372,29 @@ fn closing_a_pane_or_workspace_stops_its_task_loop_and_emits_loop_stopped() {
     }
     crate::test_paths::remove_after(core, &directory);
 }
+
+#[test]
+fn clock_rollback_does_not_stall_active_task_loops() {
+    let (mut core, directory) =
+        core_with_two_loops(loop_config("go on".into()), loop_config("other".into()));
+    let now = 10_000_000;
+    core.clock = Arc::new(FixedClock(now));
+    core.advance_task_loops().unwrap();
+    assert_eq!(queued(&core, "pane-a").len(), 1);
+
+    let agent = core.agents.get_mut("pane-a").unwrap();
+    agent.state.queue.clear();
+    agent.state.draft_until_ms = now + 10_000;
+
+    let rolled_back = now - 3_600_000;
+    core.clock = Arc::new(FixedClock(rolled_back));
+    core.advance_task_loops().unwrap();
+    assert_eq!(queued(&core, "pane-a").len(), 1);
+    let (_, next_tick_ms) = core.store.loop_config("pane-a").unwrap().unwrap();
+    assert_eq!(next_tick_ms, (rolled_back + 60_000) as u64);
+
+    core.agents.get_mut("pane-a").unwrap().state.queue.clear();
+    core.advance_task_loops().unwrap();
+    assert!(queued(&core, "pane-a").is_empty());
+    crate::test_paths::remove_after(core, &directory);
+}

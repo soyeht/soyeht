@@ -21,6 +21,8 @@ pub(crate) const ACTIVE_TASK_RETRIES: &str = "task_block_retries r \
     WHERE w.closed=0 AND t.blocking_kind='external_error'";
 
 impl Store {
+    /// The loops whose next round is due. One further away than its whole interval is due too: the
+    /// clock was set back after it was planned.
     pub fn due_loop_configs(&self, now_ms: u64) -> Result<Vec<(String, LoopConfig, u64)>> {
         let now = now_ms.min(i64::MAX as u64) as i64;
         self.rested_rows(
@@ -29,7 +31,8 @@ impl Store {
             || {
                 let sql = format!(
                     "SELECT l.pane_id,l.payload,l.next_tick_ms FROM {ACTIVE_LOOPS} \
-                     AND l.next_tick_ms<=?1 ORDER BY l.next_tick_ms,l.pane_id"
+                     AND (l.next_tick_ms<=?1 OR l.next_tick_ms>\
+                     ?1+json_extract(l.payload,'$.interval')*1000) ORDER BY l.next_tick_ms,l.pane_id"
                 );
                 let mut statement = self.connection.prepare_cached(&sql)?;
                 let rows = statement.query_map([now], |row| {
