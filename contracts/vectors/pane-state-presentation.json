@@ -167,6 +167,22 @@
       "severity": "neutral"
     },
     {
+      "name": "a process that could not be started says why",
+      "state": "dead",
+      "exitCode": null,
+      "reason": "The pane's working folder or command is missing",
+      "text": "The pane's working folder or command is missing",
+      "severity": "warning"
+    },
+    {
+      "name": "an exit with a status does not read the reason",
+      "state": "dead",
+      "exitCode": 0,
+      "reason": "Shell exited",
+      "text": "Terminal process finished.",
+      "severity": "neutral"
+    },
+    {
       "name": "silence warns",
       "state": "no_signal",
       "exitCode": null,

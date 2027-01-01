@@ -11,6 +11,7 @@
 //! that no longer fits the pane when it is applied. A pane whose memory is full of output the disk
 //! has not taken is not read until it has: the supervisor keeps the rest.
 
+use crate::agents::terminals::shown_exit_code;
 use crate::supervisor_watch::ReadSummary;
 use crate::terminal_status;
 use crate::{
@@ -128,7 +129,7 @@ fn exit_code_of(supervisor: &Supervisor, instance_id: &str) -> Result<Option<i64
         .iter()
         .find(|i| i.instance_id == instance_id)
         .and_then(|i| i.exit_code)
-        .map(i64::from))
+        .map(|code| shown_exit_code(i64::from(code))))
 }
 
 impl Core {

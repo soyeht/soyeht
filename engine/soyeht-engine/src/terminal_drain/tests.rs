@@ -525,12 +525,15 @@ fn silent_exit(at: u64) -> Output {
 
 #[test]
 fn an_exit_is_not_missed_with_no_bytes_or_a_gap() {
-    let (mut core, _, root, id) = core_with_output(false);
-    link_scripted_exit(&mut core, vec![silent_exit(0)], 7);
-    drain_and_apply(&mut core, &id);
-    assert_eq!(core.panes[&id].stored.pane.state, PaneState::Dead);
-    assert_eq!(core.panes[&id].stored.pane.exit_code, Some(7));
-    crate::test_paths::remove_after(core, root);
+    // The last but one is a crash on Windows, whose code is shown unsigned.
+    for (code, shown) in [(7, 7), (-1_073_741_510, 0xC000_013A), (-1, -1)] {
+        let (mut core, _, root, id) = core_with_output(false);
+        link_scripted_exit(&mut core, vec![silent_exit(0)], code);
+        drain_and_apply(&mut core, &id);
+        assert_eq!(core.panes[&id].stored.pane.state, PaneState::Dead);
+        assert_eq!(core.panes[&id].stored.pane.exit_code, Some(shown));
+        crate::test_paths::remove_after(core, root);
+    }
 
     let (mut core, _, root, id) = core_with_output(false);
     link_scripted_exit(

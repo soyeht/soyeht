@@ -30,7 +30,7 @@ pub struct Terminal {
 
 /// The supervisor carries the status in 32 signed bits; Windows has the high bit set in the code of
 /// a crash (0xC0000005) and shows the number unsigned. -1 is the supervisor's word for no status.
-pub(super) fn shown_exit_code(code: i64) -> i64 {
+pub(crate) fn shown_exit_code(code: i64) -> i64 {
     match i32::try_from(code) {
         Ok(code) if code != -1 => i64::from(code.cast_unsigned()),
         _ => code,
