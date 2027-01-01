@@ -51,7 +51,7 @@ pub(super) fn start(core: &mut Core, connection: &str, params: &Value) -> Result
             return finish(
                 core,
                 (connection, params),
-                (row, manifest, pane),
+                (row, &manifest.branch, pane),
                 Some(&Err(reason)),
             );
         }
@@ -93,7 +93,15 @@ fn placed_start(
 ) -> Result<Outcome> {
     let request: MoveStartParams = model::typed_params(params)?;
     match open(core, connection, params, &request)? {
-        Opened::Ready(ready) => finish(core, (connection, params), *ready, Some(placed)),
+        Opened::Ready(ready) => {
+            let (row, manifest, pane) = *ready;
+            finish(
+                core,
+                (connection, params),
+                (row, &manifest.branch, pane),
+                Some(placed),
+            )
+        }
         Opened::Repeated(result) => Ok(Outcome::Reply(result)),
     }
 }
@@ -186,7 +194,7 @@ fn open(
 fn finish(
     core: &mut Core,
     (connection, params): (&str, &Value),
-    (mut row, manifest, pane): Ready,
+    (mut row, manifest_branch, pane): (MoveRow, &str, String),
     placed: Option<&Placed>,
 ) -> Result<Outcome> {
     let request: MoveStartParams = model::typed_params(params)?;
@@ -196,7 +204,7 @@ fn finish(
     let branch = row
         .branch
         .clone()
-        .unwrap_or_else(|| manifest.branch.clone());
+        .unwrap_or_else(|| manifest_branch.to_owned());
     let native = matches!(placed, Some(Ok(_)));
     handover::queue_move_start(
         &core.store,
@@ -258,6 +266,56 @@ fn finish(
         placed.keep();
     }
     status::forget(core, &row.move_id);
-    super::commit::clean(core, &row.move_id, "started")?;
+    errors::log_if_failed(
+        "engine.move_clean_failed",
+        super::commit::clean(core, &row.move_id, "started"),
+    );
     core.spawn_then_reply(&pane, result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        offload::Background,
+        test_panes::{Answering, core_with_agent, handshaken_connection},
+    };
+    use serde_json::json;
+    use soyeht_protocol::MoveSide;
+    use soyeht_ptyd::wire::Response;
+
+    #[test]
+    fn a_clean_failure_in_move_start_still_starts_the_pane() {
+        let (mut core, directory) = core_with_agent(&[]);
+        core.link_supervisor(Box::new(Answering(|_| Ok(Response::Ok))));
+        let peer = json!({"engineId": "other", "name": "Studio"});
+        let peer = serde_json::from_value(peer).unwrap();
+        let row = MoveRow {
+            side: MoveSide::Target,
+            state: MoveState::Arrived,
+            branch: Some("main".into()),
+            ..super::super::prepare::row_of_a_test(&core, "move", "agent", peer).unwrap()
+        };
+        super::super::prepare::write(&mut core, &row, false, None, json!({})).unwrap();
+        let (connection, _receiver) = handshaken_connection(&mut core);
+        core.background = Background::unstartable();
+        let params = json!({
+            "moveId": "move",
+            "commitSeq": "1",
+            "continue": false,
+            "idempotencyKey": "start"
+        });
+        let key = core.panes["agent"].stored.instance_key.clone();
+        let job = crate::process_start::pane_start_job("agent", &key);
+        assert!(core.background.accepts(&job));
+        let reply = finish(
+            &mut core,
+            (&connection, &params),
+            (row, "main", "agent".into()),
+            None,
+        );
+        assert!(matches!(reply, Ok(Outcome::Reply(value)) if value["state"] == "starting"));
+        assert!(!core.background.accepts(&job));
+        crate::test_paths::remove_after(core, directory);
+    }
 }

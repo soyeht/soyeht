@@ -3,10 +3,9 @@
 //! A `Spawn` is a request to the supervisor, and the supervisor can take as long as the client's
 //! timeout to answer it. The start of a process is therefore two steps with no lock between
 //! them: the request goes to the supervisor through a [`Launch`], and the answer is adopted into
-//! the pane, the inline terminal or the language server that asked for it, under the lock. A
-//! request that answers a client (`pane.create`) carries the launch in an `Outcome::Offload`;
-//! the engine's own starts (a recovery, a retry, a restart, a task) run it as a
-//! `Core::spawn_background` job.
+//! the pane, the inline terminal or the language server that asked for it, under the lock. Every
+//! start runs as a `Core::spawn_background` job; a request that answers a client (`pane.create`)
+//! waits for it in an `Outcome::Offload`.
 //!
 //! What a pane is meanwhile is the state it already has when a start failed and waits for its
 //! retry (`spawn_retry`): its identity is reserved and saved (key, generation, stream), and it
@@ -237,35 +236,32 @@ impl Core {
     /// connections. A start that cannot begin (no link) answers at once and leaves the pane to
     /// its retry.
     pub(crate) fn spawn_then_reply(&mut self, id: &str, result: Value) -> Result<Outcome> {
-        let config = self.pane_spawn_config(id);
-        if config
-            .as_ref()
-            .is_ok_and(|config| crate::agents::adapter_install::is_locked_launch(&config.argv))
-        {
-            // The reply does not wait for an install, which outlasts a request's deadline: the
-            // pane is starting, as it is while the supervisor is away, and the start runs as a
-            // job of its own that settles the pane when it ends.
-            let begun = self.spawn(id);
-            self.spawn_begun(id, begun);
-            return Ok(Outcome::Reply(result));
+        // The reply does not wait for an install, which outlasts a request's deadline: the pane is
+        // starting, as it is while the supervisor is away.
+        let waited = self
+            .pane_spawn_config(id)
+            // ignored: `spawn` below meets the same failure and settles the pane with it.
+            .ok()
+            .filter(|config| !crate::agents::adapter_install::is_locked_launch(&config.argv))
+            .map(|config| pane_start_job(id, &config.instance_key));
+        if let Some(job) = &waited {
+            // Someone waits for this one: it does not queue behind the work of the engine.
+            self.background.run_alone(job);
         }
-        let launch =
-            config.and_then(|config| Ok((config.instance_key.clone(), self.launch(config, &[])?)));
-        let (key, launch) = match launch {
-            Ok(launch) => launch,
-            Err(error) => {
-                self.settle_spawn(id, Err(error));
-                return Ok(Outcome::Reply(result));
-            }
+        let begun = self.spawn(id);
+        self.spawn_begun(id, begun);
+        let Some(done) = waited.and_then(|job| self.background.done_of(&job)) else {
+            return Ok(Outcome::Reply(result));
         };
-        let (link, pane) = (launch.link(), id.to_owned());
         Ok(Outcome::Offload(Offload::new(
             "Supervisor spawn timed out",
             DEADLINE,
-            move || launch.send(),
-            move |core, sent| {
-                let started = core.started(&link, sent);
-                core.finish_pane_start(&pane, &key, started);
+            move || {
+                done.wait(DEADLINE);
+                Ok(())
+            },
+            move |core, _| {
+                core.apply_background();
                 Ok(Outcome::Reply(result))
             },
         )))
@@ -469,16 +465,13 @@ mod tests {
         assert!(older.contains_key(PANE_BINDING_ENV));
     }
 
-    #[test]
-    fn a_pane_is_started_off_the_lock_and_adopts_its_process_when_the_tick_applies_it() {
+    /// `start` returns while the supervisor cannot answer: it does once the gate opens, and the
+    /// pane adopts the one process that was asked for.
+    fn adopts_its_process_after(start: impl FnOnce(&mut Core)) {
         let gate = Gate::new("the supervisor's start");
         let held = gate.clone();
         let (mut core, directory, requests) = held_core(move || held.wait());
-
-        // Both calls return while the supervisor cannot answer: it does once the gate opens.
-        core.spawn(PANE).unwrap();
-        // A second start of the same pane while one is on its way asks for nothing more.
-        core.spawn(PANE).unwrap();
+        start(&mut core);
         assert!(core.panes[PANE].stored.instance_id.is_none());
         gate.open();
 
@@ -490,6 +483,23 @@ mod tests {
         assert_eq!(asked(&requests), ["spawn p-key"]);
         assert_eq!(core.supervisor_retry.spawn_retries.attempts(PANE), 0);
         crate::test_paths::remove_after(core, directory);
+    }
+
+    #[test]
+    fn a_pane_is_started_off_the_lock_and_adopts_its_process_when_the_tick_applies_it() {
+        adopts_its_process_after(|core| {
+            core.spawn(PANE).unwrap();
+            // A second start of the same pane while one is on its way asks for nothing more.
+            core.spawn(PANE).unwrap();
+        });
+    }
+
+    #[test]
+    fn a_created_pane_adopts_its_process_when_nobody_waits_for_the_answer_any_more() {
+        adopts_its_process_after(|core| {
+            let outcome = core.spawn_then_reply(PANE, serde_json::json!({})).unwrap();
+            assert!(matches!(outcome, crate::dispatch::Outcome::Offload(_)));
+        });
     }
 
     #[test]
