@@ -46,6 +46,8 @@ fn answer_deadline(request: &Request) -> Duration {
         Request::SettingsSet(params) if params.key == setting::POWER_KEEP_AWAKE => {
             limits::POWER_LOCK_WAIT_SEC
         }
+        // It makes the task's worktree first, which the engine gives this long.
+        Request::TaskDispatch(_) => 300,
         _ => return REQUEST_TIMEOUT,
     };
     Duration::from_secs(engine_seconds as u64)
@@ -568,6 +570,14 @@ mod tests {
         assert_eq!(
             answer_deadline(&key(setting::POWER_BATTERY_FLOOR_PERCENT)),
             REQUEST_TIMEOUT
+        );
+        let dispatch = json!({
+            "workspaceId": "w", "taskId": "WS-1", "preset": {"workspaceDefault": true},
+            "idempotencyKey": "k",
+        });
+        assert_eq!(
+            answer_deadline(&request("task.dispatch", dispatch)),
+            Duration::from_secs(305)
         );
     }
 
