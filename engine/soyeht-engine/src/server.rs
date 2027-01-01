@@ -232,7 +232,14 @@ pub(crate) async fn connection(
         crate::frames::Reading::new(liveness.as_deref()),
     ));
     let reason = tokio::select! {
-        reason=&mut reading=>reason,
+        reason=&mut reading=>{
+            if outbox.close_reason() == Some(CloseReason::SlowConsumer) {
+                // The last frame tells the client why, and to read everything again.
+                // ignored: a client that takes nothing is not waited for any longer.
+                let _ = tokio::time::timeout(outbox::LAST_FRAME, &mut write_task).await;
+            }
+            reason
+        }
         result=&mut write_task=>{
             if outbox.has_answered_last() {
                 // What the client sent before it read the answer, left unread, would make the

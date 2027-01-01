@@ -189,3 +189,32 @@ async fn a_replay_whose_answer_cannot_be_queued_fails() {
         event_replay::resolve(&core, &conn, &tx, &json!(2), Ok(replay), Mark::NONE).await;
     assert!(matches!(outcome, Err(Error::ConnectionClosed)));
 }
+
+#[tokio::test]
+async fn a_client_that_reads_too_slowly_is_told_why_it_is_disconnected() {
+    let folder = test_paths::scratch_folder("slow-consumer-close");
+    let core = Arc::new(Mutex::new(Core::open(&folder).unwrap()));
+    let (mut reader, mut writer) = start_client(&core).await;
+    let (marks, outbox) = {
+        let state = core.lock().unwrap();
+        let client = state.clients.values().next().unwrap();
+        (state.marks().clone(), client.outbox.clone())
+    };
+    // What waits for the disk is not written: the queue fills.
+    marks.lag();
+    marks.commit_undurable();
+    let chunk = Frame::Json(vec![b' '; limits::TERMINAL_PAYLOAD_BYTES]);
+    while outbox.has_room_for(
+        limits::TERMINAL_PAYLOAD_BYTES + 5,
+        limits::CONNECTION_QUEUE_BYTES,
+    ) {
+        assert!(outbox.send(chunk.clone()));
+    }
+    let left = limits::CONNECTION_QUEUE_BYTES - outbox.queued();
+    assert!(left <= 10 || outbox.send(Frame::Json(vec![b' '; left - 10])));
+    let status = json!({"jsonrpc":"2.0","id":2,"method":method::ENGINE_STATUS,"params":{}});
+    send_json(&mut writer, &status).await;
+    let told = next_json(&mut reader).await;
+    assert_eq!(told["id"], Value::Null);
+    assert_eq!(told["error"]["data"]["kind"], "slow_consumer");
+}
