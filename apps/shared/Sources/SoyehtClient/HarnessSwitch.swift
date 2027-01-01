@@ -254,11 +254,19 @@ extension EngineClient {
     _ paneId: String, to target: HarnessInfo, model: String? = nil, effort: String? = nil
   ) async -> HarnessSwitchOutcome {
     dismissHarnessSwitchFailure(paneId)
+    // Another window changes the agent: the change on screen is its own and goes on.
+    var othersRuns = false
     let outcome = await HarnessSwitchModel.run(target: target) {
-      try await switchAgentHarness(paneId, harness: target.id, model: model, effort: effort)
+      do {
+        return try await switchAgentHarness(
+          paneId, harness: target.id, model: model, effort: effort)
+      } catch let failure as ClientFailure {
+        if case .remote(ErrorKind.pane_busy.rawValue, _, _) = failure { othersRuns = true }
+        throw failure
+      }
     }
-    if case .failed(let message) = outcome, let current = agentPanes[paneId]?.harnessSwitch,
-      current.phase == .switching
+    if !othersRuns, case .failed(let message) = outcome,
+      let current = agentPanes[paneId]?.harnessSwitch, current.phase == .switching
     {
       agentPanes[paneId]?.harnessSwitch = AgentHarnessSwitchView(
         fromHarness: current.fromHarness, toHarness: current.toHarness, phase: .failed,
