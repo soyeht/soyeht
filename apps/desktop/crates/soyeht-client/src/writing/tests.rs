@@ -465,6 +465,7 @@ fn a_count_that_failed_is_asked_again_only_when_the_text_changes() {
     state.writing_tick(now);
     state.apply(Event::Writing(WritingEvent::Failed(Failure::Structure {
         file_id: "f1".into(),
+        past_limits: false,
     })));
     let later = now + Duration::from_millis(WRITING_COUNT_EVERY_MS + WRITING_COUNT_STILL_MS);
     assert!(state.writing_tick(later).is_empty());

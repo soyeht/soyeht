@@ -83,6 +83,10 @@ impl State {
             WritingEvent::Opened(opened) => {
                 let opened = *opened;
                 if self.closed.contains(&opened.pane.pane_id) {
+                    self.writings.clear_creating(
+                        &opened.document.file.workspace_id,
+                        &opened.document.section,
+                    );
                     return Vec::new();
                 }
                 let mut effects = self.upsert_pane(opened.pane.clone());
@@ -107,7 +111,10 @@ impl State {
                     .editors
                     .file(&structure.document.file.file_id)
                     .filter(|file| {
-                        !file.has_unsent() && file.doc.revision == structure.document.file.revision
+                        let rev = &structure.document.file.revision;
+                        !file.has_unsent()
+                            && file.doc.revision == *rev
+                            && file.page.as_ref().is_some_and(|page| page.revision == *rev)
                     });
                 let text = settled.and_then(|file| file.whole_text());
                 self.writings

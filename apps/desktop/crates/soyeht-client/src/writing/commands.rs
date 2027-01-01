@@ -2,10 +2,10 @@
 //! engine's answers tell the replica.
 
 use super::rules::Submission;
-use crate::{Result, commands::key, event::Event, rpc::Rpc};
+use crate::{Error, Result, commands::key, event::Event, rpc::Rpc};
 use serde_json::Value;
 use soyeht_protocol::{
-    FileDocument, FileReadResult, Pane, Request, TextRange, WritingDocument,
+    ErrorKind, FileDocument, FileReadResult, Pane, Request, TextRange, WritingDocument,
     WritingDocumentCreateParams, WritingDocumentCreateResult, WritingDocumentOpenParams,
     WritingDocumentOpenResult, WritingFormatKind, WritingFormatParams, WritingFormatResult,
     WritingKind, WritingSection, WritingSectionListParams, WritingSectionListResult,
@@ -76,6 +76,7 @@ impl Command {
             },
             Self::Structure { file_id, .. } => Failure::Structure {
                 file_id: file_id.clone(),
+                past_limits: false,
             },
             Self::Format { .. } | Self::Open { .. } => return None,
         };
@@ -198,6 +199,7 @@ pub enum Failure {
     },
     Structure {
         file_id: String,
+        past_limits: bool,
     },
 }
 
@@ -218,8 +220,19 @@ pub enum WritingEvent {
 
 /// Carries `command` out and says what the engine's answer tells the replica.
 pub(crate) fn run(rpc: &Rpc, command: &Command) -> Result<Option<Event>> {
-    let result = rpc.call(&command.request())?;
-    Ok(Some(Event::Writing(command.outcome(result)?)))
+    let told = match (rpc.call(&command.request()), command) {
+        // Asking again gives the same answer, so the pane says it in place of the structure.
+        (Err(Error::Remote(refusal)), Command::Structure { file_id, .. })
+            if refusal.data.kind == ErrorKind::FileTooLarge =>
+        {
+            WritingEvent::Failed(Failure::Structure {
+                file_id: file_id.clone(),
+                past_limits: true,
+            })
+        }
+        (answer, _) => command.outcome(answer?)?,
+    };
+    Ok(Some(Event::Writing(told)))
 }
 
 #[cfg(test)]

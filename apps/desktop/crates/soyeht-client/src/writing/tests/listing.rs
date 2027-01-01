@@ -179,3 +179,30 @@ fn a_blank_title_asks_for_nothing_and_a_refused_creation_can_be_tried_again() {
         1
     );
 }
+
+#[test]
+fn closed_pane_still_clears_creating_when_opened_arrives() {
+    let mut state = empty();
+    let draft = DocumentDraft {
+        title: "Essay".into(),
+        folder: String::new(),
+    };
+    assert_eq!(
+        sent_writing(&state.writing_create("w", &WritingSection::Texts, &draft)).len(),
+        1
+    );
+    let closed = json!({"eventId": "1", "at": "now", "paneId": "p1", "workspaceId": "w"});
+    state.apply(event(EventName::PaneClosed, closed));
+    assert!(state.apply(opened(1)).is_empty());
+    assert!(
+        !state
+            .writings
+            .section("w", &WritingSection::Texts)
+            .unwrap()
+            .creating
+    );
+    assert_eq!(
+        sent_writing(&state.writing_create("w", &WritingSection::Texts, &draft)).len(),
+        1
+    );
+}
