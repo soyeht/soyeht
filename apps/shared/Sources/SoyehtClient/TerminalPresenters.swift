@@ -444,9 +444,13 @@ extension EngineClient: PaneSizeControl {
       PaneSizeReleaseParams(paneId: paneId, idempotencyKey: UUID().uuidString))
   }
 
-  func paneSizeHeldElsewhere(_ paneId: String) -> Bool {
-    guard let holder = pane(paneId)?.sizedBy else { return false }
+  func paneSizeHeldElsewhere(_ pane: Pane?) -> Bool {
+    guard let holder = pane?.sizedBy else { return false }
     return holder.deviceId != connectionActor?.deviceId
+  }
+
+  func paneSizeHeldElsewhere(_ paneId: String) -> Bool {
+    paneSizeHeldElsewhere(pane(paneId))
   }
 
   func paneSizeHeldHere(_ paneId: String) -> Bool {

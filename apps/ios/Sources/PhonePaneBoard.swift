@@ -126,7 +126,10 @@ struct PhonePaneBoardView: View {
   }
 
   private func select(_ paneId: String) {
-    if focusedPaneId != paneId { focusedPaneId = paneId }
+    guard focusedPaneId != paneId else { return }
+    focusedPaneId = paneId
+    // Now, not when the view is drawn again: the next key belongs to this pane.
+    client.select(paneId)
   }
 
   private func navigation(_ board: PaneBoard, shown: String?) -> PhonePaneBoardNavigation {
