@@ -11,13 +11,13 @@ use super::{
     words::{self, Names},
 };
 use soyeht_protocol::{
-    ErrorKind, MoveFinding, MovePhase, MovePushResult, MoveRefusal, MoveWorkspace,
+    ErrorKind, MoveFinding, MovePhase, MovePushResult, MoveRefusal, MoveWorkspace, ProjectTrust,
     client_policy::{
         MOVE_CANCELLED, MOVE_FORCED, MOVE_NOTHING_LOST, MOVE_PAUSED_CANCELLING,
         MOVE_PAUSED_CANCELLING_HERE, MOVE_PAUSED_CANNOT_FINISH, MOVE_PAUSED_COMMITTING,
-        MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY, MOVE_REFUSAL_LEASE_RUNNING,
-        MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED, MOVE_TRUST_NOTICE, MOVE_WAITING_SOURCE,
-        MOVE_WAITING_TARGET,
+        MOVE_PAUSED_COPYING, MOVE_PAUSED_NOWHERE, MOVE_PUSH_BUSY, MOVE_REFUSAL_FOLDER_NOT_TRUSTED,
+        MOVE_REFUSAL_LEASE_RUNNING, MOVE_REFUSAL_OTHER, MOVE_REFUSAL_PUSH_FAILED,
+        MOVE_TRUST_NOTICE, MOVE_WAITING_SOURCE, MOVE_WAITING_TARGET,
     },
 };
 
@@ -231,16 +231,17 @@ impl Sheet {
         projects
     }
 
-    /// Chooses a computer; its first project is the choice until the person picks another.
+    /// Chooses a computer; its first trusted project is the choice until the person picks another.
     pub fn choose(&mut self, index: usize) {
         if index >= self.candidates.len() || self.stage != Stage::Choosing {
             return;
         }
         self.chosen = Some(index);
         self.confirm_same_repository = false;
-        self.project = (!self.projects().is_empty())
-            .then_some(0)
-            .filter(|_| self.checked().is_some());
+        self.project = self
+            .projects()
+            .iter()
+            .position(|project| project.workspace.trust == ProjectTrust::Trusted);
         // No project of the repository there, and the computer can clone it: that is the choice.
         self.clone_it = self.project.is_none() && self.can_clone();
         if let Some(checked) = self.checked() {
@@ -296,10 +297,20 @@ impl Sheet {
         pushable
     }
 
+    fn selected_project(&self) -> Option<Project> {
+        self.projects().into_iter().nth(self.project?)
+    }
+
+    fn selected_trusted(&self) -> bool {
+        self.clone_it
+            || self
+                .selected_project()
+                .is_some_and(|project| project.workspace.trust == ProjectTrust::Trusted)
+    }
+
     /// The chosen project is of another origin, so the person must say it is the same one.
     pub fn needs_confirmation(&self) -> bool {
-        self.project
-            .and_then(|index| self.projects().into_iter().nth(index))
+        self.selected_project()
             .is_some_and(|project| project.other_origin)
     }
 
@@ -310,19 +321,26 @@ impl Sheet {
     }
 
     /// What the sheet says before "Move": the copy is trusted on the computer like the folder it
-    /// comes from (contract 26, section 7.1). `trustWorktree` is sent only with this said.
+    /// comes from (contract 26, section 7.1), or that the chosen folder is not trusted yet.
+    /// `trustWorktree` is sent only when the chosen folder is trusted or cloned.
     pub fn trust_notice(&self) -> Option<String> {
-        self.project.or(self.clone_it.then_some(0))?;
-        Some(words::fill(
-            MOVE_TRUST_NOTICE,
-            &[("machine", self.names_of_chosen())],
-        ))
+        let text = if self.clone_it {
+            MOVE_TRUST_NOTICE
+        } else {
+            let project = self.selected_project()?;
+            if project.workspace.trust == ProjectTrust::Trusted {
+                MOVE_TRUST_NOTICE
+            } else {
+                MOVE_REFUSAL_FOLDER_NOT_TRUSTED
+            }
+        };
+        Some(words::fill(text, &[("machine", self.names_of_chosen())]))
     }
 
     /// Whether "Move" does something.
     pub fn can_move(&self) -> bool {
         self.stage == Stage::Choosing
-            && (self.project.is_some() || self.clone_it)
+            && self.selected_trusted()
             && (!self.needs_confirmation() || self.confirm_same_repository)
             && (!self.turn_running() || self.stop_turn)
     }
@@ -371,7 +389,7 @@ impl Sheet {
                 confirm_same_repository: self.confirm_same_repository,
                 // The sheet says it (`trust_notice`) wherever a move can begin, so the answer is
                 // the person's when they press "Move" (contract 26, section 7.1).
-                trust_worktree: self.trust_notice().is_some(),
+                trust_worktree: self.selected_trusted(),
                 stop_turn: self.stop_turn,
                 continue_work: self.continue_work,
             },

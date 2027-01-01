@@ -533,6 +533,7 @@ impl Held {
                 }
             }
             Act::Back => {
+                self.too_soon = false;
                 sheet.try_again();
                 self.check();
             }
@@ -541,6 +542,7 @@ impl Held {
             }
             Act::Decide(action) => {
                 self.asks_release = false;
+                self.too_soon = false;
                 if let Some((index, move_id, choice, decision)) = sheet.deciding(action) {
                     let decision = if end_gone { decision.alone() } else { decision };
                     sheet.begin();
@@ -560,6 +562,7 @@ impl Held {
     }
 
     fn run(&mut self, index: usize, choice: Choice) {
+        self.too_soon = false;
         self.sheet.begin();
         if let Some(mover) = &self.mover {
             mover.run(index, choice);
@@ -578,7 +581,9 @@ impl Held {
             } => Some(pause.clone()),
             _ => None,
         };
-        self.too_soon = pause == Some(Pause::TooSoon);
+        if matches!(update, Update::Ended { .. }) {
+            self.too_soon = pause == Some(Pause::TooSoon);
+        }
         self.sheet.apply(update);
         // The branch is on its origin: every computer is asked afresh, for the bundle is smaller.
         if pushed && self.sheet.stage == Stage::Choosing {

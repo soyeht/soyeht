@@ -558,3 +558,29 @@ fn a_cancel_while_a_part_fails_ends_the_move_at_once() {
         }
     }
 }
+
+#[test]
+fn concurrent_finish_during_copy_advances_instead_of_pausing_at_copying() {
+    let case = json!({
+        "start": {
+            "source": "prepared",
+            "target": "receiving",
+            "held": ["git 0", "git 1", "git 2"],
+        },
+    });
+    let (rig, scenario) = rig(case);
+    let clock = Clock(Arc::clone(&rig.world));
+    let report = |_: &Control, report: Report| {
+        if report == Report::Phase(MovePhase::Sending) {
+            locked(&rig.target.state).state = Some(soyeht_protocol::MoveState::Arrived);
+        }
+    };
+    let carrier = super::vector::carrier_of(&rig, &clock, &report);
+    let outcome = act(&carrier, &rig, &scenario, "finish");
+    assert_eq!(outcome["kind"], "moved");
+    let puts = locked(&rig.world.log)
+        .iter()
+        .filter(|entry| entry.call == "target move.part.put transcript 0")
+        .count();
+    assert_eq!(puts, 1);
+}
