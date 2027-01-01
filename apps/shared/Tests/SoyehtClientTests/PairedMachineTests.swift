@@ -47,6 +47,8 @@
       let store = MemoryStore()
       let registry = MachineRegistry(
         local: EngineClient(socket: ""), store: store, launcher: nil, vault: vault)
+      // The suite shares one main actor: how long an answer takes says nothing of the engine.
+      registry.revokeWait = .seconds(600)
       return Rig(
         fixture: fixture, supervisor: supervisor, engine: engine, host: host,
         registry: registry, vault: vault, store: store)
@@ -164,6 +166,7 @@
       rig.engine?.waitUntilExit()
       rig.engine = nil
       try await phoneWait("the lost engine was not noticed") { !handle.client.connected }
+      rig.registry.revokeWait = .milliseconds(300)
       let removal = try await rig.registry.remove(handle.id)
       #expect(removal == .stillListed)
       #expect(removal.text == ClientPolicy.machineRemoveStillListed)
@@ -174,7 +177,7 @@
       let rig = try await start()
       defer { stop(rig) }
       let handle = try await connectedPair(rig)
-      await rig.registry.leavePairedMachines()
+      await rig.registry.leavePairedMachines(within: .seconds(600))
       #expect(rig.vault.count == 0 && rig.registry.handles.isEmpty)
       // Off the saved list too, so the command line does not name it as still listing us.
       #expect(try rig.store.load().isEmpty)

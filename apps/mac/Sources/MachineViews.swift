@@ -462,6 +462,7 @@ struct AddMachineSheet: View {
       do {
         // The system's name for this computer may ask the network: not on the main actor.
         let deviceName = await Task.detached { Host.current().localizedName ?? "Mac" }.value
+        try Task.checkCancellation()
         let handle = try await machines.addPaired(
           name: label, link: link, session: session, deviceName: deviceName)
         machines.select(.machine(handle.id))

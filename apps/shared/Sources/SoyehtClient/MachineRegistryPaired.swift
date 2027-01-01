@@ -32,13 +32,25 @@ extension MachineRegistry {
       throw MachineError.alreadyHere(.removed)
     }
     let credential = try await session.pair(text, deviceName: deviceName)
+    return try await keepPaired(credential, name: name, address: link.address, vault: vault)
+  }
+
+  /// Saves the machine that `credential` was made for. One that the person gave up on meanwhile is
+  /// not kept, and its device is taken off the other computer's list.
+  func keepPaired(
+    _ credential: DeviceCredential, name: String, address: URL, vault: any MachineVault
+  ) async throws -> MachineHandle {
+    if Task.isCancelled {
+      _ = await Task { @MainActor in await self.revokeUnkept(credential) }.value
+      throw CancellationError()
+    }
     // Again: the pairing waited for a person, and the local engine's id is unknown until it first
     // connects. The device just made is of no use here, so it is revoked.
     guard !identities.holds(credential.engineId, otherThan: .ssh) else {
       throw MachineError.alreadyHere(await revokeUnkept(credential))
     }
     let machine = SavedMachine(
-      id: makeId(), name: name.isEmpty ? IncomingPairing.hostAndPort(link.address) : name,
+      id: makeId(), name: name.isEmpty ? IncomingPairing.hostAndPort(address) : name,
       route: .paired, engineId: credential.engineId)
     let handle: MachineHandle
     do {
@@ -113,69 +125,94 @@ extension MachineRegistry {
   func revokeOwnDevice(of handle: MachineHandle) async -> Removal {
     // Already refused by that engine: there is nothing left to ask it.
     if handle.client.remote.deviceRevoked { return .removed }
-    guard let vault, handle.client.connected else { return .stillListed }
+    guard let vault else { return .stillListed }
     let saved: DeviceCredential?
     do { saved = try vault.load(machineId: handle.id) } catch {
       clientLogger.error("machine_credential_unreadable")
       return .stillListed
     }
     guard let credential = saved else { return .stillListed }
-    return await revoke(credential, through: handle.client)
+    let deadline = ContinuousClock.now + revokeWait
+    if handle.client.connected {
+      return await revoke(credential, through: handle.client, until: deadline)
+    }
+    return await revokeUnkept(credential, until: deadline)
   }
 
   /// Revokes the device of a pairing that was not kept: it dials with the credential for no longer
-  /// than the probe, and an engine that cannot be reached leaves the device listed.
-  private func revokeUnkept(_ credential: DeviceCredential) async -> Removal {
-    let client = EngineClient(credential: credential)
+  /// than `revokeWait`, and an engine that cannot be reached leaves the device listed.
+  private func revokeUnkept(
+    _ credential: DeviceCredential, until limit: ContinuousClock.Instant? = nil
+  ) async -> Removal {
+    let deadline = limit ?? ContinuousClock.now + revokeWait
+    let client = revoker(credential)
     keepApart(client)
     client.start()
     defer { client.stop() }
-    var waited = Duration.zero
-    while !client.connected, waited < ReconnectBackoff.liveProbe.deadline {
+    while !client.connected, ContinuousClock.now < deadline {
+      if client.credentialRejected { return Self.removal(after: client) }
       do { try await Task.sleep(for: .milliseconds(20)) } catch { return .stillListed }
-      waited += .milliseconds(20)
     }
-    return client.connected ? await revoke(credential, through: client) : .stillListed
+    if client.credentialRejected { return Self.removal(after: client) }
+    return client.connected
+      ? await revoke(credential, through: client, until: deadline) : .stillListed
   }
 
-  /// `device.revoke` for this computer's own device, answered by `client`'s connection.
-  private func revoke(_ credential: DeviceCredential, through client: EngineClient) async
-    -> Removal
-  {
-    let probe = ReconnectBackoff.liveProbe.deadline
+  /// One `device.revoke` call on `client`'s connection; returns `nil` when the connection ended
+  /// without an answer or timeout, so the caller can redial to learn whether the device is gone.
+  private func sendRevoke(
+    _ credential: DeviceCredential, through client: EngineClient,
+    until deadline: ContinuousClock.Instant
+  ) async -> Removal? {
+    let remaining = deadline - ContinuousClock.now
+    guard remaining > .zero else { return .stillListed }
     let params = DeviceRevokeParams(
       deviceId: credential.deviceId, idempotencyKey: UUID().uuidString)
     do {
       _ = try await client.request(
-        .deviceRevoke, .encoded(params), timeoutSeconds: probe.seconds, lane: .priority)
+        .deviceRevoke, .encoded(params), timeoutSeconds: remaining.seconds, lane: .priority)
       return .removed
     } catch ClientFailure.remote(let kind, _, _) {
       return kind == ErrorKind.unauthorized.rawValue ? .removed : .stillListed
     } catch ClientFailure.requestTimeout {
       return .stillListed
     } catch {
-      return await refusedOnRedial(credential, within: probe)
+      return nil
     }
+  }
+
+  /// `device.revoke` for this computer's own device, answered by `client`'s connection.
+  private func revoke(
+    _ credential: DeviceCredential, through client: EngineClient,
+    until deadline: ContinuousClock.Instant
+  ) async -> Removal {
+    if let outcome = await sendRevoke(credential, through: client, until: deadline) {
+      return outcome
+    }
+    return await refusedOnRedial(credential, until: deadline)
   }
 
   /// The engine answers and then closes the connection, and may close it first. So the client dials
   /// again, up to `redials` times: refused as `unauthorized` means the device is gone from the
-  /// engine's list; answered means it is still on it; an attempt that reaches the engine and gets
-  /// neither is made again.
-  private func refusedOnRedial(_ credential: DeviceCredential, within probe: Duration) async
-    -> Removal
-  {
-    for _ in 0..<Self.redials {
-      let redial = EngineClient(credential: credential)
+  /// engine's list; connected means the device is still listed, so `device.revoke` is sent again;
+  /// an attempt that reaches the engine and gets neither is made again.
+  private func refusedOnRedial(
+    _ credential: DeviceCredential, until deadline: ContinuousClock.Instant
+  ) async -> Removal {
+    for _ in 0..<Self.redials where ContinuousClock.now < deadline {
+      let redial = revoker(credential)
       keepApart(redial)
       redial.start()
       defer { redial.stop() }
-      var waited = Duration.zero
-      while waited < probe {
+      while ContinuousClock.now < deadline {
         if redial.credentialRejected { return Self.removal(after: redial) }
-        if redial.connected { return .stillListed }
+        if redial.connected {
+          if let outcome = await sendRevoke(credential, through: redial, until: deadline) {
+            return outcome
+          }
+          break
+        }
         do { try await Task.sleep(for: .milliseconds(20)) } catch { return .stillListed }
-        waited += .milliseconds(20)
       }
       if redial.credentialRejected { return Self.removal(after: redial) }
     }
