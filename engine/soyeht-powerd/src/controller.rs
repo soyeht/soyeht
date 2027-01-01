@@ -157,10 +157,13 @@ impl Controller {
     }
 
     /// The periodic look at the machine: lets go when a reason to has come, and holds again when
-    /// it has gone, for as long as a connection holds.
+    /// it has gone, for as long as a connection holds. With none, a flag that could not be turned
+    /// off when the last one left is tried again.
     pub fn tick(&mut self, readings: Readings) {
         if self.holder.is_some() {
             self.apply(readings);
+        } else {
+            self.clear();
         }
     }
 
@@ -180,8 +183,7 @@ impl Controller {
             return false;
         }
         self.holder = None;
-        self.clear();
-        true
+        self.clear()
     }
 
     fn apply(&mut self, readings: Readings) -> Reply {
@@ -189,8 +191,11 @@ impl Controller {
             return Reply::Error;
         };
         if let Some(reason) = lift_reason(holder.floor_percent, readings) {
-            self.clear();
-            return Reply::Lifted(reason);
+            return if self.clear() {
+                Reply::Lifted(reason)
+            } else {
+                Reply::Error
+            };
         }
         match self.engage() {
             Ok(()) => Reply::Held,
@@ -473,11 +478,40 @@ mod tests {
         let mut controller = controller(&world);
         controller.hold(1, 20, mains());
         world.lock().unwrap().fail_set = true;
-        controller.release(1);
+        assert_eq!(controller.release(1), Reply::Error);
         assert_eq!(state(&world), (true, true));
         world.lock().unwrap().fail_set = false;
         controller.recover();
         assert_eq!(state(&world), (false, false));
+    }
+
+    #[test]
+    fn release_and_lift_answer_error_when_clearing_the_flag_fails() {
+        for (fail_set, stuck) in [(true, false), (false, true)] {
+            let world = Arc::default();
+            let mut controller = controller(&world);
+            controller.hold(1, 20, mains());
+            {
+                let mut world = world.lock().unwrap();
+                world.fail_set = fail_set;
+                world.stuck = stuck;
+            }
+            assert_eq!(controller.hold(1, 20, battery(10)), Reply::Error);
+            let hot = Readings {
+                thermal_serious: true,
+                ..mains()
+            };
+            assert_eq!(controller.hold(1, 20, hot), Reply::Error);
+            assert_eq!(controller.release(1), Reply::Error);
+            controller.tick(mains());
+            assert_eq!(state(&world), (true, true));
+            {
+                let mut world = world.lock().unwrap();
+                (world.fail_set, world.stuck) = (false, false);
+            }
+            controller.tick(mains());
+            assert_eq!(state(&world), (false, false));
+        }
     }
 
     #[test]

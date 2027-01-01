@@ -125,3 +125,30 @@ fn linux_install_removes_new_unit_file_when_first_systemctl_call_fails() {
     );
     assert!(!layout.definition_file(Component::Ptyd).exists());
 }
+
+#[test]
+fn linux_stop_stops_an_active_unit_even_after_its_unit_file_was_removed() {
+    let scratch = Scratch::new("linux-stop-orphan");
+    let layout = test_layout(System::Linux, &scratch.0);
+    let engine = layout.profile.engine_systemd_unit;
+    let ptyd = layout.profile.ptyd_systemd_unit;
+    let active = Recorder::answering(move |call| {
+        if call.contains(&"is-active") && call.contains(&engine) {
+            ok("active")
+        } else if call.contains(&"is-active") {
+            state("inactive")
+        } else {
+            ok("")
+        }
+    });
+    Manager::new(&layout, &active).stop(&BOTH).unwrap();
+    let lines = active.lines();
+    assert!(
+        lines.contains(&format!("systemctl --user stop {engine}")),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.contains(&format!("systemctl --user stop {ptyd}")),
+        "{lines:?}"
+    );
+}
