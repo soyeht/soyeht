@@ -204,6 +204,9 @@ step 1b).
   folder reads of the engine call the file system directly and are not refused.
   `disk_walk::Accepted` names the walks accepted under the lock: the listing of a watched project
   folder and the plan of a replacement (see "What still runs under the lock").
+
+  Changed since: the plan of a replacement (walk, read, match) now runs off the lock, so
+  `disk_walk::Accepted` and `disk_walk::accept` are gone and `refuse_under_lock` has no exceptions.
 - `tests/blocking_io_rule.rs` scans every crate that runs inside the engine.
   It fails when shipped code runs a process without `soyeht_process::run`.
   Three files are allowlisted, each with its reason:
@@ -292,6 +295,10 @@ under the lock, and each is bounded:
 - `file.search` with a replacement still plans and writes under the lock, so
   the editor buffers, the disk and the replacement journal stay consistent.
   A plain search runs off the lock.
+
+  Changed since: the plan (walk, read, match) now runs off the lock. The matched files, at most as
+  many as one search returns, are compared again with the buffers and the disk and written under
+  the lock; a file that changed in between refuses the replacement.
 - `pane.experiment.export` writes its export under the lock. It is a rare
   action, available only in the signed app.
 

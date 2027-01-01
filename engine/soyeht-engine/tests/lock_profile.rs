@@ -147,7 +147,7 @@ fn request_mix(rig: &Rig, workspace: String, project: &Path) -> thread::JoinHand
                 );
             });
         }
-        // The replacement plans and writes under the lock.
+        // The replacement plans off the lock and verifies and writes under it.
         let replace = json!({"workspaceId":workspace,"query":"foo","replacement":"bar",
             "caseSensitive":true,"limit":500,"scope":"content","idempotencyKey":"replace"});
         timed(&mut timings, "file.search+replace", &mut || {

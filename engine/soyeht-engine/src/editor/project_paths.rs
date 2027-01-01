@@ -398,10 +398,7 @@ fn invalid(message: &str) -> io::Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        disk_walk::{Accepted, accept},
-        editor::enumerate_project_files,
-    };
+    use crate::editor::enumerate_project_files;
     use uuid::Uuid;
 
     struct Sandbox {
@@ -620,9 +617,6 @@ mod tests {
                 assert!(refused.contains("Core lock is held"), "{refused}");
             }
             assert!(sandbox.root.join("README.md").exists());
-            let accepted = accept(Accepted::Replacement, || project.fingerprint(""));
-            assert!(accepted.unwrap().is_some());
-            assert!(project.fingerprint("").is_err(), "accepted for one walk");
         }
         project.remove("README.md").unwrap();
     }

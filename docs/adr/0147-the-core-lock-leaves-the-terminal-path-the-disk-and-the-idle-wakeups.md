@@ -621,6 +621,10 @@ lock, apply under the lock after checking again.
   external change nor writes the buffer over the replacement; and when the replacement finishes each
   file's buffer is reloaded from what was written, the watch is re-armed with the new disk state, and an
   edit made during the replacement (refused) is not lost, because it was never accepted.
+
+  Changed since: the plan (walk, read, match) now runs off the lock. The matched files, at most as
+  many as one search returns, are compared again with the buffers and the disk and written under
+  the lock; a file that changed in between refuses the replacement.
 - **`pane.experiment.export`:** built and written in the work from the copied selection; the apply
   records the receipt. Rare, and the simplest.
 - With this change the first **ratchet** of step 6 lands (section below), so the list of what still

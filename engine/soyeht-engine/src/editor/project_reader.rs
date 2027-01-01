@@ -27,6 +27,12 @@ impl ProjectReader {
             None => disk_text(&*self.files, file),
         }
     }
+
+    /// The file's text on disk, ignoring any open buffer; `None` for a file
+    /// that is gone, binary, or over the editor's size limit.
+    pub(super) fn disk_text(&self, file: &ProjectFile) -> Result<Option<String>> {
+        disk_text(&*self.files, file)
+    }
 }
 
 pub(super) fn list_project_files(
