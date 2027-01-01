@@ -158,36 +158,24 @@ struct WebPaneKey: Hashable {
   private(set) var zoomPercent: UInt32 = 100
   var loadFailure: WebLoadFailure?
   var notice: String?
-  @ObservationIgnored
-  private var observations: [NSKeyValueObservation] = []
-  @ObservationIgnored
-  private var lastReported: WebNavigationReport?
-  @ObservationIgnored
-  private var navigationThrottle = WebNavigationThrottle()
-  @ObservationIgnored
-  private var navigationReportTask: Task<Void, Never>?
-  @ObservationIgnored
-  var openPanel: NSOpenPanel?
-  @ObservationIgnored
-  private var stopped = false
-  @ObservationIgnored
-  let structuredActions: WebStructuredActions
-  @ObservationIgnored
-  let pageObservation: WebPageObservation
-  @ObservationIgnored
-  private var inputMonitor: Any?
-  @ObservationIgnored
-  private var menuObserver: (any NSObjectProtocol)?
-  @ObservationIgnored
-  private var visibility = WebPageVisibility<ObjectIdentifier>()
+  @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+  @ObservationIgnored private var lastReported: WebNavigationReport?
+  @ObservationIgnored private var navigationThrottle = WebNavigationThrottle()
+  @ObservationIgnored private var navigationReportTask: Task<Void, Never>?
+  @ObservationIgnored var openPanel: NSOpenPanel?
+  @ObservationIgnored private var stopped = false
+  @ObservationIgnored let structuredActions: WebStructuredActions
+  @ObservationIgnored let pageObservation: WebPageObservation
+  @ObservationIgnored private var inputMonitor: Any?
+  @ObservationIgnored private var menuObserver: (any NSObjectProtocol)?
+  @ObservationIgnored private var visibility = WebPageVisibility<ObjectIdentifier>()
   /// Whether any window currently draws the page where the person sees it.
   var onScreen: Bool { visibility.isOnScreen }
   let elementPicker: WebElementPicker
-  @ObservationIgnored
-  let reader: WebPageReader
+  @ObservationIgnored let reader: WebPageReader
   private var control = WebControlHandoff()
-  @ObservationIgnored
-  private let agentHasDriven: () -> Bool
+  @ObservationIgnored private let turns = WebPaneTurns()
+  @ObservationIgnored private let agentHasDriven: () -> Bool
 
   init(
     paneId: String, incognito: Bool, navigationGeneration: UInt32,
@@ -241,6 +229,7 @@ struct WebPaneKey: Hashable {
   func noteHumanInput() {
     if agentHasDriven() { control.noteAgentDriving() }
     control.noteHumanInput()
+    if control.humanHasControl { turns.personTookOver() }
   }
 
   func handBack() { control.handBack() }
@@ -324,11 +313,12 @@ struct WebPaneKey: Hashable {
     try stillOpen()
     let bytes: Data
     if fullPage {
-      bytes = try await WebScreenshotCapture.captureFullPage(
-        reader: reader,
-        deadline: WebPageReader.deadline(forTimeoutMs: UInt32(ProtocolLimits.webWaitTimeoutMs)),
-        between: stillOpen
-      ).attachment.bytes
+      let deadline = WebPageReader.deadline(forTimeoutMs: UInt32(ProtocolLimits.webWaitTimeoutMs))
+      bytes = try await turns.run(if: true, agent: false, deadline: deadline) {
+        try await WebScreenshotCapture.captureFullPage(
+          reader: self.reader, deadline: deadline, between: stillOpen
+        ).attachment.bytes
+      }
     } else {
       bytes = try await WebScreenshotCapture.capture(webView: webView).bytes
     }
@@ -389,8 +379,13 @@ struct WebPaneKey: Hashable {
       try requireControl(agentCommand: agentCommand)
       return WebHostOutput(result: WebCommandResult(paneId: paneId, cookiesPresent: true))
     }
-    var output = try await perform(
-      command, agentCommand: agentCommand, expectedSite: expectedSite, deadline: deadline)
+    try requireControl(agentCommand: agentCommand)
+    var output = try await turns.run(
+      if: WebPaneTurns.needsTurn(command), agent: agentCommand, deadline: deadline
+    ) {
+      try await self.perform(
+        command, agentCommand: agentCommand, expectedSite: expectedSite, deadline: deadline)
+    }
     if access == "probe" { output.result.cookiesPresent = false }
     return output
   }
@@ -556,6 +551,7 @@ struct WebPaneKey: Hashable {
 
   func stop() {
     stopped = true
+    turns.cancelAll()
     navigationReportTask?.cancel()
     navigationReportTask = nil
     openPanel?.cancel(nil)
