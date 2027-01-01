@@ -66,10 +66,7 @@ pub(crate) fn tasks(rpc: &Rpc, workspace_id: &str) -> Result<Event> {
             }))?)?;
         Ok((page.items, page.next_cursor))
     })?;
-    Ok(Event::Task(TaskUpdate::Workspace {
-        workspace_id: workspace_id.to_owned(),
-        tasks,
-    }))
+    Ok(Event::Task(TaskUpdate::Listed(tasks)))
 }
 
 /// Every harness the engine lists. `rescan` has the engine read the machine's environment again,

@@ -12,11 +12,8 @@ use soyeht_protocol::{
 /// What the engine told the client about a task, to apply to the replica.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TaskUpdate {
-    /// All the tasks of one workspace.
-    Workspace {
-        workspace_id: String,
-        tasks: Vec<Task>,
-    },
+    /// The tasks of one workspace, read in pages: what was told meanwhile can be newer.
+    Listed(Vec<Task>),
     /// One task with its subitems, comments, attempts and history.
     Detail(Box<TaskShowResult>),
     /// A task a request the person made created or dispatched.
@@ -139,13 +136,11 @@ impl State {
 
     pub(crate) fn apply_task_update(&mut self, update: TaskUpdate) -> Vec<Effect> {
         match update {
-            TaskUpdate::Workspace {
-                workspace_id,
-                tasks,
-            } => {
-                self.tasks.retain(|task| task.workspace_id != workspace_id);
-                self.tasks.extend(tasks);
-                self.details_follow_tasks();
+            TaskUpdate::Listed(tasks) => {
+                // The engine never deletes a task, so one that the list lacks is a new one.
+                for task in tasks {
+                    self.upsert_task(task);
+                }
                 Vec::new()
             }
             TaskUpdate::Detail(detail) => {
@@ -453,7 +448,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dispatch_settles_the_pane_it_opened_and_a_workspace_load_replaces_its_tasks() {
+    fn a_dispatch_settles_the_pane_it_opened_and_a_list_keeps_what_it_lacks() {
         let mut state = connected();
         state.expect_open(7, "w");
         let dispatched: soyeht_protocol::Task =
@@ -464,11 +459,15 @@ mod tests {
             pane_id: Some("a".into()),
         });
         assert_eq!(effects, [Effect::FocusPane("a".into())]);
-        state.apply(Event::Task(TaskUpdate::Workspace {
-            workspace_id: "w".into(),
-            tasks: vec![serde_json::from_value(task("WS-9", "todo", "x")).unwrap()],
-        }));
-        assert_eq!(ids(&state), ["WS-9"]);
+        state.apply(Event::Task(TaskUpdate::Listed(vec![
+            serde_json::from_value(task("WS-9", "todo", "x")).unwrap(),
+        ])));
+        assert_eq!(ids(&state), ["WS-2", "WS-1", "WS-9"]);
+        state.apply(Event::Task(TaskUpdate::Listed(vec![
+            serde_json::from_value(versioned("WS-9", "completed", "later", 3)).unwrap(),
+            serde_json::from_value(versioned("WS-9", "todo", "older", 2)).unwrap(),
+        ])));
+        assert_eq!(state.task("w", "WS-9").unwrap().phrase, "later");
     }
 
     /// The same task number in another workspace, as the engine numbers them per workspace.
@@ -527,13 +526,9 @@ mod tests {
         state.apply(detail_update(task("WS-1", "todo", "free")));
         state.apply(detail_update(task("WS-2", "todo", "free")));
         state.apply(detail_update(other));
-        state.apply(Event::Task(TaskUpdate::Workspace {
-            workspace_id: "w".into(),
-            tasks: vec![
-                serde_json::from_value(versioned("WS-1", "in_progress", "updated", 2)).unwrap(),
-            ],
-        }));
-        assert!(state.task_detail("w", "WS-2").is_none());
+        state.apply(Event::Task(TaskUpdate::Listed(vec![
+            serde_json::from_value(versioned("WS-1", "in_progress", "updated", 2)).unwrap(),
+        ])));
         assert_eq!(
             state.task_detail("w", "WS-1").unwrap().task.phrase,
             "updated"
@@ -546,6 +541,7 @@ mod tests {
             ..Snapshot::default()
         }));
         assert_eq!(state.task("w", "WS-1").unwrap().phrase, "after");
+        assert!(state.task_detail("w", "WS-2").is_none());
         assert_eq!(state.task_detail("w", "WS-1").unwrap().task.phrase, "after");
         assert!(state.task_detail("v", "WS-1").is_none());
     }
