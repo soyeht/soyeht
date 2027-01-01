@@ -7,7 +7,9 @@ use serde_json::json;
 use soyeht_client::{
     Command, Event, Snapshot,
     editor::{Because, EditorCommand, EditorEvent, Failure, Unsent},
-    writing::{Command as WritingCommand, WritingEvent, presentation::ShowInput},
+    writing::{
+        Command as WritingCommand, Failure as WritingFailure, WritingEvent, presentation::ShowInput,
+    },
 };
 use soyeht_protocol::{PaneMode, ScreenplayElementKind, WritingFormatKind, WritingSection};
 
@@ -200,9 +202,8 @@ fn a_paused_writing_pane_keeps_its_text_through_every_key_that_would_edit(cx: &m
     let paused = (typed.0.clone(), Some(false));
     assert_eq!(held(window, &workbench), paused);
     assert!(window.debug_bounds("paused-line").is_some());
-    window.simulate_keystrokes("secondary-a");
+    format_all(window, &workbench, WritingFormatKind::Bold);
     workbench.update(window, |this, cx| {
-        this.format_selection("t", WritingFormatKind::Bold, cx);
         let field = this.writing_field(cx, "t");
         assert!(field.read(cx).draft().has_selection());
     });
@@ -461,4 +462,80 @@ fn writing_held_input_drops_on_failure_waits_past_refused_edit_and_clears_layout
     assert_eq!(held(window, &workbench).0, "ab");
     land_replay(window, &workbench, 5, (0, 1), &["a"]);
     assert_eq!(held(window, &workbench).0, "aZ");
+}
+
+fn writes_on(this: &Workbench, on: &str) -> bool {
+    sent_has(
+        this,
+        |command| matches!(command, Command::Editor(EditorCommand::Write { base, .. }) if base == on),
+    )
+}
+
+/// Selects the whole text of the page and formats it.
+fn format_all(
+    window: &mut VisualTestContext,
+    workbench: &Entity<Workbench>,
+    kind: WritingFormatKind,
+) {
+    window.simulate_keystrokes("secondary-a");
+    workbench.update(window, |this, cx| this.format_selection("t", kind, cx));
+}
+
+#[gpui::test]
+fn writing_format_holds_input_until_formatted_page_lands(cx: &mut TestAppContext) {
+    let (workbench, window) = open_writing(cx, "text", &["hello world"], 1, false);
+    format_all(window, &workbench, WritingFormatKind::Bold);
+    window.simulate_input("!");
+    // Held while writing.format is in flight: text stays unformatted and no write is sent.
+    assert_eq!(held(window, &workbench).0, "hello world");
+    workbench.update(window, |this, _| assert!(!writes_on(this, "1")));
+    // Still held while the follow-up Read is in flight.
+    tell(
+        window,
+        &workbench,
+        vec![Event::Writing(WritingEvent::Formatted(testing::typed(
+            file_at("texts/essay.md", 2, 1),
+        )))],
+    );
+    assert_eq!(held(window, &workbench).0, "hello world");
+    // Released onto the formatted page once it lands.
+    tell(window, &workbench, vec![text_page(2, &["**hello world**"])]);
+    assert_eq!(held(window, &workbench).0, "**hello world**!");
+    workbench.update(window, |this, cx| {
+        assert!(writes_on(this, "2"));
+        ack_write(this, 3, 1, cx);
+    });
+    // A format that fails releases held keys too.
+    format_all(window, &workbench, WritingFormatKind::Italic);
+    window.simulate_input("?");
+    assert!(!held(window, &workbench).0.contains('?'));
+    tell(
+        window,
+        &workbench,
+        vec![Event::Writing(WritingEvent::Failed(
+            WritingFailure::Format {
+                file_id: "f".into(),
+            },
+        ))],
+    );
+    assert!(held(window, &workbench).0.contains('?'));
+}
+
+#[gpui::test]
+fn writing_toolbar_hides_and_format_ignores_clicks_while_landing(cx: &mut TestAppContext) {
+    let (workbench, window) = open_writing(cx, "text", &["hello world"], 1, false);
+    let undo_key = if shortcuts::ON_MAC { "cmd-z" } else { "ctrl-z" };
+    for (keys, shown) in [("secondary-a", true), (undo_key, false)] {
+        window.simulate_keystrokes(keys);
+        window.run_until_parked();
+        assert_eq!(window.debug_bounds("writing-toolbar").is_some(), shown);
+    }
+    workbench.update(window, |this, cx| {
+        this.sent.clear();
+        this.format_selection("t", WritingFormatKind::Bold, cx);
+        assert!(!sent_has(this, |command| {
+            matches!(command, Command::Writing(WritingCommand::Format { .. }))
+        }));
+        assert!(this.writing_field(cx, "t").read(cx).draft().has_selection());
+    });
 }

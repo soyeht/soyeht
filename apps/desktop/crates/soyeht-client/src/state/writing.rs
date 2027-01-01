@@ -7,7 +7,7 @@ use crate::{
     editor::EditorEvent,
     pane_close::Closing,
     writing::{
-        Command, WritingEvent, document, rules,
+        Command, Failure, WritingEvent, document, rules,
         screenplay::{self, Advance},
     },
 };
@@ -100,6 +100,9 @@ impl State {
                 effects
             }
             WritingEvent::Formatted(file) => self.editors.file_changed(file),
+            WritingEvent::Failed(Failure::Format { file_id }) => {
+                self.editors.format_failed(&file_id)
+            }
             WritingEvent::Structure(structure) => {
                 // The lines are the elements the engine named only if the text it read is the
                 // text now: the revision it settled at, and nothing typed since.

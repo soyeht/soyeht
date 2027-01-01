@@ -205,7 +205,7 @@ impl Workbench {
             .state
             .editors
             .file_of_pane(pane_id)
-            .is_some_and(EditorFile::takes_keys);
+            .is_some_and(|file| file.takes_keys() && !file.is_landing());
         let selected =
             focused && takes_keys && !screenplay && field.read(cx).draft().has_selection();
         let scroll = self.panes.of(pane_id).writing.scroll.clone();

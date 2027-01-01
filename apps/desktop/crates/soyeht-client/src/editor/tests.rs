@@ -722,3 +722,39 @@ fn a_late_conflict_is_ignored_while_a_new_one_still_shows() {
     ));
     assert_eq!(file(&mut state).doc.revision, "2");
 }
+
+#[test]
+fn undo_uses_the_shown_page_revision_when_the_file_moved_on_elsewhere() {
+    let mut state = open(&["one", "two"], 2);
+    state.apply(saved("main", "e1", 2, 2));
+    assert_eq!(
+        sent(&state.editors.replay("e1", false)),
+        [super::EditorCommand::Replay {
+            file_id: "main".into(),
+            base: "1".into(),
+            redo: false,
+        }]
+    );
+
+    // The person's own accepted edit advances the page revision so undo still works.
+    let mut own = open(&["one"], 1);
+    own.editors.insert("e1", "x");
+    answer(&mut own, written("main", "e1", 2, 1));
+    assert_eq!(
+        sent(&own.editors.replay("e1", false)),
+        [super::EditorCommand::Replay {
+            file_id: "main".into(),
+            base: "2".into(),
+            redo: false,
+        }]
+    );
+
+    // Without a page loaded, replay sends nothing and does not stay landing.
+    let mut unread = State::default();
+    unread.apply(Event::Connected(snapshot(
+        vec![pane("e1", "w", "editor")],
+        vec![doc("main", "e1", 1, 1, false)],
+    )));
+    assert!(sent(&unread.editors.replay("e1", false)).is_empty());
+    assert!(!unread.editors.file_of_pane("e1").unwrap().is_landing());
+}

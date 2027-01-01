@@ -305,19 +305,21 @@ fn a_format_waits_for_the_edits_before_it() {
 }
 
 #[test]
-fn typing_after_a_format_was_chosen_drops_it() {
+fn typing_after_a_format_was_chosen_is_refused_while_landing() {
     let mut state = open(&["hello world"]);
     state
         .writing_retype("p1", "hello world!", (12, 12))
         .unwrap();
     bold_first_word(&mut state, "hello world!");
-    // The text moved under the selection: the range chosen on the old text is not used.
-    state
-        .writing_retype("p1", "hello world!!", (13, 13))
-        .unwrap();
-    answer(&mut state, written(2, 1));
-    let rest = answer(&mut state, written(3, 1));
-    assert!(sent_writing(&rest).is_empty());
+    assert!(state.editors.file_of_pane("p1").unwrap().is_landing());
+    assert_eq!(
+        state
+            .writing_retype("p1", "hello world!!", (13, 13))
+            .unwrap_err(),
+        crate::editor::EditorFile::REREADING
+    );
+    let answered = answer(&mut state, written(2, 1));
+    assert_eq!(sent_writing(&answered).len(), 1);
 }
 
 #[test]

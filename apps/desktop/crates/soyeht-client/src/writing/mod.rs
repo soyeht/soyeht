@@ -387,6 +387,7 @@ impl Writings {
                     }
                 }
             }
+            Failure::Format { .. } => {}
         }
     }
 

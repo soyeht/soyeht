@@ -20,6 +20,7 @@ use crate::editor::{
         word_at, word_before,
     },
 };
+use crate::writing::document::changed_part;
 use history::{History, Kind, Snapshot};
 use std::{borrow::Cow, ops::Range};
 
@@ -173,11 +174,18 @@ impl TextInput {
     }
 
     /// Puts `text` in place of everything written as something that happened elsewhere: the
-    /// selection stays where the new text has room for it, and the steps undo and redo walk are
-    /// dropped, since they describe a text that is gone.
+    /// selection stays with the text it was in, or as near as the new text has room for it, and the
+    /// steps undo and redo walk are dropped, since they describe a text that is gone.
     pub fn load(&mut self, text: &str) {
-        let (anchor, head) = (self.anchor, self.head);
-        self.text = normalized(text).into_owned();
+        let text = normalized(text).into_owned();
+        let (start, end_before, end_after) = changed_part(&self.text, &text);
+        let carried = |at: usize| match at {
+            at if at <= start => at,
+            at if at >= end_before => end_after + (at - end_before),
+            at => at.min(end_after),
+        };
+        let (anchor, head) = (carried(self.anchor), carried(self.head));
+        self.text = text;
         self.anchor = self.boundary(anchor);
         self.head = self.boundary(head);
         self.marked = None;

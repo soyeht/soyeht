@@ -552,6 +552,7 @@ impl State {
             }
             EventName::PaneSessionStarted => {
                 let event = serde_json::from_value::<PaneSessionStartedEvent>(params.clone())?;
+                self.clear_sign_in(&event.pane_id);
                 if let Some(agent) = self.agent_session_mut(&event.pane_id) {
                     agent.options = event.options;
                     agent.operation = None;

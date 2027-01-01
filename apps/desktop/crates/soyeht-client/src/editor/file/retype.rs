@@ -13,7 +13,7 @@ use crate::{
     },
     writing::{Command as WritingCommand, document},
 };
-use soyeht_protocol::{TextEdit, TextRange, WritingFormatKind};
+use soyeht_protocol::{FileDocument, TextEdit, TextRange, WritingFormatKind};
 
 impl EditorFile {
     /// Why a text that is not the whole document cannot be edited as a string.
@@ -167,15 +167,47 @@ impl EditorFile {
         if self.is_stalled() {
             return self.not_done();
         }
+        self.send_format(range, kind)
+    }
+
+    pub(super) fn send_format(&mut self, range: TextRange, kind: WritingFormatKind) -> Vec<Effect> {
+        let Some(base) = self.page.as_ref().map(|page| page.revision.clone()) else {
+            self.replaying = false;
+            return Vec::new();
+        };
+        self.replaying = true;
+        self.abandoned = false;
         if self.has_unsent() {
             self.defer(Deferred::Format { range, kind });
             return Vec::new();
         }
         vec![Effect::Send(Command::Writing(WritingCommand::Format {
             file_id: self.doc.file_id.clone(),
-            base: self.doc.revision.clone(),
+            base,
             range,
             kind,
         }))]
+    }
+
+    /// The engine formatted the document: read its page again, holding input until it lands.
+    pub fn formatted(&mut self, doc: FileDocument) -> Vec<Effect> {
+        self.replaying = false;
+        let held = self.waits_for_choice();
+        self.take_newer(doc);
+        if self.has_unsent() {
+            return self.reload_after_change(held);
+        }
+        let mut effects = self.reread();
+        self.carried = true;
+        if held {
+            effects.extend(self.flush());
+        }
+        effects
+    }
+
+    /// A format did not come through: stop waiting for its page so held input can go on.
+    pub fn format_failed(&mut self) -> Vec<Effect> {
+        self.replaying = false;
+        self.release()
     }
 }

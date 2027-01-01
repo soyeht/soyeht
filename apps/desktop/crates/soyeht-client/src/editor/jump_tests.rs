@@ -152,6 +152,29 @@ fn a_jump_that_never_lands_drops_the_keys_that_waited_for_it_and_says_so() {
 }
 
 #[test]
+fn vertical_motion_across_a_page_boundary_keeps_the_column() {
+    let mut state = open_long_file();
+    state.editors.click(
+        "e1",
+        TextPosition {
+            line: 299,
+            column: 1,
+        },
+        false,
+    );
+    let effects = state.editors.motion("e1", Motion::Down, false);
+    let start = read_start(&effects);
+    state.apply(long_page(start, start + 300, 1));
+    assert_eq!(
+        caret(&state),
+        TextPosition {
+            line: 300,
+            column: 1
+        }
+    );
+}
+
+#[test]
 fn a_page_that_arrives_first_does_not_strand_the_jump_when_the_one_waited_for_fails() {
     let mut state = open_long_file();
     // The view asks for a page far down, and then the caret is sent to the end.

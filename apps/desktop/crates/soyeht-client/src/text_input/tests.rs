@@ -441,8 +441,24 @@ fn text_loaded_from_elsewhere_keeps_the_selection_it_has_room_for_and_drops_the_
     assert_eq!(input.caret(), 4);
     assert!(!input.undo());
     input.load("longer text here");
-    assert_eq!(input.caret(), 4);
+    assert_eq!(input.caret(), 16, "the end is the end still");
     assert!(!input.has_selection() && !input.is_composing());
+}
+
+#[test]
+fn a_caret_goes_with_its_text_when_another_is_loaded_around_it() {
+    for (before, at, after, carried) in [
+        ("say hello\nnow", 9, "say **hello**\nnow", 13),
+        ("say hello now", 9, "say **hello** now", 13),
+        ("a title", 7, "# a title", 9),
+        ("one two", 3, "one two three", 3),
+        ("one two", 5, "zero one two", 10),
+    ] {
+        let mut input = typed(before);
+        input.place(at, false);
+        input.load(after);
+        assert_eq!(input.caret(), carried, "{after}");
+    }
 }
 
 #[test]

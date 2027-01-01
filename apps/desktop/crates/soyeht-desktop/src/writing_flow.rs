@@ -71,10 +71,7 @@ impl Workbench {
             ProseEvent::Format(_) if kind == Some(WritingKind::Presentation) => {
                 this.sync_held(&owner, false, cx);
             }
-            ProseEvent::Format(kind) => {
-                this.format_selection(&owner, kind.clone(), cx);
-                this.sync_held(&owner, false, cx);
-            }
+            ProseEvent::Format(kind) => this.format_selection(&owner, kind.clone(), cx),
             ProseEvent::Save => {
                 this.save_pane_file(&owner, cx);
                 this.sync_held(&owner, false, cx);
@@ -361,6 +358,14 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.close_menu(cx);
+        if self
+            .state
+            .editors
+            .file_of_pane(pane_id)
+            .is_some_and(EditorFile::is_landing)
+        {
+            return;
+        }
         let selected = self.field_text(pane_id, cx);
         if let Some((text, selection)) = selected.filter(|_| self.require_connection(cx)) {
             let file = self.state.editors.file_of_pane(pane_id);
@@ -375,6 +380,7 @@ impl Workbench {
                 field.update(cx, |field, cx| field.collapse(cx));
             }
         }
+        self.sync_held(pane_id, true, cx);
         cx.notify();
     }
 

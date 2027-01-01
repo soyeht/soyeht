@@ -128,10 +128,11 @@ impl State {
         self.begin_sign_in(pane_id);
     }
 
-    /// The sign-in choices are gone once the agent restarted on another harness.
+    /// The sign-in choices and failure no longer apply once a session starts or its harness switches.
     pub(crate) fn clear_sign_in(&mut self, pane_id: &str) {
         if let Some(cards) = self.cards_mut(pane_id) {
             cards.auth_methods.clear();
+            cards.sign_in_failure = None;
         }
     }
 

@@ -395,8 +395,10 @@ pub(super) fn listed(state: &mut State, preview: Option<&str>) {
         "paneId": "e1", "fileId": "main", "path": "src/main.rs",
         "preview": preview.is_some(), "previewRevision": preview
     });
-    let tabs = serde_json::from_value(json!({"workspaceId": "w", "tabs": [tab]})).unwrap();
-    state.apply(Event::Editor(EditorEvent::Tabs(tabs)));
+    state.apply(Event::Editor(EditorEvent::Tabs {
+        attempt: None,
+        listed: serde_json::from_value(json!({"workspaceId": "w", "tabs": [tab]})).unwrap(),
+    }));
 }
 
 #[test]

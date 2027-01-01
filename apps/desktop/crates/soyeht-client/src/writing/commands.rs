@@ -77,7 +77,10 @@ impl Command {
             Self::Structure { file_id, .. } => Failure::Structure {
                 file_id: file_id.clone(),
             },
-            Self::Format { .. } | Self::Open { .. } => return None,
+            Self::Format { file_id, .. } => Failure::Format {
+                file_id: file_id.clone(),
+            },
+            Self::Open { .. } => return None,
         };
         Some(Event::Writing(WritingEvent::Failed(failure)))
     }
@@ -199,6 +202,9 @@ pub enum Failure {
     Structure {
         file_id: String,
     },
+    Format {
+        file_id: String,
+    },
 }
 
 /// What the engine told the writing panes, in the order it happened.
@@ -257,6 +263,7 @@ mod tests {
         assert_eq!(params.base_revision, "7");
         assert_eq!(params.kind, WritingFormatKind::Bold);
         assert!(params.value.is_none() && params.image.is_none());
+        assert!(!command.failure_is_shown_in_place() && command.failure().is_some());
     }
 
     #[test]
