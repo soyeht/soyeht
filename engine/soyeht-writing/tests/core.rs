@@ -524,6 +524,31 @@ fn block_formats_handle_empty_blank_trailing_crlf_image_and_dot_prefix() {
         ok(". foo", range(0, 0, 0, 5), K::BulletList, None),
         "- . foo"
     );
+    assert_eq!(
+        ok("Hello\n", range(0, 0, 1, 0), K::NumberedList, None),
+        "1. Hello\n"
+    );
+    assert_eq!(
+        ok("Hello\n", range(0, 0, 1, 0), K::Heading1, None),
+        "# Hello\n"
+    );
+    assert_eq!(
+        ok("Hello\nWorld\n", range(0, 0, 1, 0), K::BulletList, None),
+        "- Hello\nWorld\n"
+    );
+    assert_eq!(
+        ok(
+            "First\n\nSecond\n",
+            range(0, 0, 3, 0),
+            K::NumberedList,
+            None
+        ),
+        "1. First\n\n2. Second\n"
+    );
+    assert_eq!(
+        ok("First\n\nSecond", range(0, 0, 2, 6), K::Quote, None),
+        "> First\n\n> Second"
+    );
 }
 
 #[test]
@@ -565,6 +590,27 @@ fn screenplay_ids_are_stable_and_character_centered_rules_hold() {
             ("Yippee.", ScreenplayElementKind::Dialogue),
             (">THE END<", ScreenplayElementKind::Action),
             ("End.", ScreenplayElementKind::Action),
+        ]
+    );
+    let unicode =
+        parse_screenplay("Она выходит.\nСледом.\n\nÉé:\nNext.\n\nОНА\nДа.\n\nJOSÉ Nº 2\nOi.\n")
+            .unwrap();
+    let unicode_kinds: Vec<_> = unicode
+        .elements
+        .iter()
+        .map(|el| (&el.text[..], el.kind.clone()))
+        .collect();
+    assert_eq!(
+        unicode_kinds,
+        vec![
+            ("Она выходит.", ScreenplayElementKind::Action),
+            ("Следом.", ScreenplayElementKind::Action),
+            ("Éé:", ScreenplayElementKind::Action),
+            ("Next.", ScreenplayElementKind::Action),
+            ("ОНА", ScreenplayElementKind::Character),
+            ("Да.", ScreenplayElementKind::Dialogue),
+            ("JOSÉ Nº 2", ScreenplayElementKind::Character),
+            ("Oi.", ScreenplayElementKind::Dialogue),
         ]
     );
 }

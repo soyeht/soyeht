@@ -178,8 +178,12 @@ fn structure_result(file: &EditorFile, record: &WritingDocumentRecord) -> Result
     .map_err(|_| errors::internal("Writing structure cannot be encoded"))
 }
 
+/// The words, without the marks that stand alone: a `#`, a `-`, a `|`, the `---` of a slide.
 fn word_count(text: &str) -> u32 {
-    u32::try_from(text.split_whitespace().count()).unwrap_or(u32::MAX)
+    let words = text
+        .split_whitespace()
+        .filter(|word| word.contains(char::is_alphanumeric));
+    u32::try_from(words.count()).unwrap_or(u32::MAX)
 }
 
 fn structure(

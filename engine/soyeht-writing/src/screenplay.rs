@@ -139,8 +139,7 @@ fn centered(text: &str) -> bool {
 fn transition(text: &str) -> bool {
     let clean = text.trim_matches('>');
     text.starts_with('>')
-        || (clean == clean.to_ascii_uppercase()
-            && (clean.ends_with(" TO:") || clean.starts_with("FADE ")))
+        || (is_all_caps(clean) && (clean.ends_with(" TO:") || clean.starts_with("FADE ")))
 }
 
 fn character(text: &str, next: Option<&str>) -> bool {
@@ -149,7 +148,7 @@ fn character(text: &str, next: Option<&str>) -> bool {
     !clean.is_empty()
         && clean.len() <= 80
         && clean.chars().any(char::is_alphabetic)
-        && (forced || clean == clean.to_ascii_uppercase())
+        && (forced || is_all_caps(clean))
         && (forced || next.is_some())
         && !clean.ends_with(':')
         && !scene_heading(clean)
@@ -168,14 +167,19 @@ fn colon_character(text: &str, next: Option<&str>) -> bool {
         && !name.is_empty()
         && name.len() <= 80
         && name.chars().any(char::is_alphabetic)
-        && name == name.to_ascii_uppercase()
+        && is_all_caps(name)
         && name
             .chars()
             .all(|value| value.is_alphanumeric() || " .'-".contains(value))
 }
 
 fn shot(text: &str) -> bool {
-    text.len() <= 80 && text == text.to_ascii_uppercase() && text.ends_with(':')
+    text.len() <= 80 && is_all_caps(text) && text.ends_with(':')
+}
+
+/// In every script: a letter with no capital form, as in "Nº", does not count against the line.
+fn is_all_caps(text: &str) -> bool {
+    text == text.to_uppercase()
 }
 
 fn next_nonempty<'a>(lines: &'a [&str], start: usize) -> Option<&'a str> {
