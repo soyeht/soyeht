@@ -69,7 +69,11 @@ pub fn find(text: &str, request: &FindRequest<'_>) -> FindOutcome {
             FindDirection::Previous if start < from => chosen = Some(found),
             _ => {}
         }
-        if start >= window.start && end <= window.end && visible.len() < request.visible_limit {
+        if !window.is_empty()
+            && end > window.start
+            && start < window.end
+            && visible.len() < request.visible_limit
+        {
             visible.push((start, end));
         }
         total += 1;
