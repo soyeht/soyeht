@@ -56,7 +56,9 @@ struct AgentComposer<HarnessControl: View>: View {
 
   private var controls: AgentComposerControls {
     let agent = pane?.agent
-    let usage = client.agentPanes[paneId]?.messages.reversed().lazy.compactMap(\.usage).first
+    let usage = client.agentPanes[paneId].flatMap {
+      AgentComposerControls.latestUsage(in: $0.messages)
+    }
     return AgentComposerControls(
       harnessName: harness?.title ?? "the agent", agent: agent, state: pane?.state, usage: usage,
       hasDraft: !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -199,10 +201,7 @@ struct AgentComposer<HarnessControl: View>: View {
       makeButton(controls.touchAction).background {
         // Of two composers side by side, the one that is typed in.
         if focus.wrappedValue {
-          Button("Send message", action: submitIfReady)
-            .keyboardShortcut(.return, modifiers: .command)
-            .disabled(!controls.canSend)
-            .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+          HardwareSendKey(enabled: controls.canSend, send: submitIfReady)
         }
       }
     #else

@@ -403,19 +403,21 @@ extension AgentConversationView where HarnessControl == EmptyView {
         proxy, pin: $pin,
         content: TranscriptContent(
           revision: view.latestRevision, rows: view.messages.count, open: [subagents, thoughts]),
-        laying: (layout, rows), composerHasKeyboard: promptFocused
+        laying: (layout, rows), composerHasKeyboard: promptFocused,
+        onPersonScroll: cancelRestoration
       )
       // VoiceOver's and a switch's scroll, which no input of the pointer or keyboard tells.
       .accessibilityScrollAction { page(toward: $0, proxy) }
       .onChange(of: sends) { _, _ in
         // The person's message may reach the transcript together with the reply's first rows.
         pin.repin()
+        cancelRestoration()
         proxy.scrollTo(AgentConversationFollow.bottomAnchor, anchor: .bottom)
       }
-      .onChange(of: newestRow) { _, _ in
+      .onChange(of: newestRow) { old, new in
         // What the person sent is shown even from higher up; what the agent adds only to
         // someone who is following it.
-        if view.messages.last?.role == .user { pin.repin() }
+        if old.id != new.id, view.messages.last?.role == .user { pin.repin() }
         guard follow.messagesChanged(isVisible: isVisible, staysAtBottom: pin.isPinned) else {
           return
         }
@@ -464,6 +466,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
 
   private func page(toward edge: Edge, _ proxy: ScrollViewProxy) {
     guard edge == .top || edge == .bottom else { return }
+    cancelRestoration()
     switch AgentTranscriptScroll.page(groupedEntries, from: bottomVisibleId, up: edge == .top) {
     case .bottom:
       pin.repin()
@@ -486,6 +489,13 @@ extension AgentConversationView where HarnessControl == EmptyView {
     }
   }
 
+  /// The person scrolled or sent a message before the view was back in its place: theirs stays.
+  private func cancelRestoration() {
+    guard view.scroll.isRestoring else { return }
+    view.scroll.isRestoring = false
+    recordPlace()
+  }
+
   /// The view is new each time its workspace is shown: go back to where the person left it. On the
   /// Mac the layout puts that row in place in its first pass, and the jumps answer what arrives
   /// meanwhile, a newer page say. A lazy stack estimates the heights of rows not laid out yet, so
@@ -499,6 +509,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
       do { try await Task.sleep(for: .milliseconds(AgentTranscriptScroll.restorePassMs)) } catch {
         return
       }
+      guard view.scroll.isRestoring else { return }
       let rows = groupedEntries.map(\.id)
       view.scroll.forgetRowThatIsGone(rowIds: rows)
       switch view.scroll.restoration(rowIds: rows) {
@@ -515,7 +526,7 @@ extension AgentConversationView where HarnessControl == EmptyView {
     }
     // The view can go away as the last pause ends, which then does not throw. The next view is to
     // find it restoring.
-    guard !Task.isCancelled else { return }
+    guard !Task.isCancelled, view.scroll.isRestoring else { return }
     layout.arrive(layoutRows, isPinned: pin.isPinned)
     view.scroll.isRestoring = false
   }

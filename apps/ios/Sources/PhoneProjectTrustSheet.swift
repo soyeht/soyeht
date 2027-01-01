@@ -69,5 +69,8 @@ extension View {
     sheet(isPresented: client.projectTrustPrompt(selected: selectedWorkspaceId)) {
       PhoneProjectTrustSheet(client: client, selectedWorkspaceId: selectedWorkspaceId)
     }
+    .onChange(of: selectedWorkspaceId) { left, _ in
+      if let left { client.projectTrust.leave(left) }
+    }
   }
 }

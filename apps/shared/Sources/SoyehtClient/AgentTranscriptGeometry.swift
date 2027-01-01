@@ -212,13 +212,14 @@ extension View {
   @ViewBuilder func keepsAtBottom(
     _ proxy: ScrollViewProxy, pin: Binding<AgentTranscriptPin>, content: TranscriptContent,
     laying: (layout: AgentTranscriptLayout, rows: AgentTranscriptRows)? = nil,
-    composerHasKeyboard: Bool = false
+    composerHasKeyboard: Bool = false,
+    onPersonScroll: @escaping @MainActor () -> Void = {}
   ) -> some View {
     if #available(macOS 15, iOS 18, *) {
       modifier(
         TranscriptBottomKeeper(
           proxy: proxy, pin: pin, content: content, laying: laying,
-          composerHasKeyboard: composerHasKeyboard))
+          composerHasKeyboard: composerHasKeyboard, onPersonScroll: onPersonScroll))
     } else {
       self
     }
@@ -256,6 +257,7 @@ private struct TranscriptBottomKeeper: ViewModifier {
   /// What lays out the rows around the viewport, and the rows; none for a transcript that is lazy.
   let laying: (layout: AgentTranscriptLayout, rows: AgentTranscriptRows)?
   let composerHasKeyboard: Bool
+  let onPersonScroll: @MainActor () -> Void
   @State private var byPhase = false
   @State private var memory = TranscriptKeeperMemory()
   /// Counts the reports a person's input kept from being followed, to look again once it is over.
@@ -286,6 +288,7 @@ private struct TranscriptBottomKeeper: ViewModifier {
         follow = next.observe(from: before, to: new, byPerson: true)
       }
       if next != pin { pin = next }
+      if byPerson { onPersonScroll() }
       if let laying {
         laying.layout.report(new, of: laying.rows, isPinned: next.isPinned, byPerson: byPerson)
       }

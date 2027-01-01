@@ -301,9 +301,7 @@ private func notice(
   #expect(client.projectTrustSheet(selected: "a") == nil)
   #expect(client.projectTrust.trust(for: "a") == .trusted)
   // The folder has an answer now: a later workspace over it that is undecided is asked about.
-  client.upsertWorkspace(
-    Workspace(workspaceId: "d", name: "d", path: "/work/one", layout: .object([:])))
-  client.projectTrust.apply(changed(["d"], .undecided))
+  addUndecided("d", to: client)
   #expect(client.projectTrustSheet(selected: "d") == .question(workspaceId: "d"))
 }
 
@@ -527,4 +525,51 @@ private func server(
   #expect(await client.setProjectTrust(workspaceId: "a", to: .restricted))
   #expect(client.projectTrust.requested == nil)
   #expect(client.projectTrustSheet(selected: "a") == nil)
+}
+
+@MainActor private func addUndecided(
+  _ workspaceId: String, path: String = "/work/one", to client: EngineClient
+) {
+  client.upsertWorkspace(
+    Workspace(workspaceId: workspaceId, name: workspaceId, path: path, layout: .object([:])))
+  client.projectTrust.apply(changed([workspaceId], .undecided))
+}
+
+@MainActor @Test func aTrustChangeBeforeAFailedSetDoesNotReopenAFailureSheet() async {
+  let client = undecidedClient(failing: .requestTimeout("project.trust.set"))
+  client.requestStub = { [unowned client] _, _ in
+    client.projectTrust.apply(changed(["a", "b"], .trusted))
+    throw ClientFailure.requestTimeout("project.trust.set")
+  }
+  #expect(await !client.setProjectTrust(workspaceId: "a", to: .trusted))
+  #expect(client.projectTrust.notice == nil)
+  #expect(client.projectTrustSheet(selected: "a") == nil)
+  client.projectTrust.load([entry("a", .trusted), entry("b", .trusted)])
+  #expect(client.projectTrust.notice == nil)
+  addUndecided("d", to: client)
+  #expect(client.projectTrustSheet(selected: "d") == .question(workspaceId: "d"))
+
+  let dropped = undecidedClient(failing: .disconnected)
+  dropped.requestStub = { [unowned dropped] _, _ in
+    dropped.projectTrust.apply(changed(["a"], .trusted))
+    for replica in dropped.replicas { replica.reset() }
+    throw ClientFailure.disconnected
+  }
+  #expect(await !dropped.setProjectTrust(workspaceId: "a", to: .trusted))
+  #expect(dropped.projectTrust.notice == nil)
+  dropped.projectTrust.load([entry("a", .trusted)])
+  #expect(dropped.projectTrust.notice == nil)
+
+  let unrelated = undecidedClient(failing: refusal)
+  unrelated.requestStub = { [unowned unrelated] _, _ in
+    unrelated.projectTrust.apply(changed(["c"], .trusted))
+    for replica in unrelated.replicas { replica.reset() }
+    throw refusal
+  }
+  #expect(await !unrelated.setProjectTrust(workspaceId: "a", to: .trusted))
+  #expect(
+    unrelated.projectTrustSheet(selected: "a")
+      == notice(ClientPolicy.projectTrustRefusedRestricted, reason: refusalWords))
+  unrelated.projectTrust.load([entry("a", .trusted)])
+  #expect(unrelated.projectTrust.notice == nil)
 }

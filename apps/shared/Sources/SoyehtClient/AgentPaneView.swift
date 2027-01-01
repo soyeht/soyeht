@@ -136,7 +136,9 @@ public struct AgentPaneView: Sendable {
       nextTranscriptCursor = page.nextCursor
     } else {
       nextTranscriptCursor = AgentTranscriptWindow.older(
-        nextTranscriptCursor, page.nextCursor, newestHeld: messages.last.flatMap { UInt64($0.seq) })
+        nextTranscriptCursor, page.nextCursor,
+        newestHeld: messages.last.flatMap { UInt64($0.seq) },
+        oldestHeld: messages.first.flatMap { UInt64($0.seq) })
     }
     merge(page.items)
     trimToWindow()

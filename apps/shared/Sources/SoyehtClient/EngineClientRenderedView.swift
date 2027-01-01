@@ -52,7 +52,11 @@ extension EngineClient {
   /// emptied when it was typed.
   @discardableResult
   public func sendRenderedMessage(_ text: String, to paneId: String) -> Bool {
-    guard renderedMessageBlock(paneId, message: text) == nil, RenderedInput.message(text) != nil,
+    if let block = renderedMessageBlock(paneId, message: text) {
+      renderedViews.noteRefusal(paneId, block)
+      return false
+    }
+    guard RenderedInput.message(text) != nil,
       renderedViews.beginMessage(paneId, text: text)
     else { return false }
     Task { @MainActor in await sayRenderedMessage(text, to: paneId) }
@@ -62,6 +66,7 @@ extension EngineClient {
   /// The person changed the field of `paneId` to `draft`: a message that waits is not the one
   /// they see any more.
   public func renderedDraftChanged(_ draft: String, in paneId: String) {
+    renderedViews.noteRefusal(paneId, nil)
     if renderedViews.message(of: paneId)?.text != draft { renderedViews.dropMessage(paneId) }
   }
 
@@ -136,8 +141,13 @@ extension EngineClient {
   /// The harness's own interrupt.
   @discardableResult
   public func interruptRenderedTurn(_ paneId: String) -> Bool {
-    guard renderedInputBlock(paneId) == nil else { return false }
-    return type(Data(ClientPolicy.renderedInputInterrupt.utf8), into: paneId)
+    if let block = renderedInputBlock(paneId) {
+      renderedViews.noteRefusal(paneId, block)
+      return false
+    }
+    guard type(Data(ClientPolicy.renderedInputInterrupt.utf8), into: paneId) else { return false }
+    renderedViews.noteRefusal(paneId, nil)
+    return true
   }
 
   /// Answers the harness's question with the option the person chose (contract 28, section 7). The

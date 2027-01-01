@@ -55,11 +55,17 @@ enum AgentTranscriptWindow {
   /// page reaches the newest message held, so a reload of the newest page does not move it past
   /// messages the replica does not hold. A page that does not reach it (a long disconnect missed
   /// more than a page) takes the page's cursor: the messages between are fetched as earlier ones.
-  static func older(_ held: String?, _ page: String?, newestHeld: UInt64?) -> String? {
+  static func older(
+    _ held: String?, _ page: String?, newestHeld: UInt64?, oldestHeld: UInt64? = nil
+  ) -> String? {
     guard let page else { return nil }
-    guard let held, let heldSeq = UInt64(held), let pageSeq = UInt64(page),
-      let newestHeld, pageSeq <= newestHeld + 1
-    else { return page }
+    guard let pageSeq = UInt64(page), let newestHeld, pageSeq <= newestHeld + 1 else {
+      return page
+    }
+    guard let held else {
+      return oldestHeld.map { $0 < pageSeq } == true ? nil : page
+    }
+    guard let heldSeq = UInt64(held) else { return page }
     return heldSeq <= pageSeq ? held : page
   }
 

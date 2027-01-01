@@ -22,6 +22,7 @@ public final class AgentPromptDrafts {
   struct SentFiles {
     let files: [AgentAttachmentDraft]
     let web: AgentWebAttachmentDraft?
+    var typed: String? = nil
   }
 
   private struct RestoredPrompt {
@@ -74,7 +75,12 @@ public final class AgentPromptDrafts {
   @ObservationIgnored private var left: Set<String> = []
   @ObservationIgnored private var carets: [String: AgentComposerCaret] = [:]
 
-  init() {}
+  /// How long a write that failed, as on a full disk, waits before it is tried again.
+  @ObservationIgnored private let retryDelay: Duration
+
+  init(retryDelay: Duration = .seconds(30)) {
+    self.retryDelay = retryDelay
+  }
 
   /// Reads kept drafts from `directory` and writes later changes there without creating it.
   public func keep(in directory: URL) {
@@ -128,6 +134,7 @@ public final class AgentPromptDrafts {
         writeFailureLogged = true
         ClientDiagnostics.failed("composer_drafts_not_saved", kind: error)
       }
+      scheduleSave(after: retryDelay)
     }
   }
 
@@ -155,7 +162,7 @@ public final class AgentPromptDrafts {
   {
     guard text(for: paneId).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
     restored[paneId] = nil
-    set(removed, for: paneId)
+    set(sent?.typed ?? removed, for: paneId)
     if let sent { restore(sent, to: paneId, client: client) }
   }
 
@@ -269,13 +276,16 @@ public final class AgentPromptDrafts {
       prompt: expanding(text),
       with: SentFiles(
         files: attachments(for: paneId, linkHostFiles: client.sharesHostFiles).take(),
-        web: client.agentWebDrafts.removeValue(forKey: paneId))
+        web: client.agentWebDrafts.removeValue(forKey: paneId),
+        typed: typed)
     )
     Task {
       do {
         let promptId = try await client.deliverPrompt(
           paneId, text: sent.prompt, attachments: sent.with.files, web: sent.with.web)
-        if let promptId { keep(sent.with, with: promptId, in: paneId) }
+        if let promptId, client.panes.contains(where: { $0.paneId == paneId }) {
+          keep(sent.with, with: promptId, in: paneId)
+        }
       } catch {
         finishFlight(flight, for: paneId)
         restore(order: order, typed: typed, sent.with, to: paneId, client: client)
@@ -344,9 +354,9 @@ public final class AgentPromptDrafts {
   private func restore(
     _ sent: SentFiles, after beforeFileIds: Set<UUID> = [], to paneId: String, client: EngineClient
   ) {
+    client.restoreWebAttachmentDraft(sent.web, for: paneId)
     attachments(for: paneId, linkHostFiles: client.sharesHostFiles).restore(
       sent.files, after: beforeFileIds)
-    client.restoreWebAttachmentDraft(sent.web, for: paneId)
   }
 
   func discard(_ paneId: String) {
@@ -373,9 +383,13 @@ public final class AgentPromptDrafts {
   private func noteChanged() {
     guard fileURL != nil, unreadableFile != .untouched else { return }
     dirty = true
+    scheduleSave(after: Self.saveDelay)
+  }
+
+  private func scheduleSave(after delay: Duration) {
     saveTask?.cancel()
     saveTask = Task { [weak self] in
-      do { try await Task.sleep(for: Self.saveDelay) } catch { return }
+      do { try await Task.sleep(for: delay) } catch { return }
       self?.flush()
     }
   }
