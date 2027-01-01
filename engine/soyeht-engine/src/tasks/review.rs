@@ -8,7 +8,7 @@ use super::{
     revision::RevisionSnapshot,
 };
 use crate::{
-    agents::state::State,
+    agents::{methods::queued, state::State},
     core::Core,
     errors::{self, Result},
     model::{RunningPane, StoredPane},
@@ -471,8 +471,12 @@ impl Core {
             resolution.current.current_attempt,
             resolution.review_version
         );
-        let events = resolution.events();
+        let mut events = resolution.events();
         let executor = resolution.executor.clone();
+        if let Some(ex) = &executor {
+            let pane = &ex.saved.pane.pane_id;
+            events.push(queued(pane, &ex.state, self.now_ms(), None)?);
+        }
         let mutation = StorePort::mutate(
             &mut self.store,
             "engine-review",
