@@ -72,7 +72,7 @@ struct PreferencesPanel: View {
         } else {
           HStack(spacing: 0) {
             PreferencesSidebar(
-              engine: machines.engineInView, selection: $section, onClose: onClose)
+              engine: machines.engineInView, selection: sidebarSelection, onClose: onClose)
             Rectangle().fill(MacTheme.well).frame(width: 1)
             preferenceDetail(section)
           }
@@ -138,6 +138,16 @@ struct PreferencesPanel: View {
       }
       .background(MacTheme.face, in: RoundedRectangle(cornerRadius: MacTheme.Radius.control))
     }
+  }
+
+  /// A page chosen in the sidebar is the one open when the window becomes narrow.
+  private var sidebarSelection: Binding<PreferencesNavigationItem> {
+    Binding(
+      get: { section },
+      set: {
+        section = $0
+        compactSection = $0
+      })
   }
 
   private var closeButton: some View {
