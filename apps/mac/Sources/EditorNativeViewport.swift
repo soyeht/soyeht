@@ -634,6 +634,7 @@ struct EditorNativeViewport: NSViewRepresentable {
         let fileId = parent.view.file.fileId
         caret.edited()
         parent.client.enqueueEditorEdits(fileId: fileId, edits: plan.edits)
+        parent.find?.keepCaret()
       }
       EditorTextLayout.apply(
         plan, to: textView, attributes: baseAttributes(wraps: wrapLayout.columns != nil))
