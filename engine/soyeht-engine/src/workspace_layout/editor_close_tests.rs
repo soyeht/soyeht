@@ -44,7 +44,7 @@ fn closing_layout_editor_tab_keeps_editor_area_while_another_editor_tab_is_open(
         json!([{"weight": 2.0, "node": {"paneId": t1, "kind": "terminal"}}, {"weight": 1.0, "node": {"paneId": "e1", "kind": "editor"}}]),
     );
     let updated = core
-        .workspace_after_closing_pane("workspace", "e1")
+        .workspace_after_closing_pane("workspace", "e1", None)
         .unwrap()
         .expect("layout must keep the editor slot");
     let env: WorkspacePaneLayoutEnvelope = serde_json::from_value(updated.layout.clone()).unwrap();
@@ -60,7 +60,7 @@ fn closing_layout_editor_tab_keeps_editor_area_while_another_editor_tab_is_open(
         json!([{"weight": 1.0, "node": {"paneId": t1, "kind": "terminal"}}, {"weight": 1.0, "node": {"paneId": "e1", "kind": "editor"}}, {"weight": 1.0, "node": {"paneId": "e2", "kind": "editor"}}]),
     );
     let pruned = core
-        .workspace_after_closing_pane("workspace", "e1")
+        .workspace_after_closing_pane("workspace", "e1", None)
         .unwrap()
         .unwrap();
     let pruned_env: WorkspacePaneLayoutEnvelope = serde_json::from_value(pruned.layout).unwrap();

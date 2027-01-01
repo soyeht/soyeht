@@ -492,22 +492,7 @@ impl Core {
         saved: &mut StoredPane,
         events: &mut Vec<(String, Value)>,
     ) -> Result<Option<soyeht_protocol::Workspace>> {
-        saved.closed = true;
-        // A closed pane holds no one's size.
-        saved.pane.sized_by = None;
-        let workspace =
-            self.workspace_after_closing_pane(&saved.pane.workspace_id, &saved.pane.pane_id)?;
-        events.push(model::pane_closed(
-            &saved.pane.pane_id,
-            &saved.pane.workspace_id,
-        )?);
-        if let Some(workspace) = &workspace {
-            events.push((
-                event::WORKSPACE_LAYOUT_UPDATED.into(),
-                json!({"workspace":workspace}),
-            ));
-        }
-        Ok(workspace)
+        self.prepare_pane_close_replacing(saved, None, events)
     }
 
     pub fn pane_edit(&mut self, connection: &str, method: &str, params: &Value) -> Result<Value> {

@@ -74,16 +74,19 @@ impl Core {
         &self,
         workspace_id: &str,
         pane_id: &str,
+        replacement: Option<&str>,
     ) -> Result<Option<Workspace>> {
         let mut workspace = workspace_for_action(&self.store, workspace_id, None)?;
-        let is_editor = self
-            .panes
-            .get(pane_id)
-            .is_some_and(|p| p.stored.pane.mode == soyeht_protocol::PaneMode::Editor);
-        let other_editors = if is_editor {
-            self.remaining_editor_panes(workspace_id, &[pane_id])
-        } else {
-            Vec::new()
+        let other_editors = match replacement {
+            Some(id) => vec![id],
+            None if self
+                .panes
+                .get(pane_id)
+                .is_some_and(|p| p.stored.pane.mode == soyeht_protocol::PaneMode::Editor) =>
+            {
+                self.remaining_editor_panes(workspace_id, &[pane_id])
+            }
+            None => Vec::new(),
         };
         let Some(layout) =
             crate::workspace_layout::closing_pane(&workspace.layout, pane_id, &other_editors)
@@ -92,6 +95,33 @@ impl Core {
         };
         workspace.layout = layout;
         Ok(Some(workspace))
+    }
+
+    pub(crate) fn prepare_pane_close_replacing(
+        &self,
+        saved: &mut model::StoredPane,
+        replacement: Option<&str>,
+        events: &mut Vec<(String, Value)>,
+    ) -> Result<Option<Workspace>> {
+        saved.closed = true;
+        // A closed pane holds no one's size.
+        saved.pane.sized_by = None;
+        let workspace = self.workspace_after_closing_pane(
+            &saved.pane.workspace_id,
+            &saved.pane.pane_id,
+            replacement,
+        )?;
+        events.push(model::pane_closed(
+            &saved.pane.pane_id,
+            &saved.pane.workspace_id,
+        )?);
+        if let Some(workspace) = &workspace {
+            events.push((
+                event::WORKSPACE_LAYOUT_UPDATED.into(),
+                json!({"workspace":workspace}),
+            ));
+        }
+        Ok(workspace)
     }
 
     pub fn workspace_request(

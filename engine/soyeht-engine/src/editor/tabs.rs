@@ -94,7 +94,7 @@ impl Core {
         let workspace_id = opening.saved.pane.workspace_id.clone();
         let pane_id = opening.saved.pane.pane_id.clone();
         let replaced = if opening.preview {
-            self.replaceable_preview(&workspace_id, &opening.file.relative_path)?
+            self.replaceable_preview(&workspace_id, &pane_id, &opening.file.relative_path)?
         } else {
             None
         };
@@ -170,6 +170,7 @@ impl Core {
     fn replaceable_preview(
         &self,
         workspace_id: &str,
+        replacement_pane_id: &str,
         opening_path: &str,
     ) -> Result<Option<ReplacedPreview>> {
         let rows = self
@@ -191,7 +192,8 @@ impl Core {
         };
         let mut saved = running.stored.clone();
         let mut events = Vec::new();
-        let layout = self.prepare_pane_close(&mut saved, &mut events)?;
+        let layout =
+            self.prepare_pane_close_replacing(&mut saved, Some(replacement_pane_id), &mut events)?;
         Ok(Some(ReplacedPreview {
             saved,
             index,
@@ -304,4 +306,80 @@ fn tabs_value(workspace_id: &str, rows: &[EditorTabRow]) -> StoreResult<Value> {
 
 fn tabs_result(workspace_id: &str, rows: &[EditorTabRow]) -> Result<Value> {
     tabs_value(workspace_id, rows).map_err(errors::storage)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::test_fixture::EditorFixture;
+    use super::*;
+    use crate::workspace_layout::{CURRENT_VERSION, validate};
+    use serde_json::json;
+    use soyeht_protocol::{PaneMode, WorkspacePaneLayoutEnvelope};
+
+    #[tokio::test]
+    async fn replacing_sole_preview_tab_keeps_editor_slot_position_and_weight() {
+        let mut fixture = EditorFixture::new(&[("a.rs", "a\n"), ("b.rs", "b\n")]).await;
+        let ws = fixture.workspace_id.clone();
+        let terminal = StoredPane {
+            pane: crate::test_panes::pane("t1", &ws, PaneMode::Terminal, "/tmp"),
+            closed: false,
+            instance_key: "t1".into(),
+            instance_id: None,
+            supervisor_id: None,
+            sequence_base: 0,
+        };
+        fixture.core.panes.insert(
+            "t1".into(),
+            RunningPane {
+                stored: terminal,
+                screen: Screen::closed(),
+            },
+        );
+        let layout_for = |editor_id: &str| {
+            json!({
+                "version": CURRENT_VERSION,
+                "mode": "custom",
+                "tree": {
+                    "axis": "horizontal",
+                    "children": [
+                        {"weight": 3.0, "node": {"paneId": editor_id, "kind": "editor"}},
+                        {"weight": 1.0, "node": {"paneId": "t1", "kind": "terminal"}}
+                    ]
+                }
+            })
+        };
+        let first = fixture.open("a.rs", true);
+        let e1 = first["pane"]["paneId"].as_str().unwrap().to_owned();
+        fixture.call(
+            "workspace.layout.set",
+            json!({"workspaceId": ws, "layout": layout_for(&e1), "idempotencyKey": "set-layout"}),
+        );
+        fixture.call("events.subscribe", json!({"since": "0"}));
+
+        let second = fixture.open("b.rs", true);
+        let e2 = second["pane"]["paneId"].as_str().unwrap().to_owned();
+        let stored = fixture.core.store.workspace(&ws).unwrap().unwrap();
+        let expected_layout = layout_for(&e2);
+        assert_eq!(stored.layout, expected_layout);
+        let env: WorkspacePaneLayoutEnvelope = serde_json::from_value(stored.layout).unwrap();
+        let open_panes: Vec<_> = fixture
+            .core
+            .panes
+            .values()
+            .filter(|pane| !pane.stored.closed)
+            .map(|pane| pane.stored.pane.clone())
+            .collect();
+        assert_eq!(validate(&ws, &env, open_panes), Ok(()));
+
+        let events = fixture.notifications().await;
+        let layout_event = events
+            .iter()
+            .rev()
+            .find(|event| event["method"] == event::WORKSPACE_LAYOUT_UPDATED)
+            .expect("expected workspace.layout_updated event");
+        assert_eq!(
+            layout_event["params"]["workspace"]["layout"],
+            expected_layout
+        );
+    }
 }
