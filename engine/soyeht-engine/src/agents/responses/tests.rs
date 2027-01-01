@@ -338,3 +338,74 @@ fn a_new_session_is_asked_for_the_lost_ones_model_and_effort_when_it_offers_them
         "what the person asked last wins"
     );
 }
+
+#[test]
+fn session_load_disconnects_unfinished_replayed_subagents() {
+    use crate::agents::subagents::{self, Scope, Spawn};
+    use crate::test_panes::{core_with_workspace, insert_agent_pane};
+    use soyeht_acp::subagents::Spawned;
+    use soyeht_protocol::SubagentStatus;
+
+    let (mut core, directory) = core_with_workspace("w");
+    insert_agent_pane(&mut core, &directory, "p", "w");
+    let mut saved = core.pane("p").unwrap().stored.clone();
+    let mut state = offering(json!([]));
+    state.session_id = Some("s1".into());
+    state.phase = Phase::Loading;
+
+    let mut spawn_changes = Changes {
+        replay_messages: true,
+        ..Changes::default()
+    };
+    let spawned = Spawned {
+        session_id: "replayed-child".into(),
+        name: "Helper".into(),
+        task: "Check".into(),
+    };
+    let spawn = Spawn {
+        owner: Scope::Parent,
+        timestamp: None,
+    };
+    subagents::spawned(
+        &core.store,
+        "p",
+        saved.pane.generation,
+        &mut state,
+        spawned,
+        spawn,
+        &mut spawn_changes,
+    )
+    .unwrap();
+    core.commit_agent(saved.clone(), state.clone(), spawn_changes, None, json!({}))
+        .unwrap();
+    assert!(subagents::any_running(&state));
+
+    let mut load_changes = Changes::default();
+    session_opened(
+        &core.store,
+        &mut state,
+        &mut saved,
+        &Purpose::Load,
+        &mut load_changes,
+        &json!({}),
+    )
+    .unwrap();
+    assert!(!subagents::any_running(&state));
+    core.commit_agent(saved, state, load_changes, None, json!({}))
+        .unwrap();
+    let items = core.store.agent_transcript("p", None, 20).unwrap().items;
+    let row = items
+        .iter()
+        .find(|item| {
+            item.subagent
+                .as_ref()
+                .is_some_and(|r| r.subagent_id == "replayed-child")
+        })
+        .expect("replayed subagent row");
+    assert!(row.complete);
+    assert_eq!(
+        row.subagent.as_ref().unwrap().status,
+        SubagentStatus::Disconnected
+    );
+    crate::test_paths::remove_after(core, directory);
+}

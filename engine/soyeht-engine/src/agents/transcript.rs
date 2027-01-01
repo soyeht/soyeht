@@ -5,6 +5,7 @@ use crate::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use soyeht_acp::subagents::Outcome;
 use soyeht_protocol::{
     PromptAttachment, PromptItem, TranscriptKind, TranscriptMessage, TranscriptRole, event, limits,
 };
@@ -417,6 +418,50 @@ pub fn complete_at_gap(
     })
 }
 
+/// Closes what a subagent that ended left open. As at a gap, a pending cancel keeps its tool calls
+/// for the turn's end.
+pub(crate) fn complete_subagent(
+    store: &impl StorePort,
+    pane: &str,
+    state: &mut State,
+    subagent: &str,
+    outcome: Outcome,
+    changes: &mut Changes,
+) -> Result<()> {
+    let mut kinds = vec!["message", "thought"];
+    if state.cancel_at_ms.is_none() {
+        kinds.push("tool");
+    }
+    let selected = opened_by(&kinds, Some(subagent));
+    // A late report of a tool call still finds its row, until the turn ends. None comes from a
+    // subagent whose session is gone.
+    let tools: Vec<_> = state
+        .open_messages
+        .iter()
+        .filter(|(key, _)| outcome != Outcome::Disconnected && selected(key))
+        .filter(|(key, _)| open_key_kind(key) == "tool")
+        .map(|(key, seq)| (key.clone(), *seq))
+        .collect();
+    let cancelled = outcome == Outcome::Cancelled;
+    complete_where(store, pane, state, changes, cancelled, selected)?;
+    state.open_messages.extend(tools);
+    Ok(())
+}
+
+/// Selects the open items of these kinds that one speaker, the parent or a subagent, began.
+fn opened_by(kinds: &[&str], subagent: Option<&str>) -> impl Fn(&str) -> bool {
+    let bases: Vec<_> = kinds
+        .iter()
+        .map(|kind| open_key(kind, subagent, None))
+        .collect();
+    move |key| {
+        bases.iter().any(|base| {
+            key.strip_prefix(base.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
+        })
+    }
+}
+
 /// Ends the streamed text of one speaker, the parent or a subagent, so text it
 /// writes after a subagent row starts below that row.
 pub fn end_text(
@@ -426,13 +471,8 @@ pub fn end_text(
     subagent: Option<&str>,
     changes: &mut Changes,
 ) -> Result<()> {
-    let bases = ["message", "thought"].map(|kind| open_key(kind, subagent, None));
-    complete_where(store, pane, state, changes, false, |key| {
-        bases.iter().any(|base| {
-            key.strip_prefix(base.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
-        })
-    })
+    let selected = opened_by(&["message", "thought"], subagent);
+    complete_where(store, pane, state, changes, false, selected)
 }
 
 fn complete_where(

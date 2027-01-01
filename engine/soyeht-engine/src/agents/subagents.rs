@@ -253,6 +253,7 @@ pub(crate) fn finished(
         .flatten()
         .map(|message| preview(&message.text))
         .filter(|summary| !summary.is_empty());
+    transcript::complete_subagent(store, pane, state, session, outcome, changes)?;
     change_row(store, pane, state, session, changes, |run| {
         run.status = status(outcome);
         run.finished_at = timestamp.map(Into::into);
@@ -458,5 +459,124 @@ mod tests {
         assert!(state.folded_waits.iter().any(|key| key.ends_with(&id)));
         forget_all(&mut state);
         assert!(state.subagents.is_empty() && state.folded_waits.is_empty());
+    }
+
+    #[test]
+    fn finishing_a_subagent_closes_only_its_own_open_messages_and_tool_calls() {
+        use crate::agents::{state::Phase, updates};
+        use crate::core::Core;
+        use crate::test_panes::{core_with_workspace, insert_agent_pane};
+        use serde_json::Value;
+
+        let (mut core, directory) = core_with_workspace("w");
+        insert_agent_pane(&mut core, &directory, "p", "w");
+        let saved = core.pane("p").unwrap().stored.clone();
+        let generation = saved.pane.generation;
+        let mut state = core.agent_state("p").unwrap();
+        state.session_id = Some("parent".into());
+        state.phase = Phase::Ready;
+        let commit = |core: &mut Core, state: &State, changes| {
+            core.commit_agent(saved.clone(), state.clone(), changes, None, json!({}))
+                .unwrap();
+        };
+        let tell = |core: &Core,
+                    state: &mut State,
+                    session: &str,
+                    update: Value,
+                    changes: &mut Changes| {
+            let message = json!({"sessionId": session, "update": update});
+            updates::update(
+                &core.store,
+                "p",
+                generation,
+                state,
+                &message,
+                "now",
+                changes,
+            )
+            .unwrap();
+        };
+        // Whose rows are still open, and how each one's tool call stands.
+        let rows = |core: &Core| {
+            let items = core.store.agent_transcript("p", None, 40).unwrap().items;
+            let said = items.into_iter().filter(|item| item.subagent.is_none());
+            said.map(|item| {
+                let tool = item.tool.map(|tool| (tool.title, tool.status));
+                (item.subagent_id, item.complete, tool)
+            })
+            .collect::<Vec<_>>()
+        };
+        let of = |id: Option<&str>, complete, status: ToolStatus| {
+            let id = id.map(str::to_owned);
+            [
+                (id.clone(), complete, None),
+                (id, complete, Some(("run".to_owned(), status))),
+            ]
+        };
+
+        let mut changes = Changes::default();
+        for id in ["child-a", "child-b"] {
+            let child = Spawned {
+                session_id: id.into(),
+                name: id.into(),
+                task: "work".into(),
+            };
+            let spawn = Spawn {
+                owner: Scope::Parent,
+                timestamp: Some("now"),
+            };
+            let store = &core.store;
+            spawned(
+                store,
+                "p",
+                generation,
+                &mut state,
+                child,
+                spawn,
+                &mut changes,
+            )
+            .unwrap();
+        }
+        for session in ["parent", "child-a", "child-b"] {
+            let text = json!({"sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "hi"}});
+            tell(&core, &mut state, session, text, &mut changes);
+            let call = json!({"sessionUpdate": "tool_call", "toolCallId": "call-1",
+                "title": "run", "status": "in_progress"});
+            tell(&core, &mut state, session, call, &mut changes);
+        }
+        commit(&mut core, &state, changes);
+
+        for (id, outcome) in [
+            ("child-a", Outcome::Cancelled),
+            ("child-b", Outcome::Failed),
+        ] {
+            let mut changes = Changes::default();
+            finished(
+                &core.store,
+                "p",
+                &mut state,
+                id,
+                outcome,
+                None,
+                &mut changes,
+            )
+            .unwrap();
+            commit(&mut core, &state, changes);
+        }
+        let parent = of(None, false, ToolStatus::InProgress);
+        let a = of(Some("child-a"), true, ToolStatus::Cancelled);
+        let b = of(Some("child-b"), true, ToolStatus::InProgress);
+        assert_eq!(rows(&core), [&parent[..], &a, &b].concat());
+
+        // A late report finds its row.
+        let mut changes = Changes::default();
+        let late = json!({"sessionUpdate": "tool_call_update", "toolCallId": "call-1",
+            "status": "failed"});
+        tell(&core, &mut state, "child-b", late, &mut changes);
+        commit(&mut core, &state, changes);
+        let b = of(Some("child-b"), true, ToolStatus::Failed);
+        assert_eq!(rows(&core), [&parent[..], &a, &b].concat());
+        crate::test_paths::remove_after(core, directory);
     }
 }

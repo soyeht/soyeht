@@ -10,6 +10,7 @@ use crate::{
         preparation::prepare_harness,
         registry::{self, PreparedHarness},
         state::State,
+        subagents,
     },
     core::Core,
     dispatch::Outcome,
@@ -262,6 +263,7 @@ impl Core {
         let saved = prepared.0.clone();
         let state = prepared.1.clone();
         let reserved_pane = pane_id.clone();
+        let created = model::pane_created(&saved.pane)?;
         let mutation = self.mutate(connection, method::TASK_DISPATCH, raw, move |change| {
             persist_new_pane(change, &saved, Some(&state))?;
             let task = change.reserve_task(
@@ -284,7 +286,7 @@ impl Core {
             )?;
             Ok((
                 json!({"task":task,"paneId":reserved_pane,"attempt":task.current_attempt,"resumed":false}),
-                vec![events::updated(&task), events::phrase_changed(&task)],
+                vec![created, events::updated(&task), events::phrase_changed(&task)],
             ))
         })?;
         if !mutation.repeated {
@@ -628,6 +630,7 @@ impl Core {
         };
         let (launch, digest) = harness.of(id)?;
         crate::agents::adapter_consent::require(&self.store, &launch, None)?;
+        let disconnecting = subagents::any_running(&old_state).then(|| old_state.clone());
         let state = old_state.restart_for_task(launch, digest, &preset)?;
         if state.queue_is_full() {
             // The task's prompt opens the session: the messages that wait run in the old one first.
@@ -636,6 +639,11 @@ impl Core {
         let old_instance = existing.stored.instance_id.clone();
         let old_supervisor = existing.stored.supervisor_id.clone();
         let mut saved = existing.stored.clone();
+        if let Some(mut disconnecting) = disconnecting {
+            let mut disconnect = Changes::default();
+            subagents::disconnect_all(&self.store, pane_id, &mut disconnecting, &mut disconnect)?;
+            self.commit_agent(saved.clone(), disconnecting, disconnect, None, json!({}))?;
+        }
         saved.pane.cwd = cwd.into();
         saved.pane.name = task.title.clone();
         saved.pane.state = PaneState::Starting;

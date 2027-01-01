@@ -453,3 +453,68 @@ fn reserving_an_unowned_in_review_task_clears_review_badge() {
     assert_eq!(stored.review_badge, None);
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn restarting_a_task_pane_disconnects_running_subagents() {
+    use crate::agents::subagents::{self, Scope, Spawn};
+    use soyeht_acp::subagents::Spawned;
+    use soyeht_protocol::SubagentStatus;
+
+    let (mut core, directory) = core_with_dispatch_waiting_for_a_link();
+    retry::install_harness(&directory);
+    let mut saved = core.pane("pane-1").unwrap().stored.clone();
+    saved.pane.state = PaneState::Idle;
+    saved.instance_id = Some("prior-instance".into());
+    saved.supervisor_id = Some("answering".into());
+    let mut state = core.agent_state("pane-1").unwrap();
+    state.session_id = Some("prior-session".into());
+    state.phase = crate::agents::state::Phase::Ready;
+    let mut changes = Changes::default();
+    subagents::spawned(
+        &core.store,
+        "pane-1",
+        saved.pane.generation,
+        &mut state,
+        Spawned {
+            session_id: "child-1".into(),
+            name: "Explore".into(),
+            task: "Look".into(),
+        },
+        Spawn {
+            owner: Scope::Parent,
+            timestamp: Some("now"),
+        },
+        &mut changes,
+    )
+    .unwrap();
+    core.commit_agent(saved, state, changes, None, json!({}))
+        .unwrap();
+    assert!(subagents::any_running(&core.agent_state("pane-1").unwrap()));
+    link_starting_supervisor(&mut core);
+
+    core.advance_task_dispatches().unwrap();
+
+    assert_eq!(stage(&core, "A-1"), "prompt_accepted");
+    assert!(!subagents::any_running(
+        &core.agent_state("pane-1").unwrap()
+    ));
+    let items = core
+        .store
+        .agent_transcript("pane-1", None, 20)
+        .unwrap()
+        .items;
+    let row = items
+        .iter()
+        .find(|item| {
+            item.subagent
+                .as_ref()
+                .is_some_and(|run| run.subagent_id == "child-1")
+        })
+        .expect("subagent row");
+    assert!(row.complete);
+    assert_eq!(
+        row.subagent.as_ref().unwrap().status,
+        SubagentStatus::Disconnected
+    );
+    crate::test_paths::remove_after(core, directory);
+}
