@@ -114,21 +114,24 @@ fn next_and_previous_step_through_every_match_and_wrap() {
 
 #[test]
 fn visible_matches_stay_inside_the_window_and_the_limit() {
+    let in_window = |text, matcher, window, visible_limit| {
+        find(
+            text,
+            &FindRequest {
+                matcher,
+                from: position(0, 0),
+                direction: FindDirection::Next,
+                window,
+                visible_limit,
+            },
+        )
+    };
     let text = (0..10)
         .map(|line| format!("x{line} x"))
         .collect::<Vec<_>>()
         .join("\n");
     let needle = matcher("x", true, false, false);
-    let outcome = find(
-        &text,
-        &FindRequest {
-            matcher: &needle,
-            from: position(0, 0),
-            direction: FindDirection::Next,
-            window: 4..6,
-            visible_limit: 3,
-        },
-    );
+    let outcome = in_window(&text, &needle, 4..6, 3);
     assert_eq!(outcome.total, 20);
     assert_eq!(
         outcome.visible,
@@ -138,6 +141,15 @@ fn visible_matches_stay_inside_the_window_and_the_limit() {
             range((5, 0), (5, 1))
         ]
     );
+
+    let spanning = "head\nfoo\nbar\ntail";
+    let multi = matcher(r"foo\nbar", true, false, true);
+    let expected = vec![range((1, 0), (2, 3))];
+    assert_eq!(in_window(spanning, &multi, 0..2, 10).visible, expected);
+    assert_eq!(in_window(spanning, &multi, 2..4, 10).visible, expected);
+    assert!(in_window(spanning, &multi, 0..1, 10).visible.is_empty());
+    assert!(in_window(spanning, &multi, 3..4, 10).visible.is_empty());
+    assert!(in_window(spanning, &multi, 2..2, 10).visible.is_empty());
 }
 
 #[test]
