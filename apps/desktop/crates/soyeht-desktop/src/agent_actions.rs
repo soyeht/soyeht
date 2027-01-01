@@ -9,11 +9,7 @@ use crate::{
 };
 use gpui::{ClipboardItem, Context, Entity};
 use soyeht_client::{
-    Command, Connection,
-    agent::TAIL,
-    cards::elicitation,
-    composer::{Submission, returned_text},
-    race,
+    Command, Connection, agent::TAIL, cards::elicitation, composer::Submission, race,
 };
 use std::time::Instant;
 
@@ -310,7 +306,7 @@ impl Workbench {
         for prompt in returned {
             let field = self.composer_field(&prompt.pane_id, cx);
             let newer = field.read(cx).draft().text().to_owned();
-            let text = returned_text(&prompt.typed, &newer);
+            let text = self.state.restored(&prompt, &newer);
             field.update(cx, |field, cx| field.replace(&text, cx));
             if let Some(kept) = self.drafts_in_view() {
                 kept.returned(&prompt.pane_id, &prompt.typed, &text, Instant::now());
