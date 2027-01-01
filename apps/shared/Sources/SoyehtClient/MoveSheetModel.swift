@@ -204,6 +204,9 @@ public final class MoveSheetModel {
     return ends.reaches ? nil : sheet.releaseQuestion(ends)
   }
 
+  /// The question left the screen: the next "Release it here anyway" asks again.
+  func forgetRelease() { asksRelease = false }
+
   /// Opens on the question of a release: the record's "Release it here anyway". Nothing is sent.
   func askRelease() {
     sheet.apply(.ended(index: sheet.chosen ?? 0, .paused(.nowhere)))

@@ -256,9 +256,10 @@ public struct QuestionAnswering: Equatable, Sendable {
 
   public init() {}
 
-  /// Whether this press answers. Until `end`, no other does.
-  public mutating func begin() -> Bool {
-    if isGiving { return false }
+  /// Whether this press answers. Until `end`, no other does; a question that is already going away
+  /// (`!asking`) or a held key (`repeatedKey`) gives nothing.
+  public mutating func begin(asking: Bool = true, repeatedKey: Bool = false) -> Bool {
+    if !asking || repeatedKey || isGiving { return false }
     isGiving = true
     return true
   }

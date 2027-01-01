@@ -195,6 +195,8 @@ func theKeyboardNeverStartsOnAnAnswerThatLosesSomething(question: QuestionPresen
 
 @Test func aSecondPressWhileAnAnswerIsAppliedGivesNothing() {
   var answering = QuestionAnswering()
+  #expect(!answering.begin(asking: false) && !answering.isGiving)
+  #expect(!answering.begin(repeatedKey: true) && !answering.isGiving)
   // `#expect` takes its value unchanged, so each press is made before it is judged.
   let first = answering.begin()
   let second = answering.begin()

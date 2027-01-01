@@ -81,7 +81,9 @@ private struct QuestionSheet: View {
   }
 
   private func give(_ choice: QuestionPresentation.Answer) {
-    guard !NSEvent.currentIsRepeatedReturn, answering.begin() else { return }
+    guard answering.begin(asking: asking, repeatedKey: NSEvent.currentIsRepeatedKey) else {
+      return
+    }
     Task {
       await answer(choice)
       answering.end()
