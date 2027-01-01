@@ -174,7 +174,11 @@ pub struct Conversation {
     spoken: Vec<Spoken>,
     /// The words the person stopped as they waited. Their turn may begin before the engine
     /// is asked to take them out, which then takes nothing: it is cancelled when it is seen to run.
-    stopping: Option<Spoken>,
+    stopping: Vec<Spoken>,
+    /// A turn ended while other words still waited: the wait for a reply is over once none do.
+    /// Words wait while the engine has not answered for them or has them in its queue; those it
+    /// took and no longer queues are not waited for, as their turn may have passed unseen.
+    reply_over: bool,
     face: Face,
 }
 
@@ -207,7 +211,8 @@ impl Conversation {
             notice_help: None,
             refusal: None,
             spoken: Vec::new(),
-            stopping: None,
+            stopping: Vec::new(),
+            reply_over: false,
             face: Face::Idle,
         }
     }
@@ -292,8 +297,9 @@ impl Conversation {
     /// The request to take the prompt `prompt` out of the queue failed. The person saw it and sees
     /// the words wait: their turn is not cancelled later, and the next stop asks again.
     pub fn removal_failed(&mut self, prompt: &str) {
-        let asked = |turn: &mut Spoken| turn.prompt.as_deref() == Some(prompt);
-        if let Some(turn) = self.stopping.take_if(asked) {
+        let asked = |turn: &Spoken| turn.prompt.as_deref() == Some(prompt);
+        if let Some(index) = self.stopping.iter().position(asked) {
+            let turn = self.stopping.remove(index);
             self.spoken.insert(0, turn);
         }
     }
@@ -307,6 +313,7 @@ impl Conversation {
         };
         self.spoken.remove(sent);
         self.refusal = Some("The engine did not take what you said.".to_owned());
+        self.reply_over = false;
         if let Some(voice) = &mut self.voice {
             voice.reply_ended();
         }
@@ -335,12 +342,8 @@ impl Conversation {
         if let Some(voice) = &mut self.voice {
             voice.stop();
         }
-        self.voice = None;
         self.mode = wanted;
-        self.started = false;
-        self.ran_once = false;
-        self.active_config = None;
-        self.reread_waiting = false;
+        self.clear_session();
         self.settle()
     }
 
@@ -369,10 +372,17 @@ impl Conversation {
         self.start_loop(&look, &mut steps);
         self.sync_awaiting_answer(&look);
         self.take_from_loop(&look, &mut steps);
-        let runs = |turn: &mut Spoken| turn.prompt.as_deref() == look.active_prompt;
-        if self.stopping.take_if(runs).is_some() && !steps.contains(&Step::Cancel) {
-            self.gate.cancel(look.messages, look.active_prompt);
-            steps.push(Step::Cancel);
+        if let Some(active) = look.active_prompt
+            && let Some(index) = self
+                .stopping
+                .iter()
+                .position(|turn| turn.prompt.as_deref() == Some(active))
+        {
+            self.stopping.remove(index);
+            if !steps.contains(&Step::Cancel) {
+                self.gate.cancel(look.messages, look.active_prompt);
+                steps.push(Step::Cancel);
+            }
         }
         self.watch_loop(&mut steps);
         let fed_reply = self.feed_replies(&look);
@@ -385,10 +395,15 @@ impl Conversation {
         if self.prompt.as_deref() != look.active_prompt {
             self.prompt = look.active_prompt.map(str::to_owned);
         }
-        if ((self.working && !busy) || reread_done)
+        let ended = self.reply_over || self.working || reread_done;
+        self.reply_over = self.voice.is_some() && !busy && ended;
+        if self.reply_over
+            && !look.queued_prompts
+            && self.spoken.iter().all(|turn| turn.prompt.is_some())
             && let Some(voice) = &mut self.voice
         {
             voice.reply_ended();
+            self.reply_over = false;
         }
         self.working = busy;
         self.maybe_restart(&look, fed_reply, &mut steps);
@@ -598,7 +613,7 @@ impl Conversation {
         let Some(prompt) = last.prompt.clone().filter(|id| !began(id)) else {
             return Some(Step::Cancel);
         };
-        self.stopping = Some(last);
+        self.stopping.push(last);
         Some(Step::Remove(prompt))
     }
 
@@ -638,11 +653,18 @@ impl Conversation {
             Mode::Off => {}
         }
         self.mode = Mode::Off;
+        self.clear_session();
+    }
+
+    fn clear_session(&mut self) {
+        self.voice = None;
         self.started = false;
         self.ran_once = false;
         self.active_config = None;
         self.reread_waiting = false;
-        self.voice = None;
+        self.reply_over = false;
+        self.spoken.clear();
+        self.stopping.clear();
     }
 
     fn face_of(&self, agent_working: bool) -> Face {
