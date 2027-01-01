@@ -484,19 +484,23 @@ impl Core {
         registry: Registry,
     ) -> Result<()> {
         self.ptyd = Some(supervisor);
-        let result = self.reconcile_registry(registry);
-        if result.is_err() {
+        if let Err(error) = self.reconcile_registry(registry) {
             self.ptyd = None;
-        } else {
-            self.watch.link_made();
-            let generation = errors::invariant(
-                self.ptyd.as_ref(),
-                "Supervisor disappeared after registry reconciliation",
-            )?
-            .supervisor_generation();
-            self.system_event(event::PTYD_RECONNECTED, json!({"generation":generation}))?;
+            return Err(error);
         }
-        result
+        let generation = errors::invariant(
+            self.ptyd.as_ref(),
+            "Supervisor disappeared after registry reconciliation",
+        )?
+        .supervisor_generation();
+        if let Err(error) =
+            self.system_event(event::PTYD_RECONNECTED, json!({"generation":generation}))
+        {
+            self.ptyd = None;
+            return Err(error);
+        }
+        self.watch.link_made();
+        Ok(())
     }
 
     fn reconcile_registry(&mut self, registry: Registry) -> Result<()> {

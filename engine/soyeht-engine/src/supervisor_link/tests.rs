@@ -579,3 +579,18 @@ fn a_lost_managed_terminal_harness_clears_process_and_harness_and_is_not_reconci
     );
     crate::test_paths::remove_after(core, directory);
 }
+
+#[test]
+fn adopt_registry_does_not_arm_watch_when_reconciliation_loses_the_link() {
+    let (mut core, directory, _id, _calls) = core_with_unstarted_pane(vec![
+        Ok(Response::InputReceipts(Vec::new())),
+        Ok(Response::Instances(Vec::new())),
+    ]);
+    let supervisor = core.ptyd.take().unwrap();
+    let registry = Registry::read(&supervisor).unwrap();
+
+    assert!(core.adopt_registry(supervisor, registry).is_err());
+    assert!(core.ptyd.is_none());
+    assert_eq!(core.watch.next_due(false), None);
+    crate::test_paths::remove_after(core, directory);
+}
