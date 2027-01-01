@@ -71,12 +71,11 @@ fn setup_state(
             }),
         );
     }
-    // What the notice is for: a package nobody started yet. A program of the same name on the
-    // `PATH` does not end it (the runner still fetches the package), and for an unacknowledged
-    // package neither does `launch_failed`; for a locked adapter a recorded failure is shown.
-    let ran = recorded.is_some_and(|value| value.reason != Some(HarnessSetupReason::LaunchFailed));
-    if (download == Download::Unacknowledged && !ran)
-        || (download == Download::Locked && recorded.is_none())
+    // What the notice is for: a package nobody acknowledged, or a locked one nobody started yet.
+    // A program of the same name on the `PATH` does not end it (the runner still fetches the
+    // package), and neither does what an earlier version left recorded (ADR 0143); for a locked
+    // adapter a recorded failure is shown.
+    if download == Download::Unacknowledged || (download == Download::Locked && recorded.is_none())
     {
         return (
             HarnessSetupState::NotChecked,
@@ -662,8 +661,8 @@ mod status_tests {
                 None
             ),
             (
-                HarnessSetupState::SignIn,
-                Some(HarnessSetupReason::AuthenticationRequired)
+                HarnessSetupState::NotChecked,
+                Some(HarnessSetupReason::RegistryPackageUnverified)
             )
         );
     }
