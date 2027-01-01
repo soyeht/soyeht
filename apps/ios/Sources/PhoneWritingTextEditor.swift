@@ -12,7 +12,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
   let onEditingActivity: () -> Void
   let onSelectionActivity: (Bool) -> Void
   let onScrollActivity: () -> Void
-  let onFormat: (WritingFormatKind, SoyehtProtocol.TextRange) -> Void
+  let onFormat: (WritingFormatKind, SoyehtProtocol.TextRange, String) -> Void
   let onDestination: (WritingFormatKind, SoyehtProtocol.TextRange, String) -> Void
 
   func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -202,7 +202,9 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
     ) -> UIMenuElement? {
       let title = chromeAction.title()
       if let kind = chromeAction.directFormat {
-        return action(title, image: chromeAction.systemImage, kind: kind, range: range)
+        return action(
+          title, image: chromeAction.systemImage, kind: kind, range: range,
+          selectedText: selectedText)
       }
       if let kind = chromeAction.destinationFormat {
         return destinationAction(
@@ -213,17 +215,17 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
       return UIMenu(
         title: title, image: UIImage(systemName: chromeAction.systemImage),
         children: chromeAction.formatChoices.map {
-          action($0.title, kind: $0.kind, range: range)
+          action($0.title, kind: $0.kind, range: range, selectedText: selectedText)
         })
     }
 
     private func action(
       _ title: String, image: String? = nil, kind: WritingFormatKind,
-      range: SoyehtProtocol.TextRange
+      range: SoyehtProtocol.TextRange, selectedText: String
     ) -> UIAction {
       UIAction(title: title, image: image.flatMap(UIImage.init(systemName:))) { [weak self] _ in
         guard let self else { return }
-        Task { @MainActor in self.parent.onFormat(kind, range) }
+        Task { @MainActor in self.parent.onFormat(kind, range, selectedText) }
       }
     }
 

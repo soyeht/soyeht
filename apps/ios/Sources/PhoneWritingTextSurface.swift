@@ -46,7 +46,9 @@ struct PhoneWritingTextSurface: View {
             onEditingActivity: onEditingActivity,
             onSelectionActivity: onSelectionActivity,
             onScrollActivity: onScrollActivity,
-            onFormat: { kind, range in apply(kind, range: range) },
+            onFormat: { kind, range, selectedText in
+              apply(kind, range: range, expectedText: selectedText)
+            },
             onDestination: { kind, range, selectedText in
               sheetFailure.close()
               destination = ""
@@ -116,10 +118,11 @@ struct PhoneWritingTextSurface: View {
   }
 
   private func apply(
-    _ kind: WritingFormatKind, range: SoyehtProtocol.TextRange, value: String? = nil
+    _ kind: WritingFormatKind, range: SoyehtProtocol.TextRange, value: String? = nil,
+    expectedText: String? = nil
   ) {
     client.perform {
-      try await format(kind, range: range, value: value)
+      try await format(kind, range: range, value: value, expectedText: expectedText)
     }
   }
 

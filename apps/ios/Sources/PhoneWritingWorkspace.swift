@@ -41,7 +41,6 @@ private struct PhoneWritingSplitRequest: Identifiable {
   let anchorPaneId: String
   let anchorKind: PaneLayoutKind
   let axis: PaneLayoutAxis
-  let baseTree: PaneLayoutTree
 }
 
 @MainActor
@@ -324,7 +323,7 @@ struct PhoneWritingWorkspace: View {
 
   private func beginSplit(leaf: PhoneWritingLeafLayout, axis: PaneLayoutAxis) {
     let panes = client.panes(in: workspaceId)
-    guard let tree = layoutTree(livePanes: panes) else {
+    guard layoutTree(livePanes: panes) != nil else {
       client.problem = "Could not open the split chooser. The layout was not changed."
       return
     }
@@ -335,7 +334,24 @@ struct PhoneWritingWorkspace: View {
     splitHarnessId = HarnessPickerModel.resolvedSelection(
       "", in: availableHarnesses, preferredId: client.preferredHarnessId)
     splitRequest = PhoneWritingSplitRequest(
-      anchorPaneId: leaf.identity.paneId, anchorKind: leaf.kind, axis: axis, baseTree: tree)
+      anchorPaneId: leaf.identity.paneId, anchorKind: leaf.kind, axis: axis)
+  }
+
+  private func liveSplitInsertion(
+    for request: PhoneWritingSplitRequest, kind: PaneLayoutKind,
+    excludingPaneId: String? = nil
+  ) throws -> PaneLayoutProvisionalInsertion {
+    let livePanes = client.panes(in: workspaceId).filter { $0.paneId != excludingPaneId }
+    guard let baseTree = layoutTree(livePanes: livePanes),
+      baseTree.paneIdsInCanonicalOrder.contains(request.anchorPaneId)
+    else { throw PaneLayoutMutationError.missingPane(request.anchorPaneId) }
+    if kind == .agent, baseTree.companion(ofWritingPane: request.anchorPaneId) != nil {
+      throw PaneLayoutMutationError.invalidCompanion
+    }
+    return PaneLayoutProvisionalInsertion(
+      baseTree: baseTree,
+      placeholder: PaneLayoutLeaf(paneId: "phone-new-pane", kind: kind),
+      placement: .split(anchorPaneId: request.anchorPaneId, axis: request.axis))
   }
 
   private func createSplit(_ request: PhoneWritingSplitRequest) {
@@ -346,14 +362,13 @@ struct PhoneWritingWorkspace: View {
     sheetFailure.run(
       in: client, saying: "Could not create the split. The layout was not changed."
     ) {
-      let insertion = PaneLayoutProvisionalInsertion(
-        baseTree: request.baseTree,
-        placeholder: PaneLayoutLeaf(paneId: "phone-new-pane", kind: choice.kind),
-        placement: .split(anchorPaneId: request.anchorPaneId, axis: request.axis))
+      _ = try liveSplitInsertion(for: request, kind: choice.kind)
       if let section = choice.section {
         let result = try await client.createWritingDocument(
           workspaceId: workspaceId, section: section, title: title,
           selectPane: false)
+        let insertion = try liveSplitInsertion(
+          for: request, kind: choice.kind, excludingPaneId: result.pane.paneId)
         let completed = try insertion.completedTree(
           with: PaneLayoutLeaf(paneId: result.pane.paneId, kind: choice.kind),
           sizing: PhoneWritingMetrics.sizing)
@@ -366,6 +381,8 @@ struct PhoneWritingWorkspace: View {
       let paneId = try await client.createAgentPaneNow(
         directory: workspace.path, harness: harnessId,
         model: nil, effort: nil, selectPane: false)
+      let insertion = try liveSplitInsertion(
+        for: request, kind: .agent, excludingPaneId: paneId)
       let completed = try insertion.completedWritingCompanionTree(
         with: PaneLayoutLeaf(paneId: paneId, kind: .agent),
         writingPaneId: request.anchorPaneId, sizing: PhoneWritingMetrics.sizing)

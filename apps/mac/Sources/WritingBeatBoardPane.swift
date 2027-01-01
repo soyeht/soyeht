@@ -27,7 +27,9 @@ struct WritingBeatBoardPane: View {
       WritingFileNotices(context: WritingPaneContext(client: client, pane: pane))
       board
     }
-    .task(id: "\(fileId):\(document.sidecarRevision)") { await reload() }
+    .task(id: "\(fileId):\(document.sidecarRevision):\(client.connectionRevision)") {
+      await reload()
+    }
     .appSheet(item: $editor) { draft in
       BeatEditorSheet(client: client, fileId: fileId, scenes: structure.scenes, draft: draft) {
         Task { await reload() }
