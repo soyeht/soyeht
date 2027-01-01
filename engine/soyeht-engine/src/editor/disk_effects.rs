@@ -245,9 +245,9 @@ impl Core {
     /// is looked at when the job ends, which kicks the tick.
     pub(crate) fn editor_due(&self, next: &mut Next, now: i64) {
         let saves = !self.hooks.pause_editor_autosave();
-        for (file_id, due) in self.editor.due_times(saves) {
+        for (file_id, due) in self.editor.waits(saves) {
             if !self.disk_job_active(file_id) {
-                next.at_ms(now, due);
+                due.due(next, now);
             }
         }
         syntax_trees::next_due(self, next, now);

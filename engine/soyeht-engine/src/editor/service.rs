@@ -6,7 +6,7 @@ use super::{
     syntax_trees::Syntax,
     text_refusal::TextRefusal,
 };
-use crate::{errors, errors::Result, streak::Streak};
+use crate::{errors, errors::Result, streak::Streak, tick_due::Pause};
 use soyeht_editor::{
     AppliedEdit, AppliedStep, EditHistory, EditStep, HistoryDirection, Replay, SyntaxDocument,
     TextBuffer, Tree,
@@ -55,8 +55,8 @@ pub(super) struct OpenDocument {
     pub(super) file: EditorFile,
     pub(super) syntax: Syntax,
     history: EditHistory,
-    pub(super) save_due_ms: Option<i64>,
-    pub(super) watch_due_ms: i64,
+    pub(super) save_due: Option<Pause>,
+    pub(super) watch_due: Pause,
     pub(super) save_backoff: Streak,
     pub(super) watch_backoff: Streak,
     pub(super) save_state: super::schedule::SaveState,
@@ -122,8 +122,8 @@ impl Service {
     }
 
     pub fn restore(&mut self, file: EditorFile, now_ms: i64) {
-        let save_due_ms = autosave_due(&file, now_ms);
-        self.insert_open(file, None, save_due_ms);
+        let save_due = autosave_due(&file, now_ms);
+        self.insert_open(file, None, save_due);
     }
 
     pub fn resolve(&self, workspace_root: &Path, requested: &str) -> Result<ResolvedPath> {
@@ -236,7 +236,7 @@ impl Service {
         &mut self,
         file: EditorFile,
         document: Option<SyntaxDocument>,
-        save_due_ms: Option<i64>,
+        save_due: Option<Pause>,
     ) {
         self.open.insert(
             file.file_id.clone(),
@@ -244,8 +244,8 @@ impl Service {
                 file,
                 syntax: Syntax::new(document),
                 history: EditHistory::default(),
-                save_due_ms,
-                watch_due_ms: 0,
+                save_due,
+                watch_due: Pause::default(),
                 save_backoff: save_backoff(),
                 watch_backoff: watch_backoff(),
                 save_state: Default::default(),
@@ -395,7 +395,7 @@ impl Service {
                 .syntax
                 .edited(prepared.buffer, &prepared.applied, now_ms);
             self.retired_trees.extend(unused);
-            item.save_due_ms = autosave_due(&prepared.file, now_ms);
+            item.save_due = autosave_due(&prepared.file, now_ms);
         }
         item.review_draft_revision = None;
         item.file = prepared.file;
@@ -449,10 +449,10 @@ impl Service {
             .record(base_revision, file.revision, recorded.step, now_ms);
         let unused = item.syntax.edited(buffer, &[recorded.applied], now_ms);
         self.retired_trees.extend(unused);
-        item.save_due_ms = None;
+        item.save_due = None;
         item.clear_save_failure();
         item.review_draft_revision = None;
-        item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
+        item.watch_due = Pause::new(now_ms, WATCH_INTERVAL_MS);
         item.file = file;
         self.retired_trees.extend(item.follow_text());
         Ok(())
@@ -462,15 +462,15 @@ impl Service {
     /// version. The colors stay when the text is the one it had.
     pub fn replace(&mut self, file: EditorFile, now_ms: i64) {
         if let Some(item) = self.open.get_mut(&file.file_id) {
-            item.save_due_ms = autosave_due(&file, now_ms);
-            if item.save_due_ms.is_none() {
+            item.save_due = autosave_due(&file, now_ms);
+            if item.save_due.is_none() {
                 // Nothing is to be saved, so there is no failed save to tell about.
                 item.clear_save_failure();
             }
             if file.draft_text.is_none() || item.review_draft_revision != Some(file.revision) {
                 item.review_draft_revision = None;
             }
-            item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
+            item.watch_due = Pause::new(now_ms, WATCH_INTERVAL_MS);
             item.file = file;
             self.retired_trees.extend(item.follow_text());
         }
@@ -569,9 +569,9 @@ pub(super) fn text_of(file: &EditorFile) -> &SharedText {
 }
 
 /// When `file` is next saved: a draft after the autosave delay, unless it is in a conflict.
-fn autosave_due(file: &EditorFile, now_ms: i64) -> Option<i64> {
+fn autosave_due(file: &EditorFile, now_ms: i64) -> Option<Pause> {
     (file.draft_text.is_some() && file.conflict_text.is_none())
-        .then_some(now_ms.saturating_add(autosave_ms()))
+        .then_some(Pause::new(now_ms, autosave_ms()))
 }
 
 pub(super) fn autosave_ms() -> i64 {

@@ -7,7 +7,7 @@
 //! to `MAX_RETRY_MS` and only some failures are reported (see `crate::streak`).
 
 use super::service::{Service, autosave_ms};
-use crate::streak::Streak;
+use crate::{streak::Streak, tick_due::Pause};
 use soyeht_protocol::EditorSaveFailure;
 
 /// Interval between two disk checks of a watched file.
@@ -67,33 +67,33 @@ impl Service {
     pub fn due_saves(&self, now_ms: i64) -> Vec<String> {
         self.open
             .iter()
-            .filter(|(_, item)| item.save_due_ms.is_some_and(|due| due <= now_ms))
+            .filter(|(_, item)| item.save_due.is_some_and(|due| due.is_over(now_ms)))
             .map(|(file_id, _)| file_id.clone())
             .collect()
     }
 
     /// When each open file next needs the tick: its autosave (unless `saves` is off) and, while it
     /// is watched, its disk check.
-    pub fn due_times(&self, saves: bool) -> impl Iterator<Item = (&str, i64)> {
-        self.open.iter().filter_map(move |(file_id, item)| {
-            let save = item.save_due_ms.filter(|_| saves);
-            let watch = item.file.watching.then_some(item.watch_due_ms);
-            let due = [save, watch].into_iter().flatten().min()?;
-            Some((file_id.as_str(), due))
+    pub(super) fn waits(&self, saves: bool) -> impl Iterator<Item = (&str, Pause)> {
+        self.open.iter().flat_map(move |(file_id, item)| {
+            let save = item.save_due.filter(|_| saves);
+            let watch = item.file.watching.then_some(item.watch_due);
+            let waits = [save, watch].into_iter().flatten();
+            waits.map(move |wait| (file_id.as_str(), wait))
         })
     }
 
     pub fn due_watches(&self, now_ms: i64) -> Vec<String> {
         self.open
             .iter()
-            .filter(|(_, item)| item.file.watching && item.watch_due_ms <= now_ms)
+            .filter(|(_, item)| item.file.watching && item.watch_due.is_over(now_ms))
             .map(|(file_id, _)| file_id.clone())
             .collect()
     }
 
     pub fn checked_watch(&mut self, file_id: &str, now_ms: i64) {
         if let Some(item) = self.open.get_mut(file_id) {
-            item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
+            item.watch_due = Pause::new(now_ms, WATCH_INTERVAL_MS);
         }
     }
 
@@ -116,7 +116,7 @@ impl Service {
         item.save_state.recreate = true;
         item.save_state.generation = now_ms.max(item.save_state.generation.saturating_add(1));
         item.save_backoff.succeed();
-        item.save_due_ms = Some(now_ms);
+        item.save_due = Some(Pause::new(now_ms, 0));
     }
 
     pub(super) fn save_generation(&self, file_id: &str) -> i64 {
@@ -134,7 +134,7 @@ impl Service {
 
     pub fn defer_save(&mut self, file_id: &str, now_ms: i64) {
         if let Some(item) = self.open.get_mut(file_id) {
-            item.save_due_ms = Some(now_ms.saturating_add(autosave_ms()));
+            item.save_due = Some(Pause::new(now_ms, autosave_ms()));
         }
     }
 
@@ -162,10 +162,10 @@ impl Service {
             retry_in_ms: backoff.next_delay_ms(),
             report,
         };
-        let due = now_ms.saturating_add(failure.retry_in_ms);
+        let due = Pause::new(now_ms, failure.retry_in_ms);
         match effect {
-            Effect::Save => item.save_due_ms = Some(due),
-            Effect::Watch => item.watch_due_ms = due,
+            Effect::Save => item.save_due = Some(due),
+            Effect::Watch => item.watch_due = due,
         }
         Some(failure)
     }
