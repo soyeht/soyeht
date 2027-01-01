@@ -69,22 +69,24 @@ impl Workbench {
             );
         }
         if !layout.more.is_empty() {
+            let searching = !picker.query.trim().is_empty();
+            let forced = harness_picker::more_forced_expanded(&layout, searching, picker.chosen);
             let expanded = harness_picker::more_expanded(
                 &layout,
                 self.menus.more_harnesses(),
-                !picker.query.trim().is_empty(),
+                searching,
                 picker.chosen,
             );
-            rows.push(menus::on_pick(
-                menus::disclosure(
-                    palette,
-                    "more-harnesses",
-                    &format!("{MORE_TITLE} \u{b7} {}", layout.more.len()),
-                    expanded,
-                ),
-                cx,
-                |this, cx| this.toggle_more_harnesses(cx),
-            ));
+            let label = format!("{MORE_TITLE} \u{b7} {}", layout.more.len());
+            rows.push(if forced {
+                menus::heading(palette, &label).into_any_element()
+            } else {
+                menus::on_pick(
+                    menus::disclosure(palette, "more-harnesses", &label, expanded),
+                    cx,
+                    |this, cx| this.toggle_more_harnesses(cx),
+                )
+            });
             if expanded {
                 rows.extend(
                     layout

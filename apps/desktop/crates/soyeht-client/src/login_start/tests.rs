@@ -460,7 +460,17 @@ fn a_failed_change_reflects_actual_registration_state() {
     partial.changed(true, Err(run_failure()), Some(Registration::Partial));
     assert!(!partial.is_on());
     assert!(partial.needs_repair());
-    assert_eq!(partial.message(), Some((text::PARTIAL, true)));
+    assert_eq!(partial.message(), Some((text::FAILED, true)));
+
+    let mut repair = LoginStart::new(false);
+    repair.checked(Ok(Registration::Partial));
+    assert!(repair.begin_change(true));
+    repair.changed(true, Err(run_failure()), Some(Registration::Partial));
+    assert!(!repair.is_on());
+    assert!(repair.needs_repair());
+    assert!(repair.can_change());
+    assert_eq!(repair.message(), Some((text::FAILED, true)));
+    assert!(repair.begin_change(true));
 
     let mut registered = LoginStart::new(false);
     registered.checked(Ok(Registration::None));

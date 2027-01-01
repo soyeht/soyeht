@@ -211,6 +211,9 @@ pub enum Phase {
     /// Some of the services are registered and not all: the switch is off and says so, and
     /// turning it on repairs it.
     Partial,
+    /// A change failed while only some of the services are registered: repair is still offered,
+    /// and the message reports the failure.
+    PartialFailed(Failure),
     On,
     /// A change to this state is under way.
     Changing(bool),
@@ -264,7 +267,11 @@ impl LoginStart {
         if matches!(
             self.phase,
             Phase::Unavailable | Phase::Checking | Phase::Changing(_)
-        ) || self.is_on() == on && !matches!(self.phase, Phase::Failed(..) | Phase::Partial)
+        ) || self.is_on() == on
+            && !matches!(
+                self.phase,
+                Phase::Failed(..) | Phase::Partial | Phase::PartialFailed(_)
+            )
         {
             return false;
         }
@@ -274,7 +281,7 @@ impl LoginStart {
     }
 
     /// The change to `on` ended. On failure, `actual` is the re-queried registration when
-    /// available so partial enters `Phase::Partial` and `Phase::Failed` reflects real state.
+    /// available so partial enters `Phase::PartialFailed` and `Phase::Failed` reflects real state.
     pub fn changed(&mut self, on: bool, result: Result<(), Failure>, actual: Option<Registration>) {
         self.phase = match result {
             Ok(()) => {
@@ -284,7 +291,7 @@ impl LoginStart {
                 if on { Phase::On } else { Phase::Off }
             }
             Err(failure) => match actual {
-                Some(Registration::Partial) => Phase::Partial,
+                Some(Registration::Partial) => Phase::PartialFailed(failure),
                 Some(Registration::Full | Registration::Stale) => Phase::Failed(true, failure),
                 Some(Registration::None) => Phase::Failed(false, failure),
                 None => Phase::Failed(self.was_on, failure),
@@ -313,21 +320,25 @@ impl LoginStart {
             Phase::On => true,
             Phase::Changing(on) => on,
             Phase::Failed(was_on, _) => was_on,
-            Phase::Unavailable | Phase::Checking | Phase::Off | Phase::Partial => false,
+            Phase::Unavailable
+            | Phase::Checking
+            | Phase::Off
+            | Phase::Partial
+            | Phase::PartialFailed(_) => false,
         }
     }
 
     /// Whether the login start is only partly set up: the problem line then offers to repair it
     /// (`service install`), the same as turning the switch on.
     pub fn needs_repair(&self) -> bool {
-        self.phase == Phase::Partial
+        matches!(self.phase, Phase::Partial | Phase::PartialFailed(_))
     }
 
     /// Whether the switch answers a click now.
     pub fn can_change(&self) -> bool {
         matches!(
             self.phase,
-            Phase::On | Phase::Off | Phase::Partial | Phase::Failed(..)
+            Phase::On | Phase::Off | Phase::Partial | Phase::PartialFailed(_) | Phase::Failed(..)
         )
     }
 
@@ -341,7 +352,7 @@ impl LoginStart {
     pub fn message(&self) -> Option<(&'static str, bool)> {
         match self.phase {
             Phase::Changing(_) | Phase::Checking => Some((text::WORKING, false)),
-            Phase::Failed(..) => Some((text::FAILED, true)),
+            Phase::Failed(..) | Phase::PartialFailed(_) => Some((text::FAILED, true)),
             Phase::Partial => Some((text::PARTIAL, true)),
             Phase::Unavailable | Phase::Off | Phase::On => None,
         }

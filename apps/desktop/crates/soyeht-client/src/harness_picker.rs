@@ -341,16 +341,21 @@ pub fn status_label(harness: &HarnessInfo) -> &'static str {
     group_of(harness).title()
 }
 
-/// Whether "More agents" is open: when asked to be, when a search is running, when it is all
-/// there is, and when the chosen harness lives there, as the Mac's picker opens it.
-pub fn more_expanded(layout: &Layout, asked: bool, searching: bool, chosen: Option<&str>) -> bool {
-    asked
-        || searching
+/// Whether "More agents" is kept open without asking: while searching, when nothing installed
+/// is left to show, or when the chosen harness lives there.
+pub fn more_forced_expanded(layout: &Layout, searching: bool, chosen: Option<&str>) -> bool {
+    searching
         || layout.sections.is_empty()
         || layout
             .more
             .iter()
             .any(|harness| Some(harness.id.as_str()) == chosen)
+}
+
+/// Whether "More agents" is open: when asked to be, or when kept open, as the Mac's picker opens
+/// it.
+pub fn more_expanded(layout: &Layout, asked: bool, searching: bool, chosen: Option<&str>) -> bool {
+    asked || more_forced_expanded(layout, searching, chosen)
 }
 
 /// Whether the harness is on this machine: it has opened a session, or its executable resolves

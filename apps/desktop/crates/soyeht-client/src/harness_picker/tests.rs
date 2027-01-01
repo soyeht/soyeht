@@ -185,12 +185,21 @@ fn more_opens_when_asked_while_searching_when_alone_or_when_it_holds_the_choice(
         Some("local.tool")
     ));
     let only_more = catalogue(&vectors, &json!(["alpha"]));
-    assert!(more_expanded(
-        &layout(&only_more, "", None),
+    let only_more_layout = layout(&only_more, "", None);
+    assert!(more_expanded(&only_more_layout, false, false, None));
+    assert!(!more_forced_expanded(&with_installed, false, None));
+    assert!(more_forced_expanded(&with_installed, true, None));
+    assert!(more_forced_expanded(
+        &with_installed,
         false,
-        false,
-        None
+        Some("registry.a")
     ));
+    assert!(!more_forced_expanded(
+        &with_installed,
+        false,
+        Some("local.tool")
+    ));
+    assert!(more_forced_expanded(&only_more_layout, false, None));
 }
 
 #[test]
