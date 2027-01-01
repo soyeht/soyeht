@@ -17,6 +17,9 @@ struct Tree {
     /// Folders that changed while their listing was on its way and need one more listing.
     stale: HashSet<String>,
     view: u64,
+    /// Numbers each watch request sent for this tree, so a late failure of an older one is
+    /// ignored.
+    watch_seq: u64,
     /// The folders the engine was last told to watch on this connection.
     watched: Option<Vec<String>>,
     /// The root could not be listed. The panel syncs at every draw, so it is not asked for again
@@ -47,6 +50,7 @@ impl Tree {
             loading: HashSet::new(),
             stale: HashSet::new(),
             view: 0,
+            watch_seq: 0,
             watched: None,
             root_failed: false,
             watch_failed: false,
@@ -57,6 +61,7 @@ impl Tree {
 
     fn reset(&mut self) {
         self.view += 1;
+        self.watch_seq += 1;
         self.loading.clear();
         self.stale.clear();
         self.unread.clear();
@@ -113,9 +118,11 @@ impl Tree {
         if self.loading.is_empty() && self.watched.as_ref() != Some(&watched) {
             self.watched = Some(watched.clone());
             self.unwatched = self.tree.unwatched_directories();
+            self.watch_seq += 1;
             effects.push(send(EditorCommand::Watch {
                 workspace_id: workspace_id.to_owned(),
                 paths: watched,
+                seq: self.watch_seq,
             }));
         }
         effects
@@ -255,8 +262,10 @@ impl ProjectTrees {
     }
 
     /// The engine refused the folders to watch, so it watches none of the new ones.
-    pub fn watch_failed(&mut self, workspace_id: &str) {
-        if let Some(known) = self.trees.get_mut(workspace_id) {
+    pub fn watch_failed(&mut self, workspace_id: &str, seq: u64) {
+        if let Some(known) = self.trees.get_mut(workspace_id)
+            && known.watch_seq == seq
+        {
             known.watched = None;
             known.watch_failed = true;
         }
@@ -323,10 +332,11 @@ mod tests {
         }
     }
 
-    fn watch(paths: &[&str]) -> EditorCommand {
+    fn watch(paths: &[&str], seq: u64) -> EditorCommand {
         EditorCommand::Watch {
             workspace_id: "w".into(),
             paths: paths.iter().map(|path| (*path).to_owned()).collect(),
+            seq,
         }
     }
 
@@ -337,7 +347,7 @@ mod tests {
         assert!(commands(trees.sync("w")).is_empty());
         let after =
             commands(trees.listed(&listing("", &[("src", true), ("a.rs", false)]), Some(0)));
-        assert_eq!(after, [watch(&[""])]);
+        assert_eq!(after, [watch(&[""], 1)]);
         assert_eq!(trees.rows("w").len(), 2);
     }
 
@@ -349,10 +359,10 @@ mod tests {
         assert_eq!(commands(trees.toggle("w", "src")), [list("src", false, 0)]);
         assert_eq!(trees.selection("w"), Some("src"));
         let after = commands(trees.listed(&listing("src", &[("lib.rs", false)]), Some(0)));
-        assert_eq!(after, [watch(&["", "src"])]);
+        assert_eq!(after, [watch(&["", "src"], 2)]);
         // Closing it again leaves one folder to watch.
         let closed = commands(trees.toggle("w", "src"));
-        assert_eq!(closed, [watch(&[""])]);
+        assert_eq!(closed, [watch(&[""], 3)]);
     }
 
     #[test]
@@ -493,17 +503,52 @@ mod tests {
         trees.sync("w");
         assert_eq!(
             commands(trees.listed(&listing("", &[("a.rs", false)]), Some(0))),
-            [watch(&[""])]
+            [watch(&[""], 1)]
         );
-        trees.watch_failed("w");
+        trees.watch_failed("w", 1);
         assert!(commands(trees.sync("w")).is_empty());
         assert_eq!(
             commands(trees.listed(&listing("", &[("b.rs", false)]), Some(0))),
-            [watch(&[""])]
+            [watch(&[""], 2)]
         );
-        trees.watch_failed("w");
+        trees.watch_failed("w", 2);
         trees.select("w", "b.rs");
-        assert_eq!(commands(trees.sync("w")), [watch(&[""])]);
+        assert_eq!(commands(trees.sync("w")), [watch(&[""], 3)]);
+    }
+
+    #[test]
+    fn a_late_watch_failure_from_a_superseded_watch_or_reconnect_is_ignored() {
+        let mut trees = ProjectTrees::default();
+        trees.sync("w");
+        assert_eq!(
+            commands(trees.listed(&listing("", &[("src", true), ("gone", true)]), Some(0))),
+            [watch(&[""], 1)]
+        );
+        trees.toggle("w", "src");
+        assert_eq!(
+            commands(trees.listed(&listing("src", &[("lib.rs", false)]), Some(0))),
+            [watch(&["", "src"], 2)]
+        );
+        // Collapsing `src` supersedes watch 2 with watch 3; a late failure of watch 2 is ignored.
+        assert_eq!(commands(trees.toggle("w", "src")), [watch(&[""], 3)]);
+        trees.watch_failed("w", 2);
+        trees.select("w", "src");
+        assert!(commands(trees.sync("w")).is_empty());
+
+        // Reconnect supersedes watch 3 even before the new connection sends its watch.
+        assert_eq!(commands(trees.reconnect()), [list("", false, 1)]);
+        trees.watch_failed("w", 3);
+        assert_eq!(
+            commands(trees.listed(&listing("", &[("src", true)]), Some(1))),
+            [watch(&[""], 5)]
+        );
+        trees.watch_failed("w", 3);
+        trees.select("w", "src");
+        assert!(commands(trees.sync("w")).is_empty());
+        trees.watch_failed("w", 5);
+        assert!(commands(trees.sync("w")).is_empty());
+        trees.select("w", "src");
+        assert_eq!(commands(trees.sync("w")), [watch(&[""], 6)]);
     }
 
     #[test]
@@ -523,7 +568,10 @@ mod tests {
             [list("src", false, 0)]
         );
         let src = listing("src", &[("lib.rs", false)]);
-        assert_eq!(commands(trees.listed(&src, Some(0))), [watch(&["", "src"])]);
+        assert_eq!(
+            commands(trees.listed(&src, Some(0))),
+            [watch(&["", "src"], 3)]
+        );
 
         // The engine tells nothing of a folder that is gone: a click asks for all of it again.
         trees.changed("w", &root);
