@@ -110,13 +110,16 @@ pub fn failure(message: impl Into<String>) -> RpcError {
 /// The lines a read asked for, from its first one, counted from 1.
 fn decide_read(folder: &Arc<Folder>, path: &Path, params: &Value) -> Decided {
     let positive = |name: &str, otherwise: usize, refusal: &str| {
-        params.get(name).map_or(Ok(otherwise), |value| {
-            value
-                .as_u64()
-                .filter(|n| *n > 0)
-                .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
-                .ok_or_else(|| failure(refusal))
-        })
+        params
+            .get(name)
+            .filter(|value| !value.is_null())
+            .map_or(Ok(otherwise), |value| {
+                value
+                    .as_u64()
+                    .filter(|n| *n > 0)
+                    .map(|n| usize::try_from(n).unwrap_or(usize::MAX))
+                    .ok_or_else(|| failure(refusal))
+            })
     };
     Ok(Step::Read(Work::Read {
         folder: Arc::clone(folder),
@@ -441,7 +444,7 @@ impl Core {
         written.map_or(Ok(()), |write| self.save_agent_write(write))
     }
 
-    fn awaits_file_answer(&self, request: &NativeRequest) -> Result<bool> {
+    pub(super) fn awaits_file_answer(&self, request: &NativeRequest) -> Result<bool> {
         let live = self.agents.has(&request.pane_id)
             && self.panes.get(&request.pane_id).is_some_and(|pane| {
                 !pane.stored.closed && pane.stored.pane.generation == request.generation

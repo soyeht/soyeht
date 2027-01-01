@@ -53,6 +53,27 @@ fn an_agent_write_into_the_git_folder_is_refused_with_its_own_code() {
     crate::test_paths::remove_after(core, directory);
 }
 
+#[test]
+fn read_native_request_accepts_null_line_and_limit() {
+    let dir = std::env::temp_dir();
+    let folder = Arc::new(Folder::new(&dir));
+    let path = dir.join("note.txt");
+    let step = decide_read(&folder, &path, &json!({"line": null, "limit": null}));
+    assert!(
+        matches!(
+            step,
+            Ok(Step::Read(Work::Read {
+                from: 0,
+                lines: usize::MAX,
+                ..
+            }))
+        ),
+        "null line and limit must behave as omitted"
+    );
+    assert!(decide_read(&folder, &path, &json!({"line": 0})).is_err());
+    assert!(decide_read(&folder, &path, &json!({"limit": 0})).is_err());
+}
+
 /// The write itself refuses the folder too; the effect answers that with the same code, and a
 /// failure of another kind stays a failure.
 #[test]
