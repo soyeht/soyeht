@@ -21,7 +21,7 @@ impl Workbench {
         let ui = &self.panes.get(pane_id)?.terminal;
         let (at, has_link) = (ui.menu_at, ui.menu_link.is_some());
         let selected = self.state.screen(pane_id)?.has_selection();
-        let connected = self.state.connection == soyeht_client::Connection::Connected;
+        let can_paste = crate::terminal_mouse::accepts_input(self, pane_id);
         let mut rows = vec![
             row(
                 (palette, pane_id),
@@ -32,7 +32,7 @@ impl Workbench {
             row(
                 (palette, pane_id),
                 ("paste", "Paste", shortcuts::PASTE.label()),
-                (connected, Self::paste_terminal),
+                (can_paste, Self::paste_terminal),
                 cx,
             ),
         ];

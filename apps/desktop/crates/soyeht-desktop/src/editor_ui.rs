@@ -120,12 +120,18 @@ impl EditorUi {
         (height, width - self.gutter - 2.0 * editor::TEXT_INSET)
     }
 
-    /// Keeps the scroll inside the text.
-    pub fn clamp(&mut self, lines: u32, longest_line_cells: usize) {
-        let (viewport, width) = self.extent();
+    /// Keeps the vertical scroll inside the text.
+    pub fn clamp_top(&mut self, lines: u32) {
+        let (viewport, _) = self.extent();
         let height_max = (Self::content_height(lines) - viewport).max(0.0);
         self.top = self.top.clamp(0.0, height_max);
-        let width_max = (longest_line_cells as f32 * self.cell.0 - width).max(0.0);
+    }
+
+    /// Keeps the scroll inside the text, leaving one cell past the longest line for the caret.
+    pub fn clamp(&mut self, lines: u32, longest_line_cells: usize) {
+        self.clamp_top(lines);
+        let (_, width) = self.extent();
+        let width_max = ((longest_line_cells + 1) as f32 * self.cell.0 - width).max(0.0);
         self.left = self.left.clamp(0.0, width_max);
     }
 
@@ -217,7 +223,10 @@ mod tests {
         ui.clamp(100, 200);
         assert_eq!(ui.top, EditorUi::content_height(100) - 190.0);
         let width = 400.0 - editor::GUTTER_WIDTH - 2.0 * editor::TEXT_INSET;
-        assert_eq!(ui.left, 200.0 * 7.0 - width);
+        assert_eq!(ui.left, 201.0 * 7.0 - width);
+        ui.reveal(0, 200);
+        ui.clamp(100, 200);
+        assert_eq!(ui.left, 201.0 * 7.0 - width);
         ui.top = -5.0;
         ui.left = -5.0;
         ui.clamp(100, 200);
@@ -253,5 +262,57 @@ mod tests {
         let gutter = &vector["gutterWidth"];
         assert_eq!(gutter["minimum"], f64::from(editor::GUTTER_WIDTH));
         assert_eq!(gutter["inset"], f64::from(editor::TEXT_INSET));
+    }
+
+    #[gpui::test]
+    fn horizontal_reveal_uses_the_newly_visible_lines_longest_width(cx: &mut gpui::TestAppContext) {
+        use crate::{terminal_view::CellSize, workbench::machines::testing};
+        use serde_json::json;
+        use soyeht_client::{Event, editor::EditorEvent};
+        use soyeht_protocol::{FileOpenResult, PaneMode, TextPosition};
+
+        let workbench = testing::window(cx, false);
+        let long = "x".repeat(200);
+        workbench.update(cx, |this, cx| {
+            let mut pane = this.state.pane("t").unwrap().clone();
+            pane.pane_id = "e1".into();
+            pane.mode = PaneMode::Editor;
+            let doc = json!({
+                "fileId": "f1", "paneId": "e1", "workspaceId": pane.workspace_id, "path": "a.rs",
+                "language": "rust", "revision": "1", "diskRevision": "1",
+                "lineCount": 2, "byteCount": "205", "dirty": false,
+                "conflicted": false, "watching": true
+            });
+            let opened: FileOpenResult = serde_json::from_value(json!({
+                "file": doc,
+                "pane": pane,
+                "viewport": {
+                    "file": doc, "source": "buffer", "fromLine": 0, "toLine": 2,
+                    "lines": [
+                        {"line": 0, "text": "a", "highlights": []},
+                        {"line": 1, "text": long, "highlights": []}
+                    ]
+                }
+            }))
+            .unwrap();
+            this.state
+                .apply(Event::Editor(EditorEvent::Opened(Box::new(opened))));
+            let file = this.state.editors.file_of_pane_mut("e1").unwrap();
+            file.place(soyeht_client::editor::selection::Selection::caret(
+                TextPosition {
+                    line: 1,
+                    column: 200,
+                },
+            ));
+            let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(400.0), px(190.0)));
+            let cell = CellSize {
+                width: px(7.0),
+                height: px(editor::LINE_HEIGHT),
+            };
+            let frame = this.editor_frame("e1", bounds, (cell, 7.0), cx).unwrap();
+            let ui = &this.panes.of("e1").editor;
+            assert_eq!(ui.longest, 200);
+            assert!(ui.left > 0.0 && frame.offset.0 == ui.left);
+        });
     }
 }

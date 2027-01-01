@@ -16,7 +16,10 @@ use soyeht_client::editor::{
     selection::Selection,
     text::{self, Shown, cells_before, line_cells},
 };
-use soyeht_protocol::{HighlightKind, TextRange, client_policy::HighlightRole};
+use soyeht_protocol::{HighlightKind, HighlightSpan, TextRange, client_policy::HighlightRole};
+
+/// Notice shown in place of a line the engine refused as larger than the viewport byte budget.
+pub const LINE_TOO_LONG: &str = "Line is too long to display";
 
 /// One line in view, ready to draw.
 pub struct Row {
@@ -107,22 +110,33 @@ fn covered(page: &Page, line: u32, range: &TextRange, first: usize) -> Option<(u
 }
 
 /// The rows of the lines in view, from `first_line` for `count` lines of a document of `total`.
-/// A line the page does not hold is a blank row, so that the lines that are loaded stay where
-/// they are in the document.
+/// A line the page does not hold is a blank row unless `too_large` marks it as too long to show,
+/// so that the lines that are loaded stay where they are in the document.
 pub fn rows(
     page: &Page,
     selection: &Selection,
     matches: &[TextRange],
     (first_line, count, total): (u32, u32, u32),
     (first_cell, columns): (usize, usize),
+    too_large: impl Fn(u32) -> bool,
 ) -> Vec<Row> {
     let range = selection.range();
     (first_line..first_line.saturating_add(count).min(total))
         .map(|line| {
             let Some(source) = page.line(line) else {
+                let shown = if too_large(line) {
+                    let span = HighlightSpan {
+                        start_column: 0,
+                        end_column: text::utf16_len(LINE_TOO_LONG),
+                        kind: HighlightKind::Comment,
+                    };
+                    text::show(LINE_TOO_LONG, &[span], first_cell, columns)
+                } else {
+                    Shown::default()
+                };
                 return Row {
                     number: line + 1,
-                    shown: Shown::default(),
+                    shown,
                     selected: None,
                     matches: Vec::new(),
                 };
@@ -341,4 +355,32 @@ fn paint_scrollbar(frame: &Frame, bounds: Bounds<Pixels>, palette: &Palette, win
 /// How many characters fit in `width` points.
 pub fn columns_in(width: Pixels, cell: CellSize) -> usize {
     ((width / cell.width).floor().max(1.0) as usize) + desktop::EDITOR_MARGIN_CELLS as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use soyeht_client::editor::page::{Line, position};
+
+    #[test]
+    fn rows_show_a_notice_for_lines_marked_too_large() {
+        let page = Page {
+            from_line: 0,
+            lines: vec![Line::plain("short")],
+            revision: "1".into(),
+            asked: 2000,
+        };
+        let shown = rows(
+            &page,
+            &Selection::caret(position(0, 0)),
+            &[],
+            (0, 3, 3),
+            (0, 80),
+            |line| line == 1,
+        );
+        assert_eq!(shown.len(), 3);
+        assert_eq!(shown[0].shown.parts[0].text, "short");
+        assert_eq!(shown[1].shown.parts[0].text, LINE_TOO_LONG);
+        assert!(shown[2].shown.parts.is_empty());
+    }
 }

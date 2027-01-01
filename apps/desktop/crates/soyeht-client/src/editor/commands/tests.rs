@@ -129,6 +129,19 @@ fn a_refused_choice_says_whether_the_disk_changed_again() {
     else {
         panic!("no failure");
     };
+    let page_read = EditorCommand::Read(PageRequest {
+        file_id: "f".into(),
+        from_line: 5,
+        lines: 100,
+        attempt: 0,
+    });
+    assert!(matches!(
+        refused(&page_read, &remote(ErrorKind::FileTooLarge)),
+        Some(Event::Editor(EditorEvent::Failed(Failure::ReadTooLarge {
+            from_line: 5,
+            ..
+        })))
+    ));
 }
 
 #[test]
