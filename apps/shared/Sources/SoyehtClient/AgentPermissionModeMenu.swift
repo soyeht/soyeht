@@ -115,7 +115,7 @@ public struct PermissionModeChoices: View {
   }
 
   static func defaultTitle(modes: AgentPermissionModes?, preferred: String?) -> String {
-    if let name = modes?.mode(preferred)?.name { return "Default (\(name))" }
+    if let preferred { return "Default (\(modes?.mode(preferred)?.name ?? preferred))" }
     return "Agent default"
   }
 
@@ -123,7 +123,8 @@ public struct PermissionModeChoices: View {
   public static func title(
     modes: AgentPermissionModes?, selection: String?, preferred: String?
   ) -> String {
-    modes?.mode(effectiveSelection(selection, preferred: preferred))?.name ?? "Agent default"
+    let chosen = effectiveSelection(selection, preferred: preferred)
+    return modes?.mode(chosen)?.name ?? chosen ?? "Agent default"
   }
 }
 

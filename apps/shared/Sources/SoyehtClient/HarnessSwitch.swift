@@ -116,6 +116,19 @@ public enum HarnessSwitchModel {
       in: harnesses, excluding: current, preferredId: preferredId)
   }
 
+  /// The chosen model and effort, without one that the catalogue of the harness no longer lists.
+  /// A catalogue that is not here says nothing against the choice.
+  public static func validatedOptions(
+    model: String, effort: String, catalogue: AgentCatalogue?, effortOption: ConfigOption?
+  ) -> (model: String?, effort: String?) {
+    let offersModel = catalogue?.models.contains { $0.id == model } ?? true
+    let offersEffort =
+      catalogue == nil || effortOption?.options.contains { $0.value == effort } == true
+    return (
+      offersModel && !model.isEmpty ? model : nil, offersEffort && !effort.isEmpty ? effort : nil
+    )
+  }
+
   public static func actionLabel(for target: HarnessInfo?) -> String {
     guard let target else { return "Choose another agent" }
     return "Restart conversation with \(target.name)"
@@ -220,6 +233,10 @@ extension EngineClient {
     HarnessSwitchModel.canSwitch(
       connected: connected, agent: pane(paneId)?.agent,
       switchState: agentPanes[paneId]?.harnessSwitch)
+  }
+
+  public func canSwitchAgentHarness(_ paneId: String, to harnessId: String) -> Bool {
+    canSwitchAgentHarness(paneId) && pane(paneId)?.agent?.harness != harnessId
   }
 
   /// What the pane says about its last switch.

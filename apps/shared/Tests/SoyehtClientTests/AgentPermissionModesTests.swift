@@ -75,7 +75,12 @@ private let claude: [(String, String, String?)] = [
       == "Plan")
   #expect(
     PermissionModeChoices.title(modes: nil, selection: nil, preferred: "acceptEdits")
-      == "Agent default")
+      == "acceptEdits")
+  #expect(
+    PermissionModeChoices.title(modes: nil, selection: "bypassPermissions", preferred: nil)
+      == "bypassPermissions")
+  #expect(
+    PermissionModeChoices.title(modes: nil, selection: nil, preferred: nil) == "Agent default")
   #expect(PermissionModeChoices.effectiveSelection(nil, preferred: "acceptEdits") == "acceptEdits")
   #expect(PermissionModeChoices.effectiveSelection("plan", preferred: "acceptEdits") == "plan")
   #expect(
@@ -83,5 +88,81 @@ private let claude: [(String, String, String?)] = [
       == "Default (Accept edits)")
   #expect(PermissionModeChoices.defaultTitle(modes: modes, preferred: nil) == "Agent default")
   #expect(
-    PermissionModeChoices.defaultTitle(modes: nil, preferred: "acceptEdits") == "Agent default")
+    PermissionModeChoices.defaultTitle(modes: nil, preferred: "acceptEdits")
+      == "Default (acceptEdits)")
+  #expect(PermissionModeChoices.defaultTitle(modes: nil, preferred: nil) == "Agent default")
+}
+
+@MainActor @Test func setPermissionModeRefusesWhileBusyOrSwitching() async throws {
+  let client = EngineClient(socket: "/tmp/sn-mode-busy/engine.sock")
+  client.connected = true
+  let paneId = "pane-mode-busy"
+  func setPane(operation: ConfigOperation?) {
+    let agent = AgentSession(
+      harness: "alpha", version: "1", fingerprint: "f",
+      options: [modeOption(current: "read-only", codex)], authMethods: [],
+      operation: operation, queue: [], draft: false, role: .worker)
+    client.upsertPane(
+      Pane(
+        paneId: paneId, workspaceId: "w", name: "Alpha", cwd: "/tmp", mode: .agent,
+        state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
+        cols: 80, rows: 24, record: true, agent: agent))
+  }
+  var sent = 0
+  client.requestStub = { _, _ in
+    sent += 1
+    return .object([:])
+  }
+  let modelOp = ConfigOperation(
+    operationId: "op", configId: "model", value: .v0("other"), startedAt: "now")
+  setPane(operation: modelOp)
+  #expect(!client.canConfigureAgent(paneId))
+  client.setPermissionMode(paneId, to: "agent")
+
+  setPane(operation: nil)
+  client.agentPanes[paneId] = AgentPaneView()
+  client.agentPanes[paneId]?.harnessSwitch = AgentHarnessSwitchView(
+    fromHarness: "alpha", toHarness: "beta", phase: .switching)
+  #expect(!client.canConfigureAgent(paneId))
+  client.setPermissionMode(paneId, to: "agent")
+
+  client.agentPanes[paneId]?.harnessSwitch = nil
+  client.connected = false
+  #expect(!client.canConfigureAgent(paneId))
+  client.setPermissionMode(paneId, to: "agent")
+  #expect(sent == 0)
+
+  client.connected = true
+  #expect(client.canConfigureAgent(paneId))
+  client.setPermissionMode(paneId, to: "agent")
+  try await waitUntil { sent == 1 }
+}
+
+@MainActor @Test func inFlightDefaultModeRefreshDoesNotOverwriteNewerChange() async throws {
+  let client = EngineClient(socket: "/tmp/sn-default-mode-race/engine.sock")
+  client.connected = true
+  client.harnesses = [
+    HarnessInfo(
+      id: "alpha", name: "Alpha", available: true, capabilities: [], options: [],
+      authMethods: [], source: .built_in, setupState: .ready)
+  ]
+  let gate = HeldGate()
+  var started = false
+  let key = Setting.harnessDefaultModeKey("alpha")
+  client.requestStub = { method, _ in
+    guard method == .settingsGet else { throw ClientFailure.invalidFrame }
+    started = true
+    await gate.wait()
+    return try .encoded(SettingsGetResult(key: key, value: .string("read-only")))
+  }
+  let refresh = client.refreshDefaultPermissionModes()
+  try await waitUntil { started }
+  let applied = client.applyDefaultPermissionModeChanged(
+    SettingsChangedEvent(
+      eventId: "1", at: "now", key: key, value: .string("agent-full-access")))
+  #expect(applied)
+  #expect(client.defaultPermissionMode(harness: "alpha") == "agent-full-access")
+  await gate.open()
+  await refresh.value
+  #expect(client.defaultPermissionMode(harness: "alpha") == "agent-full-access")
 }

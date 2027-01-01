@@ -33,7 +33,7 @@ struct PaneModeChip: View {
           alignment: .leading)
       }
       .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-      .disabled(!client.connected || chip.applying)
+      .disabled(!client.canConfigureAgent(paneId) || chip.applying)
       .help(chip.help)
       .accessibilityLabel("Permission mode")
       .accessibilityValue(chip.title)

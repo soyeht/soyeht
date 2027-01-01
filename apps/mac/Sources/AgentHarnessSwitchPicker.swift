@@ -22,6 +22,10 @@ struct AgentHarnessSwitchPicker: View {
     selectedHarness?.available == true && submission.requested == nil
       && client.canSwitchAgentHarness(pane.paneId)
   }
+  private var validatedOptions: (model: String?, effort: String?) {
+    HarnessSwitchModel.validatedOptions(
+      model: model, effort: effort, catalogue: catalogue, effortOption: effortOption)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: MacTheme.Space.x12) {
@@ -78,6 +82,12 @@ struct AgentHarnessSwitchPicker: View {
       effort = ""
       if selectedHarness?.available == true { client.refreshCatalogue(harness: value) }
     }
+    .onChange(of: catalogue?.models.map(\.id)) { _, _ in
+      if validatedOptions.model == nil { model = "" }
+    }
+    .onChange(of: effortOption?.options.map(\.value)) { _, _ in
+      if validatedOptions.effort == nil { effort = "" }
+    }
   }
 
   private var actionLabel: String { HarnessSwitchModel.actionLabel(for: selectedHarness) }
@@ -95,11 +105,11 @@ struct AgentHarnessSwitchPicker: View {
     guard canConfirm, let target = selectedHarness,
       PopoverPress.mayEnd(NSApp.currentEvent)
     else { return }
+    let chosen = validatedOptions
     Task { @MainActor in
       let outcome = await submission.submit(target) {
         await client.requestAgentHarnessSwitch(
-          pane.paneId, to: target, model: model.isEmpty ? nil : model,
-          effort: effort.isEmpty ? nil : effort)
+          pane.paneId, to: target, model: chosen.model, effort: chosen.effort)
       }
       // The popover shows why the engine did not take the request; closed, the app does. A
       // switch that started is told by the pane, and the popover closed with its start.
