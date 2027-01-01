@@ -124,7 +124,7 @@ fn choice(harness: &HarnessInfo) -> HarnessChoice {
 pub(crate) fn composer(
     state: &State,
     pane_id: &str,
-    pending: Option<Pending>,
+    pending: Option<&Pending>,
 ) -> Option<ComposerControls> {
     let pane = state.pane(pane_id)?;
     let connected = state.connection == Connection::Connected;
@@ -148,7 +148,7 @@ pub(crate) fn composer(
             title,
             icon: UsageProvider::for_harness(&agent.harness)
                 .map(|provider| usage::icon_key(&provider).to_owned()),
-            busy: busy || pending == Some(Pending::Switch),
+            busy: busy || matches!(pending, Some(Pending::Switch { .. })),
             can_switch: pending.is_none()
                 && switch::can_switch(connected, Some(agent), view.harness_switch.as_ref()),
         },
@@ -161,7 +161,7 @@ pub(crate) fn composer(
 
 /// Whether option menus cannot take a choice: disconnected, a pending composer action, a harness
 /// switch in flight, or an engine configuration operation in flight.
-pub(crate) fn configuring(state: &State, pane_id: &str, pending: Option<Pending>) -> bool {
+pub(crate) fn configuring(state: &State, pane_id: &str, pending: Option<&Pending>) -> bool {
     state.connection != Connection::Connected
         || pending.is_some()
         || state
@@ -217,7 +217,7 @@ pub(crate) fn switch_command(
     state: &State,
     pane_id: &str,
     harness: &str,
-    pending: Option<Pending>,
+    pending: Option<&Pending>,
 ) -> Option<Command> {
     let pane = state.pane(pane_id)?;
     let agent = pane.agent.as_ref()?;

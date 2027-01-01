@@ -17,7 +17,10 @@ import uniffi.soyeht_android.UsageGauge
  * Per-computer state: kept across brief disconnects and process death (in [saved]), and cleared
  * together when forgetting a computer or pairing another.
  */
-internal class ComputerState(private val saved: SavedStateHandle = SavedStateHandle()) {
+internal class ComputerState(
+    private val saved: SavedStateHandle = SavedStateHandle(),
+    val drafts: ComposerDrafts = ComposerDrafts(),
+) {
     private fun <T> persisted(
         key: String,
         read: (Any?) -> T,
@@ -57,7 +60,6 @@ internal class ComputerState(private val saved: SavedStateHandle = SavedStateHan
     var usageAsked = false
     private var resuming = false
     val data = HashMap<String, PaneData>()
-    val drafts = ComposerDrafts()
     val transcripts = HashMap<String, TranscriptScroll>()
 
     fun transcript(paneId: String): TranscriptScroll =

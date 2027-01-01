@@ -12,13 +12,16 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+internal fun sealedFile(context: Context, name: String): SealedFile =
+    SealedFile(File(context.filesDir, name), KeystoreSealer()) { Log.w("soyeht", it) }
+
 /**
  * The access this phone was given by the computer: its key and token. It is encrypted with an Android
  * Keystore key that never leaves the device, kept in the app's private storage (no backup, no
  * transfer to another phone), and never logged or put in an intent.
  */
 class CredentialStore(context: Context) {
-    private val saved = SealedFile(File(context.filesDir, "access.bin"), KeystoreSealer()) { Log.w(TAG, it) }
+    private val saved = sealedFile(context, "access.bin")
 
     fun load(): SealedLoad = saved.load()
 
@@ -26,10 +29,6 @@ class CredentialStore(context: Context) {
     fun save(credential: String) = saved.save(credential)
 
     fun forget() = saved.forget()
-
-    private companion object {
-        const val TAG = "soyeht"
-    }
 }
 
 /** AES-GCM with a key that lives in the Android Keystore and is made on first use. */

@@ -11,6 +11,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import java.io.IOException
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -213,7 +214,11 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     private val restTask = Runnable(::rest)
     // Keeps pairing start, cancel, and save atomic so a late cancel never diverges screen and disk.
     private val pairingGate = PairingGate()
-    private val computer = ComputerState(savedState)
+    private val draftIo = Executors.newSingleThreadExecutor()
+    private val computer = ComputerState(
+        savedState,
+        ComposerDrafts(sealedFile(application, "drafts.bin")) { draftIo.execute(it) },
+    )
 
     /** Handwriting on the message field, below Android 14 (ADR 0157). */
     val handwriting = Handwriting(StoredHandwritingChoice(application), MlKitInkEngine(application))
@@ -323,6 +328,10 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
         val credential = outcome.credential
         if (credential != null) {
             paired = true
+            if (!draftsLoaded) {
+                draftsLoaded = true
+                drafts.load { main.post(it) }
+            }
             connect(credential)
         } else {
             leavePaired()
@@ -332,6 +341,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     /** The activity stopped: nothing is drawn, and the connection is let go after [REST_MS]. */
     fun pause(changingConfigurations: Boolean) {
         if (!activityLink.stop(changingConfigurations)) return
+        drafts.persist()
         main.removeCallbacks(refreshTask)
         pending.set(false)
         main.postDelayed(restTask, REST_MS)
@@ -360,6 +370,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
             core.use { it.connect(credential) }
         } catch (failure: CoreException) {
             credentials.forget()
+            drafts.clearAll()
             leavePaired()
             pairing = pairingAfterAccessFailure(pairing, failure.reason())
         }
@@ -388,11 +399,14 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
     }
 
     private fun drainReturnedPrompts(core: Core) {
-        for (returned in core.takeReturnedPrompts()) {
-            val typed = drafts[returned.paneId]
-            val merged = returnedText(returned.text, typed.text)
-            drafts.set(returned.paneId, ComposerDrafts.withTextBefore(typed, merged))
+        val returned = core.takeReturnedPrompts()
+        if (returned.isEmpty()) return
+        for (item in returned) {
+            val typed = drafts[item.paneId]
+            val merged = returnedText(item.text, typed.text)
+            drafts.set(item.paneId, ComposerDrafts.withTextBefore(typed, merged))
         }
+        drafts.persist()
     }
 
     private fun refresh() {
@@ -694,21 +708,12 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
         )
     } ?: TerminalScroll(0f, false)
 
-    fun markDraftsLoaded() {
-        draftsLoaded = true
-    }
-
-    fun restoreDrafts(saved: List<String>) {
-        if (draftsLoaded) return
-        draftsLoaded = true
-        drafts.restore(saved)
-    }
-
     fun prompt(paneId: String) {
         if (!connected) return
         val text = drafts[paneId].text
         if (text.isNotBlank() && core.use { it.sendPrompt(paneId, text) } == true) {
             drafts.clear(paneId)
+            drafts.persist()
             setWritingNotice(paneId, null)
         }
     }
@@ -727,6 +732,7 @@ class AppModel(application: Application, savedState: SavedStateHandle) : Android
         core.use { it.disconnect() }
         core.close()
         main.removeCallbacksAndMessages(null)
+        draftIo.shutdown()
         handwriting.close()
     }
 
