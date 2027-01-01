@@ -234,6 +234,28 @@ fn a_subagent_that_names_itself_does_not_nest_for_ever() {
 }
 
 #[test]
+fn usage_messages_do_not_clear_awaited_subagents() {
+    let transcript: Vec<TranscriptMessage> = many(&serde_json::json!([
+        {
+            "localId": "m1", "generation": 1, "seq": "1", "role": "assistant", "kind": "subagent",
+            "text": "", "complete": true,
+            "subagent": {"subagentId": "a", "name": "A", "task": "t", "status": "running"}
+        },
+        {
+            "localId": "m2", "generation": 1, "seq": "2", "role": "assistant", "kind": "usage",
+            "text": "10 tokens", "complete": true, "subagentId": "a"
+        },
+        {
+            "localId": "m3", "generation": 1, "seq": "3", "role": "assistant", "kind": "usage",
+            "text": "20 tokens", "complete": true
+        }
+    ]));
+    let grouped = entries(&transcript);
+    assert_eq!(shape(&grouped), ["A[]"]);
+    assert_eq!(awaited(&grouped), 1);
+}
+
+#[test]
 fn a_subagent_row_says_how_it_goes() {
     for case in cases("subagentPresentation") {
         let name = case["name"].as_str().unwrap();

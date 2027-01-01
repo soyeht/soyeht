@@ -232,6 +232,8 @@ public final class EngineClient {
   @ObservationIgnored var closedPaneIds: Set<String> = []
   /// Workspaces closed since the last snapshot; late task or attention answers cannot restore them.
   @ObservationIgnored var closedWorkspaceIds: Set<String> = []
+  /// The order of the workspaces when a paired device last dropped them with its connection.
+  @ObservationIgnored private var droppedWorkspaceOrder: [String] = []
   @ObservationIgnored var workspaceReturns = WorkspaceReturns()
   @ObservationIgnored var agentTranscriptRevisions: [String: UInt64] = [:]
   @ObservationIgnored lazy var partials = AgentPartialFlusher(self)
@@ -365,6 +367,7 @@ public final class EngineClient {
     if pairedDevice && !remote.isRemote {
       panes = []
       terminalMessageCalls = [:]
+      if !workspaces.isEmpty { droppedWorkspaceOrder = workspaces.map(\.workspaceId) }
       workspaces = []
       paneLayouts.removeAll()
       editorWorkspace.retainOnly([])
@@ -667,7 +670,8 @@ public final class EngineClient {
     #if os(macOS)
       terminalViewRegistry.retainOnly(terminalPaneIds)
     #endif
-    let previousOrder = self.workspaces.map(\.workspaceId)
+    let previousOrder =
+      self.workspaces.isEmpty ? droppedWorkspaceOrder : self.workspaces.map(\.workspaceId)
     self.workspaces = workspaces
     let workspaceIds = Set(workspaces.map(\.workspaceId))
     let paneIds = Set(panes.map(\.paneId))
@@ -688,7 +692,7 @@ public final class EngineClient {
     }
     pairRequests = requests
     cursor = UInt64(result.cursor)!
-    settleWindowWorkspace(previousOrder: previousOrder, engineFocus: result.focus?.paneId)
+    settleWindowWorkspace(previousOrder: previousOrder, engineFocus: result.focus)
     snapshot = SnapshotAssembly()
   }
   /// The person goes to a pane: the window shows its workspace.
@@ -764,7 +768,7 @@ public final class EngineClient {
       workspaceLayout: workspace.layout,
       livePanes: layoutPanes(panes.filter { $0.workspaceId == workspace.workspaceId }))
   }
-  private func synchronizePaneLayout(_ workspace: Workspace) {
+  func synchronizePaneLayout(_ workspace: Workspace) {
     paneLayouts.synchronize(
       workspaceId: workspace.workspaceId, confirmed: paneLayoutState(for: workspace))
   }
