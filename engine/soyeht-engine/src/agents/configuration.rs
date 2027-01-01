@@ -78,23 +78,13 @@ pub(super) fn engine_policy(state: &State) -> Option<&str> {
 
 /// The announced option a `requested_options` key selects.
 pub(crate) fn requested_option<'a>(options: &'a Options, key: &str) -> Option<&'a ConfigOption> {
-    let category = if key == "effort" {
-        "thought_level"
-    } else {
-        key
-    };
-    options
-        .values
-        .iter()
-        .find(|option| option.category.as_deref() == Some(category) || option.id == category)
-}
-
-/// The `requested_options` key an announced option satisfies.
-fn requested_key(option: &ConfigOption) -> &str {
-    match option.category.as_deref().unwrap_or(&option.id) {
-        "thought_level" => "effort",
-        other => other,
-    }
+    options.values.iter().find(|option| {
+        if key == "effort" {
+            option.is_effort()
+        } else {
+            option.category.as_deref() == Some(key) || option.id == key
+        }
+    })
 }
 
 /// Asks a new session for the model and effort of the one it replaces. Only what it offers is
@@ -250,17 +240,12 @@ pub(crate) fn hold_mode_ceiling(
 /// Records a confirmed option; a confirmed mode becomes the pane's mode.
 pub(super) fn confirmed(state: &mut State, options: Options, config: &str) {
     state.options = options;
-    if let Some(option) = state
-        .options
-        .values
-        .iter()
-        .find(|option| option.id == config)
-    {
-        let key = requested_key(option).to_owned();
-        state.requested_options.remove(&key);
-        if key == MODE_KEY {
-            state.mode = state.options.current_mode().map(str::to_owned);
-        }
+    let options = &state.options;
+    let answers =
+        |key: &str| requested_option(options, key).is_some_and(|option| option.id == config);
+    state.requested_options.retain(|key, _| !answers(key));
+    if answers(MODE_KEY) {
+        state.mode = options.current_mode().map(str::to_owned);
     }
 }
 

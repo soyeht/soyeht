@@ -388,6 +388,21 @@ fn open_agent_phase(core: &Core, matches: impl Fn(&super::state::State) -> bool)
         .map(|(_, agent)| &agent.state.phase)
 }
 
+/// What the agent of this harness that spoke last offers. One that has not said yet hides no other.
+fn latest_options<'a>(
+    states: impl IntoIterator<Item = &'a super::state::State>,
+    prepared: Option<&(soyeht_protocol::HarnessLaunch, String)>,
+) -> Option<&'a [soyeht_protocol::ConfigOption]> {
+    let (launch, digest) = prepared?;
+    states
+        .into_iter()
+        .filter(|s| {
+            s.launch == *launch && s.binary_digest == *digest && !s.options.values.is_empty()
+        })
+        .max_by_key(|s| s.last_update_ms)
+        .map(|s| s.options.values.as_slice())
+}
+
 fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value> {
     let PreparedHarness {
         entry,
@@ -449,8 +464,8 @@ fn harness_info(core: &Core, item: PreparedHarness, issue: bool) -> Result<Value
         .then(|| entry.launch.version.clone())),
         fingerprint: known.map(|agent| agent.state.fingerprint.clone()),
         capabilities,
-        options: known
-            .map(|agent| agent.state.options.values.clone())
+        options: latest_options(core.agents.values().map(|a| &a.state), prepared.as_ref())
+            .map(ToOwned::to_owned)
             .unwrap_or_default(),
         auth_methods: initialized
             .map(|i| i.auth_methods.iter().map(|m| m.public.clone()).collect())
@@ -565,28 +580,22 @@ impl Core {
                         && self.panes.get(pane).is_some_and(|p| !p.stored.closed)
                 })
                 .ok_or_else(|| errors::not_found("Agent pane not found for this harness"))?;
-            Some(state)
+            Some(state.state.options.values.as_slice())
         } else {
-            prepared.and_then(|(launch, digest)| {
-                self.agents
-                    .values()
-                    .filter(|a| a.state.launch == launch && a.state.binary_digest == digest)
-                    .max_by_key(|a| a.state.last_update_ms)
-            })
+            latest_options(self.agents.values().map(|a| &a.state), prepared.as_ref())
         };
-        let options = known
-            .map(|a| a.state.options.values.clone())
-            .unwrap_or_default();
+        let options = known.map(ToOwned::to_owned).unwrap_or_default();
         let refusals = self
             .store
             .agent_model_refusals(&harness)
             .map_err(errors::storage)?;
+        let source = if known.is_some() {
+            ModelListSource::NativeSession
+        } else {
+            ModelListSource::NotProbed
+        };
         let items = model_items(&options, &refusals);
-        page(
-            items,
-            json!({"options":options,"source":if known.is_some() {ModelListSource::NativeSession} else {ModelListSource::NotProbed}}),
-            params,
-        )
+        page(items, json!({"options": options, "source": source}), params)
     }
 }
 

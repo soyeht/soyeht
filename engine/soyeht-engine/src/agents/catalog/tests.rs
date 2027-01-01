@@ -256,6 +256,14 @@ fn an_unchecked_harness_is_not_listed_for_a_new_pane_but_still_resolves_for_a_bo
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+fn model_options() -> soyeht_acp::config::Options {
+    soyeht_acp::config::Options::from_response(&json!({"configOptions":[{
+        "id":"model","name":"Model","category":"model","type":"select","currentValue":"m1",
+        "options":[{"value":"m1","name":"M1"}]
+    }]}))
+    .unwrap()
+}
+
 #[test]
 fn closed_agent_phase_does_not_mark_harness_setup_failed_while_keeping_options() {
     let (mut core, root) = crate::test_panes::core_with_agent(&[]);
@@ -268,11 +276,7 @@ fn closed_agent_phase_does_not_mark_harness_setup_failed_while_keeping_options()
         .unwrap();
     let agent = core.agents.get_mut("agent").unwrap();
     agent.state.phase = Phase::Faulted;
-    agent.state.options = soyeht_acp::config::Options::from_response(&json!({"configOptions":[{
-        "id":"model","name":"Model","category":"model","type":"select","currentValue":"m1",
-        "options":[{"value":"m1","name":"M1"}]
-    }]}))
-    .unwrap();
+    agent.state.options = model_options();
     core.panes.get_mut("agent").unwrap().stored.closed = true;
 
     let prepared = PreparedHarness {
@@ -298,4 +302,65 @@ fn closed_agent_phase_does_not_mark_harness_setup_failed_while_keeping_options()
         HarnessSetupState::NotChecked
     );
     crate::test_paths::remove_after(core, root);
+}
+
+#[test]
+fn unprobed_pane_is_not_probed_in_model_list_while_pane_id_keeps_native_session() {
+    let (core, root) = crate::test_panes::core_with_agent(&[]);
+    let launch = crate::test_panes::ready_agent_state().launch;
+    let prepared = PreparedCatalog::Model {
+        harness: "test".into(),
+        prepared: Some((launch, "digest".into())),
+    };
+    let without_pane = core
+        .agent_catalog_prepared(prepared, &json!({"harness": "test"}))
+        .unwrap();
+    assert_eq!(without_pane["source"], "not_probed");
+    assert_eq!(without_pane["items"], json!([]));
+
+    let with_pane = core
+        .agent_catalog_prepared(
+            PreparedCatalog::Model {
+                harness: "test".into(),
+                prepared: None,
+            },
+            &json!({"harness": "test", "paneId": "agent"}),
+        )
+        .unwrap();
+    assert_eq!(with_pane["source"], "native_session");
+    assert_eq!(with_pane["items"], json!([]));
+
+    let mut probed = crate::test_panes::ready_agent_state();
+    probed.last_update_ms = 10;
+    probed.options = model_options();
+    let mut opening = crate::test_panes::ready_agent_state();
+    opening.phase = Phase::Opening;
+    opening.last_update_ms = 20;
+    let key = (probed.launch.clone(), probed.binary_digest.clone());
+    let chosen = latest_options([&probed, &opening], Some(&key)).unwrap();
+    assert_eq!(chosen.len(), 1);
+    assert_eq!(chosen[0].id, "model");
+    crate::test_paths::remove_after(core, root);
+}
+
+#[test]
+fn an_effort_named_so_without_a_category_is_kept_for_the_next_session() {
+    let options = soyeht_acp::config::Options::from_response(&json!({"configOptions": [{
+        "id": "effort", "name": "Effort", "type": "select", "currentValue": "high",
+        "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]
+    }]}))
+    .unwrap();
+    let mut state = crate::test_panes::ready_agent_state();
+    state.options = options.clone();
+    crate::agents::configuration::keep_model_and_effort(&mut state, &options);
+    assert!(state.requested_options.contains_key("effort"));
+    // Whatever key found the option, its answer ends that request: none is asked for for ever.
+    state.options.values[0].category = Some("model".into());
+    let (options, effort) = (
+        state.options.clone(),
+        state.requested_options["effort"].clone(),
+    );
+    state.requested_options.insert("model".into(), effort);
+    crate::agents::configuration::confirmed(&mut state, options, "effort");
+    assert!(state.requested_options.is_empty());
 }

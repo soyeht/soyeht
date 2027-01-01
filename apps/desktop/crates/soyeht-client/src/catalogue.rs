@@ -67,7 +67,32 @@ pub fn model_state(catalogue: Option<&Catalogue>, loading: bool, failed: bool) -
         None if loading => ModelState::Loading,
         None if failed => ModelState::Failed,
         None => ModelState::Unavailable,
+        Some(catalogue)
+            if catalogue.source == ModelListSource::NotProbed && catalogue.models.is_empty() =>
+        {
+            ModelState::Unavailable
+        }
         Some(catalogue) if catalogue.models.is_empty() => ModelState::Empty,
         Some(_) => ModelState::Results,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_that_has_not_started_is_not_one_without_models() {
+        for (source, state) in [
+            (ModelListSource::NotProbed, ModelState::Unavailable),
+            (ModelListSource::NativeSession, ModelState::Empty),
+        ] {
+            let catalogue = Catalogue {
+                models: Vec::new(),
+                options: Vec::new(),
+                source,
+            };
+            assert_eq!(model_state(Some(&catalogue), false, false), state);
+        }
     }
 }
