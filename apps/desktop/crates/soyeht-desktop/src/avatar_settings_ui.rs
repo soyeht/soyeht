@@ -251,6 +251,16 @@ fn find_faces(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     .detach();
 }
 
+fn is_saving(wb: &Workbench) -> bool {
+    wb.state.avatar_settings().is_some_and(Sheet::is_saving)
+}
+
+fn intake_working(wb: &Workbench) -> bool {
+    wb.state
+        .avatar_settings()
+        .is_some_and(|sheet| sheet.intake.working)
+}
+
 /// Escape closes an open choice or the upload form first, else the sheet.
 pub(crate) fn escape(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     if let Some(ui) = wb.avatar_ui.as_mut()
@@ -259,12 +269,18 @@ pub(crate) fn escape(wb: &mut Workbench, cx: &mut Context<Workbench>) {
         cx.notify();
         return;
     }
+    if is_saving(wb) {
+        return;
+    }
     let uploading = wb.avatar_ui.as_ref().is_some_and(|ui| ui.uploading)
         || wb
             .state
             .avatar_settings()
             .is_some_and(|sheet| sheet.intake.picture.is_some());
     if uploading {
+        if intake_working(wb) {
+            return;
+        }
         if let Some(ui) = wb.avatar_ui.as_mut() {
             ui.uploading = false;
         }
@@ -289,6 +305,9 @@ pub(crate) fn settle(wb: &mut Workbench, cx: &mut Context<Workbench>) {
 }
 
 pub(crate) fn close(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    if is_saving(wb) {
+        return;
+    }
     wb.state.close_avatar_settings();
     settle(wb, cx);
 }
@@ -339,11 +358,13 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
             });
     let mut writes: Vec<(Entity<ComposerField>, String)> = Vec::new();
     wb.state.edit_avatar_settings(&choices, |sheet, facts| {
+        let saving = sheet.is_saving();
         let synced = &mut ui.synced;
         sync_text(
             &mut synced.name,
             &typed[0],
             sheet.name(facts),
+            saving,
             |text| sheet.set_name(text, facts),
             |text| writes.push((ui.name.clone(), text)),
         );
@@ -351,6 +372,7 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
             &mut synced.persona,
             &typed[1],
             sheet.draft.persona.clone(),
+            saving,
             |text| text.clone_into(&mut sheet.draft.persona),
             |text| writes.push((ui.persona.clone(), text)),
         );
@@ -358,6 +380,7 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
             &mut synced.upload_name,
             &typed[2],
             sheet.intake.name.clone(),
+            saving || sheet.intake.working,
             |text| text.clone_into(&mut sheet.intake.name),
             |text| writes.push((ui.upload_name.clone(), text)),
         );
@@ -379,6 +402,7 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
             &mut synced.endpoint,
             &typed[3],
             shown(&sheet.face.endpoint, &default_endpoint),
+            saving,
             |text| sheet.face.endpoint = own(text, &default_endpoint),
             |text| writes.push((ui.endpoint.clone(), text)),
         );
@@ -386,6 +410,7 @@ pub(crate) fn sync_fields(wb: &mut Workbench, cx: &mut Context<Workbench>) {
             &mut synced.model,
             &typed[4],
             shown(&sheet.face.model, &default_model),
+            saving,
             |text| sheet.face.model = own(text, &default_model),
             |text| writes.push((ui.model.clone(), text)),
         );
@@ -444,6 +469,9 @@ pub(crate) fn face_toggle_advanced(wb: &mut Workbench, cx: &mut Context<Workbenc
 
 /// The person chose another agent; its models are read when this window has not.
 pub(crate) fn choose_agent(wb: &mut Workbench, id: &str, cx: &mut Context<Workbench>) {
+    if is_saving(wb) {
+        return;
+    }
     let effects = wb.state.choose_avatar_harness(id);
     wb.run_effects(effects);
     close_choice(wb, cx);
@@ -458,6 +486,9 @@ pub(crate) fn toggle_choice(
     window: &mut Window,
     cx: &mut Context<Workbench>,
 ) {
+    if is_saving(wb) {
+        return;
+    }
     if let Some(ui) = wb.avatar_ui.as_mut() {
         ui.choice = toggled(ui.choice, choice);
         if let Some(open) = ui.choice {
@@ -488,6 +519,9 @@ pub(crate) fn choose(
     cx: &mut Context<Workbench>,
     choose: impl FnOnce(&mut Sheet, &Choices),
 ) {
+    if is_saving(wb) {
+        return;
+    }
     let choices = choices(wb);
     wb.state
         .edit_avatar_settings(&choices, |sheet, _| choose(sheet, &choices));
@@ -496,6 +530,9 @@ pub(crate) fn choose(
 
 /// "Upload": the system's file picker; the picture is read and made ready off the window's thread.
 pub(crate) fn pick_picture(wb: &mut Workbench, cx: &mut Context<Workbench>) {
+    if is_saving(wb) || intake_working(wb) {
+        return;
+    }
     wb.pick_files(false, cx, |this, paths, cx| {
         if let Some(path) = paths.into_iter().next() {
             read_picture_of(this, path, cx);
@@ -504,6 +541,9 @@ pub(crate) fn pick_picture(wb: &mut Workbench, cx: &mut Context<Workbench>) {
 }
 
 fn read_picture_of(wb: &mut Workbench, path: PathBuf, cx: &mut Context<Workbench>) {
+    if wb.state.avatar_settings().is_none() || is_saving(wb) || intake_working(wb) {
+        return;
+    }
     let name = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
@@ -536,8 +576,9 @@ fn read_picture_of(wb: &mut Workbench, path: PathBuf, cx: &mut Context<Workbench
 pub(crate) fn add_picture(wb: &mut Workbench, cx: &mut Context<Workbench>) {
     sync_fields(wb, cx);
     let effects = wb.state.add_avatar_picture();
+    let sent = !effects.is_empty();
     wb.run_effects(effects);
-    if let Some(ui) = wb.avatar_ui.as_mut() {
+    if sent && let Some(ui) = wb.avatar_ui.as_mut() {
         ui.uploading = false;
     }
     cx.notify();
@@ -566,10 +607,16 @@ fn sync_text(
     synced: &mut String,
     typed: &str,
     draft: String,
+    locked: bool,
     take: impl FnOnce(&str),
     write: impl FnOnce(String),
 ) {
-    if typed != synced.as_str() {
+    if locked {
+        if typed != draft {
+            write(draft.clone());
+        }
+        *synced = draft;
+    } else if typed != synced.as_str() {
         take(typed);
         typed.clone_into(synced);
     } else if draft != *synced {
@@ -592,6 +639,7 @@ mod tests {
             &mut synced,
             "Ada",
             String::new(),
+            false,
             |text| taken = Some(text.to_owned()),
             |_| {},
         );
@@ -601,6 +649,7 @@ mod tests {
             &mut synced,
             "Ada",
             "Bo".to_owned(),
+            false,
             |_| {},
             |text| written = Some(text),
         );
@@ -611,10 +660,23 @@ mod tests {
             &mut synced,
             "Bo",
             "Bo".to_owned(),
+            false,
             |_| moved.set(true),
             |_| moved.set(true),
         );
         assert!(!moved.get());
+        // Locked: typed text is ignored and reverted to the draft.
+        let mut reverted = None;
+        sync_text(
+            &mut synced,
+            "Edited",
+            "Bo".to_owned(),
+            true,
+            |_| moved.set(true),
+            |text| reverted = Some(text),
+        );
+        assert!(!moved.get());
+        assert_eq!((reverted.as_deref(), synced.as_str()), (Some("Bo"), "Bo"));
     }
 
     #[test]
@@ -655,6 +717,44 @@ mod tests {
         }
     }
 
+    pub(super) fn start_save(
+        this: &mut Workbench,
+        cx: &mut Context<Workbench>,
+    ) -> Entity<ComposerField> {
+        use crate::workbench::machines::testing;
+        use soyeht_client::Event;
+
+        let avatars = testing::typed(serde_json::json!({
+            "avatars": [{"avatarId": "a1", "name": "Ada", "kind": "uploaded",
+                "sourceHash": "h1", "createdAt": "2026-01-01T00:00:00Z"}],
+            "bindings": [{
+                "workspaceId": "w", "avatarId": "a1", "harness": "claude",
+                "persona": "Brief.", "revision": "1"
+            }]
+        }));
+        let harness: soyeht_protocol::HarnessInfo = testing::typed(serde_json::json!({
+            "id": "claude", "name": "claude", "available": true,
+            "capabilities": [], "options": [], "authMethods": []
+        }));
+        let snapshot = soyeht_client::Snapshot {
+            workspaces: this.state.workspaces().to_vec(),
+            panes: this.state.panes().to_vec(),
+            ..Default::default()
+        };
+        this.state = soyeht_client::State::default();
+        this.state.apply(Event::Connected(snapshot));
+        this.state.apply(Event::Harnesses(vec![harness], None));
+        this.state.apply(Event::Avatars(avatars));
+        open_sheet(this, "w", cx);
+        sync_fields(this, cx);
+        let persona = this.avatar_ui.as_ref().unwrap().persona.clone();
+        persona.update(cx, |field, cx| field.replace("Mine.", cx));
+        sync_fields(this, cx);
+        let effects = this.state.save_avatar_settings(&choices(this));
+        assert!(!effects.is_empty());
+        persona
+    }
+
     #[gpui::test]
     fn closing_or_saving_the_avatar_sheet_drops_ui_and_returns_focus(
         cx: &mut gpui::TestAppContext,
@@ -669,11 +769,11 @@ mod tests {
             assert!(this.avatar_ui.is_none());
             assert_eq!(this.focus_request.as_deref(), Some("t"));
 
-            open_sheet(this, "w", cx);
+            start_save(this, cx);
             this.focus_request = None;
             let binding = testing::typed(serde_json::json!({
                 "workspaceId": "w", "avatarId": "a1", "harness": "claude",
-                "persona": "", "revision": "1"
+                "persona": "Mine.", "revision": "2"
             }));
             testing::tell(
                 this,
@@ -685,3 +785,6 @@ mod tests {
         });
     }
 }
+
+#[cfg(test)]
+mod lock_tests;

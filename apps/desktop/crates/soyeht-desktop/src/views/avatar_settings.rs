@@ -54,8 +54,10 @@ pub(super) fn sheet(
         facts: wb.state.avatar_facts(&choices),
         ui: wb.avatar_ui.as_ref()?,
     };
+    let saving = drawing.sheet.is_saving();
     let body = column()
         .gap(px(space::X24))
+        .when(saving, |body| body.opacity(pane_interior::DISABLED_OPACITY))
         .child(picture_section(&drawing, cx))
         .child(face_section(wb, &drawing, cx))
         .child(agent_section(wb, &drawing, cx))
@@ -63,7 +65,12 @@ pub(super) fn sheet(
         .child(voice::voice_section(&drawing, cx))
         .child(persona_section(&drawing, cx));
     let close = close_button("avatar-settings-close", palette)
-        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| ui_state::close(this, cx)));
+        .when(!saving, |button| {
+            button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| ui_state::close(this, cx)))
+        })
+        .when(saving, |button| {
+            button.opacity(pane_interior::DISABLED_OPACITY)
+        });
     // The header and the bar stay; the sections between them scroll.
     let card = sheet::card(palette, "avatar-settings")
         .w(px(width))
@@ -272,6 +279,13 @@ fn upload_tile(palette: &'static Palette, open: bool, cx: &mut Context<Workbench
         open,
     );
     menus::on_pick(tile, cx, |this, cx| {
+        if this
+            .state
+            .avatar_settings()
+            .is_some_and(|sheet| sheet.is_saving() || sheet.intake.working)
+        {
+            return;
+        }
         if let Some(ui) = this.avatar_ui.as_mut() {
             ui.uploading = !ui.uploading;
         }
@@ -334,6 +348,7 @@ fn upload_form(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     let intake = &sheet.intake;
     let blocker = sheet.intake_blocker(facts.avatars.len());
     let chosen = intake.picture.is_some();
+    let can_choose = !intake.working && !sheet.is_saving();
     let choose = action_button(
         palette,
         "avatar-upload-choose",
@@ -344,7 +359,7 @@ fn upload_form(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
                 "Choose a picture"
             },
             !chosen,
-            true,
+            can_choose,
         ),
         cx,
         ui_state::pick_picture,
@@ -356,7 +371,7 @@ fn upload_form(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
             .rounded(px(pane_interior::CARD_RADIUS))
             .object_fit(ObjectFit::Cover)
     });
-    let can_add = blocker.is_none() && !intake.working;
+    let can_add = blocker.is_none() && !intake.working && !sheet.is_saving();
     let add = action_button(
         palette,
         "avatar-upload-add",
@@ -429,7 +444,7 @@ fn bar(drawing: &Drawing, cx: &mut Context<Workbench>) -> Div {
     let cancel = action_button(
         palette,
         "avatar-settings-cancel",
-        ("Cancel", false, true),
+        ("Cancel", false, !sheet.is_saving()),
         cx,
         ui_state::close,
     );
