@@ -34,6 +34,30 @@ fn multi_cursor_edits_are_atomic_ordered_and_non_overlapping() {
 }
 
 #[test]
+fn zero_width_edit_at_start_of_replacement_is_order_independent() {
+    let replace = edit((0, 0), (0, 5), "X");
+    let insert = edit((0, 0), (0, 0), "Y");
+    for batch in [
+        [insert.clone(), replace.clone()],
+        [replace.clone(), insert.clone()],
+    ] {
+        let mut buffer = TextBuffer::new("hello world");
+        buffer.apply_all(&batch).unwrap();
+        assert_eq!(buffer.text(), "YX world");
+    }
+
+    let mut buffer = TextBuffer::new("hello world");
+    buffer
+        .apply_all(&[edit((0, 0), (0, 0), "A"), edit((0, 0), (0, 0), "B")])
+        .unwrap();
+    assert_eq!(buffer.text(), "ABhello world");
+    assert_eq!(
+        buffer.apply_all(&[replace, edit((0, 0), (0, 2), "Z")]),
+        Err(Error::OverlappingEdits)
+    );
+}
+
+#[test]
 fn a_hundred_thousand_line_buffer_opens_inside_the_contract_budget() {
     let text = "x\n".repeat(100_000);
     let started = std::time::Instant::now();
