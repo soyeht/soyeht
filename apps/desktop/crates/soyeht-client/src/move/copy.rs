@@ -82,7 +82,7 @@ impl Call<'_, '_> {
             }
             match self.lacks(run, &manifest, round) {
                 Ok(lacking) => missing = lacking,
-                Err(halt) => return self.undo(run, End::Target, halt),
+                Err(halt) => return self.copy_halted(run, halt),
             }
         }
         if missing.is_empty() {
@@ -95,17 +95,18 @@ impl Call<'_, '_> {
         self.release(run, Undo::Both, outcome)
     }
 
-    /// A part failed for good. A target that refuses a part as invalid may have them all, from
-    /// another window or device that finished the move: the move is followed from there.
-    fn copy_halted(&self, run: &mut Run, halt: Halt) -> Next {
+    /// A copy or receive call failed for good. A target that refuses it as invalid may have moved
+    /// on, from another window or device that finished the move: the move is followed from there.
+    pub(super) fn copy_halted(&self, run: &mut Run, halt: Halt) -> Next {
         let tries = Persist::Times(client_policy::MOVE_PART_RETRIES);
         if let Halt::Failed(Error::Remote(remote)) = &halt
             && remote.data.kind == ErrorKind::InvalidParams
         {
             match self.status(End::Target, &run.move_id, tries) {
-                Ok(Some(held))
-                    if !matches!(held.state, MoveState::Receiving | MoveState::Received) =>
-                {
+                Ok(Some(held)) if held.state == MoveState::Received => {
+                    return Next::Go(Step::Materialize);
+                }
+                Ok(Some(held)) if held.state != MoveState::Receiving => {
                     return Next::Go(Step::WaitMaterialized);
                 }
                 Err(Halt::Failed(_)) => return Next::End(Outcome::Paused(Pause::Copying)),

@@ -17,6 +17,8 @@ impl Engine {
                 if held.state.is_none() {
                     held.manifest = Some(params.manifest.clone());
                     self.push(&mut held, MoveState::Receiving, json!({}));
+                } else if !matches!(held.state, Some(MoveState::Receiving | MoveState::Received)) {
+                    return Err(remote(ErrorKind::InvalidParams, None, self.end));
                 }
                 let missing = self.lacking(&mut held);
                 Ok(json!({"state": held.state, "missing": missing}))

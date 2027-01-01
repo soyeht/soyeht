@@ -448,7 +448,7 @@ impl Pairing {
             EventName::EngineReachabilityChanged => {
                 let reachability: EngineReachability = serde_json::from_value(params)?;
                 if reachability.remote {
-                    if matches!(self.phase, Phase::Showing(_)) {
+                    if matches!(self.phase, Phase::Showing(_) | Phase::Starting { .. }) {
                         self.pending = self.open(true);
                     }
                 } else if let Phase::Showing(offer) = &mut self.phase {

@@ -586,6 +586,41 @@ fn concurrent_finish_during_copy_advances_instead_of_pausing_at_copying() {
 }
 
 #[test]
+fn concurrent_finish_before_move_receive_advances_instead_of_cancelling() {
+    for (case, on_sent) in [
+        (
+            json!({
+                "start": {"source": "preparing"},
+                "source": {"finishOnStatus": true},
+            }),
+            false,
+        ),
+        (
+            json!({
+                "start": {
+                    "source": "prepared",
+                    "target": "receiving",
+                    "held": ["git 0", "git 1", "git 2"],
+                },
+            }),
+            true,
+        ),
+    ] {
+        let outcome = finished_beside(case, |rig, report| {
+            let hit = if on_sent {
+                matches!(report, Report::Sent { .. })
+            } else {
+                report == Report::Phase(MovePhase::Packing)
+            };
+            if hit {
+                locked(&rig.target.state).state = Some(soyeht_protocol::MoveState::Arrived);
+            }
+        });
+        assert_eq!(outcome["kind"], "moved", "on_sent={on_sent}: {outcome}");
+    }
+}
+
+#[test]
 fn cancelling_a_move_that_already_started_on_the_target_ends_moved() {
     for start in [
         json!({"source": "released", "target": "started"}),

@@ -627,15 +627,17 @@ fn reachability_changes_warn_or_refresh_only_while_a_code_is_shown() {
     let reachable = json!({"remote": true});
     let expected =
         copy::reachability_problem(&serde_json::from_value(unreachable.clone()).unwrap());
+    let notify = |p: &mut Pairing, value: &Value| {
+        assert!(
+            p.notified(&EventName::EngineReachabilityChanged, value.clone())
+                .unwrap()
+        );
+    };
 
     // While showing: remote false sets the problem text, remote true asks for a new window.
     let mut pairing = adopted(true);
     showing(&mut pairing, 1000.0);
-    assert!(
-        pairing
-            .notified(&EventName::EngineReachabilityChanged, unreachable.clone())
-            .unwrap()
-    );
+    notify(&mut pairing, &unreachable);
     assert_eq!(pairing.take_command(), None);
     let Phase::Showing(shown) = pairing.phase() else {
         panic!("still showing");
@@ -665,10 +667,28 @@ fn reachability_changes_warn_or_refresh_only_while_a_code_is_shown() {
     });
     assert_eq!(pairing.phase(), &Phase::Starting { ticket });
 
+    // While starting: unreachable changes nothing, while reachable refreshes and drops the stale
+    // in-flight start answer.
+    let mut starting = adopted(true);
+    let Some(Command::Start { ticket: first }) = starting.open(true) else {
+        panic!("asks");
+    };
+    notify(&mut starting, &unreachable);
+    assert_eq!(starting.phase(), &Phase::Starting { ticket: first });
+    assert_eq!(starting.take_command(), None);
+    notify(&mut starting, &reachable);
+    let Some(Command::Start { ticket: second }) = starting.take_command() else {
+        panic!("refreshes while starting");
+    };
+    assert!(second > first);
+    starting.apply(Event::Started {
+        ticket: first,
+        offer: offer(500.0),
+    });
+    assert_eq!(starting.phase(), &Phase::Starting { ticket: second });
+
     // In every other phase nothing changes and no command is queued.
     let closed = adopted(true);
-    let mut starting = adopted(true);
-    starting.open(true);
     let mut expired = adopted(true);
     showing(&mut expired, 10.0);
     expired.tick(10.0);
@@ -682,18 +702,10 @@ fn reachability_changes_warn_or_refresh_only_while_a_code_is_shown() {
         ticket,
         refusal: refusal(ErrorKind::ForbiddenRole, "no"),
     });
-    for mut other in [closed, starting, expired, interrupted, refused] {
+    for mut other in [closed, expired, interrupted, refused] {
         let before = other.phase().clone();
-        assert!(
-            other
-                .notified(&EventName::EngineReachabilityChanged, unreachable.clone())
-                .unwrap()
-        );
-        assert!(
-            other
-                .notified(&EventName::EngineReachabilityChanged, reachable.clone())
-                .unwrap()
-        );
+        notify(&mut other, &unreachable);
+        notify(&mut other, &reachable);
         assert_eq!(other.phase(), &before);
         assert_eq!(other.take_command(), None);
     }
