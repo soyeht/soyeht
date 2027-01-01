@@ -196,8 +196,12 @@ fn set_key(directory: &Path, provider: &str, rest: &[&str]) -> Result<Value> {
     let mut line = String::new();
     std::io::stdin()
         .lock()
-        .take(KEY_INPUT_BYTES)
+        // The key, and the end of its line.
+        .take(KEY_INPUT_BYTES + 2)
         .read_line(&mut line)?;
+    if line.trim_end().len() as u64 > KEY_INPUT_BYTES {
+        return Err(invalid("Key input exceeds its bound"));
+    }
     Vault::new(directory).set(provider, &host, &line)?;
     Ok(json!({"provider": provider, "address": host, "keySet": true}))
 }

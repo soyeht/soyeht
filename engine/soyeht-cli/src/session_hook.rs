@@ -190,7 +190,13 @@ fn fields(harness: &str) -> &'static Fields {
         .map_or(&OTHER, |(_, fields)| fields)
 }
 
-pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) -> Result<Value> {
+enum Action {
+    Ask(PaneViewAskParams),
+    Bind(PaneViewBindParams),
+    None,
+}
+
+fn decide(harness: &str, argument: Option<&str>) -> (Action, Option<Error>) {
     let mut payload = Vec::new();
     let read = match argument {
         Some(argument) => {
@@ -209,10 +215,8 @@ pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) 
         Ok(whole) => whole,
         Err(error) => {
             // A question that may have been in it is told as one that cannot be shown.
-            if let Some(asked) = unread(harness, &payload) {
-                tell_question(client, asked)?;
-            }
-            return Err(error);
+            let action = unread(harness, &payload).map_or(Action::None, Action::Ask);
+            return (action, Some(error));
         }
     };
     // The hooks of a question dialog say whether it is shown, not which session this is.
@@ -221,19 +225,56 @@ pub fn session_hook(client: &mut Client, harness: &str, argument: Option<&str>) 
         .as_str()
         .is_some_and(|event| dialog.has(event))
     {
-        if let Some(asked) = question(harness, &payload) {
-            tell_question(client, asked)?;
-        }
-        return Ok(json!({}));
+        let action = question(harness, &payload).map_or(Action::None, Action::Ask);
+        return (action, None);
     }
     // An event that carries no session (some hooks do not) has nothing to say.
-    let Some(told) = told(harness, &payload) else {
-        return Ok(json!({}));
+    let action = told(harness, &payload).map_or(Action::None, Action::Bind);
+    (action, None)
+}
+
+fn connect(directory: &Path, binding: &str, bind: bool) -> Result<Client> {
+    Client::connect_session_hook(directory, binding, bind).map_err(|error| {
+        let error = error.for_pane_binding();
+        match error {
+            Error::Remote(_) | Error::PaneBindingNotCurrent => error,
+            other => Error::EngineUnavailable(Box::new(other)),
+        }
+    })
+}
+
+pub fn execute(directory: &Path, binding: &str, args: &[String]) -> Result<Value> {
+    let (harness, argument) = match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        [harness] => (*harness, None),
+        [harness, payload] => (*harness, Some(*payload)),
+        _ => return Err(Error::InvalidArguments(crate::commands::USAGE.into())),
     };
-    client.retry_the_bind();
-    rpc::<PaneViewBindResult>(client, method::PANE_VIEW_BIND, serde_json::to_value(told)?)?;
-    // Command hooks read an empty JSON object as "no change to the turn".
-    Ok(json!({}))
+    let (action, error) = decide(harness, argument);
+    match action {
+        Action::Ask(asked) => {
+            let mut client = connect(directory, binding, false)?;
+            tell_question(&mut client, asked)?;
+        }
+        Action::Bind(told) => {
+            let mut client = connect(directory, binding, true)?;
+            rpc::<PaneViewBindResult>(
+                &mut client,
+                method::PANE_VIEW_BIND,
+                serde_json::to_value(told)?,
+            )?;
+        }
+        Action::None => {}
+    }
+    match error {
+        Some(error) => Err(error),
+        // Command hooks read an empty JSON object as "no change to the turn".
+        None => Ok(json!({})),
+    }
 }
 
 /// Set by whoever answers the harness first: the hook as it ends, or its deadline.
@@ -252,7 +293,7 @@ pub fn end_by_the_deadline() {
         if answers() {
             log::event("cli.session_hook_ended", &[("kind", "deadline")]);
             // ignored: a hook always exits 0 even if stdout is closed or unwritable
-            let _ = crate::write_line("{}");
+            let _ = soyeht_cli::write_line("{}");
             std::process::exit(0);
         }
     });

@@ -145,17 +145,45 @@ fn a_hook_ends_by_its_own_deadline_however_slowly_the_engine_answers() {
 }
 
 #[test]
-fn hook_and_cli_closed_stdout_pipe_ends_quietly_with_status_zero() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_soyeht"))
-        .arg("--version")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    drop(child.stdout.take());
-    let output = child.wait_with_output().unwrap();
-    assert!(output.status.success(), "{:?}", output.status);
-    assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+fn a_program_whose_reader_has_gone_ends_quietly_with_status_zero() {
+    let directory = scratch_dir("next-p");
+    let folder = directory.to_str().unwrap();
+    let status = ["--data-dir", folder, "models", "status"];
+    for (program, arguments) in [
+        (env!("CARGO_BIN_EXE_soyeht"), &["--version"][..]),
+        (env!("CARGO_BIN_EXE_soyeht-avatar-build"), &status[..]),
+    ] {
+        let mut child = Command::new(program)
+            .args(arguments)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success(), "{program}: {:?}", output.status);
+        assert!(output.stderr.is_empty(), "{program}: {:?}", output.stderr);
+    }
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn a_bind_connects_again_when_the_engine_closes_the_first_connection() {
+    let (told, binds) = mpsc::channel();
+    let directory = scratch_dir("next-h");
+    let started = Instant::now();
+    let (listener, hook) = run_hook(&directory, "SessionStart");
+    std::thread::spawn(move || {
+        drop(listener.accept().unwrap());
+        let mut engine = listener.accept().unwrap();
+        greet(&mut engine);
+        let request: serde_json::Value = read_json(&mut engine).unwrap().unwrap();
+        told.send(request["method"].clone()).unwrap();
+    });
+    let bind = binds.recv_timeout(Duration::from_secs(60)).unwrap();
+    assert_eq!(bind, "pane.view.bind");
+    ends_quietly(hook, started);
+    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
