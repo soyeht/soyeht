@@ -246,26 +246,24 @@ fn apply_tracked(
     if many {
         buffer.settle();
     }
-    let mut spans = edits
-        .iter()
-        .map(|edit| {
-            let (start, end) = buffer.byte_range(&edit.range)?;
-            Ok((start, end, edit, buffer.slice(start, end)))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    spans.sort_by_key(|(start, _, _, _)| *start);
-    let applied = if restoring {
-        buffer.apply_restoring(edits)?
+    let limit = if restoring {
+        soyeht_protocol::limits::EDITOR_HISTORY_BYTES
     } else {
-        buffer.apply_all(edits)?
+        soyeht_protocol::limits::EDITOR_EDIT_BYTES
     };
+    let ranges = buffer.order_edits(edits, limit)?;
+    let old_texts: Vec<String> = ranges
+        .iter()
+        .map(|&(start, end, _)| buffer.slice(start, end))
+        .collect();
+    let applied = buffer.apply_ordered(&ranges)?;
     if many {
         buffer.settle();
     }
     let (mut added, mut removed) = (0, 0);
-    let mut inverse = Vec::with_capacity(spans.len());
+    let mut inverse = Vec::with_capacity(ranges.len());
     let mut cursor = None;
-    for (start, end, edit, old) in spans {
+    for ((start, end, edit), old) in ranges.into_iter().zip(old_texts) {
         let new_start = start + added - removed;
         let new_end = new_start + edit.text.len();
         let end_position = buffer.position_at_byte(new_end)?;

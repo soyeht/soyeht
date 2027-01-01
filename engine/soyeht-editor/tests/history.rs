@@ -374,3 +374,18 @@ fn a_single_transaction_over_the_byte_budget_stays_undoable() {
     assert_eq!(doc.text(), format!("!{chunk}"));
     assert!(!doc.can(HistoryDirection::Undo));
 }
+
+#[test]
+fn zero_width_edit_at_start_of_replacement_records_and_undoes_in_either_order() {
+    let insert = edit((0, 0), (0, 0), "Y");
+    let replace = edit((0, 0), (0, 5), "X");
+    for batch in [[insert.clone(), replace.clone()], [replace, insert]] {
+        let mut doc = Doc::new("hello world");
+        doc.write(&batch, 0);
+        assert_eq!(doc.text(), "YX world");
+        doc.replay(HistoryDirection::Undo);
+        assert_eq!(doc.text(), "hello world");
+        doc.replay(HistoryDirection::Redo);
+        assert_eq!(doc.text(), "YX world");
+    }
+}

@@ -129,13 +129,8 @@ impl TextBuffer {
     }
 
     pub fn apply_all(&mut self, edits: &[TextEdit]) -> Result<Vec<AppliedEdit>> {
-        self.apply_within(edits, soyeht_protocol::limits::EDITOR_EDIT_BYTES)
-    }
-
-    /// Applies edits the engine produced itself, such as an undo step, whose
-    /// restored text is bounded by the document size rather than one wire edit.
-    pub(crate) fn apply_restoring(&mut self, edits: &[TextEdit]) -> Result<Vec<AppliedEdit>> {
-        self.apply_within(edits, soyeht_protocol::limits::EDITOR_HISTORY_BYTES)
+        let ranges = self.order_edits(edits, soyeht_protocol::limits::EDITOR_EDIT_BYTES)?;
+        self.apply_ordered(&ranges)
     }
 
     /// The UTF-16 position of a byte offset that lies on a scalar boundary.
@@ -154,7 +149,13 @@ impl TextBuffer {
         self.bytes(start, end)
     }
 
-    fn apply_within(&mut self, edits: &[TextEdit], limit: usize) -> Result<Vec<AppliedEdit>> {
+    /// Validates and orders edits by `(start, end)`, preserving caller order
+    /// for zero-width edits at the same byte offset.
+    pub(crate) fn order_edits<'a>(
+        &self,
+        edits: &'a [TextEdit],
+        limit: usize,
+    ) -> Result<Vec<(usize, usize, &'a TextEdit)>> {
         let mut ranges = edits
             .iter()
             .map(|edit| {
@@ -165,10 +166,17 @@ impl TextBuffer {
                 Ok((start, end, edit))
             })
             .collect::<Result<Vec<_>>>()?;
-        ranges.sort_by_key(|(start, _, _)| *start);
+        ranges.sort_by_key(|&(start, end, _)| (start, end));
         if ranges.windows(2).any(|pair| pair[0].1 > pair[1].0) {
             return Err(Error::OverlappingEdits);
         }
+        Ok(ranges)
+    }
+
+    pub(crate) fn apply_ordered(
+        &mut self,
+        ranges: &[(usize, usize, &TextEdit)],
+    ) -> Result<Vec<AppliedEdit>> {
         if ranges.is_empty() {
             return Ok(Vec::new());
         }
@@ -192,8 +200,8 @@ impl TextBuffer {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        self.replace_pieces(&ranges);
-        self.replace_lines(&ranges);
+        self.replace_pieces(ranges);
+        self.replace_lines(ranges);
         Ok(applied)
     }
 
@@ -255,7 +263,7 @@ impl TextBuffer {
             .extend(old.map(|line| line - removed + added));
     }
 
-    pub(crate) fn byte_range(&self, range: &TextRange) -> Result<(usize, usize)> {
+    fn byte_range(&self, range: &TextRange) -> Result<(usize, usize)> {
         let start = self.byte_at(&range.start)?;
         let end = self.byte_at(&range.end)?;
         (start <= end)
