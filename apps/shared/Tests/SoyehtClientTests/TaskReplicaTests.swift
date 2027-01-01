@@ -23,6 +23,86 @@ private func pane() -> Pane {
     generation: 1, cols: 80, rows: 24, record: true)
 }
 
+@MainActor private func holdFirstTaskShow(
+  on client: EngineClient, then second: TaskShowResult, onShow: @escaping @MainActor () -> Void
+) async throws -> CheckedContinuation<JsonValue, Error> {
+  var held: CheckedContinuation<JsonValue, Error>?
+  var first = true
+  client.requestStub = { method, _ in
+    guard method == .taskShow else { throw ClientFailure.invalidFrame }
+    onShow()
+    if first {
+      first = false
+      return try await withCheckedThrowingContinuation { held = $0 }
+    }
+    return try .encoded(second)
+  }
+  client.refreshTask(workspaceId: second.task.workspaceId, taskId: second.task.taskId)
+  try await waitUntil { held != nil }
+  return try #require(held)
+}
+
+@MainActor @Test func staleTaskShowDoesNotOverwriteNewerCommentOrSubitemAndRefreshes()
+  async throws
+{
+  let client = EngineClient(socket: "/tmp/sn-task-stale-detail/engine.sock")
+  client.connected = true
+  let record = task(workspace: "ws-a", id: "WS-1")
+  let key = TaskKey(record)
+  let openItem = Subitem(subitemId: "WS-1-T01", taskId: "WS-1", text: "Step", state: .open)
+  let doneItem = Subitem(subitemId: "WS-1-T01", taskId: "WS-1", text: "Step", state: .done)
+  let comment = Comment(
+    commentId: "c-1", taskId: "WS-1", author: "you", text: "Fresh", at: "2026-09-12T00:00:05Z")
+  let stale = TaskShowResult(
+    task: record, subitems: [openItem], comments: [], attempts: [], history: [])
+  let fresh = TaskShowResult(
+    task: record, subitems: [doneItem], comments: [comment], attempts: [], history: [])
+  client.upsertTask(record)
+  client.taskDetails[key] = stale
+
+  var shows = 0
+  let held = try await holdFirstTaskShow(on: client, then: fresh) { shows += 1 }
+  try client.applyTaskEvent(
+    .taskCommented,
+    .encoded(
+      TaskCommentedEvent(
+        eventId: "1", at: comment.at, workspaceId: "ws-a", taskId: "WS-1", comment: comment)))
+  try client.applyTaskEvent(
+    .taskSubitemChanged,
+    .encoded(
+      TaskSubitemChangedEvent(
+        eventId: "2", at: comment.at, workspaceId: "ws-a", taskId: "WS-1", subitem: doneItem)))
+
+  held.resume(returning: try .encoded(stale))
+  try await waitUntil { shows == 2 && client.taskDetails[key]?.comments.count == 1 }
+  #expect(client.taskDetails[key]?.comments.map(\.commentId) == ["c-1"])
+  #expect(client.taskDetails[key]?.subitems.first?.state == .done)
+}
+
+@MainActor @Test func staleTaskShowAtOlderVersionReloadsInsteadOfStayingEmpty() async throws {
+  let client = EngineClient(socket: "/tmp/sn-task-stale-version/engine.sock")
+  client.connected = true
+  let first = task(workspace: "ws-a", id: "WS-1", state: .todo)
+  var newer = task(workspace: "ws-a", id: "WS-1", state: .in_progress, ownerPaneId: "p-1")
+  newer.version = 2
+  let key = TaskKey(first)
+  client.upsertTask(first)
+
+  var shows = 0
+  let fresh = TaskShowResult(task: newer, subitems: [], comments: [], attempts: [], history: [])
+  let held = try await holdFirstTaskShow(on: client, then: fresh) { shows += 1 }
+  client.upsertTask(newer)
+
+  held.resume(
+    returning: try .encoded(
+      TaskShowResult(task: first, subitems: [], comments: [], attempts: [], history: [])))
+  try await waitUntil { client.taskDetails[key] != nil }
+
+  #expect(shows == 2)
+  #expect(client.taskDetails[key]?.task.version == 2)
+  #expect(client.taskDetails[key]?.task.state == .in_progress)
+}
+
 @MainActor @Test func taskSnapshotReplacesBoardAttentionAndLoopFacts() throws {
   let client = EngineClient(socket: "/tmp/sn-task-replica/engine.sock")
   let attention = AttentionItem(
