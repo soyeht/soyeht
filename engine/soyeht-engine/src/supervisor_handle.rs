@@ -36,9 +36,10 @@ use soyeht_ptyd::{
     },
 };
 use std::{
+    collections::HashMap,
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -59,6 +60,11 @@ struct Connection {
     /// Set, with the mutex held, by a call that left the stream in an unknown state. Read
     /// without the mutex, so the tick can drop the link while a call is still waiting on it.
     broken: AtomicBool,
+    /// How many calls were sent, counted with `port` held: the order they were sent in.
+    calls: AtomicU64,
+    /// The call of the last size that was noted of each process: an older one that settles after
+    /// it is not noted.
+    noted_sizes: Mutex<HashMap<String, u64>>,
 }
 
 /// A size the terminal of a process took, and the position of its output from which it has it.
@@ -67,6 +73,8 @@ pub(crate) struct Resized {
     pub(crate) cols: u16,
     pub(crate) rows: u16,
     pub(crate) from_seq: u64,
+    /// The call it was sent with.
+    call: u64,
 }
 
 impl Resized {
@@ -86,11 +94,13 @@ impl Resized {
             cols: *cols,
             rows: *rows,
             from_seq: *from_seq,
+            call: 0,
         })
     }
 
     /// The same size, from where the supervisor says. An older one does not say it (ADR 0224).
-    fn answered(mut self, answer: &Response) -> Self {
+    fn answered(mut self, call: u64, answer: &Response) -> Self {
+        self.call = call;
         if let Response::Resized { end_seq } = answer {
             self.from_seq = *end_seq;
         }
@@ -167,6 +177,8 @@ impl Supervisor {
             connection: Arc::new(Connection {
                 port: Mutex::new(Some(port)),
                 broken: AtomicBool::new(false),
+                calls: AtomicU64::new(0),
+                noted_sizes: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -221,8 +233,13 @@ impl Supervisor {
     /// plus the wait for the callers ahead of it, which end at the first call that breaks the
     /// handle. Never call it under the Core lock from a path that was moved off it.
     pub fn call(&self, request: Request) -> Result<Response> {
+        self.call_counted(request).1
+    }
+
+    /// `call`, and which call of the link it was.
+    fn call_counted(&self, request: Request) -> (u64, Result<Response>) {
         if self.is_broken() {
-            return Err(Self::gone());
+            return (0, Err(Self::gone()));
         }
         // A panic inside a call leaves the stream in an unknown state too.
         let mut port = self.connection.port.lock().unwrap_or_else(|poisoned| {
@@ -234,11 +251,12 @@ impl Supervisor {
         // The caller ahead may have broken it while this one waited.
         if self.is_broken() {
             port.take();
-            return Err(Self::gone());
+            return (0, Err(Self::gone()));
         }
         let Some(mut active) = port.take() else {
-            return Err(Self::gone());
+            return (0, Err(Self::gone()));
         };
+        let call = self.connection.calls.fetch_add(1, Ordering::Relaxed) + 1;
         let result = call_supervisor(active.as_mut(), request);
         if result
             .as_ref()
@@ -250,7 +268,7 @@ impl Supervisor {
         } else {
             *port = Some(active);
         }
-        result
+        (call, result)
     }
 
     /// Sends `batch` in order. A request the supervisor refuses does not stop the others; the
@@ -260,17 +278,31 @@ impl Supervisor {
         let mut sent = FollowUps::none();
         for request in batch {
             let size = Resized::asked(&request);
-            match self.call(request) {
-                Ok(answer) => sent.sizes.extend(size.map(|size| size.answered(&answer))),
-                Err(error) if errors::supervisor_link_lost(&error) => {
+            match self.call_counted(request) {
+                (call, Ok(answer)) => sent
+                    .sizes
+                    .extend(size.map(|size| size.answered(call, &answer))),
+                (_, Err(error)) if errors::supervisor_link_lost(&error) => {
                     sent.result = Err(error);
                     break;
                 }
                 // The first refusal is the one that is kept.
-                Err(error) => sent.result = sent.result.and(Err(error)),
+                (_, Err(error)) => sent.result = sent.result.and(Err(error)),
             }
         }
         sent
+    }
+
+    /// Leaves out of `sizes` what was sent before a size already noted of the same process.
+    fn leave_out_older_sizes(&self, sizes: &mut Vec<Resized>) {
+        let noted = &self.connection.noted_sizes;
+        let mut noted = noted.lock().unwrap_or_else(PoisonError::into_inner);
+        sizes.retain(|size| {
+            let last = noted.entry(size.instance_id.clone()).or_default();
+            let newer = size.call > *last;
+            *last = size.call.max(*last);
+            newer
+        });
     }
 
     /// The work of an input: waits for its turn, sends the follow-ups queued for the process
@@ -432,7 +464,12 @@ impl Core {
     /// Settles the answer of sends nobody waits for: a failure is logged under
     /// `engine.supervisor_follow_up_failed`, once per change of kind.
     pub(crate) fn settle_follow_ups(&mut self, used: &Supervisor, sent: Result<FollowUps>) {
-        let result = sent.and_then(|sent| {
+        let result = sent.and_then(|mut sent| {
+            // A link that was replaced says nothing of the sizes the new one gave.
+            if !self.is_current_link(used) {
+                sent.sizes.clear();
+            }
+            used.leave_out_older_sizes(&mut sent.sizes);
             // The output of a new size may be written already, and no more of it may come.
             for id in self.terminal_sizes().note_taken(sent.sizes) {
                 terminal_writes::owe(self, &id);
