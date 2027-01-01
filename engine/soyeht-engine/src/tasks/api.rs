@@ -14,8 +14,8 @@ use serde_json::{Value, json};
 use soyeht_protocol::{
     Actor, Comment, Role, Subitem, SubitemState, Task, TaskCommentParams, TaskCommentsParams,
     TaskCommentsResult, TaskCreateParams, TaskCreateResult, TaskDispatchParams, TaskDispatchResult,
-    TaskListParams, TaskListResult, TaskShowParams, TaskState, TaskSubitemAddParams,
-    TaskSubitemDoneParams, TaskUpdateParams, method,
+    TaskListParams, TaskListResult, TaskShowParams, TaskSubitemAddParams, TaskSubitemDoneParams,
+    TaskUpdateParams, method,
 };
 use soyeht_store::database::Error as StoreError;
 use uuid::Uuid;
@@ -363,7 +363,7 @@ impl Core {
             )?;
         }
         let updated = apply_update(&current, &params)?;
-        if params.dependencies.is_some() && current.state == TaskState::InProgress {
+        if super::rules::blocks_for_dependency_change(&current, &params) {
             return self.persist_block(connection, method::TASK_UPDATE, raw, &current, updated);
         }
         let expected = current.version;
@@ -482,5 +482,49 @@ impl Core {
             ))
         })?;
         Ok(mutation.result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ports::StorePort, tasks::task_fixture};
+    use soyeht_protocol::TaskState;
+
+    #[test]
+    fn update_with_unchanged_dependency_list_does_not_block_active_task() {
+        let (mut core, directory) = crate::test_panes::core_with_workspace("workspace-1");
+        crate::test_panes::insert_agent_pane(&mut core, &directory, "pane-1", "workspace-1");
+        let mut active = task_fixture(TaskState::InProgress);
+        active.task_id = "A-1".into();
+        active.dependencies = vec!["A-2".into()];
+        StorePort::mutate(&mut core.store, "test", "seed-upd", "seed", |change| {
+            let mut dep = task_fixture(TaskState::Todo);
+            dep.task_id = "A-2".into();
+            dep.owner_pane_id = None;
+            change.insert_task(&dep)?;
+            change.insert_task(&active)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+
+        let (conn, _rx) = crate::test_panes::human_client(&mut core);
+        core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
+        let raw = json!({
+            "workspaceId": "workspace-1",
+            "taskId": "A-1",
+            "version": active.version,
+            "title": "Updated title",
+            "dependencies": ["A-2"],
+            "idempotencyKey": "upd-same-deps"
+        });
+        core.task_author(&conn, method::TASK_UPDATE, &raw).unwrap();
+
+        let saved = core.store.task("workspace-1", "A-1").unwrap().unwrap();
+        assert_eq!(saved.title, "Updated title");
+        assert!(saved.blocking.is_none());
+        let attention = soyeht_store::agents::attention(&core.store, "workspace-1").unwrap();
+        assert!(attention.is_empty());
+        crate::test_paths::remove_after(core, directory);
     }
 }

@@ -119,6 +119,14 @@ pub fn validate_executor(
     Ok(())
 }
 
+pub(super) fn blocks_for_dependency_change(task: &Task, params: &TaskUpdateParams) -> bool {
+    task.state == TaskState::InProgress
+        && params
+            .dependencies
+            .as_ref()
+            .is_some_and(|deps| deps != &task.dependencies)
+}
+
 pub fn apply_update(task: &Task, params: &TaskUpdateParams) -> Result<Task> {
     if task.version != params.version {
         return Err(errors::stale_version("Task version changed"));
@@ -143,7 +151,7 @@ pub fn apply_update(task: &Task, params: &TaskUpdateParams) -> Result<Task> {
     }
     if let Some(dependencies) = &params.dependencies {
         updated.dependencies = dependencies.clone();
-        if task.state == TaskState::InProgress {
+        if blocks_for_dependency_change(task, params) {
             updated.blocking = Some(Blocking {
                 kind: BlockingKind::MissingInformation,
                 reason: "dependency change needs confirmation".into(),
@@ -587,7 +595,7 @@ pub(crate) mod tests {
     #[test]
     fn update_requires_the_current_version_and_blocks_dependency_changes_while_active() {
         let task = task_fixture(TaskState::InProgress);
-        let params = TaskUpdateParams {
+        let mut params = TaskUpdateParams {
             workspace_id: task.workspace_id.clone(),
             task_id: task.task_id.clone(),
             version: task.version,
@@ -596,10 +604,12 @@ pub(crate) mod tests {
             how_to_verify: None,
             must_not_change: None,
             priority: Some(TaskPriority::High),
-            dependencies: Some(vec!["WS-2".into()]),
+            dependencies: Some(Vec::new()),
             planned_owner: None,
             idempotency_key: "key".into(),
         };
+        assert!(apply_update(&task, &params).unwrap().blocking.is_none());
+        params.dependencies = Some(vec!["WS-2".into()]);
         let updated = apply_update(&task, &params).unwrap();
         assert_eq!(updated.version, 4);
         assert_eq!(updated.priority, TaskPriority::High);

@@ -20,6 +20,7 @@ enum BlockingAction {
     None,
     DependencyCompleted(Task),
     DependencyCancelled(Task),
+    DependencyReopened(Task),
     Retry(Task),
     NeedsInformation(Task),
 }
@@ -65,11 +66,27 @@ impl TaskBlockingChange {
     }
 }
 
+fn with_blocking_reason(task: &Task, reason: String) -> Result<Task> {
+    let mut updated = task.clone();
+    let blocking = errors::invariant(
+        updated.blocking.as_mut(),
+        "Blocked task lost its blocking value",
+    )?;
+    blocking.reason = reason;
+    updated.version = next_version(task)?;
+    updated.phrase = phrase(&updated, &PhraseFacts::default());
+    Ok(updated)
+}
+
 fn dependency_action(task: &Task, dependency: &Task) -> Result<BlockingAction> {
     if is_ended(&task.state) {
         return Ok(BlockingAction::None);
     }
-    match dependency.state {
+    let cancelled_reason = task
+        .blocking
+        .as_ref()
+        .is_some_and(|blocking| blocking.reason == "dependency cancelled");
+    match &dependency.state {
         TaskState::Completed => {
             let mut updated = task.clone();
             updated.blocking = None;
@@ -83,21 +100,14 @@ fn dependency_action(task: &Task, dependency: &Task) -> Result<BlockingAction> {
             updated.phrase = phrase(&updated, &PhraseFacts::default());
             Ok(BlockingAction::DependencyCompleted(updated))
         }
-        TaskState::Cancelled
-            if task
-                .blocking
-                .as_ref()
-                .is_some_and(|blocking| blocking.reason != "dependency cancelled") =>
-        {
-            let mut updated = task.clone();
-            let blocking = errors::invariant(
-                updated.blocking.as_mut(),
-                "Blocked task lost its blocking value",
-            )?;
-            blocking.reason = "dependency cancelled".into();
-            updated.version = next_version(task)?;
-            updated.phrase = phrase(&updated, &PhraseFacts::default());
-            Ok(BlockingAction::DependencyCancelled(updated))
+        TaskState::Cancelled if !cancelled_reason => Ok(BlockingAction::DependencyCancelled(
+            with_blocking_reason(task, "dependency cancelled".into())?,
+        )),
+        state if !is_ended(state) && cancelled_reason => {
+            let reason = format!("waiting for {}", dependency.task_id);
+            Ok(BlockingAction::DependencyReopened(with_blocking_reason(
+                task, reason,
+            )?))
         }
         _ => Ok(BlockingAction::None),
     }
@@ -247,6 +257,9 @@ impl Core {
                 }
                 BlockingAction::DependencyCancelled(updated) => {
                     self.persist_block_change(task, updated, None, true)?;
+                }
+                BlockingAction::DependencyReopened(updated) => {
+                    self.persist_block_change(task, updated, None, false)?;
                 }
                 _ => {}
             }
@@ -704,19 +717,18 @@ mod tests {
             queue[0].prompt_id
         );
 
-        let (conn, _rx) = crate::test_panes::human_client(&mut core);
-        core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
-        let raw = json!({
-            "workspaceId": "workspace-1",
-            "taskId": "A-1",
-            "state": "todo",
-            "reason": "returning to queue",
-            "idempotencyKey": "mv-retry"
-        });
-        core.task_author(&conn, soyeht_protocol::method::TASK_MOVE, &raw)
-            .unwrap();
+        move_task_to_todo(&mut core, "A-1", "mv-retry");
         assert!(core.agents.agent("pane-1").state.queue.is_empty());
         crate::test_paths::remove_after(core, directory);
+    }
+
+    fn move_task_to_todo(core: &mut Core, task_id: &str, key: &str) {
+        let (conn, _rx) = crate::test_panes::human_client(core);
+        core.clients.get_mut(&conn).unwrap().scope = "local:test".into();
+        let raw = json!({"workspaceId": "workspace-1", "taskId": task_id,
+            "state": "todo", "reason": "returning to queue", "idempotencyKey": key});
+        core.task_author(&conn, soyeht_protocol::method::TASK_MOVE, &raw)
+            .unwrap();
     }
 
     #[test]
@@ -766,6 +778,14 @@ mod tests {
         ids.sort();
         assert_eq!(ids, vec![attention_id("A-1"), attention_id("A-3")]);
         assert!(items.iter().all(|i| i.pane_id == "pane-1"));
+
+        move_task_to_todo(&mut core, "A-2", "mv-reopen");
+        core.advance_task_blocking().unwrap();
+        let reopened = core.store.task("workspace-1", "A-1").unwrap().unwrap();
+        assert_eq!(reopened.phrase, "blocked: waiting for A-2");
+        let after = soyeht_store::agents::attention(&core.store, "workspace-1").unwrap();
+        let after_ids: Vec<_> = after.iter().map(|i| i.attention_id.as_str()).collect();
+        assert_eq!(after_ids, vec![attention_id("A-3")]);
         crate::test_paths::remove_after(core, directory);
     }
 }
