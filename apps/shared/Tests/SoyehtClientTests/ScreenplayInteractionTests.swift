@@ -155,6 +155,13 @@ private func screenplayFile(paused: Bool) -> EditorFileView {
   #expect(variants.selectedIndex == 1)
 }
 
+@Test func screenplayVariantControlYUsesScaledHoverYWithoutScalingAgain() {
+  let hoverY = 400.0 * 0.5
+  #expect(ScreenplayInteraction.variantControlY(hoverY: hoverY, viewportHeight: 500) == 196)
+  #expect(ScreenplayInteraction.variantControlY(hoverY: 20, viewportHeight: 500) == 58)
+  #expect(ScreenplayInteraction.variantControlY(hoverY: 490, viewportHeight: 500) == 442)
+}
+
 @Test func screenplayProjectionHidesOnlySourceMarkersAndKeepsOpeningTransitionLeading() {
   #expect(
     ScreenplayInteraction.lineProjection(source: ".INT. ROOM - DAY", kind: .scene_heading)

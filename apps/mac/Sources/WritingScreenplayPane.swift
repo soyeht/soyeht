@@ -222,9 +222,8 @@ struct WritingScreenplayPane: View {
           .fixedSize()
           .position(
             x: max(150, geometry.size.width - 154),
-            y: min(
-              max(58, hoverY * plan.scale - 4),
-              max(58, geometry.size.height - 58)))
+            y: ScreenplayInteraction.variantControlY(
+              hoverY: hoverY, viewportHeight: geometry.size.height))
         }
         .allowsHitTesting(true)
       }

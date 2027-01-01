@@ -294,6 +294,12 @@ public enum ScreenplayInteraction {
     return variants.alternates[next]
   }
 
+  /// Vertical position of the floating variant control in viewport points; `hoverY` is already
+  /// scaled into viewport coordinates.
+  public static func variantControlY(hoverY: Double, viewportHeight: Double) -> Double {
+    min(max(58, hoverY - 4), max(58, viewportHeight - 58))
+  }
+
   public static func lineProjection(
     source: String, kind: ScreenplayElementKind
   ) -> ScreenplayLineProjection {
