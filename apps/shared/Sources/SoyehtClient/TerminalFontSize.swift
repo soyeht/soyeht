@@ -28,6 +28,15 @@ public enum TerminalFontSizePolicy {
     guard scale.isFinite, scale > 0 else { return clamped(base) }
     return clamped(base * scale)
   }
+
+  /// Raw terminal summary line: omits the local shell path when viewing another computer.
+  public static func summary(
+    fontSize: Double, localShell: String?, sharesHostFiles: Bool
+  ) -> String {
+    let font = "JetBrains Mono \(Int(clamped(fontSize).rounded()))"
+    guard sharesHostFiles, let localShell, !localShell.isEmpty else { return font }
+    return "\(localShell) · \(font)"
+  }
 }
 
 /// A command a person gives to change the terminal text size, whatever the input: a pinch,

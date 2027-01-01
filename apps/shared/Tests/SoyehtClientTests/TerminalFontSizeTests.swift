@@ -93,3 +93,12 @@ import Testing
   preferences.integers[TerminalFontSizeStore.sizeKey] = 4000
   #expect(TerminalFontSizeStore(preferences: preferences).size == TerminalFontSizePolicy.maximum)
 }
+
+@Test func theTerminalSummaryTellsTheSizeInUseAndNamesNoShellOfAnotherComputer() {
+  #expect(
+    TerminalFontSizePolicy.summary(fontSize: 16, localShell: "/bin/zsh", sharesHostFiles: true)
+      == "/bin/zsh · JetBrains Mono 16")
+  #expect(
+    TerminalFontSizePolicy.summary(fontSize: 16, localShell: "/bin/zsh", sharesHostFiles: false)
+      == "JetBrains Mono 16")
+}
