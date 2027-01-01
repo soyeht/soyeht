@@ -160,13 +160,16 @@ extension EngineClient {
     if let existing = WorkspaceFolderPolicy.existingWorkspace(at: path, in: workspaces) {
       return existing
     }
+    let connection = connectionRevision
     let result = try await mutation(
       .workspaceCreate,
       WorkspaceCreateParams(
         name: name ?? WorkspaceFolderPolicy.name(of: path), path: path,
         idempotencyKey: UUID().uuidString))
     let workspace = try result.decoded(WorkspaceCreateResult.self).workspace
-    if upsertWorkspace(workspace) { synchronizePaneLayout(workspace) }
+    if connectionRevision == connection, upsertWorkspace(workspace) {
+      synchronizePaneLayout(workspace)
+    }
     return workspace
   }
 
