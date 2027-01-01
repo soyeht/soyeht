@@ -411,8 +411,12 @@ mod tests {
         };
         command(&root, &["init", "-q"]);
         all_added("new.rs");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("notes/a.txt", root.join("link")).unwrap();
         // The commit has a folder where the file is now.
         commit_baseline(&root);
+        #[cfg(unix)]
+        all_added("link");
         fs::remove_dir_all(root.join("notes")).unwrap();
         fs::write(root.join("notes"), "new\n").unwrap();
         all_added("notes");

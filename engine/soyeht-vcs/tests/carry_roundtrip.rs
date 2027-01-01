@@ -290,16 +290,22 @@ fn the_references_a_captured_move_made_go_by_its_id() {
     assert!(git(&pair.source, &["for-each-ref", "refs/soyeht"]).is_empty());
 }
 
+fn sparse_pair() -> Pair {
+    let pair = pair();
+    let source = &pair.source;
+    write(source, "in_cone/keep.txt", "keep\n");
+    write(source, "out_cone/stay.txt", "stay\n");
+    commit_all(source, "cone files");
+    git(source, &["push", "-q", "origin", "main"]);
+    git(&pair.target, &["pull", "-q"]);
+    pair
+}
+
 #[test]
 fn sparse_checkout_keeps_skip_worktree_files_and_carries_outside_cone_files() {
     for sparse_index in [false, true] {
-        let pair = pair();
+        let pair = sparse_pair();
         let source = &pair.source;
-        write(source, "in_cone/keep.txt", "keep\n");
-        write(source, "out_cone/stay.txt", "stay\n");
-        commit_all(source, "cone files");
-        git(source, &["push", "-q", "origin", "main"]);
-        git(&pair.target, &["pull", "-q"]);
         let init: &[&str] = if sparse_index {
             &["sparse-checkout", "init", "--cone", "--sparse-index"]
         } else {
@@ -335,6 +341,32 @@ fn sparse_checkout_keeps_skip_worktree_files_and_carries_outside_cone_files() {
             fs::read_to_string(arrival.worktree.join("out_cone/extra.txt")).unwrap(),
             "extra\n"
         );
+    }
+}
+
+#[test]
+fn a_sparse_target_gets_every_file_and_keeps_its_setting() {
+    for (index, edited) in [
+        ("--no-sparse-index", true),
+        ("--sparse-index", true),
+        ("--sparse-index", false),
+    ] {
+        let pair = sparse_pair();
+        git(&pair.target, &["sparse-checkout", "init", "--cone", index]);
+        git(&pair.target, &["sparse-checkout", "set", "in_cone"]);
+        assert!(!pair.target.join("out_cone/stay.txt").exists());
+        if edited {
+            write(&pair.source, "out_cone/stay.txt", "edited\n");
+            write(&pair.source, "out_cone/extra.txt", "extra\n");
+        }
+        let arrival = carry_over(&pair, &rules());
+        let read = |name: &str| fs::read_to_string(arrival.worktree.join(name)).ok();
+        let stay = if edited { "edited\n" } else { "stay\n" };
+        assert_eq!(read("out_cone/stay.txt").as_deref(), Some(stay));
+        assert_eq!(read("out_cone/extra.txt").is_some(), edited);
+        assert_eq!(read("in_cone/keep.txt").as_deref(), Some("keep\n"));
+        let setting = ["config", "--bool", "core.sparseCheckout"];
+        assert_eq!(git(&pair.target, &setting), "true");
     }
 }
 

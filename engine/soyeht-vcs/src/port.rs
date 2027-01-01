@@ -143,7 +143,7 @@ impl CommandPort for SystemGit {
     }
 }
 
-/// Whether the commit has a file at `path`: a folder or a submodule there has no text to compare.
+/// Whether the commit has a regular file at `path`: folders, links and submodules have no text.
 fn head_has_file(repository: &Folder, commit: &str, path: &str) -> Result<bool> {
     let output = run(
         repository,
@@ -157,7 +157,8 @@ fn head_has_file(repository: &Folder, commit: &str, path: &str) -> Result<bool> 
         ],
     )?;
     // `<mode> <type> <object>\t<path>`
-    Ok(output.stdout.split(|byte| *byte == b' ').nth(1) == Some(b"blob"))
+    let mut fields = output.stdout.split(|byte| *byte == b' ');
+    Ok(matches!(fields.next(), Some(b"100644" | b"100755")) && fields.next() == Some(b"blob"))
 }
 
 /// The relative `path` in git's form, with `/` between its parts on every system. A `\` that is
