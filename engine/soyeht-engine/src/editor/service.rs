@@ -60,7 +60,6 @@ pub(super) struct OpenDocument {
     pub(super) save_backoff: Streak,
     pub(super) watch_backoff: Streak,
     pub(super) save_state: super::schedule::SaveState,
-    review_draft_revision: Option<u64>,
 }
 
 impl OpenDocument {
@@ -249,7 +248,6 @@ impl Service {
                 save_backoff: save_backoff(),
                 watch_backoff: watch_backoff(),
                 save_state: Default::default(),
-                review_draft_revision: None,
             },
         );
     }
@@ -397,25 +395,7 @@ impl Service {
             self.retired_trees.extend(unused);
             item.save_due_ms = autosave_due(&prepared.file, now_ms);
         }
-        item.review_draft_revision = None;
         item.file = prepared.file;
-    }
-
-    /// Marks the current draft of `file_id` at `revision` as produced by an
-    /// agent review rejection, so the next review decision is not refused while
-    /// it waits to be saved.
-    pub(super) fn mark_review_draft(&mut self, file_id: &str, revision: u64) {
-        if let Some(item) = self.open.get_mut(file_id) {
-            item.review_draft_revision = Some(revision);
-        }
-    }
-
-    pub(super) fn is_review_draft(&self, file: &EditorFile) -> bool {
-        file.draft_text.is_some()
-            && self
-                .open
-                .get(&file.file_id)
-                .is_some_and(|item| item.review_draft_revision == Some(file.revision))
     }
 
     /// Records a project-wide replacement on an open file as one command undo
@@ -451,7 +431,6 @@ impl Service {
         self.retired_trees.extend(unused);
         item.save_due_ms = None;
         item.clear_save_failure();
-        item.review_draft_revision = None;
         item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
         item.file = file;
         self.retired_trees.extend(item.follow_text());
@@ -466,9 +445,6 @@ impl Service {
             if item.save_due_ms.is_none() {
                 // Nothing is to be saved, so there is no failed save to tell about.
                 item.clear_save_failure();
-            }
-            if file.draft_text.is_none() || item.review_draft_revision != Some(file.revision) {
-                item.review_draft_revision = None;
             }
             item.watch_due_ms = now_ms.saturating_add(WATCH_INTERVAL_MS);
             item.file = file;

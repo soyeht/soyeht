@@ -436,32 +436,40 @@ fn file_diff_uses_the_current_buffer_revalidates_scope_and_rejects_stale_revisio
     assert_eq!(escaped["error"]["data"]["kind"], "invalid_params");
 }
 
-#[test]
-fn agent_writes_are_attributed_and_each_review_hunk_resolves_once() {
-    let mut rig = Rig::new();
-    let repository = rig.path.join("agent-editor");
+fn open_two_hunk_agent_review(rig: &Rig, dir: &str) -> (Client, String, String, PathBuf) {
+    let repository = rig.path.join(dir);
     fs::create_dir_all(&repository).unwrap();
     let path = repository.join("agent-review.txt");
     let baseline = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nnine\nten\neleven\ntwelve\n";
     fs::write(&path, baseline).unwrap();
     let mut client = rig.client();
-    let workspace = create_workspace(
-        &mut client,
-        "Agent editor",
-        &repository,
-        "agent-editor-workspace",
-    );
+    let workspace = create_workspace(&mut client, "Agent editor", &repository, dir);
     let opened = client.call(
         "file.open",
-        json!({"workspaceId":workspace,"path":"agent-review.txt","idempotencyKey":"open-agent-review"}),
+        json!({
+            "workspaceId": workspace,
+            "path": "agent-review.txt",
+            "idempotencyKey": format!("open-{dir}"),
+        }),
     );
     let file_id = opened["file"]["fileId"].as_str().unwrap().to_owned();
     let (mut client, pane) = rig.open_agent(client, &json!(workspace));
     client.call(
         "pane.prompt",
-        json!({"paneId":pane,"text":"editor-review","idempotencyKey":"agent-editor-write"}),
+        json!({
+            "paneId": pane,
+            "text": "editor-review",
+            "idempotencyKey": format!("write-{dir}"),
+        }),
     );
     client.wait_state(&pane, "idle");
+    (client, pane, file_id, path)
+}
+
+#[test]
+fn agent_writes_are_attributed_and_each_review_hunk_resolves_once() {
+    let mut rig = Rig::new();
+    let (mut client, pane, file_id, _path) = open_two_hunk_agent_review(&rig, "agent-editor");
     let agent_name = client.pane(&pane)["name"].as_str().unwrap().to_owned();
 
     let first = rig
@@ -640,4 +648,82 @@ fn agent_write_refuses_a_dirty_editor_file_without_touching_disk() {
             .unwrap()
             .contains("clean editor file")
     );
+}
+
+fn latest_review_event(rig: &Rig) -> Value {
+    rig.database_probe()
+        .latest_event("editor.review_requested")
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn review_reject_draft_survives_restart_for_remaining_actions_and_comments() {
+    let mut rig = Rig::new();
+    let (mut client, _pane, file_id, path) =
+        open_two_hunk_agent_review(&rig, "agent-editor-restart");
+    let first = latest_review_event(&rig);
+    assert_eq!(first["hunks"].as_array().unwrap().len(), 2);
+
+    // Block the pending save so the review-reject draft stays unsaved across restart.
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions).unwrap();
+
+    let revision = first["revision"].as_str().unwrap();
+    let first_hunk = first["hunks"][0]["hunkId"].as_str().unwrap();
+    let rejected = client.call(
+        "editor.review.reject",
+        json!({
+            "fileId": file_id,
+            "hunkId": first_hunk,
+            "baseRevision": revision,
+            "idempotencyKey": "reject-first-before-restart",
+        }),
+    );
+    assert_eq!(rejected["file"]["revision"], "3");
+    assert_eq!(rejected["file"]["dirty"], true);
+
+    rig.kill_engine();
+    rig.start();
+    let mut client = rig.client();
+    let restored = client.section("files");
+    assert_eq!(restored[0]["revision"], "3");
+    assert_eq!(restored[0]["dirty"], true);
+
+    let comment = client.call(
+        "editor.review.comment",
+        json!({
+            "fileId": file_id,
+            "range": {"start": {"line": 0, "column": 0}, "end": {"line": 0, "column": 3}},
+            "body": "Please adjust this line.",
+            "idempotencyKey": "comment-after-restart",
+        }),
+    );
+    assert_eq!(comment["delivered"], true);
+
+    let remaining = latest_review_event(&rig);
+    assert_eq!(remaining["hunks"].as_array().unwrap().len(), 1);
+    let second_hunk = remaining["hunks"][0]["hunkId"].as_str().unwrap();
+    let accepted = client.call(
+        "editor.review.accept",
+        json!({
+            "fileId": file_id,
+            "hunkId": second_hunk,
+            "baseRevision": "3",
+            "idempotencyKey": "accept-second-after-restart",
+        }),
+    );
+    assert_eq!(accepted["file"]["revision"], "3");
+    assert!(
+        latest_review_event(&rig)["hunks"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&path, permissions).unwrap();
 }

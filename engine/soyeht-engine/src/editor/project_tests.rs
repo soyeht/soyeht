@@ -704,16 +704,16 @@ async fn rejecting_one_review_hunk_allows_next_decision_while_human_draft_still_
         json!({"fileId":file_id,"baseRevision":rev,"hunkId":next_hunks[0].hunk_id,"idempotencyKey":key()}),
     );
 
-    // A human draft at a review revision is still refused as not clean.
+    // A human draft advances file.revision past review.revision and is refused.
     let human_rev = fixture.read(&file_id)["file"]["revision"]
         .as_str()
         .unwrap()
-        .to_owned();
+        .parse::<u64>()
+        .unwrap();
     let human_review = EditorAgentReview {
-        revision: human_rev.parse::<u64>().unwrap() + 1,
+        revision: human_rev,
         ..review
     };
-    fixture.type_at(&file_id, 0, 0, "// mine\n");
     StorePort::mutate(
         &mut fixture.core.store,
         "test",
@@ -725,14 +725,18 @@ async fn rejecting_one_review_hunk_allows_next_decision_while_human_draft_still_
         },
     )
     .unwrap();
+    fixture.type_at(&file_id, 0, 0, "// mine\n");
     let refused = fixture
         .try_call(
             "editor.review.accept",
-            json!({"fileId":file_id,"baseRevision":human_review.revision.to_string(),
+            json!({"fileId":file_id,"baseRevision":(human_rev + 1).to_string(),
                 "hunkId":"any","idempotencyKey":key()}),
         )
         .unwrap_err();
-    assert!(refused.to_string().contains("not clean"), "{refused}");
+    assert!(
+        refused.to_string().contains("revision changed"),
+        "{refused}"
+    );
 }
 
 #[tokio::test]
