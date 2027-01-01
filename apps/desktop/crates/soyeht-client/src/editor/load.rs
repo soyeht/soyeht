@@ -198,4 +198,26 @@ impl Editors {
             self.failures.insert(pane_id, reason.to_owned());
         }
     }
+
+    /// A page did not come, `too_large` when its first line alone is longer than a page can be.
+    pub(super) fn read_failed(
+        &mut self,
+        file_id: &str,
+        from_line: u32,
+        reason: &str,
+        too_large: bool,
+        panes: &[Pane],
+    ) -> Vec<Effect> {
+        let effects = self
+            .files
+            .get_mut(file_id)
+            .map(|file| {
+                let mut effects = file.read_failed(from_line, too_large);
+                effects.extend(file.page_not_read(reason));
+                effects
+            })
+            .unwrap_or_default();
+        self.page_failed(file_id, reason, panes);
+        effects
+    }
 }

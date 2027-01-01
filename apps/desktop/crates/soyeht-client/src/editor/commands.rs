@@ -178,6 +178,13 @@ pub enum Failure {
         attempt: u64,
         reason: String,
     },
+    /// A read whose first line alone is longer than a page can be.
+    ReadTooLarge {
+        file_id: String,
+        from_line: u32,
+        attempt: u64,
+        reason: String,
+    },
     /// The tabs of a workspace could not be listed: a pane that waits for its file has none.
     Tabs {
         workspace_id: String,
@@ -522,6 +529,23 @@ pub(crate) fn refused(command: &EditorCommand, error: &Error) -> Option<Event> {
             Failure::Choice {
                 file_id: file_id.clone(),
                 stale: true,
+            }
+        }
+        EditorCommand::Read(PageRequest {
+            file_id,
+            from_line,
+            attempt,
+            ..
+        }) if matches!(
+            error,
+            Error::Remote(refusal) if refusal.data.kind == ErrorKind::FileTooLarge
+        ) =>
+        {
+            Failure::ReadTooLarge {
+                file_id: file_id.clone(),
+                from_line: *from_line,
+                attempt: *attempt,
+                reason: error.to_string(),
             }
         }
         EditorCommand::ReadDisk(request)

@@ -319,6 +319,7 @@ impl EditorFile {
         // before, as after its database was restored.
         let was_conflicted = self.doc.conflicted;
         self.doc = doc;
+        self.text_changed();
         if !self.doc.conflicted {
             self.say_nothing();
         }
