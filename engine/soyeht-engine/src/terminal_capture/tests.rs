@@ -312,6 +312,26 @@ fn pane_capture_data_deletes_only_after_its_worker_stops_and_returns_a_receipt()
 }
 
 #[test]
+fn closed_pane_capture_data_deletes_while_missing_pane_stays_not_found() {
+    let pane_id = "cadence-pane";
+    let dir = std::env::temp_dir().join(format!("sn-delete-closed-{}", Uuid::new_v4()));
+    let mut core = cadence_core(&dir, &[], false);
+    let capture = core.prepare_terminal_capture(pane_id).unwrap();
+    capture.record(1, b"closed\r\n".to_vec().into()).unwrap();
+    drop(capture);
+    core.panes.get_mut(pane_id).unwrap().stored.closed = true;
+    let receipt = core.delete_experiment_capture_files(pane_id).unwrap();
+    assert!(receipt.files > 0 && receipt.bytes > 0);
+    let root = core.observation_root().unwrap();
+    let replay = crate::pane_observations::replay_pane(&root, pane_id).unwrap();
+    assert!(replay.segments.is_empty());
+    core.panes.remove(pane_id);
+    let missing = core.delete_experiment_capture_files(pane_id).unwrap_err();
+    assert_eq!(errors::kind(&missing), soyeht_protocol::ErrorKind::NotFound);
+    crate::test_paths::remove_after(core, dir);
+}
+
+#[test]
 fn deletion_commit_failure_states_that_the_data_was_already_removed() {
     let error = deletion_receipt_commit_error(
         &DeletionReceipt {
