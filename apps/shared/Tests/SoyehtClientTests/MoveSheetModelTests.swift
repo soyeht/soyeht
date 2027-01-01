@@ -11,7 +11,8 @@ import Testing
 @MainActor
 private func model(
   over rig: MoveRig, open: (index: Int, moveId: String)? = nil, committed: Bool = false,
-  before: [MoveComputer] = []
+  before: [MoveComputer] = [],
+  ends: @escaping @MainActor (String) -> MoveEnds = { _ in MoveEnds() }
 ) -> MoveSheetModel {
   MoveSheetModel(
     paneId: "pane-1", here: "laptop", harness: "Claude Code",
@@ -24,19 +25,21 @@ private func model(
           machine: rig.target, peer: MovePeer(engineId: "engine-server", name: "server")),
         offersMove: true)
     ],
-    open: open, committed: committed, time: MoveClock(world: rig.world))
+    open: open, committed: committed, ends: ends, time: MoveClock(world: rig.world))
 }
 
 /// A model whose move committed on the source and waits at the target that does not answer: the
 /// pause of "The session left laptop".
 @MainActor
-private func committedAndPaused() async throws -> (rig: MoveRig, model: MoveSheetModel) {
+private func committedAndPaused(
+  ends: @escaping @MainActor (String) -> MoveEnds = { _ in MoveEnds() }
+) async throws -> (rig: MoveRig, model: MoveSheetModel) {
   let rig = try scriptedRig(
     """
     {"target": {"withProject": true}, "source": {"statusCommitSeq": "9"},
      "faults": [{"on": "target move.status", "do": "disconnect", "times": 99}]}
     """)
-  let model = model(over: rig)
+  let model = model(over: rig, ends: ends)
   model.check()
   try await waitUntil { model.sheet.chosen == 0 }
   model.move()
@@ -220,5 +223,33 @@ struct MoveSheetModelTests {
       return
     }
     #expect(model.paused?.actions == [.force])
+  }
+
+  @Test("a target reconnect clears a pending release confirmation so the next drop asks again")
+  func reconnectClearsReleaseConfirmation() async throws {
+    var reaches = false
+    let (_, model) = try await committedAndPaused { _ in MoveEnds(reaches: reaches) }
+    model.decide(.force)
+    #expect(model.releaseQuestion != nil)
+
+    reaches = true
+    #expect(model.releaseQuestion == nil)
+    model.forgetRelease()
+
+    reaches = false
+    #expect(model.releaseQuestion == nil, "must not reappear unprompted")
+    model.decide(.force)
+    #expect(model.releaseQuestion != nil, "must ask again instead of force-releasing")
+    guard case .ended(.paused) = model.sheet.stage else {
+      Issue.record("\(model.sheet.stage)")
+      return
+    }
+    model.decide(.force)
+    #expect(model.releaseQuestion == nil)
+    guard case .moving = model.sheet.stage else {
+      Issue.record("\(model.sheet.stage)")
+      return
+    }
+    model.cancel()
   }
 }

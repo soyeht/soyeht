@@ -18,6 +18,7 @@
     public var body: some View {
       if let question = model.releaseQuestion {
         page([question], keep: ClientPolicy.moveReleaseKeep, actions: [.force])
+          .onDisappear { model.forgetRelease() }
       } else if let paused = model.paused {
         page(paused.lines, keep: ClientPolicy.moveClose, actions: paused.actions)
       }

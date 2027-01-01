@@ -125,10 +125,11 @@ extension View {
   @MainActor public func asksBeforeSigningOut(
     _ item: Binding<AgentAccountItem?>, client: EngineClient, paneId: String
   ) -> some View {
-    confirmationDialog(
+    let isPresented = Binding(
+      get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } })
+    return confirmationDialog(
       item.wrappedValue?.question?.title ?? "",
-      isPresented: Binding(
-        get: { item.wrappedValue != nil }, set: { if !$0 { item.wrappedValue = nil } }),
+      isPresented: isPresented,
       titleVisibility: .visible, presenting: item.wrappedValue
     ) { asked in
       Button(asked.title, role: .destructive) { client.run(asked, paneId: paneId) }
@@ -137,5 +138,6 @@ extension View {
     } message: { asked in
       Text(asked.question?.detail ?? "")
     }
+    .closesWhenItsSubjectChanges(client: client, paneId: paneId, isPresented: isPresented)
   }
 }

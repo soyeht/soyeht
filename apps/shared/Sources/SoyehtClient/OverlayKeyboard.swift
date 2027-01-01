@@ -74,6 +74,11 @@
       type == .keyDown && isARepeat && OverlayKeyboardView.isReturn(self)
     }
 
+    /// Whether the application's current event is the repeat of a key that is held down.
+    @MainActor public static var currentIsRepeatedKey: Bool {
+      NSApp.currentEvent.map { $0.type == .keyDown && $0.isARepeat } ?? false
+    }
+
     /// Whether the application's current event is an auto-repeated Return or Enter key press.
     @MainActor public static var currentIsRepeatedReturn: Bool {
       NSApp.currentEvent?.isRepeatedReturn == true

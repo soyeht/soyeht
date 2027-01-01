@@ -317,10 +317,14 @@ func theSwitchEndsWithTheDoneEventWhateverThePaneDoesNext(next: PaneState) throw
   }
 }
 
-@MainActor @Test func signingOutIsAskedBeforeItIsSent() throws {
+private func signOutItem() throws -> AgentAccountItem {
   let actions = try #require(
     AgentAccountActions(agent: session(canSignOut: true), paneState: .idle, connected: true))
-  let signOut = try #require(actions.items.first { $0.action == .signOut })
+  return try #require(actions.items.first { $0.action == .signOut })
+}
+
+@MainActor @Test func signingOutIsAskedBeforeItIsSent() throws {
+  let signOut = try signOutItem()
   let client = switchingClient(state: .idle)
 
   let asked = client.chooseAccountItem(signOut, paneId: paneId)
@@ -355,9 +359,7 @@ func theSwitchEndsWithTheDoneEventWhateverThePaneDoesNext(next: PaneState) throw
 
   /// A question that was never shown does not stop the next one.
   @MainActor @Test func openingThePopoverForgetsTheQuestionBefore() async throws {
-    let actions = try #require(
-      AgentAccountActions(agent: session(canSignOut: true), paneState: .idle, connected: true))
-    let signOut = try #require(actions.items.first { $0.action == .signOut })
+    let signOut = try signOutItem()
     let chip = Chip()
     let (host, window) = offscreenHost(ChipView(chip: chip))
     defer { window.contentView = nil }
@@ -416,6 +418,27 @@ func theSwitchEndsWithTheDoneEventWhateverThePaneDoesNext(next: PaneState) throw
     }
 
     #expect(closed)
+  }
+
+  @MainActor @Test func aSignOutQuestionClosesWhenThePaneChangesItsSubject() async throws {
+    let signOut = try signOutItem()
+    let client = switchingClient(state: .idle)
+    let chip = Chip()
+    let (host, window) = offscreenHost(
+      Color.clear.asksBeforeSigningOut(
+        Binding(get: { chip.asked }, set: { chip.asked = $0 }), client: client, paneId: paneId))
+    defer { window.contentView = nil }
+    chip.asked = signOut
+    host.layoutSubtreeIfNeeded()
+    #expect(chip.asked == signOut)
+
+    client.upsertPane(agentPane(state: .idle, agent: session(harness: target)))
+    let cleared = await settle {
+      host.layoutSubtreeIfNeeded()
+      return chip.asked == nil
+    }
+
+    #expect(cleared)
   }
 
   /// The status row is in the conversation: a card above the composer while the switch runs and
