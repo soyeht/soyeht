@@ -392,3 +392,20 @@ fn failed_bundle_creation_cleans_up_kept_move_references() {
     assert!(capture(&request, &rules()).is_err());
     assert!(git(&pair.source, &["for-each-ref", "refs/soyeht"]).is_empty());
 }
+
+#[test]
+fn staged_change_reverted_in_worktree_is_counted_and_checked() {
+    let pair = pair();
+    let source = &pair.source;
+    write(source, "staged-removed.txt", "staged only\n");
+    write(source, "staged-removed.key", "SECRET=staged\n");
+    git(source, &["add", "staged-removed.txt", "staged-removed.key"]);
+    fs::remove_file(source.join("staged-removed.txt")).unwrap();
+    fs::remove_file(source.join("staged-removed.key")).unwrap();
+    write(source, "dir/b.txt", "both staged and worktree\n");
+    git(source, &["add", "dir/b.txt"]);
+
+    let seen = inspect(source, &rules()).unwrap();
+    assert_eq!(seen.changed_files, 2);
+    assert_eq!(seen.left_behind.secrets.names, ["staged-removed.key"]);
+}

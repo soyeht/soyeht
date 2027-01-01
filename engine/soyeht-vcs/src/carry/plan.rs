@@ -8,7 +8,7 @@ use super::{
     source::Source,
     submodule,
 };
-use std::{fs, path::Path};
+use std::{collections::BTreeSet, fs, path::Path};
 
 /// What stays on the source, for the person to read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -128,7 +128,7 @@ fn split_large(root: &Path, names: Vec<String>, rules: &Rules) -> (Vec<String>, 
     (large, carried)
 }
 
-/// The tracked files whose content differs from the head's, from the working tree.
+/// The tracked files whose content differs from the head's, in the working tree or the index.
 fn changed_tracked(source: &Source) -> Result<Vec<String>> {
     let git = &source.git;
     let index = source.index.path();
@@ -137,16 +137,22 @@ fn changed_tracked(source: &Source) -> Result<Vec<String>> {
     git.call(["update-index", "-q", "--refresh"])
         .index(index)
         .run_any()?;
-    git.call([
-        "diff-index",
-        "--name-only",
-        "-z",
-        "--no-renames",
-        "--ignore-submodules=dirty",
-        &source.head,
-    ])
-    .index(index)
-    .names()
+    let mut names = BTreeSet::new();
+    for cached in [false, true] {
+        let mut args = vec!["diff-index"];
+        if cached {
+            args.push("--cached");
+        }
+        args.extend([
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--ignore-submodules=dirty",
+            &source.head,
+        ]);
+        names.extend(git.call(args).index(index).names()?);
+    }
+    Ok(names.into_iter().collect())
 }
 
 fn size_of_all<'a>(root: &Path, names: impl Iterator<Item = &'a String>) -> u64 {
