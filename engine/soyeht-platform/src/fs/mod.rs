@@ -22,6 +22,7 @@ mod window_marks;
 #[cfg(windows)]
 mod windows;
 
+pub(crate) use atomic::replace;
 pub use atomic::{
     Staged, TEMPORARY_PREFIX, WriteMode, is_temporary_name, stage_replacement, write_atomic,
 };

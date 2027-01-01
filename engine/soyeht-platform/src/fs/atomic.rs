@@ -127,16 +127,18 @@ impl Staged {
 }
 
 #[cfg(not(windows))]
-use fs::rename as replace;
+pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    fs::rename(from, to)
+}
 
 /// A program that looks into every file that changed (a virus scanner, the search index, a build)
 /// holds it for a moment, and Windows replaces no file that is held: this tries again for a fifth of
 /// a second. A target that stays held or is read-only is refused as before.
 #[cfg(windows)]
-fn replace(temporary: &Path, target: &Path) -> io::Result<()> {
+pub(crate) fn replace(from: &Path, to: &Path) -> io::Result<()> {
     let mut tries = 0;
     loop {
-        match fs::rename(temporary, target) {
+        match fs::rename(from, to) {
             Err(error) if tries < 10 && matches!(error.raw_os_error(), Some(5 | 32)) => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(20));

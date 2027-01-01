@@ -475,8 +475,9 @@ fn push_argument(line: &mut Vec<u16>, argument: &OsStr) {
 
 /// Appends `argument` for a `.cmd` or `.bat` program, which `cmd.exe` reads, not
 /// `CommandLineToArgvW`. Inside double quotes `& | < > ^ ( )` are plain text to it, so the
-/// argument is always quoted; a quote would end the quoting, a percent sign is expanded even
-/// inside quotes, and a line break ends the command, so those arguments are refused.
+/// argument is always quoted; trailing backslashes are doubled so a child parsing `%*` does not
+/// read the closing quote as escaped. A quote would end the quoting, a percent sign is expanded
+/// even inside quotes, and a line break ends the command, so those arguments are refused.
 fn push_batch_argument(line: &mut Vec<u16>, argument: &OsStr) -> Result<(), UnsafeBatchArgument> {
     let argument: Vec<u16> = argument.encode_wide().collect();
     if argument
@@ -485,8 +486,14 @@ fn push_batch_argument(line: &mut Vec<u16>, argument: &OsStr) -> Result<(), Unsa
     {
         return Err(UnsafeBatchArgument);
     }
+    let trailing = argument
+        .iter()
+        .rev()
+        .take_while(|unit| **unit == u16::from(b'\\'))
+        .count();
     line.push(u16::from(b'"'));
     line.extend(argument);
+    line.extend(std::iter::repeat_n(u16::from(b'\\'), trailing));
     line.push(u16::from(b'"'));
     Ok(())
 }

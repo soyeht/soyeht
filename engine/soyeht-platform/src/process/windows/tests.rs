@@ -12,6 +12,10 @@ fn batch_arguments_with_command_characters_are_quoted_whole() {
         r#""C:\t\a.cmd" "a&b" "x|y" "c d" "<>^()" """#
     );
     assert!(line(r"C:\t\A.BAT", &["a&b"]).unwrap().ends_with(r#""a&b""#));
+    assert_eq!(
+        line(r"C:\t\a.cmd", &[r"D:\", r"C:\a\\", r"C:\a\b", "next"]).unwrap(),
+        r#""C:\t\a.cmd" "D:\\" "C:\a\\\\" "C:\a\b" "next""#
+    );
 }
 
 #[test]
