@@ -529,3 +529,32 @@ fn move_start_retries_while_target_is_busy_placing_the_session() {
     assert!(!told.contains(&Report::Unreachable(End::Target)));
     assert_eq!(sent(&rig, "target move.start").len(), 3);
 }
+
+#[test]
+fn a_cancel_while_a_part_fails_ends_the_move_at_once() {
+    for count in [1, MOVE_PART_RETRIES + 1] {
+        let case = json!({
+            "start": {
+                "source": "prepared",
+                "target": "receiving",
+                "held": ["git 0", "git 1", "git 2"],
+            },
+            "faults": [
+                {"on": "target move.part.put transcript 0", "do": "disconnect", "times": 99},
+            ],
+            "person": {"cancelAfter": {"call": "target move.part.put transcript 0", "count": count}},
+        });
+        let (rig, scenario) = rig(case);
+        let outcome = with_carrier(&rig, |carrier| act(carrier, &rig, &scenario, "finish"));
+        assert_eq!(outcome["kind"], "stopped", "count={count}: {outcome}");
+        assert_eq!(outcome["cause"], "cancelled", "count={count}: {outcome}");
+        assert_eq!(
+            locked(&rig.target.state).state,
+            Some(soyeht_protocol::MoveState::Cancelled),
+            "count={count}"
+        );
+        if count == 1 {
+            assert_eq!(rig.world.clock.load(Ordering::SeqCst), 0);
+        }
+    }
+}

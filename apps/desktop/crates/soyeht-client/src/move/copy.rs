@@ -52,6 +52,15 @@ struct Work<'r> {
     reported: Mutex<Option<u64>>,
 }
 
+impl Work<'_> {
+    fn failed(&self) -> bool {
+        self.failure
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
+    }
+}
+
 impl Call<'_, '_> {
     /// Copies what the target lacks, then asks the target what it still lacks. An artifact the
     /// target found wrong is sent again once; a second failure cancels both ends.
@@ -151,11 +160,7 @@ impl Call<'_, '_> {
     /// One of the parts in flight: takes the next part until none is left or one failed.
     fn work(&self, work: &Work<'_>) {
         loop {
-            let failed = work
-                .failure
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_some();
+            let failed = work.failed();
             let next = work
                 .queue
                 .lock()
@@ -206,6 +211,10 @@ impl Call<'_, '_> {
             }
             match self.attempt_part(work, kind, index, attempt) {
                 Ok(bytes) => return Ok(bytes),
+                // ignored: the person's cancel is the reason that is told.
+                Err(_) if self.control.is_cancelled() => return Err(Failure::Halt(Halt::Person)),
+                // ignored: the part that failed for good is the reason that is told.
+                Err(_) if work.failed() => return Err(Failure::Exhausted),
                 // A part that did not come across whole, or a connection that dropped, is asked
                 // for again.
                 Err(failed) if is_retryable(&failed.error) => {
