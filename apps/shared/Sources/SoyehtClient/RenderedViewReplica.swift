@@ -407,7 +407,7 @@ public final class RenderedViewReplica: ClientReplica {
     let foreign = view.cursor.map { $0.epoch != page.epoch } ?? false
     if foreign && !page.reset {
       // Items above an `afterSeq` of another view are not the rest of this one.
-      answers.removeValue(forKey: page.paneId)
+      answers[page.paneId] = answers[page.paneId]?.filter { $0.value == .sending }
       stopWaiting(page.paneId)
       view = RenderedView()
       views[page.paneId] = view
@@ -416,9 +416,9 @@ public final class RenderedViewReplica: ClientReplica {
     }
     // The beat reads a view that did not change: nothing is drawn again for it.
     let kept = !page.reset && page.items.isEmpty && view.isKept(by: page, lastSeq: lastSeq)
-    // A view numbered again names its questions again: an answer to the old one is not one to it.
+    // A view numbered again drops settled answers, keeping any answer still on its way.
     if page.reset {
-      answers.removeValue(forKey: page.paneId)
+      answers[page.paneId] = answers[page.paneId]?.filter { $0.value == .sending }
       stopWaiting(page.paneId)
       view = RenderedView()
     }
