@@ -332,7 +332,7 @@ impl LoopCore {
                 self.stop();
             }
             Event::Shutdown => self.stop(),
-            Event::Interrupt => self.send(VoiceTurnInput::Interrupt),
+            Event::Interrupt => self.interrupt(),
             Event::Replies => {
                 for reply in self.mailbox.take_replies(self.stops_seen) {
                     self.reply_updated(&reply.markdown, reply.is_final, &reply.id);
@@ -340,6 +340,7 @@ impl LoopCore {
             }
             Event::ReplyEnded => {
                 self.awaiting_reply = false;
+                self.replies.finish_pending();
                 self.pump();
             }
             Event::AwaitingAnswer(awaiting) => self.set_awaiting_answer(awaiting),

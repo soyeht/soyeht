@@ -634,6 +634,7 @@ fn two_turns_sent_in_one_look_are_told_apart_when_the_engine_takes_one_and_gives
     probe.borrow_mut().outputs = vec![turn("first"), turn("second")];
     conversation.observe(look(&[], None));
     // The engine takes the first: its turn begins.
+    conversation.turn_taken("first", "p1");
     conversation.observe(look(&[], Some("p1")));
     // It gives back the second, and a message typed that says the same as the first is no refusal
     // of the voice.

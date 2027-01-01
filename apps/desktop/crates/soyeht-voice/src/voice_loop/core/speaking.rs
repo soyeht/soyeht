@@ -363,6 +363,18 @@ impl LoopCore {
         (self.hooks.on_cancel_reply)();
     }
 
+    pub(super) fn interrupt(&mut self) {
+        if self.machine.phase() == VoiceTurnPhase::Waiting
+            && (!matches!(self.speaking, Speaking::Idle)
+                || !self.sentences.is_empty()
+                || self.held.is_some())
+        {
+            self.cancel_reply();
+        } else {
+            self.send(VoiceTurnInput::Interrupt);
+        }
+    }
+
     pub(super) fn cut_speaking(&mut self) {
         self.speech_epoch += 1;
         self.speaking = Speaking::Idle;

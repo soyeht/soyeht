@@ -258,3 +258,57 @@ fn partial_transcript_keeps_carried_words_when_a_recognizer_restarts_mid_turn() 
     rig.recognized(SpeechEvent::Final("second part".to_owned()));
     assert_eq!(rig.turns()[0].text, "first part second part");
 }
+
+#[test]
+fn interrupt_while_first_sentence_synthesizes_in_waiting_cancels_reply() {
+    let mut rig = Rig::new();
+    rig.start_as(false).unwrap();
+    rig.workers.deferred.store(true, Ordering::Relaxed);
+    rig.replied(
+        "First sentence here. Second sentence here. Third sentence here.",
+        true,
+        "m1",
+    );
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    assert_eq!(rig.workers.queued.lock().unwrap().len(), 2);
+
+    rig.core.handle(Event::Interrupt);
+    assert_eq!(rig.cancelled.load(Ordering::Relaxed), 1);
+    for work in std::mem::take(&mut *rig.workers.queued.lock().unwrap()) {
+        work();
+    }
+    rig.pump();
+    assert_eq!(rig.played(), 0);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+    assert_eq!(rig.voice.spoken.lock().unwrap().len(), 2);
+
+    // Interrupt in Waiting with nothing synthesizing does not cancel or drop the next reply.
+    rig.workers.deferred.store(false, Ordering::Relaxed);
+    rig.core.handle(Event::Interrupt);
+    assert_eq!(rig.cancelled.load(Ordering::Relaxed), 1);
+    rig.replied("Next reply plays cleanly.", true, "m2");
+    assert_eq!(rig.played(), 1);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+}
+
+#[test]
+fn reply_ended_closes_unfinished_replies_so_half_duplex_returns_to_waiting() {
+    let mut rig = Rig::started_with(
+        VoiceLoopOptions::half_duplex().turn,
+        Arc::new(crate::front_end::SilenceEndOfTurn),
+    );
+    // Partial reply with no complete sentence yet: ReplyEnded frees WaitingReply.
+    rig.say("first");
+    rig.replied("Starting", false, "m1");
+    assert_eq!(rig.phase(), VoiceTurnPhase::WaitingReply);
+    rig.core.handle(Event::ReplyEnded);
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+
+    // Partial reply with a spoken sentence: once playback finishes, half-duplex returns to Waiting.
+    rig.say("second");
+    rig.replied("First sentence is long enough. More", false, "m2");
+    assert_eq!(rig.phase(), VoiceTurnPhase::Playing);
+    rig.core.handle(Event::ReplyEnded);
+    rig.finish_playback();
+    assert_eq!(rig.phase(), VoiceTurnPhase::Waiting);
+}

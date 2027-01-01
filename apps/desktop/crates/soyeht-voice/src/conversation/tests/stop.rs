@@ -75,3 +75,49 @@ fn stopped_words_the_engine_took_waited_while_another_turn_began_unnamed() {
     said.0.observe(look(&[], Some("p1")));
     assert_eq!(stop(&mut said, look(&[], None)), taken_out());
 }
+
+#[test]
+fn stopping_two_queued_turns_tracks_both_until_cancelled_or_failed() {
+    let mut pair = talking_started();
+    pair.1.borrow_mut().outputs = vec![turn("first"), turn("second")];
+    pair.0.observe(look(&[], None));
+    pair.0.turn_taken("first", "p2");
+    pair.0.turn_taken("second", "p3");
+    assert_eq!(
+        stop(&mut pair, look(&[], Some("p1"))),
+        [Step::Remove("p3".into())]
+    );
+    assert_eq!(
+        stop(&mut pair, look(&[], Some("p1"))),
+        [Step::Remove("p2".into())]
+    );
+    assert_eq!(pair.0.observe(look(&[], Some("p3"))), [Step::Cancel]);
+    pair.0.removal_failed("p2");
+    assert_eq!(
+        stop(&mut pair, look(&[], Some("p1"))),
+        [Step::Remove("p2".into())]
+    );
+}
+
+#[test]
+fn another_window_starting_unnamed_before_turn_taken_keeps_in_flight_spoken_turn() {
+    let mut spoken = spoke(None);
+    spoken.0.observe(look(&[], Some("p_other")));
+    spoken.0.observe(look(&[], None));
+    assert_eq!(spoken.1.borrow().ended, 0);
+    spoken.0.turn_refused("read it");
+    assert_eq!(spoken.1.borrow().ended, 1);
+    assert_eq!(
+        spoken.0.notice(),
+        Some("The engine did not take what you said.")
+    );
+
+    // When turn_taken arrives after its own turn already began unnamed, the entry is cleared.
+    let mut late = spoke(None);
+    late.0.observe(look(&[], Some("p2")));
+    late.0.turn_taken("read it", "p2");
+    late.0.observe(look(&[], None));
+    assert_eq!(late.1.borrow().ended, 1);
+    late.0.turn_refused("read it");
+    assert_eq!(late.0.notice(), None);
+}
