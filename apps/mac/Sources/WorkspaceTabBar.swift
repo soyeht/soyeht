@@ -600,8 +600,7 @@ private final class HorizontalScrollBridgeView: NSView {
     NotificationCenter.default.addObserver(
       self, selector: #selector(preferredStyleChanged),
       name: NSScroller.preferredScrollerStyleDidChangeNotification, object: nil)
-    wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) {
-      [weak self] event in
+    wheelMonitor = scrollView.addWindowEventMonitor(matching: .scrollWheel) { [weak self] event in
       self?.sideways(event) ?? event
     }
     boundsChanged()
@@ -632,7 +631,7 @@ private final class HorizontalScrollBridgeView: NSView {
   /// Turns a vertical mouse-wheel event over the strip into the same event on the horizontal
   /// axis, so AppKit scrolls it with its own acceleration and elasticity.
   private func sideways(_ event: NSEvent) -> NSEvent {
-    guard let attached, event.window === attached.window,
+    guard let attached,
       attached.bounds.contains(attached.convert(event.locationInWindow, from: nil)),
       WorkspaceTabStripPolicy.wheelScrollsHorizontally(
         deltaX: Double(event.scrollingDeltaX), deltaY: Double(event.scrollingDeltaY),
@@ -653,6 +652,19 @@ private final class HorizontalScrollBridgeView: NSView {
     converted.setDoubleValueField(horizontal, value: converted.getDoubleValueField(vertical))
     converted.setDoubleValueField(vertical, value: 0)
     return NSEvent(cgEvent: converted) ?? event
+  }
+}
+
+extension NSView {
+  /// Installs a local monitor that forwards only events for this view's window.
+  func addWindowEventMonitor(
+    matching mask: NSEvent.EventTypeMask,
+    handler: @escaping @MainActor (NSEvent) -> NSEvent?
+  ) -> Any? {
+    NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
+      guard let window = self?.window, event.window === window else { return event }
+      return handler(event)
+    }
   }
 }
 

@@ -211,13 +211,15 @@ struct EditorTabShortcutMonitor: NSViewRepresentable {
   func makeCoordinator() -> Coordinator { Coordinator() }
 
   func makeNSView(context: Context) -> NSView {
+    let view = NSView(frame: .zero)
     context.coordinator.handle = handle
-    context.coordinator.start()
-    return NSView(frame: .zero)
+    context.coordinator.start(for: view)
+    return view
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {
     context.coordinator.handle = handle
+    context.coordinator.start(for: nsView)
   }
 
   static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
@@ -228,9 +230,9 @@ struct EditorTabShortcutMonitor: NSViewRepresentable {
     var handle: (@MainActor (EditorTabShortcut) -> Bool)?
     private var monitor: Any?
 
-    func start() {
+    func start(for view: NSView) {
       guard monitor == nil else { return }
-      monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      monitor = view.addWindowEventMonitor(matching: .keyDown) { [weak self] event in
         guard let self, let shortcut = Self.shortcut(event), self.handle?(shortcut) == true
         else { return event }
         return nil
