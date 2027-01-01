@@ -13,6 +13,7 @@
       var calls: [[String]] = []
       var failDiagnostics = false
       var failImport = false
+      var holdStatus: HeldGate?
     }
     private let state: OSAllocatedUnfairLock<State>
 
@@ -26,34 +27,43 @@
     /// A report that arrives on its own, as when a program crashes while the notice is up.
     func arrive(_ name: String) { state.withLock { $0.pending.append(name) } }
 
+    /// Holds the next `status` reply until `gate` opens, after reading the current pending list.
+    func holdNextStatus(_ gate: HeldGate) { state.withLock { $0.holdStatus = gate } }
+
     var calls: [[String]] { state.withLock { $0.calls } }
 
     func run(_ executable: URL, arguments: [String]) async throws -> Data {
-      try state.withLock { state in
+      let (reply, gate): (Data, HeldGate?) = try state.withLock { state in
         state.calls.append(arguments)
         let action = Array(arguments.dropFirst(4))
         switch action {
         case ["crash-reports", "status"]:
           let names = state.pending.map { "\"\($0)\"" }.joined(separator: ",")
-          return Data(
-            #"{"pending":\#(state.pending.count),"reports":[\#(names)],"latest":null}"#.utf8)
+          let gate = state.holdStatus
+          state.holdStatus = nil
+          return (
+            Data(#"{"pending":\#(state.pending.count),"reports":[\#(names)],"latest":null}"#.utf8),
+            gate
+          )
         case _ where action.starts(with: ["crash-reports", "acknowledge"]):
           let named = Array(action.dropFirst(2))
           let before = state.pending.count
           state.pending.removeAll { named.isEmpty || named.contains($0) }
-          return Data(#"{"acknowledged":\#(before - state.pending.count)}"#.utf8)
+          return (Data(#"{"acknowledged":\#(before - state.pending.count)}"#.utf8), nil)
         case ["diagnostics"]:
           if state.failDiagnostics { throw ServiceCommandError.timedOut }
-          return Data("## Soyeht diagnostics\n### Crash reports\n".utf8)
+          return (Data("## Soyeht diagnostics\n### Crash reports\n".utf8), nil)
         default:
           if action.first == "crash-reports", action.dropFirst().first == "import" {
             if state.failImport { throw ServiceCommandError.failed(status: 1, detail: "refused") }
             state.pending.append("imported-\(state.pending.count)")
-            return Data(#"{"imported":"now"}"#.utf8)
+            return (Data(#"{"imported":"now"}"#.utf8), nil)
           }
           throw ServiceCommandError.failed(status: 2, detail: "unknown")
         }
       }
+      if let gate { await gate.wait() }
+      return reply
     }
   }
 
@@ -200,5 +210,21 @@
     await none.refresh()
     await none.dismiss()
     #expect(!none.isShowing)
+  }
+
+  @MainActor @Test func dismissDuringInFlightRefreshDoesNotReshowTheNotice() async throws {
+    let directory = data("dismiss-in-flight")
+    let program = FakeProgram(pending: 1)
+    let shown = notice(program, directory)
+    await shown.refresh()
+    #expect(shown.isShowing)
+    let gate = HeldGate()
+    program.holdNextStatus(gate)
+    let refreshing = Task { await shown.refresh() }
+    try await waitUntil { program.calls.count == 2 }
+    await shown.dismiss()
+    await gate.open()
+    await refreshing.value
+    #expect(!shown.isShowing)
   }
 #endif

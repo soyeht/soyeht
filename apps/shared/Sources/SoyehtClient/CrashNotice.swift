@@ -23,6 +23,7 @@
     /// The reports the notice shows, which Dismiss acknowledges: a report that arrives while it is
     /// up is not hidden by it.
     @ObservationIgnored private var shown: [String] = []
+    @ObservationIgnored private var dismissals = 0
 
     public convenience init() {
       self.init(
@@ -52,9 +53,11 @@
     /// nothing: the notice is a courtesy, and the failure is logged by its kind.
     public func refresh() async {
       guard let command else { return }
+      let generation = dismissals
       do {
         let status = try JSONDecoder().decode(
           Status.self, from: try await command.crashReports(["status"]))
+        guard dismissals == generation else { return }
         shown = status.reports
         isShowing = !shown.isEmpty
       } catch {
@@ -72,6 +75,7 @@
     /// "Dismiss": the reports stay for the diagnostics, and the notice does not come back for
     /// them.
     public func dismiss() async {
+      dismissals += 1
       isShowing = false
       let acknowledged = shown
       shown = []
