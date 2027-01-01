@@ -267,14 +267,12 @@ extension EngineClient {
     value: String? = nil, image: WebHostAttachment? = nil, expectedText: String? = nil
   ) async throws -> WritingFormatResult {
     let key = UUID().uuidString
-    let unmoved = try unmovedByHistory(fileId)
     let there = {
-      self.editorFiles[fileId]?.viewport.flatMap { WritingViewportText.text(in: range, of: $0) }
+      self.editorFiles[fileId]?.viewport.flatMap { WritingViewportText.formatTarget(range, of: $0) }
     }
-    let expected = expectedText ?? there()
-    let result: WritingFormatResult = try await withWritingRevision(fileId, changesText: true) {
-      asked in
-      try unmoved()
+    let collapsed = WritingViewportText.isCollapsed(range)
+    let expected = (collapsed && expectedText == "" ? nil : expectedText) ?? there()
+    return try await rewriteWritingFile(fileId, file: \.file) { asked in
       var revision = asked
       if self.editorFiles[fileId]?.textRevision != nil
         || (expected != nil && there() != expected)
@@ -295,9 +293,6 @@ extension EngineClient {
         attachments: image.map { [$0] } ?? []
       ).decoded(WritingFormatResult.self)
     }
-    acceptWritingFile(result.file)
-    await refreshWritingPage(result.file.fileId)
-    return result
   }
 
   public func readWritingAsset(fileId: String, asset: String) async throws -> Data {
@@ -340,8 +335,13 @@ extension EngineClient {
     fileId: String, lineId: String, agentPaneId: String, instruction: String? = nil
   ) async throws -> WritingVariantRequestResult {
     let key = UUID().uuidString
+    // `lineId` counts the lines of the structure on screen.
+    let shown = writingDocuments[fileId]?.structure?.document.file.revision
     return try await withWritingRevision(fileId) { revision in
-      try await self.mutation(
+      guard revision == shown else {
+        throw ClientFailure.editorCommand(WritingDisplayText.takeTextChanged)
+      }
+      return try await self.mutation(
         .writingVariantRequest,
         WritingVariantRequestParams(
           fileId: fileId, lineId: lineId, baseRevision: revision,
@@ -354,38 +354,36 @@ extension EngineClient {
   public func selectWritingVariant(
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
-    let key = UUID().uuidString
-    let unmoved = try unmovedByHistory(fileId)
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
-      try unmoved()
-      return try await self.sendEditorCommand(
-        .writingVariantSelect,
-        WritingVariantSelectParams(
-          fileId: fileId, lineId: lineId, variantId: variantId,
-          baseRevision: revision, idempotencyKey: key)
-      ).decoded(WritingVariantResult.self)
+    try await changeWritingVariant(.writingVariantSelect, fileId: fileId) {
+      WritingVariantSelectParams(
+        fileId: fileId, lineId: lineId, variantId: variantId, baseRevision: $0, idempotencyKey: $1)
     }
-    return await acceptWritingVariantResult(result)
   }
 
   @discardableResult
   public func removeWritingVariant(
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
-    let key = UUID().uuidString
-    let unmoved = try unmovedByHistory(fileId)
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
-      try unmoved()
-      return try await self.sendEditorCommand(
-        .writingVariantRemove,
-        WritingVariantRemoveParams(
-          fileId: fileId, lineId: lineId, variantId: variantId,
-          baseRevision: revision, idempotencyKey: key)
-      ).decoded(WritingVariantResult.self)
+    try await changeWritingVariant(.writingVariantRemove, fileId: fileId) {
+      WritingVariantRemoveParams(
+        fileId: fileId, lineId: lineId, variantId: variantId, baseRevision: $0, idempotencyKey: $1)
     }
-    return await acceptWritingVariantResult(result)
+  }
+
+  /// Sends the choice or the removal of a take; `params` gets the revision and the key.
+  private func changeWritingVariant<Params: Encodable>(
+    _ method: RequestMethod, fileId: String, params: (String, String) -> Params
+  ) async throws -> WritingVariantResult {
+    let key = UUID().uuidString
+    let result: WritingVariantResult = try await rewriteWritingFile(
+      fileId, file: \.document.file
+    ) {
+      try await self.sendEditorCommand(method, params($0, key))
+        .decoded(WritingVariantResult.self)
+    }
+    updateWritingDocument(result.document)
+    await refreshWritingStructure(result.document.file.fileId)
+    return result
   }
 
   public func listWritingBeats(fileId: String) async throws -> WritingBeatListResult {
@@ -463,14 +461,46 @@ extension EngineClient {
     }
   }
 
-  private func acceptWritingVariantResult(
-    _ result: WritingVariantResult
-  ) async -> WritingVariantResult {
-    let fileId = result.document.file.fileId
-    updateWritingDocument(result.document)
-    upsertEditor(result.document.file)
+  /// Runs a rewrite of `fileId` by the engine, holding keys and concurrent rewrites until the
+  /// page of the new revision is drawn, or releasing the hold on error or an unchanged revision.
+  private func rewriteWritingFile<Value>(
+    _ fileId: String, file: (Value) -> FileDocument,
+    operation: (String) async throws -> Value
+  ) async throws -> Value {
+    if writingHistoryHolds[fileId] != nil {
+      let awaited = editorFiles[fileId]?.awaitedPage
+      if awaited != nil, editorRefreshTasks[fileId] == nil { scheduleEditorReload(fileId) }
+      if case .failed(let told) = awaited { throw ClientFailure.editorCommand(told) }
+      guard connected else { throw ClientFailure.disconnected }
+      throw ClientFailure.editorCommand(WritingDisplayText.historyOnItsWay)
+    }
+    let asks = (writingHistoryAsks[fileId] ?? 0) + 1
+    (writingHistoryHolds[fileId], writingHistoryAsks[fileId]) = (.asked, asks)
+    var before = editorFiles[fileId]?.file.revision
+    let result: Value
+    do {
+      result = try await withWritingRevision(fileId, changesText: true) {
+        before = $0
+        return try await operation($0)
+      }
+    } catch {
+      if writingHistoryAsks[fileId] == asks { writingHistoryHolds[fileId] = nil }
+      throw error
+    }
+    let rewritten = file(result)
+    upsertEditor(rewritten)
+    let hold =
+      rewritten.revision != before
+      ? UInt64(rewritten.revision).map(WritingHistoryHold.awaitsPage) : nil
+    if writingHistoryAsks[fileId] == asks {
+      writingHistoryHolds[fileId] = writingCounts.hasDrawn(hold, of: fileId) ? nil : hold
+    }
+    if case .awaitsPage = writingHistoryHolds[fileId],
+      editorFiles[fileId]?.viewport?.file.revision != rewritten.revision
+    {
+      updateEditor(fileId) { $0.awaitedPage = .asked }
+    }
     await refreshWritingPage(fileId)
-    await refreshWritingStructure(fileId)
     return result
   }
 
@@ -521,10 +551,6 @@ extension EngineClient {
     acceptEditorRead(viewport)
     updateWritingDocument(document)
     if selectPane { selectAnswered(pane.paneId, in: pane.workspaceId, askedFrom: askedFrom) }
-  }
-
-  private func acceptWritingFile(_ file: FileDocument) {
-    upsertEditor(file)
   }
 
   func synchronizeWritingFile(_ file: FileDocument) {
@@ -754,30 +780,8 @@ extension EngineClient {
     }
   }
 
-  /// A format and a change of take name a place of the text on screen. They are refused while
-  /// an Undo or a Redo holds the keys. What this returns refuses them once another was asked,
-  /// as before the second try after `stale_version`: their lines may have moved.
-  private func unmovedByHistory(_ fileId: String) throws -> @MainActor () throws -> Void {
-    let asks = writingHistoryAsks[fileId]
-    let unmoved: @MainActor () throws -> Void = {
-      guard self.writingHistoryHolds[fileId] != nil || self.writingHistoryAsks[fileId] != asks
-      else { return }
-      // The command says what a key would be told. A page that did not come is asked for again.
-      if self.editorFiles[fileId]?.awaitedPage != nil, self.editorRefreshTasks[fileId] == nil {
-        self.scheduleEditorReload(fileId)
-      }
-      if case .failed(let told) = self.editorFiles[fileId]?.awaitedPage {
-        throw ClientFailure.editorCommand(told)
-      }
-      guard self.connected else { throw ClientFailure.disconnected }
-      throw ClientFailure.editorCommand(WritingDisplayText.historyOnItsWay)
-    }
-    try unmoved()
-    return unmoved
-  }
-
-  /// Whether a key of a writing pane that shows `text` is not taken: an Undo or a Redo is on its
-  /// way, or what it left is not on screen yet.
+  /// Whether a key of a writing pane that shows `text` is not taken: an Undo, Redo, or engine
+  /// rewrite is on its way, or what it left is not on screen yet.
   func holdsKeyForHistory(_ text: WritingViewportText, of fileId: String) -> Bool {
     guard let hold = writingHistoryHolds[fileId] else { return false }
     if case .awaitsPage(let revision) = hold {

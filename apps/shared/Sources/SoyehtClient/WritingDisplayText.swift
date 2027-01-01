@@ -82,13 +82,14 @@ public enum WritingDisplayText {
   }
 
   static let historyOnItsWay =
-    "Nothing was changed: an Undo or a Redo is still on its way. Try again."
+    "Nothing was changed: the last change is not on screen yet. Try again."
 
   static func formatOfPart(_ page: FileReadResult) -> String {
     "\(editOfPart(page)) Select fewer lines to format them."
   }
 
   public static let formatTextChanged = "The text changed, so nothing was formatted."
+  static let takeTextChanged = "The text changed, so no take was asked for. Try again."
 
   static func copyOfPart(_ page: FileReadResult) -> String {
     "Copied lines \(lines(of: page))."

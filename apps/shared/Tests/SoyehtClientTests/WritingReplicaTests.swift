@@ -299,6 +299,28 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
   #expect(afterFile.file.revision == "2")
   #expect(afterFile.sidecarRevision == "3")
   #expect(afterFile.fullWidth == false)
+
+  gate = nil
+  let conflictTask = Task {
+    try await client.setWritingPreferences(fileId: fileId, focusMode: false)
+  }
+  while gate == nil { await Task.yield() }
+
+  var conflicted = try #require(client.writingDocuments[fileId]?.document)
+  conflicted.file.diskRevision = "2"
+  conflicted.file.conflicted = true
+  client.writingDocuments[fileId]?.document = conflicted
+
+  var preConflict = conflicted
+  preConflict.file.diskRevision = "1"
+  preConflict.file.conflicted = false
+  preConflict.focusMode = false
+  gate?.resume(returning: try .encoded(WritingPreferencesResult(document: preConflict)))
+  _ = try await conflictTask.value
+
+  let afterConflict = try #require(client.writingDocuments[fileId]?.document)
+  #expect(afterConflict.file.diskRevision == "2")
+  #expect(afterConflict.file.conflicted == true)
 }
 
 #if os(macOS)
@@ -380,6 +402,7 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
     let result = try await client.formatWritingDocument(fileId: fileId, range: range, kind: .bold)
     #expect(result.file.revision == "3")
     #expect(formatAttempts == 2)
+    client.drewWritingPage(fileId, revision: 3)
 
     // Sheet case: expectedText differs from current viewport, so format refuses before sending.
     formatAttempts = 0
@@ -523,7 +546,183 @@ private func writingStructure(_ document: WritingDocument) -> WritingStructureRe
     #expect(formatted)
     #expect(client.editorFiles[fileId]?.viewport?.lines.first?.text == "**very **hello world")
   }
+
+  @MainActor @Test func collapsedFormatRefusesWhenLineAtCaretChanged() async throws {
+    let (engine, file) = try textWritingEngine("first line\ntarget line")
+    let (client, fileId) = (engine.client, file.fileId)
+    let baseStub = try #require(client.requestStub)
+    var formatAttempts = 0
+    client.requestStub = { method, params in
+      guard method == .writingFormat else { return try await baseStub(method, params) }
+      formatAttempts += 1
+      engine.change(to: "inserted above\nfirst line\ntarget line")
+      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "stale")
+    }
+    let caret = SoyehtProtocol.TextRange(
+      start: TextPosition(line: 1, column: 0), end: TextPosition(line: 1, column: 0))
+    let error = await #expect(throws: ClientFailure.self) {
+      _ = try await client.formatWritingDocument(
+        fileId: fileId, range: caret, kind: .image, expectedText: "")
+    }
+    #expect(error?.localizedDescription == WritingDisplayText.formatTextChanged)
+    #expect(formatAttempts == 1)
+  }
+
+  @MainActor @Test func imageFormatTargetRefusesShiftedLineAndAllowsEditedLine() async throws {
+    let (engine, file) = try textWritingEngine("Hello\nother")
+    let (client, fileId) = (engine.client, file.fileId)
+    let baseStub = try #require(client.requestStub)
+    var (text, caret, formatCount) = (WritingViewportText(), EditorCaretKeeper(), 0)
+    _ = text.take(try #require(engine.view), selection: NSRange(), caret: caret, in: client)
+    client.requestStub = { method, params in
+      guard method == .writingFormat else { return try await baseStub(method, params) }
+      formatCount += 1
+      return try .encoded(WritingFormatResult(file: try #require(engine.view?.file)))
+    }
+    func remote(_ content: String, _ id: String) throws {
+      engine.change(to: content)
+      try client.applyWritingEvent(
+        .encoded(
+          WritingChangedEvent(
+            eventId: id, at: "", fileId: fileId, paneId: file.paneId,
+            revision: "\(engine.revision)", sidecarRevision: "0")))
+    }
+    func imageAt(_ loc: Int) async throws {
+      let at = NSRange(location: loc, length: 0)
+      _ = try await client.formatWritingDocument(
+        fileId: fileId, range: try #require(text.wireRange(at)), kind: .image,
+        expectedText: try #require(text.formatTarget(in: at)))
+    }
+
+    let end = NSRange(location: text.source.utf16.count, length: 0)
+    #expect(client.type("\nnew line", over: end, in: &text, caret: caret, of: fileId) != nil)
+    try await until { engine.isSettled }
+    try remote("above\nHello\nother\nnew line", "ev-shift")
+    let err = await #expect(throws: ClientFailure.self) {
+      try await imageAt(text.source.utf16.count)
+    }
+    #expect(err?.localizedDescription == WritingDisplayText.formatTextChanged && formatCount == 0)
+
+    _ = text.take(try #require(engine.view), selection: NSRange(), caret: caret, in: client)
+    let editAt = NSRange(location: 11, length: 0)
+    #expect(client.type(" world", over: editAt, in: &text, caret: caret, of: fileId) != nil)
+    try await until { engine.isSettled }
+    try remote("above\nHello world\nchanged\nnew line", "ev-other")
+    try await imageAt(8)
+    #expect(formatCount == 1)
+  }
+
+  @MainActor @Test func typingWaitsUntilPostFormatAndPostVariantPageIsDrawn() async throws {
+    let pane = try WritingSurface("hello", .text)
+    let (engine, client) = (pane.engine, pane.engine.client)
+    engine.mode = .writing
+    let file = try #require(engine.view?.file)
+    let fileId = file.fileId
+    let doc = WritingDocument(
+      file: file, kind: .screenplay, section: .screenplays, sidecarRevision: "0",
+      font: .reading_serif, focusMode: false, fullWidth: false)
+    client.writingDocuments[fileId] = WritingDocumentView(
+      document: doc, structure: writingStructure(doc))
+    let baseStub = try #require(client.requestStub)
+    var (rewriteGate, rewriteStarted, formatMode): (HeldGate?, Bool, Int) = (nil, false, 0)
+    client.requestStub = { method, params in
+      switch method {
+      case .writingFormat:
+        rewriteStarted = true
+        if let gate = rewriteGate { await gate.wait() }
+        if formatMode == 1 { throw ClientFailure.remote(ErrorKind.internal_error.rawValue, "bad") }
+        if formatMode == 0 { engine.change(to: "**hello**") }
+        return try .encoded(WritingFormatResult(file: try engine.page(from: 0).file))
+      case .writingVariantSelect:
+        rewriteStarted = true
+        if let gate = rewriteGate { await gate.wait() }
+        engine.change(to: "alternate line")
+        var next = try #require(client.writingDocuments[fileId]?.document)
+        next.file = try engine.page(from: 0).file
+        let variants = WritingLineVariants(
+          lineId: "element-0", line: 0, alternates: [], selectedIndex: 0)
+        return try .encoded(WritingVariantResult(document: next, variants: variants))
+      default: return try await baseStub(method, params)
+      }
+    }
+    @MainActor func verifyHold(
+      expected: String, _ action: @escaping @MainActor () async throws -> Void
+    ) async throws {
+      let (inFlight, readGate) = (HeldGate(), HeldGate())
+      var readStarted = false
+      (rewriteGate, rewriteStarted) = (inFlight, false)
+      engine.beforeRead = { _ in
+        readStarted = true
+        await readGate.wait()
+      }
+      let task = Task { try await action() }
+      try await until { rewriteStarted }
+      #expect(try !pane.takes("!"), "held while rewrite is in flight")
+      #expect(client.replayWritingHistory(fileId, .undo) == nil)
+      rewriteGate = nil
+      await inFlight.open()
+      try await until { readStarted }
+      #expect(try !pane.takes("!"))
+      engine.beforeRead = nil
+      await readGate.open()
+      try await task.value
+      #expect(try !pane.takes("!"))
+      try pane.draw()
+      #expect(pane.source == expected)
+      try pane.click(line: 0)
+      #expect(try pane.takes("!"))
+      try await pane.settle()
+      #expect(engine.text == expected + "!")
+    }
+
+    let range = SoyehtProtocol.TextRange(
+      start: TextPosition(line: 0, column: 0), end: TextPosition(line: 0, column: 5))
+    try await verifyHold(expected: "**hello**") {
+      _ = try await client.formatWritingDocument(fileId: fileId, range: range, kind: .bold)
+    }
+    let current = try #require(client.writingDocuments[fileId]?.document)
+    client.writingDocuments[fileId]?.structure = writingStructure(current)
+    try await verifyHold(expected: "alternate line") {
+      _ = try await client.selectWritingVariant(
+        fileId: fileId, lineId: "element-0", variantId: "v2")
+    }
+    formatMode = 1
+    await #expect(throws: ClientFailure.self) {
+      _ = try await client.formatWritingDocument(fileId: fileId, range: range, kind: .bold)
+    }
+    #expect(try client.writingHistoryHolds[fileId] == nil && pane.takes("?"))
+    formatMode = 2
+    _ = try await client.formatWritingDocument(fileId: fileId, range: range, kind: .bold)
+    #expect(try client.writingHistoryHolds[fileId] == nil && pane.takes("."))
+  }
 #endif
+
+@MainActor @Test(arguments: [false, true])
+func aTakeIsNotAskedForALineThatMoved(eventCameFirst: Bool) async throws {
+  let (client, document) = loadedWritingClient(kind: .screenplay)
+  client.connected = true
+  var newer = document.file
+  newer.revision = "2"
+  if eventCameFirst { client.writingDocuments[newer.fileId]?.document.file = newer }
+  var asked = 0
+  client.requestStub = { method, _ in
+    guard method != .writingVariantRequest else {
+      asked += 1
+      throw ClientFailure.remote(ErrorKind.stale_version.rawValue, "stale")
+    }
+    guard method == .fileRead else { throw ClientFailure.invalidFrame }
+    return try .encoded(
+      FileReadResult(
+        file: newer, source: .buffer, fromLine: 0, toLine: 1,
+        lines: [EditorLine(line: 0, text: "INT. KITCHEN - NIGHT", highlights: [])]))
+  }
+  let error = await #expect(throws: ClientFailure.self) {
+    _ = try await client.requestWritingVariant(
+      fileId: newer.fileId, lineId: "element-0", agentPaneId: "agent-1")
+  }
+  #expect(error?.localizedDescription == WritingDisplayText.takeTextChanged)
+  #expect(asked == (eventCameFirst ? 0 : 1))
+}
 
 @MainActor @Test(arguments: [WritingKind.screenplay, .presentation])
 func reopeningOpenWritingDocumentKeepsStructureAndReadyState(kind: WritingKind) async throws {

@@ -87,7 +87,12 @@ extension WritingTextCoordinator where TextView == WritingImagePasteTextView {
       guard let self else { return false }
       return WritingImageInsertion.insert(
         from: pasteboard, isDrop: isDrop, caret: caret, client: client, fileId: fileId
-      ) { [weak self] in self.flatMap { $0.text.wireRange($0.textView.selectedRange()) } }
+      ) { [weak self] in
+        guard let self else { return nil }
+        let selected = textView.selectedRange()
+        guard let range = text.wireRange(selected) else { return nil }
+        return (range, text.formatTarget(in: selected))
+      }
     }
   }
 }
