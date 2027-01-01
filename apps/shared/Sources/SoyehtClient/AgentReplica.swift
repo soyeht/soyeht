@@ -649,7 +649,8 @@ extension EngineClient {
 
   func composerAttachments(for paneId: String) -> AgentComposerAttachments {
     drafts.attachments(for: paneId, linkHostFiles: sharesHostFiles) { [weak self] in
-      self?.agentWebDrafts[paneId]?.images.count ?? 0
+      let images = self?.agentWebDrafts[paneId]?.images ?? []
+      return (images.count, images.reduce(0) { $0 + $1.bytes.count })
     }
   }
 
@@ -670,7 +671,10 @@ extension EngineClient {
     let imageBytes = images.reduce(0) { $0 + $1.bytes.count }
     let limit =
       (ProtocolLimits.acpMessageBytes - ProtocolLimits.promptBytes * 2 - 32_768) * 3 / 4
-    guard imageBytes <= limit else { throw .tooLarge }
+    let total = staged.items.reduce(imageBytes) { $0 + $1.uploadedBytes }
+    guard imageBytes <= limit, total <= ProtocolLimits.promptAttachmentTotalBytes else {
+      throw .tooLarge
+    }
     agentWebDrafts[agentPaneId] = AgentWebAttachmentDraft(
       sourcePaneId: sourcePaneId, package: package, images: images)
     select(agentPaneId)

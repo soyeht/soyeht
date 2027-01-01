@@ -234,6 +234,16 @@ public struct EditorProjectTree: Equatable, Sendable {
     return target.utf8.elementsEqual(path.utf8) ? nil : target
   }
 
+  /// Whether the row a name is typed at is shown: `path` itself, or the folder the new entry goes
+  /// into.
+  public func hasEditRow(path: String, creating: Bool) -> Bool {
+    if creating && path == Self.root { return true }
+    return displayRows.contains { item in
+      guard case .entry(let row) = item, row.node.path == path else { return false }
+      return !creating || row.node.isDirectory
+    }
+  }
+
   /// The folder new entries go into: the selected folder, or the folder of the
   /// selected file, or the root.
   public var creationDirectory: String {

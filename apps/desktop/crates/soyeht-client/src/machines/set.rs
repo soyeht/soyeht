@@ -104,6 +104,12 @@ impl Holders {
         }
         self.live.insert(id.clone(), holder);
     }
+
+    fn take_beside(&mut self) -> HashSet<MachineId> {
+        let freed = std::mem::take(&mut self.beside);
+        self.pending.retain(|other, _| !freed.contains(other));
+        freed
+    }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -522,16 +528,13 @@ impl Set {
         holders.beside.remove(id);
         // It may be the one the others were closed for. Each is dialled, and what its engine
         // answers says again whether it stays.
-        let freed = std::mem::take(&mut holders.beside);
-        holders.pending.retain(|other, _| !freed.contains(other));
+        let freed = holders.take_beside();
         drop(holders);
         drop(registry);
         if let Some(position) = self.machines.iter().position(|machine| &machine.id == id) {
             self.machines.remove(position).engine.stop();
         }
-        for machine in freed.iter().filter_map(|other| self.machine(other)) {
-            machine.engine.try_again();
-        }
+        self.retry_freed(&freed);
         Removal::Removed
     }
 
@@ -551,12 +554,19 @@ impl Set {
     /// Returns the engine id it held before, or `Err` when another member holds that engine or the
     /// disk refused the change.
     pub fn confirm(&self, id: &MachineId, answered: &str) -> Result<Option<String>, &'static str> {
-        match lock(&self.shared.registry).confirm(id, answered) {
+        let mut registry = lock(&self.shared.registry);
+        match registry.confirm(id, answered) {
             Ok(old) => {
+                let mut holders = lock(&self.shared.holders);
+                holders.beside.remove(id);
+                let freed = holders.take_beside();
+                drop(holders);
+                drop(registry);
                 if let Some(machine) = self.machine(id) {
                     machine.engine.forget_said();
                     machine.engine.try_again();
                 }
+                self.retry_freed(&freed);
                 Ok(old)
             }
             Err(ConfirmError::SameEngine) => {
@@ -564,6 +574,12 @@ impl Set {
                 Err(client_policy::MACHINE_SAME_ENGINE)
             }
             Err(ConfirmError::NotSaved) => Err(client_policy::MACHINE_NOT_SAVED),
+        }
+    }
+
+    fn retry_freed(&self, freed: &HashSet<MachineId>) {
+        for machine in freed.iter().filter_map(|other| self.machine(other)) {
+            machine.engine.try_again();
         }
     }
 

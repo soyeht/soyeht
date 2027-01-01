@@ -291,3 +291,47 @@ fn confirm_refuses_an_engine_that_another_member_holds_and_writes_nothing() {
     );
     let _ = std::fs::remove_dir_all(directory);
 }
+
+#[test]
+fn two_registries_on_one_directory_preserve_each_others_changes_and_refuse_corrupt_file() {
+    let directory = scratch("registry-two-windows");
+    let base = ssh("base", "base-box");
+    Saved::store(&directory, std::slice::from_ref(&base), &[]).unwrap();
+    let mut first = Registry::new(directory.clone(), Saved::load(&directory));
+    let mut second = Registry::new(directory.clone(), Saved::load(&directory));
+    let (a, b) = (ssh("a", "a-box"), ssh("b", "b-box"));
+    assert!(first.add(a.clone()));
+    assert!(second.add(b.clone()));
+    let ids = |dir: &PathBuf| -> Vec<MachineId> {
+        Saved::load(dir)
+            .machines
+            .into_iter()
+            .map(|m| m.id)
+            .collect()
+    };
+    assert_eq!(
+        ids(&directory),
+        vec![base.id.clone(), a.id.clone(), b.id.clone()]
+    );
+    assert!(first.remove(&base.id));
+    assert!(admitted(&second.admit(&b.id, "eb1")));
+    let kept = Saved::load(&directory).machines;
+    assert_eq!(kept.len(), 2);
+    assert_eq!(kept[0].id, a.id);
+    assert_eq!(kept[1].id, b.id);
+    assert_eq!(kept[1].engine_id.as_deref(), Some("eb1"));
+    assert_eq!(
+        second.confirm(&b.id, "eb2").unwrap().as_deref(),
+        Some("eb1")
+    );
+    let kept = Saved::load(&directory).machines;
+    assert_eq!(kept.len(), 2);
+    assert_eq!(kept[1].engine_id.as_deref(), Some("eb2"));
+    std::fs::write(directory.join("machines.json"), "{bad").unwrap();
+    assert!(!first.add(ssh("c", "c-box")));
+    assert_eq!(
+        std::fs::read_to_string(directory.join("machines.json")).unwrap(),
+        "{bad"
+    );
+    std::fs::remove_dir_all(directory).unwrap();
+}

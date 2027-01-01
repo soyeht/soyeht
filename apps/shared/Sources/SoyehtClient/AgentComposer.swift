@@ -63,7 +63,8 @@ struct AgentComposer<HarnessControl: View>: View {
       connected: connected,
       catalogue: agent.flatMap { client.agentCatalogues[$0.harness]?.models } ?? [],
       switching: client.harnessSwitchStatus(paneId),
-      preparingAttachments: attachments.isPreparing)
+      preparingAttachments: attachments.isPreparing,
+      hasAttachments: !attachments.items.isEmpty)
   }
 
   var body: some View {
@@ -208,7 +209,7 @@ struct AgentComposer<HarnessControl: View>: View {
       // Racing a prompt is the Mac's for now; the phone's composer is unchanged (contract 30).
       makeButton(controls.action).contextMenu {
         Button("Race this prompt…") { showingRace = true }
-          .disabled(!controls.canSend)
+          .disabled(!controls.canRace)
       }
     #endif
   }
@@ -224,7 +225,7 @@ struct AgentComposer<HarnessControl: View>: View {
   #endif
 
   private func submitIfReady() {
-    guard connected, !attachments.isPreparing else { return }
+    guard controls.canSend else { return }
     submit()
   }
 
