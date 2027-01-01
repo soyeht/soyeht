@@ -301,6 +301,15 @@ struct Receipt {
 }
 
 impl Receipt {
+    /// Tells the supervisor it may forget the key of a message, which is never sent again. Each
+    /// end of a message does, a failed one too: a part of it may have been written, and the
+    /// supervisor keeps a limited number of keys. One it does not hold is nothing to it.
+    fn confirm(self, core: &mut Core) {
+        core.send_later(Request::ConfirmInput {
+            operation_key: self.operation_key,
+        });
+    }
+
     /// Records `result` as the outcome and replies with it. Once the supervisor accepts bytes, a
     /// failed receipt must not tell the client to send them again: the reply leaves now, the
     /// receipt is committed by the next tick, and the supervisor keeps the operation key until
@@ -317,9 +326,7 @@ impl Receipt {
                 },
                 self.operation_key,
             ),
-            None => core.send_later(Request::ConfirmInput {
-                operation_key: self.operation_key,
-            }),
+            None => self.confirm(core),
         }
         Outcome::Reply(result)
     }
@@ -441,6 +448,7 @@ impl Message {
                     Err(error) => {
                         // Sends the work had not taken are never made: nothing was written.
                         let none = core.requeue_later(&carried);
+                        receipt.confirm(core);
                         reached(
                             core,
                             if none {
@@ -455,6 +463,7 @@ impl Message {
                 let pasted = match settle(core, &used, &carried, Ok(sent)) {
                     Ok(pasted) => pasted,
                     Err(error) => {
+                        receipt.confirm(core);
                         // A write the supervisor refused, none taken before it, wrote nothing.
                         let nothing = taken == 0 && refused(&error);
                         reached(
@@ -468,7 +477,10 @@ impl Message {
                         return Err(error);
                     }
                 };
-                reached(core, Reached::of(pasted, write.message.len()))?;
+                if let Err(error) = reached(core, Reached::of(pasted, write.message.len())) {
+                    receipt.confirm(core);
+                    return Err(error);
+                }
                 // A part of a message gets no Enter, whatever else is true.
                 if pasted < write.message.len() {
                     return Ok(receipt.reply(core, said(pasted, false, None)?));
@@ -560,8 +572,15 @@ fn submit_message(
         },
         move |core, done| {
             // The turn ends with this step, after the Enter.
-            let (sent, _turn) = done?;
-            let taken = settle(core, &used, &carried, Ok(Some((FollowUps::none(), sent))))?;
+            let taken = match done.and_then(|(sent, _turn)| {
+                settle(core, &used, &carried, Ok(Some((FollowUps::none(), sent))))
+            }) {
+                Ok(taken) => taken,
+                Err(error) => {
+                    receipt.confirm(core);
+                    return Err(error);
+                }
+            };
             if taken == submit.len() {
                 entered(core);
             }
