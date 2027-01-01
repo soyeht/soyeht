@@ -35,6 +35,7 @@ struct EditorNavigationPalette: View {
   @Bindable var client: EngineClient
   let workspaceId: String?
   @Binding var mode: EditorPaletteMode?
+  let onRevealEditor: () -> Void
   @State private var query = ""
   @State private var replacement = ""
   @State private var matches: [FileSearchMatch] = []
@@ -357,15 +358,20 @@ struct EditorNavigationPalette: View {
     queryFocused = true
   }
 
-  private func performAndClose(_ work: @escaping @MainActor () async throws -> Void) {
+  private func performAndClose(
+    revealEditor: Bool = false, _ work: @escaping @MainActor () async throws -> Void
+  ) {
     actionTask.run(
       work,
-      then: { mode = nil },
+      then: {
+        mode = nil
+        if revealEditor { onRevealEditor() }
+      },
       onFailure: { status = $0.localizedDescription })
   }
 
   private func open(_ match: FileSearchMatch) {
-    performAndClose {
+    performAndClose(revealEditor: true) {
       _ = try await client.openEditorFile(
         workspaceId: match.workspaceId, path: match.path, line: match.range.start.line,
         column: match.range.start.column)
@@ -375,7 +381,7 @@ struct EditorNavigationPalette: View {
   private func open(_ symbol: FileSymbol) {
     guard let file = client.selectedEditorFile?.file else { return }
     let start = symbol.selectionRange.start
-    performAndClose {
+    performAndClose(revealEditor: true) {
       try await client.goToEditorLine(file.fileId, line: start.line, column: start.column)
     }
   }
@@ -395,7 +401,7 @@ struct EditorNavigationPalette: View {
       status = EditorNavigationTarget.noLineNamed
       return
     }
-    performAndClose {
+    performAndClose(revealEditor: true) {
       try await client.goToEditorLine(file.file.fileId, line: line)
     }
   }

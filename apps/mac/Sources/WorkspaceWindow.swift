@@ -29,6 +29,10 @@ struct WorkspaceWindow: View {
   var body: some View {
     GeometryReader { geometry in
       workspaceChrome(windowSize: geometry.size)
+        // The machine in view may have no such place: another one was chosen.
+        .onChange(of: client.allowsDestination(navigation.destination)) { _, allowed in
+          if !allowed { navigation.select(.agents) }
+        }
         .environment(
           \.macSheetAvailableSize,
           PaneLayoutSize(width: geometry.size.width, height: geometry.size.height))
@@ -88,12 +92,13 @@ struct WorkspaceWindow: View {
     }
     .windowOverlay(.editorPalette, in: menu) {
       EditorNavigationPalette(
-        client: client, workspaceId: selectedTaskWorkspaceId, mode: paletteMode
+        client: client, workspaceId: selectedTaskWorkspaceId, mode: paletteMode,
+        onRevealEditor: { selectDestination(.editor) }
       ).id(selectedTaskWorkspaceId)
     }
     .overlaysTakeTheKeyboard(menu)
     .onChange(of: newPaneFormShown) { _, shown in
-      if shown { menu.open(.newPane) } else { menu.close(.newPane) }
+      if shown { menu.open(.newPane) } else { dropNewPane() }
     }
     .onChange(of: menu.newPaneForm) { _, up in
       // Escape closed it.
@@ -135,7 +140,9 @@ struct WorkspaceWindow: View {
     .onChange(of: machines.local.connectionRevision) { _, _ in webHost.resynchronize() }
     .onChange(of: machines.local.agentAttentionRequests) { _, _ in observeAttention() }
     .onChange(of: machines.local.connected) { _, _ in observeAttention() }
-    .onChange(of: client.connected) { _, _ in openPendingAgentAttention() }
+    .onChange(of: client.connected && !client.remote.isRemote) { _, _ in
+      openPendingAgentAttention()
+    }
     .onChange(of: attentionNotifications.pendingRoute) { _, _ in openPendingAgentAttention() }
     .onExitCommand {
       // Escape ends the zoom; a terminal and a text field that take Escape never let it reach
@@ -730,28 +737,6 @@ struct WorkspaceWindow: View {
       let cg = CIContext().createCGImage(image, from: image.extent)
     else { return nil }
     return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-  }
-}
-
-struct AgentAttentionBadge: View {
-  let count: Int
-  /// What a screen reader says; the requests waiting unless the badge counts something else.
-  var label: String?
-
-  var body: some View {
-    Text(count, format: .number)
-      .font(MacTheme.chrome(MacTheme.TypeScale.micro, weight: .bold))
-      .foregroundStyle(MacTheme.ink)
-      .padding(.horizontal, MacTheme.Space.x6).padding(.vertical, MacTheme.Space.x2)
-      .background(MacTheme.warning, in: Capsule())
-      .accessibilityLabel(label ?? AgentAttentionPolicy.waitingLabel(count: count))
-  }
-}
-
-struct AgentWorkingDot: View {
-  var body: some View {
-    Circle().fill(MacTheme.accent).frame(width: MacTheme.Space.x7, height: MacTheme.Space.x7)
-      .accessibilityLabel("Agents working")
   }
 }
 
