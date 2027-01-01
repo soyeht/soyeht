@@ -17,7 +17,7 @@ struct PaneHarnessControl: View {
   private var control: HarnessSwitchControl {
     HarnessSwitchModel.control(
       current: agent.harness, switchState: client.agentPanes[pane.paneId]?.harnessSwitch,
-      harnesses: client.harnesses, paneName: pane.name)
+      requested: submission.requested, harnesses: client.harnesses, paneName: pane.name)
   }
 
   var body: some View {
@@ -35,7 +35,7 @@ struct PaneHarnessControl: View {
     .accessibilityValue(control.title)
     .accessibilityHint(HarnessSwitchControl.accessibilityHint)
     .accessibilityIdentifier("switch-harness-\(pane.paneId)")
-    .disabled(!client.canSwitchAgentHarness(pane.paneId))
+    .disabled(!client.canSwitchAgentHarness(pane.paneId) || submission.requested != nil)
     .closesWhenItsSubjectChanges(client: client, paneId: pane.paneId, isPresented: $presented)
     .forgetsTheQuestion($asked, whenOpened: presented)
     .asksBeforeSigningOut($asked, client: client, paneId: pane.paneId)
