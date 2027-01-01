@@ -346,6 +346,25 @@ impl Core {
         }
     }
 
+    /// Whether an editor disk job is running for `(workspace_id, relative_path)`, open or closed.
+    pub(crate) fn disk_job_running_for(
+        &self,
+        workspace_id: &str,
+        relative_path: &str,
+    ) -> Result<bool> {
+        for (key, _) in self.background.alone_jobs() {
+            if self
+                .disk_job_place(key)?
+                .is_some_and(|(workspace, relative)| {
+                    workspace == workspace_id && relative == relative_path
+                })
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// The signals of the jobs working on a file at `path` or below it, for a request to wait on
     /// off the lock. The jobs are found by their keys, not through the open files: the job that
     /// saves a closed tab outlives its file's tab.
@@ -357,28 +376,37 @@ impl Core {
         let prefix = format!("{path}/");
         let mut signals = Vec::new();
         for (key, done) in self.background.alone_jobs() {
-            let Some(file_id) = key
-                .strip_prefix(JOB_PREFIX)
-                .or_else(|| key.strip_prefix(CLOSE_PREFIX))
-            else {
-                continue;
-            };
-            let place = if let Ok(file) = self.editor.stored(file_id) {
-                Some((file.workspace_id.clone(), file.relative_path.clone()))
-            } else {
-                // Its tab is closed: the stored row has the place.
-                self.store
-                    .editor_file(file_id)
-                    .map_err(errors::storage)?
-                    .map(|file| (file.workspace_id, file.relative_path))
-            };
-            if place.is_some_and(|(workspace, relative)| {
-                workspace == workspace_id && (relative == path || relative.starts_with(&prefix))
-            }) {
+            if self
+                .disk_job_place(key)?
+                .is_some_and(|(workspace, relative)| {
+                    workspace == workspace_id && (relative == path || relative.starts_with(&prefix))
+                })
+            {
                 signals.push(Arc::clone(done));
             }
         }
         Ok(signals)
+    }
+
+    fn disk_job_place(&self, key: &str) -> Result<Option<(String, String)>> {
+        let Some(file_id) = key
+            .strip_prefix(JOB_PREFIX)
+            .or_else(|| key.strip_prefix(CLOSE_PREFIX))
+        else {
+            return Ok(None);
+        };
+        if let Ok(file) = self.editor.stored(file_id) {
+            return Ok(Some((
+                file.workspace_id.clone(),
+                file.relative_path.clone(),
+            )));
+        }
+        // Its tab is closed: the stored row has the place.
+        Ok(self
+            .store
+            .editor_file(file_id)
+            .map_err(errors::storage)?
+            .map(|file| (file.workspace_id, file.relative_path)))
     }
 
     /// Refuses a request that moves or deletes the files at `path` while a job is working on

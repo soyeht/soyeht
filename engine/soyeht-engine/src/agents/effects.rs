@@ -287,12 +287,19 @@ impl Core {
             Ok(decided) => decided,
             Err(error) => return self.answer_file_request(&request, Err(error), None),
         };
-        // The write of a file the editor has open is the job of that file, like the editor's own
-        // save and check of it, and waits for one that runs.
+        // The write of a file in the workspace waits while an editor save or check runs on it,
+        // whether its tab is open or closed.
         let key = edit
             .as_ref()
             .map_or_else(|| format!("{FILES_PREFIX}{pane}"), AgentWrite::job_key);
-        if !self.background.accepts(&key) {
+        let saving = match found.in_editor.as_deref() {
+            Some(relative) => {
+                let workspace = &self.pane(pane)?.stored.pane.workspace_id;
+                self.disk_job_running_for(workspace, relative)?
+            }
+            None => false,
+        };
+        if !self.background.accepts(&key) || saving {
             let waiting = Some((request, found));
             self.mark_files_under_way(pane, Some(UnderWay { since_ms, waiting }));
             return Ok(());
