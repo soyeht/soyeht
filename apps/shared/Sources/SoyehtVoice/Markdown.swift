@@ -91,9 +91,9 @@ public enum MarkdownReply {
         if var last = group.last, let first = line.first {
           last.text = "\n"
           if !last.sameStyle(as: first) { last = MarkdownRun("\n") }
-          group = merged(group, [last])
+          append([last], to: &group)
         }
-        group = merged(group, line)
+        append(line, to: &group)
       }
       return group
     }
@@ -156,7 +156,9 @@ public enum MarkdownReply {
         // A task list marker stays as typed, at the start of the item's first paragraph.
         let marker = MarkdownRun(box == .checked ? "[x] " : "[ ] ")
         if case .paragraph(let runs)? = content.first {
-          content[0] = .paragraph(merged([marker], runs))
+          var prefixed = [marker]
+          append(runs, to: &prefixed)
+          content[0] = .paragraph(prefixed)
         } else {
           content.insert(.paragraph([marker]), at: 0)
         }
@@ -198,7 +200,7 @@ public enum MarkdownReply {
       let run = MarkdownRun(
         text, bold: style.bold, italic: style.italic, strike: style.strike, code: code,
         link: style.link)
-      runs = merged(runs, [run])
+      append([run], to: &runs)
     }
     switch markup {
     case let text as Markdown.Text: add(text.string)
@@ -240,11 +242,13 @@ public enum MarkdownReply {
   }
 
   /// Whether an address in the words of a link names another host than `target`. An address begins
-  /// at its scheme and ends at the next blank.
+  /// at its scheme and ends at the next blank, without trailing sentence punctuation.
   private static func namesAnotherHost(_ text: String, target: String) -> Bool {
     let host = webHost(target)
     return text.ranges(of: /https?:\/\//.ignoresCase()).contains { scheme in
-      let shown = webHost(String(text[scheme.lowerBound...].prefix { !$0.isWhitespace }))
+      var token = text[scheme.lowerBound...].prefix { !$0.isWhitespace }
+      while let last = token.last, ".,;:!?)]}".contains(last) { token = token.dropLast() }
+      let shown = webHost(String(token))
       return shown != nil && shown != host
     }
   }
@@ -287,15 +291,13 @@ public enum MarkdownReply {
     return ["http://", "https://", "mailto:"].contains(where: lower.hasPrefix)
   }
 
-  fileprivate static func merged(_ runs: [MarkdownRun], _ added: [MarkdownRun]) -> [MarkdownRun] {
-    var result = runs
+  private static func append(_ added: [MarkdownRun], to runs: inout [MarkdownRun]) {
     for run in added {
-      if let last = result.last, last.sameStyle(as: run) {
-        result[result.count - 1].text += run.text
+      if !runs.isEmpty, runs[runs.count - 1].sameStyle(as: run) {
+        runs[runs.count - 1].text += run.text
       } else {
-        result.append(run)
+        runs.append(run)
       }
     }
-    return result
   }
 }
