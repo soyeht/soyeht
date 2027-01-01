@@ -17,10 +17,19 @@ pub struct BlockSelection {
 }
 
 impl BlockSelection {
-    /// The selected bytes of block `owner`, when it is the selected one and something is selected.
-    pub fn range_of(&self, owner: &str) -> Option<Range<usize>> {
-        (self.owner.as_deref() == Some(owner) && self.anchor != self.head)
-            .then(|| self.anchor.min(self.head)..self.anchor.max(self.head))
+    /// The selected bytes of block `owner`, when it is the selected one, something is selected and
+    /// `content`, the text it holds now, still has it there. A reply that grows or ends can put
+    /// another paragraph under the same name.
+    pub fn range_of(&self, owner: &str, content: &str) -> Option<Range<usize>> {
+        let range = self.range();
+        let same = self.owner.as_deref() == Some(owner)
+            && !range.is_empty()
+            && content.get(range.clone()) == self.text();
+        same.then_some(range)
+    }
+
+    fn range(&self) -> Range<usize> {
+        self.anchor.min(self.head)..self.anchor.max(self.head)
     }
 
     /// The selected text, for the clipboard.
@@ -75,8 +84,7 @@ impl BlockSelection {
     }
 
     fn keep(&mut self, content: &str) {
-        let range = self.anchor.min(self.head)..self.anchor.max(self.head);
-        self.text = content.get(range).unwrap_or_default().to_owned();
+        self.text = content.get(self.range()).unwrap_or_default().to_owned();
     }
 }
 
@@ -89,12 +97,12 @@ mod tests {
         let mut selection = BlockSelection::default();
         let content = "hello world";
         selection.press("a", content, 6, 1);
-        assert_eq!(selection.range_of("a"), None);
+        assert_eq!(selection.range_of("a", content), None);
         assert!(selection.drag("a", content, 9));
-        assert_eq!(selection.range_of("a"), Some(6..9));
+        assert_eq!(selection.range_of("a", content), Some(6..9));
         assert_eq!(selection.text(), Some("wor"));
         assert!(selection.drag("a", content, 2));
-        assert_eq!(selection.range_of("a"), Some(2..6));
+        assert_eq!(selection.range_of("a", content), Some(2..6));
         assert_eq!(selection.text(), Some("llo "));
         assert!(
             !selection.drag("b", content, 0),
@@ -109,11 +117,21 @@ mod tests {
     fn only_the_block_that_was_chosen_shows_a_selection() {
         let mut selection = BlockSelection::default();
         selection.press("a", "one two", 0, 2);
-        assert_eq!(selection.range_of("a"), Some(0..3));
-        assert_eq!(selection.range_of("b"), None);
+        assert_eq!(selection.range_of("a", "one two"), Some(0..3));
+        assert_eq!(selection.range_of("b", "one two"), None);
         selection.press("b", "three", 1, 1);
-        assert_eq!(selection.range_of("a"), None);
+        assert_eq!(selection.range_of("a", "one two"), None);
         assert_eq!(selection.text(), None);
+    }
+
+    #[test]
+    fn a_block_that_holds_another_text_shows_no_selection_and_one_that_grows_keeps_it() {
+        let mut selection = BlockSelection::default();
+        selection.press("a", "one two", 0, 2);
+        assert_eq!(selection.range_of("a", "one two three"), Some(0..3));
+        assert_eq!(selection.range_of("a", "another"), None);
+        assert_eq!(selection.range_of("a", "\u{1f642}"), None);
+        assert_eq!(selection.text(), Some("one"));
     }
 
     #[test]
@@ -141,7 +159,7 @@ mod tests {
         let mut selection = BlockSelection::default();
         selection.press("a", "word", 0, 2);
         selection.clear();
-        assert_eq!(selection.range_of("a"), None);
+        assert_eq!(selection.range_of("a", "word"), None);
         assert_eq!(selection.text(), None);
     }
 }
