@@ -239,6 +239,8 @@ public final class EngineClient {
   @ObservationIgnored lazy var partials = AgentPartialFlusher(self)
   @ObservationIgnored var agentTranscriptLoadsInFlight: [String: UInt64] = [:]
   @ObservationIgnored var harnessRefreshGeneration: UInt64 = 0
+  /// How often the person typed in a file of each workspace: a close that waits looks at it.
+  @ObservationIgnored var typedInWorkspace: [String: UInt64] = [:]
   @ObservationIgnored var modelRefreshGenerations: [String: UInt64] = [:]
   @ObservationIgnored var editorWriteQueues: [String: EditorWriteQueue] = [:]
   /// Set while a quit is decided (`QuitRule`): no typed text is dropped meanwhile.
