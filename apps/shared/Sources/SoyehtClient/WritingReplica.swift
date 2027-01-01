@@ -268,10 +268,12 @@ extension EngineClient {
   ) async throws -> WritingFormatResult {
     let key = UUID().uuidString
     let unmoved = try unmovedByHistory(fileId)
+    let before = editorFiles[fileId]?.file.revision
     let there = {
-      self.editorFiles[fileId]?.viewport.flatMap { WritingViewportText.text(in: range, of: $0) }
+      self.editorFiles[fileId]?.viewport.flatMap { WritingViewportText.formatTarget(range, of: $0) }
     }
-    let expected = expectedText ?? there()
+    let collapsed = WritingViewportText.isCollapsed(range)
+    let expected = (collapsed && expectedText == "" ? nil : expectedText) ?? there()
     let result: WritingFormatResult = try await withWritingRevision(fileId, changesText: true) {
       asked in
       try unmoved()
@@ -295,8 +297,7 @@ extension EngineClient {
         attachments: image.map { [$0] } ?? []
       ).decoded(WritingFormatResult.self)
     }
-    acceptWritingFile(result.file)
-    await refreshWritingPage(result.file.fileId)
+    await acceptRewrittenWritingFile(result.file, before: before)
     return result
   }
 
@@ -340,8 +341,13 @@ extension EngineClient {
     fileId: String, lineId: String, agentPaneId: String, instruction: String? = nil
   ) async throws -> WritingVariantRequestResult {
     let key = UUID().uuidString
+    // `lineId` counts the lines of the structure on screen.
+    let shown = writingDocuments[fileId]?.structure?.document.file.revision
     return try await withWritingRevision(fileId) { revision in
-      try await self.mutation(
+      guard revision == shown else {
+        throw ClientFailure.editorCommand(WritingDisplayText.takeTextChanged)
+      }
+      return try await self.mutation(
         .writingVariantRequest,
         WritingVariantRequestParams(
           fileId: fileId, lineId: lineId, baseRevision: revision,
@@ -354,38 +360,37 @@ extension EngineClient {
   public func selectWritingVariant(
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
-    let key = UUID().uuidString
-    let unmoved = try unmovedByHistory(fileId)
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
-      try unmoved()
-      return try await self.sendEditorCommand(
-        .writingVariantSelect,
-        WritingVariantSelectParams(
-          fileId: fileId, lineId: lineId, variantId: variantId,
-          baseRevision: revision, idempotencyKey: key)
-      ).decoded(WritingVariantResult.self)
+    try await changeWritingVariant(.writingVariantSelect, fileId: fileId) {
+      WritingVariantSelectParams(
+        fileId: fileId, lineId: lineId, variantId: variantId, baseRevision: $0, idempotencyKey: $1)
     }
-    return await acceptWritingVariantResult(result)
   }
 
   @discardableResult
   public func removeWritingVariant(
     fileId: String, lineId: String, variantId: String
   ) async throws -> WritingVariantResult {
-    let key = UUID().uuidString
-    let unmoved = try unmovedByHistory(fileId)
-    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
-      revision in
-      try unmoved()
-      return try await self.sendEditorCommand(
-        .writingVariantRemove,
-        WritingVariantRemoveParams(
-          fileId: fileId, lineId: lineId, variantId: variantId,
-          baseRevision: revision, idempotencyKey: key)
-      ).decoded(WritingVariantResult.self)
+    try await changeWritingVariant(.writingVariantRemove, fileId: fileId) {
+      WritingVariantRemoveParams(
+        fileId: fileId, lineId: lineId, variantId: variantId, baseRevision: $0, idempotencyKey: $1)
     }
-    return await acceptWritingVariantResult(result)
+  }
+
+  /// Sends the choice or the removal of a take; `params` gets the revision and the key.
+  private func changeWritingVariant<Params: Encodable>(
+    _ method: RequestMethod, fileId: String, params: (String, String) -> Params
+  ) async throws -> WritingVariantResult {
+    let (key, unmoved) = (UUID().uuidString, try unmovedByHistory(fileId))
+    let before = editorFiles[fileId]?.file.revision
+    let result: WritingVariantResult = try await withWritingRevision(fileId, changesText: true) {
+      try unmoved()
+      return try await self.sendEditorCommand(method, params($0, key))
+        .decoded(WritingVariantResult.self)
+    }
+    updateWritingDocument(result.document)
+    await acceptRewrittenWritingFile(result.document.file, before: before)
+    await refreshWritingStructure(result.document.file.fileId)
+    return result
   }
 
   public func listWritingBeats(fileId: String) async throws -> WritingBeatListResult {
@@ -463,15 +468,19 @@ extension EngineClient {
     }
   }
 
-  private func acceptWritingVariantResult(
-    _ result: WritingVariantResult
-  ) async -> WritingVariantResult {
-    let fileId = result.document.file.fileId
-    updateWritingDocument(result.document)
-    upsertEditor(result.document.file)
-    await refreshWritingPage(fileId)
-    await refreshWritingStructure(fileId)
-    return result
+  /// The engine wrote the text of `file` in the place of the one of `before`: as after an Undo,
+  /// keys wait until the page of it is on screen.
+  private func acceptRewrittenWritingFile(_ file: FileDocument, before: String?) async {
+    upsertEditor(file)
+    if file.revision != before, let wanted = UInt64(file.revision),
+      !writingCounts.hasDrawn(.awaitsPage(wanted), of: file.fileId)
+    {
+      writingHistoryHolds[file.fileId] = .awaitsPage(wanted)
+      if editorFiles[file.fileId]?.viewport?.file.revision != file.revision {
+        updateEditor(file.fileId) { $0.awaitedPage = .asked }
+      }
+    }
+    await refreshWritingPage(file.fileId)
   }
 
   /// Runs `operation` on the text the engine has. One that `changesText` needs every edit there
@@ -521,10 +530,6 @@ extension EngineClient {
     acceptEditorRead(viewport)
     updateWritingDocument(document)
     if selectPane { selectAnswered(pane.paneId, in: pane.workspaceId, askedFrom: askedFrom) }
-  }
-
-  private func acceptWritingFile(_ file: FileDocument) {
-    upsertEditor(file)
   }
 
   func synchronizeWritingFile(_ file: FileDocument) {

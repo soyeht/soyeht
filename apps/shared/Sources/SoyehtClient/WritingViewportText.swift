@@ -344,4 +344,18 @@ public struct WritingViewportText: Sendable {
     parts.append(tailRaw.substring(to: Int(end.column)))
     return parts.joined(separator: "\n")
   }
+
+  static func isCollapsed(_ range: SoyehtProtocol.TextRange) -> Bool {
+    range.start.line == range.end.line && range.start.column == range.end.column
+  }
+
+  /// The text checked before formatting `range`: the selection itself, or the full line when
+  /// `range` is collapsed so a shifted line still fails the stale-text check.
+  static func formatTarget(
+    _ range: SoyehtProtocol.TextRange, of page: FileReadResult
+  ) -> String? {
+    guard isCollapsed(range) else { return text(in: range, of: page) }
+    guard text(in: range, of: page) != nil else { return nil }
+    return page.lines[Int(range.start.line - page.fromLine)].text
+  }
 }
