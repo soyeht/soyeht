@@ -8,6 +8,59 @@ use soyeht_protocol::LspState;
 use soyeht_store::test_support::commits_made_here;
 
 #[test]
+fn files_left_evicts_cached_answers_for_leaving_files_and_cross_file_queries() {
+    let (mut core, _directory, key) = core_with_a_ready_server_and_no_link();
+    let answer = |core: &mut Core, context: &str, kind: RequestKind, file_id: &str| {
+        let position = (kind != RequestKind::Symbols).then_some(soyeht_lsp::PositionValue {
+            line: 0,
+            character: 0,
+        });
+        let query = Query {
+            kind,
+            file_id: file_id.into(),
+            revision: 1,
+            uri: format!("file:///workspace/{file_id}.rs"),
+            position,
+            mutation: None,
+        };
+        let id = queued(core, &key, context, query);
+        let reply = soyeht_lsp::encode(&json!({"jsonrpc":"2.0","id":id,"result":[]})).unwrap();
+        language_mut(&mut core.languages, &key)
+            .unwrap()
+            .accept(&reply)
+            .unwrap();
+    };
+    answer(&mut core, "symbols:main:1", RequestKind::Symbols, "main");
+    answer(&mut core, "symbols:lib:1", RequestKind::Symbols, "lib");
+    answer(
+        &mut core,
+        "definition:lib:1:0:0",
+        RequestKind::Definition,
+        "lib",
+    );
+    answer(
+        &mut core,
+        "references:lib:1:0:0",
+        RequestKind::References,
+        "lib",
+    );
+    core.persist_language_server(&key, Vec::new()).unwrap();
+
+    parking::files_left(&mut core, &["main".into()]);
+
+    for server in [
+        language(&core.languages, &key).unwrap(),
+        stored(&core).get(&key).unwrap(),
+    ] {
+        assert!(server.query("symbols:main:1").is_none());
+        assert!(server.query("definition:lib:1:0:0").is_none());
+        assert!(server.query("references:lib:1:0:0").is_none());
+        assert!(server.completed("symbols:lib:1").is_some());
+        assert!(!server.has_pending_work());
+    }
+}
+
+#[test]
 fn closing_a_file_sends_did_close_and_reopening_sends_did_open_with_non_decreasing_version() {
     let (mut core, _directory, key) = core_with_a_ready_server_and_no_link();
     // Another file keeps the server needed.

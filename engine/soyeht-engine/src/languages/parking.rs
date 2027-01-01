@@ -162,12 +162,18 @@ fn drop_requests(core: &mut Core, key: &str, unwanted: impl Fn(&Query) -> bool) 
 /// else needs starts its grace. That one is not written to, which would keep it: a document opened
 /// there again within the grace is closed first.
 pub(crate) fn files_left(core: &mut Core, file_ids: &[String]) {
+    if file_ids.is_empty() {
+        return;
+    }
     for key in core.languages.keys() {
         let mut forgot = false;
         if let Some(server) = core.languages.get_mut(&key) {
             for file_id in file_ids {
                 forgot |= server.forget_diagnostics(file_id);
             }
+            forgot |= server.drop_completed(|query| {
+                file_ids.contains(&query.file_id) || super::state::is_cross_file(query.kind)
+            });
         }
         let dropped = drop_requests(core, &key, |query| file_ids.contains(&query.file_id));
         let failed = core.fail_language_contexts(

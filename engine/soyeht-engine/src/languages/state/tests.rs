@@ -302,3 +302,80 @@ fn requests_are_bounded_before_the_server_is_ready() {
         Err(errors::Error::PaneBusy(_))
     ));
 }
+
+fn cache_answer(server: &mut Server, context: &str, kind: RequestKind, file_id: &str) {
+    let position = (kind != RequestKind::Symbols).then_some(PositionValue {
+        line: 0,
+        character: 0,
+    });
+    let query = Query {
+        kind,
+        file_id: file_id.into(),
+        revision: 1,
+        uri: format!("file:///tmp/workspace-1/{file_id}.rs"),
+        position,
+        mutation: None,
+    };
+    let id = server.queue(context, query).unwrap().unwrap()["id"]
+        .as_u64()
+        .unwrap();
+    let reply = encode(&json!({"jsonrpc":"2.0","id":id,"result":[]})).unwrap();
+    server.accept(&reply).unwrap();
+}
+
+#[test]
+fn cached_answers_are_cleared_on_cross_file_edits_and_restart() {
+    let mut server = rust_server();
+    server.state = LspState::Ready;
+    for file_id in ["main", "lib"] {
+        server.documents.insert(
+            format!("file:///tmp/workspace-1/{file_id}.rs"),
+            OpenDocument {
+                file_id: file_id.into(),
+                revision: 1,
+                generation: 1,
+            },
+        );
+    }
+    cache_answer(&mut server, "symbols:main:1", RequestKind::Symbols, "main");
+    cache_answer(
+        &mut server,
+        "definition:main:1:0:0",
+        RequestKind::Definition,
+        "main",
+    );
+    cache_answer(
+        &mut server,
+        "references:main:1:0:0",
+        RequestKind::References,
+        "main",
+    );
+
+    // Same-revision sync of another file keeps cached answers.
+    assert!(server.retain_current_revision("lib", 1).is_empty());
+    assert!(server.completed("definition:main:1:0:0").is_some());
+    assert!(server.completed("references:main:1:0:0").is_some());
+
+    // Editing another file evicts cross-file answers but keeps same-file symbols.
+    assert!(server.retain_current_revision("lib", 2).is_empty());
+    assert!(server.completed("symbols:main:1").is_some());
+    assert!(server.query("definition:main:1:0:0").is_none());
+    assert!(server.query("references:main:1:0:0").is_none());
+    assert!(!server.has_pending_work());
+
+    // Restarting (including a trust change) clears cached answers without turning them pending,
+    // while preserving unanswered queries.
+    let pending = Query {
+        kind: RequestKind::Symbols,
+        file_id: "lib".into(),
+        revision: 2,
+        uri: "file:///tmp/workspace-1/lib.rs".into(),
+        position: None,
+        mutation: None,
+    };
+    assert!(server.queue("symbols:lib:2", pending).unwrap().is_some());
+    server.set_trusted(true).unwrap();
+    assert!(server.completed.is_empty() && server.completed_order.is_empty());
+    assert!(server.query("symbols:main:1").is_none());
+    assert!(server.query("symbols:lib:2").is_some());
+}
