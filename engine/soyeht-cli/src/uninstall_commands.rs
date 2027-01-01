@@ -180,7 +180,7 @@ pub fn execute(profile: &'static Profile, directory: PathBuf, args: &[String]) -
                 &Real,
                 &options,
                 (&base, &executable, &logs()?),
-                ask,
+                (ask, io::stderr()),
                 handover::in_a_session,
             ),
         };

@@ -87,24 +87,26 @@ pub(super) fn current(layout: &Layout) -> Way {
 
 /// Does everything that can be refused or asked while the terminal is there, then starts the
 /// run that uninstalls once this command has ended. `places` are the system's data folder, this
-/// program and the log folder; `ask` reads the confirmation and `session` starts a program in a
-/// session of its own.
+/// program and the log folder; `terminal` reads the confirmation and writes the announcement,
+/// and `session` starts a program in a session of its own.
 pub(super) fn hand_over(
     from: Way,
     layout: &Layout,
     commands: &impl Commands,
     options: &Options,
     places: (&Path, &Path, &Path),
-    ask: impl FnOnce(&Layout) -> Result<String>,
+    terminal: (impl FnOnce(&Layout) -> Result<String>, impl Write),
     session: impl FnOnce(&Path, &[&OsStr], &Path) -> io::Result<()>,
 ) -> Result<Value> {
     if from == Way::Stuck {
         return Err(invalid(STUCK));
     }
     let (base, executable, logs) = places;
+    let (ask, mut out) = terminal;
     require_manager(layout, commands)?;
     detached::preflight(layout, commands, options, base, executable)?;
     confirm(layout, options, ask)?;
+    let waits = !open_windows(layout, 0)?.is_empty();
     let after = std::process::id();
     let log = detached::log_file(logs, layout.profile.name, after);
     if let Some(folder) = log.parent() {
@@ -117,8 +119,6 @@ pub(super) fn hand_over(
         .append(true)
         .owner_only()
         .open_no_follow(&log)?;
-    let waits = !open_windows(layout, 0)?.is_empty();
-    writeln!(io::stderr(), "{}", announcement(waits, &log))?;
     // The person confirmed here, where they could be asked.
     let run = Options {
         yes: options.delete_data,
@@ -134,6 +134,7 @@ pub(super) fn hand_over(
         detached::discard(&log);
         return Err(error);
     }
+    writeln!(out, "{}", announcement(waits, &log))?;
     Ok(json!({ "handedOver": true, "log": log }))
 }
 
