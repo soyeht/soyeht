@@ -584,3 +584,16 @@ fn concurrent_finish_during_copy_advances_instead_of_pausing_at_copying() {
         .count();
     assert_eq!(puts, 1);
 }
+
+#[test]
+fn cancelling_a_move_that_already_started_on_the_target_ends_moved() {
+    for start in [
+        json!({"source": "released", "target": "started"}),
+        json!({"target": "started"}),
+    ] {
+        let (rig, scenario) = rig(json!({"start": start}));
+        let outcome = with_carrier(&rig, |carrier| act(carrier, &rig, &scenario, "cancel"));
+        assert_eq!(outcome["kind"], "moved", "{start}: {outcome}");
+        assert_eq!(outcome["continuation"], "native", "{start}: {outcome}");
+    }
+}
