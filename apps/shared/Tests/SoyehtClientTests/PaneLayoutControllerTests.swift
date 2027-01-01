@@ -243,6 +243,46 @@ func anAuthoritativeUpdateChangesConfirmationButNotQueuedPresentation() async th
 }
 
 @Test @MainActor
+func synchronizingAClosedPanePrunesActiveDraftsAndQueuedCommits() async throws {
+  let probe = PaneLayoutPersistProbe()
+  let controller = PaneLayoutController(persist: probe.persist)
+  let three = try PaneLayoutTreeMutation.splitting(
+    horizontalTree("a", "b"), anchorPaneId: "b",
+    newLeaf: PaneLayoutLeaf(paneId: "c", kind: .terminal), axis: .vertical)
+  let edited = try PaneLayoutTreeMutation.splitting(
+    verticalTree("b", "a"), anchorPaneId: "a",
+    newLeaf: PaneLayoutLeaf(paneId: "c", kind: .terminal), axis: .horizontal)
+  let two = horizontalTree("a", "b")
+  let pruned = verticalTree("b", "a")
+  controller.synchronize(
+    workspaceId: "workspace", confirmed: PaneLayoutState(tree: three, mode: .custom))
+
+  _ = try controller.beginDraft(workspaceId: "workspace")
+  try controller.updateDraft(workspaceId: "workspace", tree: edited)
+  controller.synchronize(
+    workspaceId: "workspace", confirmed: PaneLayoutState(tree: two, mode: .custom))
+  #expect(controller.presentation(for: "workspace")?.draftTree == pruned)
+  // The drag goes on from the tree that it began with.
+  try controller.updateDraft(workspaceId: "workspace", tree: edited)
+  try controller.commitDraft(workspaceId: "workspace")
+  await expectEventually { probe.requests.count == 1 }
+  #expect(probe.requests[0].state.tree == pruned)
+  probe.succeedNext()
+  await expectEventually { controller.presentation(for: "workspace")?.isPersisting == false }
+
+  controller.synchronize(
+    workspaceId: "workspace", confirmed: PaneLayoutState(tree: three, mode: .custom))
+  try controller.commit(tree: three, workspaceId: "workspace")
+  await expectEventually { probe.requests.count == 2 }
+  try controller.commit(tree: edited, workspaceId: "workspace")
+  controller.synchronize(
+    workspaceId: "workspace", confirmed: PaneLayoutState(tree: two, mode: .custom))
+  probe.succeedNext()
+  await expectEventually { probe.requests.count == 3 }
+  #expect(probe.requests[2].state.tree == pruned)
+}
+
+@Test @MainActor
 func responseFromARemovedWorkspaceCannotStopItsReplacementWorker() async throws {
   let probe = PaneLayoutPersistProbe()
   let controller = PaneLayoutController(persist: probe.persist)
