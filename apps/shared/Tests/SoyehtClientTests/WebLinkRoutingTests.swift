@@ -1,6 +1,8 @@
 import Foundation
-import SoyehtClient
+import SoyehtProtocol
 import Testing
+
+@testable import SoyehtClient
 
 @Test func webLinkRoutingDefaultsLocalLinksInsideAndExternalLinksToTheSystem() throws {
   #expect(
@@ -43,6 +45,12 @@ import Testing
   let links = WebLinkRouting.links(in: text)
   #expect(links.map(\.label) == ["https://example.test/docs", "http://localhost:5173/app"])
   #expect(links.map { String(text[$0.range]) } == links.map(\.label))
+}
+
+@Test func unusableAddressesDoNotConsumeTheWebLinkCap() {
+  let bad = Array(repeating: "https://user:pass@example.test", count: ClientPolicy.capsWebLinks)
+  let text = (bad + ["https://example.test/after"]).joined(separator: " ")
+  #expect(WebLinkRouting.links(in: text).map(\.label) == ["https://example.test/after"])
 }
 
 @MainActor @Test func webLinkPreferencePersistsTheExternalOverride() {

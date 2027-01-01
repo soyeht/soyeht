@@ -39,6 +39,7 @@ import Testing
 @Test func commandKeysMapToZoomCommands() {
   #expect(TerminalZoomShortcut.matching(input: "=", shift: false)?.command == .larger)
   #expect(TerminalZoomShortcut.matching(input: "+", shift: true)?.command == .larger)
+  #expect(TerminalZoomShortcut.matching(input: "+", shift: false)?.command == .larger)
   #expect(TerminalZoomShortcut.matching(input: "-", shift: false)?.command == .smaller)
   #expect(TerminalZoomShortcut.matching(input: "0", shift: false)?.command == .reset)
   #expect(TerminalZoomShortcut.matching(input: "=", shift: true) == nil)
@@ -74,6 +75,18 @@ import Testing
   store.commit()
   #expect(preferences.integers[TerminalFontSizeStore.sizeKey] == 17)
   #expect(TerminalFontSizeStore(preferences: preferences).size == 17)
+}
+
+@MainActor @Test func persistingTheSameSizeAsAnUncommittedPinchSavesIt() {
+  let preferences = MemoryPreferenceStore()
+  preferences.integers[TerminalFontSizeStore.sizeKey] = 17
+  let store = TerminalFontSizeStore(preferences: preferences)
+  store.set(TerminalFontSizePolicy.defaultSize, persisting: false)
+  #expect(preferences.integers[TerminalFontSizeStore.sizeKey] == 17)
+
+  store.apply(.reset)
+  #expect(store.size == TerminalFontSizePolicy.defaultSize)
+  #expect(preferences.integers[TerminalFontSizeStore.sizeKey] == Int(store.size.rounded()))
 }
 
 @MainActor @Test func terminalFontSizeStoreStopsAtTheLimits() {
