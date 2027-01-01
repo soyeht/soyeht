@@ -2,11 +2,29 @@ package com.soyeht.next.android
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class ComposerDraftsTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private class CountingSealer : Sealer {
+        var seals = 0
+
+        override fun seal(plain: ByteArray): ByteArray {
+            seals += 1
+            return plain.reversedArray()
+        }
+
+        override fun open(sealed: ByteArray): ByteArray = sealed.reversedArray()
+    }
+
     @Test
     fun eachPaneKeepsItsOwnDraftAndEmptyOnesAreNotKept() {
         val drafts = ComposerDrafts()
@@ -120,5 +138,54 @@ class ComposerDraftsTest {
 
         assertEquals("a".repeat(half), restored["first"].text)
         assertEquals(TextFieldValue(), restored["second"])
+    }
+
+    @Test
+    fun persistedDraftsSurviveReloadWriteRarelyOffCallerAndClearOnForget() {
+        val file = File(folder.root, "drafts.bin")
+        val sealer = CountingSealer()
+        val queued = mutableListOf<() -> Unit>()
+        fun drain() {
+            while (queued.isNotEmpty()) queued.removeAt(0)()
+        }
+
+        val first = ComposerDrafts(SealedFile(file, sealer)) { queued += it }
+        first.set("a", TextFieldValue("hello:world\nline", TextRange(3, 7)))
+        // Typing alone does not write to disk.
+        assertTrue(queued.isEmpty())
+        assertEquals(0, sealer.seals)
+
+        // Sending clears and persists; a returned prompt after pause persists off the caller.
+        first.clear("a")
+        first.persist()
+        drain()
+        assertFalse(file.exists())
+
+        first.set("a", TextFieldValue("returned:prompt", TextRange(15)))
+        first.persist()
+        assertEquals(0, sealer.seals)
+        drain()
+        assertEquals(1, sealer.seals)
+        assertTrue(file.exists())
+
+        // A second persist with unchanged drafts writes nothing.
+        first.persist()
+        assertTrue(queued.isEmpty())
+
+        // A fresh instance (after process death) loads the sealed draft without clobbering edits.
+        val posted = mutableListOf<() -> Unit>()
+        val second = ComposerDrafts(SealedFile(file, sealer)) { queued += it }
+        second.set("b", TextFieldValue("typed"))
+        second.load { posted += it }
+        drain()
+        posted.forEach { it() }
+        assertEquals(TextFieldValue("returned:prompt", TextRange(15)), second["a"])
+        assertEquals(TextFieldValue("typed"), second["b"])
+
+        // Forgetting the computer removes the drafts file.
+        second.clearAll()
+        drain()
+        assertFalse(file.exists())
+        assertTrue(ComposerDrafts.unpack("bad").isEmpty())
     }
 }

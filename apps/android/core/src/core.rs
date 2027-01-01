@@ -96,14 +96,15 @@ pub fn returned_text(returned: String, newer: String) -> String {
 }
 
 /// A composer action sent for a pane and waiting for the engine's first word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Pending {
-    /// Ended by `PaneHarnessSwitchStarted`, `PaneHarnessSwitchDone`, `PaneHarnessSwitchFailed`,
-    /// `PaneClosed`, `Event::SwitchRefused`, `Event::Disconnected`, or `Event::Connected`.
-    Switch,
-    /// Ended by `PaneConfigChanged`, `PaneConfigFailed`, `PaneClosed`, a `PaneUpdated` carrying
-    /// `agent.operation`, `Event::Problem`, `Event::Disconnected`, or `Event::Connected`.
-    Config,
+    /// Ended by `PaneHarnessSwitchStarted`, `PaneHarnessSwitchDone`, or `PaneHarnessSwitchFailed`
+    /// for `to`, `PaneClosed`, `Event::SwitchRefused`, `Event::Disconnected`, or `Event::Connected`.
+    Switch { to: String },
+    /// Ended by `PaneConfigChanged` or `PaneConfigFailed` for `config_id`, `PaneClosed`, a
+    /// `PaneUpdated` carrying `agent.operation`, `Event::Problem`, `Event::Disconnected`, or
+    /// `Event::Connected`.
+    Config { config_id: String },
 }
 
 #[derive(Default)]
@@ -154,10 +155,11 @@ impl Replica {
             }
             Event::Problem { .. } => {
                 self.answered.clear();
-                self.pending.retain(|_, kind| *kind != Pending::Config);
+                self.pending
+                    .retain(|_, kind| !matches!(kind, Pending::Config { .. }));
             }
             Event::SwitchRefused { pane_id, .. } => {
-                if self.pending.get(pane_id) == Some(&Pending::Switch) {
+                if matches!(self.pending.get(pane_id), Some(Pending::Switch { .. })) {
                     self.pending.remove(pane_id);
                 }
             }
@@ -167,12 +169,18 @@ impl Replica {
                         EventName::PaneHarnessSwitchStarted
                         | EventName::PaneHarnessSwitchDone
                         | EventName::PaneHarnessSwitchFailed => {
-                            if self.pending.get(pane_id) == Some(&Pending::Switch) {
+                            if let Some(Pending::Switch { to }) = self.pending.get(pane_id)
+                                && params.get("toHarness").and_then(|v| v.as_str())
+                                    == Some(to.as_str())
+                            {
                                 self.pending.remove(pane_id);
                             }
                         }
                         EventName::PaneConfigChanged | EventName::PaneConfigFailed => {
-                            if self.pending.get(pane_id) == Some(&Pending::Config) {
+                            if let Some(Pending::Config { config_id }) = self.pending.get(pane_id)
+                                && params.get("configId").and_then(|v| v.as_str())
+                                    == Some(config_id.as_str())
+                            {
                                 self.pending.remove(pane_id);
                             }
                         }
@@ -205,7 +213,9 @@ impl Replica {
                 self.state
                     .pane(id)
                     .and_then(|pane| pane.agent.as_ref())
-                    .is_some_and(|agent| *kind != Pending::Config || agent.operation.is_none())
+                    .is_some_and(|agent| {
+                        !matches!(kind, Pending::Config { .. }) || agent.operation.is_none()
+                    })
             });
         }
         if !self.answered.is_empty() {
@@ -334,16 +344,18 @@ impl Core {
             },
             other => other.into(),
         })?;
-        self.disconnect();
-        let mine = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
-        *lock(&self.replica) = Replica::default();
-        let (engine, inbox) =
-            Engine::start_device(credential, CLIENT, None, PackageFolder::Profile);
-        let engine = Arc::new(engine);
-        // The thread below holds the engine weakly: the engine's workers hold the other end of its
-        // queue, so a strong hold would keep both alive for ever.
-        let weak = Arc::downgrade(&engine);
-        *lock(&self.engine) = Some(engine);
+        let (mine, weak, inbox) = {
+            let mut slot = lock(&self.engine);
+            let mine = self.reset_slot(&mut slot);
+            let (engine, inbox) =
+                Engine::start_device(credential, CLIENT, None, PackageFolder::Profile);
+            let engine = Arc::new(engine);
+            // The thread below holds the engine weakly: the engine's workers hold the other end of
+            // its queue, so a strong hold would keep both alive for ever.
+            let weak = Arc::downgrade(&engine);
+            *slot = Some(engine);
+            (mine, weak, inbox)
+        };
         let (replica, listener) = (Arc::clone(&self.replica), Arc::clone(&self.listener));
         let epoch = Arc::clone(&self.epoch);
         std::thread::spawn(move || {
@@ -358,41 +370,22 @@ impl Core {
                 let Some(engine) = weak.upgrade() else {
                     break;
                 };
-                for effect in effects {
-                    for command in effect.commands() {
-                        let sent = {
-                            let mut replica = lock(&replica);
-                            // A newer connection has a replica of its own, which waits for
-                            // nothing this one asks.
-                            if epoch.load(Ordering::Acquire) != mine {
-                                break;
-                            }
-                            engine.send_for(&mut replica.state, command)
-                        };
-                        // A command the queue refuses is a connection that stopped answering; the
-                        // engine reconnects and the replica starts again from a snapshot.
-                        if sent.is_err() {
-                            engine.resync();
-                        }
-                    }
-                    if matches!(effect, Effect::Resync) {
-                        engine.resync();
-                    }
+                if !finish_effects(effects, mine, &epoch, &replica, &engine, listener.as_ref()) {
+                    break;
                 }
-                listener.changed();
             }
         });
+        self.listener.changed();
         Ok(())
     }
 
     /// Ends the connection and forgets what it held.
     pub fn disconnect(&self) {
-        // The epoch moves on, so what the old connection still says is not applied.
-        self.epoch.fetch_add(1, Ordering::AcqRel);
-        if let Some(engine) = lock(&self.engine).take() {
-            engine.stop();
+        {
+            let mut slot = lock(&self.engine);
+            self.reset_slot(&mut slot);
         }
-        *lock(&self.replica) = Replica::default();
+        self.listener.changed();
     }
 
     pub fn overview(&self) -> Overview {
@@ -513,7 +506,7 @@ impl Core {
     /// and permission menus the session offers.
     pub fn composer(&self, pane_id: String) -> Option<ComposerControls> {
         let replica = lock(&self.replica);
-        let pending = replica.pending.get(&pane_id).copied();
+        let pending = replica.pending.get(&pane_id);
         composer::composer(&replica.state, &pane_id, pending)
     }
 
@@ -526,51 +519,73 @@ impl Core {
     /// Asks the engine for the harnesses it can start; `rescan` reads the machine's environment again
     /// first. The answer reaches `harness_choices` through the replica.
     pub fn load_harnesses(&self, rescan: bool) {
-        let engine = lock(&self.engine);
-        let mut replica = lock(&self.replica);
-        if replica.rescanning_harnesses {
-            return;
-        }
-        if hand_over(
-            engine.as_deref(),
-            &mut replica.state,
-            Command::LoadHarnesses { rescan },
-        ) && rescan
-        {
-            replica.rescanning_harnesses = true;
-        }
+        let changed = {
+            let engine = lock(&self.engine);
+            let mut replica = lock(&self.replica);
+            if replica.rescanning_harnesses {
+                return;
+            }
+            let sent = hand_over(
+                engine.as_deref(),
+                &mut replica.state,
+                Command::LoadHarnesses { rescan },
+            );
+            if sent && rescan {
+                replica.rescanning_harnesses = true;
+            }
+            sent
+        };
+        self.notify_if(changed);
     }
 
     /// Chooses a value of one of the session's menus (model, effort, permission mode).
     pub fn choose_option(&self, pane_id: String, config_id: String, value: String) {
-        let engine = lock(&self.engine);
-        let mut replica = lock(&self.replica);
-        let pending = replica.pending.get(&pane_id).copied();
-        if composer::configuring(&replica.state, &pane_id, pending) {
-            return;
-        }
-        let command = Command::SetConfig {
-            pane_id: pane_id.clone(),
-            config_id,
-            value,
+        let changed = {
+            let engine = lock(&self.engine);
+            let mut replica = lock(&self.replica);
+            if composer::configuring(&replica.state, &pane_id, replica.pending.get(&pane_id)) {
+                return;
+            }
+            let command = Command::SetConfig {
+                pane_id: pane_id.clone(),
+                config_id: config_id.clone(),
+                value,
+            };
+            let sent = hand_over(engine.as_deref(), &mut replica.state, command);
+            if sent {
+                replica
+                    .pending
+                    .insert(pane_id, Pending::Config { config_id });
+            }
+            sent
         };
-        if hand_over(engine.as_deref(), &mut replica.state, command) {
-            replica.pending.insert(pane_id, Pending::Config);
-        }
+        self.notify_if(changed);
     }
 
     /// Restarts the pane on another harness and hands the conversation over, when it may be: a switch
     /// that is not allowed now (disconnected, a change in flight, one running, a harness that cannot
     /// start) is not sent.
     pub fn switch_harness(&self, pane_id: String, harness: String) {
-        let engine = lock(&self.engine);
-        let mut replica = lock(&self.replica);
-        let pending = replica.pending.get(&pane_id).copied();
-        if let Some(command) = composer::switch_command(&replica.state, &pane_id, &harness, pending)
-            && hand_over(engine.as_deref(), &mut replica.state, command)
-        {
-            replica.pending.insert(pane_id, Pending::Switch);
-        }
+        let changed = {
+            let engine = lock(&self.engine);
+            let mut replica = lock(&self.replica);
+            let Some(command) = composer::switch_command(
+                &replica.state,
+                &pane_id,
+                &harness,
+                replica.pending.get(&pane_id),
+            ) else {
+                return;
+            };
+            let sent = hand_over(engine.as_deref(), &mut replica.state, command);
+            if sent {
+                replica
+                    .pending
+                    .insert(pane_id, Pending::Switch { to: harness });
+            }
+            sent
+        };
+        self.notify_if(changed);
     }
 
     pub fn send_prompt(&self, pane_id: String, text: String) -> bool {
@@ -592,37 +607,61 @@ impl Core {
 
     /// Answers a question once: what is tapped while an answer is on its way sends nothing.
     pub fn answer_permission(&self, pane_id: String, request_id: String, option_id: String) {
-        let engine = lock(&self.engine);
-        // Held until the answer is sent: its failure, or an earlier one, is applied before or after.
-        let mut replica = lock(&self.replica);
-        if replica.answered.contains(&request_id) {
-            return;
-        }
-        let answer = Command::AnswerPermission {
-            pane_id,
-            request_id: request_id.clone(),
-            option_id,
+        let changed = {
+            let engine = lock(&self.engine);
+            // Held until the answer is sent: its failure, or an earlier one, is applied before or after.
+            let mut replica = lock(&self.replica);
+            if replica.answered.contains(&request_id) {
+                return;
+            }
+            let answer = Command::AnswerPermission {
+                pane_id,
+                request_id: request_id.clone(),
+                option_id,
+            };
+            hand_over(engine.as_deref(), &mut replica.state, answer)
+                && replica.answered.insert(request_id)
         };
-        if hand_over(engine.as_deref(), &mut replica.state, answer) {
-            replica.answered.insert(request_id);
-        }
+        self.notify_if(changed);
     }
 
     /// The pane the person looks at takes the keyboard on the computer too.
     pub fn focus(&self, pane_id: String) {
-        let refill = {
+        {
+            let engine = lock(&self.engine);
             let mut replica = lock(&self.replica);
             replica.state.focus_pane(&pane_id);
-            replica.state.refill_transcript(&pane_id)
-        };
-        if let Some(command) = refill {
-            self.send(command);
+            if let Some(command) = replica.state.refill_transcript(&pane_id) {
+                hand_over(engine.as_deref(), &mut replica.state, command);
+            }
+            hand_over(
+                engine.as_deref(),
+                &mut replica.state,
+                Command::Focus { pane_id },
+            );
         }
-        self.send(Command::Focus { pane_id });
+        self.listener.changed();
     }
 }
 
 impl Core {
+    /// Ends the connection in `slot`, if there is one, and gives the number of the next.
+    fn reset_slot(&self, slot: &mut Option<Arc<Engine>>) -> u64 {
+        // The epoch moves on, so what the old connection still says is not applied.
+        let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        if let Some(engine) = slot.take() {
+            engine.stop();
+        }
+        *lock(&self.replica) = Replica::default();
+        epoch
+    }
+
+    fn notify_if(&self, changed: bool) {
+        if changed {
+            self.listener.changed();
+        }
+    }
+
     fn type_into(&self, pane_id: &str, bytes: impl FnOnce(&State) -> Option<Vec<u8>>) {
         let notify = {
             let engine = lock(&self.engine);
@@ -679,5 +718,48 @@ fn hand_over(engine: Option<&Engine>, state: &mut State, command: Command) -> bo
     taken
 }
 
+/// Sends what an event asks for and tells the screen of the change; false when a newer connection
+/// has taken the place of this one, number `mine`.
+fn finish_effects(
+    effects: Vec<Effect>,
+    mine: u64,
+    epoch: &AtomicU64,
+    replica: &Mutex<Replica>,
+    engine: &Engine,
+    listener: &dyn Listener,
+) -> bool {
+    for effect in effects {
+        for command in effect.commands() {
+            let sent = {
+                let mut replica = lock(replica);
+                // A newer connection has a replica of its own, which waits for
+                // nothing this one asks.
+                if epoch.load(Ordering::Acquire) != mine {
+                    return false;
+                }
+                engine.send_for(&mut replica.state, command)
+            };
+            // A command the queue refuses is a connection that stopped answering; the
+            // engine reconnects and the replica starts again from a snapshot.
+            if sent.is_err() && epoch.load(Ordering::Acquire) == mine {
+                engine.resync();
+            }
+        }
+        if epoch.load(Ordering::Acquire) != mine {
+            return false;
+        }
+        if matches!(effect, Effect::Resync) {
+            engine.resync();
+        }
+    }
+    if epoch.load(Ordering::Acquire) != mine {
+        return false;
+    }
+    listener.changed();
+    true
+}
+
+#[cfg(test)]
+mod sync_tests;
 #[cfg(test)]
 mod tests;
