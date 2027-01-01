@@ -351,11 +351,17 @@ fn mouse_press_on_buttons_never_steals_focus_from_pane(cx: &mut TestAppContext) 
     moving.types_in(composer);
 }
 
-#[gpui::test]
-fn preferences_mode_menu_takes_tab_and_picking_does_not_reopen(cx: &mut TestAppContext) {
+/// Preferences open on agents that offer permission modes, or offer none.
+fn with_harnesses(cx: &mut TestAppContext, modes: bool) -> Person<'_> {
     let mut person = Person::agent("idle", cx);
     person.opens(Menu::Settings);
-    tell_harnesses(&mut person, true);
+    tell_harnesses(&mut person, modes);
+    person
+}
+
+#[gpui::test]
+fn preferences_mode_menu_takes_tab_and_picking_does_not_reopen(cx: &mut TestAppContext) {
+    let mut person = with_harnesses(cx, true);
 
     // Tab from Harnesses section past Usage, Skills, Voice, Privacy, Rescan, Status to default-mode.
     tab_times(&mut person, 7);
@@ -438,4 +444,40 @@ fn tab_in_preferences_stays_inside_sheet_and_skips_disabled_buttons(cx: &mut Tes
             }
         }
     }
+}
+
+#[gpui::test]
+fn preferences_mode_menu_steps_to_and_selects_default_mode(cx: &mut TestAppContext) {
+    let mut person = with_harnesses(cx, true);
+    person.does(|this, _, cx| this.toggle_mode_menu("claude", cx));
+
+    let mut row_after = |key| {
+        person.keys(key);
+        person.does(|_, _, cx| crate::views::menus::active_row(cx))
+    };
+    assert_eq!(row_after("down"), Some(0));
+    assert_eq!(row_after("down"), Some(1));
+    assert_eq!(row_after("down"), Some(2));
+    assert_eq!(row_after("up"), Some(1));
+
+    person.activates("enter");
+    assert!(person.sent_any(|cmd| {
+        matches!(cmd, Command::SetDefaultMode { mode, .. } if mode.as_deref() == Some("default"))
+    }));
+}
+
+#[gpui::test]
+fn preferences_mode_menu_clears_when_no_modes_or_saved_value_remain(cx: &mut TestAppContext) {
+    let mut person = with_harnesses(cx, false);
+    let mut saved = soyeht_client::preferences::Preferences::default();
+    saved.default_modes.insert("claude".into(), "legacy".into());
+    person.is_told(Event::Preferences(saved));
+    person.does(|this, _, cx| this.toggle_mode_menu("claude", cx));
+    person.sees(|this| this.prefs.mode_menu.as_deref() == Some("claude"));
+
+    person.is_told(Event::Preferences(
+        soyeht_client::preferences::Preferences::default(),
+    ));
+    person.sees(|this| this.prefs.mode_menu.is_none());
+    closes_prefs(&mut person);
 }

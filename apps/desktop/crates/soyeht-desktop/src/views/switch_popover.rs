@@ -43,11 +43,9 @@ impl Workbench {
         };
         let search = draft.search.clone();
         let choices = &draft.choices;
-        let (chosen, model, effort) = (
-            choices.harness.clone(),
-            choices.model.clone(),
-            choices.effort.clone(),
-        );
+        let chosen = choices.harness.clone();
+        let (model, effort) = choices.offered(&self.state);
+        let (model, effort) = (model.map(str::to_owned), effort.map(str::to_owned));
         let models_open = choices.models_open;
         search.update(cx, |field, _| field.style(palette, "Search agents"));
         let query = search.read(cx).draft().text().to_owned();
