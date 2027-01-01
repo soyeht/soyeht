@@ -2,14 +2,15 @@
 //! `contracts/vectors/editor.json`, which both clients pass): the folders the engine has listed,
 //! which of them are open, and the selected entry. It holds no I/O.
 
-use soyeht_protocol::{ProjectEntryKind, ProjectTreeListResult};
+use soyeht_protocol::{ProjectEntryKind, ProjectTreeListResult, limits::PROJECT_TREE_WATCHES};
 use std::{
     cell::OnceCell,
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
 };
 
 /// The empty path names the workspace root.
 pub const ROOT: &str = "";
+pub const TRUNCATED_MESSAGE: &str = "Only the first entries are shown.";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Node {
@@ -27,6 +28,13 @@ pub struct Row {
     pub expanded: bool,
 }
 
+/// A row as the panel draws it: an entry, or a trailing note that a folder was cut.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DisplayRow {
+    Entry(Row),
+    Truncated { directory: String, depth: usize },
+}
+
 /// Keys the tree answers the way Zed's project panel does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
@@ -42,10 +50,15 @@ pub enum Key {
 pub struct ProjectTree {
     children: HashMap<String, Vec<Node>>,
     expanded: BTreeSet<String>,
+    /// When each open non-root folder was last opened; larger is more recent.
+    opened: HashMap<String, u64>,
+    next_open: u64,
+    truncated: BTreeSet<String>,
     pub selection: Option<String>,
     show_ignored: bool,
     /// The rows as last drawn, empty once what they are made of changed.
     rows: OnceCell<Vec<Row>>,
+    display_rows: OnceCell<Vec<DisplayRow>>,
 }
 
 impl Default for ProjectTree {
@@ -53,9 +66,13 @@ impl Default for ProjectTree {
         Self {
             children: HashMap::new(),
             expanded: BTreeSet::from([ROOT.to_owned()]),
+            opened: HashMap::new(),
+            next_open: 0,
+            truncated: BTreeSet::new(),
             selection: None,
             show_ignored: false,
             rows: OnceCell::new(),
+            display_rows: OnceCell::new(),
         }
     }
 }
@@ -71,28 +88,49 @@ impl ProjectTree {
 
     fn invalidate_rows(&mut self) {
         self.rows.take();
+        self.display_rows.take();
     }
 
-    /// The rows in display order: each open, listed folder's entries follow it, one level deeper.
-    pub fn rows(&self) -> &[Row] {
-        self.rows.get_or_init(|| {
+    /// The rows in display order, with a trailing marker after each truncated folder.
+    pub fn display_rows(&self) -> &[DisplayRow] {
+        self.display_rows.get_or_init(|| {
             let mut rows = Vec::new();
             self.visit(ROOT, 0, &mut rows);
             rows
         })
     }
 
-    fn visit(&self, directory: &str, depth: usize, rows: &mut Vec<Row>) {
+    /// The entry rows in display order: each open, listed folder's entries follow it, one level
+    /// deeper.
+    pub fn rows(&self) -> &[Row] {
+        self.rows.get_or_init(|| {
+            self.display_rows()
+                .iter()
+                .filter_map(|row| match row {
+                    DisplayRow::Entry(row) => Some(row.clone()),
+                    DisplayRow::Truncated { .. } => None,
+                })
+                .collect()
+        })
+    }
+
+    fn visit(&self, directory: &str, depth: usize, rows: &mut Vec<DisplayRow>) {
         for node in self.children.get(directory).into_iter().flatten() {
             let open = node.is_directory && self.expanded.contains(&node.path);
-            rows.push(Row {
+            rows.push(DisplayRow::Entry(Row {
                 node: node.clone(),
                 depth,
                 expanded: open,
-            });
+            }));
             if open {
                 self.visit(&node.path, depth + 1, rows);
             }
+        }
+        if self.truncated.contains(directory) {
+            rows.push(DisplayRow::Truncated {
+                directory: directory.to_owned(),
+                depth,
+            });
         }
     }
 
@@ -114,13 +152,43 @@ impl ProjectTree {
         directory == ROOT || (self.expanded.contains(directory) && self.is_reachable(directory))
     }
 
-    /// Folders whose listing is on screen; the client watches exactly these.
+    fn reachable_listed(&self) -> impl Iterator<Item = &String> {
+        self.expanded.iter().filter(|directory| {
+            self.children.contains_key(*directory) && self.is_reachable(directory)
+        })
+    }
+
+    /// Whether more open folders are on screen than the engine watches at once.
+    pub fn watches_capped(&self) -> bool {
+        self.reachable_listed().count() > PROJECT_TREE_WATCHES
+    }
+
+    /// Folders whose listing is on screen, capped to the engine's watch limit: the root, then the
+    /// folders opened last.
     pub fn watched_directories(&self) -> Vec<String> {
-        self.expanded
-            .iter()
-            .filter(|directory| {
-                self.children.contains_key(*directory) && self.is_reachable(directory)
-            })
+        let mut listed: Vec<&String> = self.reachable_listed().collect();
+        if listed.len() > PROJECT_TREE_WATCHES {
+            listed.sort_by(|a, b| {
+                let root_a = a.as_str() == ROOT;
+                let root_b = b.as_str() == ROOT;
+                let order_a = self.opened.get(*a).copied().unwrap_or(0);
+                let order_b = self.opened.get(*b).copied().unwrap_or(0);
+                root_b
+                    .cmp(&root_a)
+                    .then_with(|| order_b.cmp(&order_a))
+                    .then_with(|| a.cmp(b))
+            });
+            listed.truncate(PROJECT_TREE_WATCHES);
+            listed.sort();
+        }
+        listed.into_iter().cloned().collect()
+    }
+
+    /// Folders on screen that `watched_directories` leaves out.
+    pub(super) fn unwatched_directories(&self) -> HashSet<String> {
+        let watched = self.watched_directories();
+        self.reachable_listed()
+            .filter(|directory| !watched.contains(directory))
             .cloned()
             .collect()
     }
@@ -184,12 +252,28 @@ impl ProjectTree {
             self.forget(&path);
         }
         self.children.insert(listing.path.clone(), nodes);
+        if listing.truncated {
+            self.truncated.insert(listing.path.clone());
+        } else {
+            self.truncated.remove(&listing.path);
+        }
         self.invalidate_rows();
+    }
+
+    fn open(&mut self, directory: &str) -> bool {
+        if !self.expanded.insert(directory.to_owned()) {
+            return false;
+        }
+        if directory != ROOT {
+            self.next_open += 1;
+            self.opened.insert(directory.to_owned(), self.next_open);
+        }
+        true
     }
 
     /// Opens a folder and says whether it still has to be listed.
     pub fn expand(&mut self, directory: &str) -> bool {
-        if self.expanded.insert(directory.to_owned()) {
+        if self.open(directory) {
             self.invalidate_rows();
         }
         !self.children.contains_key(directory)
@@ -202,9 +286,12 @@ impl ProjectTree {
             return;
         }
         self.expanded.remove(directory);
+        self.opened.remove(directory);
         let prefix = format!("{directory}/");
         self.children
             .retain(|path, _| path != directory && !path.starts_with(&prefix));
+        self.truncated
+            .retain(|path| path != directory && !path.starts_with(&prefix));
         self.invalidate_rows();
     }
 
@@ -221,24 +308,28 @@ impl ProjectTree {
     pub fn set_show_ignored(&mut self, show: bool) {
         if show != self.show_ignored {
             self.show_ignored = show;
-            self.children.clear();
-            self.invalidate_rows();
+            self.forget_listings();
         }
     }
 
     /// Forgets every listing, as after a new connection: the open folders are listed again.
     pub fn forget_listings(&mut self) {
         self.children.clear();
+        self.truncated.clear();
         self.invalidate_rows();
     }
 
     /// Opens every folder above `path` and selects it.
     pub fn reveal(&mut self, path: &str) {
+        let mut ancestors = Vec::new();
         let mut directory = parent_of(path);
-        let mut changed = false;
         while directory != ROOT {
-            changed |= self.expanded.insert(directory.to_owned());
+            ancestors.push(directory);
             directory = parent_of(directory);
+        }
+        let mut changed = false;
+        for directory in ancestors.into_iter().rev() {
+            changed |= self.open(directory);
         }
         if changed {
             self.invalidate_rows();
@@ -305,8 +396,12 @@ impl ProjectTree {
         let prefix = format!("{path}/");
         self.expanded
             .retain(|open| open != path && !open.starts_with(&prefix));
+        self.opened
+            .retain(|open, _| open != path && !open.starts_with(&prefix));
         self.children
             .retain(|listed, _| listed != path && !listed.starts_with(&prefix));
+        self.truncated
+            .retain(|listed| listed != path && !listed.starts_with(&prefix));
         if self
             .selection
             .as_ref()
@@ -576,5 +671,69 @@ mod tests {
         assert_eq!(paths(&tree), ["README.md"]);
         tree.forget_listings();
         assert!(tree.rows().is_empty());
+    }
+
+    #[test]
+    fn watched_directories_cap_at_limit_keeping_root_and_most_recently_opened() {
+        let mut tree = ProjectTree::default();
+        let total = PROJECT_TREE_WATCHES + 2;
+        let names: Vec<String> = (0..total).map(|i| format!("d{i:04}")).collect();
+        let root_entries: Vec<(&str, bool)> = names.iter().map(|n| (n.as_str(), true)).collect();
+        tree.apply(&listing(ROOT, &root_entries));
+        for name in &names {
+            tree.expand(name);
+            tree.apply(&listing(name, &[("f.rs", false)]));
+        }
+        let watched = tree.watched_directories();
+        assert!(tree.watches_capped());
+        assert_eq!(watched.len(), PROJECT_TREE_WATCHES);
+        assert!(watched.iter().any(|p| p == ROOT));
+        assert!(!watched.contains(&names[0]));
+        assert!(!watched.contains(&names[1]));
+        assert!(!watched.contains(&names[2]));
+        assert!(watched.contains(&names[3]));
+        assert!(watched.contains(&names[total - 1]));
+
+        // Collapsing three folders brings the count under the cap and restores the oldest ones.
+        for name in &names[total - 3..] {
+            tree.collapse(name);
+        }
+        assert!(!tree.watches_capped());
+        assert!(tree.watched_directories().contains(&names[0]));
+    }
+
+    #[test]
+    fn truncated_folder_emits_marker_row_and_clears_when_gone_or_reset() {
+        let mut tree = loaded();
+        let mut cut = listing("src", &[("lib.rs", false)]);
+        cut.truncated = true;
+        tree.apply(&cut);
+        let marker = DisplayRow::Truncated {
+            directory: "src".into(),
+            depth: 1,
+        };
+        assert_eq!(tree.display_rows()[2], marker);
+        assert_eq!(paths(&tree), ["src", "src/lib.rs", "README.md"]);
+        tree.handle(Key::Last);
+        assert_eq!(tree.selection.as_deref(), Some("README.md"));
+
+        tree.collapse("src");
+        assert!(!tree.display_rows().contains(&marker));
+
+        tree.expand("src");
+        tree.apply(&cut);
+        assert!(tree.display_rows().contains(&marker));
+        tree.apply(&listing("", &[("README.md", false)]));
+        assert!(!tree.display_rows().contains(&marker));
+
+        let mut cut_root = listing("", &[("README.md", false)]);
+        cut_root.truncated = true;
+        tree.apply(&cut_root);
+        assert!(tree.display_rows().contains(&DisplayRow::Truncated {
+            directory: ROOT.into(),
+            depth: 0,
+        }));
+        tree.forget_listings();
+        assert!(tree.display_rows().is_empty());
     }
 }
