@@ -33,13 +33,15 @@ object Board {
 
     /**
      * Whether the composer shows. In a low pane a question that waits takes its room, unless the
-     * person chose to write after the question was shown ([writesAnyway]).
+     * person chose to write after the question was shown ([writesAnyway]) or is already typing in
+     * it ([focused]).
      */
     internal fun showComposer(
         paneHeight: Float,
         questionWaiting: Boolean,
         writesAnyway: Boolean,
-    ): Boolean = !questionWaiting || writesAnyway || paneHeight >= MIN_PANE_HEIGHT
+        focused: Boolean = false,
+    ): Boolean = !questionWaiting || writesAnyway || focused || paneHeight >= MIN_PANE_HEIGHT
 
     /** Shown when the computer is connected but has no open workspace yet. */
     const val NO_WORKSPACES = "No workspaces. Open a folder on the computer to start here."

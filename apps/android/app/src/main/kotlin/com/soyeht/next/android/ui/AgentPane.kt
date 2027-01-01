@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -101,12 +102,17 @@ fun AgentBody(model: AppModel, row: PaneRow, modifier: Modifier = Modifier) {
 
     val question = conversation?.question
     // The question the person chose to write under.
-    var writesUnder by remember { mutableStateOf<String?>(null) }
+    var writesUnder by rememberSaveable { mutableStateOf<String?>(null) }
+    var composerFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(composerFocused, question?.requestId) {
+        if (composerFocused && question != null) writesUnder = question.requestId
+    }
     BoxWithConstraints(modifier) {
         val composerVisible = Board.showComposer(
             maxHeight.value,
             questionWaiting = question != null && !question.answered,
             writesAnyway = question != null && question.requestId == writesUnder,
+            focused = composerFocused,
         )
         Column(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
@@ -166,7 +172,12 @@ fun AgentBody(model: AppModel, row: PaneRow, modifier: Modifier = Modifier) {
                 }
             }
             if (composerVisible) {
-                Box(Modifier.onFocusChanged { if (it.hasFocus) writesUnder = question?.requestId }) {
+                Box(
+                    Modifier.onFocusChanged {
+                        composerFocused = it.hasFocus
+                        if (it.hasFocus) writesUnder = question?.requestId
+                    },
+                ) {
                     MessageComposer(model, row, working = conversation?.working == true)
                 }
             }
