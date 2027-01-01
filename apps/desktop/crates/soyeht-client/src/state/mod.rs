@@ -20,10 +20,9 @@ use serde_json::Value;
 use soyeht_protocol::{
     AgentCommand, AttentionItem, EngineCapability, EngineReadinessResult, EventName,
     HarnessEnvironmentIssue, HarnessInfo, LoopConfig, Pane, PaneClosedEvent, PaneUpdatedEvent,
-    ProjectTrustChangedEvent, SkillsListResult, Task, TaskShowResult, UsageReading,
-    WebAgentDrivingEvent, WebNavigatedEvent, Workspace, WorkspaceClosedEvent,
-    WorkspaceCreatedEvent, WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis,
-    WorkspaceRenamedEvent,
+    ProjectTrustChangedEvent, SkillsListResult, Task, UsageReading, WebAgentDrivingEvent,
+    WebNavigatedEvent, Workspace, WorkspaceClosedEvent, WorkspaceCreatedEvent,
+    WorkspaceLayoutUpdatedEvent, WorkspacePaneLayoutAxis, WorkspaceRenamedEvent,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -108,7 +107,7 @@ pub struct State {
     /// The tasks of every workspace, in the order they arrived.
     pub(crate) tasks: Vec<Task>,
     /// The detail of each task the person opened, by workspace and task id.
-    pub(crate) task_details: HashMap<(String, String), TaskShowResult>,
+    pub(crate) task_details: crate::tasks::TaskDetails,
     /// The panes of the race tasks being cancelled, which close once the engine says so
     /// (`race`): the workspace and task, and the pane.
     pub(crate) race_closing: HashMap<(String, String), Option<String>>,
@@ -199,7 +198,7 @@ impl Default for State {
             agent_driving: HashMap::new(),
             loops: HashMap::new(),
             tasks: Vec::new(),
-            task_details: HashMap::new(),
+            task_details: Default::default(),
             race_closing: HashMap::new(),
             attention: HashMap::new(),
             usage: Vec::new(),

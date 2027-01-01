@@ -8,4 +8,5 @@ mod state;
 mod vectors;
 
 pub use presentation::*;
+pub(crate) use state::TaskDetails;
 pub use state::TaskUpdate;

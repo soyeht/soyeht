@@ -8,6 +8,23 @@ use soyeht_protocol::{
     AttentionChangedEvent, AttentionItem, EventName, Task, TaskCommentedEvent, TaskCreatedEvent,
     TaskMovedEvent, TaskPhraseChangedEvent, TaskShowResult, TaskSubitemChangedEvent,
 };
+use std::collections::{HashMap, HashSet};
+
+/// Cached task details and tasks whose in-flight detail was overtaken by an event.
+#[derive(Default)]
+pub(crate) struct TaskDetails {
+    entries: HashMap<(String, String), TaskShowResult>,
+    overtaken: HashSet<(String, String)>,
+}
+
+impl TaskDetails {
+    pub(crate) fn retain(
+        &mut self,
+        keep: impl FnMut(&(String, String), &mut TaskShowResult) -> bool,
+    ) {
+        self.entries.retain(keep);
+    }
+}
 
 /// What the engine told the client about a task, to apply to the replica.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,7 +55,9 @@ impl State {
     }
 
     pub fn task_detail(&self, workspace_id: &str, task_id: &str) -> Option<&TaskShowResult> {
-        self.task_details.get(&task_key(workspace_id, task_id))
+        self.task_details
+            .entries
+            .get(&task_key(workspace_id, task_id))
     }
 
     pub fn attention_in(&self, workspace_id: &str) -> &[AttentionItem] {
@@ -55,7 +74,8 @@ impl State {
                 format!("The tasks could not be read ({error})."),
             ),
         }
-        self.details_follow_tasks();
+        self.task_details.entries.clear();
+        self.task_details.overtaken.clear();
         self.attention.clear();
         match decode_all::<AttentionItem>(attention) {
             Ok(items) => {
@@ -144,13 +164,14 @@ impl State {
                 Vec::new()
             }
             TaskUpdate::Detail(detail) => {
-                self.forget_task_load_failure(&detail.task.workspace_id, &detail.task.task_id);
-                if self.replace_task(detail.task.clone()) {
-                    self.task_details.insert(
-                        task_key(&detail.task.workspace_id, &detail.task.task_id),
-                        *detail,
-                    );
+                let key = task_key(&detail.task.workspace_id, &detail.task.task_id);
+                self.forget_task_load_failure(&key.0, &key.1);
+                if self.task_details.overtaken.remove(&key)
+                    || !self.replace_task(detail.task.clone())
+                {
+                    return self.reload_task(key.0, key.1);
                 }
+                self.task_details.entries.insert(key, *detail);
                 Vec::new()
             }
             TaskUpdate::Changed(task) => {
@@ -168,20 +189,6 @@ impl State {
                 effects
             }
         }
-    }
-
-    /// The details that are held show the tasks of the lists; one whose task is gone goes too.
-    fn details_follow_tasks(&mut self) {
-        let tasks = &self.tasks;
-        self.task_details.retain(|key, detail| {
-            let listed = tasks
-                .iter()
-                .find(|task| task.workspace_id == key.0 && task.task_id == key.1);
-            if let Some(task) = listed {
-                detail.task = task.clone();
-            }
-            listed.is_some()
-        });
     }
 
     /// A task replaces the one with its key and goes to the end, as on the Mac, unless the
@@ -202,6 +209,7 @@ impl State {
         });
         if let Some(detail) = self
             .task_details
+            .entries
             .get_mut(&task_key(&task.workspace_id, &task.task_id))
         {
             detail.task = task.clone();
@@ -229,28 +237,26 @@ impl State {
             }
             EventName::TaskCommented => {
                 let event = serde_json::from_value::<TaskCommentedEvent>(params)?;
-                if let Some(detail) = self
-                    .task_details
-                    .get_mut(&task_key(&event.workspace_id, &event.task_id))
-                {
+                let key = task_key(&event.workspace_id, &event.task_id);
+                if let Some(detail) = self.task_details.entries.get_mut(&key) {
                     detail
                         .comments
                         .retain(|known| known.comment_id != event.comment.comment_id);
                     detail.comments.push(event.comment);
                 }
+                self.task_details.overtaken.insert(key);
                 Vec::new()
             }
             EventName::TaskSubitemChanged => {
                 let event = serde_json::from_value::<TaskSubitemChangedEvent>(params)?;
-                if let Some(detail) = self
-                    .task_details
-                    .get_mut(&task_key(&event.workspace_id, &event.task_id))
-                {
+                let key = task_key(&event.workspace_id, &event.task_id);
+                if let Some(detail) = self.task_details.entries.get_mut(&key) {
                     detail
                         .subitems
                         .retain(|known| known.subitem_id != event.subitem.subitem_id);
                     detail.subitems.push(event.subitem);
                 }
+                self.task_details.overtaken.insert(key);
                 Vec::new()
             }
             // What changed in a task is told by the task itself: read it again.
@@ -302,7 +308,8 @@ impl State {
         {
             change(task);
             let task = task.clone();
-            if let Some(detail) = self.task_details.get_mut(&task_key(workspace_id, task_id)) {
+            let key = task_key(workspace_id, task_id);
+            if let Some(detail) = self.task_details.entries.get_mut(&key) {
                 detail.task = task;
             }
         }
@@ -388,13 +395,16 @@ mod tests {
         assert_eq!(state.task("w", "WS-2").unwrap().phrase, "waiting");
     }
 
+    fn reload(id: &str) -> Effect {
+        Effect::LoadTask {
+            workspace_id: "w".into(),
+            task_id: id.into(),
+        }
+    }
+
     #[test]
     fn what_an_event_does_not_carry_is_read_again_from_the_engine() {
         let mut state = connected();
-        let reload = |id: &str| Effect::LoadTask {
-            workspace_id: "w".into(),
-            task_id: id.into(),
-        };
         let moved = state.apply(event(
             EventName::TaskMoved,
             json!({"workspaceId": "w", "taskId": "WS-1", "actor": "a", "from": "todo", "to": "in_progress", "reason": "r"}),
@@ -541,9 +551,94 @@ mod tests {
             ..Snapshot::default()
         }));
         assert_eq!(state.task("w", "WS-1").unwrap().phrase, "after");
+        assert!(state.task_detail("w", "WS-1").is_none());
         assert!(state.task_detail("w", "WS-2").is_none());
-        assert_eq!(state.task_detail("w", "WS-1").unwrap().task.phrase, "after");
         assert!(state.task_detail("v", "WS-1").is_none());
+    }
+
+    #[test]
+    fn a_stale_detail_version_reloads_instead_of_staying_missing() {
+        let mut state = connected();
+        state.apply(Event::Task(TaskUpdate::Listed(vec![
+            serde_json::from_value(versioned("WS-1", "in_progress", "v2", 2)).unwrap(),
+        ])));
+        let effects = state.apply(detail_update(task("WS-1", "todo", "v1")));
+        assert_eq!(effects, [reload("WS-1")]);
+        assert!(state.task_detail("w", "WS-1").is_none());
+        assert!(
+            state
+                .apply(detail_update(versioned("WS-1", "in_progress", "v2", 2)))
+                .is_empty()
+        );
+        assert_eq!(state.task_detail("w", "WS-1").unwrap().task.version, 2);
+    }
+
+    #[test]
+    fn a_detail_overtaken_by_comment_or_subitem_reloads_without_overwriting() {
+        let mut state = connected();
+        let comment = |id: &str, cid: &str, text: &str| {
+            json!({"workspaceId": "w", "taskId": id, "comment": {
+                "commentId": cid, "taskId": id, "author": "you", "text": text, "at": "now"
+            }})
+        };
+        let subitem = |id: &str, sid: &str, done: &str| {
+            json!({"workspaceId": "w", "taskId": id, "subitem": {
+                "subitemId": sid, "taskId": id, "text": "step", "state": done
+            }})
+        };
+        // First open: a comment arrives before the initial detail reply.
+        state.apply(event(
+            EventName::TaskCommented,
+            comment("WS-1", "c1", "early"),
+        ));
+        assert_eq!(
+            state.apply(detail_update(task("WS-1", "todo", "free"))),
+            [reload("WS-1")]
+        );
+        assert!(state.task_detail("w", "WS-1").is_none());
+        let with_comment = json!({
+            "task": task("WS-1", "todo", "free"),
+            "subitems": [],
+            "comments": [{"commentId": "c1", "taskId": "WS-1", "author": "you",
+                          "text": "early", "at": "now"}],
+            "attempts": [],
+            "history": []
+        });
+        assert!(
+            state
+                .apply(Event::Task(TaskUpdate::Detail(Box::new(
+                    serde_json::from_value(with_comment).unwrap(),
+                ))))
+                .is_empty()
+        );
+        assert_eq!(state.task_detail("w", "WS-1").unwrap().comments.len(), 1);
+        // Cached detail: a subitem update arrives before a same-version detail reply.
+        state.apply(event(
+            EventName::TaskSubitemChanged,
+            subitem("WS-1", "s1", "done"),
+        ));
+        assert_eq!(
+            state.apply(detail_update(task("WS-1", "todo", "free"))),
+            [reload("WS-1")]
+        );
+        assert_eq!(state.task_detail("w", "WS-1").unwrap().subitems.len(), 1);
+        assert_eq!(state.task_detail("w", "WS-1").unwrap().comments.len(), 1);
+        // Cached detail: a comment arrives before a same-version detail reply.
+        state.apply(detail_update(task("WS-2", "todo", "free")));
+        state.apply(event(
+            EventName::TaskCommented,
+            comment("WS-2", "c2", "kept"),
+        ));
+        assert_eq!(
+            state.apply(detail_update(task("WS-2", "todo", "free"))),
+            [reload("WS-2")]
+        );
+        assert_eq!(state.task_detail("w", "WS-2").unwrap().comments.len(), 1);
+        assert!(
+            state
+                .apply(detail_update(task("WS-2", "todo", "free")))
+                .is_empty()
+        );
     }
 
     #[test]
