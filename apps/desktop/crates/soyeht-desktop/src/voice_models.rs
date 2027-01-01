@@ -4,9 +4,9 @@
 //! every install and removal runs on a thread of its own and wakes the window when it moves, so the
 //! window never waits for the disk or the network.
 //!
-//! Every model goes through `VoiceCatalogue::install`, one file at a time (a file is the unit of
-//! progress and of cancelling: the file in flight finishes, and the files already kept are not
-//! fetched again by the next install).
+//! Every model goes through `VoiceCatalogue::install` (a file is the unit of progress and of
+//! cancelling: the file in flight finishes, and the files already kept are not fetched again by
+//! the next install).
 
 pub(crate) mod runtime;
 
@@ -365,35 +365,37 @@ impl VoiceModels {
         });
     }
 
-    /// The install of `model`, a file at a time through the catalogue: the same path for every model.
+    /// The install of `model` through the catalogue: the same path for every model.
     fn run_install(&self, model: &'static PinnedModel, cancel: &AtomicBool) {
-        let total: u64 = model.files.iter().map(|file| file.size).sum();
-        let mut done = 0_u64;
-        for (index, file) in model.files.iter().enumerate() {
-            if cancel.load(Ordering::Relaxed) {
-                lock(&self.jobs).remove(model.id);
-                self.look();
-                return;
-            }
-            let one = PinnedModel {
-                files: &model.files[index..=index],
-                ..*model
-            };
-            let result = self.catalogue().install(&one, &mut |share| {
-                self.progress(model.id, fraction_of(done, share, file.size, total));
-            });
-            if let Err(error) = result {
-                if let Some(job) = lock(&self.jobs).get_mut(model.id) {
+        let result = self.catalogue().install(
+            model,
+            &mut |share| self.progress(model.id, share.clamp(0.0, 1.0) as f32),
+            &|| cancel.load(Ordering::Relaxed),
+        );
+        self.finish_install(model.id, result, cancel);
+    }
+
+    fn finish_install(
+        &self,
+        id: &'static str,
+        result: Result<(), soyeht_voice_models::InstallError>,
+        cancel: &AtomicBool,
+    ) {
+        match result {
+            Err(error) if !cancel.load(Ordering::Relaxed) => {
+                if let Some(job) = lock(&self.jobs).get_mut(id) {
                     job.phase = Phase::Failed(install_failure_text(error));
                 }
                 // The runtime may have been downloaded before the model failed, so re-check disk.
                 self.look();
-                return;
             }
-            done += file.size;
+            // ignored: the person cancelled it, and the files it kept stay for the next install.
+            Ok(()) | Err(_) => {
+                self.look();
+                lock(&self.jobs).remove(id);
+                (self.wake)();
+            }
         }
-        lock(&self.jobs).remove(model.id);
-        self.look();
     }
 
     fn progress(&self, id: &'static str, fraction: f32) {
@@ -427,15 +429,6 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
     {
         soyeht_platform::log::failure("voice.models_thread_not_started", &error);
     }
-}
-
-/// The share of all the bytes of a model that are done when `share` of the file of `size` bytes is,
-/// after `done` bytes of the files before it.
-pub(crate) fn fraction_of(done: u64, share: f64, size: u64, total: u64) -> f32 {
-    if total == 0 {
-        return 0.0;
-    }
-    ((done as f64 + share.clamp(0.0, 1.0) * size as f64) / total as f64).clamp(0.0, 1.0) as f32
 }
 
 /// The host of an address, as the person reads it: `huggingface.co` of
@@ -627,15 +620,6 @@ mod tests {
     }
 
     #[test]
-    fn progress_counts_the_bytes_of_the_files_before_and_the_share_of_the_one_in_flight() {
-        assert_eq!(fraction_of(0, 0.0, 50, 100), 0.0);
-        assert_eq!(fraction_of(50, 0.5, 40, 100), 0.7);
-        assert_eq!(fraction_of(100, 1.0, 0, 100), 1.0);
-        assert_eq!(fraction_of(0, 2.0, 10, 0), 0.0);
-        assert_eq!(fraction_of(0, 9.0, 10, 10), 1.0);
-    }
-
-    #[test]
     fn the_rows_follow_what_is_installed_and_the_jobs_that_run_without_reading_the_disk() {
         let models = models();
         let states = |models: &VoiceModels| -> Vec<State> {
@@ -774,5 +758,43 @@ mod tests {
         assert!(!models.rows()[0].partial);
         assert_eq!(models.rows()[0].state, State::NotInstalled);
         assert!(lock(&models.jobs).is_empty());
+    }
+
+    #[test]
+    fn finishing_or_cancelling_an_install_refreshes_first_and_ignores_cancel_errors() {
+        use soyeht_voice_models::InstallError::Fetch;
+        let scratch = crate::cloud_providers::Scratch::new("finish-install");
+        let slot: Arc<Mutex<Option<std::sync::Weak<VoiceModels>>>> = Arc::default();
+        let seen: Arc<Mutex<Vec<bool>>> = Arc::default();
+        let (slot_w, seen_w, entry) = (Arc::clone(&slot), Arc::clone(&seen), &ENTRIES[0]);
+        let wake = Arc::new(move || {
+            if let Some(m) = lock(&slot_w).as_ref().and_then(std::sync::Weak::upgrade) {
+                lock(&seen_w).push(lock(&m.jobs).contains_key(entry.model.id));
+            }
+        });
+        let models = VoiceModels::over(&scratch.0, wake);
+        *lock(&slot) = Some(Arc::downgrade(&models));
+        let start = |cancelled| {
+            let cancel = Arc::new(AtomicBool::new(cancelled));
+            let phase = Phase::Installing(0.5);
+            lock(&models.jobs).insert(
+                entry.model.id,
+                Job {
+                    phase,
+                    cancel: Arc::clone(&cancel),
+                },
+            );
+            lock(&seen).clear();
+            cancel
+        };
+        models.finish_install(entry.model.id, Ok(()), &start(false));
+        assert_eq!(*lock(&seen), [true, false]);
+        models.finish_install(entry.model.id, Err(Fetch), &start(true));
+        assert_eq!(*lock(&seen), [true, false]);
+        assert_eq!(models.rows()[0].state, State::NotInstalled);
+        models.run_install(entry.model, &start(true));
+        assert_eq!(*lock(&seen), [true, false]);
+        models.finish_install(entry.model.id, Err(Fetch), &start(false));
+        assert!(matches!(models.rows()[0].state, State::Failed(_)));
     }
 }
