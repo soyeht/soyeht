@@ -13,6 +13,9 @@
       var calls: [[String]] = []
       var failDiagnostics = false
       var failImport = false
+      var holdNextStatus = false
+      var statusEntered: CheckedContinuation<Void, Never>?
+      var statusRelease: CheckedContinuation<Void, Never>?
     }
     private let state: OSAllocatedUnfairLock<State>
 
@@ -28,32 +31,67 @@
 
     var calls: [[String]] { state.withLock { $0.calls } }
 
+    func holdNextStatus() { state.withLock { $0.holdNextStatus = true } }
+
+    func waitForHeldStatus() async {
+      await withCheckedContinuation { continuation in
+        let ready = state.withLock { state -> Bool in
+          if state.statusRelease != nil { return true }
+          state.statusEntered = continuation
+          return false
+        }
+        if ready { continuation.resume() }
+      }
+    }
+
+    func releaseStatus() {
+      let continuation = state.withLock { state -> CheckedContinuation<Void, Never>? in
+        defer { state.statusRelease = nil }
+        return state.statusRelease
+      }
+      continuation?.resume()
+    }
+
     func run(_ executable: URL, arguments: [String]) async throws -> Data {
-      try state.withLock { state in
+      let (response, hold) = try state.withLock { state -> (Data, Bool) in
         state.calls.append(arguments)
         let action = Array(arguments.dropFirst(4))
         switch action {
         case ["crash-reports", "status"]:
           let names = state.pending.map { "\"\($0)\"" }.joined(separator: ",")
-          return Data(
+          let data = Data(
             #"{"pending":\#(state.pending.count),"reports":[\#(names)],"latest":null}"#.utf8)
+          let shouldHold = state.holdNextStatus
+          state.holdNextStatus = false
+          return (data, shouldHold)
         case _ where action.starts(with: ["crash-reports", "acknowledge"]):
           let named = Array(action.dropFirst(2))
           let before = state.pending.count
           state.pending.removeAll { named.isEmpty || named.contains($0) }
-          return Data(#"{"acknowledged":\#(before - state.pending.count)}"#.utf8)
+          return (Data(#"{"acknowledged":\#(before - state.pending.count)}"#.utf8), false)
         case ["diagnostics"]:
           if state.failDiagnostics { throw ServiceCommandError.timedOut }
-          return Data("## Soyeht diagnostics\n### Crash reports\n".utf8)
+          return (Data("## Soyeht diagnostics\n### Crash reports\n".utf8), false)
         default:
           if action.first == "crash-reports", action.dropFirst().first == "import" {
             if state.failImport { throw ServiceCommandError.failed(status: 1, detail: "refused") }
             state.pending.append("imported-\(state.pending.count)")
-            return Data(#"{"imported":"now"}"#.utf8)
+            return (Data(#"{"imported":"now"}"#.utf8), false)
           }
           throw ServiceCommandError.failed(status: 2, detail: "unknown")
         }
       }
+      if hold {
+        await withCheckedContinuation { continuation in
+          let entered = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.statusRelease = continuation
+            defer { state.statusEntered = nil }
+            return state.statusEntered
+          }
+          entered?.resume()
+        }
+      }
+      return response
     }
   }
 
@@ -200,5 +238,35 @@
     await none.refresh()
     await none.dismiss()
     #expect(!none.isShowing)
+  }
+
+  @MainActor @Test func inFlightRefreshDoesNotReopenDismissedNotice() async {
+    let directory = data("in-flight")
+    let program = FakeProgram(pending: 1)
+    let shown = notice(program, directory)
+    await shown.refresh()
+    #expect(shown.isShowing)
+
+    program.holdNextStatus()
+    let refreshTask = Task { await shown.refresh() }
+    await program.waitForHeldStatus()
+
+    await shown.dismiss()
+    #expect(!shown.isShowing)
+
+    program.releaseStatus()
+    await refreshTask.value
+    #expect(!shown.isShowing)
+  }
+
+  @Test func rawTerminalSummaryUsesCurrentFontSizeAndHidesLocalShellWhenRemote() {
+    #expect(
+      TerminalFontSizePolicy.summary(
+        fontSize: 16, localShell: "/bin/zsh", sharesHostFiles: true)
+        == "/bin/zsh · JetBrains Mono 16")
+    #expect(
+      TerminalFontSizePolicy.summary(
+        fontSize: 16, localShell: "/bin/zsh", sharesHostFiles: false)
+        == "JetBrains Mono 16")
   }
 #endif

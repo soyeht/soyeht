@@ -23,6 +23,8 @@
     /// The reports the notice shows, which Dismiss acknowledges: a report that arrives while it is
     /// up is not hidden by it.
     @ObservationIgnored private var shown: [String] = []
+    /// What Dismiss hid: an answer that was on its way does not show it again.
+    @ObservationIgnored private var dismissed: Set<String> = []
 
     public convenience init() {
       self.init(
@@ -55,7 +57,7 @@
       do {
         let status = try JSONDecoder().decode(
           Status.self, from: try await command.crashReports(["status"]))
-        shown = status.reports
+        shown = status.reports.filter { !dismissed.contains($0) }
         isShowing = !shown.isEmpty
       } catch {
         clientLogger.notice("mac.crash_notice_failed kind=status")
@@ -75,6 +77,7 @@
       isShowing = false
       let acknowledged = shown
       shown = []
+      dismissed.formUnion(acknowledged)
       guard let command, !acknowledged.isEmpty else { return }
       do {
         _ = try await command.crashReports(["acknowledge"] + acknowledged)

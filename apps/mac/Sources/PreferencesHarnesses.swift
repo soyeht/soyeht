@@ -38,7 +38,7 @@ struct PreferencesHarnesses: View {
             .font(MacTheme.ui(MacTheme.TypeScale.small, weight: .semibold))
             .foregroundStyle(MacTheme.secondary)
             .padding(.top, MacTheme.Space.x2)
-          RawTerminalPreferenceRow()
+          RawTerminalPreferenceRow(sharesHostFiles: client.sharesHostFiles)
         }
         .padding(.horizontal, MacTheme.Space.x4)
         .padding(.vertical, MacTheme.Space.x4)
@@ -468,13 +468,19 @@ private struct CustomHarnessEditor: View {
 }
 
 private struct RawTerminalPreferenceRow: View {
+  let sharesHostFiles: Bool
+
   var body: some View {
     HStack(spacing: MacTheme.Space.x14) {
       VStack(alignment: .leading, spacing: MacTheme.Space.x2) {
         Text("Default shell").font(MacTheme.ui(14, weight: .semibold))
-        Text("\(shell) · JetBrains Mono 13")
-          .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium))
-          .foregroundStyle(MacTheme.muted)
+        Text(
+          TerminalFontSizePolicy.summary(
+            fontSize: TerminalFontSizeStore.shared.size, localShell: shell,
+            sharesHostFiles: sharesHostFiles)
+        )
+        .font(MacTheme.mono(MacTheme.TypeScale.micro, weight: .medium))
+        .foregroundStyle(MacTheme.muted)
       }
       .frame(width: 200, alignment: .leading)
       PreferenceChip(
