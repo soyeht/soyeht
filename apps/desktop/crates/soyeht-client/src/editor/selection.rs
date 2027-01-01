@@ -170,15 +170,30 @@ fn vertical(page: &Page, total: u32, from: &Selection, motion: Motion, extend: b
         position(line, LINE_END)
     };
     let mut moved = from.moved_to(to, extend);
-    moved.desired = (motion.is_vertical()).then_some(cell);
+    moved.desired = (motion.is_vertical() && line != head.line).then_some(cell);
     moved
 }
 
 /// The selection with its caret clamped to the page: a line the page holds, a column it has.
 pub fn clamped(page: &Page, selection: &Selection) -> Selection {
+    let head = match selection.desired {
+        Some(cell) if selection.head.column == LINE_END && page.holds(selection.head.line) => {
+            position(
+                selection.head.line,
+                column_at_cell(page.text(selection.head.line), cell),
+            )
+        }
+        _ => page.clamp(&selection.head),
+    };
+    // A caret stays a caret.
+    let anchor = if selection.is_empty() {
+        head.clone()
+    } else {
+        page.clamp(&selection.anchor)
+    };
     Selection {
-        anchor: page.clamp(&selection.anchor),
-        head: page.clamp(&selection.head),
+        anchor,
+        head,
         desired: selection.desired,
     }
 }
@@ -267,5 +282,20 @@ mod tests {
         let grown = target(&page(), 4, &at(0, 2), Motion::LineEnd, true);
         assert_eq!(grown.anchor, position(0, 2));
         assert_eq!(clamped(&page(), &grown).head, position(0, 10));
+    }
+
+    #[test]
+    fn clamping_a_vertical_cross_page_motion_keeps_the_desired_column() {
+        let top = Page::of_text(0, "alpha beta\ngamma delta");
+        let next = Page::of_text(2, "0123456789\nshort");
+        let down = target(&top, 4, &at(1, 3), Motion::Down, false);
+        assert_eq!(down.head, position(2, LINE_END));
+        let landed = clamped(&next, &down);
+        assert_eq!(landed.head, position(2, 3));
+        assert!(landed.is_empty());
+
+        // Down on the last line of the document still clamps to the line end.
+        let at_end = go(at(3, 4), Motion::Down);
+        assert_eq!(clamped(&page(), &at_end).head, position(3, 16));
     }
 }

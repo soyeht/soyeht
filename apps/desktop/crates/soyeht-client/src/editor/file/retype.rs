@@ -171,9 +171,12 @@ impl EditorFile {
             self.defer(Deferred::Format { range, kind });
             return Vec::new();
         }
+        let Some(page) = self.page.as_ref() else {
+            return Vec::new();
+        };
         vec![Effect::Send(Command::Writing(WritingCommand::Format {
             file_id: self.doc.file_id.clone(),
-            base: self.doc.revision.clone(),
+            base: page.revision.clone(),
             range,
             kind,
         }))]

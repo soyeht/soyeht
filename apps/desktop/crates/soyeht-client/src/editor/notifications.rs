@@ -98,6 +98,7 @@ impl Editors {
             }
             EventName::EditorTabsUpdated => {
                 let event: EditorTabsUpdatedEvent = serde_json::from_value(params)?;
+                self.attempts.next_tabs(&event.workspace_id);
                 self.set_tabs(event.workspace_id, event.tabs, panes)
             }
             EventName::ProjectTreeChanged => {

@@ -36,19 +36,20 @@ pub(super) fn closed(state: &mut State) {
 }
 
 /// The engine's tab list of workspace `w`, with `e1` showing `file` when it names one.
-fn tabs_of(file: Option<&str>) -> Event {
+fn tabs_of(attempt: u64, file: Option<&str>) -> Event {
     let tabs: Vec<Value> = file
         .into_iter()
         .map(|file| json!({"paneId": "e1", "fileId": file, "path": "src/f1.rs", "preview": false}))
         .collect();
-    Event::Editor(EditorEvent::Tabs(
-        serde_json::from_value(json!({"workspaceId": "w", "tabs": tabs})).unwrap(),
-    ))
+    Event::Editor(EditorEvent::Tabs {
+        attempt: Some(attempt),
+        listed: serde_json::from_value(json!({"workspaceId": "w", "tabs": tabs})).unwrap(),
+    })
 }
 
 /// The engine's tab list of workspace `w`, with `e1` showing the file `f1` when `listed`.
-fn tabs(listed: bool) -> Event {
-    tabs_of(listed.then_some("f1"))
+fn tabs(attempt: u64, listed: bool) -> Event {
+    tabs_of(attempt, listed.then_some("f1"))
 }
 
 /// The read of `f1` that an ask numbered `attempt` made failed, or a read that is not an ask
@@ -93,8 +94,8 @@ fn page_arrives(state: &mut State) {
 }
 
 /// The engine lists `e1`'s file and sends its first page, as it does for a healthy pane.
-fn listed_and_read(state: &mut State) {
-    state.apply(tabs(true));
+fn listed_and_read(state: &mut State, attempt: u64) {
+    state.apply(tabs(attempt, true));
     page_arrives(state);
 }
 
@@ -107,7 +108,7 @@ fn a_pane_created_without_a_file_finds_it_in_the_tab_list() {
     let mut state = connected();
     assert_eq!(sent(&created(&mut state)), [tabs_request(1)]);
     assert_eq!(load(&state), PaneLoad::Loading);
-    assert_eq!(sent(&state.apply(tabs(true))), [first_page(1)]);
+    assert_eq!(sent(&state.apply(tabs(1, true))), [first_page(1)]);
     assert_eq!(load(&state), PaneLoad::Loading);
     page_arrives(&mut state);
     assert_eq!(load(&state), PaneLoad::Ready);
@@ -117,7 +118,7 @@ fn a_pane_created_without_a_file_finds_it_in_the_tab_list() {
 fn a_pane_the_tab_list_leaves_out_fails_and_asks_again_on_retry() {
     let mut state = connected();
     created(&mut state);
-    state.apply(tabs(false));
+    state.apply(tabs(1, false));
     let PaneLoad::Failed(reason) = load(&state) else {
         panic!("not failed: {:?}", load(&state));
     };
@@ -125,7 +126,7 @@ fn a_pane_the_tab_list_leaves_out_fails_and_asks_again_on_retry() {
     // The list was asked for once already on this connection: Retry asks again.
     assert_eq!(sent(&state.editor_retry("e1")), [tabs_request(2)]);
     assert_eq!(load(&state), PaneLoad::Loading);
-    listed_and_read(&mut state);
+    listed_and_read(&mut state, 2);
     assert_eq!(load(&state), PaneLoad::Ready);
 }
 
@@ -140,7 +141,7 @@ fn a_tab_list_that_cannot_be_read_fails_the_pane_and_retry_succeeds() {
     })));
     assert!(matches!(load(&state), PaneLoad::Failed(_)));
     assert_eq!(sent(&state.editor_retry("e1")), [tabs_request(2)]);
-    listed_and_read(&mut state);
+    listed_and_read(&mut state, 2);
     assert_eq!(load(&state), PaneLoad::Ready);
 }
 
@@ -148,7 +149,7 @@ fn a_tab_list_that_cannot_be_read_fails_the_pane_and_retry_succeeds() {
 fn a_failed_first_read_ends_in_failed_and_succeeds_on_retry() {
     let mut state = connected();
     created(&mut state);
-    state.apply(tabs(true));
+    state.apply(tabs(1, true));
     read_failed(&mut state, "The file is unreadable.");
     assert_eq!(
         load(&state),
@@ -157,12 +158,12 @@ fn a_failed_first_read_ends_in_failed_and_succeeds_on_retry() {
     // The tab list is asked again, then the file it names.
     assert_eq!(sent(&state.editor_retry("e1")), [tabs_request(2)]);
     assert_eq!(load(&state), PaneLoad::Loading);
-    assert_eq!(sent(&state.apply(tabs(true))), [first_page(2)]);
+    assert_eq!(sent(&state.apply(tabs(2, true))), [first_page(2)]);
     // A second failure is a state again, not a spinner.
     read_failed_by(&mut state, 2, "Still unreadable.");
     assert_eq!(load(&state), PaneLoad::Failed("Still unreadable.".into()));
     state.editor_retry("e1");
-    state.apply(tabs(true));
+    state.apply(tabs(3, true));
     page_arrives(&mut state);
     assert_eq!(load(&state), PaneLoad::Ready);
 }
@@ -185,7 +186,7 @@ fn a_failed_first_read_of_a_file_this_client_holds_is_read_again_on_retry() {
 fn a_refresh_that_fails_keeps_the_page_on_screen() {
     let mut state = connected();
     created(&mut state);
-    listed_and_read(&mut state);
+    listed_and_read(&mut state, 1);
     read_failed(&mut state, "The engine is busy.");
     assert_eq!(load(&state), PaneLoad::Ready);
 }
@@ -196,7 +197,7 @@ fn results_that_arrive_after_the_pane_closed_leave_nothing_behind() {
     created(&mut state);
     closed(&mut state);
     // The tab list asked before the close lists the pane's file: nothing is read for it.
-    let late = sent(&state.apply(tabs(true)));
+    let late = sent(&state.apply(tabs(1, true)));
     assert!(late.is_empty(), "{late:?}");
     read_failed(&mut state, "The file is unreadable.");
     state.apply(Event::Editor(EditorEvent::Failed(Failure::Tabs {
@@ -216,13 +217,13 @@ fn results_that_arrive_after_the_pane_closed_leave_nothing_behind() {
 fn a_retry_lists_the_tabs_again_so_a_stale_file_id_cannot_fail_forever() {
     let mut state = connected();
     created(&mut state);
-    state.apply(tabs(true));
+    state.apply(tabs(1, true));
     read_failed_by(&mut state, 1, "The file is gone.");
     assert!(matches!(load(&state), PaneLoad::Failed(_)));
     // The cached list still names `f1`, but Retry asks for the list again.
     assert_eq!(sent(&state.editor_retry("e1")), [tabs_request(2)]);
     assert_eq!(
-        sent(&state.apply(tabs_of(Some("f2")))),
+        sent(&state.apply(tabs_of(2, Some("f2")))),
         [first_page_of("f2", 1)]
     );
     state.apply(read("f2", "e1", 1, 0, &["fn main() {}"], 1));
@@ -233,10 +234,10 @@ fn a_retry_lists_the_tabs_again_so_a_stale_file_id_cannot_fail_forever() {
 fn a_late_failure_of_a_superseded_ask_does_not_show_over_the_retry() {
     let mut state = connected();
     created(&mut state);
-    state.apply(tabs(true));
+    state.apply(tabs(1, true));
     read_failed_by(&mut state, 1, "The file is unreadable.");
     state.editor_retry("e1");
-    state.apply(tabs(true));
+    state.apply(tabs(2, true));
     // The retry's read is on its way (ask 2). An answer to the first one arrives late.
     read_failed_by(&mut state, 1, "Late.");
     assert_eq!(load(&state), PaneLoad::Loading);
@@ -264,14 +265,17 @@ fn engine_answers(state: &mut State, effects: Vec<Effect>, engine: &Value) -> Ve
         let refused = |what: &str| engine[what] == "fails";
         let silent = crate::Error::NotOffered("The engine did not answer.");
         let answer = match &command {
-            EditorCommand::Tabs { .. } => {
+            EditorCommand::Tabs { attempt, .. } => {
                 requests.push(method::EDITOR_TABS_LIST.to_owned());
                 if refused("tabs") {
                     super::commands::failure(&command, &silent)
                 } else if engine["tabs"] == "omits" {
-                    Some(tabs_of(None))
+                    Some(tabs_of(*attempt, None))
                 } else {
-                    Some(tabs_of(Some(engine["file"].as_str().unwrap_or("file-1"))))
+                    Some(tabs_of(
+                        *attempt,
+                        Some(engine["file"].as_str().unwrap_or("file-1")),
+                    ))
                 }
             }
             EditorCommand::Read(page) => {
@@ -336,4 +340,41 @@ fn the_load_states_and_their_transitions_follow_the_editor_vector() {
             }
         }
     }
+}
+
+#[test]
+fn a_stale_tab_list_answer_does_not_overwrite_a_newer_tabs_updated_event() {
+    let mut state = connected();
+    for id in ["e1", "e2", "e3"] {
+        state.apply(event(
+            EventName::PaneCreated,
+            json!({"pane": pane_json(id, "w", "editor")}),
+        ));
+    }
+    let tab = |pane_id: &str, file_id: &str| {
+        let path = format!("src/{file_id}.rs");
+        json!({"paneId": pane_id, "fileId": file_id, "path": path, "preview": false})
+    };
+    state.apply(event(
+        EventName::EditorTabsUpdated,
+        json!({"workspaceId": "w", "tabs": [tab("e2", "f2"), tab("e1", "f1"), tab("e3", "f3")]}),
+    ));
+    // The answer to the last ask, the third, arrives late: the old order, and without `e3`.
+    let stale = Event::Editor(EditorEvent::Tabs {
+        attempt: Some(3),
+        listed: serde_json::from_value(json!({
+            "workspaceId": "w",
+            "tabs": [tab("e1", "f1"), tab("e2", "f2")]
+        }))
+        .unwrap(),
+    });
+    state.apply(stale);
+    let order: Vec<String> = state
+        .editors
+        .tab_list("w", state.panes())
+        .into_iter()
+        .map(|tab| tab.pane_id)
+        .collect();
+    assert_eq!(order, ["e2", "e1", "e3"]);
+    assert_eq!(state.editors.pane_load("e3"), PaneLoad::Loading);
 }

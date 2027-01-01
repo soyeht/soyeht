@@ -467,7 +467,7 @@ impl Editors {
                 .get_mut(&file_id)
                 .map(|held| held.kept(&keep, *file))
                 .unwrap_or_default(),
-            EditorEvent::Tabs(listed) => self.set_tabs(listed.workspace_id, listed.tabs, panes),
+            EditorEvent::Tabs { attempt, listed } => self.tabs_listed(attempt, listed, panes),
             EditorEvent::Listed { view, listing } => self.trees.listed(&listing, view),
             EditorEvent::Found {
                 seq,
