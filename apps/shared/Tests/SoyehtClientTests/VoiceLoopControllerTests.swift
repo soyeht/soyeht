@@ -435,3 +435,14 @@ private final class BlockingActivity: VoiceActivityDetecting, @unchecked Sendabl
   #expect(turns == [VoiceTurn(text: "first part second part")])
   controller.stop()
 }
+
+@MainActor @Test(arguments: [false, true])
+func timeTheComputerStoodStillIsNotTheMicrophonesSilence(arrived: Bool) {
+  let stamp = VoiceLoopController.AudioStamp()
+  if arrived { stamp.mark() }
+  let woke = SuspendingClock.now.advanced(by: .seconds(60))
+  #expect(stamp.silence(at: woke).duration >= .seconds(59))
+  stamp.countAgain(from: woke)
+  let next = stamp.silence(at: woke.advanced(by: .seconds(1)))
+  #expect(next.duration == .seconds(1) && next.arrived == arrived)
+}

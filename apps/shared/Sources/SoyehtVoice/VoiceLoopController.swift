@@ -157,24 +157,25 @@ public enum VoiceLoopError: LocalizedError, Equatable {
   /// When the microphone last delivered a buffer, stamped where it arrives (the audio thread): the
   /// loop's own work cannot be what makes it late. Until the first buffer, the count is from the
   /// start, against a longer limit (a Bluetooth microphone takes a while to open).
-  private final class AudioStamp: Sendable {
+  package final class AudioStamp: Sendable {
     private struct Times {
       var started = SuspendingClock.now
       var last: SuspendingClock.Instant?
     }
     private let times = OSAllocatedUnfairLock(initialState: Times())
 
-    func mark() { times.withLock { $0.last = .now } }
+    package init() {}
+
+    package func mark() { times.withLock { $0.last = .now } }
+    /// Counts from `now` again, against the limit that was running.
+    package func countAgain(from now: SuspendingClock.Instant) {
+      times.withLock { if $0.last == nil { $0.started = now } else { $0.last = now } }
+    }
     func reset() { times.withLock { $0 = Times() } }
 
     /// How long the audio has been missing, and whether it has ever come.
-    func silence() -> (duration: Duration, arrived: Bool) {
-      times.withLock {
-        (
-          $0.last.map { SuspendingClock.now - $0 } ?? SuspendingClock.now - $0.started,
-          $0.last != nil
-        )
-      }
+    package func silence(at now: SuspendingClock.Instant) -> (duration: Duration, arrived: Bool) {
+      times.withLock { (now - ($0.last ?? $0.started), $0.last != nil) }
     }
   }
 
@@ -249,7 +250,11 @@ public enum VoiceLoopError: LocalizedError, Equatable {
         let now = SuspendingClock.now
         let late = now - woke - beat > watchdog
         woke = now
-        if !late { self.checkAudioFlows(within: watchdog, firstBuffer: first) }
+        if late {
+          self.audioStamp.countAgain(from: now)
+        } else {
+          self.checkAudioFlows(within: watchdog, firstBuffer: first)
+        }
       }
     }
     listens = true
@@ -341,7 +346,7 @@ public enum VoiceLoopError: LocalizedError, Equatable {
 
   private func checkAudioFlows(within limit: Duration, firstBuffer: Duration) {
     guard phase != .off else { return }
-    let silence = audioStamp.silence()
+    let silence = audioStamp.silence(at: .now)
     if silence.arrived, silence.duration > limit {
       audioFailed("The microphone stopped delivering audio.")
     } else if !silence.arrived, silence.duration > firstBuffer {
