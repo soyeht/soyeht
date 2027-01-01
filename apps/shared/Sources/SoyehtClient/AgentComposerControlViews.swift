@@ -262,6 +262,22 @@ struct AgentContextGauge: View {
   }
 }
 
+#if os(iOS)
+  /// Command-Return of a hardware keyboard, as a button of its own: the one on the screen may be
+  /// Stop, and the key only ever sends.
+  struct HardwareSendKey: View {
+    let enabled: Bool
+    let send: () -> Void
+
+    var body: some View {
+      Button("Send message", action: send)
+        .keyboardShortcut(.return, modifiers: .command)
+        .disabled(!enabled)
+        .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+    }
+  }
+#endif
+
 /// The send button, which becomes stop while the agent runs: an `ink` pill with a `face`
 /// arrow or square. It keeps the approved full `ink` while there is nothing to send; the
 /// button is disabled, not dimmed.

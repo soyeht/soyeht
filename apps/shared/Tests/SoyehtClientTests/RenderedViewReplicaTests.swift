@@ -362,3 +362,57 @@ private typealias Fixture = RenderedViewFixture
   replica.finishMessage("s", .waiting)
   #expect(replica.message(of: "s")?.state == .refused(.givenUp))
 }
+
+private func question(_ id: String = "q1", seq: UInt64 = 1) -> RenderedItem {
+  var ask = Fixture.item(id, seq: seq, kind: .permission_request, text: nil)
+  ask.tool = ToolCall(
+    toolCallId: id, title: "ls", kind: "Bash", status: .pending, locations: [])
+  ask.options = [
+    PermissionOption(optionId: "1", kind: .allow_once, name: "Yes"),
+    PermissionOption(optionId: "2", kind: .reject_once, name: "No"),
+  ]
+  return ask
+}
+
+@MainActor @Test func forgettingAPaneKeepsInFlightAnswersUntilRemoved() throws {
+  let (replica, owner) = shown()
+  let ask = question()
+  _ = try replica.apply(Fixture.page(items: [ask]))
+  #expect(replica.beginAnswer("p", itemId: "q1", optionId: "1"))
+  #expect(replica.answer(to: "q1", of: "p") == .sending)
+
+  #expect(replica.detach(owner, paneId: "p"))
+  #expect(replica.answer(to: "q1", of: "p") == .sending)
+  #expect(replica.attach(owner, paneId: "p"))
+  _ = try replica.apply(Fixture.page(items: [ask]))
+  #expect(!replica.beginAnswer("p", itemId: "q1", optionId: "2"))
+  replica.finishAnswer("p", itemId: "q1", .failed)
+  #expect(replica.answer(to: "q1", of: "p") == .failed)
+
+  #expect(replica.beginAnswer("p", itemId: "q1", optionId: "2"))
+  replica.finishAnswer("p", itemId: "q1", .answered)
+  #expect(replica.detach(owner, paneId: "p"))
+  #expect(replica.answer(to: "q1", of: "p") == nil)
+
+  #expect(replica.attach(owner, paneId: "p"))
+  _ = try replica.apply(Fixture.page(items: [ask]))
+  #expect(replica.beginAnswer("p", itemId: "q1", optionId: "1"))
+  replica.remove("p")
+  #expect(replica.answer(to: "q1", of: "p") == nil)
+}
+
+@MainActor @Test func aViewThatStartsAgainKeepsTheAnswerOnItsWayAndNoOther() throws {
+  let ask = question()
+  for again in [Fixture.page(items: [ask], reset: true), Fixture.page(epoch: "e2", items: [ask])] {
+    let (replica, _) = shown()
+    _ = try replica.apply(Fixture.page(items: [ask]))
+    #expect(replica.beginAnswer("p", itemId: "q1", optionId: "1"))
+    while try replica.apply(again) == .restart {}
+    #expect(replica.answer(to: "q1", of: "p") == .sending)
+    #expect(!replica.beginAnswer("p", itemId: "q1", optionId: "2"))
+
+    replica.finishAnswer("p", itemId: "q1", .answered)
+    _ = try replica.apply(Fixture.page(epoch: "e3", items: [ask]))
+    #expect(replica.answer(to: "q1", of: "p") == nil)
+  }
+}

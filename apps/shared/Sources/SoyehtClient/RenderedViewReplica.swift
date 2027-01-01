@@ -164,6 +164,8 @@ public final class RenderedViewReplica: ClientReplica {
   private var answers: [String: [String: RenderedAnswer]] = [:]
   /// The message this device sent to each pane, until it is in the pane or given up.
   private var messages: [String: RenderedMessage] = [:]
+  /// Why the last tap typed nothing; it goes when the draft changes or a tap is taken.
+  private var refusals: [String: RenderedInputBlock] = [:]
   /// The panes whose view changed while their message was on its way.
   private var changedUnderWay: Set<String> = []
   /// Who shows each pane. Two views of one pane (a card rebuilt before the old one is taken down)
@@ -222,6 +224,10 @@ public final class RenderedViewReplica: ClientReplica {
 
   public func message(of paneId: String) -> RenderedMessage? { messages[paneId] }
 
+  func refusal(of paneId: String) -> RenderedInputBlock? { refusals[paneId] }
+
+  func noteRefusal(_ paneId: String, _ block: RenderedInputBlock?) { refusals[paneId] = block }
+
   /// What `pane.view.say` names of the view the person looks at: its cursor. `nil` before a page.
   func readCursor(of paneId: String) -> (epoch: String, afterSeq: String)? {
     views[paneId]?.cursor.map { ($0.epoch, String($0.afterSeq)) }
@@ -230,6 +236,7 @@ public final class RenderedViewReplica: ClientReplica {
   /// Takes `text` as the message on its way from this device: false while another is.
   func beginMessage(_ paneId: String, text: String) -> Bool {
     guard isShown(paneId), messages[paneId]?.state != .sending else { return false }
+    refusals.removeValue(forKey: paneId)
     let view = view(of: paneId)
     messages[paneId] = RenderedMessage(
       text: text, state: .sending, epoch: view.cursor?.epoch, after: view.end)
@@ -306,9 +313,10 @@ public final class RenderedViewReplica: ClientReplica {
     if pane.state == .dead || pane.terminalHarness?.id != harness { stopWaiting(pane.paneId) }
   }
 
-  /// A pane that is gone takes its message with it.
+  /// A pane that is gone takes its message and answers with it.
   func remove(_ paneId: String) {
     forget(paneId)
+    answers.removeValue(forKey: paneId)
     messages.removeValue(forKey: paneId)
   }
 
@@ -342,10 +350,11 @@ public final class RenderedViewReplica: ClientReplica {
   func forget(_ paneId: String) {
     owners.removeValue(forKey: paneId)
     views.removeValue(forKey: paneId)
-    answers.removeValue(forKey: paneId)
+    answers[paneId] = answers[paneId]?.filter { $0.value == .sending }
     // What is on its way, was refused or was given up is still to be said when the pane is shown
     // again.
     stopWaiting(paneId)
+    refusals.removeValue(forKey: paneId)
     changedUnderWay.remove(paneId)
     beats.removeValue(forKey: paneId)?.cancel()
     current.remove(paneId)
@@ -398,7 +407,7 @@ public final class RenderedViewReplica: ClientReplica {
     let foreign = view.cursor.map { $0.epoch != page.epoch } ?? false
     if foreign && !page.reset {
       // Items above an `afterSeq` of another view are not the rest of this one.
-      answers.removeValue(forKey: page.paneId)
+      answers[page.paneId] = answers[page.paneId]?.filter { $0.value == .sending }
       stopWaiting(page.paneId)
       view = RenderedView()
       views[page.paneId] = view
@@ -407,9 +416,9 @@ public final class RenderedViewReplica: ClientReplica {
     }
     // The beat reads a view that did not change: nothing is drawn again for it.
     let kept = !page.reset && page.items.isEmpty && view.isKept(by: page, lastSeq: lastSeq)
-    // A view numbered again names its questions again: an answer to the old one is not one to it.
+    // A view numbered again drops settled answers, keeping any answer still on its way.
     if page.reset {
-      answers.removeValue(forKey: page.paneId)
+      answers[page.paneId] = answers[page.paneId]?.filter { $0.value == .sending }
       stopWaiting(page.paneId)
       view = RenderedView()
     }
@@ -498,6 +507,7 @@ public final class RenderedViewReplica: ClientReplica {
     answers = answers.mapValues { $0.filter { $0.value == .sending } }
     // What this device says of its own message is not the engine's.
     for paneId in messages.keys { stopWaiting(paneId) }
+    refusals.removeAll()
     changedUnderWay.removeAll()
   }
 

@@ -86,26 +86,39 @@ struct PhoneTerminalKeyTrigger: Equatable {
     case stopRepeatingAndFire
   }
 
-  private var pressedRepeatingKey: String?
+  private var pressedRepeatingKeys: Set<String> = []
+  private var activeRepeatingKey: String?
 
   mutating func touchDown(_ key: PhoneTerminalKey) -> Effect {
     guard key.repeats else { return .none }
-    pressedRepeatingKey = key.id
+    pressedRepeatingKeys.insert(key.id)
+    activeRepeatingKey = key.id
     return .fireAndRepeat
   }
 
   mutating func touchUpInside(_ key: PhoneTerminalKey) -> Effect {
     if key.repeats {
-      let alreadyFired = pressedRepeatingKey == key.id
-      pressedRepeatingKey = nil
-      return alreadyFired ? .stopRepeating : .stopRepeatingAndFire
+      let alreadyFired = pressedRepeatingKeys.remove(key.id) != nil
+      if !alreadyFired {
+        activeRepeatingKey = nil
+        return .stopRepeatingAndFire
+      }
+      guard activeRepeatingKey == key.id else { return .none }
+      activeRepeatingKey = nil
+      return .stopRepeating
     }
     return .fire
   }
 
-  mutating func touchCancelled() -> Effect {
-    guard pressedRepeatingKey != nil else { return .none }
-    pressedRepeatingKey = nil
+  mutating func touchCancelled(_ key: PhoneTerminalKey) -> Effect {
+    pressedRepeatingKeys.remove(key.id)
+    guard activeRepeatingKey == key.id else { return .none }
+    activeRepeatingKey = nil
     return .stopRepeating
+  }
+
+  mutating func reset() {
+    pressedRepeatingKeys.removeAll()
+    activeRepeatingKey = nil
   }
 }
