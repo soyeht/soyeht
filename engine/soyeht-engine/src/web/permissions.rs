@@ -99,6 +99,9 @@ impl WebPermission {
     }
 }
 
+/// What a caller whose pane was closed is told of the command it waited for.
+const NOT_AWAITED: &str = "Bound agent pane is unavailable";
+
 impl Core {
     pub(super) fn bound_web_workspace(&self, actor: &Actor) -> Result<Option<String>> {
         if !matches!(actor.role, Role::Agent | Role::Chief) {
@@ -339,6 +342,9 @@ impl Core {
             self.web_waiters.insert(waiter_id.into(), waiter);
             return Err(errors::invalid("Unexpected web session probe response"));
         }
+        if !self.is_awaited(&waiter) {
+            return self.reject_removed_waiter(waiter, NOT_AWAITED);
+        }
         // The person may have allowed the site while this call was asking the page.
         let granted = self.pane(&waiter.pane_id).and_then(|pane| {
             StorePort::web_session_grant(
@@ -553,6 +559,10 @@ impl Core {
                 self.reject_removed_waiter(waiter, "Web permission was denied")?;
                 continue;
             }
+            if !self.is_awaited(&waiter) {
+                self.reject_removed_waiter(waiter, NOT_AWAITED)?;
+                continue;
+            }
             let pane = self.pane(&waiter.pane_id)?.stored.pane.clone();
             let current_url = self.current_web_url(&waiter.pane_id);
             if !waiter_matches_site(&pane, current_url.as_deref(), request, &waiter) {
@@ -596,6 +606,20 @@ impl Core {
             self.resume_one_web_waiter(&id, waiter)?;
         }
         Ok(())
+    }
+
+    /// Whether anyone still waits for the command of `waiter`; an agent's command needs its pane
+    /// too. The question itself stays for the person, and the same call made again on a new
+    /// connection joins it.
+    fn is_awaited(&self, waiter: &WebWaiter) -> bool {
+        let agent = waiter.permission.agent;
+        waiter.callers.iter().any(|(caller, _)| {
+            self.clients
+                .get(caller)
+                .filter(|client| !client.outbox.is_closed())
+                .and_then(|client| client.actor.as_ref())
+                .is_some_and(|actor| !agent || self.bound_web_workspace(actor).is_ok())
+        })
     }
 
     fn resume_one_web_waiter(&mut self, id: &str, mut waiter: WebWaiter) -> Result<()> {
