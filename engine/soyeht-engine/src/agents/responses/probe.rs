@@ -25,7 +25,7 @@ pub(super) fn probe_new_response(
     match result {
         Ok(value) => {
             state.probe_session_id = Some(session::session_id(&value).map_err(native_error)?);
-            state.options = Options::from_response(&value).map_err(native_error)?;
+            state.probe_options = Options::from_response(&value).map_err(native_error)?;
             state.phase = Phase::ProbeList;
             call(
                 state,
@@ -67,7 +67,12 @@ pub(super) fn probe_response(
                 )
                 .ok(),
             )
-            .is_some_and(|(id, desired)| state.options.confirmed(id, &desired, value).is_ok());
+            .is_some_and(|(id, desired)| {
+                state
+                    .probe_options
+                    .confirmed(Some(&request.method), id, &desired, value)
+                    .is_ok()
+            });
         if !confirmed {
             classified = ProbeResult::Inconclusive;
         }
@@ -110,17 +115,18 @@ fn probe_configuration(
     timestamp: &str,
 ) -> Result<()> {
     let option = state
-        .options
+        .probe_options
         .values
         .iter()
         .find(|option| {
-            state.options.routes.get(&option.id) == Some(&soyeht_acp::config::Route::ConfigOption)
+            state.probe_options.routes.get(&option.id)
+                == Some(&soyeht_acp::config::Route::ConfigOption)
         })
         .cloned();
     if let Some(option) = option {
         state.phase = Phase::ProbeConfig;
         let (method, params) = state
-            .options
+            .probe_options
             .request(session_id, &option.id, &option.current_value)
             .map_err(native_error)?
             .ok_or_else(|| errors::internal("A native option has no native request"))?;

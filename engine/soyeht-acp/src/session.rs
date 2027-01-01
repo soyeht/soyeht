@@ -286,7 +286,13 @@ pub fn update(owns: impl Fn(&str) -> bool, params: &Value) -> Result<Option<Upda
                 .ok_or(Error::MissingPlanEntries)?,
         ),
         "usage_update" => Update::Usage(value.clone()),
-        "config_option_update" => Update::Configuration(Options::from_response(value)?),
+        "config_option_update" => {
+            // One that names no options says nothing of them.
+            if value["configOptions"].is_null() {
+                return Ok(None);
+            }
+            Update::Configuration(Options::from_response(value)?)
+        }
         "current_mode_update" => Update::Mode(
             value["currentModeId"]
                 .as_str()
@@ -479,6 +485,18 @@ mod tests {
         assert!(matches!(
             update(|id| id == "one", &params).unwrap(),
             Some(Update::Message { message_id: Some(id), .. }) if id == "first"
+        ));
+    }
+
+    #[test]
+    fn a_configuration_update_that_names_no_options_changes_none() {
+        let silent = json!({"sessionId":"one","update":{"sessionUpdate":"config_option_update"}});
+        assert!(update(|id| id == "one", &silent).unwrap().is_none());
+        let empty = json!({"sessionId":"one","update":{
+            "sessionUpdate":"config_option_update","configOptions":[]}});
+        assert!(matches!(
+            update(|id| id == "one", &empty).unwrap(),
+            Some(Update::Configuration(options)) if options.values.is_empty()
         ));
     }
 }

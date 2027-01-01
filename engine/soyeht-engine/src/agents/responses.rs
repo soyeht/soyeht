@@ -127,9 +127,10 @@ pub(crate) fn open(
     }
 }
 
-fn finish_configuration(
+pub(super) fn finish_configuration(
     state: &mut State,
     saved: &StoredPane,
+    method: &str,
     operation: soyeht_protocol::ConfigOperation,
     native_result: std::result::Result<Value, soyeht_acp::RpcError>,
     changes: &mut Changes,
@@ -145,16 +146,21 @@ fn finish_configuration(
         .and_then(|value| {
             state
                 .options
-                .confirmed(&operation.config_id, &operation.value, &value)
+                .confirmed(Some(method), &operation.config_id, &operation.value, &value)
                 .map_err(native_error)
         });
     let result = match confirmation {
         Ok(options) => {
-            if let Some(key) = state.initial_option.take() {
-                state.requested_options.remove(&key);
+            let initial = state.initial_option.take();
+            if let Some(key) = &initial {
+                state.requested_options.remove(key);
             }
-            super::configuration::confirmed(state, options, &operation.config_id);
-            state.initial_config_failed = false;
+            let config = options.asked(Some(method), &operation.config_id).to_owned();
+            super::configuration::confirmed(state, options, &config);
+            // A mode held to its ceiling says nothing of the option that failed before it.
+            if initial.as_deref() != Some(super::configuration::MODE_KEY) {
+                state.initial_config_failed = false;
+            }
             changes.events.push(pending(&PaneConfigChangedDraft {
                 pane_id: saved.pane.pane_id.clone(),
                 config_id: operation.config_id.clone(),
@@ -415,6 +421,7 @@ fn session_opened(
             changes,
         )?;
         transcript::complete(store, &saved.pane.pane_id, state, changes)?;
+        super::subagents::disconnect_all(store, &saved.pane.pane_id, state, changes)?;
         changes.publish_replay = true;
         state.replay_role = None;
     }
@@ -664,7 +671,7 @@ pub fn response(
         .clone()
         .filter(|operation| operation.operation_id == request.context)
     {
-        finish_configuration(state, saved, operation, result, changes)?;
+        finish_configuration(state, saved, &request.method, operation, result, changes)?;
         return Ok(());
     }
     Err(errors::invalid("Unexpected ACP response context"))

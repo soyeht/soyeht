@@ -352,28 +352,34 @@ pub struct Record {
     pub message: Message,
 }
 
+/// What one read held: the whole messages before the first line that is not one, and what was wrong
+/// with that line.
+#[derive(Debug, Default)]
+pub struct Batch {
+    pub records: Vec<Record>,
+    pub error: Option<Error>,
+}
+
 /// Parse complete records separated by the protocol crate's sole NDJSON
 /// decoder. Partial bytes remain there until a complete record is available.
-pub fn decode(
-    decoder: &mut ndjson::Decoder,
-    offset: u64,
-    bytes: &[u8],
-) -> Result<Vec<Record>, Error> {
-    let batch = decoder.push(offset, bytes)?;
-    if batch.oversized {
-        return Err(Error::MessageTooLarge);
-    }
-    batch
-        .lines
-        .into_iter()
-        .map(|line| {
-            Ok(Record {
+pub fn decode(decoder: &mut ndjson::Decoder, offset: u64, bytes: &[u8]) -> Result<Batch, Error> {
+    let read = decoder.push(offset, bytes)?;
+    let mut batch = Batch::default();
+    for line in read.lines {
+        match Message::parse(&line.bytes) {
+            Ok(message) => batch.records.push(Record {
                 from_seq: line.from_seq,
                 to_seq: line.to_seq,
-                message: Message::parse(&line.bytes)?,
-            })
-        })
-        .collect()
+                message,
+            }),
+            Err(error) => {
+                batch.error = Some(error);
+                return Ok(batch);
+            }
+        }
+    }
+    batch.error = read.oversized.then_some(Error::MessageTooLarge);
+    Ok(batch)
 }
 
 #[cfg(test)]
@@ -460,7 +466,7 @@ mod tests {
         let mut records = Vec::new();
         for byte in &bytes {
             let offset = decoder.next_offset();
-            records.extend(decode(&mut decoder, offset, &[*byte]).unwrap());
+            records.extend(decode(&mut decoder, offset, &[*byte]).unwrap().records);
         }
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].from_seq, 31);
@@ -481,6 +487,15 @@ mod tests {
             assert!(Message::parse(&serde_json::to_vec(&value).unwrap()).is_err());
         }
         let mut decoder = ndjson::Decoder::new(0);
-        assert!(decode(&mut decoder, 0, &vec![b'x'; limits::ACP_MESSAGE_BYTES + 1]).is_err());
+        let mut read = Message::Notification {
+            method: "session/update".into(),
+            params: json!({}),
+        }
+        .encode()
+        .unwrap();
+        read.resize(read.len() + limits::ACP_MESSAGE_BYTES + 1, b'x');
+        let batch = decode(&mut decoder, 0, &read).unwrap();
+        assert!(matches!(batch.error, Some(Error::MessageTooLarge)));
+        assert_eq!(batch.records.len(), 1, "what came before it is not lost");
     }
 }

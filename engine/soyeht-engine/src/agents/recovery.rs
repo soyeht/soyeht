@@ -529,8 +529,11 @@ impl Core {
                 &bytes,
             )
             .map_err(native_error)?;
-            for record in decoded {
+            for record in decoded.records {
                 self.apply_decoded(pane, record, batch)?;
+            }
+            if let Some(error) = decoded.error {
+                return Err(native_error(error));
             }
         }
         Ok(())

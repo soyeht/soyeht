@@ -234,7 +234,7 @@ fn chunked_prompt_config_confirmation_and_refused_config_keep_the_session() {
         .unwrap();
     let confirmation = peer.call(method, params).unwrap();
     let options = options
-        .confirmed("model", &selected, &confirmation)
+        .confirmed(Some(method), "model", &selected, &confirmation)
         .unwrap();
     let selected = serde_json::from_value(json!("high")).unwrap();
     let (method, params) = options
@@ -243,7 +243,12 @@ fn chunked_prompt_config_confirmation_and_refused_config_keep_the_session() {
         .unwrap();
     assert!(
         options
-            .confirmed("effort", &selected, &peer.call(method, params).unwrap())
+            .confirmed(
+                Some(method),
+                "effort",
+                &selected,
+                &peer.call(method, params).unwrap()
+            )
             .is_ok()
     );
     let error = peer

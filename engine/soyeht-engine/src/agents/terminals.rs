@@ -351,7 +351,9 @@ impl Core {
             Started::Failed(error) if errors::kind(&error) == ErrorKind::HarnessUnavailable => {
                 // This explicit supervisor result proves that no process survived. Ambiguous
                 // transport/storage failures still retain the spawn key for reconciliation.
-                state.terminals.remove(id);
+                if state.terminals.remove(id).is_none() {
+                    return Ok(()); // the process that asked is gone, and its question with it
+                }
                 Err(effects::failure(error.to_string()))
             }
             // The request stays open and the next poll starts it again.
