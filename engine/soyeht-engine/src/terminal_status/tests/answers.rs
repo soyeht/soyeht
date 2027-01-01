@@ -342,8 +342,10 @@ fn the_answer_is_written_and_its_place_in_the_line_given_up_before_the_manifest_
     });
     disk.wait_for_a_read();
     assert_eq!(asking.written(), [(40, BY_BELL.to_vec())]);
-    // What the person types next waits for nobody.
+    // What the person types next waits for nobody but the receipt of the answer, which is let go
+    // while the disk is still stuck.
     let turn = asking.scene.rig.core.turn(&[&instance]);
+    turn.wait();
     assert!(turn.is_next(), "the pane's input waits for the disk");
     drop(turn);
     apply_until(&mut asking.scene.rig.core, |core| {
