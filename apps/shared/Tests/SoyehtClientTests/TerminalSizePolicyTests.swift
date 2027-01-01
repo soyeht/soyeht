@@ -168,6 +168,23 @@ private func sizedView() -> TerminalView {
   #expect(view.getTerminal().cols == local)
 }
 
+@MainActor @Test func aConfirmedResizeLetsAnotherClientsResizeBeAdoptedAtOnce() {
+  var resizes: [(String?, Int, Int)] = []
+  let host = fittingHost { resizes.append(($0, $1, $2)) }
+  let view = sizedView()
+  let (cols, rows) = (view.getTerminal().cols, view.getTerminal().rows)
+
+  host.update(view, pane: terminalPane(cols: 200, rows: 50), connectionRevision: 1)
+  host.update(
+    view, pane: terminalPane(cols: UInt32(cols), rows: UInt32(rows)), connectionRevision: 1)
+  host.update(
+    view, pane: terminalPane(cols: UInt32(cols + 10), rows: UInt32(rows + 5)),
+    connectionRevision: 1)
+
+  #expect(resizes.count == 1)
+  #expect(view.getTerminal().cols == cols + 10 && view.getTerminal().rows == rows + 5)
+}
+
 @MainActor @Test func reconnectingWhileAnotherDeviceHoldsTheSizeAdoptsAndSendsNothing() {
   var resizes: [(String?, Int, Int)] = []
   let host = fittingHost { resizes.append(($0, $1, $2)) }

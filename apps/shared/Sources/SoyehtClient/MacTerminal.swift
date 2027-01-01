@@ -64,6 +64,8 @@ public enum PaneInteriorFont {
   final class TerminalSurface: TerminalView, PaneKeyboardView {
     let keyboard = PaneKeyboard(PaneKeyboard.State(selected: true))
     private var isFed = false
+    /// The surface is being fed bytes that arrived during a replay.
+    private(set) var isFeedingReplay = false
     /// The surface is being fed: what it reports meanwhile is the program's, not the person's.
     var isReceivingOutput: Bool { isFed || history.isDrawing }
     private var appliedTheme: [SwiftUI.Color] = []
@@ -105,8 +107,10 @@ public enum PaneInteriorFont {
       self?.feed(batch)
     }
 
-    func receive(_ bytes: Data, reset: Bool) {
-      if !history.keeps(bytes, reset: reset) { output.enqueue(bytes, reset: reset) }
+    func receive(_ bytes: Data, reset: Bool, isReplay: Bool = false) {
+      if !history.keeps(bytes, reset: reset) {
+        output.enqueue(bytes, reset: reset, isReplay: isReplay)
+      }
     }
 
     /// A replay with output that was written at another size than the view has.
@@ -131,7 +135,11 @@ public enum PaneInteriorFont {
 
     private func feed(_ batch: TerminalOutputBatch) {
       isFed = true
-      defer { isFed = false }
+      isFeedingReplay = batch.isReplay
+      defer {
+        isFed = false
+        isFeedingReplay = false
+      }
       if batch.reset { getTerminal().resetToInitialState() }
       feed(byteArray: batch.bytes[...])
     }
@@ -219,7 +227,10 @@ public enum PaneInteriorFont {
       view.updateKeyboard(keyboard)
       client.claimTerminalOutput(
         paneId: paneId, owner: view, sizes: { [weak view] in view?.history.written($0) },
-        sink: { [weak view] bytes, reset in view?.receive(bytes, reset: reset) })
+        sink: { [weak view, weak client, paneId] bytes, reset in
+          view?.receive(
+            bytes, reset: reset, isReplay: client?.terminalStreams.isReplaying(paneId) == true)
+        })
       context.coordinator.attach(view, refresh: registered.isNew)
       return view
     }

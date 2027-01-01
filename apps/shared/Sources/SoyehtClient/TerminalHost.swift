@@ -173,6 +173,7 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
       requestedSize = (grid, .now)
       sendResize(grid)
     case .adopt(let grid):
+      requestedSize = nil
       adopt(grid, on: terminal)
     case .requestAndAdopt(let request, let pane):
       requestedSize = nil
@@ -197,8 +198,13 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
 
   private func requestInFlight(for pane: Pane) -> Bool {
     guard let requestedSize else { return false }
-    return grid(of: pane) != requestedSize.grid
+    if grid(of: pane) != requestedSize.grid
       && requestedSize.at.duration(to: .now) < Self.requestGrace
+    {
+      return true
+    }
+    self.requestedSize = nil
+    return false
   }
 
   func detach(_ view: TerminalView) {
@@ -296,7 +302,10 @@ public final class TerminalHost: NSObject, @preconcurrency TerminalViewDelegate 
 
   /// Whether `view` is being fed recorded output (a replay in flight or a history drawn from one).
   private func isReplaying(_ view: TerminalView) -> Bool {
-    isReplaying || drawnHistory(of: view)?.isDrawingReplay == true
+    #if os(macOS)
+      if (view as? TerminalSurface)?.isFeedingReplay == true { return true }
+    #endif
+    return isReplaying || drawnHistory(of: view)?.isDrawingReplay == true
   }
 
   private var isReplaying: Bool {

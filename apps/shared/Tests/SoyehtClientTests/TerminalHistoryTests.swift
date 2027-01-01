@@ -52,7 +52,10 @@
           nextOffset: "0", binaryPaneRef: 1))
       client.claimTerminalOutput(
         paneId: paneId, owner: surface, sizes: { [surface] in surface.history.written($0) },
-        sink: { [surface] bytes, reset in surface.receive(bytes, reset: reset) })
+        sink: { [surface, client] bytes, reset in
+          surface.receive(
+            bytes, reset: reset, isReplay: client.terminalStreams.isReplaying(paneId))
+        })
     }
 
     func notify(_ name: EventName, _ params: some Encodable) throws {
