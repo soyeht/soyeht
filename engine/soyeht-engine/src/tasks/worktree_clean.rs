@@ -96,11 +96,14 @@ impl crate::core::Core {
         if pane_open {
             return Ok(Some("Task pane is still open"));
         }
-        let active_dispatch = self
-            .store
-            .dispatch_checkpoint(&task.workspace_id, &task.task_id)
-            .map_err(errors::storage)?
-            .is_some_and(|checkpoint| checkpoint.stage != "prompt_accepted");
+        // A job of any attempt goes on after its dispatch was cancelled, and records its folder.
+        let jobs = format!("task_dispatch:{}:{}:", task.workspace_id, task.task_id);
+        let active_dispatch = self.background.any_under(&jobs)
+            || self
+                .store
+                .dispatch_checkpoint(&task.workspace_id, &task.task_id)
+                .map_err(errors::storage)?
+                .is_some_and(|checkpoint| checkpoint.stage != "prompt_accepted");
         if active_dispatch {
             return Ok(Some("Task dispatch is still in progress"));
         }

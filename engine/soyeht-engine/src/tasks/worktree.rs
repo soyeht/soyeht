@@ -205,20 +205,22 @@ impl WorktreePort for CommandWorktree {
     fn clean(&mut self, repository: &Path, worktree: &Path, branch: &str) -> Result<CleanOutcome> {
         let (listing, location) = self.list(ReadOnlyGit::prepare_with, repository, branch)?;
         let (listed, pruned_missing) = match location {
-            BranchLocation::BranchOnly => {
+            BranchLocation::BranchOnly | BranchLocation::Missing => {
                 if is_linked_worktree(repository, worktree) {
                     return refused(
                         "Worktree is on a detached HEAD or another branch; finish any rebase \
                          and switch back to the task branch before cleaning",
                     );
                 }
+                if location == BranchLocation::Missing
+                    && !matches!(worktree.try_exists(), Ok(false))
+                {
+                    return refused("Task branch is not registered");
+                }
                 return Ok(CleanOutcome {
                     cleaned: true,
                     reason: None,
                 });
-            }
-            BranchLocation::Missing => {
-                return refused("Task branch is not registered");
             }
             BranchLocation::Worktree { path, .. } if named(Path::new(&path)) != named(worktree) => {
                 return refused("Task branch is checked out in another worktree");
@@ -275,16 +277,25 @@ fn validate_target(repository: &Path, branch: &str) -> Result<()> {
             "Repository must be an existing absolute directory",
         ));
     }
-    if branch.is_empty()
-        || branch.len() > 160
-        || branch.starts_with('-')
-        || !branch
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'-' | b'_'))
-    {
+    if !is_valid_branch(branch) {
         return Err(errors::invalid("Invalid worktree branch"));
     }
     Ok(())
+}
+
+/// Whether the name is safe as an argument of `wt` and as part of a path: nothing an option, a
+/// range or a shortcut is written with, and no hidden or parent folder. Git refuses the rest.
+fn is_valid_branch(branch: &str) -> bool {
+    branch.len() <= 255
+        && branch != "@"
+        && !branch.starts_with('-')
+        && !branch.contains("..")
+        && branch
+            .split('/')
+            .all(|part| !part.is_empty() && !part.starts_with('.'))
+        && branch
+            .chars()
+            .all(|letter| letter.is_alphanumeric() || "/-_.+@#=,".contains(letter))
 }
 
 fn bounded_command(command: Command, timeout: Duration) -> Result<Output> {

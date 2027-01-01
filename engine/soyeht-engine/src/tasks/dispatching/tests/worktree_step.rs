@@ -313,6 +313,15 @@ fn a_worktree_finished_after_the_task_was_cancelled_is_still_recorded_on_the_tas
     assert!(core.panes["pane-1"].stored.closed);
     assert!(started.lock().unwrap().is_empty());
 
+    let person = connect_as(&mut core, Role::HumanLocal, None);
+    let in_flight =
+        json!({"workspaceId": WORKSPACE, "taskId": "A-1", "idempotencyKey": "clean-in-flight"});
+    let Outcome::Reply(refused) = core.task_worktree_clean(&person, &in_flight).unwrap() else {
+        panic!("expected refusal while worktree job is in flight")
+    };
+    assert_eq!(refused["cleaned"], false);
+    assert_eq!(refused["reason"], "Task dispatch is still in progress");
+
     gate.open();
     core.background
         .done_of(&super::super::retry::Step::Worktree.job(&claimed(&core)))
@@ -325,6 +334,16 @@ fn a_worktree_finished_after_the_task_was_cancelled_is_still_recorded_on_the_tas
         .expect("worktree recorded despite cancellation");
     assert_eq!(wt.path, "/work/task");
     assert!(started.lock().unwrap().is_empty());
+
+    let after = json!({"workspaceId": WORKSPACE, "taskId": "A-1", "idempotencyKey": "clean-after"});
+    let Outcome::Offload(offload) = core.task_worktree_clean(&person, &after).unwrap() else {
+        panic!("expected offloaded cleanup once worktree job finished")
+    };
+    let Outcome::Reply(cleaned) = offload.run_inline(&mut core).unwrap() else {
+        panic!("expected cleanup reply")
+    };
+    assert_eq!(cleaned["cleaned"], true);
+    assert_eq!(claimed(&core).worktree, None);
     crate::test_paths::remove_after(core, directory);
 }
 
