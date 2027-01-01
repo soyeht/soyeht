@@ -188,12 +188,12 @@ import SwiftUI
   /// Return adds a line, so Command-Return sends from a hardware keyboard, as in the agent composer.
   @ViewBuilder private func sendButton(_ state: RenderedComposerState) -> some View {
     let button = AgentComposerActionButton(
-      action: state.stops ? .stop(enabled: true) : .send(enabled: state.enabled), style: style,
+      action: state.stops ? .stop(enabled: true) : .send(enabled: state.sends), style: style,
       send: submit,
       stop: { client.interruptRenderedTurn(paneId) })
     #if os(iOS)
       button.background {
-        if focused { HardwareSendKey(enabled: state.enabled, send: submit) }
+        if focused { HardwareSendKey(enabled: state.sends, send: submit) }
       }
     #else
       button

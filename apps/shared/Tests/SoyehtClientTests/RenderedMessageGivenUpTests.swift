@@ -380,6 +380,24 @@ extension PhoneMessageTests {
   #expect(Set(blocks.map(\.0.sentence)).count == blocks.count, "each says its own")
 }
 
+@Test func aHardwareSendKeyIsDisabledWhileTheActionButtonIsStop() {
+  func composer(
+    sending: Bool = false, waiting: Bool = false, empty: Bool = false, running: Bool = true
+  ) -> RenderedComposerState {
+    RenderedComposerState(
+      keys: nil, message: nil, sending: sending, waiting: waiting, draftIsEmpty: empty,
+      turnRunning: running)
+  }
+  let waitingWhileRunning = composer(waiting: true)
+  #expect(waitingWhileRunning.stops && waitingWhileRunning.enabled && !waitingWhileRunning.sends)
+  let emptyWhileRunning = composer(empty: true)
+  #expect(emptyWhileRunning.stops && emptyWhileRunning.enabled && !emptyWhileRunning.sends)
+  let draftWhileRunning = composer()
+  #expect(!draftWhileRunning.stops && draftWhileRunning.enabled && draftWhileRunning.sends)
+  let sending = composer(sending: true, running: false)
+  #expect(!sending.stops && !sending.enabled && !sending.sends)
+}
+
 /// The cases the engine passes (`contracts/vectors/rendered-input.json`): the client counts the
 /// length of a message by what the engine types.
 @Test func aMessageIsCleanedAndCountedAsTheEngineTypesIt() throws {
