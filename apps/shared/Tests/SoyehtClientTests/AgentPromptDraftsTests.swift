@@ -265,6 +265,21 @@ func makeDraftFolder() throws -> URL {
   }
 }
 
+@MainActor @Test func aFailedWriteIsTriedAgainOnceThereIsRoom() async throws {
+  try await withDraftFolder { folder, _ in
+    let drafts = AgentPromptDrafts(retryDelay: .milliseconds(5))
+    drafts.keep(in: folder)
+    defer { _ = chmod(folder.path, 0o700) }
+    #expect(chmod(folder.path, 0o500) == 0)
+    drafts.set("unsaved draft", for: "p1")
+    drafts.flush()
+    #expect(openDrafts(in: folder).text(for: "p1").isEmpty)
+
+    #expect(chmod(folder.path, 0o700) == 0)
+    try await waitUntil { openDrafts(in: folder).text(for: "p1") == "unsaved draft" }
+  }
+}
+
 #if os(macOS)
   @MainActor private func attachFakeServer(
     paneId: String
