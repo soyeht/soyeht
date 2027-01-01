@@ -19,10 +19,20 @@ import SoyehtProtocol
       guard let page = view.viewport else { return nil }
       self.visibleFrom = visibleFrom
       pageRead = view.pageRead
-      start = EditorViewportPaging.requestedStart(
+      let total = page.file.lineCount
+      let asked = EditorViewportPaging.requestedStart(
         visibleFrom: visibleFrom, visibleLines: visibleLines,
-        loadedFrom: page.fromLine, loadedTo: page.toLine, totalLines: page.file.lineCount,
+        loadedFrom: page.fromLine, loadedTo: page.toLine, totalLines: total,
         askedLines: view.viewportRequestedLines)
+      let added = visibleFrom.addingReportingOverflow(max(visibleLines, 1))
+      let last = Swift.min(added.overflow ? .max : added.partialValue, total)
+      let inView = visibleFrom >= page.fromLine && visibleFrom < page.toLine && last <= page.toLine
+      // A page that would be cut short before the end of the view starts at the view instead,
+      // when the page loaded does not hold it.
+      start = asked.flatMap { candidate in
+        guard let cutAt = view.cutAt, candidate < cutAt, cutAt < last else { return candidate }
+        return !inView && visibleFrom != page.fromLine ? visibleFrom : nil
+      }
     }
   }
 

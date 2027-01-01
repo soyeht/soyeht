@@ -40,6 +40,8 @@ public struct EditorFileView: Sendable {
   var textDiscards = 0
   /// Edits of a writing pane were given up, and the page without them was not read yet.
   var awaitedPage: EditorAwaitedPage?
+  /// Where the last page the engine cut short ended.
+  var cutAt: UInt32?
 
   public init(file: FileDocument, viewport: FileReadResult? = nil) {
     self.file = file
@@ -717,6 +719,8 @@ extension EngineClient {
       } else if $0.viewport?.fromLine != result.fromLine {
         $0.viewportRequestedLines = nil
       }
+      let cut = page.toLine - min(page.fromLine, page.toLine) < ($0.viewportRequestedLines ?? 0)
+      if page.toLine < page.file.lineCount, cut { $0.cutAt = page.toLine }
       $0.viewport = page
       $0.pageRead = EditorPageOrder.next()
       $0.textRevision = nil
@@ -737,6 +741,7 @@ extension EngineClient {
     if let review = view.review, !isRevision(review.revision, atLeast: file.revision) {
       (view.agentCursors[review.paneId], view.review) = (nil, nil)
     }
+    if view.file.revision != file.revision { view.cutAt = nil }
     view.keepTextRevision(before: file.revision)
     view.file = file
     if !file.conflicted { view.conflict = nil }
