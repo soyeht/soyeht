@@ -96,14 +96,15 @@ pub fn returned_text(returned: String, newer: String) -> String {
 }
 
 /// A composer action sent for a pane and waiting for the engine's first word.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Pending {
-    /// Ended by `PaneHarnessSwitchStarted`, `PaneHarnessSwitchDone`, `PaneHarnessSwitchFailed`,
-    /// `PaneClosed`, `Event::SwitchRefused`, `Event::Disconnected`, or `Event::Connected`.
-    Switch,
-    /// Ended by `PaneConfigChanged`, `PaneConfigFailed`, `PaneClosed`, a `PaneUpdated` carrying
-    /// `agent.operation`, `Event::Problem`, `Event::Disconnected`, or `Event::Connected`.
-    Config,
+    /// Ended by `PaneHarnessSwitchStarted`, `PaneHarnessSwitchDone`, or `PaneHarnessSwitchFailed`
+    /// for `to`, `PaneClosed`, `Event::SwitchRefused`, `Event::Disconnected`, or `Event::Connected`.
+    Switch { to: String },
+    /// Ended by `PaneConfigChanged` or `PaneConfigFailed` for `config_id`, `PaneClosed`, a
+    /// `PaneUpdated` carrying `agent.operation`, `Event::Problem`, `Event::Disconnected`, or
+    /// `Event::Connected`.
+    Config { config_id: String },
 }
 
 #[derive(Default)]
@@ -154,10 +155,11 @@ impl Replica {
             }
             Event::Problem { .. } => {
                 self.answered.clear();
-                self.pending.retain(|_, kind| *kind != Pending::Config);
+                self.pending
+                    .retain(|_, kind| !matches!(kind, Pending::Config { .. }));
             }
             Event::SwitchRefused { pane_id, .. } => {
-                if self.pending.get(pane_id) == Some(&Pending::Switch) {
+                if matches!(self.pending.get(pane_id), Some(Pending::Switch { .. })) {
                     self.pending.remove(pane_id);
                 }
             }
@@ -167,12 +169,18 @@ impl Replica {
                         EventName::PaneHarnessSwitchStarted
                         | EventName::PaneHarnessSwitchDone
                         | EventName::PaneHarnessSwitchFailed => {
-                            if self.pending.get(pane_id) == Some(&Pending::Switch) {
+                            if let Some(Pending::Switch { to }) = self.pending.get(pane_id)
+                                && params.get("toHarness").and_then(|v| v.as_str())
+                                    == Some(to.as_str())
+                            {
                                 self.pending.remove(pane_id);
                             }
                         }
                         EventName::PaneConfigChanged | EventName::PaneConfigFailed => {
-                            if self.pending.get(pane_id) == Some(&Pending::Config) {
+                            if let Some(Pending::Config { config_id }) = self.pending.get(pane_id)
+                                && params.get("configId").and_then(|v| v.as_str())
+                                    == Some(config_id.as_str())
+                            {
                                 self.pending.remove(pane_id);
                             }
                         }
@@ -205,7 +213,9 @@ impl Replica {
                 self.state
                     .pane(id)
                     .and_then(|pane| pane.agent.as_ref())
-                    .is_some_and(|agent| *kind != Pending::Config || agent.operation.is_none())
+                    .is_some_and(|agent| {
+                        !matches!(kind, Pending::Config { .. }) || agent.operation.is_none()
+                    })
             });
         }
         if !self.answered.is_empty() {
@@ -513,7 +523,7 @@ impl Core {
     /// and permission menus the session offers.
     pub fn composer(&self, pane_id: String) -> Option<ComposerControls> {
         let replica = lock(&self.replica);
-        let pending = replica.pending.get(&pane_id).copied();
+        let pending = replica.pending.get(&pane_id);
         composer::composer(&replica.state, &pane_id, pending)
     }
 
@@ -545,17 +555,19 @@ impl Core {
     pub fn choose_option(&self, pane_id: String, config_id: String, value: String) {
         let engine = lock(&self.engine);
         let mut replica = lock(&self.replica);
-        let pending = replica.pending.get(&pane_id).copied();
+        let pending = replica.pending.get(&pane_id);
         if composer::configuring(&replica.state, &pane_id, pending) {
             return;
         }
         let command = Command::SetConfig {
             pane_id: pane_id.clone(),
-            config_id,
+            config_id: config_id.clone(),
             value,
         };
         if hand_over(engine.as_deref(), &mut replica.state, command) {
-            replica.pending.insert(pane_id, Pending::Config);
+            replica
+                .pending
+                .insert(pane_id, Pending::Config { config_id });
         }
     }
 
@@ -565,11 +577,13 @@ impl Core {
     pub fn switch_harness(&self, pane_id: String, harness: String) {
         let engine = lock(&self.engine);
         let mut replica = lock(&self.replica);
-        let pending = replica.pending.get(&pane_id).copied();
+        let pending = replica.pending.get(&pane_id);
         if let Some(command) = composer::switch_command(&replica.state, &pane_id, &harness, pending)
             && hand_over(engine.as_deref(), &mut replica.state, command)
         {
-            replica.pending.insert(pane_id, Pending::Switch);
+            replica
+                .pending
+                .insert(pane_id, Pending::Switch { to: harness });
         }
     }
 

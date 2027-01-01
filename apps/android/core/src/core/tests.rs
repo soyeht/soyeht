@@ -607,33 +607,36 @@ fn agent_core() -> Arc<Core> {
     core
 }
 
-fn switch_event(name: EventName) -> Event {
+fn switch_event(name: EventName, to: &str) -> Event {
     Event::Notification {
         name,
         params: serde_json::json!({
             "eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "a",
-            "fromHarness": "registry.a", "toHarness": "registry.b",
+            "fromHarness": "registry.a", "toHarness": to,
             "newSessionId": "s2", "markerSeq": "2", "reason": "no", "restored": true
         }),
     }
 }
 
-fn config_event(name: EventName) -> Event {
+fn config_event(name: EventName, config_id: &str) -> Event {
     Event::Notification {
         name,
         params: serde_json::json!({
             "eventId": "1", "at": "2026-10-01T00:00:00Z", "paneId": "a",
-            "operationId": "o", "configId": "model", "value": "m2", "reason": "no"
+            "operationId": "o", "configId": config_id, "value": "m2", "reason": "no"
         }),
     }
 }
 
 #[test]
 fn a_harness_switch_is_busy_from_the_press_and_ends_on_reply_or_reset() {
+    let pending = Pending::Switch {
+        to: "registry.b".to_owned(),
+    };
     for end in [
-        switch_event(EventName::PaneHarnessSwitchStarted),
-        switch_event(EventName::PaneHarnessSwitchDone),
-        switch_event(EventName::PaneHarnessSwitchFailed),
+        switch_event(EventName::PaneHarnessSwitchStarted, "registry.b"),
+        switch_event(EventName::PaneHarnessSwitchDone, "registry.b"),
+        switch_event(EventName::PaneHarnessSwitchFailed, "registry.b"),
         Event::SwitchRefused {
             pane_id: "a".to_owned(),
             cause: "busy".to_owned(),
@@ -652,12 +655,12 @@ fn a_harness_switch_is_busy_from_the_press_and_ends_on_reply_or_reset() {
                 &lock(&core.replica).state,
                 "a",
                 "registry.b",
-                Some(Pending::Switch),
+                Some(&pending),
             )
             .is_none()
         );
         core.choose_option("a".to_owned(), "model".to_owned(), "m2".to_owned());
-        assert_eq!(lock(&core.replica).pending.get("a"), Some(&Pending::Switch));
+        assert_eq!(lock(&core.replica).pending.get("a"), Some(&pending));
         let started = matches!(
             end,
             Event::Notification {
@@ -680,9 +683,12 @@ fn a_harness_switch_is_busy_from_the_press_and_ends_on_reply_or_reset() {
 
 #[test]
 fn a_config_change_marks_configuring_blocks_switch_and_ends_on_reply_or_reset() {
+    let pending = Pending::Config {
+        config_id: "model".to_owned(),
+    };
     for end in [
-        config_event(EventName::PaneConfigChanged),
-        config_event(EventName::PaneConfigFailed),
+        config_event(EventName::PaneConfigChanged, "model"),
+        config_event(EventName::PaneConfigFailed, "model"),
         problem(ErrorKind::InternalError),
     ]
     .into_iter()
@@ -693,7 +699,7 @@ fn a_config_change_marks_configuring_blocks_switch_and_ends_on_reply_or_reset() 
         let during = core.composer("a".to_owned()).unwrap();
         assert!(during.configuring && !during.harness.can_switch);
         core.switch_harness("a".to_owned(), "registry.b".to_owned());
-        assert_eq!(lock(&core.replica).pending.get("a"), Some(&Pending::Config));
+        assert_eq!(lock(&core.replica).pending.get("a"), Some(&pending));
         lock(&core.replica).take(end);
         assert!(!lock(&core.replica).pending.contains_key("a"));
     }
@@ -704,8 +710,11 @@ fn pending_switch_and_config_ignore_each_others_notifications() {
     let core = agent_core();
     core.switch_harness("a".to_owned(), "registry.b".to_owned());
     for unrelated in [
-        config_event(EventName::PaneConfigChanged),
-        config_event(EventName::PaneConfigFailed),
+        config_event(EventName::PaneConfigChanged, "model"),
+        config_event(EventName::PaneConfigFailed, "model"),
+        switch_event(EventName::PaneHarnessSwitchStarted, "registry.c"),
+        switch_event(EventName::PaneHarnessSwitchDone, "registry.c"),
+        switch_event(EventName::PaneHarnessSwitchFailed, "registry.c"),
     ] {
         lock(&core.replica).take(unrelated);
         let controls = core.composer("a".to_owned()).unwrap();
@@ -713,14 +722,19 @@ fn pending_switch_and_config_ignore_each_others_notifications() {
     }
 
     let core = agent_core();
+    let expected = Pending::Config {
+        config_id: "model".to_owned(),
+    };
     core.choose_option("a".to_owned(), "model".to_owned(), "m2".to_owned());
     for unrelated in [
-        switch_event(EventName::PaneHarnessSwitchStarted),
-        switch_event(EventName::PaneHarnessSwitchDone),
-        switch_event(EventName::PaneHarnessSwitchFailed),
+        switch_event(EventName::PaneHarnessSwitchStarted, "registry.b"),
+        switch_event(EventName::PaneHarnessSwitchDone, "registry.b"),
+        switch_event(EventName::PaneHarnessSwitchFailed, "registry.b"),
+        config_event(EventName::PaneConfigChanged, "effort"),
+        config_event(EventName::PaneConfigFailed, "effort"),
     ] {
         lock(&core.replica).take(unrelated);
-        assert_eq!(lock(&core.replica).pending.get("a"), Some(&Pending::Config));
+        assert_eq!(lock(&core.replica).pending.get("a"), Some(&expected));
         let controls = core.composer("a".to_owned()).unwrap();
         assert!(controls.configuring && !controls.harness.can_switch);
     }
