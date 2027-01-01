@@ -67,11 +67,7 @@ struct HarnessRaceSheet: View {
     let full = !isChosen && selected.count >= ClientPolicy.raceMaxHarnesses
     let disabled = starting || full
     return Button {
-      if isChosen {
-        chosen.remove(harness.id)
-      } else if selected.count < ClientPolicy.raceMaxHarnesses {
-        chosen.insert(harness.id)
-      }
+      Self.toggle(harness.id, in: &chosen, among: candidates)
     } label: {
       HStack(spacing: PaneInteriorMetrics.rowSpacing) {
         Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
@@ -89,6 +85,18 @@ struct HarnessRaceSheet: View {
     .opacity(disabled ? PaneInteriorMetrics.disabledOpacity : 1)
     .accessibilityAddTraits(isChosen ? .isSelected : [])
     .accessibilityIdentifier("harness-race-\(harness.id)")
+  }
+
+  /// One that is no longer ready is forgotten, so that its return cannot exceed the limit.
+  nonisolated static func toggle(
+    _ id: String, in chosen: inout Set<String>, among candidates: [HarnessInfo]
+  ) {
+    chosen.formIntersection(candidates.map(\.id))
+    if chosen.contains(id) {
+      chosen.remove(id)
+    } else if chosen.count < ClientPolicy.raceMaxHarnesses {
+      chosen.insert(id)
+    }
   }
 
   private func start() {

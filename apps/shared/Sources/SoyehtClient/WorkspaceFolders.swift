@@ -166,7 +166,7 @@ extension EngineClient {
         name: name ?? WorkspaceFolderPolicy.name(of: path), path: path,
         idempotencyKey: UUID().uuidString))
     let workspace = try result.decoded(WorkspaceCreateResult.self).workspace
-    upsertWorkspace(workspace)
+    if upsertWorkspace(workspace) { synchronizePaneLayout(workspace) }
     return workspace
   }
 
