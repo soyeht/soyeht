@@ -21,8 +21,9 @@ public struct TaskKey: Hashable, Sendable {
 }
 
 extension EngineClient {
-  /// A dispatch waits for the worktree to be made, so it is given longer than a plain request.
-  static let dispatchRequestTimeout: Double = 95
+  /// A dispatch waits for the worktree to be made, which the engine gives 300 seconds: it is
+  /// given a little longer than that.
+  static let dispatchRequestTimeout: Double = 305
 
   func applyTaskSnapshot(
     _ sections: [String: [JsonValue]], panes: [Pane]
@@ -297,6 +298,8 @@ extension EngineClient {
   }
 
   func loadTasks(_ workspaceId: String) async throws {
+    // What changed while the pages were read is newer than they are: it stays.
+    let prior = Set(tasks.filter { $0.workspaceId == workspaceId }.map(TaskKey.init))
     var cursor: String?
     var loaded: [TaskRecord] = []
     repeat {
@@ -310,8 +313,9 @@ extension EngineClient {
       cursor = result.nextCursor
     } while cursor != nil
     guard !closedWorkspaceIds.contains(workspaceId) else { return }
-    tasks.removeAll { $0.workspaceId == workspaceId }
-    tasks.append(contentsOf: loaded)
+    let removed = prior.subtracting(loaded.map(TaskKey.init))
+    tasks.removeAll { removed.contains(TaskKey($0)) }
+    for task in loaded { upsertTask(task) }
     syncTaskDetails(in: workspaceId)
   }
 
