@@ -44,6 +44,8 @@ public final class EngineClient {
   public internal(set) var tasks: [TaskRecord] = [] { didSet { raceIndex = .init(tasks) } }
   var raceIndex = HarnessRace.Index()
   public internal(set) var taskDetails: [TaskKey: TaskShowResult] = [:]
+  /// Tasks whose details changed since they were last asked for.
+  var taskDetailsBehind: Set<TaskKey> = []
   /// Tasks whose dispatch or state move is on its way to the engine.
   public internal(set) var tasksInFlight: Set<TaskKey> = []
   /// Tasks with a comment on its way to the engine.

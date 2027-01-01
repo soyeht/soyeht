@@ -29,6 +29,7 @@ extension EngineClient {
   ) throws {
     tasks = try (sections["tasks"] ?? []).map { try $0.decoded(TaskRecord.self) }
     taskDetails.removeAll()
+    taskDetailsBehind.removeAll()
     if let open = openTask, tasks.contains(where: { TaskKey($0) == open }) {
       scheduleTaskRefresh(
         workspaceId: open.workspaceId, taskId: open.taskId, requireConnected: false)
@@ -289,11 +290,17 @@ extension EngineClient {
   }
 
   private func loadTask(workspaceId: String, taskId: String) async throws {
-    let result = try await request(
-      .taskShow, .encoded(TaskShowParams(workspaceId: workspaceId, taskId: taskId))
-    ).decoded(TaskShowResult.self)
-    guard upsertTask(result.task) else { return }
-    taskDetails[TaskKey(result.task)] = result
+    let key = TaskKey(workspaceId: workspaceId, taskId: taskId)
+    var result: TaskShowResult
+    repeat {
+      taskDetailsBehind.remove(key)
+      result = try await request(
+        .taskShow, .encoded(TaskShowParams(workspaceId: workspaceId, taskId: taskId))
+      ).decoded(TaskShowResult.self)
+      guard !closedWorkspaceIds.contains(workspaceId) else { return }
+      // What changed while the answer was on its way is newer than it: it is asked for again.
+    } while taskDetailsBehind.contains(key) || !upsertTask(result.task)
+    taskDetails[key] = result
   }
 
   func loadTasks(_ workspaceId: String) async throws {
@@ -356,6 +363,7 @@ extension EngineClient {
   }
 
   private func updateDetail(_ key: TaskKey, change: (inout TaskShowResult) -> Void) {
+    taskDetailsBehind.insert(key)
     guard var detail = taskDetails[key] else { return }
     change(&detail)
     taskDetails[key] = detail
