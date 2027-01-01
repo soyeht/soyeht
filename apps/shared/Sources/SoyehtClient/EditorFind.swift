@@ -126,7 +126,7 @@ public final class EditorFindController {
   @ObservationIgnored private var anchor = TextPosition(line: 0, column: 0)
   @ObservationIgnored private var generation = 0
   @ObservationIgnored private(set) var pending: Task<Void, Never>?
-  @ObservationIgnored private var replacing = false
+  private var replacing = false
   @ObservationIgnored private var waiting: Task<Void, any Error>?
   var patience = Duration.milliseconds(ClientPolicy.editorFindWaitMs)
   /// Where the search on its way that takes the caret along started from.
@@ -151,7 +151,7 @@ public final class EditorFindController {
     return "\(UInt64(current.index) + 1) of \(result.total)"
   }
 
-  private var currentResult: FileFindResult? { isLate || isOutdated ? nil : result }
+  private var currentResult: FileFindResult? { isLate || isOutdated || replacing ? nil : result }
 
   public var hasMatches: Bool { (currentResult?.total ?? 0) > 0 }
 
@@ -174,6 +174,7 @@ public final class EditorFindController {
     answered()
     generation += 1
     replacing = false
+    going = nil
     isPresented = false
     result = nil
     problem = nil
@@ -208,6 +209,15 @@ public final class EditorFindController {
   public func nextMatch() { next(after: currentResult?.current?.range) }
 
   public func previousMatch() { previous(before: currentResult?.current?.range) }
+
+  /// The person typed: a search on its way still counts, but takes the caret nowhere.
+  public func keepCaret() {
+    guard going != nil else { return }
+    going = nil
+    search(
+      from: currentResult?.current?.range.start ?? anchor, direction: .next, debounce: true,
+      moving: false)
+  }
 
   /// Re-counts after the text changed, staying on the current match and leaving the caret where the
   /// person types. A replacement in flight already searches again when it lands.

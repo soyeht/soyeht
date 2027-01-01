@@ -14,6 +14,20 @@
       return find
     }
 
+    /// Counts again after an X was typed on line 11, then types a Y behind it.
+    private func countAgainAndType(_ find: EditorFindController, on surface: CaretSurface)
+      async throws
+    {
+      try await surface.settle(revision: 2)
+      find.refresh()
+      try await until { find.result?.revision == "2" }
+      surface.draw()
+      surface.type("Y")
+      try await surface.settle(revision: 3)
+      #expect(surface.engine.lines[10] == "XYline 11")
+      #expect(surface.engine.lines[80] == "line 81")
+    }
+
     /// The person clicked elsewhere in the text and types there while the bar is open.
     @Test func countingTheMatchesAgainMovesNoCaret() async throws {
       let surface = try await CaretSurface(numberedLines(100))
@@ -24,14 +38,7 @@
       }
       try surface.click(line: 10, column: 0)
       surface.type("X")
-      try await surface.settle(revision: 2)
-      find.refresh()
-      try await until { find.result?.revision == "2" }
-      surface.draw()
-      surface.type("Y")
-      try await surface.settle(revision: 3)
-      #expect(surface.engine.lines[10] == "XYline 11")
-      #expect(surface.engine.lines[80] == "line 81")
+      try await countAgainAndType(find, on: surface)
     }
 
     @Test func aSearchOnItsWayStillGoesToItsMatchWhenTheTextChanges() async throws {
@@ -183,6 +190,12 @@
       find.replaceCurrent()
       try await until { first.isAsked }
       let task1 = try #require(find.pending)
+      // A second press waits for the first.
+      #expect(!find.hasMatches)
+      find.replaceCurrent()
+      find.replaceAll()
+      #expect(find.pending == task1)
+      find.nextMatch()
       find.replaceCurrent()
       let task2 = try #require(find.pending)
       first.resume()
@@ -232,6 +245,17 @@
       let found = try await searching.value
       #expect(finds == 2)
       #expect(found.current?.range.start.line == 80)
+    }
+
+    @Test func typingDuringASearchKeepsTheCaretWhereThePersonTypes() async throws {
+      let surface = try await CaretSurface(numberedLines(100))
+      try surface.click(line: 10, column: 0)
+      let find = find("line 81", on: surface)
+      surface.type("X")
+      find.keepCaret()
+      try await countAgainAndType(find, on: surface)
+      #expect(surface.position == [10, 2])
+      #expect(find.hasMatches)
     }
   }
 #endif
