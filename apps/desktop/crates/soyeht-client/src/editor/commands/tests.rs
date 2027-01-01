@@ -162,13 +162,14 @@ fn a_failed_write_is_told_to_the_replica() {
     let watch = EditorCommand::Watch {
         workspace_id: "w".into(),
         paths: Vec::new(),
+        seq: 2,
     };
-    let Some(Event::Editor(EditorEvent::Failed(Failure::Watch(workspace)))) =
+    let Some(Event::Editor(EditorEvent::Failed(Failure::Watch { workspace_id, seq }))) =
         failure(&watch, &Error::Disconnected)
     else {
         panic!("a tree that is not watched has to be asked for again");
     };
-    assert_eq!(workspace, "w");
+    assert_eq!((workspace_id.as_str(), seq), ("w", 2));
     let pin = EditorCommand::Pin {
         workspace_id: "w".into(),
         path: "a.rs".into(),

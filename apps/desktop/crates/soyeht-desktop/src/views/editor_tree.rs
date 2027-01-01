@@ -7,11 +7,12 @@ use super::{
     ui::{acting, hint, icon_button, owned, section_label},
 };
 use crate::theme::{Palette, desktop, editor, radius, space};
-use gpui::MouseButton;
-use soyeht_client::editor::tree::Row;
+use gpui::{Div, MouseButton};
+use soyeht_client::editor::tree::{DisplayRow, Row, TRUNCATED_MESSAGE};
 
 /// Rows drawn beyond the ones in view, so that a wheel turn does not show a gap.
 const OVERSCAN: usize = 6;
+const WATCHES_CAPPED: &str = "Too many open folders; only the newest ones update automatically.";
 
 /// The slice of rows to build for a scrolled list of `total` rows, clamped to the end of the list
 /// when it has shrunk under an older scroll offset.
@@ -35,6 +36,29 @@ struct Entry<'a> {
     current: bool,
 }
 
+/// A line of the panel that is no entry: what the tree leaves out.
+fn note(text: &'static str, palette: &'static Palette) -> Div {
+    div()
+        .px(px(space::X6))
+        .text_size(px(editor::FONT_POINT_SIZE))
+        .text_color(rgb(palette.muted))
+        .child(text)
+}
+
+fn truncated_row(depth: usize, palette: &'static Palette) -> AnyElement {
+    note(TRUNCATED_MESSAGE, palette)
+        .debug_selector(|| "editor-truncated".to_owned())
+        .h(px(desktop::EDITOR_PROJECT_ROW_HEIGHT))
+        .flex_none()
+        .pl(px(indent(depth)))
+        .truncate()
+        .into_any_element()
+}
+
+fn indent(depth: usize) -> f32 {
+    space::X6 + depth as f32 * desktop::EDITOR_PROJECT_INDENT
+}
+
 impl Workbench {
     /// The panel of `workspace_id`; `pane_id` is the editor it sits in, when it sits in one.
     pub(super) fn project_panel(
@@ -54,9 +78,10 @@ impl Workbench {
                 .clone(),
         };
         let trees = &self.state.editors.trees;
-        let rows = trees.rows(workspace_id);
+        let rows = trees.display_rows(workspace_id);
         let selected = trees.selection(workspace_id).map(str::to_owned);
         let shows_ignored = trees.show_ignored(workspace_id);
+        let watches_capped = trees.watches_capped(workspace_id);
         let active = pane_id
             .and_then(|pane| self.state.editors.file_of_pane(pane))
             .map(|file| file.doc.path.clone());
@@ -76,26 +101,24 @@ impl Workbench {
             .get(range)
             .unwrap_or_default()
             .iter()
-            .map(|row| {
-                let entry = Entry {
-                    workspace: workspace_id,
-                    row,
-                    chosen: selected.as_deref() == Some(row.node.path.as_str()),
-                    current: active.as_deref() == Some(row.node.path.as_str()),
-                };
-                self.tree_row(&entry, palette, cx)
+            .map(|row| match row {
+                DisplayRow::Entry(row) => {
+                    let entry = Entry {
+                        workspace: workspace_id,
+                        row,
+                        chosen: selected.as_deref() == Some(row.node.path.as_str()),
+                        current: active.as_deref() == Some(row.node.path.as_str()),
+                    };
+                    self.tree_row(&entry, palette, cx)
+                }
+                DisplayRow::Truncated { depth, .. } => truncated_row(*depth, palette),
             })
             .collect();
         let owner = pane_id.unwrap_or(workspace_id);
-        let eye = if shows_ignored {
-            Icon::Eye
+        let (eye, eye_tip) = if shows_ignored {
+            (Icon::Eye, "Hide files ignored by Git")
         } else {
-            Icon::EyeOff
-        };
-        let eye_tip = if shows_ignored {
-            "Hide files ignored by Git"
-        } else {
-            "Show files ignored by Git"
+            (Icon::EyeOff, "Show files ignored by Git")
         };
         let header = row()
             .h(px(row_height))
@@ -152,6 +175,9 @@ impl Workbench {
             .px(px(space::X8))
             .bg(rgb(palette.canvas))
             .child(header)
+            .children(watches_capped.then(|| {
+                note(WATCHES_CAPPED, palette).debug_selector(|| "editor-watch-cap".to_owned())
+            }))
             .child(list)
             .into_any_element()
     }
@@ -186,12 +212,11 @@ impl Workbench {
         } else {
             Icon::FileText
         };
-        let indent = space::X6 + entry.row.depth as f32 * desktop::EDITOR_PROJECT_INDENT;
         row()
             .id(id("editor-file", &key))
             .h(px(desktop::EDITOR_PROJECT_ROW_HEIGHT))
             .flex_none()
-            .pl(px(indent))
+            .pl(px(indent(entry.row.depth)))
             .pr(px(space::X6))
             .gap(px(space::X4))
             .rounded(px(radius::COMPACT))
@@ -237,7 +262,10 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::visible_rows;
-    use crate::{destination::Destination, workbench::machines::testing};
+    use crate::{
+        destination::Destination,
+        workbench::{Workbench, machines::testing},
+    };
 
     #[test]
     fn visible_rows_clamps_to_the_end_when_the_tree_shrinks() {
@@ -258,5 +286,55 @@ mod tests {
         assert!(!testing::draws(cx, &wb, "editor-reveal"));
         let open = super::super::editor_tabs::tests::open_editor(cx);
         assert!(testing::draws(cx, &open, "editor-reveal"));
+    }
+
+    #[gpui::test]
+    fn project_panel_renders_truncated_row_and_watch_cap_notice(cx: &mut gpui::TestAppContext) {
+        use soyeht_protocol::{
+            ProjectEntry, ProjectEntryKind, ProjectTreeListResult, limits::PROJECT_TREE_WATCHES,
+        };
+        let wb = testing::window(cx, false);
+        wb.update(cx, |wb, cx| wb.select_destination(Destination::Editor, cx));
+        assert!(!testing::draws(cx, &wb, "editor-truncated"));
+        assert!(!testing::draws(cx, &wb, "editor-watch-cap"));
+
+        let list = |this: &mut Workbench, path: &str, folders: &[String], truncated: bool| {
+            let workspace = this.panels.tree_scroll.keys().next().cloned().unwrap();
+            let entry = |name: &String| ProjectEntry {
+                name: name.clone(),
+                path: name.clone(),
+                kind: ProjectEntryKind::Directory,
+                ignored: false,
+            };
+            let listing = ProjectTreeListResult {
+                workspace_id: workspace.clone(),
+                path: path.to_owned(),
+                entries: folders.iter().map(entry).collect(),
+                truncated,
+            };
+            this.state.editors.trees.listed(&listing, None);
+            workspace
+        };
+        let names: Vec<String> = (0..PROJECT_TREE_WATCHES)
+            .map(|i| format!("d{i:04}"))
+            .collect();
+        wb.update(cx, |this, cx| {
+            let workspace = list(this, "", &names, true);
+            for name in &names {
+                this.state.editors.trees.toggle(&workspace, name);
+                list(this, name, &[], false);
+            }
+            cx.notify();
+        });
+        // The marker is below the rows in view.
+        assert!(testing::draws(cx, &wb, "editor-watch-cap"));
+        assert!(!testing::draws(cx, &wb, "editor-truncated"));
+
+        wb.update(cx, |this, cx| {
+            list(this, "", &names[..1], true);
+            cx.notify();
+        });
+        assert!(testing::draws(cx, &wb, "editor-truncated"));
+        assert!(!testing::draws(cx, &wb, "editor-watch-cap"));
     }
 }

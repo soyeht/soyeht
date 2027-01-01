@@ -88,6 +88,7 @@ fn only_an_open_is_ever_shown_in_place() {
     let watch = Command::Editor(EditorCommand::Watch {
         workspace_id: "w".into(),
         paths: Vec::new(),
+        seq: 1,
     });
     assert!(!watch.failure_is_shown_in_place(&refused_with("file_not_text")));
     assert!(refusal::of_error(&Error::Disconnected).is_none());

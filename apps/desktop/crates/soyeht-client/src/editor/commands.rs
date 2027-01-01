@@ -98,6 +98,8 @@ pub enum EditorCommand {
     Watch {
         workspace_id: String,
         paths: Vec<String>,
+        /// Numbers the watch request, so a late failure of an older one is ignored.
+        seq: u64,
     },
     Find {
         /// Numbers the search, so that an answer to an older one is ignored.
@@ -192,7 +194,7 @@ pub enum Failure {
         view: u64,
     },
     /// The workspace's watched folders could not be updated.
-    Watch(String),
+    Watch { workspace_id: String, seq: u64 },
     /// An open that failed for a reason other than a refusal as text: it is the problem banner's,
     /// and an earlier refusal of the workspace no longer describes what the person tried.
     OpenFailed(String),
@@ -410,6 +412,7 @@ fn request(command: &EditorCommand, author: &FileAuthor) -> Option<Request> {
         EditorCommand::Watch {
             workspace_id,
             paths,
+            ..
         } => Request::ProjectTreeWatch(ProjectTreeWatchParams {
             workspace_id: workspace_id.clone(),
             paths: paths.clone(),
@@ -593,7 +596,12 @@ pub(crate) fn failure(command: &EditorCommand, error: &Error) -> Option<Event> {
             path: path.clone(),
             view: *view,
         },
-        EditorCommand::Watch { workspace_id, .. } => Failure::Watch(workspace_id.clone()),
+        EditorCommand::Watch {
+            workspace_id, seq, ..
+        } => Failure::Watch {
+            workspace_id: workspace_id.clone(),
+            seq: *seq,
+        },
         EditorCommand::Find { seq, file_id, .. } => Failure::Find {
             file_id: file_id.clone(),
             seq: *seq,

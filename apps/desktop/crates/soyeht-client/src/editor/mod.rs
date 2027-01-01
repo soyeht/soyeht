@@ -590,8 +590,8 @@ impl Editors {
                 path,
                 view,
             } => self.trees.list_failed(&workspace_id, &path, view),
-            Failure::Watch(workspace_id) => {
-                self.trees.watch_failed(&workspace_id);
+            Failure::Watch { workspace_id, seq } => {
+                self.trees.watch_failed(&workspace_id, seq);
                 Vec::new()
             }
             Failure::OpenFailed(workspace_id) => {
