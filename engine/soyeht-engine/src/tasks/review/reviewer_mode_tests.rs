@@ -291,6 +291,7 @@ fn returned_review_prompt_uses_feedback_prefix_survives_feedback_and_cancels_on_
     })
     .unwrap();
 
+    let before = core.store.replay(0).unwrap().0;
     core.advance_task_reviews().unwrap();
 
     let prefix = feedback::prompt_prefix("A-1");
@@ -302,6 +303,23 @@ fn returned_review_prompt_uses_feedback_prefix_survives_feedback_and_cancels_on_
         .expect("returned review prompt must use feedback::prompt_prefix")
         .prompt_id
         .clone();
+    let queued = core
+        .store
+        .replay(before)
+        .unwrap()
+        .1
+        .into_iter()
+        .find(|event| event.method == soyeht_protocol::event::PANE_QUEUED)
+        .expect("review return must emit pane.queued");
+    assert_eq!(queued.params["paneId"], "pane-1");
+    assert!(
+        queued.params["promptIds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|id| id == &return_id)
+    );
+    let state = &mut core.agents.get_mut("pane-1").unwrap().state;
     state
         .enqueue_feedback(format!("{prefix}1"), "CI red".into(), "t2".into())
         .unwrap();

@@ -207,6 +207,9 @@ pub fn apply_move(
     } else if updated.state == TaskState::Todo {
         updated.owner_pane_id = None;
         updated.race_id = None;
+    } else {
+        // The person decided that the work is done: what blocked it is over.
+        updated.blocking = None;
     }
     updated.review_badge = review_badge(&updated, updated.owner_pane_id.is_some());
     updated.phrase = phrase(&updated, &PhraseFacts::default());
@@ -480,6 +483,10 @@ pub(crate) mod tests {
         }
     }
 
+    fn drag(task: &Task, to: TaskState, reason: &str) -> Result<(Task, TaskMove)> {
+        apply_move(task, to, "you".into(), reason.into(), "now".into(), &[])
+    }
+
     #[test]
     fn a_task_that_goes_back_to_todo_leaves_its_race() {
         let mut raced = task_fixture(TaskState::InProgress);
@@ -487,11 +494,7 @@ pub(crate) mod tests {
         raced.race_id = Some("race-1".into());
         assert_eq!(apply_owner_loss(&raced).unwrap().race_id, None);
         assert_eq!(apply_release(&raced).unwrap().race_id, None);
-        let moved = |to| {
-            apply_move(&raced, to, "you".into(), "r".into(), "now".into(), &[])
-                .unwrap()
-                .0
-        };
+        let moved = |to| drag(&raced, to, "r").unwrap().0;
         assert_eq!(moved(TaskState::Todo).race_id, None);
         // A cancelled task is out of the race by its state, and keeps the id for the record.
         assert_eq!(
@@ -617,30 +620,14 @@ pub(crate) mod tests {
     fn dragging_refuses_in_progress_and_todo_to_completed_and_records_accepted_moves() {
         let todo = task_fixture(TaskState::Todo);
         for target in [TaskState::InProgress, TaskState::Completed] {
-            let error = apply_move(
-                &todo,
-                target,
-                "you".into(),
-                "drag".into(),
-                "now".into(),
-                &[],
-            )
-            .unwrap_err();
+            let error = drag(&todo, target, "drag").unwrap_err();
             assert_eq!(
                 errors::kind(&error),
                 soyeht_protocol::ErrorKind::TransitionRefused
             );
         }
         let active = task_fixture(TaskState::InProgress);
-        let (moved, history) = apply_move(
-            &active,
-            TaskState::Todo,
-            "you".into(),
-            "returned".into(),
-            "now".into(),
-            &[],
-        )
-        .unwrap();
+        let (moved, history) = drag(&active, TaskState::Todo, "returned").unwrap();
         assert_eq!(moved.state, TaskState::Todo);
         assert_eq!(history.from, TaskState::InProgress);
         assert_eq!(history.to, TaskState::Todo);
@@ -777,15 +764,7 @@ pub(crate) mod tests {
             retry_count: None,
         });
         for target in [TaskState::Completed, TaskState::Cancelled] {
-            let (moved, _) = apply_move(
-                &blocked,
-                target,
-                "you".into(),
-                "done".into(),
-                "now".into(),
-                &[],
-            )
-            .unwrap();
+            let (moved, _) = drag(&blocked, target, "done").unwrap();
             assert!(moved.blocking.is_none());
         }
         assert!(
@@ -794,5 +773,9 @@ pub(crate) mod tests {
                 .blocking
                 .is_none()
         );
+        let mut active = task_fixture(TaskState::InProgress);
+        active.blocking = blocked.blocking;
+        let (moved, _) = drag(&active, TaskState::InReview, "review").unwrap();
+        assert!(moved.blocking.is_none());
     }
 }
