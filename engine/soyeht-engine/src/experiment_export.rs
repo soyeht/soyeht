@@ -107,7 +107,9 @@ impl Core {
         }
         let pane_ids = parse_pane_ids(params)?;
         if pane_ids.iter().any(|pane| {
-            self.terminal_captures.contains_key(pane) || self.agent_captures.contains_key(pane)
+            self.terminal_captures.contains_key(pane)
+                || self.agent_captures.contains_key(pane)
+                || self.capture_restore_pending(pane)
         }) {
             return Err(errors::pane_busy(
                 "Stop experiment capture before exporting its data",
