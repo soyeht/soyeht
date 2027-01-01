@@ -756,3 +756,22 @@ fn pairing_approved_in_another_window_closes_or_expires_the_shown_code() {
     );
     assert!(matches!(unrelated.phase(), Phase::Showing(_)));
 }
+
+#[test]
+fn a_device_paired_while_the_notice_loads_is_not_wiped_by_the_reply() {
+    let mut pairing = adopted(true);
+    assert_eq!(pairing.load_notice(), Some(Command::LoadNotice));
+    let devices = ["d1", "d2", "d3", "d4"].map(|id| added(id, "2030-01-01T00:00:00Z"));
+    for device in &devices[1..] {
+        let told = json!({"eventId": "11", "at": "now", "device": device});
+        assert!(pairing.notified(&EventName::DevicePaired, told).unwrap());
+    }
+    // One revoked meanwhile does not come back.
+    let gone = json!({"eventId": "12", "at": "now", "deviceId": "d4"});
+    assert!(pairing.notified(&EventName::DeviceRevoked, gone).unwrap());
+    // The list was made when only the first two were there; each is shown once.
+    pairing.apply(Event::Noticed {
+        devices: devices[..2].to_vec(),
+    });
+    assert_eq!(pairing.notice(), &devices[..3]);
+}

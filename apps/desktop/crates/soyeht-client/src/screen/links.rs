@@ -14,11 +14,11 @@ use crate::file_links::{self, Dialect, Reference};
 const SCHEMES: [&str; 2] = ["https://", "http://"];
 
 /// Characters that end an address.
-const ENDS_ADDRESS: &str = "<>\"`\\";
+const ENDS_ADDRESS: &str = "<>\"'`\\";
 
 /// Characters an address may end in only when they are part of it: `.` at the end of a sentence
 /// is not.
-const TRAILING_PUNCTUATION: &str = ".,;:!?'*";
+const TRAILING_PUNCTUATION: &str = ".,;:!?*";
 
 /// A web address or a file reference in the output, and the cells it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -127,12 +127,23 @@ fn address_length(text: &[char]) -> Option<usize> {
     while end > scheme.len() && closes_early(&text[..end]) {
         end -= 1;
     }
-    // There must be a host: something between the scheme and the first slash, query or fragment.
-    let host = text[scheme.len()..end]
+    // There must be a host and no credentials between the scheme and the first `/`, `?` or `#`.
+    let rest = &text[scheme.len()..end];
+    let authority_end = rest
         .iter()
-        .take_while(|&&character| !"/?#".contains(character))
-        .any(|character| character.is_alphanumeric());
-    host.then_some(end)
+        .position(|&character| "/?#".contains(character))
+        .unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if authority.contains(&'@') {
+        return None;
+    }
+    let host = match authority.strip_prefix(&['[']) {
+        Some(inside) => inside.split(|&character| character == ']').next()?,
+        None => authority.split(|&character| character == ':').next()?,
+    };
+    host.iter()
+        .any(|character| character.is_alphanumeric())
+        .then_some(end)
 }
 
 fn starts_with(text: &[char], prefix: &str) -> bool {
@@ -336,7 +347,36 @@ mod tests {
         assert!(address_length(&text("http://")).is_none());
         assert!(address_length(&text("https:///path")).is_none());
         assert!(address_length(&text("http://?q=1")).is_none());
+        assert!(address_length(&text("http://:8080/status")).is_none());
+        assert!(address_length(&text("https://user:secret@example.com/repo")).is_none());
+        assert!(address_length(&text("https://trusted.example@evil.example/")).is_none());
+        assert_eq!(url_in(1, 60, "http://:8080/status", 0, 10), None);
+        assert_eq!(
+            url_in(1, 60, "https://user:secret@example.com/repo", 0, 10),
+            None
+        );
         assert_eq!(address_length(&text("http://a")), Some(8));
+        assert_eq!(
+            url_in(1, 60, "http://[::1]:8080/status", 0, 10).as_deref(),
+            Some("http://[::1]:8080/status")
+        );
+    }
+
+    #[test]
+    fn single_quotes_end_an_address() {
+        let pair = "['https://a.example','https://b.example']";
+        assert_eq!(
+            url_in(1, 60, pair, 0, 5).as_deref(),
+            Some("https://a.example")
+        );
+        assert_eq!(
+            url_in(1, 60, pair, 0, 25).as_deref(),
+            Some("https://b.example")
+        );
+        assert_eq!(
+            url_in(1, 60, "'https://a.example',ok", 0, 5).as_deref(),
+            Some("https://a.example")
+        );
     }
 
     #[test]
