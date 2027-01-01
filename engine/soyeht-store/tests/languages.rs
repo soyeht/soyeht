@@ -129,3 +129,56 @@ fn migration_from_populated_v13_preserves_existing_rows_and_adds_checkpoints() {
         SCHEMA_VERSION
     );
 }
+
+#[test]
+fn closed_workspace_checkpoints_are_removed_and_excluded_from_load() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    workspace(&mut store);
+    let kept = LanguageServerCheckpoint {
+        workspace_id: "workspace-2".into(),
+        ..checkpoint(1)
+    };
+    store
+        .mutate("test", "seed", "seed", |change| {
+            change.insert_workspace(&soyeht_protocol::Workspace {
+                workspace_id: "workspace-2".into(),
+                name: "Open".into(),
+                path: "/tmp/open".into(),
+                layout: json!({}),
+            })?;
+            change.save_language_server_checkpoint(&checkpoint(1))?;
+            change.save_language_server_checkpoint(&kept)?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+    store
+        .mutate("test", "close", "close", |change| {
+            change.close_workspace("workspace-1")?;
+            Ok((json!({}), Vec::new()))
+        })
+        .unwrap();
+    assert_eq!(
+        store.language_server_checkpoints().unwrap(),
+        vec![kept.clone()]
+    );
+    let closed_rows: i64 = store
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM language_server_checkpoints WHERE workspace_id='workspace-1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(closed_rows, 0);
+    // A row left behind before this fix is still excluded on startup load.
+    store
+        .connection()
+        .execute(
+            "INSERT INTO language_server_checkpoints(workspace_id,language,payload) \
+             VALUES ('workspace-1','rust','{\"generation\":1}')",
+            [],
+        )
+        .unwrap();
+    assert_eq!(store.language_server_checkpoints().unwrap(), vec![kept]);
+}

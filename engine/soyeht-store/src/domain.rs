@@ -370,6 +370,10 @@ impl Change<'_> {
             "DELETE FROM workspace_avatars WHERE workspace_id=?1",
             [workspace_id],
         )?;
+        self.transaction.execute(
+            "DELETE FROM language_server_checkpoints WHERE workspace_id=?1",
+            [workspace_id],
+        )?;
         Ok(())
     }
 

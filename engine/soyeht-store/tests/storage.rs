@@ -152,14 +152,15 @@ fn events_are_kept_to_the_contracts_count_and_age() {
 }
 
 #[test]
-fn a_message_intent_is_forgotten_with_the_receipts_and_no_other_intent_is() {
+fn old_input_intents_are_forgotten_with_the_receipts() {
     let directory = Profile::new();
     let mut store = Store::open(&directory.0).unwrap();
     let now = chrono::Utc::now().timestamp();
     for (operation, created) in [
         ("say-old", now - 90_000),
         ("say-new", now),
-        ("input-old", 0),
+        ("input-old", now - 90_000),
+        ("input-new", now),
     ] {
         store
             .connection()
@@ -174,7 +175,8 @@ fn a_message_intent_is_forgotten_with_the_receipts_and_no_other_intent_is() {
     let kept = |operation| store.input_intent_operation_pending(operation).unwrap();
     assert!(!kept("say-old"));
     assert!(kept("say-new"));
-    assert!(kept("input-old"));
+    assert!(!kept("input-old"));
+    assert!(kept("input-new"));
 }
 
 #[test]

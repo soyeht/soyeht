@@ -14,7 +14,9 @@ pub struct LanguageServerCheckpoint {
 impl Store {
     pub fn language_server_checkpoints(&self) -> Result<Vec<LanguageServerCheckpoint>> {
         let mut statement = self.connection.prepare(
-            "SELECT workspace_id,language,payload FROM language_server_checkpoints ORDER BY workspace_id,language",
+            "SELECT l.workspace_id,l.language,l.payload FROM language_server_checkpoints l \
+             JOIN workspaces w ON w.id=l.workspace_id WHERE w.closed=0 \
+             ORDER BY l.workspace_id,l.language",
         )?;
         statement
             .query_map([], |row| {

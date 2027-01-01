@@ -491,3 +491,40 @@ fn migration_from_populated_v17_preserves_permissions_and_adds_operation_identit
     );
     assert_eq!(store.open_web_permissions().unwrap().len(), 1);
 }
+
+#[test]
+fn answered_web_permissions_are_pruned_after_a_day() {
+    let profile = Profile::new();
+    let mut store = profile.store();
+    seed_workspace(&mut store);
+    seed_task(&store);
+    commit(&mut store, "pane", |change| change.insert_pane(&web_pane()));
+    commit(&mut store, "perms", |change| {
+        for (id, exp) in [("old", 1_000), ("fresh", 1_000), ("open", 0)] {
+            let mut req = permission(id);
+            let domain = format!("{id}.example.test");
+            req.domain = domain.clone();
+            req.public.domain = Some(domain);
+            req.public.prompt_id = format!("web-op-{id}");
+            req.expires_ms = exp;
+            change.save_web_permission_request(&req)?;
+        }
+        for id in ["old", "fresh"] {
+            assert!(change.answer_web_permission(id, &answer(id, DecisionBy::Mac))?);
+        }
+        Ok(())
+    });
+    store
+        .connection()
+        .execute(
+            "UPDATE web_permission_requests SET expires_ms=0 WHERE request_id='old'",
+            [],
+        )
+        .unwrap();
+    store.prune().unwrap();
+    let kept = |id| store.web_permission_request(id).unwrap().is_some();
+    assert_eq!(
+        [kept("old"), kept("fresh"), kept("open")],
+        [false, true, true]
+    );
+}

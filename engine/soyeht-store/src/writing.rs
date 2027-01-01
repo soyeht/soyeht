@@ -199,6 +199,14 @@ impl Change<'_> {
     }
 }
 
+pub(crate) fn prune_create_intents(connection: &rusqlite::Connection, now_ms: i64) -> Result<()> {
+    connection.execute(
+        "DELETE FROM writing_create_intents WHERE created_ms<?1",
+        [now_ms.saturating_sub(86_400_000)],
+    )?;
+    Ok(())
+}
+
 fn create_intent_from(
     connection: &rusqlite::Connection,
     scope: &str,
