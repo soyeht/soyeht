@@ -21,7 +21,7 @@ use crate::{
     editor::{EditorFile, Editors, at_least},
 };
 use soyeht_protocol::{
-    ScreenplayElementKind, WritingDocument, WritingSection, WritingSectionEntry,
+    ScreenplayElementKind, WritingDocument, WritingKind, WritingSection, WritingSectionEntry,
     WritingSectionListResult, WritingSlide, WritingStructureResult,
 };
 use std::{
@@ -45,6 +45,8 @@ pub struct Document {
     kinds: screenplay::LineKinds,
     /// The slides of a presentation, as the engine last split them.
     slides: Vec<WritingSlide>,
+    /// The document has more elements, scenes or slides than the engine reads.
+    past_limits: bool,
 }
 
 impl Document {
@@ -57,7 +59,19 @@ impl Document {
             scenes: None,
             kinds: screenplay::LineKinds::default(),
             slides: Vec::new(),
+            past_limits: false,
         }
+    }
+
+    /// Why the document's structure cannot be shown, when it is past the engine's limits.
+    pub fn past_limits_notice(&self) -> Option<String> {
+        (self.past_limits && self.doc.kind != WritingKind::Text)
+            .then(|| rules::past_limits(&self.doc.kind, self.counted.is_some()))
+    }
+
+    /// Whether the document was already past limits before any structure was loaded.
+    pub fn blocks_body(&self) -> bool {
+        self.past_limits && self.counted.is_none() && self.doc.kind != WritingKind::Text
     }
 
     /// The words the engine last counted in the document.
@@ -148,12 +162,34 @@ impl Writings {
         let workspace_id = doc.file.workspace_id.clone();
         let file_id = doc.file.file_id.clone();
         match self.documents.get_mut(&file_id) {
-            Some(known) => known.doc = doc,
+            Some(known) => {
+                let before = std::mem::replace(&mut known.doc, doc);
+                let (file, sidecar) = (before.file.revision, before.sidecar_revision);
+                // An answer that was on its way while the document changed is the older of the two.
+                if at_least(&file, &known.doc.file.revision) {
+                    known.doc.file.revision = file;
+                }
+                if at_least(&sidecar, &known.doc.sidecar_revision) {
+                    known.doc.sidecar_revision = sidecar;
+                }
+            }
             None => {
                 self.documents.insert(file_id, Document::new(doc));
             }
         }
-        self.list_of(&workspace_id, &section).creating = false;
+        self.clear_creating(&workspace_id, &section);
+    }
+
+    /// Clears a section's in-flight creation flag without creating a list entry.
+    pub(crate) fn clear_creating(&mut self, workspace_id: &str, section: &WritingSection) {
+        let name = rules::name(section);
+        if let Some((_, list)) = self
+            .sections
+            .iter_mut()
+            .find(|((workspace, key), _)| workspace == workspace_id && *key == name)
+        {
+            list.creating = false;
+        }
     }
 
     /// A pane closed with its document.
@@ -297,6 +333,7 @@ impl Writings {
             structure.document.file.revision.clone(),
             structure.document.sidecar_revision.clone(),
         ));
+        document.past_limits = false;
         document.settled = settled;
         if settled || document.slides.is_empty() {
             document.slides = structure.slides;
@@ -378,9 +415,15 @@ impl Writings {
                 workspace_id,
                 section,
             } => self.list_of(workspace_id, section).creating = false,
-            Failure::Structure { file_id } => {
+            Failure::Structure {
+                file_id,
+                past_limits,
+            } => {
                 if let Some(document) = self.documents.get_mut(file_id) {
-                    if document.counted.is_none() {
+                    if *past_limits {
+                        document.past_limits = true;
+                        document.count.answered();
+                    } else if document.counted.is_none() {
                         document.count.retry();
                     } else {
                         document.count.answered();
@@ -409,8 +452,14 @@ impl Writings {
                 continue;
             };
             let revision = &file.doc.revision;
-            // A pane that shows an edit the engine would not have, or that is paused, is not counted.
-            if !file.takes_keys() {
+            // A pane that shows an edit the engine would not have, or that is paused, or whose
+            // page has not caught up to the file's revision yet, is not counted.
+            if !file.takes_keys()
+                || file
+                    .page
+                    .as_ref()
+                    .is_none_or(|page| page.revision != *revision)
+            {
                 continue;
             }
             let sidecar = &document.doc.sidecar_revision;

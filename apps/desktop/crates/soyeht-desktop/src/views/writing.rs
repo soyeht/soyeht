@@ -11,7 +11,7 @@ use super::{
     menus,
     pane::{Action, notice_body},
     prelude::*,
-    ui::{header_bar, hint, pressable},
+    ui::{header_bar, hint, pressable, state_word},
 };
 use crate::{
     neo,
@@ -95,13 +95,7 @@ impl Workbench {
             .truncate()
             .child(SharedString::from(name));
         titled_bar(palette, mark, title)
-            .children(count.map(|count| {
-                div()
-                    .flex_none()
-                    .text_size(px(type_scale::SMALL))
-                    .text_color(rgb(palette.secondary))
-                    .child(format!("\u{b7} {count}"))
-            }))
+            .children(count.map(|count| state_word(palette.secondary, format!("\u{b7} {count}"))))
             .child(spacer())
             .child(self.file_state_word(&pane.pane_id, palette))
             .children(buttons)
@@ -132,20 +126,35 @@ impl Workbench {
             .editors
             .file_of_pane(&pane_id)
             .and_then(EditorFile::why_not_editable);
-        let content = match (disk_view(self, cx, &pane_id), unfit) {
-            (Some(disk), _) => disk,
-            (None, None) if self.writing_kind(&pane_id) == Some(WritingKind::Presentation) => {
+        let past_limits = self.state.writings.of_pane(&pane_id).and_then(|document| {
+            document
+                .past_limits_notice()
+                .map(|text| (text, document.blocks_body()))
+        });
+        let content = match (disk_view(self, cx, &pane_id), unfit, &past_limits) {
+            (Some(disk), _, _) => disk,
+            (None, Some(reason), _) => notice_body(palette, reason),
+            (None, None, Some((reason, true))) => notice_body(palette, reason),
+            (None, None, _) if self.writing_kind(&pane_id) == Some(WritingKind::Presentation) => {
                 self.presentation_content((palette, &pane_id), cx)
             }
-            (None, None) => self.writing_text(cx, &pane_id, palette),
-            (None, Some(reason)) => notice_body(palette, reason),
+            (None, None, _) => self.writing_text(cx, &pane_id, palette),
         };
+        let limits_footnote = past_limits
+            .filter(|(_, blocks)| !blocks)
+            .map(|(text, _)| text);
         column()
             .flex_1()
             .min_h_0()
             .children(conflict_banner(self, (palette, &pane_id), cx))
             .children(save_failure.map(|text| save_failure_banner(text, &pane_id, palette, cx)))
             .child(content)
+            .children(limits_footnote.map(|text| {
+                state_word(palette.secondary, text)
+                    .debug_selector(|| "writing-limits-footnote".into())
+                    .px(px(space::X8))
+                    .py(px(space::X6))
+            }))
             .children(paused.map(|paused| paused_banner(paused, &pane_id, palette, cx)))
             .into_any_element()
     }

@@ -227,3 +227,46 @@ fn screenplay_undo_after_advance_leaves_collapsed_caret_and_appends_next_letter(
         end_of_ana
     );
 }
+
+#[test]
+fn structure_before_page_does_not_misalign_screenplay_kinds() {
+    let mut state = screenplay();
+    // Remote edit inserts two lines at the top, moving file revision to 2 before page arrives.
+    state.apply(Event::Writing(WritingEvent::Formatted(
+        serde_json::from_value(file(2, 6, false)).unwrap(),
+    )));
+    let rev2_elements = json!([
+        element(0, "action"),
+        element(2, "scene_heading"),
+        element(4, "character"),
+        element(5, "dialogue")
+    ]);
+    // Structure for rev 2 arrives while page still holds rev 1's text.
+    state.apply(structure_of(2, 5, json!([]), rev2_elements.clone()));
+    let rev2 = ["Opening.", "", "INT. ROOM - DAY", "", "ANA", "Hello."];
+    state.apply(page(2, &rev2));
+    state.writing_page_to_load("p1", &SCRIPT.join("\n"));
+    // Existing lines shifted once onto their new positions instead of double-shifting.
+    assert_eq!(
+        state.writings.kind_at("p1", 2),
+        Some(ScreenplayElementKind::SceneHeading)
+    );
+    assert_eq!(
+        state.writings.kind_at("p1", 4),
+        Some(ScreenplayElementKind::Character)
+    );
+    assert_eq!(
+        state.writings.kind_at("p1", 5),
+        Some(ScreenplayElementKind::Dialogue)
+    );
+    // Because rev 2 was not settled, structure is fetched again once rev 2's page is loaded.
+    let now = Instant::now();
+    assert!(state.writing_tick(now).is_empty());
+    let later = now + state.writings.until_next_count(now).unwrap();
+    assert_eq!(counts(&state.writing_tick(later)), ["2"]);
+    state.apply(structure_of(2, 5, json!([]), rev2_elements));
+    assert_eq!(
+        state.writings.kind_at("p1", 0),
+        Some(ScreenplayElementKind::Action)
+    );
+}

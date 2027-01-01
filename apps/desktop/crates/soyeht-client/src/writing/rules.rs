@@ -5,7 +5,10 @@
 //! Mac passes too (`WritingVectorTests`).
 
 pub use crate::pane_close::Closing;
-use soyeht_protocol::{WritingFormatKind, WritingKind, WritingSection, WritingSectionEntry};
+use soyeht_protocol::{
+    WritingFormatKind, WritingKind, WritingSection, WritingSectionEntry,
+    limits::{WRITING_ELEMENTS, WRITING_SCENES, WRITING_SLIDES},
+};
 
 /// The name of a section on the wire, which is also how it is told apart in a list.
 pub fn name(section: &WritingSection) -> &'static str {
@@ -244,6 +247,37 @@ impl SelectionAction {
     }
 }
 
+/// Formats a count with US thousands separators, matching `WritingDisplayText.number`.
+fn format_number(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// What a pane says in place of a document whose structure is past what the engine reads, or
+/// under one that passed it while it was open, matching `WritingDisplayText.pastLimits`.
+pub fn past_limits(kind: &WritingKind, is_open: bool) -> String {
+    let fate = if is_open { "to open again" } else { "to show" };
+    match kind {
+        WritingKind::Screenplay => format!(
+            "This screenplay is too long {fate}. It can have {} elements and {} scenes.",
+            format_number(WRITING_ELEMENTS),
+            format_number(WRITING_SCENES),
+        ),
+        WritingKind::Presentation => format!(
+            "This presentation is too long {fate}. It can have {} slides.",
+            format_number(WRITING_SLIDES),
+        ),
+        WritingKind::Text => format!("This document is too long {fate}."),
+    }
+}
+
 /// The buttons over a selected part of a text; none without a selection.
 pub fn selection_actions(has_selection: bool) -> &'static [SelectionAction] {
     const ALL: [SelectionAction; 7] = [
@@ -433,5 +467,21 @@ mod tests {
             selection_actions(false).len(),
             toolbar["withoutSelection"].as_array().unwrap().len()
         );
+    }
+
+    #[test]
+    fn past_limits_matches_mac_wording() {
+        let script = past_limits(&WritingKind::Screenplay, false);
+        assert!(script.starts_with("This screenplay is too long to show. It can have "));
+        assert!(script.contains(" elements and ") && script.ends_with(" scenes."));
+        let deck = past_limits(&WritingKind::Presentation, true);
+        assert!(deck.starts_with("This presentation is too long to open again. It can have "));
+        assert!(deck.ends_with(" slides."));
+        assert_eq!(
+            past_limits(&WritingKind::Text, false),
+            "This document is too long to show."
+        );
+        assert_eq!(format_number(500), "500");
+        assert_eq!(format_number(10_000), "10,000");
     }
 }
