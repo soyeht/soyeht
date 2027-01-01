@@ -92,6 +92,7 @@ struct PhoneWritingTextEditor: UIViewRepresentable {
         }
       }
       rendering = true
+      textView.backgroundColor = UIColor(PhonePalette.face)
       textView.attributedText = attributed
       textView.selectedRange = clamped
       textView.typingAttributes = attributes()

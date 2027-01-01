@@ -37,7 +37,7 @@ struct PhoneHome: View {
         if prompt != nil { showingSettings = true }
       }
       .onChange(of: model.client != nil) { _, paired in
-        if paired { uri = "" }
+        if paired { uri = "" } else { showingSettings = false }
       }
       .sheet(isPresented: $showingSettings) {
         if let client = model.client {
