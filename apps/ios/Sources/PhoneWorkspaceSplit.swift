@@ -108,7 +108,11 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
       showRequestedPane()
     }
     .environment(\.phoneDismissCoversTick, dismissCoversTick)
-    .focusedSceneValue(\.phonePaneNavigation, navigation(order, sections: sections))
+    .focusedSceneValue(
+      \.phonePaneNavigation,
+      client.connected && !homeSheetOpen && !hasBlockingSheet
+        ? navigation(order, sections: sections) : nil
+    )
     .phoneWorkspaceActions(
       client: client,
       selectedWorkspaceId: selectedWorkspaceId,
@@ -279,7 +283,9 @@ struct PhoneWorkspaceSplit<Status: View, Options: View>: View {
   {
     PhonePaneNavigation(
       workspaceNames: sections.map(\.workspace.name),
-      step: { offset in selection = order.step(from: selection, by: offset) },
+      step: { offset in
+        if let pane = order.step(from: selection, by: offset) { selection = pane }
+      },
       showWorkspace: { index in
         guard sections.indices.contains(index) else { return }
         let left = client.paneToReturnTo(in: sections[index].workspace.workspaceId)?.paneId

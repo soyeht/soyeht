@@ -33,6 +33,7 @@ struct PhoneNewPaneSheet: View {
   /// The workspace the pane is for; its folder is where it starts. Nil starts from the
   /// most recent workspace.
   let workspaceId: String?
+  var directory: String? = nil
   let created: (String) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var form = NewPaneForm()
@@ -220,7 +221,8 @@ struct PhoneNewPaneSheet: View {
     form.keepOrChooseHarness(in: client.harnesses, preferredId: client.preferredHarnessId)
     guard form.directory.isEmpty else { return }
     form.directory =
-      client.workspaces.first { $0.workspaceId == workspaceId }?.path
+      directory.flatMap { $0.isEmpty ? nil : $0 }
+      ?? client.workspaces.first { $0.workspaceId == workspaceId }?.path
       ?? WorkspaceFolderPolicy.recent(workspaces: client.workspaces, panes: client.panes)
       .first?.path ?? ""
   }

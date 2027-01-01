@@ -6,7 +6,7 @@ import SwiftUI
 /// opens the sheet, question or name field the action needs; `phoneWorkspaceActions` carries
 /// it out.
 enum PhoneWorkspaceAction: Hashable, Identifiable {
-  case newPane(workspaceId: String?)
+  case newPane(workspaceId: String?, directory: String? = nil)
   case newWorkspace
   case renameWorkspace(String)
   case avatar(workspaceId: String)
@@ -44,13 +44,16 @@ private struct PhoneWorkspaceActions: ViewModifier {
     content
       .sheet(item: sheet) { item in
         switch item {
-        case .newPane(let workspaceId):
-          PhoneNewPaneSheet(client: client, workspaceId: workspaceId ?? selectedWorkspaceId) {
+        case .newPane(let workspaceId, let directory):
+          PhoneNewPaneSheet(
+            client: client, workspaceId: workspaceId ?? selectedWorkspaceId,
+            directory: directory
+          ) {
             requestedPaneId = $0
           }
         case .newWorkspace:
           PhoneNewWorkspaceSheet(client: client) { workspace in
-            action = .newPane(workspaceId: workspace.workspaceId)
+            action = .newPane(workspaceId: workspace.workspaceId, directory: workspace.path)
           }
         case .avatar(let workspaceId):
           PhoneAvatarSettingsSheet(client: client, workspaceId: workspaceId) { action = nil }
