@@ -238,7 +238,7 @@ pub(super) fn serve(
     version: u32,
     engine_generation: u64,
 ) -> Result<()> {
-    let watchers = {
+    let (watchers, watch, writer) = {
         let state = lock(shared, "state")?;
         if let Some((kind, message)) = hello_refusal(&state, version, engine_generation) {
             return refuse(stream, kind, message);
@@ -251,11 +251,12 @@ pub(super) fn serve(
             );
         }
         send(stream, &welcome(&state))?;
-        Arc::clone(&state.watchers)
+        stream.set_read_timeout(None)?;
+        stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
+        let watchers = Arc::clone(&state.watchers);
+        let (watch, writer) = start_watch(&watchers, stream.try_clone()?, || stream.try_clone())?;
+        (watchers, watch, writer)
     };
-    stream.set_read_timeout(None)?;
-    stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
-    let (watch, writer) = start_watch(&watchers, stream.try_clone()?, || stream.try_clone())?;
     let result = answer_requests(stream, shared, &watch);
     watch.stop();
     // The caller half-closes the connection next, which must not cut the frame being written. The

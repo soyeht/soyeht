@@ -125,6 +125,7 @@ impl Core {
                 self.agents.track(stored.pane.pane_id.clone(), state);
             }
             if stored.pane.mode == soyeht_protocol::PaneMode::Terminal
+                && !stored.closed
                 && let Some(value) = self
                     .store
                     .pane_launch::<Value>(&stored.pane.pane_id)
@@ -160,9 +161,8 @@ impl Core {
         crate::terminal_harness::sweep_logs(
             directory,
             self.terminal_harnesses
-                .iter()
-                .filter(|(id, _)| self.panes.get(*id).is_some_and(|pane| !pane.stored.closed))
-                .filter_map(|(_, session)| session.own_file()),
+                .values()
+                .filter_map(|session| session.own_file()),
         );
         Ok(())
     }
