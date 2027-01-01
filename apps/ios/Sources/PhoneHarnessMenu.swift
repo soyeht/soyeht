@@ -20,6 +20,9 @@ struct PhoneHarnessMenu: View {
 
   var body: some View {
     if let current {
+      let targetPresented = Binding(get: { target != nil }, set: { if !$0 { target = nil } })
+      let switchPresented = Binding(
+        get: { accountSwitch != nil }, set: { if !$0 { accountSwitch = nil } })
       Menu {
         menuContent(current: current)
       } label: {
@@ -38,7 +41,7 @@ struct PhoneHarnessMenu: View {
       }
       .confirmationDialog(
         HarnessSwitchModel.actionLabel(for: target) + "?",
-        isPresented: Binding(get: { target != nil }, set: { if !$0 { target = nil } }),
+        isPresented: targetPresented,
         titleVisibility: .visible, presenting: target
       ) { item in
         Button(HarnessSwitchModel.actionLabel(for: item)) { switchHarness(to: item) }
@@ -47,10 +50,10 @@ struct PhoneHarnessMenu: View {
       } message: { _ in
         Text(HarnessSwitchModel.handoverExplanation)
       }
+      .closesWhenItsSubjectChanges(client: client, paneId: paneId, isPresented: targetPresented)
       .confirmationDialog(
         AgentAccountActions.switchTitle + "?",
-        isPresented: Binding(
-          get: { accountSwitch != nil }, set: { if !$0 { accountSwitch = nil } }),
+        isPresented: switchPresented,
         titleVisibility: .visible, presenting: accountSwitch
       ) { item in
         Button(item.title) { client.run(item, paneId: paneId) }
@@ -59,6 +62,7 @@ struct PhoneHarnessMenu: View {
       } message: { _ in
         Text(AgentAccountActions.explanation)
       }
+      .closesWhenItsSubjectChanges(client: client, paneId: paneId, isPresented: switchPresented)
       .asksBeforeSigningOut($asked, client: client, paneId: paneId)
       .alert(
         "Could not switch agent",
@@ -155,6 +159,7 @@ struct PhoneHarnessMenu: View {
 
   private func switchHarness(to item: HarnessInfo) {
     target = nil
+    guard client.canSwitchAgentHarness(paneId, to: item.id) else { return }
     Task {
       await submission.submit(item) {
         await client.requestAgentHarnessSwitch(paneId, to: item)

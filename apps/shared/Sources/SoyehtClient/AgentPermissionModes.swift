@@ -80,19 +80,24 @@ extension EngineClient {
     pane(paneId)?.agent.flatMap(AgentPermissionModes.init(agent:))
   }
 
+  /// Whether `paneId`'s configuration menus and header chip accept a change right now.
+  public func canConfigureAgent(_ paneId: String) -> Bool {
+    AgentComposerControls.isConfigurable(
+      connected: connected, operation: pane(paneId)?.agent?.operation,
+      switching: HarnessSwitchModel.isSwitching(agentPanes[paneId]?.harnessSwitch))
+  }
+
   /// The one path every surface uses to change a pane's mode: a native
   /// configuration change the harness must confirm.
   public func setPermissionMode(_ paneId: String, to mode: String) {
-    guard let modes = permissionModes(paneId: paneId), modes.canSelect(mode) else { return }
+    guard canConfigureAgent(paneId), let modes = permissionModes(paneId: paneId),
+      modes.canSelect(mode)
+    else { return }
     setAgentConfig(paneId, configId: modes.configId, value: .v0(mode))
   }
 
   public func cyclePermissionMode(_ paneId: String) {
-    guard
-      AgentComposerControls.isConfigurable(
-        connected: connected, operation: pane(paneId)?.agent?.operation,
-        switching: HarnessSwitchModel.isSwitching(agentPanes[paneId]?.harnessSwitch)),
-      let next = permissionModes(paneId: paneId)?.nextInCycle
+    guard canConfigureAgent(paneId), let next = permissionModes(paneId: paneId)?.nextInCycle
     else { return }
     setPermissionMode(paneId, to: next.id)
   }
@@ -112,6 +117,8 @@ extension EngineClient {
           .encoded(
             SettingsGetParams(key: Setting.harnessDefaultModeKey(harness.id)))
         ).decoded(SettingsGetResult.self)
+        // A change told while the answer was on its way is newer than the answer.
+        guard !self.harnessDefaultModes.keys.contains(harness.id) else { continue }
         self.recordDefaultPermissionMode(result.value, harness: harness.id)
       }
     }

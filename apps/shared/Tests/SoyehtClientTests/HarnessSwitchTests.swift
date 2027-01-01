@@ -279,3 +279,40 @@ private func switchHarness(id: String, name: String, state: HarnessSetupState) -
   #expect(outcome == .switched(toHarness: "codex"))
   #expect(client.problem == nil)
 }
+
+@MainActor @Test func switchGuardRejectsCurrentHarnessAndBusyPanes() {
+  let client = EngineClient(socket: "/tmp/sn-switch-guard/engine.sock")
+  client.connected = true
+  let paneId = "pane-switch-guard"
+  client.upsertPane(
+    Pane(
+      paneId: paneId, workspaceId: "w", name: "Alpha", cwd: "/tmp", mode: .agent,
+      state: .idle, source: .protocol, confidence: 1, phrase: "", generation: 1,
+      cols: 80, rows: 24, record: true, agent: agentSession(operation: nil)))
+  #expect(client.canSwitchAgentHarness(paneId, to: "codex"))
+  #expect(!client.canSwitchAgentHarness(paneId, to: "claude"))
+  client.agentPanes[paneId] = AgentPaneView()
+  client.agentPanes[paneId]?.harnessSwitch = AgentHarnessSwitchView(
+    fromHarness: "claude", toHarness: "codex", phase: .switching)
+  #expect(!client.canSwitchAgentHarness(paneId, to: "codex"))
+}
+
+@Test func switchDropsModelAndEffortRemovedByCatalogueRefresh() {
+  let catalogue = AgentCatalogue(
+    models: [ModelInfo(id: "m1", name: "Model 1")], options: [])
+  let effort = ConfigOption(
+    id: "effort", name: "Effort", category: "thought_level", type: .select,
+    currentValue: .v0("high"), options: [ConfigChoice(value: "high", name: "High")])
+  let kept = HarnessSwitchModel.validatedOptions(
+    model: "m1", effort: "high", catalogue: catalogue, effortOption: effort)
+  #expect(kept.model == "m1")
+  #expect(kept.effort == "high")
+  let stale = HarnessSwitchModel.validatedOptions(
+    model: "m-old", effort: "xhigh", catalogue: catalogue, effortOption: effort)
+  #expect(stale.model == nil)
+  #expect(stale.effort == nil)
+  let unloaded = HarnessSwitchModel.validatedOptions(
+    model: "m1", effort: "high", catalogue: nil, effortOption: nil)
+  #expect(unloaded.model == "m1")
+  #expect(unloaded.effort == "high")
+}
