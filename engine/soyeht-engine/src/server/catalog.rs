@@ -12,12 +12,15 @@ use serde_json::Value;
 use soyeht_platform::log;
 use soyeht_protocol::{ModelListParams, method};
 use std::{
-    collections::{BTreeSet, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
-use tokio::sync::mpsc;
+use tokio::{
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc},
+    task::JoinSet,
+};
 
 pub(crate) const CATALOG_QUEUE_CAPACITY: usize = 128;
 
@@ -39,14 +42,16 @@ pub(crate) struct CatalogJob {
 /// A list by its method and the harness it is of.
 type Scan = (String, Option<String>);
 
-#[derive(Default)]
+#[derive(Clone)]
 struct InFlight {
     active: Arc<Mutex<Vec<Scan>>>,
+    slots: Arc<Semaphore>,
 }
 
 struct FlightGuard {
     active: Arc<Mutex<Vec<Scan>>>,
     key: Scan,
+    _slot: OwnedSemaphorePermit,
 }
 
 /// What a request reads: its other parameters only choose what is shown of it.
@@ -60,20 +65,30 @@ fn scan_of(method: &str, params: &Value) -> Result<Scan> {
 }
 
 impl InFlight {
-    fn acquire(&self, key: Scan) -> Result<FlightGuard> {
+    fn new() -> Self {
+        Self {
+            active: Arc::default(),
+            slots: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
+        }
+    }
+
+    /// A place to read `key`, free by `deadline` at the latest.
+    async fn acquire(&self, key: Scan, deadline: Instant) -> Result<FlightGuard> {
+        let slot = Arc::clone(&self.slots).acquire_owned();
+        let Ok(Ok(slot)) = tokio::time::timeout_at(deadline.into(), slot).await else {
+            return Err(errors::slow_consumer("Catalogue workers are busy; retry"));
+        };
         let mut active = self.active.lock().unwrap_or_else(PoisonError::into_inner);
         if active.contains(&key) {
             return Err(errors::slow_consumer(
                 "Catalogue refresh is already in progress; retry",
             ));
         }
-        if active.len() >= MAX_IN_FLIGHT {
-            return Err(errors::slow_consumer("Catalogue workers are busy; retry"));
-        }
         active.push(key.clone());
         Ok(FlightGuard {
             active: Arc::clone(&self.active),
             key,
+            _slot: slot,
         })
     }
 }
@@ -104,8 +119,9 @@ pub(super) fn coalesce_catalog_jobs(
     recipients
 }
 
-/// Catalog requests share one worker across all connections. Identical requests
-/// waiting behind the active scan receive its result instead of starting more scans.
+/// Catalog requests share one worker across all connections. Lists of different harnesses are read
+/// at the same time, one scan of each. Identical requests waiting behind the active scan receive its
+/// result instead of starting more scans.
 pub(super) async fn catalog_worker(core: Shared, rx: mpsc::Receiver<CatalogJob>) {
     let prepare = Arc::new(
         |directory: PathBuf, method: &str, params: &Value, harnesses: BTreeSet<String>| {
@@ -118,59 +134,92 @@ pub(super) async fn catalog_worker(core: Shared, rx: mpsc::Receiver<CatalogJob>)
 type PrepareFn =
     dyn Fn(PathBuf, &str, &Value, BTreeSet<String>) -> Result<PreparedCatalog> + Send + Sync;
 
+fn answer(recipients: Vec<CatalogJob>, result: Result<Value>) {
+    let (status, kind) = match &result {
+        Ok(_) => ("reply", None),
+        Err(error) => ("error", Some(errors::kind(error))),
+    };
+    let (value, wire_error) = match result {
+        Ok(value) => (Some(value), None),
+        Err(error) => (None, Some(errors::wire(error))),
+    };
+    for recipient in recipients {
+        recipient.operation.finish_status(status, kind.as_ref());
+        if recipient.outbox.is_closed() {
+            continue;
+        }
+        let frame = match (&value, &wire_error) {
+            (Some(value), _) => {
+                model::response(&recipient.method, recipient.request_id, value.clone())
+            }
+            (_, Some(error)) => model::failure(recipient.request_id, error.clone()),
+            _ => continue,
+        };
+        if let Ok(frame) = frame {
+            // A refused send already closed that outbox with its own reason.
+            recipient.outbox.send(frame);
+        }
+    }
+}
+
 pub(super) async fn catalog_worker_with(
     core: Shared,
     mut rx: mpsc::Receiver<CatalogJob>,
     timeout: Duration,
     prepare: Arc<PrepareFn>,
 ) {
-    let in_flight = InFlight::default();
-    let mut pending = VecDeque::new();
-    loop {
-        let job = match pending.pop_front() {
-            Some(job) => job,
-            None => match rx.recv().await {
-                Some(job) => job,
-                None => break,
-            },
-        };
-        let result = catalog_result(
-            Arc::clone(&core),
-            &job.method,
-            &job.params,
-            timeout,
-            &in_flight,
-            &prepare,
-        )
-        .await;
-        while let Ok(waiting) = rx.try_recv() {
-            pending.push_back(waiting);
+    let in_flight = InFlight::new();
+    let read = |scan: Scan, job: CatalogJob| {
+        let (method, params) = (job.method.clone(), job.params.clone());
+        let (core, in_flight, prepare) =
+            (Arc::clone(&core), in_flight.clone(), Arc::clone(&prepare));
+        let reading = tokio::spawn(async move {
+            catalog_result(core, &method, &params, timeout, &in_flight, &prepare).await
+        });
+        async move {
+            let result = reading.await;
+            (
+                scan,
+                job,
+                result.unwrap_or_else(|error| Err(Error::Join(error))),
+            )
         }
-        let recipients = coalesce_catalog_jobs(job, &mut pending);
-        let (status, kind) = match &result {
-            Ok(_) => ("reply", None),
-            Err(error) => ("error", Some(errors::kind(error))),
-        };
-        let (value, wire_error) = match result {
-            Ok(value) => (Some(value), None),
-            Err(error) => (None, Some(errors::wire(error))),
-        };
-        for recipient in recipients {
-            recipient.operation.finish_status(status, kind.as_ref());
-            if recipient.outbox.is_closed() {
-                continue;
-            }
-            let frame = match (&value, &wire_error) {
-                (Some(value), _) => {
-                    model::response(&recipient.method, recipient.request_id, value.clone())
+    };
+    // What waits behind each scan that runs.
+    let mut waiting: HashMap<Scan, VecDeque<CatalogJob>> = HashMap::new();
+    let mut scans = JoinSet::new();
+    let mut open = true;
+    // Requests read and not answered yet: past the capacity the rest waits in `rx`, which refuses more.
+    let mut held = 0;
+    loop {
+        tokio::select! {
+            received = rx.recv(), if open && held < CATALOG_QUEUE_CAPACITY => match received {
+                Some(job) => match scan_of(&job.method, &job.params) {
+                    Ok(scan) => {
+                        held += 1;
+                        match waiting.get_mut(&scan) {
+                        Some(behind) => behind.push_back(job),
+                        None => {
+                            waiting.insert(scan.clone(), VecDeque::new());
+                            scans.spawn(read(scan, job));
+                        }
+                    }
+                    }
+                    Err(error) => answer(vec![job], Err(error)),
+                },
+                None => open = false,
+            },
+            Some(Ok((scan, job, result))) = scans.join_next() => {
+                let mut behind = waiting.remove(&scan).unwrap_or_default();
+                let recipients = coalesce_catalog_jobs(job, &mut behind);
+                held -= recipients.len();
+                answer(recipients, result);
+                if let Some(next) = behind.pop_front() {
+                    waiting.insert(scan.clone(), behind);
+                    scans.spawn(read(scan, next));
                 }
-                (_, Some(error)) => model::failure(recipient.request_id, error.clone()),
-                _ => continue,
-            };
-            if let Ok(frame) = frame {
-                // A refused send already closed that outbox with its own reason.
-                recipient.outbox.send(frame);
             }
+            else => break,
         }
     }
 }
@@ -187,6 +236,9 @@ async fn catalog_result(
     // A custom-harness mutation may land while the filesystem scan runs. Retry
     // against the newer catalogue rather than publishing that stale snapshot.
     for _ in 0..3 {
+        let guard = in_flight
+            .acquire(scan_of(method, params)?, deadline)
+            .await?;
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .ok_or_else(|| errors::internal("Catalogue refresh timed out"))?;
@@ -196,7 +248,6 @@ async fn catalog_result(
                 Ok((state.directory.clone(), ids, state.agents.catalog_epoch()))
             })
             .await?;
-        let guard = in_flight.acquire(scan_of(method, params)?)?;
         let worker_method = method.to_owned();
         let worker_params = params.clone();
         let prepare = Arc::clone(prepare);
