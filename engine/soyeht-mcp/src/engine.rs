@@ -262,6 +262,13 @@ fn reply_timeout(method: &str) -> Duration {
         Duration::from_millis(limits::WEB_WAIT_TIMEOUT_MS as u64) + REPLY_TIMEOUT
     } else if matches!(method, method::AGENT_LIST | method::AGENT_MESSAGE) {
         TERMINALS_READ_TIMEOUT
+    } else if method == method::AGENT_PANE_OPEN {
+        HARNESS_TIMEOUT + REPLY_TIMEOUT
+    } else if matches!(
+        method,
+        method::TASK_DISPATCH | method::TASK_CREATE | method::TASK_REQUEST_REVIEW
+    ) {
+        HARNESS_TIMEOUT + WORKTREE_TIMEOUT + REPLY_TIMEOUT
     } else {
         REPLY_TIMEOUT
     }
@@ -270,6 +277,11 @@ fn reply_timeout(method: &str) -> Duration {
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// More than the engine gives the read of who asks (5 s) and that of the terminals (20 s) together.
 const TERMINALS_READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// What the engine gives a harness to be found and read (`PREPARE_TIMEOUT`).
+const HARNESS_TIMEOUT: Duration = Duration::from_secs(30);
+/// What the engine gives git to make or read a task's working copy (`WORKTREE_TIMEOUT`,
+/// `REVIEW_INSPECTION_TIMEOUT`).
+const WORKTREE_TIMEOUT: Duration = Duration::from_secs(300);
 /// The waits between two dials of a lost engine, some twelve seconds in all: an engine that starts
 /// again as its new version (ADR 0130) may first copy and migrate its database.
 const RECONNECT_DELAYS_MS: [u64; 10] = [100, 200, 400, 800, 1000, 2000, 2000, 2000, 2000, 2000];
@@ -342,6 +354,18 @@ mod tests {
     fn a_message_is_waited_for_as_long_as_the_engine_reads_the_terminals() {
         for method in [method::AGENT_LIST, method::AGENT_MESSAGE] {
             assert!(reply_timeout(method) > Duration::from_secs(5 + 20));
+        }
+    }
+
+    #[test]
+    fn a_new_pane_or_task_is_waited_for_as_long_as_the_engine_prepares_it() {
+        assert!(reply_timeout(method::AGENT_PANE_OPEN) > Duration::from_secs(30));
+        for method in [
+            method::TASK_DISPATCH,
+            method::TASK_CREATE,
+            method::TASK_REQUEST_REVIEW,
+        ] {
+            assert!(reply_timeout(method) > Duration::from_secs(30 + 300));
         }
     }
 
