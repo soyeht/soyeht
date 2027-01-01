@@ -141,6 +141,26 @@ pub enum Record<B = Vec<u8>> {
 /// A record whose bytes the screen's memory, the log and a capture share.
 pub type SharedRecord = Record<Arc<Vec<u8>>>;
 
+impl SharedRecord {
+    /// What of it lies past `written`, if any does.
+    pub fn after(self, written: u64) -> Option<Self> {
+        if self.end() <= written {
+            return None;
+        }
+        Some(match self {
+            Self::Data { offset, bytes } if offset < written => Self::Data {
+                offset: written,
+                bytes: Arc::new(bytes[(written - offset) as usize..].to_vec()),
+            },
+            Self::Gap { from, to } => Self::Gap {
+                from: from.max(written),
+                to,
+            },
+            whole => whole,
+        })
+    }
+}
+
 impl From<Record> for SharedRecord {
     fn from(record: Record) -> Self {
         match record {

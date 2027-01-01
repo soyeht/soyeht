@@ -288,3 +288,46 @@ async fn an_engine_that_stops_gives_up_on_time_while_other_jobs_keep_ending() {
     rig.disk.set(|state| state.holds = false);
     remove_after(core, rig.root);
 }
+
+#[test]
+fn an_unwritable_pane_never_stalls_bounds_memory_and_recovers_with_a_gap() {
+    let mut rig = Rig::new(&["blocker", "shell"]);
+    rig.print("blocker-pane", 0..1);
+    drop(rig.disk.wait(|state| state.asked.len() == 1));
+
+    let session = rig.root.join("sessions/shell-pane");
+    rig.core.panes.get_mut("shell-pane").unwrap().screen =
+        crate::screen::Screen::in_memory(&session, true);
+    let over_tail = (limits::TAIL_BYTES / CHUNK) as u64 + 4;
+    for n in 0..over_tail {
+        rig.print("shell-pane", n..n + 1);
+        let screen = &mut rig.core.panes.get_mut("shell-pane").unwrap().screen;
+        assert!(screen.has_room(), "unwritable pane stalled at chunk {n}");
+        assert!(screen.held_bytes() <= limits::TAIL_BYTES);
+        let durable = screen.take_durable().expect("unwritable pane blocked ack");
+        assert!(!durable.pending());
+        assert_eq!(durable.through, (n + 1) * CHUNK as u64);
+    }
+
+    rig.disk.set(|state| state.holds = false);
+    rig.run_until(all_written);
+    assert!(rig.core.panes["shell-pane"].screen.records());
+
+    rig.print("shell-pane", over_tail..over_tail + 1);
+    rig.run_until(all_written);
+
+    let log = Log::open(&session).unwrap();
+    let total = (over_tail + 1) * CHUNK as u64;
+    assert_eq!(log.next_offset(), total);
+    let records = log.read(0, total, usize::MAX).unwrap();
+    assert!(matches!(
+        records.first(),
+        Some(soyeht_store::segments::Record::Gap { from: 0, to }) if *to > 0
+    ));
+    let tail_chunk = vec![over_tail as u8; CHUNK];
+    assert!(matches!(
+        records.last(),
+        Some(soyeht_store::segments::Record::Data { bytes, .. }) if *bytes == tail_chunk
+    ));
+    remove_after(rig.core, rig.root);
+}

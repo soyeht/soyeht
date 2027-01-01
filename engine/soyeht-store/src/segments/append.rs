@@ -295,14 +295,10 @@ impl Reopen {
                 to: from,
             });
         }
-        // A try before this one may have written the first of them before the disk was full again.
+        // The disk may have the first of them: a try before this one wrote them before the disk was
+        // full again, or they were in a file that could not be read at start.
         let written = log.next;
-        records.extend(
-            self.records
-                .iter()
-                .filter(|record| record.end() > written)
-                .cloned(),
-        );
+        records.extend((self.records.iter().cloned()).filter_map(|record| record.after(written)));
         if !records.is_empty() || log.owes_size() {
             let append = log.prepare(records)?;
             append.write()?;
