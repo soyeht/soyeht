@@ -227,3 +227,34 @@ fn a_task_load_failure_is_kept_until_asked_again_or_detail_arrives() {
     ))));
     assert_eq!(state.task_load_failure("w", "WS-1"), None);
 }
+
+#[test]
+fn closed_editor_open_reply_is_ignored_and_missing_pane_never_focuses() {
+    use crate::editor::EditorEvent;
+    use soyeht_protocol::FileOpenResult;
+
+    let mut state = crate::testing::connected(&[("t1", "terminal")]);
+    state.editor_open("w", "src/a.rs", true);
+    state.apply(event(
+        EventName::PaneClosed,
+        json!({"paneId": "e1", "workspaceId": "w"}),
+    ));
+    let file = json!({
+        "fileId": "f1", "paneId": "e1", "workspaceId": "w", "path": "src/a.rs",
+        "language": "rust", "revision": "1", "diskRevision": "1", "lineCount": 1,
+        "byteCount": "1", "dirty": false, "conflicted": false, "watching": true
+    });
+    let opened: FileOpenResult = serde_json::from_value(json!({
+        "file": file,
+        "pane": crate::testing::pane_json("e1", "w", "editor"),
+        "viewport": {
+            "file": file, "source": "disk", "revision": "1",
+            "fromLine": 1, "toLine": 1, "totalLines": 1, "hasMore": false, "lines": []
+        }
+    }))
+    .unwrap();
+    let effects = state.apply(Event::Editor(EditorEvent::Opened(Box::new(opened))));
+    assert!(effects.is_empty());
+    assert!(state.editors.file_of_pane("e1").is_none());
+    assert_eq!(state.focus_answered("e1", Some(state.pending.moves)), None);
+}

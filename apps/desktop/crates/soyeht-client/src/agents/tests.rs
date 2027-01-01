@@ -564,8 +564,9 @@ fn a_layout_the_engine_refuses_is_replaced_by_the_one_it_confirmed_with_a_notice
 
     // A refusal about another workspace leaves the divider that is held here.
     state.draft_layout("w", moved(&state, 0.4));
-    state.apply(Event::LayoutRejected {
+    state.apply(Event::LayoutAnswered {
         workspace_id: "other".into(),
+        stored: false,
     });
     assert_eq!(weights(&state), [0.4, 0.6]);
 }
@@ -584,9 +585,12 @@ fn what_the_engine_sends_is_the_layout_a_refusal_goes_back_to() {
     state.draft_layout("w", moved(&state, 0.4));
     state.commit_layout_draft();
     assert_eq!(weights(&state), [0.4, 0.6]);
-    state.apply(Event::LayoutRejected {
-        workspace_id: "w".into(),
-    });
+    for stored in [true, false] {
+        state.apply(Event::LayoutAnswered {
+            workspace_id: "w".into(),
+            stored,
+        });
+    }
     assert_eq!(weights(&state), [0.75, 0.25]);
 }
 

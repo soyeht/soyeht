@@ -85,6 +85,24 @@ impl State {
             .insert(workspace.workspace_id.clone(), workspace.layout.clone());
     }
 
+    /// The engine stored or refused an arrangement of `workspace_id`. While a newer one is on its
+    /// way the screen keeps that; the answer of the last one shows what the engine holds.
+    pub(super) fn layout_answered(&mut self, workspace_id: &str, stored: bool) -> Vec<Effect> {
+        if let Some(sent) = self.pending.layouts.get_mut(workspace_id) {
+            *sent -= 1;
+            if *sent > 0 {
+                return Vec::new();
+            }
+            self.pending.layouts.remove(workspace_id);
+        }
+        if stored {
+            self.draw_confirmed_layout(workspace_id);
+        } else {
+            self.restore_confirmed_layout(workspace_id);
+        }
+        Vec::new()
+    }
+
     /// The engine refused the arrangement drawn for `workspace_id`: the last one it confirmed is
     /// drawn again, and the person is told (the Mac's `PaneLayoutController` drops what was
     /// queued and shows its confirmed state).
@@ -92,6 +110,11 @@ impl State {
         // A divider held in another workspace is not part of the refusal.
         self.layout_draft
             .take_if(|draft| draft.workspace_id == workspace_id);
+        self.draw_confirmed_layout(workspace_id);
+        self.report(super::problem::kind::LAYOUT_NOT_SAVED, NOT_SAVED);
+    }
+
+    fn draw_confirmed_layout(&mut self, workspace_id: &str) {
         if let (Some(confirmed), Some(workspace)) = (
             self.confirmed_layouts.get(workspace_id),
             self.workspaces
@@ -100,7 +123,6 @@ impl State {
         ) {
             workspace.layout = confirmed.clone();
         }
-        self.report(super::problem::kind::LAYOUT_NOT_SAVED, NOT_SAVED);
     }
 }
 
@@ -115,22 +137,37 @@ pub(crate) fn same_panes(first: &Node, second: &Node) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing;
+    use crate::{Event, testing};
     use serde_json::json;
+    use soyeht_protocol::EventName;
+
+    fn split(left: f64, right: f64) -> Node {
+        serde_json::from_value(json!({
+            "axis": "horizontal",
+            "children": [
+                {"weight": left, "node": {"paneId": "a", "kind": "terminal"}},
+                {"weight": right, "node": {"paneId": "b", "kind": "terminal"}}
+            ]
+        }))
+        .unwrap()
+    }
+
+    fn ws_layout_event(tree: &Node) -> Event {
+        let mut ws = testing::workspace("w");
+        ws.layout = json!({"version": 2, "mode": "custom", "tree": tree});
+        testing::event(EventName::WorkspaceLayoutUpdated, json!({"workspace": ws}))
+    }
+
+    fn answered(stored: bool) -> Event {
+        Event::LayoutAnswered {
+            workspace_id: "w".into(),
+            stored,
+        }
+    }
 
     #[test]
     fn restore_confirmed_layout_clears_only_that_workspaces_draft() {
         let mut state = testing::connected(&[("a", "terminal"), ("b", "terminal")]);
-        let split = |left: f64, right: f64| -> Node {
-            serde_json::from_value(json!({
-                "axis": "horizontal",
-                "children": [
-                    {"weight": left, "node": {"paneId": "a", "kind": "terminal"}},
-                    {"weight": right, "node": {"paneId": "b", "kind": "terminal"}}
-                ]
-            }))
-            .unwrap()
-        };
         let confirmed = split(1.0, 1.0);
         let edited = split(1.4, 0.6);
         let mut ws = testing::workspace("w");
@@ -145,5 +182,43 @@ mod tests {
         state.draft_layout("w2", edited);
         state.restore_confirmed_layout("w");
         assert!(state.has_layout_draft("w2"));
+    }
+
+    #[test]
+    fn a_newer_arrangement_stays_while_an_older_one_is_answered() {
+        let mut state = testing::connected(&[("a", "terminal"), ("b", "terminal")]);
+        let arranged = |state: &State| state.layout("w", |_| true).unwrap();
+        let commit = |state: &mut State, tree: &Node| {
+            state.draft_layout("w", tree.clone());
+            assert_eq!(state.commit_layout_draft().len(), 1);
+        };
+        let (first, second, theirs) = (split(1.2, 0.8), split(1.5, 0.5), split(0.5, 1.5));
+        commit(&mut state, &first);
+        commit(&mut state, &second);
+        state.apply(ws_layout_event(&first));
+        state.apply(answered(true));
+        assert_eq!(arranged(&state), second);
+        // The newer one is refused: the one that was stored comes back, and is said.
+        state.apply(answered(false));
+        assert_eq!(arranged(&state), first);
+        assert_eq!(state.problem(), Some(NOT_SAVED));
+        state.dismiss_problem();
+
+        // A refusal of the older one says nothing, and leaves a divider that is held.
+        commit(&mut state, &second);
+        commit(&mut state, &theirs);
+        state.draft_layout("w", split(1.8, 0.2));
+        state.apply(answered(false));
+        assert!(state.has_layout_draft("w"));
+        assert_eq!(state.problem(), None);
+        state.cancel_layout_draft();
+
+        // Another window's arrangement, told meanwhile, shows once nothing is on its way.
+        state.apply(ws_layout_event(&second));
+        assert_eq!(arranged(&state), theirs);
+        state.apply(answered(true));
+        assert_eq!(arranged(&state), second);
+        state.apply(ws_layout_event(&first));
+        assert_eq!(arranged(&state), first);
     }
 }

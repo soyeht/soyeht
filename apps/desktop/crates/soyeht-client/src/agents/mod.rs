@@ -364,6 +364,8 @@ impl State {
             serde_json::to_value(&envelope),
         ) {
             workspace.layout = stored;
+            let sent = &mut self.pending.layouts;
+            *sent.entry(workspace_id.to_owned()).or_default() += 1;
         }
         Effect::StoreLayout {
             workspace_id: workspace_id.to_owned(),

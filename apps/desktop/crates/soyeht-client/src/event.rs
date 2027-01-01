@@ -110,8 +110,8 @@ pub enum Event {
         ticket: u64,
         failure: Option<String>,
     },
-    /// The engine did not store the arrangement of a workspace (`Command::SetLayout`).
-    LayoutRejected { workspace_id: String },
+    /// Whether the engine stored the arrangement of a workspace (`Command::SetLayout`).
+    LayoutAnswered { workspace_id: String, stored: bool },
     /// The usage of every provider.
     Usage(Vec<UsageReading>),
     /// The avatar library and the avatar each workspace has.

@@ -127,6 +127,7 @@ pub fn outcome(command: &Command, result: Value) -> Result<Option<Event>> {
             ticket: *ticket,
             pane_id: serde_json::from_value::<PaneCreateResult>(result)?.pane_id,
         }),
+        Command::SetLayout { .. } => command.layout_answer(true),
         _ => command.terminal_message_call(None),
     })
 }

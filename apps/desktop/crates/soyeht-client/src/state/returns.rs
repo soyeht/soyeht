@@ -18,6 +18,8 @@ pub(crate) struct Pending {
     pub(crate) document_open: Option<u64>,
     /// Ids of panes and workspaces whose close has been sent and not yet answered.
     pub(crate) closing: HashSet<String>,
+    /// How many arrangements of each workspace were sent and are not answered yet.
+    pub(crate) layouts: HashMap<String, usize>,
     /// Why the last load of a task's detail failed, until it is asked for again or arrives.
     pub(crate) task_load_failures: HashMap<(String, String), String>,
 }
@@ -112,17 +114,15 @@ impl State {
         pane_id: &str,
         asked_at: Option<u64>,
     ) -> Option<Effect> {
-        let workspace_id = self.pane(pane_id).map(|pane| pane.workspace_id.clone());
+        let workspace_id = self.pane(pane_id)?.workspace_id.clone();
         let stayed = match asked_at {
             Some(at) => at == self.pending.moves,
-            None => workspace_id == self.selected_workspace,
+            None => Some(workspace_id.as_str()) == self.selected_workspace.as_deref(),
         };
         if stayed {
             return Some(Effect::FocusPane(pane_id.to_owned()));
         }
-        if let Some(workspace_id) = workspace_id {
-            self.left_panes.insert(workspace_id, pane_id.to_owned());
-        }
+        self.left_panes.insert(workspace_id, pane_id.to_owned());
         None
     }
 
