@@ -26,6 +26,7 @@ impl Workbench {
     /// engine for fresh readiness and for the models of that harness.
     pub(crate) fn begin_switch(&mut self, pane_id: &str, cx: &mut Context<Self>) {
         let search = new_field(self.theme.palette(), cx);
+        cx.observe(&search, |_, _, cx| cx.notify()).detach();
         cx.subscribe(&search, |this, _, event: &ComposerEvent, cx| {
             if *event == ComposerEvent::Dismiss {
                 this.close_menu(cx);
@@ -449,5 +450,20 @@ mod tests {
                     .any(|cmd| matches!(cmd, Command::LoadCatalogue { .. }))
             );
         });
+    }
+
+    #[gpui::test]
+    fn typing_in_switch_search_notifies_workbench(cx: &mut TestAppContext) {
+        let workbench = with_popover(cx);
+        let window = testing::draw(cx, &workbench);
+        let notified = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = std::rc::Rc::clone(&notified);
+        let _sub = window.update(|_, cx| cx.observe(&workbench, move |_, _| flag.set(true)));
+        let search = workbench.read_with(window, |this, _| {
+            this.switch_draft("t").unwrap().search.clone()
+        });
+        search.update(window, |field, cx| field.insert("codex", cx));
+        window.run_until_parked();
+        assert!(notified.get());
     }
 }

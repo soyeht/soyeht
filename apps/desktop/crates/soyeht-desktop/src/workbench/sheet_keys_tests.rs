@@ -35,6 +35,29 @@ fn start_prompt(this: &mut Workbench, cx: &mut Context<Workbench>) -> FocusHandl
     this.start.as_ref().unwrap().field.focus_handle(cx)
 }
 
+fn start_text(person: &mut Person) -> String {
+    person.does(|this, _, cx| {
+        this.start
+            .as_ref()
+            .unwrap()
+            .field
+            .read(cx)
+            .draft()
+            .text()
+            .to_owned()
+    })
+}
+
+fn two_workspace_snapshot() -> Snapshot {
+    let mut shot = testing::snapshot("agent");
+    let mut ws2 = shot.workspaces[0].clone();
+    ws2.workspace_id = "w2".into();
+    ws2.name = "Second".into();
+    ws2.path = "/tmp/second".into();
+    shot.workspaces.push(ws2);
+    shot
+}
+
 pub(super) fn ask_to_uninstall(this: &mut Workbench) {
     this.uninstall = Uninstall::of(Way::Ask { afterwards: None });
     this.uninstall.ask();
@@ -187,13 +210,7 @@ fn trust_sheet_ignores_unarmed_and_held_key_presses(cx: &mut TestAppContext) {
 #[gpui::test]
 fn start_form_walks_controls_and_navigates_folder_and_agent_lists(cx: &mut TestAppContext) {
     let mut person = Person::at(testing::agent_window(cx), cx);
-    let mut shot = testing::snapshot("agent");
-    let mut ws2 = shot.workspaces[0].clone();
-    ws2.workspace_id = "w2".into();
-    ws2.name = "Second".into();
-    ws2.path = "/tmp/second".into();
-    shot.workspaces.push(ws2);
-    person.is_told(Event::Connected(shot));
+    person.is_told(Event::Connected(two_workspace_snapshot()));
     person.does(|this, _, cx| this.open_start(cx));
 
     // Start button is disabled while prompt is blank, so Tab skips it.
@@ -298,19 +315,7 @@ fn closing_menu_over_start_form_keeps_focus_on_trust_prompt(cx: &mut TestAppCont
     person.keys("x");
     person.activates("enter");
     person.sees(|this| this.start_shown());
-    assert_eq!(
-        person.does(|this, _, cx| {
-            this.start
-                .as_ref()
-                .unwrap()
-                .field
-                .read(cx)
-                .draft()
-                .text()
-                .to_owned()
-        }),
-        "hello"
-    );
+    assert_eq!(start_text(&mut person), "hello");
 }
 
 #[gpui::test]
@@ -494,4 +499,42 @@ fn escape_closes_add_machine_sheet_after_focus_leaves_fields(cx: &mut TestAppCon
     person.types_in(window_itself);
     person.escapes();
     person.sees(|this| this.machines.adding().is_none());
+}
+
+#[gpui::test]
+fn switching_workspace_outside_agents_does_not_focus_hidden_composer(cx: &mut TestAppContext) {
+    use crate::destination::Destination;
+
+    let mut person = Person::at(testing::agent_window(cx), cx);
+    person.is_told(Event::Connected(two_workspace_snapshot()));
+    person.does(|this, _, cx| {
+        this.select_workspace("w2", cx);
+        this.select_destination(Destination::Tasks, cx);
+    });
+    person.types_in(window_itself);
+    let immediate = person.does(|this, window, cx| {
+        this.choose_workspace("w", window, cx);
+        window.focused(cx)
+    });
+    let win = person.does(|this, _, _| this.focus.clone());
+    assert_eq!(immediate, Some(win));
+    person.types_in(window_itself);
+    person.does(|this, window, cx| this.choose_workspace("w", window, cx));
+    person.types_in(window_itself);
+}
+
+#[gpui::test]
+fn closing_menu_while_avatar_settings_is_open_keeps_focus_off_hidden_form(cx: &mut TestAppContext) {
+    let opened = testing::agent_window(cx);
+    let mut person = Person::at(opened, cx);
+    person.does(|this, _, cx| {
+        this.open_start(cx);
+        crate::avatar_settings_ui::open(this, "w", cx);
+    });
+    person.opens(Menu::More("t".into()));
+    person.escapes();
+    person.sees(|this| crate::avatar_settings_ui::shown(this) && this.start_shown());
+    person.types_in(window_itself);
+    person.keys("x");
+    assert_eq!(start_text(&mut person), "");
 }

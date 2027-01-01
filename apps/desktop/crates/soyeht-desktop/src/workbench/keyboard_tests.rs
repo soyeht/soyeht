@@ -373,7 +373,7 @@ fn new_pane_action_opens_the_menu_outside_the_agents_place(cx: &mut TestAppConte
     person.presses(OpenNewPane);
     person.sees(|this| this.menus.is_open(&Menu::NewPane));
     person.is_told(Event::Disconnected("lost".into()));
-    person.does(|this, _, cx| this.close_menu(cx));
+    person.sees(|this| !this.menus.is_open(&Menu::NewPane));
     person.presses(OpenNewPane);
     person.sees(|this| !this.menus.is_open(&Menu::NewPane));
 }

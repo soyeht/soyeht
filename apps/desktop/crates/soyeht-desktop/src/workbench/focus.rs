@@ -71,7 +71,7 @@ impl Workbench {
         !covered && self.state.workspaces().len() > 1
     }
 
-    /// Selects `workspace_id` as a click on its tab does, and focuses its active pane.
+    /// Selects `workspace_id` as a click on its tab does, and focuses its active pane if shown.
     pub(crate) fn choose_workspace(
         &mut self,
         workspace_id: &str,
@@ -79,8 +79,10 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         self.select_workspace(workspace_id, cx);
-        if let Some(pane_id) = self.focused_pane_id() {
+        if let Some(pane_id) = self.focused_pane_shown().map(|pane| pane.pane_id.clone()) {
             self.focus_input(&pane_id, window, cx);
+        } else {
+            self.focus_pane_or_window(cx);
         }
     }
 
@@ -430,9 +432,15 @@ impl Workbench {
         }
     }
 
-    /// Gives the keyboard back to what is on top on the next frame: the open Add a machine sheet,
-    /// the pairing sheet, Preferences, the Start form, the pane in front, or the window.
+    /// Gives the keyboard back to what is on top on the next frame: the avatar's settings (the
+    /// window), the open Add a machine sheet, the pairing sheet, Preferences, the Start form, the
+    /// pane in front, or the window.
     pub(crate) fn focus_pane_or_window(&mut self, cx: &mut Context<Self>) {
+        if crate::avatar_settings_ui::shown(self) {
+            self.focus_request = None;
+            self.field_request = Some(self.focus.clone());
+            return;
+        }
         if let Some(form) = self.machines.adding() {
             self.focus_request = None;
             self.field_request = Some(form.target.focus_handle(cx));

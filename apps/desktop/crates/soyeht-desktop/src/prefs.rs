@@ -330,6 +330,7 @@ impl Workbench {
 
     /// Returns focus to the chip that opened the permission mode menu, or to the current section.
     pub(crate) fn restore_mode_menu_focus(&mut self, cx: &mut Context<Self>) {
+        crate::views::menus::control_forgotten(cx);
         if let Some(handle) = self.prefs.mode_menu_return.take() {
             self.field_request = Some(handle);
         } else if self.prefs_open() {

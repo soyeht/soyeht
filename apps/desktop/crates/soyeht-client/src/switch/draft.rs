@@ -98,6 +98,24 @@ impl Draft {
         state.harnesses().iter().find(|harness| harness.id == id)
     }
 
+    /// The model and effort chosen that the models loaded still offer: an old one is neither shown
+    /// nor sent. With no list yet, the choice stays.
+    pub fn offered(&self, state: &State) -> (Option<&str>, Option<&str>) {
+        let harness = self.harness.as_deref();
+        let Some(catalogue) = harness.and_then(|id| state.catalogue(id)) else {
+            return (self.model.as_deref(), self.effort.as_deref());
+        };
+        let listed = |id: &&str| catalogue.models.iter().any(|model| model.id == *id);
+        let efforts = catalogue.effort_option().map(|option| &option.options);
+        let effort = |value: &&str| {
+            efforts.is_some_and(|all| all.iter().any(|choice| choice.value == *value))
+        };
+        (
+            self.model.as_deref().filter(listed),
+            self.effort.as_deref().filter(effort),
+        )
+    }
+
     /// The request that confirms the switch: the pane restarts on the chosen harness and the
     /// conversation is handed over. `None` while the harness chosen cannot be switched to.
     pub fn confirm(&self, state: &State) -> Option<Command> {
@@ -113,12 +131,13 @@ impl Draft {
             .and_then(|view| view.harness_switch.as_ref());
         let connected = state.connection == crate::Connection::Connected;
         let target = self.target(state).filter(|target| target.available)?;
+        let (model, effort) = self.offered(state);
         can_switch(connected, pane, view).then(|| Command::SwitchHarness {
             pane_id: self.pane_id.clone(),
             acknowledged: state.acknowledged_package(&target.id),
             harness: target.id.clone(),
-            model: self.model.clone(),
-            effort: self.effort.clone(),
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
         })
     }
 }
@@ -252,5 +271,32 @@ mod tests {
         state.harnesses = vec![harness("claude", true), harness("codex", true)];
         state.apply(Event::Disconnected("gone".into()));
         assert_eq!(draft.confirm(&state), None, "not connected");
+    }
+
+    #[test]
+    fn a_model_and_an_effort_the_list_no_longer_has_are_not_sent() {
+        let mut state = state_with(vec![harness("claude", true), harness("codex", true)]);
+        let (mut draft, _) = Draft::open(&state, "a");
+        draft.choose_model(Some("old".into()));
+        draft.choose_effort("high".into());
+        let sent = |state: &State| match draft.confirm(state) {
+            Some(Command::SwitchHarness { model, effort, .. }) => (model, effort),
+            other => panic!("unexpected command: {other:?}"),
+        };
+        let chosen = (Some("old".to_owned()), Some("high".to_owned()));
+        assert_eq!(sent(&state), chosen, "no list yet");
+
+        for (id, kept) in [("old", (chosen.0.clone(), None)), ("new", (None, None))] {
+            let model = serde_json::from_value(json!({"id": id, "name": id})).unwrap();
+            state.apply(Event::Catalogue {
+                harness: "codex".into(),
+                catalogue: crate::catalogue::Catalogue {
+                    models: vec![model],
+                    options: Vec::new(),
+                    source: soyeht_protocol::ModelListSource::NativeSession,
+                },
+            });
+            assert_eq!(sent(&state), kept, "{id}");
+        }
     }
 }

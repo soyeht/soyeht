@@ -2,7 +2,6 @@
 //! applying it does. The words and the rules are `soyeht_client::loops`.
 
 use crate::composer_field::{ComposerEvent, ComposerField, new_field};
-use crate::open_menu::Menu;
 use crate::workbench::Workbench;
 use gpui::{Context, Entity};
 use soyeht_client::loops::{Choice, Panel};
@@ -110,37 +109,55 @@ impl Workbench {
         }
         cx.notify();
     }
+}
 
-    pub(crate) fn loop_applied(&mut self, pane_id: &str, ticket: u64, cx: &mut Context<Self>) {
-        if self
-            .loop_form(pane_id)
-            .is_some_and(|form| form.submitting == Some(ticket))
-        {
-            if let Some(ui) = self.panes.get_mut(pane_id) {
+/// Applies a loop answer, failure, or reconnect to `panes`. Returns the pane whose loop was
+/// applied so the in-view window can close its open popover.
+pub(crate) fn answered<'a>(
+    panes: &mut crate::pane_ui::PaneUis,
+    state: &soyeht_client::State,
+    event: &'a soyeht_client::Event,
+) -> Option<&'a str> {
+    match event {
+        soyeht_client::Event::LoopSet {
+            pane_id, ticket, ..
+        } => {
+            let ui = panes.get_mut(pane_id)?;
+            if ui
+                .loop_form
+                .as_ref()
+                .is_some_and(|form| form.submitting == Some(*ticket))
+            {
                 ui.loop_form = None;
+                return Some(pane_id);
             }
-            if self.menus.is_open(&Menu::Loop(pane_id.to_owned())) {
-                self.close_menu(cx);
-            } else {
-                cx.notify();
-            }
+            None
         }
-    }
-
-    pub(crate) fn loop_apply_failed(&mut self, ticket: u64) {
-        for pane in self.state.panes() {
-            let ui = self.panes.get_mut(&pane.pane_id);
-            if let Some(form) = ui.and_then(|ui| ui.loop_form.as_mut()) {
-                form.submitting.take_if(|sent| *sent == ticket);
+        soyeht_client::Event::OpenFailed { ticket } => {
+            for pane in state.panes() {
+                if let Some(form) = panes
+                    .get_mut(&pane.pane_id)
+                    .and_then(|ui| ui.loop_form.as_mut())
+                {
+                    form.submitting.take_if(|sent| *sent == *ticket);
+                }
             }
+            None
         }
+        soyeht_client::Event::Disconnected(_) | soyeht_client::Event::Connected(_) => {
+            panes.clear_loop_submitting();
+            None
+        }
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{tasks_ui::tests::assert_ticketed_form, workbench::machines::testing};
+    use crate::{
+        open_menu::Menu, tasks_ui::tests::assert_ticketed_form, workbench::machines::testing,
+    };
     use gpui::TestAppContext;
     use serde_json::json;
     use soyeht_client::Event;

@@ -43,6 +43,15 @@ impl Workbench {
                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.rescan_harnesses(cx))),
         );
         let harnesses = self.state.harnesses().to_vec();
+        if self
+            .prefs
+            .mode_menu
+            .as_deref()
+            .is_some_and(|id| !harnesses.iter().any(|h| h.id == id))
+        {
+            self.prefs.mode_menu = None;
+            menus::control_forgotten(cx);
+        }
         let preferred = self.state.preferences().preferred_harness.clone();
         let default = harness_picker::default_harness(&harnesses, None, preferred.as_deref())
             .map(|harness| harness.id.clone());
@@ -165,9 +174,12 @@ impl Workbench {
             .get(&harness.id)
             .cloned();
         let (toggled, can_pick) = (harness.id.clone(), modes.is_some() || current.is_some());
+        if open && !can_pick {
+            self.prefs.mode_menu = None;
+        }
         let popup = (open && can_pick).then(|| {
             let default = menus::on_pick(
-                menus::choice(palette, "default", NO_MODE, current.is_none()),
+                menus::choice(palette, "agent-default", NO_MODE, current.is_none()),
                 cx,
                 {
                     let harness = harness.id.clone();
@@ -182,7 +194,7 @@ impl Workbench {
                     menus::on_pick(
                         menus::choice(
                             palette,
-                            &choice.value,
+                            &format!("mode-{}", choice.value),
                             choice.name.clone(),
                             current.as_deref() == Some(choice.value.as_str()),
                         ),

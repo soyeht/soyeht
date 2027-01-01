@@ -11,20 +11,23 @@ impl Workbench {
         if self.tasks_ui.answered(event) && self.destination == Destination::Tasks {
             self.close_new_task(cx);
         }
-        match event {
-            Event::LoopSet {
-                pane_id, ticket, ..
-            } => self.loop_applied(pane_id, *ticket, cx),
-            Event::SkillCreated { ticket } => self.skill_created(*ticket, cx),
-            Event::OpenFailed { ticket } => {
-                self.loop_apply_failed(*ticket);
-                self.skill_create_failed(*ticket);
+        if let Some(pane_id) = crate::loop_form::answered(&mut self.panes, &self.state, event) {
+            if self
+                .menus
+                .is_open(&crate::open_menu::Menu::Loop(pane_id.to_owned()))
+            {
+                self.close_menu(cx);
+            } else {
+                cx.notify();
             }
+        }
+        match event {
+            Event::SkillCreated { ticket } => self.skill_created(*ticket, cx),
+            Event::OpenFailed { ticket } => self.skill_create_failed(*ticket),
             Event::Disconnected(_) | Event::Connected(_) => {
                 if let Some(form) = self.prefs.skill_form.as_mut() {
                     form.submitting = None;
                 }
-                self.panes.clear_loop_submitting();
             }
             _ => {}
         }
